@@ -2416,11 +2416,12 @@ Base UI's focus trap puts a guard on each side of a modal, and a guard that take
 A test that Tabs round a dialog and reads `document.activeElement` right after each `user.tab()` races that frame: in a loaded suite the frame lands between two Tabs, the next Tab starts from the first control, and the loop never sees it take focus.
 The desktop's wizard test waits for focus to settle inside the dialog after every Tab, cycles until the first control comes round, and records every `focusin` outside the dialog (`clients/desktop/src/components/shell/a11y.test.tsx`).
 
-## `draft.discard` cannot name a draft that does not parse
+## A draft that does not parse is addressed by its stem, and two lookups know it
 
-`draft.approve` and the send path fall back to the watcher's `resolve`, which knows an unparseable file by its stem, so they answer `-32010` with the diagnostics (`src/daemon/methods/draft.rs`, the approve path).
-`draft.discard` goes through `resolve`, which scans only the drafts that parse, so the same stem answers `-32602` "no draft matches", and no method takes a path.
-The TUI deletes a skipped file from disk itself (`delete_skip_file` in `clients/tui/src/commands.rs`); the desktop names the path and leaves the file alone.
+A file whose frontmatter does not parse has no `id:`, so `draft.list` reports it as a skip and every client names it by its file stem.
+`resolve` in `src/daemon/methods/draft.rs` scans only the drafts that parse, so a method that takes such a stem needs a fallback of its own.
+`draft.approve` and the send path fall back to the watcher's `resolve` and answer `-32010` with the diagnostics; `draft.discard` falls back to the skips of the same fresh scan `draft.list` answers from, because the watcher's inventory settles a poll and a debounce after the file appears.
+Its answer keeps the shape the desktop's `DraftDiscarded` decodes, with `status: "invalid"`, the word the desktop's skipped rows and the `draft.invalid` event already use.
 
 ## Ghostty on macOS starts no terminal from its binary, and Alacritty's binary may be killed
 

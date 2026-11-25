@@ -908,7 +908,7 @@ The status is there because `mp mark-approved` needs the *previous* one to choos
 
 Every query answers from a fresh scan of the account's drafts directory rather than from the watcher's settled inventory, which is what makes a draft written a millisecond ago addressable: the pre-daemon binary rebuilt the index at the start of every command, and a resolution that waited for a poll plus a debounce would answer "no such draft" for up to a second.
 The scan takes no engine lock and opens no store, exactly as the watcher's lookup did.
-The two mutators fall back to that inventory when the scan finds nothing, because a file that will not parse has no `id:` and is announced under its stem, which is the id `draft.approve` refuses `draft_invalid` for.
+The two status mutators, `draft.approve` and `draft.demote`, fall back to that inventory when the scan finds nothing, because a file that will not parse has no `id:` and is announced under its stem, which is the id `draft.approve` refuses `draft_invalid` for.
 
 **`draft.discard` removes one draft, or sweeps the sent ones.**
 The file and its HTML companion move into `drafts/.retired/`, where the drafts mirror reads them as a tombstone and prunes them after 30 days, and the index row goes with the next scan (#0073, PERSO-139).
@@ -916,6 +916,7 @@ On an account that mirrors its drafts, a draft that was pushed also has the dele
 `force` is required for an `approved` draft and for nothing else, because an approved draft is a queued send and deleting it drops that send; a `sent` draft needs none, since retiring one is the whole point of the sweep.
 The refusal is `delete_indexed_draft`'s own sentence, verbatim, and so is the refusal of a draft an outbox row still holds mid-send.
 The answer's `status` is the status the draft was in, which is what was discarded.
+An id that names no draft that parses may be the stem of a file that does not, which `draft.list` reports as a skip: that file is retired the same way, with no status to guard, and answered with `status: "invalid"`; a stem that names no file either is `-32602`.
 
 The `--sent` sweep is a parameter of the same method rather than a method of its own, because one verb over a set is the same verb: `{account, sent: true}` clears every `sent` draft of one account and takes no selector, answering `{account, cleared, kept}` where `kept` is `[{id, selector, error}]`.
 The sweep keeps going past a file it cannot remove, so a client prints one line per survivor before its own summary.
