@@ -238,8 +238,8 @@ const ACTION_ROUTING: &[(&str, ActionRoute, bool)] = &[
         "Delete",
         // One key over two kinds of row: a received row is a store mutation,
         // a drafts row is a local file removal (#0073), and a parse-skipped
-        // draft (#0080) is the same removal by path. `draft.discard` addresses
-        // all three of the draft cases.
+        // draft (#0080) is the same removal by its file stem. `draft.discard`
+        // addresses both of the draft cases.
         ActionRoute::Daemon(&["message.delete", "draft.discard"]),
         false,
     ),
@@ -1157,6 +1157,50 @@ fn deleting_a_drafts_row_calls_draft_discard() {
     assert!(
         !crate::config::drafts_dir(ACCOUNT).join("one.md").exists(),
         "the draft file survived the discard"
+    );
+}
+
+/// Deleting a parse-skipped drafts row calls `draft.discard` with the file's
+/// stem, the id the daemon names a skip by (#0080).
+///
+/// The file has no `id:` and no index row, so the stem is all `d` can address
+/// it by; the daemon retires it into `drafts/.retired/` as it retires any
+/// discarded draft, rather than the client removing it from disk.
+#[test]
+fn deleting_a_parse_skipped_drafts_row_calls_draft_discard_with_its_stem() {
+    let fixture = Fixture::new();
+    let mut app = app_on_drafts(&fixture);
+    let dir = crate::config::drafts_dir(ACCOUNT);
+    std::fs::write(dir.join("kaputt.md"), "no frontmatter at all\n").unwrap();
+    app.emails = Arc::new(
+        list_emails(&fixture, ACCOUNT, DRAFTS_MAILBOX).expect("the daemon lists the drafts"),
+    );
+    app.rebuild_visible();
+    app.list_index = app
+        .visible
+        .iter()
+        .position(|&i| app.emails[i].skip.is_some())
+        .expect("the file that does not parse is listed as a skip row");
+    fixture.forget();
+
+    assert!(dispatch(&mut app, &fixture, &Action::Delete));
+
+    let params = fixture.only_call("draft.discard");
+    assert_eq!(params["account"], json!(ACCOUNT));
+    assert_eq!(params["id"], json!("kaputt"));
+    assert!(
+        !dir.join("kaputt.md").exists(),
+        "the skipped file survived the discard"
+    );
+    assert!(
+        dir.join(crate::draft::RETIRED_DIR)
+            .join("kaputt.md")
+            .exists(),
+        "the skipped file was removed rather than retired by the daemon"
+    );
+    assert!(
+        dir.join("one.md").exists(),
+        "discarding the skip took the draft that parses with it"
     );
 }
 
