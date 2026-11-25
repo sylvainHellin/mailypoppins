@@ -2,7 +2,8 @@
 //!
 //! Four things a draft file cannot answer on its own: minting an `id:` through
 //! the drafts index, building a [`SourceMessage`] out of a stored row, retiring
-//! a fully sent draft against its outbox record, and deleting an indexed one.
+//! a fully sent draft against its outbox record, and deleting an indexed one
+//! or one that does not parse.
 //! Everything else - the format, the signature sentinels, the frontmatter
 //! rewrites, the reply and forward builders, validation, the preview - is
 //! [`mp_core::draft`], re-exported whole below, so `crate::draft::…` resolves
@@ -263,6 +264,35 @@ pub fn delete_indexed_draft(
         );
     }
     crate::draft::retire_draft_files(&row.path).map(|_| ())
+}
+
+/// Delete a draft file whose frontmatter does not parse, named by its stem as
+/// the listing names it: the [`delete_indexed_draft`] of a file that has no
+/// row.
+///
+/// Such a file has no status, so there is no approved send to guard and no
+/// `force` to ask for. The one check left is the outbox's `path:` key, the
+/// form a send enqueues a draft under when the file had no id: a file broken
+/// after it was sent is still that send's anchor. On success the file and its
+/// HTML companion have left for `drafts/.retired/`, as any discard's do.
+pub fn delete_unparseable_draft(
+    store: &crate::store::Store,
+    account: &str,
+    stem: &str,
+    path: &std::path::Path,
+) -> Result<()> {
+    let keys = [format!("path:{}", path.display())];
+    if let Some((outbox_id, state)) =
+        crate::outbox::active_submission_for_draft(store, account, &keys)?
+    {
+        let selector = crate::selector::Selector::for_draft(account, stem);
+        anyhow::bail!(
+            "{selector} is mid-send: outbox row {outbox_id} ({state}) still holds it. \
+             Deleting the file would not stop the send; wait for it to finish, or \
+             clear the row with `mp outbox`."
+        );
+    }
+    crate::draft::retire_draft_files(path).map(|_| ())
 }
 
 // ---------------------------------------------------------------------------

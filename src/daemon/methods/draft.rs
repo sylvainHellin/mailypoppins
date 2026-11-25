@@ -22,10 +22,13 @@
 //! to a second. The scan costs one `stat` plus one parse per file of one
 //! directory, and takes neither an engine lock nor a store.
 //!
-//! The watcher stays the *fallback* of the two mutators, because a file that
-//! will not parse has no `id:` and is announced under its stem: that is the id
-//! `draft.approve` refuses with `-32010` `draft_invalid` (P3b-U10), and a scan
-//! reports such a file as skipped rather than as a row.
+//! A file that will not parse has no `id:` and is named by its stem: a scan
+//! reports it as skipped rather than as a row, and the watcher announces it
+//! under that stem. The watcher stays the *fallback* of the two status
+//! mutators, and that stem is the id `draft.approve` refuses with `-32010`
+//! `draft_invalid` (P3b-U10); `draft.discard` falls back to the same scan's
+//! skips instead, the listing a client took the stem from, and retires the
+//! file.
 //!
 //! # Paths
 //!
@@ -1207,6 +1210,10 @@ fn created(
 /// send; a `sent` draft needs none, since retiring one is the whole point of
 /// the sweep. Both refusals are
 /// [`crate::draft::delete_indexed_draft`]'s own sentences, verbatim.
+///
+/// An id that names no draft that parses may be the stem of a file that does
+/// not, which `draft.list` reports as a skip under that stem: that file is
+/// retired the same way, with no status to guard ([`discard_unparseable`]).
 fn discard(
     params: &Value,
     accounts: &[AccountConfig],
@@ -1231,7 +1238,14 @@ fn discard(
     }
 
     let force = flag(params, "force")?;
-    let row = resolve(&name, &addressed_one(params, &name)?)?;
+    let key = addressed_one(params, &name)?;
+    let (rows, _, skipped) = crate::store::drafts::index_dir(&crate::config::drafts_dir(&name));
+    let Some(row) = rows.into_iter().find(|row| row.id == key) else {
+        return match skipped.iter().find(|skip| is_stem_of(&skip.path, &key)) {
+            Some(skip) => discard_unparseable(&name, &key, &skip.path),
+            None => Err(not_found(&name, &key)),
+        };
+    };
     let store = drafts_store(&name)?;
     let server_copy = server_copy_of(&row);
     crate::draft::delete_indexed_draft(&store, &name, &row, force)
@@ -1246,6 +1260,32 @@ fn discard(
         // one line either way, and a caller that cared about the difference
         // (an approved draft is a queued send) learns it from the answer.
         "status": row.status,
+    }))
+}
+
+/// Whether `path` is the file a skip listed under `stem` names.
+fn is_stem_of(path: &Path, stem: &str) -> bool {
+    path.file_stem().is_some_and(|own| own == stem)
+}
+
+/// The `result` of `draft.discard` for a file that does not parse, named by
+/// its stem: retired into `drafts/.retired/` with its `.html` companion, and
+/// answered with the members of any discard. The file has no status, so
+/// `status` is `invalid`, the word the watcher announces such a file with
+/// (`draft.invalid`), which keeps the one answer shape every client decodes.
+///
+/// No server copy is forgotten: the `server_message_id` that names one lives
+/// in the frontmatter that does not parse.
+fn discard_unparseable(account: &str, stem: &str, path: &Path) -> Result<Value, RpcError> {
+    let store = drafts_store(account)?;
+    crate::draft::delete_unparseable_draft(&store, account, stem, path)
+        .map_err(|e| invalid_params(format!("{e:#}")))?;
+    reindex(&store, account);
+    Ok(json!({
+        "account": account,
+        "id": stem,
+        "selector": Selector::for_draft(account, stem).to_string(),
+        "status": "invalid",
     }))
 }
 

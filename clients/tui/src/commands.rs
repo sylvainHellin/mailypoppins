@@ -108,7 +108,7 @@ pub fn route(action: &Action) -> ActionRoute {
         Action::Archive => ActionRoute::Daemon(&["message.archive"]),
         // One key over two kinds of row: a received row is a store mutation, a
         // drafts row is a local file removal (#0073), and a parse-skipped
-        // draft (#0080) is the same removal by path.
+        // draft (#0080) is the same removal by its file stem.
         Action::Delete => ActionRoute::Daemon(&["message.delete", "draft.discard"]),
         Action::BatchArchive(_) => ActionRoute::Daemon(&["message.archive"]),
         Action::BatchDelete(_) => ActionRoute::Daemon(&["message.delete"]),
@@ -244,14 +244,18 @@ pub fn dispatch(app: &mut App, commands: &dyn Queries, action: &Action) -> bool 
         Action::Delete => {
             // A Drafts row has no `messages` row, so `d` on it is the
             // local-only draft discard (#0073); a parse-skipped draft (#0080)
-            // has no index row either and goes by its path.
-            let skip_path = app
-                .selected_email()
-                .and_then(|e| e.skip.as_ref().map(|s| s.path.clone()));
-            let draft_id = app.selected_email().and_then(|e| e.draft_id.clone());
-            if let Some(path) = skip_path {
-                delete_skip_file(app, std::path::Path::new(&path));
-            } else if let Some(id) = draft_id {
+            // has no `id:` and is discarded by its file stem, the id the
+            // daemon names it by.
+            let draft_id = app.selected_email().and_then(|e| {
+                e.draft_id.clone().or_else(|| {
+                    e.skip.as_ref().and_then(|s| {
+                        std::path::Path::new(&s.path)
+                            .file_stem()
+                            .map(|stem| stem.to_string_lossy().into_owned())
+                    })
+                })
+            });
+            if let Some(id) = draft_id {
                 delete_draft(app, commands, &id);
             } else if let Some(msgs) = app
                 .selected_email()
@@ -2201,30 +2205,14 @@ pub fn status_flip_batch(app: &mut App, commands: &dyn Queries, ids: &[String], 
 /// The TUI never force-deletes: an approved draft keeps its guard, and the user
 /// demotes it with the mark-draft key first, exactly as the CLI asks. An
 /// in-flight draft (#0063) is refused by the same library check the CLI runs,
-/// now on the daemon's side of the socket.
+/// now on the daemon's side of the socket. A parse-skipped file (#0080) is
+/// named by its stem, and the daemon retires it as it retires any draft.
 fn delete_draft(app: &mut App, commands: &dyn Queries, id: &str) {
     let account = app.account_config.name.clone();
     match commands.call("draft.discard", json!({"account": account, "id": id})) {
         Ok(_) => {
             let selector = Selector::for_draft(&account, id);
             app.set_status(format!("Deleted {selector}"));
-            refresh_drafts_after_flip(app);
-        }
-        Err(e) => app.set_status_level(format!("Delete failed: {e:#}"), StatusLevel::Error),
-    }
-}
-
-/// Delete a parse-skipped draft by its path (#0080).
-///
-/// A skipped file has no index row and no `id:`, so there is nothing to address
-/// and no guard [`delete_draft`] runs can apply: the file the error row names is
-/// removed straight from disk, and the drafts refresh drops the row it stood
-/// for. It is the one branch of `d` that reaches no method, because none takes a
-/// path.
-fn delete_skip_file(app: &mut App, path: &std::path::Path) {
-    match std::fs::remove_file(path) {
-        Ok(()) => {
-            app.set_status(format!("Deleted {}", path.display()));
             refresh_drafts_after_flip(app);
         }
         Err(e) => app.set_status_level(format!("Delete failed: {e:#}"), StatusLevel::Error),

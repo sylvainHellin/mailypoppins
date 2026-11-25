@@ -2223,6 +2223,16 @@ async function answer(cmd: string, args: Record<string, unknown> = {}): Promise<
         const drafts = mock.drafts[account]?.drafts ?? [];
         const at = drafts.findIndex((d) => d.id === id);
         const selector = `mp://${account}/drafts/${id}`;
+        // An id no draft that parses has may be the stem of a skipped file,
+        // which the daemon retires with no status to guard.
+        const skipped = mock.drafts[account]?.skipped ?? [];
+        const skip = at < 0 ? skipped.findIndex((k) => stemOf(k.path) === id) : -1;
+        if (skip >= 0) {
+          skipped.splice(skip, 1);
+          emitEnvelope("state.remove", { resource: `draft:${account}/${id}` });
+          out.done.push({ account, id, selector, status: "invalid" });
+          continue;
+        }
         if (at < 0 || drafts[at].status === "approved") {
           const why = at < 0 ? `no draft matches ${selector}` : `${selector} is approved, a queued send`;
           out.failed.push({ id, error: refusedRow("draft.discard", why) });
