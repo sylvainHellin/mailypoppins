@@ -225,7 +225,7 @@ use mailypoppins::daemon::methods::message::{
 };
 use mailypoppins::store::read;
 
-use support::draft_fixture::Stash;
+use support::draft_fixture::{self, Stash};
 use support::mutation_fixture as fixture;
 use support::parity::{
     assert_byte_identical, graph_without_smtp_warning, mp_command, mp_no_daemon, oracle_command,
@@ -1041,6 +1041,88 @@ async fn draft_discard_refuses_what_it_cannot_find() {
     assert_eq!(unaddressed.code, INVALID_PARAMS);
 }
 
+/// The stem a draft that does not parse is listed under (`DraftSkip`, named
+/// by its file stem in the desktop and in the watcher's events) is an id
+/// `draft.discard` takes: the file leaves the drafts directory the way any
+/// discarded draft does, retired into `drafts/.retired/` with the `.html`
+/// companion beside it (`draft::retire_draft_files`), and the listing stops
+/// reporting the skip. A stem that names no file is still the plain miss.
+#[tokio::test]
+async fn draft_discard_retires_a_draft_that_does_not_parse_by_its_stem() {
+    let slice = Slice::start();
+    let dir = fixture::drafts_dir(slice.root(), fixture::ACCOUNT);
+    let file = draft_fixture::UNPARSEABLE_FILE;
+    let stem = file.trim_end_matches(".md");
+    let companion = format!("{stem}.html");
+    fs::write(dir.join(&companion), "<p>zitiert</p>").expect("write the html companion");
+    let mut conn = slice.connect().await;
+
+    let before = call(
+        &mut conn,
+        "draft.list",
+        json!({"account": fixture::ACCOUNT}),
+    )
+    .await;
+    assert_eq!(
+        before["skipped"].as_array().map(Vec::len),
+        Some(1),
+        "the fixture's unparseable draft is listed as a skip: {before}"
+    );
+
+    let result = within(
+        "draft.discard",
+        conn.call(
+            "draft.discard",
+            json!({"account": fixture::ACCOUNT, "id": stem}),
+        ),
+    )
+    .await
+    .unwrap_or_else(|e| {
+        panic!("draft.discard of the unparseable draft's stem {stem:?} was refused: {e:?}")
+    });
+    assert_eq!(result["account"], fixture::ACCOUNT);
+    assert_eq!(result["id"], stem);
+    assert_eq!(
+        result["selector"],
+        fixture::draft_selector(fixture::ACCOUNT, stem)
+    );
+
+    let left = tree(&dir);
+    for gone in [file, companion.as_str()] {
+        assert!(
+            !left.contains_key(Path::new(gone)),
+            "{gone} left the drafts directory: {:?}",
+            left.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            left.contains_key(&Path::new(mailypoppins::draft::RETIRED_DIR).join(gone)),
+            "{gone} is retired as a discarded draft is, not deleted: {:?}",
+            left.keys().collect::<Vec<_>>()
+        );
+    }
+
+    let after = call(
+        &mut conn,
+        "draft.list",
+        json!({"account": fixture::ACCOUNT}),
+    )
+    .await;
+    assert_eq!(
+        after["skipped"],
+        json!([]),
+        "a discarded file is no longer a skip"
+    );
+
+    let missing = call_err(
+        &mut conn,
+        "draft.discard",
+        json!({"account": fixture::ACCOUNT, "id": "gibt-es-nicht"}),
+    )
+    .await;
+    assert_eq!(missing.code, INVALID_PARAMS);
+    assert_eq!(data_of(&missing)["id"], "gibt-es-nicht");
+}
+
 /// The `--sent` sweep: one parameter of the same method, no selector, a count
 /// of what went and a list of what stayed.
 #[tokio::test]
@@ -1338,6 +1420,32 @@ fn mp_delete_of_a_draft_matches_byte_for_byte_and_file_for_file() {
     let unknown = format!("drafts/{}", fixture::UNKNOWN_DRAFT);
     let (routed, _) = slice.both_from_pristine(&["delete", &unknown]);
     assert_refused(&routed, DRAFT_NOT_FOUND);
+}
+
+/// `mp delete` of a draft that does not parse, named by the stem the listing
+/// gives it: routed only, because the pre-daemon binary never could, and the
+/// file leaves the drafts directory.
+#[test]
+fn mp_delete_takes_a_draft_that_does_not_parse_by_its_stem() {
+    let slice = Slice::start();
+    let file = draft_fixture::UNPARSEABLE_FILE;
+    let stem = file.trim_end_matches(".md");
+    let selector = fixture::draft_selector(fixture::ACCOUNT, stem);
+
+    let routed = slice.routed(&["-A", fixture::ACCOUNT, "delete", &selector]);
+    assert_eq!(
+        routed.status.code(),
+        Some(0),
+        "`mp delete {selector}` succeeds: {}",
+        stderr(&routed)
+    );
+    assert_eq!(stdout(&routed), format!("\u{2713} deleted {selector}\n"));
+    assert!(
+        !fixture::drafts_dir(slice.root(), fixture::ACCOUNT)
+            .join(file)
+            .exists(),
+        "the file is gone from the drafts directory"
+    );
 }
 
 /// The `--sent` sweep, on an account that has one and on an account that has

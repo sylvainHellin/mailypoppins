@@ -360,9 +360,9 @@ describe("mutation keys (the TUI's)", () => {
     expect(callsOf("message_delete")).toEqual([]);
   });
 
-  it("d on a draft that does not parse names the file to delete by hand and calls nothing", async () => {
-    // draft.discard resolves an id against the drafts that parse, so the
-    // daemon answers -32602 for a skipped file's stem, and no method takes a path.
+  it("d on a draft that does not parse discards it by its stem after the confirmation", async () => {
+    // The listing names a skipped file by its stem, and draft.discard takes
+    // that stem as the id, as the approve path does.
     const { user } = renderApp();
     await shellReady();
     mock.drafts.work.skipped = [{ path: "/fixture/work/drafts/broken.md", error: "line 2: mapping values are not allowed here" }];
@@ -371,26 +371,27 @@ describe("mutation keys (the TUI's)", () => {
     await waitFor(() => expect(lastRow(list)).toHaveAccessibleName(/broken/));
     await user.keyboard("G");
     await user.keyboard("d");
-    expect(
-      await screen.findByText("This file does not parse as a draft; delete /fixture/work/drafts/broken.md by hand"),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(callsOf("draft_discard")).toEqual([]);
-    expect(lastRow(list)).toHaveAccessibleName(/broken/);
+    expect(await screen.findByRole("dialog", { name: "Delete this email?" })).toBeInTheDocument();
+    expect(screen.queryByText(/by hand/)).toBeNull();
+    await user.keyboard("y");
+    await waitFor(() => expect(callsOf("draft_discard")).toEqual([{ account: "work", ids: ["broken"] }]));
+    expect(callsOf("message_delete")).toEqual([]);
 
-    // Marked with drafts that parse, the batch is refused whole and names the files.
-    mock.drafts.work.skipped.push({ path: "/fixture/work/drafts/torn.md", error: "line 1: did not find expected key" });
+    // Marked with drafts that parse, the batch confirms once and discards
+    // the skipped files by their stems beside the drafts that parse.
+    mock.drafts.work.skipped = [
+      { path: "/fixture/work/drafts/broken.md", error: "line 2: mapping values are not allowed here" },
+      { path: "/fixture/work/drafts/torn.md", error: "line 1: did not find expected key" },
+    ];
     act(() => emitEnvelope("draft.invalid", { account: "work", id: "torn", path: "/fixture/work/drafts/torn.md", diagnostics: [] }));
     await waitFor(() => expect(lastRow(list)).toHaveAccessibleName(/torn/));
     await user.keyboard("{Control>}a{/Control}");
     await user.keyboard("d");
-    expect(
-      await screen.findByText(
-        "2 files do not parse as drafts; delete them by hand: /fixture/work/drafts/broken.md, /fixture/work/drafts/torn.md",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(callsOf("draft_discard")).toEqual([]);
+    expect(await screen.findByRole("dialog", { name: /^Delete \d+ emails\?$/ })).toBeInTheDocument();
+    expect(screen.queryByText(/by hand/)).toBeNull();
+    await user.keyboard("y");
+    await waitFor(() => expect(callsOf("draft_discard")).toHaveLength(2));
+    expect(callsOf("draft_discard")[1]).toEqual({ account: "work", ids: expect.arrayContaining(["broken", "torn"]) });
   });
 
   it("ss and sS start a quick and a full sync of the selected account", async () => {
