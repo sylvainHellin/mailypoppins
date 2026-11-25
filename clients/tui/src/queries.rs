@@ -217,11 +217,27 @@ fn entries_from_rows(account: &str, mailbox: &str, rows: Vec<MessageListRow>) ->
 /// A `draft.list` answer as list rows, in the order the Drafts mailbox shows
 /// them: the files that would not parse first (#0080), then the index's own
 /// order (newest created first, ties by id).
+///
+/// A skip whose file stem is the id of a listed draft is not shown: `d` on a
+/// skip discards it by that stem, and `draft.discard` resolves a draft that
+/// parses first, so the row would retire the other draft. The desktop's
+/// `draftItems` hides the same skip.
 fn decode_drafts(answer: &Value) -> Result<Vec<EmailEntry>> {
     let listing = wire::decode_draft_listing(answer)?;
-    let skipped = listing.skipped.into_iter().map(entry_from_skip);
+    let ids: std::collections::HashSet<&str> =
+        listing.drafts.iter().map(|d| d.id.as_str()).collect();
+    let skipped: Vec<EmailEntry> = listing
+        .skipped
+        .into_iter()
+        .filter(|skip| {
+            std::path::Path::new(&skip.path)
+                .file_stem()
+                .is_none_or(|stem| !ids.contains(stem.to_string_lossy().as_ref()))
+        })
+        .map(entry_from_skip)
+        .collect();
     let rows = listing.drafts.into_iter().map(entry_from_draft);
-    Ok(skipped.chain(rows).collect())
+    Ok(skipped.into_iter().chain(rows).collect())
 }
 
 // ---------------------------------------------------------------------------

@@ -572,6 +572,39 @@ fn an_unparseable_draft_still_lists_through_the_daemon() {
     );
 }
 
+/// A skip whose file stem is the id of a draft that parses is not listed: the
+/// stem is the id `d` discards a skip by, and `draft.discard` resolves a draft
+/// that parses first, so the row would retire the other draft. The desktop's
+/// `draftItems` hides the same skip.
+#[test]
+fn a_skip_whose_stem_is_a_listed_draft_id_is_not_listed() {
+    let fixture = Fixture::new();
+    write_draft(
+        "2024-01-02-good",
+        "---\nid: kaputt\nto: a@example.com\nsubject: Good\nstatus: draft\n---\n\ngood\n",
+    );
+    write_draft("kaputt", "no frontmatter at all\n");
+    write_draft("2024-01-03-broken", "no frontmatter at all\n");
+
+    let daemon = list_emails(&fixture, ACCOUNT, crate::selector::DRAFTS_MAILBOX)
+        .expect("the daemon lists drafts");
+    let skips: Vec<&str> = daemon
+        .iter()
+        .filter_map(|entry| entry.skip.as_ref().map(|skip| skip.path.as_str()))
+        .collect();
+    assert_eq!(skips.len(), 1, "one skip row is listed: {skips:?}");
+    assert!(
+        skips[0].ends_with("2024-01-03-broken.md"),
+        "the skip without a colliding stem is the one listed: {skips:?}",
+    );
+    assert!(
+        daemon
+            .iter()
+            .any(|entry| entry.draft_id.as_deref() == Some("kaputt")),
+        "the draft that parses is still listed",
+    );
+}
+
 // ---------------------------------------------------------------------------
 // (d) row deltas over the held list
 // ---------------------------------------------------------------------------
