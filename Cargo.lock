@@ -2028,6 +2028,7 @@ dependencies = [
  "mp-core",
  "mp-protocol",
  "mp-tui",
+ "native-tls",
  "nucleo-matcher",
  "openssl",
  "percent-encoding",

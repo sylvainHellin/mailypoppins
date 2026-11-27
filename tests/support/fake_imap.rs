@@ -5,8 +5,9 @@
 //! The client is TLS-only: port 993 is implicit TLS and every other port is
 //! STARTTLS (`crate::imap_client::open_imap_session`), so a plaintext listener
 //! never reaches LOGIN. This one speaks STARTTLS on a free localhost port with
-//! a throwaway self-signed identity, `fake_imap.p12` beside this file (CN
-//! `localhost`, SAN `127.0.0.1`, valid until 2126), which an account reaches
+//! a throwaway self-signed identity, `fake_imap.cert.pem` and
+//! `fake_imap.key.pem` beside this file (CN `localhost`, SAN `127.0.0.1`,
+//! valid until 2126), which an account reaches
 //! with `accept_invalid_certs = true`, allowed for a loopback host only.
 //!
 //! What it answers a LOGIN with is its [`LoginPolicy`], which a test switches
@@ -80,9 +81,25 @@ use std::sync::{Arc, Mutex};
 use async_std::net::{TcpListener, TcpStream};
 use futures::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-/// The identity the server presents, and its export password.
-const IDENTITY: &[u8] = include_bytes!("fake_imap.p12");
-const IDENTITY_PASSWORD: &str = "mailypoppins";
+/// The identity the server presents: its certificate and its PKCS#8 key.
+///
+/// PEM, not a PKCS#12 bundle: on macOS native-tls 0.2.14 imports every
+/// PKCS#12 into one keychain per process and drops its lock before the
+/// import, so two fakes starting at once fail with `OSStatus -26276`, while
+/// `Identity::from_pkcs8` builds a keychain of its own on each call.
+const CERTIFICATE: &[u8] = include_bytes!("fake_imap.cert.pem");
+const KEY: &[u8] = include_bytes!("fake_imap.key.pem");
+
+/// The acceptor for [`CERTIFICATE`], built on the caller's thread so a
+/// failure to load it fails the test rather than leaves a server that never
+/// answers.
+fn acceptor() -> async_native_tls::TlsAcceptor {
+    let identity =
+        native_tls::Identity::from_pkcs8(CERTIFICATE, KEY).expect("the fake's identity loads");
+    native_tls::TlsAcceptor::new(identity)
+        .expect("the fake's acceptor builds")
+        .into()
+}
 
 /// The answer to a refused LOGIN, verbatim from the server of PERSO-296.
 pub const LOGIN_FAILED: &str = "NO [AUTHENTICATIONFAILED] LOGIN failed.";
@@ -360,11 +377,9 @@ impl RejectingImapServer {
             searches: Mutex::new(Vec::new()),
         });
         let served = Arc::clone(&shared);
+        let acceptor = acceptor();
         std::thread::spawn(move || {
             async_std::task::block_on(async move {
-                let acceptor = async_native_tls::TlsAcceptor::new(IDENTITY, IDENTITY_PASSWORD)
-                    .await
-                    .expect("the fake's identity loads");
                 let listener = TcpListener::from(listener);
                 loop {
                     let Ok((stream, _)) = listener.accept().await else {
@@ -1151,7 +1166,7 @@ async fn serve(
                 let filed = !answer.starts_with(format!("{tag} NO").as_bytes());
                 let hang_up = shared
                     .append_hangups
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                     .is_ok();
                 if filed && hang_up {
                     return tls.get_ref().get_ref().shutdown(std::net::Shutdown::Both);

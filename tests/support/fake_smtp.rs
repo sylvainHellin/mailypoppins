@@ -4,7 +4,7 @@
 //! `send::build_smtp_transport` is TLS-only: port 465 is implicit TLS and every
 //! other port is STARTTLS. This server speaks STARTTLS (RFC 3207) on a free
 //! localhost port with the throwaway identity [`super::fake_imap`] presents
-//! (`fake_imap.p12`, CN `localhost`, SAN `127.0.0.1`), which an account reaches
+//! (`fake_imap.cert.pem`, CN `localhost`, SAN `127.0.0.1`), which an account reaches
 //! with `accept_invalid_certs = true`, allowed for a loopback host only. The
 //! implicit-TLS branch is chosen by port 465 alone, which a test cannot bind,
 //! so it is out of reach.
@@ -37,10 +37,22 @@ use async_std::net::{TcpListener, TcpStream};
 use base64::Engine;
 use futures::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-/// The identity the server presents, and its export password: the fake IMAP
-/// server's, so the repository carries one throwaway certificate.
-const IDENTITY: &[u8] = include_bytes!("fake_imap.p12");
-const IDENTITY_PASSWORD: &str = "mailypoppins";
+/// The identity the server presents, the fake IMAP server's, so the
+/// repository carries one throwaway certificate. PEM rather than PKCS#12 for
+/// the reason that server gives: two PKCS#12 imports at once fail on macOS.
+const CERTIFICATE: &[u8] = include_bytes!("fake_imap.cert.pem");
+const KEY: &[u8] = include_bytes!("fake_imap.key.pem");
+
+/// The acceptor for [`CERTIFICATE`], built on the caller's thread so a
+/// failure to load it fails the test rather than leaves a server that never
+/// answers.
+fn acceptor() -> async_native_tls::TlsAcceptor {
+    let identity =
+        native_tls::Identity::from_pkcs8(CERTIFICATE, KEY).expect("the fake's identity loads");
+    native_tls::TlsAcceptor::new(identity)
+        .expect("the fake's acceptor builds")
+        .into()
+}
 
 /// One login the server was given, whatever it answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,11 +199,9 @@ impl RecordingSmtpServer {
         let port = listener.local_addr().expect("its address").port();
         let shared = Arc::new(Shared::default());
         let served = Arc::clone(&shared);
+        let acceptor = acceptor();
         std::thread::spawn(move || {
             async_std::task::block_on(async move {
-                let acceptor = async_native_tls::TlsAcceptor::new(IDENTITY, IDENTITY_PASSWORD)
-                    .await
-                    .expect("the fake's identity loads");
                 let listener = TcpListener::from(listener);
                 loop {
                     let Ok((stream, _)) = listener.accept().await else {

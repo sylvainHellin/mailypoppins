@@ -3962,3 +3962,12 @@ cargo clippy --workspace --all-targets turns the test-support feature on in mp-t
 `the_layouts_ask_calendar_view_for_their_days` seeds its meeting at today + 2 and expected `w` to ask for today's week, so it passed Monday to Friday and failed every Saturday and Sunday.
 `w`, `d` and `a` (`calendar_set_layout`) re-anchor on the day under the agenda cursor, which opens on that meeting, so the expected days must come from the cursor's entry, not from today.
 The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the `t` key read `Utc::now()`), so a fixture placed N days out must derive every expected date from the seeded day.
+
+## The test suite on macOS (2026-11-27)
+
+- native-tls 0.2.14 imports every PKCS#12 identity on macOS into one temporary keychain per process and drops its lock before the import, so two fakes starting at once fail with `OSStatus -26276` (7 of 8 concurrent loads in a probe).
+  The fakes load a PEM identity with `Identity::from_pkcs8` instead, which builds a keychain per call; native-tls 0.2.15 and later hold the lock, but also raise the default minimum TLS version to 1.2.
+- A fake built its acceptor on its own server thread, so a failed load left a port nothing answered on, and the test failed later on a refused connect; the fakes now build it in `start()` and the test fails on the load itself.
+- macOS's default open-file limit of 256 is too low for `cargo test --lib`: the TUI tests fail with "Too many open files" until `ulimit -n 8192`.
+- A suite that runs the parity oracle (`tests/support/parity.rs`), such as `tests/daemon_admin_slice.rs`, builds it from the `pre-daemon` git tag, so it fails in the Amp cloud Mac's mirror, which is no git checkout, unless `MP_ORACLE_BIN` names a built oracle.
+- CI's clippy runs the newest stable Rust, which can deprecate what an older local toolchain still accepts: Rust 1.99 deprecates `Atomic*::fetch_update` for `try_update`, which 1.96 already has.

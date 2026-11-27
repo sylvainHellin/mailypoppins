@@ -126,6 +126,10 @@ mp-tui = { path = "clients/tui", features = ["test-support"] }
 # clock once a fake SMTP server falls silent, so a submission's deadline fires
 # without waiting it out in wall-clock time (PERSO-342).
 tokio = { version = "1", features = ["test-util"] }
+# The fake IMAP and SMTP servers build their TLS acceptor from a PEM identity
+# (`Identity::from_pkcs8`), which async-native-tls does not wrap. The version
+# is the one async-native-tls and lettre already pull in.
+native-tls = "0.2"
 
 # Line tables keep file:line in backtraces but drop full debug info: test binaries
 # shrink several-fold, and cargo never deletes stale ones from target/debug.
