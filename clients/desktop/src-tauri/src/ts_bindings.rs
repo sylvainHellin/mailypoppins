@@ -16,7 +16,7 @@ use ts_rs::{Config, TS};
 
 use crate::{
     agent, attachments, calendar, commands, configuration, connector, contacts, editor, error,
-    reminders, session, settings, signatures, terminal, updates,
+    new_mail, reminders, session, settings, signatures, terminal, updates,
 };
 
 /// Exports each listed type, and its dependencies, into `$cfg`'s directory.
@@ -98,6 +98,7 @@ fn export_into(dir: &Path) -> usize {
         calendar::InviteCard,
         calendar::InviteRefusal,
         reminders::ReminderTarget,
+        new_mail::MailTarget,
         contacts::ContactRow,
         contacts::ContactSearch,
         contacts::ContactRebuilt,

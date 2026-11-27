@@ -5,7 +5,7 @@
 import { useEffect, useRef, type Dispatch } from "react";
 import * as cmd from "@/lib/commands";
 import { asGuiError, type GuiEvent } from "@/lib/gui-types";
-import { onMenu, onReminderOpen, subscribe } from "@/lib/events";
+import { onMailOpen, onMenu, onReminderOpen, subscribe } from "@/lib/events";
 import type { Action } from "@/app/reducer";
 import { accountNames, isStale, listsConversations, readerKey, type AppState } from "@/app/state";
 import { refusalsWanted } from "@/app/rsvp";
@@ -38,10 +38,14 @@ export function useBoot(dispatch: Dispatch<Action>, onMenuItem: (id: string) => 
     const unlistenReminder = onReminderOpen((target) => {
       if (live) dispatch({ type: "reminder_open", ...target });
     }).catch(() => undefined);
+    const unlistenMail = onMailOpen((target) => {
+      if (live) dispatch({ type: "mail_open", account: target.account });
+    }).catch(() => undefined);
     return () => {
       live = false;
       void unlisten.then((f) => f?.());
       void unlistenReminder.then((f) => f?.());
+      void unlistenMail.then((f) => f?.());
     };
   }, [dispatch]);
 }

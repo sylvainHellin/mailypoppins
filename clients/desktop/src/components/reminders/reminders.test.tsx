@@ -114,3 +114,21 @@ describe("the reminder banner", () => {
     await waitFor(() => expect(mock.testNotifications).toBe(1));
   });
 });
+
+describe("a new-mail notification click (PERSO-305)", () => {
+  const current = () =>
+    screen.getByRole("navigation", { name: "Accounts and mailboxes" }).querySelector('[aria-current="page"]')?.getAttribute("data-mailbox");
+
+  it("shows the account's Inbox in the Mail view, the list focused, from any view", async () => {
+    renderApp();
+    await shellReady();
+    expect(current()).toBe("work/inbox");
+    act(() => emitAppEvent("reminder:open", { account: "work", event: "e", start: "2026-07-02T09:00:00+02:00" }));
+    await waitFor(() => expect(document.querySelector('[data-view="calendar"]')).not.toBeNull());
+
+    act(() => emitAppEvent("mail:open", { account: "home" }));
+    await waitFor(() => expect(document.querySelector('[data-view="calendar"]')).toBeNull());
+    await waitFor(() => expect(current()).toBe("home/inbox"));
+    expect(document.querySelector('[data-pane="list"]')).toHaveAttribute("data-focused", "true");
+  });
+});

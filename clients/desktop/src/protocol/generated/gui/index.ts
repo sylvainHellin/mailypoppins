@@ -51,6 +51,7 @@ export type { InviteRefusal } from "./InviteRefusal";
 export type { LocalSearchAnswer } from "./LocalSearchAnswer";
 export type { LocalSearchHit } from "./LocalSearchHit";
 export type { LocalSearchParams } from "./LocalSearchParams";
+export type { MailTarget } from "./MailTarget";
 export type { MailboxInfo } from "./MailboxInfo";
 export type { MailboxKind } from "./MailboxKind";
 export type { MailboxListing } from "./MailboxListing";

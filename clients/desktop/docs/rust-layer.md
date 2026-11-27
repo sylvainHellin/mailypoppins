@@ -442,7 +442,7 @@ Snooze and Dismiss live in the frontend's reminder banner, which lists every wai
 
 `src/new_mail.rs` raises the new-mail notification the same way (PERSO-186): a `mail.arrived` whose `presenter_connection` is this app's connection is one notification, titled `New email (<account>)`, its body `sender: subject` for one message and `N new emails` for several (`mp_core::notify::format_new_mail_notification`, the TUI's text).
 The daemon has already chosen the mail: unread, still in the Inbox once the blocked senders and the hooks ran, from neither a blocked sender nor the account itself, and none of a first sync's backlog; the layer filters nothing.
-A click on its body (`tap`, with `{account}` under the extra key `mail`) brings the main window forward and opens nothing; the `notifications` key of `config.toml` is the TUI's and is not read here.
+A click on its body (`tap`, with the `MailTarget` `{account}` under the extra key `mail`) shows, unminimizes and focuses the main window and emits the app event `mail:open` with it, and the frontend shows that account's Inbox in the Mail view with the list focused (PERSO-305); the `notifications` key of `config.toml` is the TUI's and is not read here.
 
 ## The contacts
 

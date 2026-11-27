@@ -142,15 +142,22 @@ fn to_open(target: ReminderTarget) -> Option<ReminderTarget> {
 }
 
 /// Handle the clicks on this app's notifications: the window comes forward
-/// on the reminder's event, and on its own for new mail
+/// on the reminder's event, and on the account's Inbox for new mail
 /// ([`crate::new_mail`]). Registered once, before the first notification,
 /// since the plugin reports nothing about one shown before a handler existed.
 pub fn install<R: Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
     let registered = app.notification().on_action(move |performed| {
-        if crate::new_mail::is_new_mail(performed) {
+        if let Some(target) = crate::new_mail::clicked(performed) {
             bring_forward(&handle);
-            return tracing::info!("[mail] a new-mail notification brought the window forward");
+            tracing::info!(
+                "[mail] a new-mail notification opened {}'s Inbox",
+                target.account
+            );
+            if let Err(e) = handle.emit(crate::new_mail::OPEN_EVENT, target) {
+                tracing::warn!("[mail] could not ask the window to open the Inbox: {e}");
+            }
+            return;
         }
         let Some(target) = clicked(performed) else {
             return;

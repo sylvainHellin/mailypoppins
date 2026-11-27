@@ -481,6 +481,7 @@ export type Action =
   | { type: "reminders_failed"; gen: number; error: GuiError }
   | { type: "reminder_decided"; account: string; event: string }
   | { type: "reminder_open"; account: string; event: string; start: string }
+  | { type: "mail_open"; account: string }
   /** The event card's "Open mail": the invitation mail in the Mail view. */
   | { type: "open_event_mail"; account: string; mailbox: string; row_id: number; selector: string }
   // The invitations (app/rsvp.ts): the reader's cards, the New invitation form's Graph refusal, the answers.
@@ -2436,6 +2437,14 @@ function reduce(s: AppState, a: Action): AppState {
       return reminderDecided(s, a.account, a.event);
     case "reminder_open":
       return openReminderEvent(reducer(s, { type: "switch_view", view: "calendar" }), a.account, a.event, a.start);
+    case "mail_open": {
+      // A click on a new-mail notification (PERSO-305): the Mail view on the
+      // account's Inbox, the list focused; an account the window does not
+      // know (removed since) has no mailbox and only brings the Mail view.
+      const mail = reduce(s, { type: "switch_view", view: "mail" });
+      const inbox = defaultMailbox(mail, a.account);
+      return inbox === null ? mail : reduce(mail, { type: "select_mailbox", account: a.account, slug: inbox, focus: "list" });
+    }
     case "calendar_refresh":
       return refreshCalendar(s);
     case "open_event_mail": {

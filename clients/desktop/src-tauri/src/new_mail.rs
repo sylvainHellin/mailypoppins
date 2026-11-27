@@ -10,9 +10,10 @@
 //! one message and a count for several, the text the TUI shows
 //! ([`mp_core::notify::format_new_mail_notification`]).
 //!
-//! A click on its body brings the main window forward and opens nothing
-//! ([`is_new_mail`], which [`crate::reminders::install`] reads); macOS shows
-//! no banner for the frontmost app, and its Focus modes and the app's
+//! A click on its body brings the main window forward on that account's Inbox
+//! (PERSO-305): [`clicked`], which [`crate::reminders::install`] reads, names
+//! the account, and the frontend opens it on [`OPEN_EVENT`]. macOS shows no
+//! banner for the frontmost app, and its Focus modes and the app's
 //! notification settings are the user's way to silence it.
 
 use serde::{Deserialize, Serialize};
@@ -22,14 +23,20 @@ use tauri_plugin_notification::NotificationExt;
 use mp_protocol::events::{MailArrived, KIND_MAIL_ARRIVED};
 use mp_protocol::EventEnvelope;
 
+/// The app event a click on a new-mail notification emits, with a
+/// [`MailTarget`]: the frontend shows that account's Inbox.
+pub const OPEN_EVENT: &str = "mail:open";
+
 /// The key of the extra payload that marks a new-mail notification.
 const EXTRA: &str = "mail";
 
-/// What a new-mail notification carries in its extra payload: the account
-/// whose mail it announced.
+/// What a new-mail notification carries in its extra payload and the
+/// [`OPEN_EVENT`] it emits: the account whose mail it announced.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct MailTarget {
-    account: String,
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export_to = "gui/"))]
+pub struct MailTarget {
+    pub account: String,
 }
 
 /// Whether `arrived` is this app's to notify: the daemon names `connection`,
@@ -84,12 +91,14 @@ pub fn on_event<R: Runtime>(app: &AppHandle<R>, connection: Option<u64>, event: 
     }
 }
 
-/// Whether a click names a new-mail notification.
-pub fn is_new_mail(performed: &tauri_plugin_notification::ActionPerformed) -> bool {
-    performed.action_id() == "tap"
-        && performed
-            .notification()
-            .is_some_and(|notification| notification.extra().contains_key(EXTRA))
+/// The account a click on a new-mail notification's body names; `None` for a
+/// dismissal and for any other notification.
+pub fn clicked(performed: &tauri_plugin_notification::ActionPerformed) -> Option<MailTarget> {
+    if performed.action_id() != "tap" {
+        return None;
+    }
+    let extra = performed.notification()?.extra().get(EXTRA)?.clone();
+    serde_json::from_value(extra).ok()
 }
 
 #[cfg(test)]
@@ -146,10 +155,10 @@ mod tests {
         assert_eq!(text(&arrived(&[])), None);
     }
 
-    /// A click on a new-mail notification's body is recognised; a dismissal
-    /// and a click on a reminder's are not.
+    /// A click on a new-mail notification's body names its account; a
+    /// dismissal and a click on a reminder's name none.
     #[test]
-    fn a_click_on_new_mail_is_recognised() {
+    fn a_click_on_new_mail_names_its_account() {
         let performed = |action: &str, extra: serde_json::Value| {
             serde_json::from_value::<tauri_plugin_notification::ActionPerformed>(
                 serde_json::json!({
@@ -160,11 +169,19 @@ mod tests {
             .unwrap()
         };
         let mail = serde_json::json!({"mail": {"account": "evoqs"}});
-        assert!(is_new_mail(&performed("tap", mail.clone())));
-        assert!(!is_new_mail(&performed("dismiss", mail)));
-        assert!(!is_new_mail(&performed(
-            "tap",
-            serde_json::json!({"reminder": {"account": "evoqs", "event": "e", "start": ""}})
-        )));
+        assert_eq!(
+            clicked(&performed("tap", mail.clone())),
+            Some(MailTarget {
+                account: "evoqs".into()
+            })
+        );
+        assert_eq!(clicked(&performed("dismiss", mail)), None);
+        assert_eq!(
+            clicked(&performed(
+                "tap",
+                serde_json::json!({"reminder": {"account": "evoqs", "event": "e", "start": ""}})
+            )),
+            None
+        );
     }
 }
