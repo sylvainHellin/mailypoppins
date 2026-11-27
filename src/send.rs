@@ -6271,11 +6271,30 @@ mod smtp_durability_tests {
         login
     }
 
+    /// A localhost port whose connects never complete: the kernel drops the
+    /// SYN of every connect, as a black-holed host does, for as long as the
+    /// returned guard lives. On macOS that is a socket bound and never
+    /// listened on; a full listen queue resets a connect there, and
+    /// `listen(0)` queues `somaxconn` connects anyway.
+    #[cfg(target_os = "macos")]
+    fn black_holed_port() -> (u16, tokio::net::TcpSocket) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = socket.local_addr().unwrap();
+        let probe =
+            std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200))
+                .expect_err("a connect to the port never completes");
+        assert_eq!(probe.kind(), std::io::ErrorKind::TimedOut, "{probe}");
+        (addr.port(), socket)
+    }
+
     /// A localhost port whose connects never complete: a listener with no
     /// backlog that accepts nothing, its queue filled, so the kernel drops
-    /// the SYN of every later connect as a black-holed host does. The
-    /// returned sockets keep it so.
-    fn black_holed_port() -> (u16, Vec<std::net::TcpStream>, tokio::net::TcpListener) {
+    /// the SYN of every later connect as a black-holed host does. Linux
+    /// refuses a connect to a socket bound and never listened on, the macOS
+    /// black hole. The returned sockets keep it so.
+    #[cfg(not(target_os = "macos"))]
+    fn black_holed_port() -> (u16, (Vec<std::net::TcpStream>, tokio::net::TcpListener)) {
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let listener = socket.listen(0).unwrap();
@@ -6290,7 +6309,7 @@ mod smtp_durability_tests {
             }
             assert!(queued.len() < 16, "the backlog never filled");
         }
-        (addr.port(), queued, listener)
+        (addr.port(), (queued, listener))
     }
 
     /// PERSO-296: an SMTP connect that never completes fails at the
@@ -6302,7 +6321,7 @@ mod smtp_durability_tests {
     #[tokio::test]
     async fn an_smtp_connect_that_never_completes_is_no_step_of_the_hold() {
         use crate::login_gate;
-        let (port, _queued, _listener) = black_holed_port();
+        let (port, _black_hole) = black_holed_port();
         let config = refused_config(port);
         let login = refused_and_released(&config);
 

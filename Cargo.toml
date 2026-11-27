@@ -130,6 +130,9 @@ tokio = { version = "1", features = ["test-util"] }
 # (`Identity::from_pkcs8`), which async-native-tls does not wrap. The version
 # is the one async-native-tls and lettre already pull in.
 native-tls = "0.2"
+# `ClosedPort` binds a socket before connecting it, which `std` cannot do and
+# tokio does only asynchronously. The version is the one tokio already pulls in.
+socket2 = "0.6"
 
 # Line tables keep file:line in backtraces but drop full debug info: test binaries
 # shrink several-fold, and cargo never deletes stale ones from target/debug.

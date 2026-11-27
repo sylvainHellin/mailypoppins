@@ -3942,7 +3942,7 @@ cargo clippy --workspace --all-targets turns the test-support feature on in mp-t
 
 ## A test's closed port has to stay bound (2026-11-20, PERSO-342)
 
-- A test that needs a localhost port nothing listens on holds a `ClosedPort` (`tests/support/closed_port.rs`): a socket bound without `listen()` and without `SO_REUSEADDR` is refused at once and never handed to another bind of port 0, whereas a port bound and dropped goes to the next fake that binds port 0, which then answers the connect.
+- A test that needs a localhost port nothing listens on holds a `ClosedPort` (`tests/support/closed_port.rs`): a socket bound without `SO_REUSEADDR` and connected out to a listener of its own is refused at once and never handed to another bind of port 0, whereas a port bound and dropped goes to the next fake that binds port 0, which then answers the connect. Why it connects: see "Loopback sockets differ on macOS" below.
 - A flaky "refused" test that fails with the send delivered, and a neighbour fake counting one message too many, is this race and has nothing to do with timing; the log of the failing run names both tests.
 - A deadline test pauses tokio's clock only once the fake has fallen silent (greeting, AUTH or message recorded), so no bytes are in flight when time stops; the idle runtime then jumps to the earliest timer, and a hang guard started before the pause still fails the test.
 
@@ -3971,3 +3971,12 @@ The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the
 - macOS's default open-file limit of 256 is too low for `cargo test --lib`: the TUI tests fail with "Too many open files" until `ulimit -n 8192`.
 - A suite that runs the parity oracle (`tests/support/parity.rs`), such as `tests/daemon_admin_slice.rs`, builds it from the `pre-daemon` git tag, so it fails in the Amp cloud Mac's mirror, which is no git checkout, unless `MP_ORACLE_BIN` names a built oracle.
 - CI's clippy runs the newest stable Rust, which can deprecate what an older local toolchain still accepts: Rust 1.99 deprecates `Atomic*::fetch_update` for `try_update`, which 1.96 already has.
+
+## Loopback sockets differ on macOS (2026-11-27)
+
+- A SYN to a localhost port bound and never listened on is refused at once on Linux and dropped on macOS, where the connect waits out its timeout ("the SMTP server did not answer in time").
+- A listener with a full queue is the opposite: Linux drops the SYN, macOS resets the connect, and `listen(0)` queues `kern.ipc.somaxconn` (128) connects on macOS.
+- So `ClosedPort` connects its bound socket out to a listener of its own: with a peer, no incoming SYN matches it, and both systems refuse at once.
+  A socket connecting to its own port, the obvious way to give it a peer, is `EINVAL` on macOS.
+- macOS lets an explicit bind with `SO_REUSEADDR` take a port held that way, but its bind of port 0 never hands the port out (measured on macOS 27 by holding every other ephemeral port), and port 0 is how every fake gets its port.
+- `black_holed_port` in `src/send.rs` is a bound, unlistened socket on macOS and a filled `listen(0)` queue elsewhere; each checks that a connect to it times out before it returns.

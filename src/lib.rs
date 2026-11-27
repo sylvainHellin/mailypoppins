@@ -74,14 +74,21 @@ mod closed_port_tests {
     use crate::closed_port::ClosedPort;
     use std::io::ErrorKind;
 
-    /// The port refuses a connect, and no listener can take it while the
-    /// guard lives, not even one bound with `SO_REUSEADDR` as `std`'s is.
+    /// The port refuses a connect at once, and a bind of it is refused while
+    /// the guard lives. The bind here is without `SO_REUSEADDR`: macOS lets
+    /// an explicit bind with it through, as `std`'s listener sets it, but
+    /// still never hands the port to a bind of port 0, the only way a fake
+    /// gets its port (measured on macOS 27 by holding every other ephemeral
+    /// port, with and without the option).
     #[test]
     fn a_closed_port_refuses_and_is_never_handed_out() {
         let closed = ClosedPort::bind();
-        let refused = std::net::TcpStream::connect(closed.addr()).expect_err("refused");
+        let refused =
+            std::net::TcpStream::connect_timeout(&closed.addr(), std::time::Duration::from_secs(2))
+                .expect_err("refused");
         assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
-        let taken = std::net::TcpListener::bind(closed.addr()).expect_err("in use");
+        let socket = tokio::net::TcpSocket::new_v4().expect("a TCP socket");
+        let taken = socket.bind(closed.addr()).expect_err("in use");
         assert_eq!(taken.kind(), ErrorKind::AddrInUse);
     }
 }

@@ -2045,6 +2045,7 @@ dependencies = [
  "sha2",
  "shellexpand",
  "simplelog",
+ "socket2",
  "tempfile",
  "time",
  "tokio",
