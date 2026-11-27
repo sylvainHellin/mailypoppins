@@ -872,8 +872,7 @@ fn prompt_input(prompt: &str, default: &str) -> Result<String> {
         print!("{prompt} [{default}]: ");
     }
     io::stdout().flush()?;
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
+    let input = read_answer()?;
     let trimmed = input.trim();
     Ok(if trimmed.is_empty() {
         default.to_string()
@@ -894,15 +893,28 @@ fn read_password(prompt: &str) -> Result<String> {
     }
     print!("{prompt}: ");
     io::stdout().flush()?;
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-    Ok(input.trim_end_matches(['\r', '\n']).to_string())
+    Ok(read_answer()?.trim_end_matches(['\r', '\n']).to_string())
 }
 
-/// A `[Y/n]` or `[y/N]` answer; Enter is `default`.
+/// One line of stdin, an error once stdin is closed: a wizard answered
+/// through a pipe that ran out would otherwise take the default of every
+/// later prompt, and a prompt asked again after a failure (a refused
+/// password, a mailbox name already taken) would loop for ever.
+fn read_answer() -> Result<String> {
+    let mut input = String::new();
+    if io::stdin().read_line(&mut input)? == 0 {
+        return Err(anyhow!("stdin closed before the setup was answered"));
+    }
+    Ok(input)
+}
+
+/// A `[Y/n]` or `[y/N]` answer; Enter is `default`, and a closed stdin is
+/// no, the answer that stops ("Overwrite?" cancels, "Retry?" gives up).
 fn yes_no(default: bool) -> Result<bool> {
     let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
+    if io::stdin().read_line(&mut input)? == 0 {
+        return Ok(false);
+    }
     Ok(match input.trim().to_lowercase().as_str() {
         "y" | "yes" => true,
         "n" | "no" => false,

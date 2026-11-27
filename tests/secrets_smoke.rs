@@ -47,6 +47,7 @@ use std::path::Path;
 use std::process::{Output, Stdio};
 use std::time::Instant;
 
+use support::closed_port::ClosedPort;
 use support::fake_imap::{FakeFolder, LoginPolicy, RejectingImapServer};
 use support::fake_smtp::{RecordingSmtpServer, SmtpLogin};
 use support::parity::{mp_command, DaemonFixture, DEADLINE, TICK};
@@ -141,6 +142,65 @@ fn wizard_answers(account: &str, smtp_port: u16, imap_port: u16) -> String {
     ]
     .map(|line| format!("{line}\n"))
     .concat()
+}
+
+/// A wizard whose piped answers run out stops with an error instead of
+/// asking again for ever: the SMTP probe here is refused, and the end of
+/// stdin used to read as an empty password and as Enter on "Retry? [Y/n]",
+/// so the client probed the daemon in a loop and filled its log (found on
+/// macOS, where a fake server that failed to start left the port refused).
+#[test]
+fn a_wizard_whose_answers_run_out_stops() {
+    let refused = ClosedPort::bind();
+    let port = refused.port().to_string();
+    let up_to_the_password = ["2", "smoke", "", &port, USERNAME, ""];
+
+    // Out of answers at the password prompt: the wizard says stdin closed.
+    let said = wizard_out_of_answers(&up_to_the_password);
+    assert!(
+        said.contains("stdin closed before the setup was answered")
+            && !said.contains("could not connect"),
+        "no password, no probe:\n{said}"
+    );
+
+    // Out of answers at "Retry? [Y/n]" after one refused probe: it gives up.
+    let said = wizard_out_of_answers(&[&up_to_the_password[..], &[SMTP_AT_INIT]].concat());
+    assert!(
+        said.matches("could not connect to the SMTP server").count() == 1
+            && said.contains("SMTP connection test failed. Aborting setup."),
+        "one refused probe, then no retry:\n{said}"
+    );
+}
+
+/// Run `mp config init` on a fresh root with `answers` and then a closed
+/// stdin; require it to fail within [`DEADLINE`], and answer its stderr.
+fn wizard_out_of_answers(answers: &[&str]) -> String {
+    let tmp = root();
+    let daemon = DaemonFixture::start(tmp.path());
+    let mut child = mp_command(daemon.root())
+        .args(["config", "init"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn `mp config init`");
+    let mut stdin = child.stdin.take().expect("a piped stdin");
+    let lines: String = answers.iter().map(|line| format!("{line}\n")).collect();
+    stdin
+        .write_all(lines.as_bytes())
+        .expect("write the answers");
+    drop(stdin);
+    let start = Instant::now();
+    while child.try_wait().expect("poll the wizard").is_none() {
+        if start.elapsed() > DEADLINE {
+            let _ = child.kill();
+            panic!("the wizard was still running {DEADLINE:?} after its answers ran out");
+        }
+        std::thread::sleep(TICK);
+    }
+    let out = child.wait_with_output().expect("the wizard's output");
+    assert!(!out.status.success(), "a wizard left unanswered fails");
+    stderr(&out)
 }
 
 /// The two fake servers, the IMAP one listing nothing while the wizard runs.

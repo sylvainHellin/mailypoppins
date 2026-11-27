@@ -3980,3 +3980,8 @@ The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the
   A socket connecting to its own port, the obvious way to give it a peer, is `EINVAL` on macOS.
 - macOS lets an explicit bind with `SO_REUSEADDR` take a port held that way, but its bind of port 0 never hands the port out (measured on macOS 27 by holding every other ephemeral port), and port 0 is how every fake gets its port.
 - `black_holed_port` in `src/send.rs` is a bound, unlistened socket on macOS and a filled `listen(0)` queue elsewhere; each checks that a connect to it times out before it returns.
+
+## A prompt read from a pipe has to stop at the end of stdin (2026-11-27)
+
+- `read_line` answers `Ok(0)` at the end of stdin, which reads as an empty line: `mp config init` fed by a pipe that ran out took it for Enter at every prompt, so a refused probe's "Retry? [Y/n]" retried for ever and the client probed the daemon until its logs rotated.
+- Every wizard prompt now reads through `read_answer` in `src/config_cmd/init.rs`, which fails at the end of stdin, and `yes_no` answers no there; `a_wizard_whose_answers_run_out_stops` in `tests/secrets_smoke.rs` hangs past its deadline without it.
