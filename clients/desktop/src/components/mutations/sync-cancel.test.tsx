@@ -29,6 +29,20 @@ describe("cancelling a sync", () => {
     expect(screen.queryByText(/Sync of work failed/)).toBeNull();
   });
 
+  it("a cancelled sync of a calendar-only account says the calendar sync finishes in the daemon (PERSO-339)", async () => {
+    const { user } = renderApp(1400, () => {
+      mock.accounts = mock.accounts.map((a) => (a.name === "work" ? { ...a, calendar_only: true } : a));
+    });
+    await shellReady();
+    await user.keyboard("ss");
+    await within(activity()).findByRole("group", { name: "Quick sync of work…" });
+    await user.keyboard("sx");
+    expect(
+      await within(activity()).findByText("Stopped waiting for the calendar sync of work: a calendar sync is not cut short, so it finishes in the daemon"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(CANCELLED)).toBeNull();
+  });
+
   it("sx cancels the sync this window started, and with none running says so and calls nothing", async () => {
     const { user } = renderApp();
     await shellReady();

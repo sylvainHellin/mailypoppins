@@ -5,12 +5,14 @@
     "accounts": [
       {
         "backend": "imap",
+        "calendar_only": false,
         "default": true,
         "name": "work",
         "state": "ready"
       },
       {
         "backend": "graph",
+        "calendar_only": false,
         "default": false,
         "name": "personal",
         "state": "blocked"

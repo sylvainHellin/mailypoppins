@@ -223,6 +223,7 @@ describe("the reducer", () => {
         default: name === def,
         backend: "imap" as const,
         store_state: "ready",
+        calendar_only: false,
         runtime_state: "ready" as const,
         sync_health: "ok" as const,
         outbox: { queued: 0, failed: 0 },
@@ -270,7 +271,7 @@ describe("the reducer", () => {
     s = run(s, {
       type: "accounts_loaded",
       gen: s.accounts.gen,
-      accounts: [{ name: "work", default: true, backend: "imap", store_state: "ready", runtime_state: "ready", sync_health: "ok", outbox: { queued: 0, failed: 0 } }],
+      accounts: [{ name: "work", default: true, backend: "imap", store_state: "ready", calendar_only: false, runtime_state: "ready", sync_health: "ok", outbox: { queued: 0, failed: 0 } }],
     });
     s = run(s, { type: "gui_event", event: { type: "event", event: { instance_id: "fixture-instance-1", revision: 101, kind: "sync.completed", payload: { account: "work", severity: "error", error: "login refused", saved: 0 } } } });
     expect(s.accounts.data?.[0].sync_health).toBe("failed");
@@ -283,7 +284,7 @@ describe("the reducer", () => {
     s = run(s, {
       type: "accounts_loaded",
       gen: s.accounts.gen,
-      accounts: [{ name: "work", default: true, backend: "imap", store_state: "opening", runtime_state: "opening", sync_health: "unknown", outbox: { queued: 0, failed: 0 } }],
+      accounts: [{ name: "work", default: true, backend: "imap", store_state: "opening", calendar_only: false, runtime_state: "opening", sync_health: "unknown", outbox: { queued: 0, failed: 0 } }],
     });
     const refusal = { kind: "protocol" as const, message: "work is still opening its store", code: ACCOUNT_NOT_READY };
     s = run(s, { type: "outbox_failed", account: "work", gen: s.outbox.work?.gen ?? 1, error: refusal });

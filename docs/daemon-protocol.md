@@ -269,12 +269,13 @@ No read result names a file: a client that cannot open the store must not be han
 `account.list` takes `{}` and returns:
 
 ```json
-{"accounts": [{"name": "work", "default": true, "backend": "imap", "state": "ready"}]}
+{"accounts": [{"name": "work", "default": true, "backend": "imap", "state": "ready", "calendar_only": false}]}
 ```
 
 It reports the configuration, not the runtimes: every `[[accounts]]` entry of `config.toml`, in the file's order, which is the order an `-A`-less command already treats as authoritative.
 `default` is true for the first configured account and no other, because the CLI has no other notion of a default.
 `backend` follows `auth_method` alone, `graph` for Graph and `imap` for everything else, and is independent of `state`.
+`calendar_only` is true for an account whose one server is its calendar's (PERSO-318): no IMAP, SMTP or Graph mail and a calendar backend, so its pass is the calendar sync alone, which a cancel does not cut short; a client reads an absent member as `false`.
 `state` is decided on disk: an account whose store exists and opens is `ready`, and one with no store yet is `blocked`, since it cannot serve a read until `mp sync` writes one.
 This build never reports `opening` here: nothing on this path is asynchronous, so no account is ever between states, which is why the same account is `opening` in a bootstrap snapshot and `ready` or `blocked` in this answer.
 The two report different things, the runtime and the store on disk, and the bootstrap section above says which is which.
@@ -2152,3 +2153,6 @@ PERSO-308 added two members to a `send.outbox_list` row (`mp_protocol::send::Out
 `discarded` says the user discarded the row already: it is listed again only because its copy was given up or a store rebuild parked it in `failed`, it is never sent again, and `send.outbox_retry` of it is `-32602`; the desktop shows no Retry on it and its discard confirmation says the discard removes it, and `mp outbox list` indents `discarded already: never sent again; discard it to remove it` under it, while `mp outbox retry` no longer prints its second-delivery warning before the refusal.
 `discard_keeps_version` says a `send.outbox_discard` of the row would keep the invitation version it carries, as the discard decides it from the row's bytes (an iMIP `REQUEST` or `CANCEL` some recipient may hold, on a row not discarded already); the desktop's discard confirmation of such a `sent_pending_append` row says its version stays on the agenda and its copy still goes to Sent, where it said the discard gives up that copy, and `mp outbox discard` of such a row says the same where it said its bytes are released.
 Both decode as `false` from an older daemon, so a client reads its rows as before; the binding `clients/desktop/src/protocol/generated/OutboxRow.ts` moved with them, and no field was renamed or dropped.
+
+PERSO-339 added `calendar_only` to an `account.list` entry, one member, additively: whether the account's one server is its calendar's, so its pass is the calendar sync alone and a cancel only stops the client waiting.
+The desktop reads it to say, as `mp sync` and the TUI do, that it stopped waiting and the calendar sync finishes in the daemon; an entry from an older daemon decodes as `false`, and no field was renamed or dropped.

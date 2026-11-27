@@ -1,6 +1,6 @@
 {
   "accounts": [
-    {"name": "work", "default": true, "backend": "imap", "state": "ready"},
-    {"name": "home", "default": false, "backend": "graph", "state": "ready"}
+    {"name": "work", "default": true, "backend": "imap", "state": "ready", "calendar_only": false},
+    {"name": "home", "default": false, "backend": "graph", "state": "ready", "calendar_only": false}
   ]
 }

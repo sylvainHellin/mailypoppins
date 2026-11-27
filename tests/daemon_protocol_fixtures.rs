@@ -745,7 +745,9 @@ fn domain_fixtures_use_the_declared_method_families() {
 /// needs a changelog entry.
 #[test]
 fn the_read_only_response_fixtures_carry_the_documented_fields() {
-    const ACCOUNT_ENTRY: &[&str] = &["backend", "default", "name", "state"];
+    // `calendar_only` joined them in PERSO-339; the protocol changelog carries
+    // the entry.
+    const ACCOUNT_ENTRY: &[&str] = &["backend", "calendar_only", "default", "name", "state"];
     // The six columns and the row id P5-U4 added for the TUI list are part of
     // this shape since then, and `flags` carries the store's fourth axis with
     // them; the protocol changelog carries the entry.

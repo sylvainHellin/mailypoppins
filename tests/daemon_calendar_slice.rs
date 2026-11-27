@@ -881,6 +881,25 @@ async fn a_calendar_only_account_syncs_its_calendar_on_its_own() {
     // A mail pass would have failed for want of an IMAP host.
     let failed = daemon_log(slice.root(), &format!("tick of {CALENDAR_ONLY} failed"));
     assert!(failed.is_empty(), "no mail pass ran for it: {failed:#?}");
+    // `account.list` says which account is calendar-only, so the desktop can
+    // word its cancel as `mp sync` and the TUI do (PERSO-339).
+    let accounts = call(&mut conn, "account.list", json!({})).await;
+    let calendar_only: Vec<(&str, bool)> = accounts["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            (
+                a["name"].as_str().unwrap(),
+                a["calendar_only"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        calendar_only.contains(&(CALENDAR_ONLY, true))
+            && calendar_only.iter().filter(|(_, only)| *only).count() == 1,
+        "only {CALENDAR_ONLY} is calendar-only: {accounts}"
+    );
 }
 
 /// Wait until `account` is ready, as `daemon.status` lists it.

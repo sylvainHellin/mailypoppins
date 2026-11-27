@@ -867,6 +867,16 @@ export function syncCancelledText(account: string): string {
 }
 
 /**
+ * What a cancelled sync of an account whose one server is its calendar's ends
+ * with (PERSO-339): its pass is the calendar sync alone, which a cancel does
+ * not cut short, so it finishes in the daemon. The words mp-client's
+ * `format::calendar_sync_cancelled_line` gives the TUI and the CLI.
+ */
+export function calendarSyncCancelledText(account: string): string {
+  return `Stopped waiting for the calendar sync of ${account}: a calendar sync is not cut short, so it finishes in the daemon`;
+}
+
+/**
  * What a sync that joined a sync of `account` already running with a smaller
  * bound ends with, the words mp-client's `format::sync_joined_line` gives the
  * TUI and the CLI: `limit` new messages per mailbox, fewer than it asked for.
@@ -908,9 +918,12 @@ function syncEnded(s: AppState, end: OperationEnd): AppState {
   if ("dropped" in end) {
     return pushNotice(next, { kind: "sync_failed", account: run.account, text: `Sync of ${run.account} was dropped: ${end.dropped}` });
   }
-  // A cancel is no failure of the sync: it ends on what stays (PERSO-321).
+  // A cancel is no failure of the sync: it ends on what stays (PERSO-321),
+  // or, on a calendar-only account, on the calendar sync it did not stop.
   if (end.state === "cancelled") {
-    return pushNotice(next, { kind: "operation_cancelled", account: run.account, text: syncCancelledText(run.account) });
+    const calendarOnly = s.accounts.data?.some((a) => a.name === run.account && a.calendar_only) ?? false;
+    const text = calendarOnly ? calendarSyncCancelledText(run.account) : syncCancelledText(run.account);
+    return pushNotice(next, { kind: "operation_cancelled", account: run.account, text });
   }
   if (end.state === "failed") {
     const why = end.error ?? end.state;

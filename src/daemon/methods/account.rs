@@ -60,6 +60,10 @@ pub struct AccountEntry {
     pub backend: String,
     /// One of `opening`, `ready`, `blocked`.
     pub state: String,
+    /// Whether the account's one server is its calendar's (PERSO-318): its
+    /// pass is the calendar sync alone, which a cancel does not cut short,
+    /// so a client words that cancel apart (PERSO-339).
+    pub calendar_only: bool,
 }
 
 /// `account.list` as the dispatcher serves it.
@@ -212,6 +216,7 @@ pub fn entries(accounts: &[AccountConfig]) -> Vec<AccountEntry> {
             default: index == 0,
             backend: backend_of(account).to_string(),
             state: state_of(&account.name).to_string(),
+            calendar_only: account.syncs_only_a_calendar(),
         })
         .collect()
 }
@@ -352,6 +357,7 @@ pub fn to_json(entry: &AccountEntry) -> Value {
         "default": entry.default,
         "backend": entry.backend,
         "state": entry.state,
+        "calendar_only": entry.calendar_only,
     })
 }
 
@@ -363,6 +369,11 @@ pub fn from_json(value: &Value) -> Option<AccountEntry> {
         default: value.get("default")?.as_bool()?,
         backend: value.get("backend")?.as_str()?.to_string(),
         state: value.get("state")?.as_str()?.to_string(),
+        // An older daemon sends no member, and has no calendar-only account.
+        calendar_only: value
+            .get("calendar_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -447,6 +458,7 @@ mod tests {
             default: true,
             backend: "imap".to_string(),
             state: STATE_READY.to_string(),
+            calendar_only: true,
         };
         assert_eq!(from_json(&to_json(&entry)), Some(entry));
     }

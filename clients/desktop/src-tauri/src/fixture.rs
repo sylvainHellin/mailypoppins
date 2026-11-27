@@ -2267,12 +2267,17 @@ impl State {
             .as_array()
             .is_none_or(Vec::is_empty);
         let backend = if auth == "graph" { "graph" } else { "imap" };
+        let row = json!({
+            "name": name,
+            "default": first,
+            "backend": backend,
+            "state": "ready",
+            "calendar_only": false,
+        });
         if let Some(list) = self.accounts["accounts"].as_array_mut() {
-            list.push(
-                json!({"name": name, "default": first, "backend": backend, "state": "ready"}),
-            );
+            list.push(row);
         } else {
-            self.accounts = json!({"accounts": [{"name": name, "default": first, "backend": backend, "state": "ready"}]});
+            self.accounts = json!({"accounts": [row]});
         }
         let snapshot = &mut self.bootstrap["snapshot"];
         if let Some(list) = snapshot["accounts"].as_array_mut() {

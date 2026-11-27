@@ -1195,7 +1195,7 @@ mod tests {
         let accounts = f.call("account.list", json!({})).expect("account.list");
         assert_eq!(
             accounts["accounts"],
-            json!([{"name": "work", "default": true, "backend": "graph", "state": "ready"}])
+            json!([{"name": "work", "default": true, "backend": "graph", "state": "ready", "calendar_only": false}])
         );
         assert!(config_init_on(&door, &draft).is_err(), "only once");
     }

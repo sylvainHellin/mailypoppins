@@ -690,7 +690,13 @@ async fn account_list_reports_every_configured_account_in_config_order() {
 
     for (index, entry) in accounts.iter().enumerate() {
         let name = as_str(&entry["name"], "accounts[].name").to_string();
-        assert_keys(entry, &["name", "default", "backend", "state"], &name);
+        assert_keys(
+            entry,
+            &["name", "default", "backend", "state", "calendar_only"],
+            &name,
+        );
+        // Every seeded account reads mail, so none is calendar-only.
+        assert_eq!(entry["calendar_only"], json!(false), "{name}: got {entry}");
         assert_eq!(
             as_bool(&entry["default"], "accounts[].default"),
             index == 0,

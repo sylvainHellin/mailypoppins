@@ -90,7 +90,7 @@ type FixtureRow = MessageListRow & { body?: string; attachments?: { name: string
 
 export const fixtures = {
   bootstrap: bootstrapFx as unknown as Bootstrap,
-  accounts: accountsFx.accounts as { name: string; default: boolean; backend: "imap" | "graph"; state: string }[],
+  accounts: accountsFx.accounts as { name: string; default: boolean; backend: "imap" | "graph"; state: string; calendar_only: boolean }[],
   messages: messagesFx as unknown as Record<string, Record<string, FixtureRow[]>>,
   drafts: draftsFx as unknown as Record<string, DraftListing>,
   draftBodies: draftBodiesFx as Record<string, string>,
@@ -550,7 +550,7 @@ function configureAccount(account: AccountDraft): string {
   const name = account.name;
   mock.stagedSignIns.delete(name);
   const auth = account.auth_method ?? "password";
-  mock.accounts.push({ name, default: mock.accounts.length === 0, backend: auth === "graph" ? "graph" : "imap", state: "ready" });
+  mock.accounts.push({ name, default: mock.accounts.length === 0, backend: auth === "graph" ? "graph" : "imap", state: "ready", calendar_only: false });
   mock.bootstrap.snapshot.accounts.push({
     name,
     state: "ready",
@@ -2086,6 +2086,7 @@ async function answer(cmd: string, args: Record<string, unknown> = {}): Promise<
           default: a.default,
           backend: a.backend,
           store_state: a.state,
+          calendar_only: a.calendar_only,
           runtime_state: snap?.state ?? "opening",
           sync_health: snap?.sync_health.state ?? "unknown",
           outbox: mock.bootstrap.snapshot.outbox[a.name] ?? { queued: 0, failed: 0 },

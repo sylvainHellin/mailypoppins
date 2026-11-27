@@ -20,6 +20,12 @@ backend: string,
  */
 store_state: string,
 /**
+ * Whether the account's one server is its calendar's (PERSO-318), whose
+ * sync a cancel does not cut short (`account.list`'s `calendar_only`,
+ * false from a daemon that sends none).
+ */
+calendar_only: boolean,
+/**
  * The runtime state at the last bootstrap (live changes arrive as
  * `account.state_changed` events).
  */

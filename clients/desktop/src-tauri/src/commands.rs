@@ -111,6 +111,10 @@ pub struct AccountInfo {
     pub backend: String,
     /// `account.list`'s store state: `ready` or `blocked`.
     pub store_state: String,
+    /// Whether the account's one server is its calendar's (PERSO-318), whose
+    /// sync a cancel does not cut short (`account.list`'s `calendar_only`,
+    /// false from a daemon that sends none).
+    pub calendar_only: bool,
     /// The runtime state at the last bootstrap (live changes arrive as
     /// `account.state_changed` events).
     pub runtime_state: AccountState,
@@ -782,6 +786,7 @@ pub fn list_accounts_on(
                 default: row["default"].as_bool().unwrap_or(false),
                 backend: row["backend"].as_str().unwrap_or_default().to_string(),
                 store_state: row["state"].as_str().unwrap_or_default().to_string(),
+                calendar_only: row["calendar_only"].as_bool().unwrap_or(false),
                 runtime_state: snap.map(|a| a.state).unwrap_or_default(),
                 sync_health: snap.map(|a| a.sync_health.state).unwrap_or_default(),
                 outbox: snapshot
