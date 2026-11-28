@@ -94,17 +94,25 @@ pub async fn publish_changed_counts(canonical: &Arc<CanonicalState>, account: &A
     if let Some((seed, fresh)) = read_hierarchy(account).await {
         land_hierarchy(canonical, &account.name, seed, fresh, false);
     }
-    let name = account.name.clone();
+    publish_changed_outbox(canonical, &account.name).await;
+}
+
+/// The outbox half of [`publish_changed_counts`], which a committed tick
+/// runs as well (`server::commit_outcome`): a sync a client asked for drains
+/// the outbox as a scheduled tick does, and nothing else would publish what
+/// its drains moved until the next scheduled tick.
+pub async fn publish_changed_outbox(canonical: &CanonicalState, account: &str) {
+    let name = account.to_string();
     match tokio::task::spawn_blocking(move || crate::outbox::counts_for_account(&name)).await {
-        Ok(counts) => commit_changed_outbox(canonical, &account.name, counts),
-        Err(e) => warn!("[daemon] the outbox count task for {} {e}", account.name),
+        Ok(counts) => commit_changed_outbox(canonical, account, counts),
+        Err(e) => warn!("[daemon] the outbox count task for {account} {e}"),
     }
 }
 
-/// The comparison and the commit of the outbox half of
-/// [`publish_changed_counts`], apart from the store read so a test can drive
-/// it. `queued` is the rows still working, `failed` the rows parked for the
-/// user, as the sidebar's outbox line counts them.
+/// The comparison and the commit of [`publish_changed_outbox`], apart from
+/// the store read so a test can drive it. `queued` is the rows still
+/// working, `failed` the rows parked for the user, as the sidebar's outbox
+/// line counts them.
 fn commit_changed_outbox(
     canonical: &CanonicalState,
     account: &str,

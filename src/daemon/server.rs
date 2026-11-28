@@ -575,7 +575,7 @@ pub async fn tick_and_commit_until(
         .tick_until(kind, limit, Some(stop), Some(cancel))
         .await;
     if !cancel.is_cancelled() {
-        commit_outcome(canonical, account, &outcome);
+        commit_outcome(canonical, account, &outcome).await;
     } else {
         // The index and the calendar cache were written whether or not the
         // sync is reported.
@@ -595,13 +595,17 @@ pub async fn commit_tick(
     kind: TickKind,
 ) -> TickOutcome {
     let outcome = runtime.tick(kind).await;
-    commit_outcome(canonical, runtime.account(), &outcome);
+    commit_outcome(canonical, runtime.account(), &outcome).await;
     outcome
 }
 
 /// Publish a tick's `sync.completed`, when it carries one, the
-/// `contact.changed` of the index it wrote and the `calendar.changed` of the
-/// calendar cache it moved.
+/// `contact.changed` of the index it wrote, the `calendar.changed` of the
+/// calendar cache it moved, and the outbox counts its drains moved
+/// ([`publish_changed_outbox`](super::runtime::publish::publish_changed_outbox),
+/// PERSO-330): a sync a client asked for publishes no mailbox counts of its
+/// own, its `sync.completed` standing for them, and without this a row its
+/// drains sent or parked would reach the clients with the next scheduled tick.
 ///
 /// A tick a cancel stopped publishes no `sync.completed`, whoever ran it
 /// (PERSO-321): it is a cancelled sync, which leaves the account's
@@ -611,7 +615,7 @@ pub async fn commit_tick(
 /// publishes none either: it carries the outcome of a tick whose runner
 /// publishes it, and two commits for one tick would be two facts where there
 /// was one.
-fn commit_outcome(canonical: &CanonicalState, account: &str, outcome: &TickOutcome) {
+async fn commit_outcome(canonical: &CanonicalState, account: &str, outcome: &TickOutcome) {
     if let Some(sync) = outcome
         .sync
         .clone()
@@ -621,6 +625,11 @@ fn commit_outcome(canonical: &CanonicalState, account: &str, outcome: &TickOutco
     }
     publish_contacts(canonical, account, outcome);
     publish_calendar(canonical, account, outcome);
+    // A blocked tick ran no drain; any other one, a joiner's included, is
+    // compared against the state, which skips counts already published.
+    if !outcome.blocked {
+        super::runtime::publish::publish_changed_outbox(canonical, account).await;
+    }
 }
 
 /// The `calendar.changed` of a tick whose calendar sync moved the account's
@@ -1385,6 +1394,72 @@ mod tests {
             None,
             "the account reads as opening again"
         );
+    }
+
+    /// PERSO-330: a sync a client asked for commits the outbox counts its
+    /// drains moved, as a scheduled tick does, so a row they parked once its
+    /// day of retries was over reaches every client with that sync rather
+    /// than with the next scheduled tick, up to `sync_interval_secs` later.
+    #[test]
+    fn a_committed_tick_publishes_the_outbox_counts_its_drains_moved() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let account = "alpha";
+        std::fs::create_dir_all(crate::config::account_dir(account)).unwrap();
+        let store = crate::store::Store::open(crate::config::store_path(account)).unwrap();
+        let blobs = crate::store::BlobStore::new(crate::config::blobs_dir(account));
+        let id = crate::outbox::enqueue(
+            &store,
+            &blobs,
+            account,
+            None,
+            "<parked@example.com>",
+            b"Message-ID: <parked@example.com>\r\n\r\nbody\r\n",
+            &crate::outbox::Envelope {
+                from: "me@example.com".to_string(),
+                recipients: vec![(
+                    "bob@example.com".to_string(),
+                    crate::send::RecipientRole::To,
+                )],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        store
+            .conn()
+            .execute("UPDATE outbox SET state = 'failed' WHERE id = ?1", [id])
+            .unwrap();
+        let state = state_with_one_account(account);
+        assert_eq!(state.canonical.outbox_counts(account), Some((0, 0)));
+        // Every thread of the runtime reads the test's data root, the
+        // blocking one the store read hops to included.
+        let root = crate::config::mailypoppins_data_dir();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .on_thread_start(move || {
+                std::mem::forget(crate::config::test_env::DataDirOverride::set(&root));
+            })
+            .build()
+            .unwrap();
+        let outcome = TickOutcome {
+            kind: TickKind::Quick,
+            limit: crate::daemon::runtime::account::QUICK_TICK_LIMIT,
+            phases: Vec::new(),
+            joined: false,
+            blocked: false,
+            body_deadline: None,
+            status: String::new(),
+            error: None,
+            sync: None,
+            contacts: None,
+            calendar_changed: false,
+            calendar: None,
+            stopped: false,
+        };
+
+        runtime.block_on(commit_outcome(&state.canonical, account, &outcome));
+
+        assert_eq!(state.canonical.outbox_counts(account), Some((0, 1)));
     }
 
     /// Two refreshes either side of a status flip publish the two statuses in
