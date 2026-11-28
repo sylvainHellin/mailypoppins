@@ -2639,8 +2639,9 @@ enum Reach {
     /// for good, or it holds no outbox row a later pass could submit.
     Nowhere,
     /// No attendee has it yet, and the outbox submits it again on a later
-    /// pass: the server deferred its recipients, or the transport failed
-    /// before any could take it, with the error it gave.
+    /// pass: the server deferred its recipients, the transport failed
+    /// before any could take it, with the error it gave, or it never
+    /// reached the server, which the drains retry for a day (PERSO-330).
     Queued(Option<String>),
     /// The server gave no verdict for a recipient, who may hold it: the
     /// outbox keeps the row for a human and never submits it again on its
@@ -2649,8 +2650,10 @@ enum Reach {
     Unconfirmed(Option<String>),
     /// The transport never reached the server for any recipient left (the
     /// lookup, the connect or the TLS handshake failed), so nothing was
-    /// sent: the outbox parks the row for a human as for
-    /// [`Reach::Unconfirmed`], and nobody holds it (PERSO-330).
+    /// sent, and the outbox parked the row for a human as for
+    /// [`Reach::Unconfirmed`], its day of retries over, and nobody holds it
+    /// (PERSO-330). A change is sent the moment it is queued, so only a row
+    /// queued a day before could end here.
     Unsent {
         /// The error the transport gave.
         detail: Option<String>,
@@ -2670,7 +2673,11 @@ impl Reach {
             .any(|result| result.verdict == crate::send::RecipientVerdict::Unknown)
         {
             Reach::Unconfirmed(None)
-        } else if results.iter().any(crate::send::RecipientResult::parked) {
+        } else if report.state == Some(crate::outbox::OutboxState::Failed)
+            && results
+                .iter()
+                .any(|result| result.verdict == crate::send::RecipientVerdict::Unreached)
+        {
             Reach::Unsent {
                 detail: None,
                 row: report.row_id,
@@ -2722,8 +2729,9 @@ struct Reached {
     /// them for good (a 5xx), or no outbox row holds it for a later attempt.
     refused: Vec<RecipientOutcome>,
     /// The recipients it has not reached yet, with why: the server deferred
-    /// them, or the transport failed before any took it, and its outbox row
-    /// goes out to them on a later pass.
+    /// them, the transport failed before any took it, or it never reached
+    /// the server for them (`nothing_sent`, retried for a day, PERSO-330),
+    /// and its outbox row goes out to them on a later pass.
     queued: Vec<RecipientOutcome>,
     /// The recipients its outbox row is parked for, with why: a recipient
     /// got no verdict and may hold it, or the transport never reached the
@@ -3174,6 +3182,43 @@ mod tests {
         let parked = Reached::of(&report).parked;
         assert_eq!(parked.len(), 1);
         assert!(parked[0].nothing_sent);
+    }
+
+    /// PERSO-330, decided: a change sent while the server was out of reach
+    /// stays queued, and the outbox sends it once the connection is back,
+    /// so it says so: it waits in the outbox and goes out on its own, never
+    /// that it is parked or that mp does not send it again.
+    #[test]
+    fn a_change_that_never_reached_the_server_waits_in_the_outbox() {
+        let report = crate::send::SendReport {
+            send_result: crate::send::SendResult {
+                results: vec![crate::send::RecipientResult {
+                    address: "bob@x".into(),
+                    role: crate::send::RecipientRole::To,
+                    success: false,
+                    error: Some(REFUSED.into()),
+                    verdict: crate::send::RecipientVerdict::Unreached,
+                }],
+            },
+            state: Some(crate::outbox::OutboxState::PendingSend),
+            row_id: Some(4),
+        };
+        let sent = ItipSent {
+            change: Reached::of(&report),
+            reach: Reach::of(&report),
+            dropped: Reached::default(),
+            contacts: None,
+        };
+        assert!(matches!(sent.reach, Reach::Queued(_)));
+        assert_eq!(sent.change.queued.len(), 1);
+        assert!(sent.change.queued[0].nothing_sent);
+        assert!(sent.change.parked.is_empty());
+        let text = unreached("work", &sent);
+        assert!(
+            text.contains("it waits in the outbox and goes out on its own"),
+            "{text}"
+        );
+        assert!(!text.contains("does not send it again"), "{text}");
     }
 
     /// One recipient without a verdict keeps the no-verdict wording, though

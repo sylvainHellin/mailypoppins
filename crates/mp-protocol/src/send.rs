@@ -106,6 +106,14 @@ pub struct ApprovedOutcome {
 // The outbox
 // ---------------------------------------------------------------------------
 
+/// How long the outbox sends a message that never reached the server again
+/// on its own, counted from when it was queued (PERSO-330): a drain after
+/// that parks the row as `failed` instead, so nothing leaves more than this
+/// long after it was written. Here so the daemon's rule and the clients'
+/// words for it are one number; ts-rs exports no constants, so the desktop
+/// spells it and a test pins it to this line.
+pub const UNREACHED_RETRY_HOURS: i64 = 24;
+
 /// One row of `send.outbox_list`, with every field the listing renders.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

@@ -74,10 +74,11 @@ pub enum RecipientVerdict {
     /// No verdict came back, so the recipient may or may not hold the message.
     Unknown,
     /// The connection was never set up (the lookup, the connect or the TLS
-    /// handshake failed), so nothing was sent. The outbox parks it as it
-    /// parks [`RecipientVerdict::Unknown`], never sending it again on its
-    /// own, since whether a later drain may send it at a time the user did
-    /// not choose is not decided; only the words differ.
+    /// handshake failed), so nothing was sent. Nothing reached the server,
+    /// so a re-send cannot deliver twice: beside no
+    /// [`RecipientVerdict::Unknown`] the outbox keeps the row queued and the
+    /// drains send it again on their own, for a day after it was queued,
+    /// then park it ([`crate::outbox::UNREACHED_RETRY_SECS`], PERSO-330).
     Unreached,
 }
 
@@ -90,20 +91,6 @@ pub struct RecipientResult {
     /// What the transport said about this recipient, which is what the outbox
     /// records durably; see [`SendResult::submit_outcome`].
     pub verdict: RecipientVerdict,
-}
-
-impl RecipientResult {
-    /// True when the outbox parks the recipient's row for a human and never
-    /// sends it again on its own: no verdict came back, so the recipient may
-    /// hold the message, or the connection was never set up, so nothing was
-    /// sent ([`RecipientVerdict::Unreached`]); a caller that words the two
-    /// apart reads the verdict.
-    pub fn parked(&self) -> bool {
-        matches!(
-            self.verdict,
-            RecipientVerdict::Unknown | RecipientVerdict::Unreached
-        )
-    }
 }
 
 #[derive(Debug)]
@@ -1080,6 +1067,7 @@ mod tests {
                 recipient("refused@x.com", RecipientVerdict::Rejected),
                 recipient("later@x.com", RecipientVerdict::Retryable),
                 recipient("silent@x.com", RecipientVerdict::Unknown),
+                recipient("offline@x.com", RecipientVerdict::Unreached),
             ],
         };
         let crate::outbox::SubmitOutcome::PerRecipient(verdicts) = result.submit_outcome() else {
@@ -1089,7 +1077,7 @@ mod tests {
         assert_eq!(verdicts.rejected[0].0, "refused@x.com");
         assert_eq!(verdicts.retryable[0].0, "later@x.com");
         assert_eq!(verdicts.ambiguous[0].0, "silent@x.com");
-        assert!(result.results[3].parked());
+        assert_eq!(verdicts.unsent[0].0, "offline@x.com");
     }
 
     /// The status line of a send that reached some recipients says so, rather
@@ -1109,6 +1097,24 @@ mod tests {
         assert_eq!(
             report.status_line(),
             "partly delivered, see `mp outbox list`"
+        );
+    }
+
+    /// A send that never reached the server waits in the outbox, which
+    /// sends it again on its own (PERSO-330): its status line says so, not
+    /// that it is queued and was never sent.
+    #[test]
+    fn a_send_that_never_reached_the_server_says_the_outbox_retries_it() {
+        let report = SendReport {
+            send_result: SendResult {
+                results: vec![recipient("offline@x.com", RecipientVerdict::Unreached)],
+            },
+            state: Some(crate::outbox::OutboxState::PendingSend),
+            row_id: Some(1),
+        };
+        assert_eq!(
+            report.status_line(),
+            "not sent yet, the outbox retries it (see `mp outbox list`)"
         );
     }
 
@@ -2904,6 +2910,17 @@ impl SendReport {
         {
             return "submitted, not yet confirmed (see `mp outbox list`)".to_string();
         }
+        // A send that never reached the server waits in the outbox, which
+        // sends it again on its own for a day (PERSO-330).
+        if self.state == Some(OutboxState::PendingSend)
+            && self
+                .send_result
+                .results
+                .iter()
+                .any(|r| r.verdict == RecipientVerdict::Unreached)
+        {
+            return "not sent yet, the outbox retries it (see `mp outbox list`)".to_string();
+        }
         match self.state {
             Some(OutboxState::Done) => "sent + saved".to_string(),
             Some(OutboxState::SentPendingAppend) => "sent + append pending".to_string(),
@@ -4214,7 +4231,9 @@ pub async fn drain_account_at(
 /// 1. [`crate::outbox::sweep_pending_sends`] reads the exactly-once marker on
 ///    every `pending_send` row. A row that died inside its SMTP session is
 ///    parked in `failed` for a human and never re-sent; one a send in this
-///    process is still submitting is left to it (PERSO-280).
+///    process is still submitting is left to it (PERSO-280); one whose
+///    passes never reached the server and was queued a day ago is parked
+///    with its retries stopped (PERSO-330).
 /// 2. The rows that provably never reached the transport are submitted here,
 ///    which is the half of the crash story the driver cannot do: it needs the
 ///    credentials and the envelope, and both live on this side.

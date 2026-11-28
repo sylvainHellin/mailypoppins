@@ -901,11 +901,12 @@ mod store_backed_mutations {
     }
 
     /// An approved draft is committed to the outbox before the submission is
-    /// attempted, so a send that reaches nobody leaves a durable `failed` row
-    /// and a draft that is still approved rather than a message lost between
-    /// the two.
+    /// attempted, so a send that reaches nobody leaves a durable row and a
+    /// draft that is still approved rather than a message lost between the
+    /// two. The server was never reached, so the row stays queued for the
+    /// drains to send it once it answers (PERSO-330).
     #[test]
-    fn a_send_that_reaches_nobody_leaves_a_failed_outbox_row_and_an_unsent_draft() {
+    fn a_send_that_reaches_nobody_leaves_a_queued_outbox_row_and_an_unsent_draft() {
         let fx = Fixture::new();
         let (path, selector, _id) = a_draft(&fx);
         crate::draft::mark_as_approved(&path).unwrap();
@@ -926,9 +927,10 @@ mod store_backed_mutations {
         assert!(report.row_id.is_some(), "the message reached the outbox");
         assert!(matches!(
             report.state,
-            Some(crate::outbox::OutboxState::Failed)
+            Some(crate::outbox::OutboxState::PendingSend)
         ));
-        assert_eq!(outbox_counts(&fx).failed, 1);
+        assert_eq!(outbox_counts(&fx).open, 1);
+        assert_eq!(outbox_counts(&fx).failed, 0);
 
         // Nobody took it, which is what the status line the daemon's outcome
         // is rendered into says (`commands::sent_line`); and the draft is

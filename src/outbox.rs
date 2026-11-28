@@ -47,8 +47,9 @@
 //!   have been accepted. Automatic recovery cannot be safe in either direction,
 //!   so the row stops here for a human. It is never auto re-sent. A
 //!   connection never set up (the lookup, the connect or the TLS handshake
-//!   failed) stops here too, its reason saying nothing was sent: whether a
-//!   later drain may send it on its own is not decided.
+//!   failed) stops here too, its reason saying nothing was sent, but only
+//!   once the drains have retried it for [`UNREACHED_RETRY_SECS`] after it
+//!   was queued (see below).
 //! - `done`: the message is in the Sent mailbox (or the account does not want a
 //!   local APPEND at all, see [`crate::config::appends_to_sent`]).
 //!
@@ -64,6 +65,15 @@
 //!
 //! - a recipient with no verdict parks the row in `failed`, whatever the
 //!   others did;
+//! - a recipient the transport never reached (the lookup, the connect or the
+//!   TLS handshake failed, so nothing was sent to it) keeps the row in
+//!   `pending_send` like one that can still be tried, until
+//!   [`UNREACHED_RETRY_SECS`] after the row was queued (`created`); a pass
+//!   after that, or a sweep that finds the row still queued then, parks it
+//!   in `failed` with [`Envelope::retry_stopped`], so the drains send a
+//!   message written offline once the connection is back and none leaves
+//!   more than a day late (PERSO-330). Nothing reached the server for it,
+//!   so the re-send cannot deliver twice;
 //! - a recipient that can still be tried keeps the row in `pending_send`, one
 //!   attempt older, and the next pass attempts only the recipients that are
 //!   still outstanding;
@@ -286,6 +296,46 @@ impl OutboxRow {
             .any(|(addr, _)| !envelope.is_unsent(addr))
     }
 
+    /// Whether the drains send this row again on its own because its last
+    /// pass never reached the server for any recipient still owed it
+    /// (PERSO-330): it is `pending_send` and its envelope names the
+    /// recipients that pass never reached ([`Envelope::unsent`]), lines a
+    /// pass that reached the server replaces and [`retry`] clears. Until
+    /// [`OutboxRow::retry_until`].
+    pub fn retries_unreached(&self) -> bool {
+        self.state == OutboxState::PendingSend
+            && self
+                .envelope
+                .as_ref()
+                .is_some_and(|envelope| !envelope.unsent.is_empty())
+    }
+
+    /// When a drain may send a row the drains retry
+    /// ([`OutboxRow::retries_unreached`]) again: once the backoff its
+    /// attempts earned is over.
+    pub fn retry_at(&self) -> Option<i64> {
+        self.retries_unreached()
+            .then(|| self.updated + backoff_secs(self.attempts))
+    }
+
+    /// When the drains stop retrying such a row:
+    /// [`UNREACHED_RETRY_SECS`] after it was queued.
+    pub fn retry_until(&self) -> Option<i64> {
+        self.retries_unreached()
+            .then(|| self.created + UNREACHED_RETRY_SECS)
+    }
+
+    /// Whether the row was parked because the drains stopped retrying it,
+    /// the server still out of reach [`UNREACHED_RETRY_SECS`] after it was
+    /// queued ([`Envelope::retry_stopped`]).
+    pub fn retry_stopped(&self) -> bool {
+        self.state == OutboxState::Failed
+            && self
+                .envelope
+                .as_ref()
+                .is_some_and(|envelope| envelope.retry_stopped.is_some())
+    }
+
     /// Whether the user discarded the row ([`Envelope::discarded`]).
     pub fn is_discarded(&self) -> bool {
         self.envelope
@@ -310,6 +360,13 @@ impl OutboxRow {
 /// shut or offline never gives a row up on its first contact, and a server
 /// that is only unreachable never ends one (PERSO-304).
 pub const DISCARDED_FILING_SECS: i64 = 7 * 24 * 3600;
+
+/// How long a send the transport never reached the server for is sent again
+/// on its own, counted from `created`, when it was queued
+/// ([`mp_protocol::send::UNREACHED_RETRY_HOURS`], PERSO-330). From then on
+/// the drains park it in `failed` instead, so nothing leaves more than a day
+/// after it was written, however long the machine was offline or shut.
+pub const UNREACHED_RETRY_SECS: i64 = mp_protocol::send::UNREACHED_RETRY_HOURS * 3600;
 
 /// The SMTP envelope a resumed submission needs, and what became of each
 /// recipient in it.
@@ -341,9 +398,12 @@ pub struct Envelope {
     /// The recipients the last submission pass never reached: the lookup,
     /// the connect or the TLS handshake failed, so nothing was sent to them
     /// (PERSO-330). Replaced by every pass that records verdicts and
-    /// cleared by [`retry`], so it describes the pass that parked the row;
-    /// an older build skips the line, and a row without it reads as one
-    /// that may have reached them ([`OutboxRow::may_be_delivered`]).
+    /// cleared by [`retry`], so it describes the last pass: on a queued row
+    /// it is what the drains retry for a day
+    /// ([`OutboxRow::retries_unreached`]), and on a parked one what a retry
+    /// cannot deliver twice. An older build skips the line, and a parked
+    /// row without it reads as one that may have reached them
+    /// ([`OutboxRow::may_be_delivered`]).
     pub unsent: Vec<String>,
     /// The submission marker ([`OutboxRow::submission_started_at`]) of the
     /// pass that wrote [`Envelope::unsent`]: the lines speak for that pass
@@ -351,6 +411,12 @@ pub struct Envelope {
     /// envelope, so a later pass parked under another marker finds lines
     /// that are not its own, and they are not honoured.
     pub unsent_at: Option<i64>,
+    /// When the drains stopped retrying the row, as a unix time: the server
+    /// was still out of reach [`UNREACHED_RETRY_SECS`] after it was queued,
+    /// so it was parked in `failed` (PERSO-330). What tells the user that
+    /// `mp outbox retry` sends it ([`OutboxRow::retry_stopped`]); cleared by
+    /// [`retry`], and skipped by an older build.
+    pub retry_stopped: Option<i64>,
     /// The draft this submission was built from, when it came from one. The
     /// durable half of the admission gate: a second send of the same draft
     /// finds this row instead of enqueuing a second copy (#0063).
@@ -425,6 +491,9 @@ impl Envelope {
         if let Some(at) = self.unsent_at {
             out.push_str(&format!("\nunsent-at:{at}"));
         }
+        if let Some(at) = self.retry_stopped {
+            out.push_str(&format!("\nretry-stopped:{at}"));
+        }
         for (addr, reason) in &self.rejected {
             out.push_str("\nrejected:");
             out.push_str(&one_line(addr));
@@ -472,6 +541,7 @@ impl Envelope {
                 "delivered" => env.delivered.push(addr.to_string()),
                 "unsent" => env.unsent.push(addr.to_string()),
                 "unsent-at" => env.unsent_at = addr.parse().ok(),
+                "retry-stopped" => env.retry_stopped = addr.parse().ok(),
                 "rejected" => {
                     let (addr, reason) = addr.split_once('\t').unwrap_or((addr, ""));
                     env.rejected.push((addr.to_string(), reason.to_string()));
@@ -585,10 +655,12 @@ pub struct RecipientVerdicts {
     /// Parks the whole row for a human, and is never attempted automatically.
     pub ambiguous: Vec<(String, String)>,
     /// The connection was never set up (the lookup, the connect or the TLS
-    /// handshake failed), so nothing was sent. Parks the row as `ambiguous`
-    /// does, never attempted automatically: whether a later drain may send
-    /// it on its own, at a time the user did not choose, is not decided. Its
-    /// own bucket so the row's reason says nothing was sent.
+    /// handshake failed), so nothing was sent. Beside no `ambiguous`
+    /// recipient the row stays outstanding and is attempted again under
+    /// backoff, as a `retryable` one is, until [`UNREACHED_RETRY_SECS`]
+    /// after it was queued, and is parked in `failed` from then on
+    /// (PERSO-330). Its own bucket so the row's reason says nothing was
+    /// sent, and so the day is counted.
     pub unsent: Vec<(String, String)>,
 }
 
@@ -1221,6 +1293,10 @@ pub fn record_submission(
 ///
 /// - a recipient with no verdict at all parks the row in `failed`, because a
 ///   message that may have been delivered is never re-sent automatically;
+/// - a recipient the transport never reached keeps the row in `pending_send`
+///   as one that can still be retried does, until [`UNREACHED_RETRY_SECS`]
+///   after the row was queued, and parks it in `failed` from then on, its
+///   retries stopped ([`Envelope::retry_stopped`], PERSO-330);
 /// - recipients that can still be retried keep the row in `pending_send`, one
 ///   attempt older, so the backoff applies and only they are attempted again;
 /// - otherwise every recipient is settled: the row goes on towards `done` when
@@ -1248,6 +1324,15 @@ fn record_per_recipient(
     envelope.unsent_at = (!envelope.unsent.is_empty())
         .then_some(row.submission_started_at)
         .flatten();
+    // Nothing reached the server for the recipients still owed it, and none
+    // came back without a verdict, so a re-send cannot deliver twice: the
+    // drains send it again on its own for a day after it was queued, and a
+    // pass from then on parks it, so it never leaves more than a day late.
+    let unreached = verdicts.ambiguous.is_empty() && !verdicts.unsent.is_empty();
+    let retries_stopped = unreached && now >= row.created + UNREACHED_RETRY_SECS;
+    if retries_stopped {
+        envelope.retry_stopped = Some(now);
+    }
     store
         .conn()
         .execute(
@@ -1258,6 +1343,26 @@ fn record_per_recipient(
     row.envelope = Some(envelope.clone());
 
     let summary = verdicts.summary();
+    if unreached && !retries_stopped {
+        // A retryable failure's shape: the marker goes back to NULL, so the
+        // sweep hands the row back, and the attempt arms the backoff.
+        store
+            .conn()
+            .execute(
+                "UPDATE outbox SET attempts = attempts + 1, last_error = ?2, updated = ?3,
+                 submission_started_at = NULL WHERE id = ?1",
+                rusqlite::params![row.id, summary, now],
+            )
+            .context("recording a submission that never reached the server")?;
+        info!(
+            "[outbox] row {} ({}) never reached the server; the drains send it again until {}: \
+             {summary}",
+            row.id,
+            row.message_id,
+            row.created + UNREACHED_RETRY_SECS
+        );
+        return Ok(OutboxState::PendingSend);
+    }
     if !verdicts.ambiguous.is_empty() || !verdicts.unsent.is_empty() {
         store
             .conn()
@@ -1267,10 +1372,18 @@ fn record_per_recipient(
                 rusqlite::params![row.id, summary, now],
             )
             .context("marking the outbox row failed")?;
-        warn!(
-            "[outbox] row {} ({}) is parked and will not be re-sent on its own: {summary}",
-            row.id, row.message_id
-        );
+        if retries_stopped {
+            warn!(
+                "[outbox] row {} ({}) still never reached the server a day after it was queued; \
+                 parked, and only `mp outbox retry` sends it: {summary}",
+                row.id, row.message_id
+            );
+        } else {
+            warn!(
+                "[outbox] row {} ({}) is parked and will not be re-sent on its own: {summary}",
+                row.id, row.message_id
+            );
+        }
         return Ok(OutboxState::Failed);
     }
 
@@ -2062,8 +2175,10 @@ fn rows_in_states(store: &Store, account: &str, predicate: &str) -> Result<Vec<O
 /// What a resume pass decided about this account's `pending_send` rows.
 #[derive(Debug, Default)]
 pub struct PendingSends {
-    /// Rows whose marker is NULL: the transport was never entered, so the send
-    /// path may submit them exactly as if they had just been enqueued.
+    /// Rows whose marker is NULL: nothing of them reached the server, so the
+    /// send path may submit them exactly as if they had just been enqueued.
+    /// A row the drains retried for a day is not among them, but parked
+    /// ([`sweep_pending_sends`]).
     pub resubmittable: Vec<OutboxRow>,
     /// Rows that carried a marker and have just been moved to `failed`. The
     /// message may or may not have been delivered, so nothing automatic can be
@@ -2124,6 +2239,16 @@ impl Drop for LiveSubmission {
 /// submission in this process holds ([`LiveSubmission`]) is in neither list:
 /// its marker is a session still under way, whose verdict is about to be
 /// recorded (PERSO-280).
+///
+/// A row the drains retry because its last pass never reached the server
+/// ([`OutboxRow::retries_unreached`]) and whose day is over
+/// ([`UNREACHED_RETRY_SECS`] after `created`) is parked here too, never
+/// handed back: a machine shut or offline since its last pass would
+/// otherwise send it more than a day after it was written (PERSO-330). It
+/// is parked as that pass would have parked it, marker and all
+/// ([`Envelope::unsent_at`]), so a send of its draft is held and a retry
+/// is not warned about, with [`Envelope::retry_stopped`] set. It is in
+/// neither list: nothing of it was sent, so it is no stranded send.
 pub fn sweep_pending_sends(store: &Store, account: &str) -> Result<PendingSends> {
     let mut out = PendingSends::default();
     let now = unix_now();
@@ -2139,6 +2264,9 @@ pub fn sweep_pending_sends(store: &Store, account: &str) -> Result<PendingSends>
             continue;
         }
         match row.submission_started_at {
+            None if row.retry_until().is_some_and(|until| now >= until) => {
+                stop_retrying(store, &row, now)?;
+            }
             None => out.resubmittable.push(row),
             Some(started) => {
                 let err = format!(
@@ -2173,6 +2301,34 @@ pub fn sweep_pending_sends(store: &Store, account: &str) -> Result<PendingSends>
     Ok(out)
 }
 
+/// Park a row whose day of retries is over ([`sweep_pending_sends`]):
+/// `failed`, its marker back from the pass that never reached the server,
+/// its reason kept, and [`Envelope::retry_stopped`] set. A submission that
+/// took the row since it was read keeps it.
+fn stop_retrying(store: &Store, row: &OutboxRow, now: i64) -> Result<()> {
+    let Some(mut envelope) = row.envelope.clone() else {
+        return Ok(());
+    };
+    envelope.retry_stopped = Some(now);
+    let changed = store
+        .conn()
+        .execute(
+            "UPDATE outbox SET state = 'failed', submission_started_at = ?2, envelope = ?3,
+             updated = ?4
+             WHERE id = ?1 AND state = 'pending_send' AND submission_started_at IS NULL",
+            rusqlite::params![row.id, envelope.unsent_at, envelope.encode(), now],
+        )
+        .context("parking a send whose day of retries is over")?;
+    if changed == 1 {
+        warn!(
+            "[outbox] row {} ({}) still never reached the server a day after it was queued; \
+             parked, and only `mp outbox retry` sends it",
+            row.id, row.message_id
+        );
+    }
+    Ok(())
+}
+
 /// Re-arm a `failed` row for one more submission.
 ///
 /// The operator's half of the exactly-once rule: automatic recovery cannot know
@@ -2191,11 +2347,12 @@ pub fn retry(store: &Store, id: i64) -> Result<()> {
         ));
     }
     // The unreached recipients describe the pass that parked the row, and
-    // the next pass records its own.
+    // the next pass records its own; so does the end of its retries.
     let envelope = row.envelope.as_ref().map(|envelope| {
         Envelope {
             unsent: Vec::new(),
             unsent_at: None,
+            retry_stopped: None,
             ..envelope.clone()
         }
         .encode()

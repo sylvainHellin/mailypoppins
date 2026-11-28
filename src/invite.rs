@@ -484,8 +484,16 @@ mod tests {
     use super::*;
 
     /// An earlier change of an invitation parked with `verdicts`, in a
-    /// fresh store: where [`unsettled_change`] says it stands.
+    /// fresh store: where [`unsettled_change`] says it stands. Queued a day
+    /// and a minute ago, so a pass that reached no server parks it, its day
+    /// of retries over (PERSO-330).
     fn parked_change(verdicts: crate::outbox::RecipientVerdicts) -> Unsettled {
+        change_queued(verdicts, crate::outbox::UNREACHED_RETRY_SECS + 60)
+    }
+
+    /// A change queued `ago` seconds ago and submitted once with `verdicts`:
+    /// where the next change of its invitation finds it.
+    fn change_queued(verdicts: crate::outbox::RecipientVerdicts, ago: i64) -> Unsettled {
         use crate::outbox::{self, SubmitOutcome};
         let dir = tempfile::tempdir().unwrap();
         let store = crate::store::Store::open(dir.path().join("store.sqlite3")).unwrap();
@@ -512,12 +520,19 @@ mod tests {
             },
         )
         .unwrap();
+        store
+            .conn()
+            .execute(
+                "UPDATE outbox SET created = created - ?2 WHERE id = ?1",
+                rusqlite::params![id, ago],
+            )
+            .unwrap();
         outbox::mark_submission_started(&store, id).unwrap();
         outbox::record_submission(&store, &blobs, id, &SubmitOutcome::PerRecipient(verdicts))
             .unwrap();
         let waiting = unsettled_change(&store, &blobs, "acct", "review@example.com")
             .unwrap()
-            .expect("the parked change holds the next one back");
+            .expect("the change holds the next one back");
         assert_eq!(waiting.row_id, id);
         waiting.stage
     }
@@ -540,6 +555,26 @@ mod tests {
                 ..Default::default()
             }),
             Unsettled::Unconfirmed
+        );
+    }
+
+    /// PERSO-330, decided: within its day a change that never reached the
+    /// server is queued, since the drains send it on their own, so the next
+    /// change waits for it as for any queued one.
+    #[test]
+    fn a_change_that_never_reached_the_server_within_its_day_is_queued() {
+        assert_eq!(
+            change_queued(
+                crate::outbox::RecipientVerdicts {
+                    unsent: vec![(
+                        "bob@example.com".to_string(),
+                        "could not connect; nothing was sent".to_string()
+                    )],
+                    ..Default::default()
+                },
+                0
+            ),
+            Unsettled::Queued
         );
     }
 
