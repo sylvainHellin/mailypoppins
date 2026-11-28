@@ -307,6 +307,9 @@ pub struct UnsettledChange {
     /// when it is [`Unsettled::Queued`] because its last pass never reached
     /// the server ([`crate::outbox::OutboxRow::retry_until`], PERSO-330).
     pub retry_until: Option<i64>,
+    /// Whether some attendee may hold it already, so a discard keeps its
+    /// version on the agenda ([`crate::outbox::someone_may_hold`]).
+    pub held: bool,
 }
 
 /// Where an earlier change of an invitation stands in the outbox.
@@ -323,9 +326,10 @@ pub enum Unsettled {
     /// started and the server never answered for them, who may hold it; the
     /// row is parked for a human (`mp outbox retry` or `discard`).
     Unconfirmed,
-    /// `failed` with every recipient left one the transport never reached
-    /// (the lookup, the connect or the TLS handshake failed), so nothing
-    /// was sent and nobody holds it; parked for a human as
+    /// `failed` with every recipient still owed one the transport never
+    /// reached (the lookup, the connect or the TLS handshake failed), so
+    /// none of them holds it, though an earlier pass may have delivered it to
+    /// others ([`UnsettledChange::held`]); parked for a human as
     /// [`Unsettled::Unconfirmed`] is ([`crate::outbox::OutboxRow::may_be_delivered`],
     /// PERSO-330).
     Unsent,
@@ -382,6 +386,7 @@ pub fn unsettled_change(
                 row_id: row.id,
                 stage,
                 retry_until: row.retry_until(),
+                held: crate::outbox::someone_may_hold(&row),
             }));
         }
     }

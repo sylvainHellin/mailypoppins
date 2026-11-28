@@ -1796,7 +1796,7 @@ fn discard_loaded(store: &Store, blobs: &BlobStore, row: OutboxRow, graph: bool)
 /// the server for the recipients it still owes (PERSO-330, the row the
 /// drains parked once its day of retries was over among them) reached
 /// nobody, unless an earlier pass delivered it to someone.
-fn someone_may_hold(row: &OutboxRow) -> bool {
+pub(crate) fn someone_may_hold(row: &OutboxRow) -> bool {
     let delivered = row
         .envelope
         .as_ref()

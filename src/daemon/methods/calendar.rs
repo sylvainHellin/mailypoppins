@@ -1185,8 +1185,13 @@ fn unsettled_refusal(
     let lead = format!("{summary} has an earlier change waiting in the outbox (row {id})");
     let stale = "a change made now would be built on the version before it";
     // A discard keeps on the agenda a version some attendee may hold
-    // (`outbox::discard`), so it is a way out in every stage.
-    let kept = "a version some attendee may already hold stays on the agenda";
+    // (`outbox::discard`), so it is a way out in every stage; said only when
+    // someone may hold it.
+    let kept = if waiting.held {
+        " (a version some attendee may already hold stays on the agenda)"
+    } else {
+        ""
+    };
     match waiting.stage {
         crate::invite::Unsettled::Queued => match waiting.retry_until {
             // The listing's words for the end of the retries (PERSO-330).
@@ -1194,13 +1199,13 @@ fn unsettled_refusal(
                 "{lead} that has not reached every attendee yet, and {stale}; the server could \
                  not be reached, and the outbox retries it on its own with a later sync of \
                  {name} {}, so change {summary} once it has gone out, or drop it first with mp \
-                 outbox discard -A {name} {id} ({kept})",
+                 outbox discard -A {name} {id}{kept}",
                 mp_client::format::retry_until_phrase(until)
             ),
             None => format!(
                 "{lead} that has not reached every attendee yet, and {stale}; it goes out on its \
                  own with a later sync of {name}, so change {summary} once it has, or drop it \
-                 first with mp outbox discard -A {name} {id} ({kept})"
+                 first with mp outbox discard -A {name} {id}{kept}"
             ),
         },
         crate::invite::Unsettled::Filing => format!(
@@ -1208,6 +1213,11 @@ fn unsettled_refusal(
              it, so {stale}; it is filed on its own with a later sync of {name}, so change \
              {summary} once it is, or file it locally at once with mp outbox discard -A \
              {name} {id}, which leaves its copy in Sent to a later sync"
+        ),
+        crate::invite::Unsettled::Unsent if waiting.held => format!(
+            "{lead}: it reached some attendees and never reached the server for the rest, so \
+             {stale}; send it to the rest with mp outbox retry -A {name} {id} or drop it with \
+             mp outbox discard -A {name} {id}{kept}, and change {summary} after"
         ),
         crate::invite::Unsettled::Unsent => format!(
             "{lead}: it never reached the server, so nothing was sent, and {stale}; send it \
@@ -1217,8 +1227,8 @@ fn unsettled_refusal(
         crate::invite::Unsettled::Unconfirmed => format!(
             "{lead}: the server gave no verdict for some of its attendees, who may have it, so \
              {stale}; check whether it arrived, then send it again with mp outbox retry -A \
-             {name} {id} or drop it with mp outbox discard -A {name} {id} ({kept}), and \
-             change {summary} after"
+             {name} {id} or drop it with mp outbox discard -A {name} {id}{kept}, and change \
+             {summary} after"
         ),
     }
 }
@@ -3122,7 +3132,7 @@ mod tests {
     /// never reached the server says so, not that attendees may have it.
     #[test]
     fn a_change_held_by_a_parked_one_that_was_never_sent_says_so() {
-        let refusal = |stage| {
+        let refusal = |stage, held| {
             unsettled_refusal(
                 "Review",
                 "work",
@@ -3130,10 +3140,11 @@ mod tests {
                     row_id: 9,
                     stage,
                     retry_until: None,
+                    held,
                 },
             )
         };
-        let unsent = refusal(crate::invite::Unsettled::Unsent);
+        let unsent = refusal(crate::invite::Unsettled::Unsent, false);
         assert!(
             unsent.contains("it never reached the server, so nothing was sent")
                 && unsent.contains("mp outbox retry -A work 9")
@@ -3144,11 +3155,23 @@ mod tests {
             !unsent.contains("no verdict") && !unsent.contains("may have it"),
             "{unsent}"
         );
-        let unconfirmed = refusal(crate::invite::Unsettled::Unconfirmed);
+        // An earlier pass delivered it to some attendees: they hold it.
+        let partly = refusal(crate::invite::Unsettled::Unsent, true);
         assert!(
-            unconfirmed.contains("the server gave no verdict"),
+            partly.contains("it reached some attendees and never reached the server for the rest")
+                && partly.contains("stays on the agenda")
+                && !partly.contains("nothing was sent"),
+            "{partly}"
+        );
+        let unconfirmed = refusal(crate::invite::Unsettled::Unconfirmed, true);
+        assert!(
+            unconfirmed.contains("the server gave no verdict")
+                && unconfirmed.contains("stays on the agenda"),
             "{unconfirmed}"
         );
+        // A queued change nobody holds yet keeps no version on a discard.
+        let queued = refusal(crate::invite::Unsettled::Queued, false);
+        assert!(!queued.contains("stays on the agenda"), "{queued}");
     }
 
     /// PERSO-330: a change refused because an earlier one is still queued
