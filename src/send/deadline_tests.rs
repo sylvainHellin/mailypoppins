@@ -384,11 +384,10 @@ async fn drained(
 
 /// A connection the transport never set up (the lookup, the connect or the
 /// TLS handshake failed) sent nothing, and its reason says so in plain
-/// words, both on the recipient's line and on the parked row: never "no
-/// verdict" or "may have taken the message", which belong to a server that
-/// went quiet mid-conversation. The row is parked as failed all the same:
-/// whether a later drain sends it again on its own is a decision still
-/// open, so its state and its retry path stay as they are.
+/// words, both on the recipient's line and on the row: never "no verdict"
+/// or "may have taken the message", which belong to a server that went
+/// quiet mid-conversation. Nothing reached the server, so the row stays
+/// queued for a later drain to send ([`a_send_that_never_reached_the_server_goes_out_once_it_answers`]).
 async fn assert_nothing_sent(config: &SmtpConfig, reason_starts: &str) {
     let message_id = format!("<unreached-{}@example.com>", config.port);
     let result = submit_with(
@@ -411,7 +410,7 @@ async fn assert_nothing_sent(config: &SmtpConfig, reason_starts: &str) {
         &ANSWERING,
     )
     .await;
-    assert_eq!(row.state, OutboxState::Failed, "{:?}", row.last_error);
+    assert_eq!(row.state, OutboxState::PendingSend, "{:?}", row.last_error);
     let last_error = row.last_error.unwrap_or_default();
     assert!(
         last_error.contains(reason_starts) && last_error.contains("nothing was sent"),
@@ -419,7 +418,155 @@ async fn assert_nothing_sent(config: &SmtpConfig, reason_starts: &str) {
     );
     assert!(
         !last_error.contains("no verdict") && !last_error.contains("may have"),
-        "the parked row does not read as one the server may hold: {last_error}"
+        "the row does not read as one the server may hold: {last_error}"
+    );
+}
+
+/// One message queued in an outbox of its own, drained as the tick drains
+/// it: the sweep, then a submission of what the sweep hands back.
+struct Queued {
+    dir: tempfile::TempDir,
+    store: Store,
+    blobs: BlobStore,
+    account: String,
+    row_id: i64,
+}
+
+impl Queued {
+    fn new(account: &str, built: &BuiltMessage) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = BlobStore::new(dir.path().join("blobs"));
+        let row_id = outbox::enqueue(
+            &store,
+            &blobs,
+            account,
+            None,
+            &built.message_id,
+            &built.raw,
+            &outbox::Envelope {
+                from: built.from.clone(),
+                recipients: built.recipients.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        Self {
+            dir,
+            store,
+            blobs,
+            account: account.to_string(),
+            row_id,
+        }
+    }
+
+    /// One drain of the outbox through `config`'s server, at `now`, as
+    /// `resume_outbox_at` drains an SMTP account.
+    async fn drain(&self, config: &SmtpConfig, now: i64) {
+        let rows = outbox::sweep_pending_sends(&self.store, &self.account)
+            .unwrap()
+            .resubmittable;
+        let drafts = self.dir.path().join("drafts");
+        let drain = resubmit_rows(
+            &self.store,
+            &self.blobs,
+            &self.account,
+            &drafts,
+            rows,
+            now,
+            config,
+            &ANSWERING,
+        );
+        tokio::time::timeout(NEVER, drain)
+            .await
+            .expect("the drain ends");
+    }
+
+    fn row(&self) -> outbox::OutboxRow {
+        outbox::load(&self.store, self.row_id).unwrap().unwrap()
+    }
+}
+
+/// PERSO-330, decided: a send that never reached the server goes out with a
+/// later drain once the server answers, as in other mail clients. The first
+/// drain finds the port closed and keeps the row queued, nothing sent; a
+/// drain inside the backoff leaves it alone; the first drain past the
+/// backoff, the server back, delivers it, once.
+#[tokio::test]
+async fn a_send_that_never_reached_the_server_goes_out_once_it_answers() {
+    let closed = crate::closed_port::ClosedPort::bind();
+    let offline = config(closed.port());
+    let outbox = Queued::new(
+        &offline.account,
+        &built("<back-online@example.com>", &["bob@example.com"]),
+    );
+
+    outbox.drain(&offline, outbox::unix_now()).await;
+    let row = outbox.row();
+    assert_eq!(row.state, OutboxState::PendingSend, "{:?}", row.last_error);
+    assert_eq!(row.attempts, 1);
+
+    // The connection is back.
+    let server = RecordingSmtpServer::start();
+    let online = config(server.port());
+    outbox.drain(&online, outbox::unix_now()).await;
+    assert!(server.deliveries().is_empty(), "not inside the backoff");
+    assert_eq!(outbox.row().state, OutboxState::PendingSend);
+
+    outbox
+        .drain(&online, outbox::unix_now() + outbox::backoff_secs(1))
+        .await;
+    let row = outbox.row();
+    assert_eq!(row.state, OutboxState::Done, "{:?}", row.last_error);
+    let deliveries = server.deliveries();
+    assert_eq!(deliveries.len(), 1, "sent once");
+    assert_eq!(
+        deliveries[0].recipients,
+        vec!["bob@example.com".to_string()]
+    );
+}
+
+/// A day after the send was queued the drains stop: a row still queued
+/// then, the server out of reach all day, is parked as failed by the next
+/// drain and never sent, though the server answers again, so nothing leaves
+/// more than a day after it was written.
+#[tokio::test]
+async fn a_send_still_queued_a_day_after_it_was_written_is_parked_and_never_sent() {
+    let closed = crate::closed_port::ClosedPort::bind();
+    let offline = config(closed.port());
+    let outbox = Queued::new(
+        &offline.account,
+        &built("<offline-all-day@example.com>", &["bob@example.com"]),
+    );
+    outbox.drain(&offline, outbox::unix_now()).await;
+    assert_eq!(outbox.row().state, OutboxState::PendingSend);
+
+    outbox
+        .store
+        .conn()
+        .execute(
+            "UPDATE outbox SET created = created - ?2 WHERE id = ?1",
+            rusqlite::params![outbox.row_id, 24 * 3600 + 60],
+        )
+        .unwrap();
+    let server = RecordingSmtpServer::start();
+    outbox
+        .drain(
+            &config(server.port()),
+            outbox::unix_now() + outbox::BACKOFF_MAX_SECS,
+        )
+        .await;
+
+    let row = outbox.row();
+    assert_eq!(row.state, OutboxState::Failed, "{:?}", row.last_error);
+    assert!(server.deliveries().is_empty(), "never sent");
+    assert!(server.logins().is_empty(), "never dialled");
+    assert!(
+        row.last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("nothing was sent")),
+        "{:?}",
+        row.last_error
     );
 }
 

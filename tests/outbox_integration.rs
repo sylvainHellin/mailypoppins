@@ -1490,10 +1490,16 @@ fn the_envelope_encoding_carries_the_verdicts_and_stays_backwards_readable() {
 // ---------------------------------------------------------------------------
 
 /// A row of [`envelope`] submitted once with `verdicts`, as the pass left it.
+///
+/// Queued a day and a minute before the pass, so a pass that reached no
+/// server parks the row, as every such pass did before the drains retried
+/// one for a day ([`queued_a_day_ago`]): these tests are about that parked
+/// row.
 fn submitted(verdicts: RecipientVerdicts) -> (Account, i64) {
     let account = Account::new();
     let id = enqueue(&account, "<retry-twice@example.com>", Some(SENT));
     let (store, blobs) = account.open();
+    queued_a_day_ago(&store, id);
     outbox::mark_submission_started(&store, id).unwrap();
     outbox::record_submission(&store, &blobs, id, &SubmitOutcome::PerRecipient(verdicts)).unwrap();
     (account, id)
@@ -1745,6 +1751,198 @@ fn the_unsent_line_round_trips_and_an_unknown_line_is_skipped() {
 
     let later = format!("{}\nkind-of-a-later-build:x", self::envelope().encode());
     assert_eq!(Envelope::decode(&later), self::envelope());
+}
+
+// ---------------------------------------------------------------------------
+// A send that never reached the server is retried for a day (PERSO-330)
+// ---------------------------------------------------------------------------
+
+/// Move the row's `created`, when it was queued, back a day and a minute:
+/// its day of retries is over.
+fn queued_a_day_ago(store: &Store, id: i64) {
+    store
+        .conn()
+        .execute(
+            "UPDATE outbox SET created = created - ?2 WHERE id = ?1",
+            rusqlite::params![id, 24 * 3600 + 60],
+        )
+        .unwrap();
+}
+
+/// A pass whose every recipient the transport never reached.
+fn unreached_by_both() -> SubmitOutcome {
+    SubmitOutcome::PerRecipient(RecipientVerdicts {
+        unsent: vec![
+            pair("bob@example.com", REFUSED),
+            pair("blind@example.com", REFUSED),
+        ],
+        ..Default::default()
+    })
+}
+
+/// Nothing reached the server, so a later drain sends the row on its own:
+/// it stays queued one attempt older, its marker cleared so the sweep hands
+/// it back, its reason saying nothing was sent, and a restart keeps when it
+/// was queued, its attempts and its backoff.
+#[test]
+fn a_pass_that_reached_no_server_keeps_the_row_queued_for_the_drains() {
+    let account = Account::new();
+    let id = enqueue(&account, "<offline@example.com>", Some(SENT));
+    let (store, blobs) = account.open();
+    outbox::mark_submission_started(&store, id).unwrap();
+
+    let state = outbox::record_submission(&store, &blobs, id, &unreached_by_both()).unwrap();
+
+    assert_eq!(state, OutboxState::PendingSend);
+    let row = row_of(&account, id);
+    assert_eq!(row.attempts, 1, "under the backoff");
+    assert_eq!(row.submission_started_at, None);
+    assert!(
+        row.last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("not sent to") && e.contains("nothing was sent")),
+        "{:?}",
+        row.last_error
+    );
+    assert!(!row.may_be_delivered());
+
+    // ---- restart: the sweep reads all of it out of the file. ----
+    let (store, _) = account.open();
+    let reopened = outbox::load(&store, id).unwrap().unwrap();
+    assert_eq!(
+        (reopened.created, reopened.updated, reopened.attempts),
+        (row.created, row.updated, row.attempts)
+    );
+    let sweep = outbox::sweep_pending_sends(&store, ACCOUNT).unwrap();
+    assert!(sweep.stranded.is_empty());
+    assert_eq!(
+        sweep.resubmittable.iter().map(|r| r.id).collect::<Vec<_>>(),
+        vec![id]
+    );
+}
+
+/// One recipient took the message and the other was never reached: the row
+/// stays queued for the other alone, so its retry cannot reach the first a
+/// second time.
+#[test]
+fn a_partly_delivered_row_whose_rest_was_never_reached_is_retried_for_the_rest() {
+    let account = Account::new();
+    let id = enqueue(&account, "<half-offline@example.com>", Some(SENT));
+    let (store, blobs) = account.open();
+    outbox::mark_submission_started(&store, id).unwrap();
+
+    let state = outbox::record_submission(
+        &store,
+        &blobs,
+        id,
+        &SubmitOutcome::PerRecipient(RecipientVerdicts {
+            delivered: vec!["bob@example.com".to_string()],
+            unsent: vec![pair("blind@example.com", REFUSED)],
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+
+    assert_eq!(state, OutboxState::PendingSend);
+    assert_eq!(
+        envelope_of(&account, id).outstanding(),
+        vec![("blind@example.com".to_string(), RecipientRole::Bcc)]
+    );
+}
+
+/// A recipient with no verdict may hold the message, so the row is parked
+/// for the user and never sent again on its own, though the other recipient
+/// was never reached and the day is not over: the drains retry only a send
+/// whose every recipient still owed was never reached.
+#[test]
+fn a_pass_with_no_verdict_beside_an_unreached_recipient_is_parked_and_not_retried() {
+    let account = Account::new();
+    let id = enqueue(&account, "<silent-and-offline@example.com>", Some(SENT));
+    let (store, blobs) = account.open();
+    outbox::mark_submission_started(&store, id).unwrap();
+
+    let state = outbox::record_submission(
+        &store,
+        &blobs,
+        id,
+        &SubmitOutcome::PerRecipient(RecipientVerdicts {
+            ambiguous: vec![pair("bob@example.com", "connection reset after DATA")],
+            unsent: vec![pair("blind@example.com", REFUSED)],
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+
+    assert_eq!(state, OutboxState::Failed);
+    let row = row_of(&account, id);
+    assert!(
+        row.submission_started_at.is_some(),
+        "may have been delivered"
+    );
+    assert!(row.may_be_delivered());
+    let sweep = outbox::sweep_pending_sends(&store, ACCOUNT).unwrap();
+    assert!(sweep.resubmittable.is_empty() && sweep.stranded.is_empty());
+    assert_eq!(state_of(&account, id), OutboxState::Failed);
+}
+
+/// A pass that reaches no server a day after the send was queued parks the
+/// row as failed, as such a pass always did: nothing leaves more than a day
+/// after it was written.
+#[test]
+fn a_pass_that_reached_no_server_a_day_after_queueing_parks_the_row() {
+    let account = Account::new();
+    let id = enqueue(&account, "<offline-for-a-day@example.com>", Some(SENT));
+    let (store, blobs) = account.open();
+    queued_a_day_ago(&store, id);
+    outbox::mark_submission_started(&store, id).unwrap();
+
+    let state = outbox::record_submission(&store, &blobs, id, &unreached_by_both()).unwrap();
+
+    assert_eq!(state, OutboxState::Failed);
+    let row = row_of(&account, id);
+    assert!(!row.may_be_delivered(), "nothing was sent");
+    assert!(
+        row.last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("nothing was sent")),
+        "{:?}",
+        row.last_error
+    );
+}
+
+/// A row still queued for its retries when its day ends, the machine shut or
+/// offline since, is parked by the next sweep and never handed to the
+/// transport: it would leave more than a day after it was written. It is
+/// parked as the pass that never reached the server would have parked it,
+/// that pass's marker back on it, so a send of its draft is refused as it
+/// is for that row, and a retry cannot deliver it twice.
+#[test]
+fn a_queued_row_whose_day_is_over_is_parked_by_the_sweep_and_not_sent() {
+    let account = Account::new();
+    let id = enqueue_draft(&account, "<offline-overnight@example.com>", "id:overnight").unwrap();
+    let (store, blobs) = account.open();
+    outbox::mark_submission_started(&store, id).unwrap();
+    let marker = row_of(&account, id).submission_started_at;
+    assert_eq!(
+        outbox::record_submission(&store, &blobs, id, &unreached_by_both()).unwrap(),
+        OutboxState::PendingSend
+    );
+
+    queued_a_day_ago(&store, id);
+    let sweep = outbox::sweep_pending_sends(&store, ACCOUNT).unwrap();
+
+    assert!(
+        sweep.resubmittable.is_empty(),
+        "never handed to the transport"
+    );
+    let row = row_of(&account, id);
+    assert_eq!(row.state, OutboxState::Failed);
+    assert_eq!(row.submission_started_at, marker);
+    assert!(!row.may_be_delivered());
+    assert!(
+        outbox::refuse_a_finished_draft(&store, ACCOUNT, "id:overnight", None).is_err(),
+        "its draft is held as the parked row's is"
+    );
 }
 
 // ---------------------------------------------------------------------------
