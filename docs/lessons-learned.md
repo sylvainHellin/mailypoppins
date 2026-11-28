@@ -3985,3 +3985,10 @@ The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the
 
 - `read_line` answers `Ok(0)` at the end of stdin, which reads as an empty line: `mp config init` fed by a pipe that ran out took it for Enter at every prompt, so a refused probe's "Retry? [Y/n]" retried for ever and the client probed the daemon until its logs rotated.
 - Every wizard prompt now reads through `read_answer` in `src/config_cmd/init.rs`, which fails at the end of stdin, and `yes_no` answers no there; `a_wizard_whose_answers_run_out_stops` in `tests/secrets_smoke.rs` hangs past its deadline without it.
+
+## The parity oracle is built online, or a fresh registry cannot build it (2026-11-28)
+
+- `tests/support/parity.rs` built the `pre-daemon` oracle with `cargo build --offline --locked`, which needs every crate of the tag's lock already in the registry; a machine that once built today's tree has them, a CI runner restoring only today's lock does not.
+- Since the lettre bump (bc3e84f8, 2026-11-20) the tag's lettre 0.11.19 needs `chumsky`, which today's lock no longer pulls in, so every CI run failed 52 tests of `tests/daemon_admin_slice.rs` with "no matching package named `chumsky` found", and `cargo test` stopped there without running the suites after it; the home server passed on its cached oracle.
+- The build now runs without `--offline`: `--locked` downloads only the missing crates, and with a warm registry it touches no network (checked with `CARGO_HTTP_PROXY` on a closed port).
+- To reproduce a CI-only oracle failure, run the parity test binary with `HOME` and `CARGO_HOME` pointing at empty directories, after `CARGO_HOME=<that dir> cargo fetch --locked` in the repository, and `RUSTUP_HOME` left at the real one.

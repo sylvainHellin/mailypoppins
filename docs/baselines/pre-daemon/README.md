@@ -123,7 +123,7 @@ The cache lives outside the repository because it holds a second checkout and a 
 mkdir -p ~/.cache/mp-oracle/pre-daemon
 git worktree add --detach ~/.cache/mp-oracle/src pre-daemon
 cd ~/.cache/mp-oracle/src
-CARGO_TARGET_DIR=~/.cache/mp-oracle/target cargo build --release --offline --locked
+CARGO_TARGET_DIR=~/.cache/mp-oracle/target cargo build --release --locked
 cp ~/.cache/mp-oracle/target/release/mp ~/.cache/mp-oracle/pre-daemon/mp
 ```
 

@@ -916,10 +916,14 @@ fn build_oracle(cache: &Path, dest: &Path) -> PathBuf {
     let target = cache.join("target");
     materialise_oracle_source(repo, &src);
 
+    // Not `--offline`: the tag's lock pins crates today's lock no longer
+    // does (lettre 0.11.19 and its `chumsky`), which a fresh registry such as
+    // a CI runner's lacks. `--locked` downloads only those, and a warm
+    // registry builds without touching the network.
     let mut cargo = Command::new("timeout");
     cargo
         .arg(CARGO_TIMEOUT_SECS)
-        .args(["cargo", "build", "--release", "--offline", "--locked"])
+        .args(["cargo", "build", "--release", "--locked"])
         .current_dir(&src)
         .env("CARGO_TARGET_DIR", &target);
     run_step("cargo build --release (oracle)", &mut cargo);
