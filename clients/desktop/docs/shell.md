@@ -9,7 +9,7 @@ It draws in a dark or a light palette, chosen in Settings as dark, light or syst
 |---|---|
 | `src/lib/tauri.ts` | The only import of `@tauri-apps/api`; tests mock this one module |
 | `src/lib/commands.ts` | One typed wrapper per Tauri command |
-| `src/lib/events.ts` | The `subscribe_events` channel, the native `menu` event and the updater's `update:available` and `update:check_requested` |
+| `src/lib/events.ts` | The `subscribe_events` channel, the native `menu` event, the notification clicks' `reminder:open` and `mail:open`, and the updater's `update:available` and `update:check_requested` |
 | `src/lib/gui-types.ts` | The Tauri layer's result and event types |
 | `src/lib/clipboard.ts` | Every copy: `copyText(text, what, dispatch)` writes through `navigator.clipboard` from the key or click handler and says "Copied <what>" or "The clipboard refused <what>" |
 | `src/protocol/types.ts` | Wire shapes embedded in them, hand-written until ts-rs generates them |
@@ -287,6 +287,7 @@ Like a hold card it shows while `!` hides the notices, and its Cancel ("Cancel t
 A cancel the daemon refuses says "The cancel failed: <why>" on the notice line and enables Cancel again; one that came too late changes nothing, and the operation's own end says how it went.
 The daemon settles a cancelled operation at once without stopping its worker, so the cancelled end is an `operation_cancelled` notice that says the window stopped waiting: "Stopped waiting for the contact index of <account>; the daemon may still finish the rebuild", which also makes the account's contacts stale, and "Stopped waiting for the RSVP to <summary>" or "… for the invitation <subject>", each followed by "; the daemon may still send it, check the outbox", which also make the outbox counts stale.
 A sync is the exception, since its pass does look at the token and stops at its next boundary, keeping what it ingested (PERSO-321); a sync that joined one of the same account already running, the daemon's own or another window's, stops that one too, and a sync of this window whose tick another window's cancel stopped ends `cancelled` the same way: its cancelled end says "Sync of <account> cancelled: what it already ingested stays, and the next sync goes on from there", and a cancel that came too late says "The sync of <account> had already ended: nothing was cancelled" before the sync's own end takes the card away.
+A calendar-only account's sync (`AccountInfo.calendar_only`, PERSO-339) has no point to stop at, so its cancelled end says "Stopped waiting for the calendar sync of <account>: a calendar sync is not cut short, so it finishes in the daemon", the words of `mp sync` and the TUI.
 `sx` and the palette's "Cancel the running sync" cancel every sync this window awaits, as the TUI's `sx` does, and with none running say "No sync to cancel: none started from this window is running", since they name only this window's syncs.
 The notice is not a failure, so it leaves after eight seconds and stays in the activity log.
 A hold another client armed says "Sent" when it fires and "Send cancelled" when it is cancelled; a send this window started says "Sending…" from the fire until its operation settles, then its outcome (Compose, "Send").

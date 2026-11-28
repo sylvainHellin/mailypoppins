@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
-- Desktop: a click on a new-mail notification opens that account's Inbox, from any view, with the list focused, where it only brought the window forward (PERSO-305).
+- Desktop: a click on a new-mail notification opens that account's Inbox, from any view, with the list focused, and asks first when an embedded editor runs, as any other navigation does; it only brought the window forward (PERSO-305).
 - Desktop: the embedded terminal draws Nerd Font icons (editor plugin marks, file-type and git symbols) with the Nerd Fonts symbols font the app now ships, on any machine, with no font to install.
 - Desktop: Settings sets the embedded terminal's font family and size (`terminal_font_family`, `terminal_font_size` in `desktop.json`), the family drawn before the app's mono font and the Nerd Font symbols, and open editor and agent terminals take a change at once.
 - `mp sync --full` runs the full sync the TUI's `sS` and the desktop app offer, every message of each mailbox, and ^C cancels it as it cancels the quick one.
@@ -168,7 +168,7 @@ All notable changes to this project are documented in this file.
 - `mp config set-password` without `imap` or `smtp` prompts once and stores the password for both logins, a Graph account is pointed to `mp config oauth2-login`, health, the TUI and a held change or send name that command when the account uses one password, the desktop app offers Set password for both, and a set-password that fails on a full or read-only disk leaves the passwords as they were or says which one is stored (PERSO-297).
 
 ### Fixed
-- `mp config init` answered through a pipe stops with "stdin closed before the setup was answered" once its answers run out, and gives up at a refused probe's "Retry? [Y/n]", where it took the end of the pipe for Enter, retried the probe in a loop and filled the daemon's logs.
+- `mp config init` and `mp config add-account` answered through a pipe stop with "stdin closed before the setup was answered" once their answers run out, and give up at a refused probe's "Retry? [Y/n]", where they took the end of the pipe for Enter, retried the probe in a loop and filled the daemon's logs.
 - Desktop: cancelling the sync of a calendar-only account says it stopped waiting and the calendar sync finishes in the daemon, as `mp sync` and the TUI do, where it said the sync was cancelled; `account.list` now says which accounts are calendar-only (PERSO-339).
 - A draft whose frontmatter is not valid YAML is reported with the YAML parser's reason and its line in the file, and a key written twice is named with the line of its second copy, in the CLI, the TUI, the desktop app and the daemon's `draft.invalid` diagnostic, instead of "invalid type: null, expected struct EmailFrontmatter".
 - A hook's payload and `MP_HOOK_SELECTOR`, a reply's or forward's source, a sent draft's sent copy, an invitation event's source, `message.fetch` and a restored row name their own copy, UID included, when the mailbox holds a second copy of the message, as `mp show` does (PERSO-340).

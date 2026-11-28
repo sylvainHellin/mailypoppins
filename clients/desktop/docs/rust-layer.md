@@ -210,6 +210,7 @@ type AccountInfo = {
   name: string; default: boolean; backend: string; store_state: string;
   runtime_state: AccountState; sync_health: SyncHealthState;
   outbox: { queued: number; failed: number };
+  calendar_only: boolean;
 };
 
 type MailboxKind = "inbox" | "drafts" | "sent" | "archive" | "extra";

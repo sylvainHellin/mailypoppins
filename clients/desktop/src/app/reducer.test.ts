@@ -90,6 +90,18 @@ describe("the reducer", () => {
     expect(s.selection.message).toMatchObject({ message_id: row.message_id, row_id: row.id + 500, verified: true });
   });
 
+  it("opens a new-mail notification's account on its Inbox, the list focused, and an unknown account on the Mail view alone (PERSO-305)", () => {
+    const s = run(booted(), { type: "focus", pane: "sidebar" });
+    const opened = run(s, { type: "mail_open", account: "home" });
+    expect(opened.view).toBe("mail");
+    expect(opened.selection).toMatchObject({ account: "home", mailbox: "inbox" });
+    expect(opened.focus).toBe("list");
+
+    const gone = run(s, { type: "mail_open", account: "removed-since" });
+    expect(gone.view).toBe("mail");
+    expect(gone.selection).toMatchObject({ account: s.selection.account, mailbox: s.selection.mailbox });
+  });
+
   it("finds an event's invitation mail on a listed twin row, whose selector carries its UID (PERSO-200)", () => {
     let s = booted();
     const rows = (s.messages.data as Extract<MessageList, { kind: "messages" }>).rows;
@@ -1170,6 +1182,18 @@ describe("the embedded editor's sessions", () => {
     expect(stayed.selection.message).toBeNull();
     expect(stayed.composeShown).toBe(key);
     expect(stayed.composeLeave).toBeNull();
+  });
+
+  it("holds a new-mail notification's click as it holds any other navigation (PERSO-305)", () => {
+    const open: Action = { type: "mail_open", account: "home" };
+    const held = run(started(), open);
+    expect(held.overlay).toBe("compose_leave");
+    expect(held.composeLeave).toEqual({ kind: "navigate", action: open });
+    expect(held.selection.account).toBe("work");
+
+    const kept = run(held, { type: "compose_leave_keep" });
+    expect(kept.selection.account).toBe("home");
+    expect(kept.compose[key]?.status).toEqual({ kind: "running" });
   });
 
   it("asks nothing when the navigation changes nothing or the editor no longer runs", () => {

@@ -1266,6 +1266,7 @@ const LEAVES_EDITOR: ReadonlySet<Action["type"]> = new Set<Action["type"]>([
   "exit_search",
   "switch_view",
   "open_event_mail",
+  "mail_open",
   "open_outbox",
   "close_outbox",
   "compose_show",
