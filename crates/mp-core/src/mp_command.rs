@@ -80,7 +80,11 @@ pub fn login_rejected_detail(
                 Some(source) => set_password(source.as_str()),
                 None => here(&["config", "set-password", "-A", account]),
             };
-            let login = if login == RejectedLogin::Ews { "EWS" } else { "CalDAV" };
+            let login = if login == RejectedLogin::Ews {
+                "EWS"
+            } else {
+                "CalDAV"
+            };
             format!("the server rejected the {login} password; set it with {command}")
         }
     }

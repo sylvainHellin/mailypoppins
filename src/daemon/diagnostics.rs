@@ -638,7 +638,8 @@ fn mail_logins(
         .filter(|login| {
             !matches!(
                 login,
-                mp_protocol::account::RejectedLogin::Ews | mp_protocol::account::RejectedLogin::Caldav
+                mp_protocol::account::RejectedLogin::Ews
+                    | mp_protocol::account::RejectedLogin::Caldav
             )
         })
         .collect()
@@ -663,7 +664,11 @@ fn calendar_login_check(
             mp_protocol::account::RejectedLogin::Caldav => "CalDAV",
             _ => "EWS",
         };
-        return health_check(name, CheckStatus::Ok, format!("the {word} login is not refused"));
+        return health_check(
+            name,
+            CheckStatus::Ok,
+            format!("the {word} login is not refused"),
+        );
     }
     health_check(
         name,
@@ -1355,7 +1360,8 @@ mod tests {
     fn a_rejected_ews_login_warns_on_the_calendar_check() {
         use crate::config::PasswordSource;
         use mp_protocol::account::RejectedLogin;
-        let refused = calendar_login_check("tum", RejectedLogin::Ews, true, false, PasswordSource::Imap);
+        let refused =
+            calendar_login_check("tum", RejectedLogin::Ews, true, false, PasswordSource::Imap);
         assert_eq!(refused.name, "calendar:tum");
         assert_eq!(refused.status, CheckStatus::Warn);
         assert_eq!(
@@ -1371,12 +1377,19 @@ mod tests {
             refused.detail,
             "the server rejected the EWS password; set it with mp config set-password -A tum imap"
         );
-        let shared = calendar_login_check("tum", RejectedLogin::Ews, true, true, PasswordSource::Imap);
+        let shared =
+            calendar_login_check("tum", RejectedLogin::Ews, true, true, PasswordSource::Imap);
         assert_eq!(
             shared.detail,
             "the server rejected the EWS password; set it with mp config set-password -A tum"
         );
-        let fine = calendar_login_check("tum", RejectedLogin::Ews, false, false, PasswordSource::Imap);
+        let fine = calendar_login_check(
+            "tum",
+            RejectedLogin::Ews,
+            false,
+            false,
+            PasswordSource::Imap,
+        );
         assert_eq!(fine.status, CheckStatus::Ok);
         let serving = account_check("tum", RuntimeHealth::Ready, std::time::Duration::ZERO);
         assert_eq!(
@@ -1392,16 +1405,26 @@ mod tests {
     fn a_rejected_caldav_login_warns_on_the_calendar_check() {
         use crate::config::PasswordSource;
         use mp_protocol::account::RejectedLogin;
-        let refused =
-            calendar_login_check("me", RejectedLogin::Caldav, true, false, PasswordSource::Smtp);
+        let refused = calendar_login_check(
+            "me",
+            RejectedLogin::Caldav,
+            true,
+            false,
+            PasswordSource::Smtp,
+        );
         assert_eq!(refused.name, "calendar:me");
         assert_eq!(refused.status, CheckStatus::Warn);
         assert_eq!(
             refused.detail,
             "the server rejected the CalDAV password; set it with mp config set-password -A me smtp"
         );
-        let fine =
-            calendar_login_check("me", RejectedLogin::Caldav, false, false, PasswordSource::Smtp);
+        let fine = calendar_login_check(
+            "me",
+            RejectedLogin::Caldav,
+            false,
+            false,
+            PasswordSource::Smtp,
+        );
         assert_eq!(fine.status, CheckStatus::Ok);
         assert_eq!(fine.detail, "the CalDAV login is not refused");
         assert!(mail_logins(&[RejectedLogin::Caldav]).is_empty());

@@ -818,9 +818,7 @@ fn identity(login: &Login) -> String {
         Login::Imap(server)
         | Login::Smtp(server)
         | Login::Ews(server, _)
-        | Login::Caldav(server, _) => {
-            server.username.to_ascii_lowercase()
-        }
+        | Login::Caldav(server, _) => server.username.to_ascii_lowercase(),
         Login::Graph(account) => account.clone(),
     }
 }
