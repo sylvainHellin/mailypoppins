@@ -756,7 +756,7 @@ Retention is reported resolved, per-account overrides layered over the global ta
 Present, because their absence would say "no password is stored", which is a fact about the secrets backend and one a redacted read must not go and look up; the literal, because a length, a prefix or a fixed number of asterisks all leak something.
 Whether a password is stored is `account.credentials`'s answer ([Read-only methods](#read-only-methods)), asked for by the screen that shows it.
 `oauth2.client_id` is not redacted: it is a public identifier, `mp config show` prints it in the clear, and redacting it would break the one screen that exists to diagnose an OAuth2 setup.
-An account's `calendar_backend` is reported as the file writes it, `null` when the auth method decides it, and `ews` is its `[accounts.ews]` table (`endpoint`, `username`, `password_from`, `delegate_calendars`), `null` when there is none; `password_from` names which stored password the login uses by its kind, `imap` or `smtp`, and nothing is read from the secrets for it.
+An account's `calendar_backend` is reported as the file writes it, `null` when the auth method decides it, `ews` is its `[accounts.ews]` table (`endpoint`, `username`, `password_from`, `delegate_calendars`), `null` when there is none, and `caldav` its `[accounts.caldav]` table (`url`, `username`, `password_from`), `null` when there is none; `password_from` names which stored password the login uses by its kind, `imap` or `smtp`, and nothing is read from the secrets for it.
 
 **`config.validate` is a pure function of the string it is given.**
 It reads no file, writes no file, swaps nothing and moves no revision: it is the "would this load?" a GUI asks while the user is still typing, running the same three checks the loader runs (legacy keys, the TOML parse, retention) against the parameter.
@@ -2162,3 +2162,7 @@ Both decode as `false` from an older daemon, so a client reads its rows as befor
 
 PERSO-339 added `calendar_only` to an `account.list` entry, one member, additively: whether the account's one server is its calendar's, so its pass is the calendar sync alone and a cancel only stops the client waiting.
 The desktop reads it to say, as `mp sync` and the TUI do, that it stopped waiting and the calendar sync finishes in the daemon; an entry from an older daemon decodes as `false`, and no field was renamed or dropped.
+
+PERSO-257 added one member to a `config.get` account, additively: `caldav`, the `[accounts.caldav]` table or `null`; no field was renamed or dropped, and `tests/daemon_config.rs` pins the account at thirteen keys.
+`mp config show` prints a CalDAV account's `[caldav]` lines, or the field its table lacks; the desktop's `ConfigAccount` gained the member (binding `gui/ConfigAccount.ts`, new `gui/ConfigCaldav.ts`) and its Settings card shows the CalDAV login.
+An edit to it counts as an update of the account at a reload.

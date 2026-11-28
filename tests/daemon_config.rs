@@ -363,8 +363,9 @@ const CONFIG_KEYS: [&str; 6] = [
 ];
 
 /// The keys of one account inside that.
-const ACCOUNT_KEYS: [&str; 12] = [
+const ACCOUNT_KEYS: [&str; 13] = [
     "auth_method",
+    "caldav",
     "calendar_backend",
     "default_from",
     "ews",
@@ -1469,6 +1470,7 @@ async fn config_get_carries_the_calendar_backend_and_the_ews_settings() {
     assert_keys(alpha, &ACCOUNT_KEYS, "a password account");
     assert_eq!(alpha["calendar_backend"], Value::Null);
     assert_eq!(alpha["ews"], Value::Null);
+    assert_eq!(alpha["caldav"], Value::Null);
     let tum = account_of(&get, "tum");
     assert_keys(tum, &ACCOUNT_KEYS, "an EWS account");
     assert_eq!(tum["calendar_backend"], json!("ews"));
@@ -1497,6 +1499,58 @@ async fn config_get_carries_the_calendar_backend_and_the_ews_settings() {
         "    username      = ab12cde",
         "    password_from = imap",
         "    delegate_calendars = room-1@example.com",
+    ] {
+        assert!(
+            stdout.lines().any(|shown| shown.trim_end() == line),
+            "{line:?} in {stdout}"
+        );
+    }
+}
+
+/// A CalDAV account's `[accounts.caldav]` travels beside its calendar
+/// backend, the stored password named by its kind and never read, and `mp
+/// config show` prints it (PERSO-257).
+#[tokio::test]
+async fn config_get_carries_the_caldav_settings() {
+    let sandbox = Sandbox::with_accounts(&["alpha"]);
+    sandbox.write_config(&format!(
+        "{}[[accounts]]\nname = \"assistant\"\ndefault_from = \"assistant@example.com\"\n\
+         calendar_backend = \"caldav\"\n\n[accounts.caldav]\n\
+         url = \"https://dav.example.com/\"\nusername = \"assistant@example.com\"\n\
+         password_from = \"imap\"\n",
+        account_toml("alpha", DEFAULT_BODY_FETCH_DEADLINE_SECS)
+    ));
+    let _daemon = sandbox.start_daemon().await;
+    let (mut conn, _hello) = connect_initialized(&sandbox).await;
+
+    let get = call_ok(&mut conn, "config.get", json!({})).await;
+    let assistant = account_of(&get, "assistant");
+    assert_keys(assistant, &ACCOUNT_KEYS, "a CalDAV account");
+    assert_eq!(assistant["calendar_backend"], json!("caldav"));
+    assert_eq!(assistant["ews"], Value::Null);
+    assert_eq!(
+        assistant["caldav"],
+        json!({
+            "url": "https://dav.example.com/",
+            "username": "assistant@example.com",
+            "password_from": "imap",
+        })
+    );
+
+    let show = sandbox
+        .cmd()
+        .args(["config", "show"])
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run mp config show");
+    let stdout = String::from_utf8_lossy(&show.stdout);
+    assert!(show.status.success(), "{stdout}");
+    for line in [
+        "  calendar_backend = caldav",
+        "  [caldav]",
+        "    url           = https://dav.example.com/",
+        "    username      = assistant@example.com",
+        "    password_from = imap",
     ] {
         assert!(
             stdout.lines().any(|shown| shown.trim_end() == line),

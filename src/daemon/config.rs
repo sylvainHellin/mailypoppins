@@ -376,6 +376,12 @@ pub fn effective_account(config: &GlobalConfig, account: &AccountConfig) -> Valu
             "password_from": ews.password_from.map(|source| source.as_str()),
             "delegate_calendars": ews.delegate_calendars,
         })),
+        // `[accounts.caldav]` the same way (PERSO-257).
+        "caldav": account.caldav.as_ref().map(|caldav| json!({
+            "url": caldav.url,
+            "username": caldav.username,
+            "password_from": caldav.password_from.map(|source| source.as_str()),
+        })),
         "smtp": {
             "host": account.smtp.host,
             "port": account.smtp.port,

@@ -183,6 +183,25 @@ describe("the Settings view", () => {
     expect(within(card(view, "work")).queryByText(/ews\/exchange/)).toBeNull();
   });
 
+  it("a CalDAV calendar account shows its CalDAV login, as an EWS card shows its Exchange login", async () => {
+    resetMock();
+    mock.config.accounts.push({
+      ...mock.config.accounts[0],
+      name: "assistant",
+      calendar_backend: "caldav",
+      ews: null,
+      caldav: {
+        url: "https://dav.example.com/",
+        username: "assistant@example.com",
+        password_from: "imap",
+      },
+    });
+    const { view } = await openSettingsKeeping();
+    const assistant = card(view, "assistant");
+    expect(within(assistant).getByText("https://dav.example.com/ as assistant@example.com, with the IMAP password")).toBeInTheDocument();
+    expect(within(card(view, "work")).queryByText(/dav\.example/)).toBeNull();
+  });
+
   it("offers Sign in on the Graph card and Add account below them, both live", async () => {
     const { user, view } = await openSettings();
     const home = card(view, "home");

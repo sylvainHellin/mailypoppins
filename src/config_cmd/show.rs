@@ -90,16 +90,12 @@ fn missing_scope_line(account: &str, credential: Option<&AccountCredential>) -> 
 }
 
 /// The `calendar_backend` line (PERSO-200): the resolved backend, marked when
-/// it is the default the auth method implies and when this release cannot
-/// serve it yet.
+/// it is the default the auth method implies.
 fn calendar_backend_line(account: &AccountConfig) -> String {
     let kind = account.calendar_backend();
     let mut line = format!("calendar_backend = {}", kind.as_str());
     if account.calendar_backend.is_none() {
         line.push_str(&" (default)".dimmed().to_string());
-    }
-    if !kind.is_supported() {
-        line.push_str(&" (not supported yet)".yellow().to_string());
     }
     line
 }
@@ -128,6 +124,25 @@ fn ews_lines(account: &AccountConfig) -> Vec<String> {
             }
             lines
         }
+        Err(err) => vec![format!("{} {err}", "\u{26a0}".yellow())],
+    }
+}
+
+/// The `[caldav]` lines of an account whose calendar backend is CalDAV
+/// (PERSO-257): the URL, the login name and the stored password the login
+/// uses, or the sentence saying what `[accounts.caldav]` lacks. Empty for
+/// every other backend.
+fn caldav_lines(account: &AccountConfig) -> Vec<String> {
+    if account.calendar_backend() != crate::config::CalendarBackendKind::Caldav {
+        return Vec::new();
+    }
+    match crate::config::CaldavLogin::of(account) {
+        Ok(login) => vec![
+            "[caldav]".bold().to_string(),
+            format!("  url           = {}", login.url),
+            format!("  username      = {}", login.username),
+            format!("  password_from = {}", login.password_from.as_str()),
+        ],
         Err(err) => vec![format!("{} {err}", "\u{26a0}".yellow())],
     }
 }
@@ -246,7 +261,7 @@ pub fn cmd_config_show(
         }
 
         println!("  {}", calendar_backend_line(account));
-        for line in ews_lines(account) {
+        for line in ews_lines(account).into_iter().chain(caldav_lines(account)) {
             println!("  {line}");
         }
         if let Some(line) =
@@ -428,14 +443,14 @@ pub fn cmd_config_show(
 
 #[cfg(test)]
 mod tests {
-    use super::{calendar_backend_line, ews_lines, folder_lines, missing_scope_line};
+    use super::{caldav_lines, calendar_backend_line, ews_lines, folder_lines, missing_scope_line};
     use crate::config::{AccountConfig, AuthMethod, CalendarBackendKind};
     use mp_protocol::state::{FolderPolicy, MailboxRow};
 
-    /// PERSO-200: the line names the resolved backend, says when it is the
-    /// auth method's default, and flags a backend this release cannot serve.
+    /// PERSO-200: the line names the resolved backend and says when it is
+    /// the auth method's default.
     #[test]
-    fn the_calendar_backend_line_marks_the_default_and_the_unsupported() {
+    fn the_calendar_backend_line_marks_the_default() {
         colored::control::set_override(false);
         let graph = AccountConfig {
             auth_method: AuthMethod::Graph,
@@ -455,6 +470,52 @@ mod tests {
         );
         assert_eq!(calendar_backend_line(&tum), "calendar_backend = ews");
         assert_eq!(calendar_backend_line(&none), "calendar_backend = none");
+        let caldav = AccountConfig {
+            calendar_backend: Some(CalendarBackendKind::Caldav),
+            ..Default::default()
+        };
+        assert_eq!(calendar_backend_line(&caldav), "calendar_backend = caldav");
+    }
+
+    /// PERSO-257: a CalDAV account shows its `[accounts.caldav]` login, or
+    /// what the table lacks; another backend shows no such lines.
+    #[test]
+    fn a_caldav_account_shows_its_login_or_what_its_table_lacks() {
+        colored::control::set_override(false);
+        let bare = AccountConfig {
+            name: "assistant".into(),
+            calendar_backend: Some(CalendarBackendKind::Caldav),
+            ..Default::default()
+        };
+        assert_eq!(
+            caldav_lines(&bare),
+            [
+                "\u{26a0} account \"assistant\": calendar_backend = \"caldav\" needs an \
+                 [accounts.caldav] table with url, username and password_from"
+            ]
+        );
+        let assistant = AccountConfig {
+            caldav: Some(crate::config::CaldavSettings {
+                url: "https://zimbra1.mail.ovh.net/".into(),
+                username: "assistant@mailypoppins.com".into(),
+                password_from: Some(crate::config::PasswordSource::Imap),
+            }),
+            ..bare
+        };
+        assert_eq!(
+            caldav_lines(&assistant),
+            [
+                "[caldav]",
+                "  url           = https://zimbra1.mail.ovh.net/",
+                "  username      = assistant@mailypoppins.com",
+                "  password_from = imap",
+            ]
+        );
+        let none = AccountConfig {
+            caldav: assistant.caldav.clone(),
+            ..Default::default()
+        };
+        assert!(caldav_lines(&none).is_empty());
     }
 
     /// PERSO-256: an EWS account shows its `[accounts.ews]` login, or what

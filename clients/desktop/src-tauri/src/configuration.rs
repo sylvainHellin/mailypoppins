@@ -150,6 +150,8 @@ pub struct ConfigAccount {
     pub calendar_backend: Option<String>,
     /// The Exchange Web Services login of an `ews` calendar.
     pub ews: Option<ConfigEws>,
+    /// The CalDAV login of a `caldav` calendar.
+    pub caldav: Option<ConfigCaldav>,
 }
 
 /// `[accounts.ews]`: where and as whom the calendar logs in, and which
@@ -166,6 +168,20 @@ pub struct ConfigEws {
     /// The room and other mailboxes whose calendar the account reads as a
     /// delegate.
     pub delegate_calendars: Vec<String>,
+}
+
+/// `[accounts.caldav]`: where discovery starts, as whom the calendar logs
+/// in, and which stored password it uses, named by its kind and never read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export_to = "gui/"))]
+#[serde(default)]
+pub struct ConfigCaldav {
+    /// The server, the principal or the calendar home.
+    pub url: String,
+    pub username: String,
+    /// `imap` or `smtp`.
+    pub password_from: Option<String>,
 }
 
 /// An SMTP or IMAP server; its password is never read, only redacted.
@@ -1499,6 +1515,30 @@ mod tests {
             ),
             (None, None)
         );
+    }
+
+    /// A CalDAV account decodes its `[accounts.caldav]` as the daemon's
+    /// `config.get` serves it, and an older daemon's account without it as
+    /// none (PERSO-257).
+    #[test]
+    fn a_caldav_account_decodes_its_login() {
+        let accounts: Vec<ConfigAccount> = serde_json::from_value(json!([
+            {"name": "assistant", "calendar_backend": "caldav", "caldav": {
+                "url": "https://dav.example.com/",
+                "username": "assistant@example.com", "password_from": "imap"}},
+            {"name": "old"},
+        ]))
+        .expect("lenient");
+        assert_eq!(accounts[0].calendar_backend.as_deref(), Some("caldav"));
+        assert_eq!(
+            accounts[0].caldav,
+            Some(ConfigCaldav {
+                url: "https://dav.example.com/".into(),
+                username: "assistant@example.com".into(),
+                password_from: Some("imap".into()),
+            })
+        );
+        assert_eq!(accounts[1].caldav, None);
     }
 
     #[test]

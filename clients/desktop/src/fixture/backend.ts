@@ -577,6 +577,7 @@ function configureAccount(account: AccountDraft): string {
     // The wizard names no calendar backend: the auth method decides it.
     calendar_backend: null,
     ews: null,
+    caldav: null,
   } as ConfigSnapshot["config"]["accounts"][number]);
   mock.configState = "ok";
   mock.configRevision += 1;

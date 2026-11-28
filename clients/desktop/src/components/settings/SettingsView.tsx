@@ -27,7 +27,7 @@ import { useAppState, useDispatch } from "@/app/store";
 import { conversationModeOn } from "@/app/state";
 import { usePaneFocused } from "@/hooks/use-pane-focused";
 import * as cmd from "@/lib/commands";
-import type { ConfigAccount, ConfigEws, ConfigServer, EditorSetting, SecretKind } from "@/lib/gui-types";
+import type { ConfigAccount, ConfigCaldav, ConfigEws, ConfigServer, EditorSetting, SecretKind } from "@/lib/gui-types";
 import type { AccountCredential, TokenState } from "@/protocol/types";
 
 const AUTH_LABELS: Record<string, string> = {
@@ -70,11 +70,21 @@ export function imapPasswordLine(c: AccountCredential | undefined): string {
   return c.smtp_password ? "uses the SMTP password" : "not set";
 }
 
+/** A calendar login: where, as whom, and with which stored password. */
+function calendarLogin(where: string, username: string, passwordFrom: string | null): string {
+  const password = passwordFrom === "smtp" ? "SMTP" : passwordFrom === "imap" ? "IMAP" : null;
+  const login = `${where} as ${username || "no username"}`;
+  return password ? `${login}, with the ${password} password` : `${login}, with no stored password named`;
+}
+
 /** The Exchange login of an EWS calendar, as `mp config show`'s `[ews]` block names it. */
 export function exchangeLine(ews: ConfigEws): string {
-  const password = ews.password_from === "smtp" ? "SMTP" : ews.password_from === "imap" ? "IMAP" : null;
-  const login = `${ews.endpoint || "no endpoint"} as ${ews.username || "no username"}`;
-  return password ? `${login}, with the ${password} password` : `${login}, with no stored password named`;
+  return calendarLogin(ews.endpoint || "no endpoint", ews.username, ews.password_from);
+}
+
+/** The CalDAV login of a CalDAV calendar, as `mp config show`'s `[caldav]` block names it. */
+export function caldavLine(caldav: ConfigCaldav): string {
+  return calendarLogin(caldav.url || "no url", caldav.username, caldav.password_from);
 }
 
 function server(s: ConfigServer): string {
@@ -170,6 +180,9 @@ function AccountCard({
               <Field label="Room calendars">{account.ews.delegate_calendars.join(", ")}</Field>
             ) : null}
           </>
+        ) : null}
+        {account.calendar_backend === "caldav" && account.caldav ? (
+          <Field label="CalDAV calendar">{caldavLine(account.caldav)}</Field>
         ) : null}
         {credential?.token ? <Field label="Token">{TOKEN_LABELS[credential.token]}</Field> : null}
         {calendarScopeLine(credential) ? <Field label="Calendar">{calendarScopeLine(credential)}</Field> : null}

@@ -369,6 +369,11 @@ pub struct AccountConfig {
     /// Read through [`EwsLogin::of`], which checks it.
     #[serde(default)]
     pub ews: Option<EwsSettings>,
+    /// `[accounts.caldav]` (PERSO-257): where and as whom a
+    /// `calendar_backend = "caldav"` account reaches its CalDAV server.
+    /// Read through [`CaldavLogin::of`], which checks it.
+    #[serde(default)]
+    pub caldav: Option<CaldavSettings>,
 }
 
 /// `[accounts.ews]` as written (PERSO-256): the endpoint, the login name and
@@ -393,7 +398,8 @@ pub struct EwsSettings {
     pub delegate_calendars: Vec<String>,
 }
 
-/// Which stored password an EWS login uses.
+/// Which of the account's stored passwords a calendar login uses (EWS,
+/// CalDAV).
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum PasswordSource {
@@ -500,6 +506,88 @@ impl EwsLogin {
     }
 }
 
+/// `[accounts.caldav]` as written (PERSO-257): the URL discovery starts
+/// from, the login name and which of the account's stored passwords the
+/// login uses, each needed ([`CaldavLogin::of`] refuses a table that lacks
+/// one).
+#[derive(Debug, Deserialize, Default, Clone, PartialEq, Eq)]
+pub struct CaldavSettings {
+    /// The server, the principal or the calendar home, an `https` URL:
+    /// `https://zimbra1.mail.ovh.net/` for OVH Zimbra.
+    #[serde(default)]
+    pub url: String,
+    /// The login name, the mail address on most servers.
+    #[serde(default)]
+    pub username: String,
+    /// The stored password the login uses, the one
+    /// `mp config set-password imap|smtp` stored.
+    #[serde(default)]
+    pub password_from: Option<PasswordSource>,
+}
+
+/// An account's checked `[accounts.caldav]`: the login a CalDAV calendar
+/// makes, without its password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaldavLogin {
+    /// The URL discovery starts from, an `https` URL with a host.
+    pub url: String,
+    /// The URL's host, lowercase.
+    pub host: String,
+    pub username: String,
+    pub password_from: PasswordSource,
+}
+
+impl CaldavLogin {
+    /// The CalDAV login `account`'s `[accounts.caldav]` names, or a sentence
+    /// saying which field is missing or wrong. Reads no secret and makes no
+    /// network call.
+    pub fn of(account: &AccountConfig) -> Result<Self> {
+        let at = format!(
+            "account {:?}: calendar_backend = \"caldav\" needs",
+            account.name
+        );
+        let Some(settings) = account.caldav.as_ref() else {
+            anyhow::bail!("{at} an [accounts.caldav] table with url, username and password_from");
+        };
+        let url = settings.url.trim();
+        if url.is_empty() {
+            anyhow::bail!(
+                "{at} url in [accounts.caldav], the CalDAV server, principal or calendar home \
+                 (https://zimbra1.mail.ovh.net/ for OVH Zimbra)"
+            );
+        }
+        let host = reqwest::Url::parse(url)
+            .ok()
+            .filter(|parsed| parsed.scheme() == "https")
+            .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "account {:?}: url {url:?} in [accounts.caldav] is not an https URL",
+                    account.name
+                )
+            })?;
+        let username = settings.username.trim();
+        if username.is_empty() {
+            anyhow::bail!(
+                "{at} username in [accounts.caldav], the login name (the mail address on most \
+                 servers)"
+            );
+        }
+        let Some(password_from) = settings.password_from else {
+            anyhow::bail!(
+                "{at} password_from in [accounts.caldav], the stored password it logs in with: \
+                 \"imap\" or \"smtp\""
+            );
+        };
+        Ok(CaldavLogin {
+            url: url.to_string(),
+            host,
+            username: username.to_string(),
+            password_from,
+        })
+    }
+}
+
 /// Which server calendar an account reaches (PERSO-200,
 /// `.agents/plans/calendar.md`, "Account setting").
 ///
@@ -529,13 +617,6 @@ impl CalendarBackendKind {
             CalendarBackendKind::Caldav => "caldav",
             CalendarBackendKind::None => "none",
         }
-    }
-
-    /// Whether this release can serve the backend. `caldav` loads so a
-    /// config written ahead of its phase is not an error, and the daemon
-    /// refuses it with a message naming the account instead.
-    pub fn is_supported(self) -> bool {
-        !matches!(self, CalendarBackendKind::Caldav)
     }
 }
 
@@ -2816,6 +2897,80 @@ password_from = "smtp"
         .is_err());
     }
 
+    /// `[accounts.caldav]` (PERSO-257) reads its URL, login name and stored
+    /// password, draws no unknown-key warning, and is checked by
+    /// [`CaldavLogin::of`], which names the host the login gate keys the
+    /// login by.
+    #[test]
+    fn a_caldav_table_reads_its_url_login_and_stored_password() {
+        let toml_str = r#"
+[[accounts]]
+name = "assistant"
+calendar_backend = "caldav"
+
+[accounts.caldav]
+url = " https://Zimbra1.mail.OVH.net/ "
+username = "assistant@mailypoppins.com"
+password_from = "imap"
+"#;
+        let config: GlobalConfig = toml::from_str(toml_str).unwrap();
+        assert!(config_warnings(toml_str).is_empty());
+        assert_eq!(
+            CaldavLogin::of(&config.accounts[0]).unwrap(),
+            CaldavLogin {
+                url: "https://Zimbra1.mail.OVH.net/".into(),
+                host: "zimbra1.mail.ovh.net".into(),
+                username: "assistant@mailypoppins.com".into(),
+                password_from: PasswordSource::Imap,
+            }
+        );
+    }
+
+    /// A `caldav` account whose table is missing, lacks a field, or names a
+    /// URL that is not https is refused with the field it lacks.
+    #[test]
+    fn a_caldav_table_that_lacks_a_field_is_refused_by_name() {
+        let refusal = |table: &str| {
+            let config: GlobalConfig = toml::from_str(&format!(
+                "[[accounts]]\nname = \"me\"\ncalendar_backend = \"caldav\"\n{table}"
+            ))
+            .unwrap();
+            CaldavLogin::of(&config.accounts[0])
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            refusal(""),
+            "account \"me\": calendar_backend = \"caldav\" needs an [accounts.caldav] table with \
+             url, username and password_from"
+        );
+        assert_eq!(
+            refusal("[accounts.caldav]\nusername = \"me@x.org\"\npassword_from = \"imap\"\n"),
+            "account \"me\": calendar_backend = \"caldav\" needs url in [accounts.caldav], the \
+             CalDAV server, principal or calendar home (https://zimbra1.mail.ovh.net/ for OVH \
+             Zimbra)"
+        );
+        assert_eq!(
+            refusal("[accounts.caldav]\nurl = \"https://dav.x.org/\"\npassword_from = \"imap\"\n"),
+            "account \"me\": calendar_backend = \"caldav\" needs username in [accounts.caldav], \
+             the login name (the mail address on most servers)"
+        );
+        assert_eq!(
+            refusal("[accounts.caldav]\nurl = \"https://dav.x.org/\"\nusername = \"me@x.org\"\n"),
+            "account \"me\": calendar_backend = \"caldav\" needs password_from in \
+             [accounts.caldav], the stored password it logs in with: \"imap\" or \"smtp\""
+        );
+        for url in ["http://dav.x.org/", "dav.x.org"] {
+            assert_eq!(
+                refusal(&format!(
+                    "[accounts.caldav]\nurl = \"{url}\"\nusername = \"me@x.org\"\n\
+                     password_from = \"smtp\"\n"
+                )),
+                format!("account \"me\": url \"{url}\" in [accounts.caldav] is not an https URL")
+            );
+        }
+    }
+
     /// `delegate_calendars` lists the mailboxes whose calendar the account
     /// reads as a delegate, trimmed and each once whatever its case, draws no
     /// unknown-key warning, and an entry that is no mail address is refused
@@ -2906,8 +3061,8 @@ password_from = "smtp"
     }
 
     /// `calendar_backend` (PERSO-200) defaults from `auth_method`, an explicit
-    /// value wins in either direction, `ews` and `caldav` load but are not
-    /// supported yet, and the key draws no unknown-key warning.
+    /// value wins in either direction, and the key draws no unknown-key
+    /// warning.
     #[test]
     fn the_calendar_backend_defaults_from_the_auth_method_and_an_explicit_value_wins() {
         let toml_str = r#"
@@ -2953,8 +3108,6 @@ calendar_backend = "graph"
             ]
         );
         assert_eq!(config.accounts[1].calendar_backend, None);
-        let supported: Vec<bool> = kinds.iter().map(|k| k.is_supported()).collect();
-        assert_eq!(supported, [true, true, true, false, true, true]);
         let spelled: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
         assert_eq!(spelled, ["graph", "none", "ews", "caldav", "none", "graph"]);
         assert_eq!(

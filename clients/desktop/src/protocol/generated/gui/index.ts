@@ -11,6 +11,7 @@ export type { AuthMethod } from "./AuthMethod";
 export type { BootstrapCause } from "./BootstrapCause";
 export type { CancelOutcome } from "./CancelOutcome";
 export type { ConfigAccount } from "./ConfigAccount";
+export type { ConfigCaldav } from "./ConfigCaldav";
 export type { ConfigEmail } from "./ConfigEmail";
 export type { ConfigEws } from "./ConfigEws";
 export type { ConfigInitialised } from "./ConfigInitialised";

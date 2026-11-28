@@ -110,6 +110,7 @@ fn export_into(dir: &Path) -> usize {
         configuration::ConfigServer,
         configuration::ConfigOAuth2,
         configuration::ConfigEws,
+        configuration::ConfigCaldav,
         configuration::ConfigSwap,
         configuration::SecretKind,
         configuration::SecretStored,
