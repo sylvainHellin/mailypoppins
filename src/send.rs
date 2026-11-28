@@ -4375,8 +4375,22 @@ async fn resubmit_rows<S: SmtpSubmit>(
         };
         let resubmitted = resubmit_row(store, blobs, &row, smtp_config, smtp).await;
         retire_draft_of_row(drafts, store, row.id);
-        let Err(e) = resubmitted else {
-            continue;
+        let e = match resubmitted {
+            // The account's rows share its server: one the transport could
+            // not reach for this row it would not reach for the next, and
+            // each dial waits out a connect inside the account's turn. The
+            // rest wait for a later drain, their backoff untouched
+            // (PERSO-330).
+            Ok(true) => {
+                log::info!(
+                    "[outbox] the SMTP server of {account} is out of reach; the queued sends \
+                     after row {} wait for a later drain",
+                    row.id
+                );
+                break;
+            }
+            Ok(false) => continue,
+            Err(e) => e,
         };
         match crate::login_gate::login_rejected(&e) {
             // The login is the same for every row: the rest wait with this
@@ -4452,14 +4466,18 @@ fn graph_resume_owed(store: &crate::store::Store, account: &str) -> Result<bool>
     )
 }
 
-/// Submit one never-attempted row, marker first.
+/// Submit one never-attempted row, marker first, and answer whether the
+/// transport found the server out of reach: a recipient's connection was never
+/// set up ([`RecipientVerdict::Unreached`]), which [`submit_through`] then
+/// leaves every later recipient at, so the server is out of reach now, whatever
+/// an earlier recipient got.
 async fn resubmit_row<S: SmtpSubmit>(
     store: &crate::store::Store,
     blobs: &crate::store::BlobStore,
     row: &crate::outbox::OutboxRow,
     smtp_config: &SmtpConfig,
     smtp: &S,
-) -> Result<crate::outbox::OutboxState> {
+) -> Result<bool> {
     let Some(envelope) = row.envelope.clone().filter(|e| e.is_submittable()) else {
         // Without an envelope there is no honest way to address the message,
         // and guessing from the headers would drop the blind recipients.
@@ -4473,7 +4491,7 @@ async fn resubmit_row<S: SmtpSubmit>(
                     .to_string(),
             ),
         )?;
-        return Ok(crate::outbox::OutboxState::Failed);
+        return Ok(false);
     };
     // Only the recipients that have neither taken the message nor been refused
     // it: a recipient that answered 250 on an earlier pass must not see the
@@ -4482,12 +4500,13 @@ async fn resubmit_row<S: SmtpSubmit>(
     if outstanding.is_empty() {
         // Every recipient is settled, so there is nothing left to submit and
         // the row only needs the transition it did not get.
-        return crate::outbox::record_submission(
+        crate::outbox::record_submission(
             store,
             blobs,
             row.id,
             &crate::outbox::SubmitOutcome::PerRecipient(crate::outbox::RecipientVerdicts::default()),
-        );
+        )?;
+        return Ok(false);
     }
     let raw = blobs
         .read(&row.raw_blob)
@@ -4524,7 +4543,11 @@ async fn resubmit_row<S: SmtpSubmit>(
             return Err(e);
         }
     };
-    crate::outbox::record_submission(store, blobs, row.id, &result.submit_outcome())
+    crate::outbox::record_submission(store, blobs, row.id, &result.submit_outcome())?;
+    Ok(result
+        .results
+        .iter()
+        .any(|r| r.verdict == RecipientVerdict::Unreached))
 }
 
 /// A message that is fully built and not yet submitted.
@@ -5443,7 +5466,11 @@ fn is_login_refusal(err: &lettre::transport::smtp::Error) -> bool {
 /// answering, so each is left retryable, never tried.
 ///
 /// `server` is the host and port `mailer` connects to, which a connection
-/// never set up names in its reason ([`unreached_reason`]).
+/// never set up names in its reason ([`unreached_reason`]). A server it could
+/// not reach for one recipient it cannot reach for the next either, so every
+/// later recipient is left [`RecipientVerdict::Unreached`] with the same
+/// reason rather than dialled again, each dial a connect timeout of its own
+/// against a filtered port ([`SMTP_CONNECT_TIMEOUT`], PERSO-330).
 async fn submit_through(
     built: &BuiltMessage,
     from_addr: &lettre::Address,
@@ -5457,6 +5484,7 @@ async fn submit_through(
     let mut login_refused = None;
     let mut login_unanswered = false;
     let mut out_of_time = false;
+    let mut out_of_reach: Option<String> = None;
 
     for (addr, role) in &built.recipients {
         let stopped = if login_refused.is_some() {
@@ -5511,6 +5539,19 @@ async fn submit_through(
                 continue;
             }
         };
+
+        // After the address checks, so an address no envelope can be built
+        // from is still refused for good.
+        if let Some(reason) = &out_of_reach {
+            results.push(RecipientResult {
+                address: addr.clone(),
+                role: *role,
+                success: false,
+                error: Some(reason.clone()),
+                verdict: RecipientVerdict::Unreached,
+            });
+            continue;
+        }
 
         let wire = seven_bit.as_deref().unwrap_or(&built.raw);
         let mut sent = send_within(mailer, &envelope, wire, budget, &mut watch).await;
@@ -5591,7 +5632,10 @@ async fn submit_through(
             Err(e) => {
                 error!("Failed to send to {} ({}): {}", addr, role, e);
                 let (verdict, err_msg) = match unreached_reason(&e, server) {
-                    Some(reason) => (RecipientVerdict::Unreached, reason),
+                    Some(reason) => {
+                        out_of_reach = Some(reason.clone());
+                        (RecipientVerdict::Unreached, reason)
+                    }
                     None => (smtp_failure_verdict(&e), words::smtp_words(&e)),
                 };
                 results.push(RecipientResult {

@@ -435,12 +435,23 @@ struct Queued {
 impl Queued {
     fn new(account: &str, built: &BuiltMessage) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
-        let blobs = BlobStore::new(dir.path().join("blobs"));
-        let row_id = outbox::enqueue(
-            &store,
-            &blobs,
-            account,
+        let mut queued = Self {
+            store: Store::open(dir.path().join("store.sqlite3")).unwrap(),
+            blobs: BlobStore::new(dir.path().join("blobs")),
+            dir,
+            account: account.to_string(),
+            row_id: 0,
+        };
+        queued.row_id = queued.enqueue(built);
+        queued
+    }
+
+    /// Queue `built` in this outbox as well, and answer its row id.
+    fn enqueue(&self, built: &BuiltMessage) -> i64 {
+        outbox::enqueue(
+            &self.store,
+            &self.blobs,
+            &self.account,
             None,
             &built.message_id,
             &built.raw,
@@ -450,14 +461,7 @@ impl Queued {
                 ..Default::default()
             },
         )
-        .unwrap();
-        Self {
-            dir,
-            store,
-            blobs,
-            account: account.to_string(),
-            row_id,
-        }
+        .unwrap()
     }
 
     /// One drain of the outbox through `config`'s server, at `now`, as
@@ -609,6 +613,81 @@ async fn an_untrusted_certificate_says_nothing_was_sent() {
     assert_nothing_sent(&config, "the SMTP server's certificate was not trusted").await;
     assert!(server.logins().is_empty(), "no password went out");
     assert_eq!(server.messages(), 0);
+}
+
+/// A server the transport cannot reach for one recipient it cannot reach
+/// for the next either: every later recipient of the message is left
+/// unreached with the same reason, and the server is dialled once, not
+/// once per recipient, each dial a connect timeout of its own when the
+/// port is filtered rather than closed.
+#[tokio::test]
+async fn a_server_out_of_reach_is_dialled_once_for_every_recipient_of_a_message() {
+    let server = RecordingSmtpServer::start();
+    let config = SmtpConfig {
+        accept_invalid_certs: false,
+        ..config(server.port())
+    };
+    let result = submit_with(
+        &config,
+        &built(
+            "<out-of-reach-three@example.com>",
+            &["bob@example.com", "carol@example.com", "dave@example.com"],
+        ),
+        &ANSWERING,
+    )
+    .await;
+
+    assert_eq!(server.reached(SmtpStep::Greeting), 1, "one dial");
+    let reason = result.results[0].error.clone().unwrap_or_default();
+    assert!(
+        reason.starts_with("the SMTP server's certificate was not trusted"),
+        "{reason}"
+    );
+    for recipient in &result.results {
+        assert_eq!(recipient.verdict, RecipientVerdict::Unreached);
+        assert!(!recipient.success);
+        assert_eq!(recipient.error.as_deref(), Some(reason.as_str()));
+    }
+    assert_eq!(result.results.len(), 3);
+}
+
+/// The rows of an account share its server, so a drain that found it out
+/// of reach for one row does not dial it for the next: one connect for the
+/// whole drain, the first row retrying under its backoff and the second
+/// untouched, for a later drain to try. Otherwise every drain, inside the
+/// account's turn, would wait out a connect per row and recipient for the
+/// whole day the drains retry them, archives and sends queued behind it.
+#[tokio::test]
+async fn a_drain_dials_a_server_out_of_reach_once_for_all_its_rows() {
+    let server = RecordingSmtpServer::start();
+    let config = SmtpConfig {
+        accept_invalid_certs: false,
+        ..config(server.port())
+    };
+    let three = ["bob@example.com", "carol@example.com", "dave@example.com"];
+    let outbox = Queued::new(
+        &config.account,
+        &built("<first-of-two@example.com>", &three),
+    );
+    let second = outbox.enqueue(&built("<second-of-two@example.com>", &three));
+
+    outbox.drain(&config, outbox::unix_now()).await;
+
+    assert_eq!(server.reached(SmtpStep::Greeting), 1, "one dial");
+    let first = outbox.row();
+    assert_eq!(
+        first.state,
+        OutboxState::PendingSend,
+        "{:?}",
+        first.last_error
+    );
+    assert_eq!(first.attempts, 1);
+    assert!(first.retries_unreached());
+    let second = outbox::load(&outbox.store, second).unwrap().unwrap();
+    assert_eq!(second.state, OutboxState::PendingSend);
+    assert_eq!(second.attempts, 0, "not tried");
+    assert!(!second.retries_unreached());
+    assert_eq!(second.submission_started_at, None);
 }
 
 /// The budget of a submission is the conversation's allowance plus the
