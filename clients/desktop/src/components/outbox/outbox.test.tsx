@@ -144,12 +144,12 @@ describe("the outbox view", () => {
     expect(within(retrying).queryByRole("button", { name: /Retry/ })).toBeNull();
     const stopped = rowEl(9);
     expect(stopped.querySelector('[data-slot="outbox-state"]')).toHaveTextContent("Failed");
-    expect(stopped).toHaveTextContent("Stopped retrying 24 hours after it was queued, the server still out of reach, so nothing was sent: Retry sends it");
+    expect(stopped).toHaveTextContent("Stopped retrying 24 hours after it was queued without reaching the server, so nothing was sent: Retry sends it");
     expect(within(stopped).getByRole("button", { name: "Retry row 9" })).toBeInTheDocument();
     const area = screen.getByRole("region", { name: "Activity" });
     await waitFor(() =>
       expect(area).toHaveTextContent(
-        "Outbox row 9 stopped retrying 24 hours after it was queued, the server still out of reach, so nothing was sent: Retry (R) in the outbox sends it",
+        "Outbox row 9 stopped retrying 24 hours after it was queued without reaching the server, so nothing was sent: Retry (R) in the outbox sends it",
       ),
     );
     // A retrying row whose backoff is still running names the minute of its next try.

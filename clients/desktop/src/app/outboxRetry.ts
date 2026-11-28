@@ -41,5 +41,5 @@ export function nextTryPhrase(retryAt: number, now: number): string {
 
 /** What a row the drains parked once they stopped retrying it says, before the way to send it. */
 export function retryStoppedSentence(): string {
-  return `stopped retrying ${UNREACHED_RETRY_HOURS} hours after it was queued, the server still out of reach, so nothing was sent`;
+  return `stopped retrying ${UNREACHED_RETRY_HOURS} hours after it was queued without reaching the server, so nothing was sent`;
 }

@@ -94,8 +94,8 @@ retry_at?: number,
 retry_until?: number,
 /**
  * Whether this `failed` row was parked because the drains stopped
- * retrying it [`UNREACHED_RETRY_HOURS`] after it was queued, the server
- * still out of reach (PERSO-330): `send.outbox_retry` sends it. Sent
+ * retrying it [`UNREACHED_RETRY_HOURS`] after it was queued, having
+ * never reached the server (PERSO-330): `send.outbox_retry` sends it. Sent
  * only when `true`, and absent from an older daemon, which reads as
  * `false`.
  */

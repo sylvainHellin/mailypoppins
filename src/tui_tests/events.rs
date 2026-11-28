@@ -197,8 +197,8 @@ fn a_count_invalidate_moves_the_sidebar_and_not_the_list() {
     );
 }
 
-/// PERSO-330: the drains park a send whose server was still out of reach a
-/// day after it was queued, and the `outbox:<account>` invalidation the move
+/// PERSO-330: the drains park a send that had not reached the server a day
+/// after it was queued, and the `outbox:<account>` invalidation the move
 /// of the outbox counts travels as is where the TUI, which lists no outbox,
 /// says so: on the status line, once, naming the row and the command that
 /// sends it, as `mp outbox list` names it. The next invalidation reads the
@@ -230,8 +230,8 @@ fn an_outbox_invalidate_says_once_that_the_outbox_stopped_retrying_a_row() {
 
     let notice = format!(
         "Outbox row {id} of {ACCOUNT} (<offline-overnight@example.com>) stopped retrying 24 \
-         hours after it was queued, the server still out of reach, so nothing was sent: mp \
-         outbox retry -A {ACCOUNT} {id} sends it"
+         hours after it was queued without reaching the server, so nothing was sent: mp outbox \
+         retry -A {ACCOUNT} {id} sends it"
     );
     assert_eq!(told(&app), vec![(notice.clone(), StatusLevel::Error)]);
     assert_eq!(app.status_message.as_deref(), Some(notice.as_str()));

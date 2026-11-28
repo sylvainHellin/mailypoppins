@@ -326,8 +326,8 @@ impl OutboxRow {
     }
 
     /// Whether the row was parked because the drains stopped retrying it,
-    /// the server still out of reach [`UNREACHED_RETRY_SECS`] after it was
-    /// queued ([`Envelope::retry_stopped`]).
+    /// [`UNREACHED_RETRY_SECS`] after it was queued without reaching the
+    /// server ([`Envelope::retry_stopped`]).
     pub fn retry_stopped(&self) -> bool {
         self.state == OutboxState::Failed
             && self
@@ -411,9 +411,9 @@ pub struct Envelope {
     /// envelope, so a later pass parked under another marker finds lines
     /// that are not its own, and they are not honoured.
     pub unsent_at: Option<i64>,
-    /// When the drains stopped retrying the row, as a unix time: the server
-    /// was still out of reach [`UNREACHED_RETRY_SECS`] after it was queued,
-    /// so it was parked in `failed` (PERSO-330). What tells the user that
+    /// When the drains stopped retrying the row, as a unix time: it had not
+    /// reached the server [`UNREACHED_RETRY_SECS`] after it was queued, so
+    /// it was parked in `failed` (PERSO-330). What tells the user that
     /// `mp outbox retry` sends it ([`OutboxRow::retry_stopped`]); cleared by
     /// [`retry`], and skipped by an older build.
     pub retry_stopped: Option<i64>,
@@ -2321,8 +2321,8 @@ fn stop_retrying(store: &Store, row: &OutboxRow, now: i64) -> Result<()> {
         .context("parking a send whose day of retries is over")?;
     if changed == 1 {
         warn!(
-            "[outbox] row {} ({}) still never reached the server a day after it was queued; \
-             parked, and only `mp outbox retry` sends it",
+            "[outbox] row {} ({}) did not reach the server within a day of being queued; \
+             parked unsent, and only `mp outbox retry` sends it",
             row.id, row.message_id
         );
     }

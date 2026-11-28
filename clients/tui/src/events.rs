@@ -956,8 +956,8 @@ impl App {
     }
 
     /// Say each row of `account`'s outbox the drains parked once they
-    /// stopped retrying it, the server still out of reach a day after it was
-    /// queued (PERSO-330), once per session, in the words and with the
+    /// stopped retrying it, a day after it was queued without reaching the
+    /// server (PERSO-330), once per session, in the words and with the
     /// command `mp outbox list` names it with: the desktop says it from the
     /// same listing on the same invalidation, and a bootstrap that counts a
     /// failed row asks it too. A listing the daemon refuses says nothing,

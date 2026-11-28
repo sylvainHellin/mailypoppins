@@ -514,10 +514,12 @@ pub fn next_try_phrase(retry_at: i64, now: i64) -> String {
 }
 
 /// What every client says of a row the drains parked once they stopped
-/// retrying it (PERSO-330), before it names its own way to send it.
+/// retrying it (PERSO-330), before it names its own way to send it. It says
+/// only what is certain: the next drain's sweep parks a row whose day is over
+/// without dialling, so the server may answer by then.
 pub fn retry_stopped_sentence() -> String {
     format!(
-        "stopped retrying {} hours after it was queued, the server still out of reach, so \
+        "stopped retrying {} hours after it was queued without reaching the server, so \
          nothing was sent",
         mp_protocol::send::UNREACHED_RETRY_HOURS
     )
@@ -1658,8 +1660,8 @@ mod tests {
         assert!(lines[0].contains(" failed "), "{lines:#?}");
         assert!(
             lines.contains(
-                &"        stopped retrying 24 hours after it was queued, the server still out of \
-                  reach, so nothing was sent: mp outbox retry 7 sends it"
+                &"        stopped retrying 24 hours after it was queued without reaching the \
+                  server, so nothing was sent: mp outbox retry 7 sends it"
                     .to_string()
             ),
             "{lines:#?}"

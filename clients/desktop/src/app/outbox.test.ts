@@ -333,7 +333,7 @@ describe("a send the outbox retries on its own", () => {
     expect(last(s)).toMatchObject({
       kind: "send_failed",
       account: "work",
-      text: "Outbox row 5 stopped retrying 24 hours after it was queued, the server still out of reach, so nothing was sent: Retry (R) in the outbox sends it",
+      text: "Outbox row 5 stopped retrying 24 hours after it was queued without reaching the server, so nothing was sent: Retry (R) in the outbox sends it",
     });
     s = run(s, invalidate("outbox:work", 701));
     s = run(s, { type: "outbox_loaded", account: "work", gen: s.outbox.work.gen, listing: listing("work", [stoppedRow(5), row(6)]) });
