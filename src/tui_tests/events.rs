@@ -240,6 +240,43 @@ fn an_outbox_invalidate_says_once_that_the_outbox_stopped_retrying_a_row() {
     assert_eq!(told(&app).len(), 1, "said once");
 }
 
+/// PERSO-330: a row the drains parked while no TUI ran moves no outbox
+/// counts once one does, so a snapshot that counts a failed row in an
+/// account's outbox is what reads it; the TUI says the stopped row once, and
+/// a later snapshot says nothing more.
+#[test]
+fn a_bootstrap_that_counts_a_failed_row_says_a_row_whose_retries_stopped() {
+    let fixture = Fixture::new();
+    let mut app = app_on_inbox(&fixture);
+    app.session = Some(TestDaemon::new(&[ACCOUNT]).session());
+    let id = a_send_whose_retries_stopped("<offline-while-closed@example.com>");
+    let mut bootstrap = bootstrap_at(INSTANCE, WATERMARK);
+    bootstrap.snapshot.outbox.insert(
+        ACCOUNT.to_string(),
+        mp_protocol::state::OutboxCounts {
+            queued: 0,
+            failed: 1,
+        },
+    );
+    let told = |app: &App| {
+        app.status_log
+            .iter()
+            .filter(|entry| entry.message.contains("stopped retrying"))
+            .count()
+    };
+
+    app.apply_bootstrap(&bootstrap);
+
+    assert_eq!(told(&app), 1);
+    assert!(app
+        .status_message
+        .as_deref()
+        .is_some_and(|line| line.starts_with(&format!("Outbox row {id} of {ACCOUNT} "))));
+
+    app.apply_resync_bootstrap(&bootstrap);
+    assert_eq!(told(&app), 1, "said once");
+}
+
 /// A send of [`ACCOUNT`]'s whose one pass reached no server, queued a day
 /// and a minute ago, which the next drain's sweep parks with its retries
 /// stopped (PERSO-330), as `tests/outbox_integration.rs` drives it.

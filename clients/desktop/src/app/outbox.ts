@@ -80,11 +80,19 @@ export function staleOutbox(s: AppState, account: string): AppState {
   return { ...s, outbox: { ...s.outbox, [account]: l ? markStale(l) : emptyLoadable<OutboxListing>() } };
 }
 
-/** A bootstrap re-reads every outbox this window has read. */
+/**
+ * A bootstrap re-reads every outbox this window has read, and reads the
+ * outbox of every account whose snapshot counts a failed row: a row the
+ * daemon stopped retrying while no window was open (PERSO-330) moves no
+ * counts once one is, and the first read says it, as the TUI's bootstrap does.
+ */
 export function staleAllOutboxes(s: AppState): AppState {
   const names = new Set(s.bootstrap?.snapshot.accounts.map((a) => a.name) ?? []);
   const outbox: AppState["outbox"] = {};
   for (const [account, l] of Object.entries(s.outbox)) if (names.has(account)) outbox[account] = markStale(l);
+  for (const [account, counts] of Object.entries(s.bootstrap?.snapshot.outbox ?? {})) {
+    if (names.has(account) && counts.failed > 0 && !outbox[account]) outbox[account] = emptyLoadable<OutboxListing>();
+  }
   const view = s.outboxView && names.has(s.outboxView.account) ? s.outboxView : null;
   return { ...s, outbox, outboxView: view };
 }

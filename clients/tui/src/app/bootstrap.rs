@@ -222,6 +222,15 @@ impl App {
         // was away (PERSO-255) are the daemon's to list, as no event brings
         // them back.
         self.reload_reminders();
+        // A row the drains stopped retrying while this client was away
+        // (PERSO-330) moves no outbox counts once it is back, so an account
+        // the snapshot counts a failed row in reads its outbox, and the row
+        // is said once, as the desktop's first read of it says it.
+        for (account, counts) in &bootstrap.snapshot.outbox {
+            if counts.failed > 0 {
+                self.tell_retry_stops(account);
+            }
+        }
         for account in &bootstrap.snapshot.accounts {
             let Some(index) = self
                 .accounts

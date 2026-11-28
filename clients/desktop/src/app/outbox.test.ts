@@ -345,6 +345,19 @@ describe("a send the outbox retries on its own", () => {
     expect(last(s)).toMatchObject({ account: "home" });
   });
 
+  // A row the daemon parked while no window was open moves no counts once one is: the bootstrap's failed count is what reads it.
+  it("reads at a bootstrap the outbox of an account whose snapshot counts a failed row, and says a stopped row once", () => {
+    const failedOnWork = { ...fixtures.bootstrap, snapshot: { ...fixtures.bootstrap.snapshot, outbox: { ...fixtures.bootstrap.snapshot.outbox, work: { queued: 0, failed: 1 } } } };
+    let s = run(flatState(), { type: "gui_event", event: { type: "rebootstrapped", cause: "subscribed", bootstrap: failedOnWork } });
+    expect(isStale(s.outbox.work)).toBe(true);
+    expect(s.outbox.home).toBeUndefined();
+    s = run(s, { type: "outbox_loaded", account: "work", gen: s.outbox.work.gen, listing: listing("work", [stoppedRow(5)]) });
+    expect(stops(s)).toHaveLength(1);
+    s = run(s, { type: "gui_event", event: { type: "rebootstrapped", cause: "resync", bootstrap: failedOnWork } });
+    s = run(s, { type: "outbox_loaded", account: "work", gen: s.outbox.work.gen, listing: listing("work", [stoppedRow(5)]) });
+    expect(stops(s)).toHaveLength(1);
+  });
+
   it("counts the day in the daemon's hours", () => {
     const rust = readFileSync(resolve(process.cwd(), "../../crates/mp-protocol/src/send.rs"), "utf8");
     expect(rust).toContain(`pub const UNREACHED_RETRY_HOURS: i64 = ${UNREACHED_RETRY_HOURS};`);

@@ -959,9 +959,10 @@ impl App {
     /// stopped retrying it, the server still out of reach a day after it was
     /// queued (PERSO-330), once per session, in the words and with the
     /// command `mp outbox list` names it with: the desktop says it from the
-    /// same listing on the same invalidation. A listing the daemon refuses
-    /// says nothing, and the next move of the counts reads it again.
-    fn tell_retry_stops(&mut self, account: &str) {
+    /// same listing on the same invalidation, and a bootstrap that counts a
+    /// failed row asks it too. A listing the daemon refuses says nothing,
+    /// and the next move of the counts reads it again.
+    pub(crate) fn tell_retry_stops(&mut self, account: &str) {
         let listing = match self
             .daemon_call("send.outbox_list", json!({ "account": account }))
             .and_then(|answer| {
