@@ -106,9 +106,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install musl toolchain
-        if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -231,13 +228,13 @@ jobs:
           cp "$archive" "$out/mailypoppins-desktop-$TARGET.app.tar.gz"
           cp "$archive.sig" "$out/mailypoppins-desktop-$TARGET.app.tar.gz.sig"
           cd "$out"
-          for f in mailypoppins-desktop-$TARGET.dmg mailypoppins-desktop-$TARGET.app.tar.gz; do
+          for f in "mailypoppins-desktop-$TARGET.dmg" "mailypoppins-desktop-$TARGET.app.tar.gz"; do
             shasum -a 256 "$f" > "$f.sha256"
           done
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
-            mailypoppins-desktop-$TARGET.dmg mailypoppins-desktop-$TARGET.dmg.sha256 \
-            mailypoppins-desktop-$TARGET.app.tar.gz mailypoppins-desktop-$TARGET.app.tar.gz.sha256 \
-            mailypoppins-desktop-$TARGET.app.tar.gz.sig
+            "mailypoppins-desktop-$TARGET.dmg" "mailypoppins-desktop-$TARGET.dmg.sha256" \
+            "mailypoppins-desktop-$TARGET.app.tar.gz" "mailypoppins-desktop-$TARGET.app.tar.gz.sha256" \
+            "mailypoppins-desktop-$TARGET.app.tar.gz.sig"
 
   # The updater manifest (ticket #0139). Every installed app reads
   # releases/latest/download/latest.json, so the release becomes "latest"
