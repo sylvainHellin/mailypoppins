@@ -1064,6 +1064,7 @@ Both work from every view, the TUI's view-agnostic GLOBAL keys, and take the pat
 Neither file is a draft, so neither opens in the embedded editor: they take the external route of Compose, and a terminal editor, such as the `nvim` of the setting that runs drafts embedded, opens them in a new window of the first terminal emulator found.
 The notice line says "Opened config.toml in <editor>" or "Opened the daemon log in <editor>".
 With no configuration it says "There is no config.toml yet; add an account first", and with no log file yet "No log file found at <path>", both logged as warnings; any other failure is "Open config failed: <why>" or "Open log failed: <why>", logged as an error.
+The app does not wait for the editor, so each return to the window (its `focus`) calls `config_reload_if_changed`, which reloads `config.toml` when it no longer holds the bytes `sc` read, and says the outcome as Reload in Settings says it (PERSO-325): once per saved edit, and nothing when the file did not change or was never opened.
 The handoff reloads nothing: a saved change reaches the daemon with its next `config.reload`, and the `config.changed` or `config.invalid` that publishes lands in the log.
 
 ## Settings

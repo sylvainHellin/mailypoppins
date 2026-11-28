@@ -384,6 +384,13 @@ export const accountCredentials = (): Promise<AccountCredentials> => invoke<Acco
  */
 export const configReload = (): Promise<ConfigSwap> => invoke<ConfigSwap>("config_reload");
 
+/**
+ * The window's focus (PERSO-325): reload config.toml as `configReload` does
+ * when it changed since `configOpen` read it; null, with nothing asked of the
+ * daemon, when it did not change or was never opened.
+ */
+export const configReloadIfChanged = (): Promise<ConfigSwap | null> => invoke<ConfigSwap | null>("config_reload_if_changed");
+
 /** Store the SMTP or IMAP password of `account` through the daemon's secrets backend. */
 /** The `kind` password of `account`, or with `null` one password stored as both (PERSO-297). */
 export const configSetPassword = (account: string, kind: SecretKind | null, value: string): Promise<SecretStored> =>

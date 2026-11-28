@@ -170,10 +170,23 @@ export function openAccountWizard(s: AppState, preset: AccountWizard["preset"]):
  * logs the outcome, so the notice here says it again on the notice line
  * without a second log line; any other failure is a logged error.
  */
-export async function reloadConfig(dispatch: Dispatch<Action>): Promise<void> {
+export function reloadConfig(dispatch: Dispatch<Action>): Promise<void> {
+  return reportReload(dispatch, cmd.configReload);
+}
+
+/**
+ * The window's focus (PERSO-325): reload config.toml when it changed since
+ * `sc` or Open config.toml opened it, said as the Reload button says it;
+ * nothing when it did not change.
+ */
+export function reloadConfigIfChanged(dispatch: Dispatch<Action>): Promise<void> {
+  return reportReload(dispatch, cmd.configReloadIfChanged);
+}
+
+async function reportReload(dispatch: Dispatch<Action>, reload: () => Promise<ConfigSwap | null>): Promise<void> {
   try {
-    const swap = await cmd.configReload();
-    dispatch({ type: "config_reloaded", text: swapLine(swap) });
+    const swap = await reload();
+    if (swap) dispatch({ type: "config_reloaded", text: swapLine(swap) });
   } catch (e: unknown) {
     const error = asGuiError(e);
     if ("code" in error && error.code === CONFIG_INVALID_CODE) {

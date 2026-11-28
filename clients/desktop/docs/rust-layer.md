@@ -537,6 +537,8 @@ In fixture mode nothing starts: the command is journaled as `editor_open` journa
 None computes a path: the daemon's answer names the file it uses.
 
 - `config_open` calls `config.get` and opens its `path`; a `state` of `absent` is refused before any editor starts, as `not_found` "There is no config.toml yet; add an account first", and an `invalid` file opens, since the editor is where it gets fixed.
+  It keeps the file's bytes as they were before the editor started (`ConfigEdit`, managed state).
+- `config_reload_if_changed`, which the window's focus calls (PERSO-325), reads the file again and, when it no longer holds the kept bytes, keeps the new ones and runs `config_reload`'s `config.reload`, answering its `ConfigSwap` or its `-32007`; otherwise it answers `null` and asks the daemon nothing, not even the connection. A file that can no longer be read is `not_found` "cannot read <path> (<why>)" once, then forgotten.
 - `log_open` calls `diagnostic.log_path`, the daemon's dated log (`mailypoppins-<date>.log`), and refuses a file that does not exist yet with `not_found` "No log file found at <path>".
 - `message_markdown_path` calls `message.materialise_markdown` with its `source`'s address, `{account, row_id}` or `{account, hit}` (PERSO-155), which writes the store's Markdown view of the row (frontmatter and the plain text, mode 0444, named after the subject) as a handle of the family the attachments use (see Attachments), and answers its file as an `OpenedFile`; a row the store no longer holds (`-32602`) is `not_found` "Open failed: that message is no longer in the store", the TUI's line.
 - `message_markdown_open` does the same and opens the `path` in the external editor.

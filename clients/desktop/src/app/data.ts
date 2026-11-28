@@ -15,8 +15,12 @@ import { signaturesWanted } from "@/app/signatures";
 import { credentialsWanted } from "@/app/health";
 import { EMPTY_SEARCH_FORM } from "@/app/search";
 import { bandWanted } from "@/app/notes";
+import { reloadConfigIfChanged } from "@/app/settings";
 
-/** Subscribe once, read the connection and version, and route menu items. */
+/**
+ * Subscribe once, read the connection and version, route menu items, and on
+ * each return to the window reload config.toml if it was opened and changed.
+ */
 export function useBoot(dispatch: Dispatch<Action>, onMenuItem: (id: string) => void): void {
   const menuRef = useRef(onMenuItem);
   menuRef.current = onMenuItem;
@@ -41,8 +45,13 @@ export function useBoot(dispatch: Dispatch<Action>, onMenuItem: (id: string) => 
     const unlistenMail = onMailOpen((target) => {
       if (live) dispatch({ type: "mail_open", account: target.account });
     }).catch(() => undefined);
+    // Open config.toml does not wait for the editor, so coming back to the
+    // window is when an edit is picked up (PERSO-325).
+    const onFocus = () => void reloadConfigIfChanged(dispatch);
+    window.addEventListener("focus", onFocus);
     return () => {
       live = false;
+      window.removeEventListener("focus", onFocus);
       void unlisten.then((f) => f?.());
       void unlistenReminder.then((f) => f?.());
       void unlistenMail.then((f) => f?.());

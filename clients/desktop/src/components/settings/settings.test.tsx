@@ -217,6 +217,35 @@ describe("the Settings view", () => {
     await waitFor(() => expect(mock.editorOpens).toEqual([MOCK_CONFIG_PATH]));
   });
 
+  it("coming back to the window after Open config.toml reloads each saved edit once, as Reload says it (PERSO-325)", async () => {
+    const { user, probe, view } = await openSettings();
+    const focusWindow = async () => {
+      const asked = callsOf("config_reload_if_changed").length;
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(callsOf("config_reload_if_changed")).toHaveLength(asked + 1));
+    };
+    const reloaded = "Configuration reloaded: no account changed";
+    mock.configSaved = true;
+    await focusWindow();
+    expect(mock.configRevision).toBe(0);
+    await user.click(within(view).getByRole("button", { name: "Open config.toml" }));
+    await waitFor(() => expect(mock.editorOpens).toEqual([MOCK_CONFIG_PATH]));
+    await focusWindow();
+    expect(mock.configRevision).toBe(0);
+    mock.configSaved = true;
+    await focusWindow();
+    await waitFor(() => expect(probe.state.notice).toBe(reloaded));
+    await waitFor(() => expect(probe.state.config.data?.revision).toBe(1));
+    await focusWindow();
+    expect(mock.configRevision).toBe(1);
+    expect(probe.state.activityLog.filter((e) => e.text === reloaded)).toHaveLength(1);
+    mock.configInvalid = true;
+    mock.configSaved = true;
+    await focusWindow();
+    await waitFor(() => expect(probe.state.notice).toBe(`config.toml was not reloaded: ${CONFIG_INVALID_MESSAGE}`));
+    expect(await screen.findByRole("alert", { name: "Configuration problem" })).toBeInTheDocument();
+  });
+
   it("Reload says what the swap did, logs it once, and reads the configuration again", async () => {
     const { user, probe, view } = await openSettings();
     await user.click(within(view).getByRole("button", { name: "Reload" }));

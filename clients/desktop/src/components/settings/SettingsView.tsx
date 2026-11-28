@@ -489,7 +489,8 @@ function TerminalFontField() {
 /**
  * The Settings view (clients/desktop/docs/shell.md, "Settings"): the
  * daemon's configuration as `config_get` reads it, read on every open and
- * after each `config.changed`. Settings change in config.toml, then Reload;
+ * after each `config.changed`. Settings change in config.toml, reloaded on
+ * the return to the window after Open config.toml (PERSO-325) or by Reload;
  * passwords are stored through the password dialog.
  */
 export function SettingsView() {

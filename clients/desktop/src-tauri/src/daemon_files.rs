@@ -17,8 +17,15 @@
 //! The rendition's handle is left to expire, as an opened attachment's is
 //! (`attachments.rs`): the external route does not wait for the editor, and
 //! the editor has read the file long before the daemon's ten minutes end.
+//!
+//! Since the app does not wait for the editor either, `config_open` keeps
+//! `config.toml`'s bytes as they were before the editor started
+//! ([`ConfigEdit`]), and the window's focus calls `config_reload_if_changed`,
+//! which reloads only when the file no longer holds them (PERSO-325), as
+//! `mp config open` and the TUI's `sc` reload once their editor returns.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -26,6 +33,7 @@ use tauri::{AppHandle, State};
 
 use crate::attachments::{MessageSource, OpenedFile};
 use crate::commands::{call, with_door};
+use crate::configuration::{config_reload_on, ConfigSwap};
 use crate::editor::{self, EditorLaunch, Lookup};
 use crate::error::{Addressing, GuiError};
 use crate::session::{Door, SessionHandle};
@@ -50,12 +58,64 @@ fn fixture_of(door: &Door) -> Option<&crate::fixture::Fixture> {
     }
 }
 
-/// Open the daemon's `config.toml` in the external editor; `not_found` with
-/// [`NO_CONFIG`] when the daemon has none.
+/// `config.toml` as `config_open` last read it, or as the last focus that
+/// found it changed read it; empty until the first `config_open`.
+#[derive(Clone, Default)]
+pub struct ConfigEdit(Arc<Mutex<Option<ConfigCopy>>>);
+
+struct ConfigCopy {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl ConfigEdit {
+    fn lock(&self) -> MutexGuard<'_, Option<ConfigCopy>> {
+        match self.0.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Keep the file's bytes; a file that cannot be read keeps nothing, so
+    /// no focus reloads it.
+    fn remember(&self, path: &str) {
+        *self.lock() = std::fs::read(path).ok().map(|bytes| ConfigCopy {
+            path: PathBuf::from(path),
+            bytes,
+        });
+    }
+
+    /// Whether the file changed since it was last read, keeping its new
+    /// bytes, so the next focus compares with them. Nothing kept is no
+    /// change; a file that can no longer be read is an error once, then
+    /// forgotten.
+    fn take_change(&self) -> Result<bool, GuiError> {
+        let mut kept = self.lock();
+        let Some(copy) = kept.as_mut() else {
+            return Ok(false);
+        };
+        match std::fs::read(&copy.path) {
+            Ok(bytes) if bytes == copy.bytes => Ok(false),
+            Ok(bytes) => {
+                copy.bytes = bytes;
+                Ok(true)
+            }
+            Err(e) => {
+                let path = copy.path.display().to_string();
+                *kept = None;
+                Err(GuiError::not_found(format!("cannot read {path} ({e})")))
+            }
+        }
+    }
+}
+
+/// Open the daemon's `config.toml` in the external editor, keeping its bytes
+/// in `edit`; `not_found` with [`NO_CONFIG`] when the daemon has none.
 pub fn config_open_on(
     door: &Door,
     lookup: &Lookup,
     window: Duration,
+    edit: &ConfigEdit,
 ) -> Result<EditorLaunch, GuiError> {
     let answer = call(
         door,
@@ -68,6 +128,7 @@ pub fn config_open_on(
         return Err(GuiError::not_found(NO_CONFIG));
     }
     let path = answer_str("config.get", &answer, "path")?;
+    edit.remember(path);
     editor::open_on(fixture_of(door), lookup, path, window)
 }
 
@@ -146,12 +207,31 @@ fn lookup_for(settings: &Path) -> Lookup<'static> {
 pub async fn config_open(
     app: AppHandle,
     session: State<'_, SessionHandle>,
+    edit: State<'_, ConfigEdit>,
 ) -> Result<EditorLaunch, GuiError> {
     let settings = editor::settings_file(&app)?;
+    let edit = edit.inner().clone();
     with_door(&session, move |_, door| {
-        config_open_on(door, &lookup_for(&settings), editor::EXIT_WINDOW)
+        config_open_on(door, &lookup_for(&settings), editor::EXIT_WINDOW, &edit)
     })
     .await
+}
+
+/// The window's focus: reload `config.toml` as `config_reload` does when it
+/// changed since `sc` opened it, `-32007` when it does not load; `None`, with
+/// nothing asked of the daemon, when it did not change or was never opened.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn config_reload_if_changed(
+    session: State<'_, SessionHandle>,
+    edit: State<'_, ConfigEdit>,
+) -> Result<Option<ConfigSwap>, GuiError> {
+    let edit = edit.inner().clone();
+    if !edit.take_change()? {
+        return Ok(None);
+    }
+    with_door(&session, |_, door| config_reload_on(door))
+        .await
+        .map(Some)
 }
 
 /// `e` on a received message, the embedded route: its Markdown rendition's
@@ -263,7 +343,8 @@ mod tests {
     #[test]
     fn config_open_on_journals_the_editor_on_the_daemons_path() {
         let (door, f) = fixture_door();
-        let launch = config_open_on(&door, &lookup(), WINDOW).expect("opened");
+        let launch =
+            config_open_on(&door, &lookup(), WINDOW, &ConfigEdit::default()).expect("opened");
         assert_eq!(launch.pid, None, "a fixture spawns nothing");
         let path = f.root().join("config.toml");
         let text = std::fs::read_to_string(&path).expect("written at load");
@@ -282,7 +363,8 @@ mod tests {
     fn config_open_on_an_absent_configuration_is_not_found_and_opens_nothing() {
         let (door, f) = fixture_door();
         f.set_config_state("absent");
-        let err = config_open_on(&door, &lookup(), WINDOW).expect_err("absent");
+        let err =
+            config_open_on(&door, &lookup(), WINDOW, &ConfigEdit::default()).expect_err("absent");
         assert_eq!(err, GuiError::not_found(NO_CONFIG));
         assert!(f.editor_opens().is_empty());
     }
@@ -291,8 +373,34 @@ mod tests {
     fn config_open_on_an_invalid_configuration_still_opens_it() {
         let (door, f) = fixture_door();
         f.set_config_state("invalid");
-        config_open_on(&door, &lookup(), WINDOW).expect("opened");
+        config_open_on(&door, &lookup(), WINDOW, &ConfigEdit::default()).expect("opened");
         assert_eq!(f.editor_opens().len(), 1);
+    }
+
+    /// The focus after `sc` finds a change once per edit: never before the
+    /// file was opened, not while it holds the bytes `sc` read, once after a
+    /// save, and not again until the next save (PERSO-325).
+    #[test]
+    fn a_focus_after_config_open_finds_each_saved_edit_once() {
+        let (door, f) = fixture_door();
+        let edit = ConfigEdit::default();
+        let path = f.root().join("config.toml");
+        let save = |extra: &str| {
+            let text = std::fs::read_to_string(&path).expect("config.toml");
+            std::fs::write(&path, format!("{text}{extra}")).expect("saved");
+        };
+        save("# before sc\n");
+        assert_eq!(edit.take_change(), Ok(false), "never opened");
+        config_open_on(&door, &lookup(), WINDOW, &edit).expect("opened");
+        assert_eq!(edit.take_change(), Ok(false), "unchanged");
+        save("# first save\n");
+        assert_eq!(edit.take_change(), Ok(true));
+        assert_eq!(edit.take_change(), Ok(false), "the same save again");
+        save("# second save\n");
+        assert_eq!(edit.take_change(), Ok(true));
+        std::fs::remove_file(&path).expect("removed");
+        assert!(matches!(edit.take_change(), Err(GuiError::NotFound { .. })));
+        assert_eq!(edit.take_change(), Ok(false), "forgotten after the error");
     }
 
     #[test]
@@ -382,7 +490,8 @@ mod tests {
             is_file: &ghostty_and_nvim,
             macos: true,
         };
-        let launch = config_open_on(&door, &nvim, WINDOW).expect("config opened");
+        let launch =
+            config_open_on(&door, &nvim, WINDOW, &ConfigEdit::default()).expect("config opened");
         assert_eq!(launch.source, editor::EditorSource::Setting);
         log_open_on(&door, &nvim, WINDOW).expect("log opened");
         let opens = f.editor_opens();

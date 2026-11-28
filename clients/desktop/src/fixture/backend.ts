@@ -403,6 +403,10 @@ export const mock = {
   configRevision: 0,
   /** fixture.rs's `config_invalid`: config.toml holds a line the next `config_reload` refuses. */
   configInvalid: false,
+  /** Whether `config_open` read config.toml, which `config_reload_if_changed` compares with (PERSO-325). */
+  configOpened: false,
+  /** A save of config.toml since `config_open` or the last `config_reload_if_changed` read it. */
+  configSaved: false,
   /** Every `config_set_password`, as fixture.rs journals it: the value redacted, a null kind for one password stored as both. */
   passwords: [] as { account: string; kind: string | null; value: string }[],
   /** The logins the server rejected (PERSO-296): `account_credentials` lists them in `rejected_logins`, and a `config_set_password` of the account lets go of them, as the daemon forgets its refusals. */
@@ -586,6 +590,17 @@ export const CONFIG_INVALID_MESSAGE = "key with no value, expected `=`";
 /** The line of config.toml the mock's `config_invalid` breaks: the template's 29 lines, then the appended one. */
 export const CONFIG_INVALID_AT = 30;
 
+/** fixture.rs's `config.reload`: the refusal after `config_invalid`, else an empty swap. */
+function reloadMockConfig(): { added: string[]; updated: string[]; removed: string[] } {
+  if (mock.configInvalid) {
+    emitEnvelope("config.invalid", { path: MOCK_CONFIG_PATH, line: CONFIG_INVALID_AT, message: CONFIG_INVALID_MESSAGE });
+    throw { kind: "protocol", message: CONFIG_INVALID_MESSAGE, code: -32007 };
+  }
+  mock.configRevision += 1;
+  emitEnvelope("config.changed", { added: [], updated: [], removed: [], config_revision: mock.configRevision });
+  return { added: [], updated: [], removed: [] };
+}
+
 /** Where `config_open` opens config.toml in the mock, `config.get`'s `path`. */
 export const MOCK_CONFIG_PATH = "/fixture/config.toml";
 
@@ -685,6 +700,8 @@ export function resetMock(): void {
   mock.logExists = true;
   mock.configRevision = 0;
   mock.configInvalid = false;
+  mock.configOpened = false;
+  mock.configSaved = false;
   mock.passwords = [];
   mock.loginRejected = [];
   mock.probeListing = null;
@@ -2554,6 +2571,10 @@ async function answer(cmd: string, args: Record<string, unknown> = {}): Promise<
       if (cmd === "config_open" && mock.configState === "absent") throw { kind: "not_found", message: NO_CONFIG, code: null };
       if (cmd === "log_open" && !mock.logExists) throw { kind: "not_found", message: `No log file found at ${MOCK_LOG_PATH}`, code: null };
       const path = cmd === "config_open" ? MOCK_CONFIG_PATH : MOCK_LOG_PATH;
+      if (cmd === "config_open") {
+        mock.configOpened = true;
+        mock.configSaved = false;
+      }
       mock.editorOpens.push(path);
       const failure = mock.editorFailure;
       mock.editorFailure = null;
@@ -2675,15 +2696,12 @@ async function answer(cmd: string, args: Record<string, unknown> = {}): Promise<
       });
       return "cancelled";
     }
-    case "config_reload": {
-      if (mock.configInvalid) {
-        emitEnvelope("config.invalid", { path: MOCK_CONFIG_PATH, line: CONFIG_INVALID_AT, message: CONFIG_INVALID_MESSAGE });
-        throw { kind: "protocol", message: CONFIG_INVALID_MESSAGE, code: -32007 };
-      }
-      mock.configRevision += 1;
-      emitEnvelope("config.changed", { added: [], updated: [], removed: [], config_revision: mock.configRevision });
-      return { added: [], updated: [], removed: [] };
-    }
+    case "config_reload":
+      return reloadMockConfig();
+    case "config_reload_if_changed":
+      if (!mock.configOpened || !mock.configSaved) return null;
+      mock.configSaved = false;
+      return reloadMockConfig();
     case "config_set_password": {
       // fixture.rs's: no kind is one password stored as both, the IMAP one first (PERSO-297).
       const kind = args.kind == null ? null : String(args.kind);

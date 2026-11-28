@@ -171,6 +171,7 @@ pub fn run() {
     let result = builder
         .manage(session)
         .manage(updates::Updates::default())
+        .manage(daemon_files::ConfigEdit::default())
         .menu(menu::build)
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .manage(InterceptLog::default())
@@ -364,6 +365,7 @@ pub fn run() {
             contacts::contact_rebuild,
             contacts::contact_vcard_draft,
             daemon_files::config_open,
+            daemon_files::config_reload_if_changed,
             daemon_files::log_open,
             daemon_files::message_markdown_open,
             daemon_files::message_markdown_path,
