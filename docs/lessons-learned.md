@@ -4005,3 +4005,10 @@ The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the
 - Exchange's calendar processing moves a superseded iMIP `REQUEST` from TUM's Inbox to Deleted Items once a newer version of the same invitation arrives, so the store's Inbox row of the older version vanishes on the server; the prune's age guard (`prunable_uids` in `src/ingest.rs`) keeps a row dated in the last few minutes for one more sync cycle, so a manual `mp sync` right after shows it still, and the next scheduled pass drops it.
 - Exchange's IMAP shows a calendar item deleted into Deleted Items as a placeholder mail "Retrieval using the IMAP4 protocol failed …".
 - Exchange writes every `RECURRENCE-ID` of a series in the TZID form of its `DTSTART` (`RECURRENCE-ID;TZID=W. Europe Standard Time:20270128T030000`), never in UTC.
+
+## The outbox retry of sends that never reached the server (PERSO-330, 2026-11-28)
+
+- Before PERSO-330 no production path published `Change::OutboxCounts`: the `outbox:<account>` that a command lists in its `affected` resources is dropped in `src/daemon/server.rs`, so no open client heard that a drain sent or parked a row. Client-visible state is published through `CanonicalState::apply` (`publish_changed_counts`, and `publish_changed_outbox` in `commit_outcome` for the syncs a client asks for), never through `Outcome::command`'s `affected`.
+- A pass that runs outside the account's turn (`mp outbox retry`, a guarded `mp sync --mailbox`) can submit a row between another pass's sweep and its submission, so a resume reads the row again once it holds the send slot and decides on that copy, never on the sweep's: the stale copy still listed a recipient who had taken the message.
+- A server out of reach is out of reach for every recipient and every queued row of the account: each dial waits out its own 30 s connect timeout inside the account's turn, so the first Unreached verdict now stands for the rest of the pass.
+- ts-rs exports no constants, so a TypeScript copy of a Rust constant (`UNREACHED_RETRY_HOURS`) needs a test that reads the Rust source.
