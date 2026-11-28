@@ -220,13 +220,13 @@ pub fn handle_bg_result(app: &mut App, result: BgResult) {
             result,
         } => {
             match result {
-                Ok(msg) => {
+                Ok((msg, level)) => {
                     let text = if msg.is_empty() {
                         "Email sent".into()
                     } else {
                         msg
                     };
-                    app.set_status_level(text, StatusLevel::Success);
+                    app.set_status_level(text, level);
                     if account_index == app.active_account {
                         // Send moves a draft to Sent -- only those two need invalidation
                         if let Some(idx) = app.find_mailbox_by_kind(MailboxKind::Drafts) {

@@ -1144,9 +1144,11 @@ pub enum BgResult {
         /// The account's name, which the line names.
         account: String,
     },
+    /// A send settled: its line and the level it is said at, a send the
+    /// outbox retries on its own a warning (PERSO-330), or why it failed.
     Send {
         account_index: usize,
-        result: Result<String, String>,
+        result: Result<(String, StatusLevel), String>,
     },
     /// An attendee RSVP (#0029) finished sending its METHOD:REPLY.
     Rsvp {
@@ -3201,7 +3203,7 @@ pub struct DirPicker {
 
 pub const STATUS_LOG_CAPACITY: usize = 100;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatusLevel {
     Info,
     Success,

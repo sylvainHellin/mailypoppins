@@ -197,6 +197,98 @@ fn a_count_invalidate_moves_the_sidebar_and_not_the_list() {
     );
 }
 
+/// PERSO-330: the drains park a send whose server was still out of reach a
+/// day after it was queued, and the `outbox:<account>` invalidation the move
+/// of the outbox counts travels as is where the TUI, which lists no outbox,
+/// says so: on the status line, once, naming the row and the command that
+/// sends it, as `mp outbox list` names it. The next invalidation reads the
+/// same row and says nothing more.
+#[test]
+fn an_outbox_invalidate_says_once_that_the_outbox_stopped_retrying_a_row() {
+    let fixture = Fixture::new();
+    let mut app = app_on_inbox(&fixture);
+    app.session = Some(TestDaemon::new(&[ACCOUNT]).session());
+    watermarked(&mut app);
+    let id = a_send_whose_retries_stopped("<offline-overnight@example.com>");
+    let outbox = |revision| {
+        envelope(
+            INSTANCE,
+            revision,
+            "state.invalidate",
+            json!({"resource": format!("outbox:{ACCOUNT}"), "scope": {"query": "counts"}}),
+        )
+    };
+    let told = |app: &App| {
+        app.status_log
+            .iter()
+            .filter(|entry| entry.message.contains("stopped retrying"))
+            .map(|entry| (entry.message.clone(), entry.level.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    app.apply_event(&outbox(WATERMARK + 1));
+
+    let notice = format!(
+        "Outbox row {id} of {ACCOUNT} (<offline-overnight@example.com>) stopped retrying 24 \
+         hours after it was queued, the server still out of reach, so nothing was sent: mp \
+         outbox retry -A {ACCOUNT} {id} sends it"
+    );
+    assert_eq!(told(&app), vec![(notice.clone(), StatusLevel::Error)]);
+    assert_eq!(app.status_message.as_deref(), Some(notice.as_str()));
+
+    app.apply_event(&outbox(WATERMARK + 2));
+    assert_eq!(told(&app).len(), 1, "said once");
+}
+
+/// A send of [`ACCOUNT`]'s whose one pass reached no server, queued a day
+/// and a minute ago, which the next drain's sweep parks with its retries
+/// stopped (PERSO-330), as `tests/outbox_integration.rs` drives it.
+fn a_send_whose_retries_stopped(message_id: &str) -> i64 {
+    use crate::outbox::{self, Envelope, RecipientVerdicts, SubmitOutcome};
+    let store = crate::store::Store::open(crate::config::store_path(ACCOUNT)).unwrap();
+    let blobs = crate::store::BlobStore::new(crate::config::blobs_dir(ACCOUNT));
+    let id = outbox::enqueue(
+        &store,
+        &blobs,
+        ACCOUNT,
+        None,
+        message_id,
+        format!("Message-ID: {message_id}\r\n\r\nbody\r\n").as_bytes(),
+        &Envelope {
+            from: "alice@example.com".to_string(),
+            recipients: vec![(
+                "bob@example.com".to_string(),
+                crate::send::RecipientRole::To,
+            )],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    outbox::mark_submission_started(&store, id).unwrap();
+    outbox::record_submission(
+        &store,
+        &blobs,
+        id,
+        &SubmitOutcome::PerRecipient(RecipientVerdicts {
+            unsent: vec![(
+                "bob@example.com".to_string(),
+                "could not connect to smtp.example.com:587: connection refused".to_string(),
+            )],
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    store
+        .conn()
+        .execute(
+            "UPDATE outbox SET created = created - ?2 WHERE id = ?1",
+            rusqlite::params![id, outbox::UNREACHED_RETRY_SECS + 60],
+        )
+        .unwrap();
+    outbox::sweep_pending_sends(&store, ACCOUNT).unwrap();
+    id
+}
+
 /// An event the snapshot already carries is dropped without a word.
 ///
 /// The daemon queues events from the moment a connection registers, which is

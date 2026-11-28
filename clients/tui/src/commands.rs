@@ -1191,8 +1191,11 @@ fn rolled_back(settled: &Value) -> u64 {
 /// The three sentences are `actions::send_status_line`'s, built from the
 /// `SendOutcome` the daemon settled with rather than from an engine report the
 /// client no longer has. A send that reached nobody is an error and not a
-/// green line: the message is parked in the outbox for a human.
-pub fn sent_line(settled: &Value) -> Result<String, String> {
+/// green line: the message is parked in the outbox for a human. One that
+/// never reached the server is the exception (PERSO-330): the outbox sends
+/// it on its own once the server answers, so it is not sent yet, a warning
+/// that says why and until when.
+pub fn sent_line(settled: &Value) -> Result<(String, StatusLevel), String> {
     let outcome: SendOutcome = match serde_json::from_value(settled.clone()) {
         Ok(outcome) => outcome,
         Err(e) => return Err(format!("the send outcome did not decode: {e}")),
@@ -1205,16 +1208,32 @@ pub fn sent_line(settled: &Value) -> Result<String, String> {
         .map(|recipient| recipient.address.clone())
         .collect();
     if failed.is_empty() {
-        Ok(format!(
-            "Sent to {total} recipient(s) [{}]",
-            outcome.status_line
+        Ok((
+            format!("Sent to {total} recipient(s) [{}]", outcome.status_line),
+            StatusLevel::Success,
         ))
     } else if failed.len() < total {
-        Ok(format!(
-            "Partial: {}/{total} succeeded -- failed: {} [{}]",
-            total - failed.len(),
-            failed.join(", "),
-            outcome.status_line
+        Ok((
+            format!(
+                "Partial: {}/{total} succeeded -- failed: {} [{}]",
+                total - failed.len(),
+                failed.join(", "),
+                outcome.status_line
+            ),
+            StatusLevel::Success,
+        ))
+    } else if let Some(until) = outcome.retry_until {
+        let reason = outcome
+            .recipients
+            .iter()
+            .find_map(|recipient| recipient.error.as_deref())
+            .unwrap_or("the server could not be reached");
+        Ok((
+            format!(
+                "Not sent yet: {reason}; the outbox retries it on its own, {}",
+                mp_client::format::retry_until_phrase(until)
+            ),
+            StatusLevel::Warning,
         ))
     } else {
         Err(format!("Failed to send to all {total} recipient(s)"))

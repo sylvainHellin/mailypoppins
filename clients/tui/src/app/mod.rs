@@ -233,6 +233,10 @@ pub struct App {
     /// is the same rule.
     pub held_checks:
         std::collections::BTreeMap<String, (mp_protocol::diagnostic::CheckStatus, String)>,
+    /// The outbox rows, by account and id, whose stopped retries this session
+    /// has said (PERSO-330), so each is said once; the desktop keeps the same
+    /// set per window.
+    pub retry_stops_told: std::collections::BTreeSet<(String, i64)>,
     pub last_save_dir: Option<PathBuf>,
 
     pub status_log: VecDeque<StatusEntry>,
@@ -475,6 +479,7 @@ impl App {
             hold: None,
             holds: Vec::new(),
             held_checks: std::collections::BTreeMap::new(),
+            retry_stops_told: std::collections::BTreeSet::new(),
             last_save_dir: None,
             status_log: VecDeque::new(),
             show_activity_log: true,
@@ -570,6 +575,7 @@ impl App {
             hold: None,
             holds: Vec::new(),
             held_checks: std::collections::BTreeMap::new(),
+            retry_stops_told: std::collections::BTreeSet::new(),
             last_save_dir: None,
             status_log: VecDeque::new(),
             show_activity_log: true,

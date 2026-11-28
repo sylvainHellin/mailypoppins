@@ -412,6 +412,16 @@ impl App {
                 super::bg::apply_server_hit(self, &event.payload);
                 Applied::Ignored
             }
+            // An account's outbox counts moved: its drains sent, parked or
+            // filed a row on their own. The TUI lists no outbox, so the one
+            // thing it reads it for is a row the drains stopped retrying
+            // (PERSO-330), said on the status line; nothing is reloaded.
+            KIND_INVALIDATE if outbox_resource_account(event).is_some() => {
+                if let Some(account) = outbox_resource_account(event) {
+                    self.tell_retry_stops(account);
+                }
+                Applied::Ignored
+            }
             // The counts scope is the sidebar's and not the flat list's: a
             // hundred count changes for one mailbox may not each refetch the
             // open list, which is why `MessageRowDelta::decode` returns `None`
@@ -945,6 +955,36 @@ impl App {
         Applied::Counts
     }
 
+    /// Say each row of `account`'s outbox the drains parked once they
+    /// stopped retrying it, the server still out of reach a day after it was
+    /// queued (PERSO-330), once per session, in the words and with the
+    /// command `mp outbox list` names it with: the desktop says it from the
+    /// same listing on the same invalidation. A listing the daemon refuses
+    /// says nothing, and the next move of the counts reads it again.
+    fn tell_retry_stops(&mut self, account: &str) {
+        let listing = match self
+            .daemon_call("send.outbox_list", json!({ "account": account }))
+            .and_then(|answer| {
+                serde_json::from_value::<mp_protocol::send::OutboxListing>(answer)
+                    .map_err(|e| format!("reading send.outbox_list: {e}"))
+            }) {
+            Ok(listing) => listing,
+            Err(e) => {
+                log::warn!("[events] the outbox of {account} could not be read: {e}");
+                return;
+            }
+        };
+        for row in listing.rows {
+            let parked = row.retry_stopped && row.state == "failed" && !row.discarded;
+            if parked && self.retry_stops_told.insert((account.to_string(), row.id)) {
+                self.set_status_level(
+                    mp_client::format::outbox_retry_stopped_notice(account, &row),
+                    StatusLevel::Error,
+                );
+            }
+        }
+    }
+
     /// The index of a configured account by name.
     fn account_index(&self, account: &str) -> Option<usize> {
         self.accounts
@@ -1000,6 +1040,12 @@ pub(super) fn land_check(app: &mut App, check: &HealthCheck) {
     // line opens on the account alone (PERSO-200).
     let subject = check.name.strip_prefix("calendar:").unwrap_or(&check.name);
     app.push_status(format!("{subject}: {}", check.detail), level);
+}
+
+/// The account of an `outbox:<account>` resource, or `None` for a resource
+/// that names something else.
+fn outbox_resource_account(event: &EventEnvelope) -> Option<&str> {
+    event.payload["resource"].as_str()?.strip_prefix("outbox:")
 }
 
 /// The account of a `draft:<account>/<id>` resource, or `None` for a resource

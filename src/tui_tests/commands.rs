@@ -8,7 +8,7 @@
 use serde_json::{json, Value};
 
 use crate::selector::Selector;
-use crate::tui::app::{App, EmailEntry, MessageRef};
+use crate::tui::app::{App, EmailEntry, MessageRef, StatusLevel};
 use crate::tui::commands::*;
 use crate::tui::events::Awaited;
 use crate::tui::queries::Queries;
@@ -548,16 +548,65 @@ fn the_send_lines_are_the_ones_the_send_key_has_always_shown() {
 
     assert_eq!(
         sent_line(&outcome(&[true, true])),
-        Ok("Sent to 2 recipient(s) [queued for delivery]".to_string())
+        Ok((
+            "Sent to 2 recipient(s) [queued for delivery]".to_string(),
+            StatusLevel::Success
+        ))
     );
     assert_eq!(
         sent_line(&outcome(&[true, false])),
-        Ok("Partial: 1/2 succeeded -- failed: r1@example.com [queued for delivery]".to_string())
+        Ok((
+            "Partial: 1/2 succeeded -- failed: r1@example.com [queued for delivery]".to_string(),
+            StatusLevel::Success
+        ))
     );
     assert_eq!(
         sent_line(&outcome(&[false, false])),
         Err("Failed to send to all 2 recipient(s)".to_string())
     );
+}
+
+/// PERSO-330: a send whose recipients the transport never reached waits in
+/// the outbox, whose drains send it on their own for a day, so the line it
+/// lands on says it is not sent yet, why, and until when, as a warning:
+/// neither the green line of a send nor the "Send failed" of a parked one.
+#[test]
+fn a_send_that_reached_no_server_lands_as_not_sent_yet() {
+    let until = 1_790_086_400;
+    let reason = "could not connect to smtp.example.com:587: connection refused; nothing was sent";
+    let outcome = json!({
+        "account": ACCOUNT,
+        "selector": null,
+        "message_id": "<x@example.com>",
+        "status_line": "not sent yet, the outbox retries it (see `mp outbox list`)",
+        "recipients": [{
+            "address": "r0@example.com",
+            "role": "To",
+            "delivered": false,
+            "error": reason,
+            "nothing_sent": true,
+        }],
+        "sent_copy": "pending",
+        "settle_error": null,
+        "retry_until": until,
+    });
+    let mut app = App::default_for_tests();
+
+    crate::tui::bg::handle_bg_result(
+        &mut app,
+        settled(
+            &Awaited::Send { account_index: 0 },
+            &json!({"operation_id": "send-1", "state": "succeeded", "result": outcome}),
+        ),
+    );
+
+    let said = format!(
+        "Not sent yet: {reason}; the outbox retries it on its own, {}",
+        mp_client::format::retry_until_phrase(until)
+    );
+    assert_eq!(app.status_message.as_deref(), Some(said.as_str()));
+    let level = &app.status_log.back().expect("the line is logged").level;
+    assert_eq!(level, &StatusLevel::Warning);
 }
 
 /// True when the draft file `id` names contains `needle`.
