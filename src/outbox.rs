@@ -279,21 +279,30 @@ impl OutboxRow {
         if self.state != OutboxState::Failed || self.submission_started_at.is_none() {
             return false;
         }
-        let Some(envelope) = &self.envelope else {
-            return true;
-        };
-        // The lines speak only for the pass that wrote them. This build's
-        // `retry` clears them with the marker in one write, so a stale line
-        // needs an older build's retry, which keeps the envelope, and a
-        // resend marked in the very second the first pass was: the marker is
-        // in whole seconds, and that collision is accepted.
-        if envelope.unsent_at != self.submission_started_at {
-            return !envelope.outstanding().is_empty();
+        match &self.envelope {
+            None => true,
+            Some(envelope) => !envelope.outstanding().is_empty() && !self.owed_never_reached(),
         }
-        envelope
-            .outstanding()
-            .iter()
-            .any(|(addr, _)| !envelope.is_unsent(addr))
+    }
+
+    /// Whether the last pass of this row, the one its marker names, never
+    /// reached the server for any recipient the row still owes
+    /// ([`Envelope::unsent`]), so none of them holds the message.
+    ///
+    /// The lines speak only for the pass that wrote them. This build's
+    /// [`retry`] clears them with the marker in one write, so a stale line
+    /// needs an older build's retry, which keeps the envelope, and a resend
+    /// marked in the very second the first pass was: the marker is in whole
+    /// seconds, and that collision is accepted.
+    fn owed_never_reached(&self) -> bool {
+        let Some(envelope) = &self.envelope else {
+            return false;
+        };
+        let outstanding = envelope.outstanding();
+        self.submission_started_at.is_some()
+            && envelope.unsent_at == self.submission_started_at
+            && !outstanding.is_empty()
+            && outstanding.iter().all(|(addr, _)| envelope.is_unsent(addr))
     }
 
     /// Whether the drains send this row again on its own because its last
@@ -999,12 +1008,13 @@ fn refuse_a_second_submission(
 ///
 /// A `failed` newest row blocks only when its send was started
 /// (`submission_started_at` set): an ambiguous send, which may have reached
-/// its recipients, and which only the row can resend under the same
-/// `Message-ID` (`mp outbox retry`, which on Graph checks Sent Items first)
-/// or release (`mp outbox discard`). A row that failed with proof that
-/// nothing went out (before its send started, or refused by every recipient)
-/// has its marker cleared, is a human's call as at enqueue, and does not
-/// block.
+/// its recipients, or one whose last pass never reached the server
+/// (PERSO-330), which the refusal says sent nothing. Only the row can
+/// resend either under the same `Message-ID` (`mp outbox retry`, which on
+/// Graph checks Sent Items first) or release it (`mp outbox discard`). A
+/// row that failed with proof that nothing went out (before its send
+/// started, or refused by every recipient) has its marker cleared, is a
+/// human's call as at enqueue, and does not block.
 pub fn refuse_a_finished_draft(
     store: &Store,
     account: &str,
@@ -1042,10 +1052,18 @@ pub fn refuse_a_finished_draft(
             ))));
         }
         if state == OutboxState::Failed.as_str() && started.is_some() {
+            // A row whose last pass never reached the server holds the draft
+            // as well, since a send of it anew beside a later retry of the
+            // row would deliver twice; it is told apart only in its words.
+            let what = if load(store, id)?.is_some_and(|row| !row.may_be_delivered()) {
+                "never reached the server, so nothing was sent; send it"
+            } else {
+                "may have reached its recipients; resend it"
+            };
             return Err(anyhow::Error::new(AlreadyInFlight(format!(
-                "this draft's last send ({message_id}, outbox row {id}) may have reached its \
-                 recipients; resend it as the same message with `mp outbox retry {id}`, or \
-                 drop that row with `mp outbox discard {id}` to send the draft anew"
+                "this draft's last send ({message_id}, outbox row {id}) {what} as the same \
+                 message with `mp outbox retry {id}`, or drop that row with \
+                 `mp outbox discard {id}` to send the draft anew"
             ))));
         }
         return Ok(());
@@ -1773,8 +1791,11 @@ fn discard_loaded(store: &Store, blobs: &BlobStore, row: OutboxRow, graph: bool)
 /// server took it whole (`sent_pending_append`), a submission started that
 /// came back with no verdict (a `pending_send` row with its marker set, a
 /// `failed` row with a recipient neither delivered nor refused for good),
-/// or a `failed` row records no verdicts at all. A row never submitted, or
-/// one every recipient refused for good, reached nobody.
+/// or a `failed` row records no verdicts at all. A row never submitted, one
+/// every recipient refused for good, and one whose last pass never reached
+/// the server for the recipients it still owes (PERSO-330, the row the
+/// drains parked once its day of retries was over among them) reached
+/// nobody, unless an earlier pass delivered it to someone.
 fn someone_may_hold(row: &OutboxRow) -> bool {
     let delivered = row
         .envelope
@@ -1786,7 +1807,9 @@ fn someone_may_hold(row: &OutboxRow) -> bool {
         OutboxState::PendingSend => delivered || row.submission_started_at.is_some(),
         OutboxState::Failed => match &row.envelope {
             None => true,
-            Some(envelope) => delivered || !envelope.outstanding().is_empty(),
+            Some(envelope) => {
+                delivered || (!envelope.outstanding().is_empty() && !row.owed_never_reached())
+            }
         },
     }
 }
@@ -2868,6 +2891,70 @@ mod tests {
         let (store, blobs, id, _) = appending(other.path(), plain);
         let row = load(&store, id).unwrap().unwrap();
         assert!(!discard_keeps_version(&blobs, &row).unwrap());
+    }
+
+    /// PERSO-330: an invitation change the drains parked once its day of
+    /// retries was over never reached the server, so a discard keeps no
+    /// version of it, which nobody holds; one parked with no verdict for its
+    /// recipient may have reached them, and its version is kept.
+    #[test]
+    fn a_discard_keeps_no_version_of_an_invitation_that_never_reached_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = BlobStore::new(dir.path().join("blobs"));
+        let parked_after_a_day = |message_id: &str, verdicts: RecipientVerdicts| {
+            let envelope = Envelope {
+                from: "alice@example.com".into(),
+                recipients: vec![("bob@example.com".into(), crate::send::RecipientRole::To)],
+                ..Default::default()
+            };
+            let raw = invitation_raw(message_id);
+            let id = enqueue(
+                &store,
+                &blobs,
+                "alice",
+                Some("Sent"),
+                message_id,
+                &raw,
+                &envelope,
+            )
+            .unwrap();
+            store
+                .conn()
+                .execute(
+                    "UPDATE outbox SET created = created - ?2 WHERE id = ?1",
+                    rusqlite::params![id, UNREACHED_RETRY_SECS + 60],
+                )
+                .unwrap();
+            mark_submission_started(&store, id).unwrap();
+            let outcome = SubmitOutcome::PerRecipient(verdicts);
+            assert_eq!(
+                record_submission(&store, &blobs, id, &outcome).unwrap(),
+                OutboxState::Failed
+            );
+            load(&store, id).unwrap().unwrap()
+        };
+
+        let stopped = parked_after_a_day(
+            "<stopped-1@example.com>",
+            RecipientVerdicts {
+                unsent: vec![("bob@example.com".into(), "could not connect".into())],
+                ..Default::default()
+            },
+        );
+        assert!(stopped.retry_stopped());
+        assert!(!discard_keeps_version(&blobs, &stopped).unwrap());
+        assert!(!discard_loaded(&store, &blobs, stopped, false).unwrap());
+        assert_eq!(sent_copies(&store, "<stopped-1@example.com>"), 0);
+
+        let silent = parked_after_a_day(
+            "<silent-1@example.com>",
+            RecipientVerdicts {
+                ambiguous: vec![("bob@example.com".into(), "connection reset".into())],
+                ..Default::default()
+            },
+        );
+        assert!(discard_keeps_version(&blobs, &silent).unwrap());
     }
 
     /// The same race on a plain mail: the discard deletes the row the drain

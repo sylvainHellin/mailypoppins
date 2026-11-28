@@ -1952,10 +1952,18 @@ fn a_queued_row_whose_day_is_over_is_parked_by_the_sweep_and_not_sent() {
     assert_eq!(row.state, OutboxState::Failed);
     assert_eq!(row.submission_started_at, marker);
     assert!(!row.may_be_delivered());
+    let refused = outbox::refuse_a_finished_draft(&store, ACCOUNT, "id:overnight", None)
+        .expect_err("its draft is held as the parked row's is");
+    let text = refused.to_string();
     assert!(
-        outbox::refuse_a_finished_draft(&store, ACCOUNT, "id:overnight", None).is_err(),
-        "its draft is held as the parked row's is"
+        text.contains(&format!(
+            "this draft's last send (<offline-overnight@example.com>, outbox row {id}) never \
+             reached the server, so nothing was sent; send it as the same message with \
+             `mp outbox retry {id}`"
+        )),
+        "{text}"
     );
+    assert!(!text.contains("may have reached"), "{text}");
 }
 
 // ---------------------------------------------------------------------------
@@ -2079,6 +2087,7 @@ fn a_draft_whose_last_send_may_have_arrived_is_refused_until_its_row_is_settled(
         .expect_err("a send that may have arrived is not sent again under a new id");
     assert!(outbox::is_already_in_flight(&refused), "{refused:#}");
     let text = refused.to_string();
+    assert!(text.contains("may have reached its recipients"), "{text}");
     assert!(text.contains(&format!("mp outbox retry {id}")), "{text}");
     assert!(text.contains(&format!("mp outbox discard {id}")), "{text}");
 
