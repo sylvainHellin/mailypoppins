@@ -4336,6 +4336,14 @@ async fn resubmit_pending(
 
 /// Submit the rows the sweep found never attempted, each under its send slot,
 /// and retire the draft file of every row that went out.
+///
+/// `rows` are the sweep's copies, and a drain outside the account's turn
+/// (`mp outbox retry`, a guarded `mp sync --mailbox`) may have submitted a row
+/// since: delivered it to some recipients, armed its backoff, or let its day
+/// of retries end. So each row is read again once its slots are held, which no
+/// other submission in this process can then take, and decided on as it is
+/// now: a copy from before that pass would send the message again to a
+/// recipient who has it.
 #[allow(clippy::too_many_arguments)]
 async fn resubmit_rows<S: SmtpSubmit>(
     store: &crate::store::Store,
@@ -4348,11 +4356,6 @@ async fn resubmit_rows<S: SmtpSubmit>(
     smtp: &S,
 ) {
     for row in rows {
-        if row.updated + crate::outbox::backoff_secs(row.attempts) > now {
-            // A previous clean failure (no transport, a rejected address) bumped
-            // the counter; wait it out rather than hammer the server.
-            continue;
-        }
         // The slot `send_draft` takes for the same draft, so a send of it
         // started in this process meanwhile and this resubmission cannot both
         // run, and the file is retired before that send could read it again.
@@ -4373,6 +4376,33 @@ async fn resubmit_rows<S: SmtpSubmit>(
             );
             continue;
         };
+        let row = match crate::outbox::load(store, row.id) {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(e) => {
+                log::warn!("[outbox] could not read row {} again: {e:#}", row.id);
+                continue;
+            }
+        };
+        // Submitted since the sweep read it, or marked by a submission that
+        // died: neither is this drain's to send.
+        if row.state != crate::outbox::OutboxState::PendingSend
+            || row.submission_started_at.is_some()
+        {
+            continue;
+        }
+        if row.updated + crate::outbox::backoff_secs(row.attempts) > now {
+            // A previous clean failure (no transport, a rejected address, a
+            // server out of reach) bumped the counter; wait it out rather
+            // than hammer the server.
+            continue;
+        }
+        if row.retry_until().is_some_and(|until| until <= now) {
+            // Its day of retries ended since the sweep read it: the next
+            // sweep parks it, so it never leaves more than a day late
+            // (PERSO-330).
+            continue;
+        }
         let resubmitted = resubmit_row(store, blobs, &row, smtp_config, smtp).await;
         retire_draft_of_row(drafts, store, row.id);
         let e = match resubmitted {
@@ -5796,6 +5826,62 @@ mod smtp_durability_tests {
         }
     }
 
+    /// Answers each recipient with the verdict its address is given, and
+    /// delivers the others, keeping every recipient list it was handed.
+    struct ByAddressSmtp {
+        verdicts: Vec<(&'static str, RecipientVerdict)>,
+        submitted: std::sync::Mutex<Vec<Vec<String>>>,
+    }
+
+    impl ByAddressSmtp {
+        fn new(verdicts: &[(&'static str, RecipientVerdict)]) -> Self {
+            Self {
+                verdicts: verdicts.to_vec(),
+                submitted: std::sync::Mutex::default(),
+            }
+        }
+
+        fn submitted(&self) -> Vec<Vec<String>> {
+            self.submitted.lock().unwrap().clone()
+        }
+    }
+
+    impl SmtpSubmit for ByAddressSmtp {
+        fn submit(
+            &self,
+            built: &BuiltMessage,
+            _smtp_config: &SmtpConfig,
+        ) -> impl std::future::Future<Output = Result<SendResult>> {
+            self.submitted.lock().unwrap().push(
+                built
+                    .recipients
+                    .iter()
+                    .map(|(address, _)| address.clone())
+                    .collect(),
+            );
+            let results = built
+                .recipients
+                .iter()
+                .map(|(address, role)| {
+                    let verdict = self
+                        .verdicts
+                        .iter()
+                        .find(|(listed, _)| listed == address)
+                        .map_or(RecipientVerdict::Delivered, |(_, verdict)| *verdict);
+                    RecipientResult {
+                        address: address.clone(),
+                        role: *role,
+                        success: verdict == RecipientVerdict::Delivered,
+                        error: (verdict != RecipientVerdict::Delivered)
+                            .then(|| format!("{verdict:?}")),
+                        verdict,
+                    }
+                })
+                .collect();
+            std::future::ready(Ok(SendResult { results }))
+        }
+    }
+
     fn smtp_config() -> SmtpConfig {
         SmtpConfig {
             account: String::new(),
@@ -6044,6 +6130,124 @@ mod smtp_durability_tests {
         assert!(outbox::pending_send_rows(&outbox.store, ACCOUNT)
             .unwrap()
             .is_empty());
+    }
+
+    /// The rows a drain resubmits are its sweep's copies, and a drain
+    /// outside the account's turn (`mp outbox retry`, a guarded `mp sync
+    /// --mailbox`) may submit a row after that sweep read it: a resume
+    /// holding the copy from before that pass sends neither to the
+    /// recipient that pass delivered nor inside the backoff it armed, but
+    /// decides on the row as it is now.
+    #[tokio::test]
+    async fn a_resume_holding_a_stale_copy_never_sends_again_to_a_recipient_who_has_it() {
+        let outbox = Outbox::new();
+        let mut built = Outbox::built("<stale-copy@example.com>", None);
+        built.recipients = vec![
+            ("alice@example.com".to_string(), RecipientRole::To),
+            ("bob@example.com".to_string(), RecipientRole::To),
+        ];
+        let row_id = outbox.enqueue(&built);
+        let smtp = ByAddressSmtp::new(&[("bob@example.com", RecipientVerdict::Retryable)]);
+        let drafts = outbox.dir.path().join("drafts");
+        let config = smtp_config();
+        let resume = |rows, now| {
+            resubmit_rows(
+                &outbox.store,
+                &outbox.blobs,
+                ACCOUNT,
+                &drafts,
+                rows,
+                now,
+                &config,
+                &smtp,
+            )
+        };
+        let swept = || {
+            outbox::sweep_pending_sends(&outbox.store, ACCOUNT)
+                .unwrap()
+                .resubmittable
+        };
+        let stale = swept();
+        let now = outbox::unix_now();
+
+        // Another drain's pass: alice takes it, bob is told to try later.
+        resume(swept(), now).await;
+        let row = outbox.row(row_id);
+        assert_eq!(row.state, OutboxState::PendingSend);
+        assert_eq!(
+            row.envelope.as_ref().unwrap().delivered,
+            ["alice@example.com"]
+        );
+        assert_eq!(row.attempts, 1);
+
+        // The copy read before that pass: inside the backoff it armed,
+        // nothing goes out.
+        resume(stale.clone(), now).await;
+        let both = vec![
+            "alice@example.com".to_string(),
+            "bob@example.com".to_string(),
+        ];
+        assert_eq!(smtp.submitted(), vec![both.clone()]);
+
+        // Past it, bob alone.
+        resume(stale, now + outbox::backoff_secs(1)).await;
+        assert_eq!(
+            smtp.submitted(),
+            vec![both, vec!["bob@example.com".to_string()]],
+            "alice is never sent the message twice"
+        );
+    }
+
+    /// A send the drains retry whose day of retries ended after a sweep
+    /// read it is not sent from that sweep's copy, which still reads it as
+    /// within its day: it is left for the next sweep, which parks it, so
+    /// nothing leaves more than a day after it was queued (PERSO-330).
+    #[tokio::test]
+    async fn a_resume_holding_a_stale_copy_never_sends_a_row_whose_day_ended_since() {
+        let outbox = Outbox::new();
+        let row_id = outbox.enqueue(&Outbox::built("<day-ended@example.com>", None));
+        let smtp = ScriptedSmtp::new(&[RecipientVerdict::Unreached, RecipientVerdict::Delivered]);
+        let drafts = outbox.dir.path().join("drafts");
+        let config = smtp_config();
+        let resume = |rows, now| {
+            resubmit_rows(
+                &outbox.store,
+                &outbox.blobs,
+                ACCOUNT,
+                &drafts,
+                rows,
+                now,
+                &config,
+                &smtp,
+            )
+        };
+        let swept = || {
+            outbox::sweep_pending_sends(&outbox.store, ACCOUNT)
+                .unwrap()
+                .resubmittable
+        };
+        let now = outbox::unix_now();
+        resume(swept(), now).await;
+        assert!(outbox.row(row_id).retries_unreached());
+
+        let stale = swept();
+        assert_eq!(stale.len(), 1, "within its day when the sweep read it");
+        outbox
+            .store
+            .conn()
+            .execute(
+                "UPDATE outbox SET created = created - ?2 WHERE id = ?1",
+                rusqlite::params![row_id, outbox::UNREACHED_RETRY_SECS + 60],
+            )
+            .unwrap();
+        resume(stale, now + outbox::backoff_secs(1)).await;
+
+        assert_eq!(smtp.submitted().len(), 1, "not sent after its day");
+        assert_eq!(outbox.row(row_id).state, OutboxState::PendingSend);
+        assert!(swept().is_empty());
+        let row = outbox.row(row_id);
+        assert_eq!(row.state, OutboxState::Failed);
+        assert!(row.retry_stopped());
     }
 
     /// A marker write the store skips without an error (the row was no
