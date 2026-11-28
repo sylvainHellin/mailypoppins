@@ -5,7 +5,9 @@
 #      the matching `## [X.Y.Z]` section of CHANGELOG.md;
 #   2. build release binaries for macOS (arm64) and Linux
 #      (x86_64 gnu + static musl) and upload them as
-#      `mailypoppins-<target>.tar.gz` plus `.sha256` checksums;
+#      `mailypoppins-<target>.tar.gz` plus `.sha256` checksums, and wrap
+#      the musl binary in `mailypoppins_amd64.deb` plus its `.sha256`
+#      (PERSO-198);
 #   3. build the desktop app for macOS (arm64) with the matching
 #      `mp` inside it as a sidecar, and upload
 #      `mailypoppins-desktop-<target>.dmg` and `.app.tar.gz` plus `.sha256`
@@ -118,6 +120,26 @@ jobs:
           features: ${{ matrix.features }}
           checksum: sha256
           token: ${{ secrets.GITHUB_TOKEN }}
+      # The Debian package (PERSO-198): cargo-deb packs the static musl `mp`
+      # the step above left in target/x86_64-unknown-linux-musl/release/
+      # (`--no-build`, so nothing is built twice), with the metadata of
+      # [package.metadata.deb] in Cargo.toml. The asset name carries no
+      # version, like the archives', so a releases/latest/download/ link
+      # follows every release.
+      - name: Install cargo-deb
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: cargo install cargo-deb --version 3.8.0 --locked
+      - name: Build the .deb from the musl binary and upload it to the release
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out="$RUNNER_TEMP/deb"
+          cargo deb --no-build --target x86_64-unknown-linux-musl --output "$out/mailypoppins_amd64.deb"
+          cd "$out"
+          sha256sum mailypoppins_amd64.deb > mailypoppins_amd64.deb.sha256
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            mailypoppins_amd64.deb mailypoppins_amd64.deb.sha256
 
   # The desktop app (ticket #0132): `pnpm bundle` in clients/desktop builds
   # `mp` for the target, stages it as the `bundle.externalBin` sidecar

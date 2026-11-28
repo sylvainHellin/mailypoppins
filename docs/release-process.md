@@ -1,7 +1,7 @@
 # Release process
 
-How a version of mailypoppins gets from `main` to GitHub Releases and the
-Homebrew tap. The pipeline lives in
+How a version of mailypoppins gets from `main` to GitHub Releases, the
+Homebrew tap and the Debian package. The pipeline lives in
 [.github/workflows/release.yml](../.github/workflows/release.yml)
 (ticket #0011); the Homebrew pieces in
 [packaging/homebrew/](../packaging/homebrew/) and
@@ -38,6 +38,8 @@ Homebrew tap. The pipeline lives in
      | `x86_64-unknown-linux-gnu` | ubuntu-latest | links system OpenSSL |
      | `x86_64-unknown-linux-musl` | ubuntu-latest | fully static, `vendored-openssl` feature |
 
+   - wraps the musl binary in `mailypoppins_amd64.deb` + `.sha256` (see
+     [The Debian package](#the-debian-package-perso-198));
    - builds the desktop app on macOS and attaches
      `mailypoppins-desktop-<target>.dmg` and
      `mailypoppins-desktop-<target>.app.tar.gz`, each with a `.sha256`, and
@@ -69,6 +71,36 @@ is not compiled into default builds.
 
 Plain `cargo test` also runs on every push / PR via
 [.github/workflows/ci.yml](../.github/workflows/ci.yml).
+
+## The Debian package (PERSO-198)
+
+The musl leg of `upload-assets` installs cargo-deb at a pinned version
+(`cargo install cargo-deb --version 3.8.0 --locked`) and runs
+`cargo deb --no-build --target x86_64-unknown-linux-musl`, which packs the
+binary the archive step has just built instead of building a second one.
+The metadata is `[package.metadata.deb]` in the root `Cargo.toml`; the
+package holds `/usr/bin/mp`, stripped by cargo-deb, and the MIT license as
+`/usr/share/doc/mailypoppins/copyright`. It has no `Depends`, since the
+binary is static, and only suggests `xdg-utils`, `libnotify-bin` and
+`zoxide`, the programs `mp` runs when they are there.
+
+The asset is `mailypoppins_amd64.deb` with a `mailypoppins_amd64.deb.sha256`
+beside it. The name carries no version, like the archives', so
+`releases/latest/download/mailypoppins_amd64.deb` (the README and the
+website link it) follows every release. The version inside is cargo-deb's
+mapping of the crate's: `0.12.0` becomes `0.12.0-1`, and a prerelease
+`0.12.0-rc.1` becomes `0.12.0~rc.1-1`, which dpkg orders before `0.12.0-1`.
+
+Users install it with `sudo apt install ./mailypoppins_amd64.deb`. There is
+no apt repository, so apt never offers an update; a new version is the same
+download and install. A local build, from a checkout with a musl `mp` in
+`target/x86_64-unknown-linux-musl/release/`:
+
+```sh
+cargo install cargo-deb --version 3.8.0 --locked
+cargo deb --no-build --target x86_64-unknown-linux-musl --output /var/tmp/mailypoppins_amd64.deb
+dpkg-deb --info /var/tmp/mailypoppins_amd64.deb
+```
 
 ## The desktop app
 
@@ -388,6 +420,7 @@ it and restarts the service's daemon on the new file. A Homebrew upgrade moves t
 version-stamped Cellar directory while `bin/mp` stays a symlink at a stable
 path.
 The service bakes `std::env::current_exe()` without canonicalising it, and when the first `mp` on `PATH` is the same file (same device and inode), it bakes that `PATH` entry instead, so a Homebrew install gets the stable `bin/mp` even when the OS reports the Cellar path.
+The Debian package installs `/usr/bin/mp`, which an upgrade replaces in place, so its service keeps the right path; `mp daemon restart` after the upgrade moves the daemon to the new binary.
 An install whose `mp` is not on `PATH` keeps whatever `current_exe()` returned; a user in that case who upgrades should re-run `mp daemon install-service --force` and `mp daemon restart`.
 
 ## Unsigned macOS binaries (until #0012)

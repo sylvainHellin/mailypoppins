@@ -47,6 +47,15 @@ brew install sylvainHellin/mailypoppins/mailypoppins
 
 The full name taps the repository and trusts only this formula, which Homebrew 6 requires for any third-party tap.
 
+On Debian, Ubuntu and WSL (x86_64), install the `.deb` of the latest release instead:
+
+```sh
+curl -LO https://github.com/sylvainHellin/mailypoppins/releases/latest/download/mailypoppins_amd64.deb
+sudo apt install ./mailypoppins_amd64.deb
+```
+
+A new version installs with the same two commands, since apt does not update a package installed from a file.
+
 The desktop app is a DMG for Apple silicon on the [releases page](https://github.com/sylvainHellin/mailypoppins/releases); it carries its own `mp`.
 The app is not signed yet, so macOS blocks its first launch: the [getting started guide](https://mailypoppins.com/getting-started/#mac-app) shows how to allow it and how to use the app's `mp` from a terminal.
 To build the command line and the terminal UI from source, run `cargo install --path .` in a clone; [clients/desktop/README.md](clients/desktop/README.md) covers the app.

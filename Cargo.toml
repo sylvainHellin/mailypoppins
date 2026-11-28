@@ -7,9 +7,11 @@ exclude = ["clients/desktop"]
 name = "mailypoppins"
 version = "0.12.0"
 edition = "2021"
-description = "A CLI tool for sending emails from Markdown drafts with YAML frontmatter"
+description = "Terminal email client: Markdown drafts on disk, received mail in a local store"
 license = "MIT"
 authors = ["Sylvain Hellin"]
+homepage = "https://mailypoppins.com"
+repository = "https://github.com/sylvainHellin/mailypoppins"
 
 [lib]
 name = "mailypoppins"
@@ -108,6 +110,30 @@ quick-xml = "0.42.0"
 # Statically link OpenSSL (built from source). Required for the
 # x86_64-unknown-linux-musl release target, where no system OpenSSL exists.
 vendored-openssl = ["openssl/vendored"]
+
+# The Debian package of the release (PERSO-198). The `upload-assets` job runs
+# `cargo deb --no-build --target x86_64-unknown-linux-musl` on the static musl
+# `mp` it has just built, so the package links nothing and depends on nothing
+# (`depends = ""` rather than `$auto`, which only warns on a static binary).
+# The suggests are programs `mp` runs when they are installed: `xdg-open`
+# opens attachments, `notify-send` shows notifications, and `zoxide` feeds the
+# directory picker. Not recommends: a desktop usually has the first two, and
+# on a minimal Debian apt would install some 150 packages to bring them in.
+[package.metadata.deb]
+maintainer = "Sylvain Hellin <hellinsylvain@gmail.com>"
+copyright = "2026, Sylvain Hellin"
+license-file = ["LICENSE", "4"]
+extended-description = """\
+mailypoppins is a keyboard-first mail client. A daemon owns the accounts \
+(IMAP and SMTP, on-premises Exchange, Microsoft 365 through Graph), syncs \
+mail into a local store and runs the send queue. The mp command line and its \
+terminal UI talk to the daemon over a Unix socket. Drafts are Markdown files \
+with YAML frontmatter, opened in $EDITOR."""
+section = "mail"
+priority = "optional"
+depends = ""
+suggests = "xdg-utils, libnotify-bin, zoxide"
+assets = [["target/release/mp", "usr/bin/", "755"]]
 
 [dev-dependencies]
 tempfile = "3"

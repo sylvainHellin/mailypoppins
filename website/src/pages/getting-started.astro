@@ -28,6 +28,27 @@ import { Code } from 'astro:components';
         code={`brew install sylvainHellin/mailypoppins/mailypoppins`}
       />
 
+      <h3 id="deb">Debian, Ubuntu and WSL</h3>
+      <p>
+        The <code>.deb</code> installs the static Linux x86_64 binary as
+        <code>/usr/bin/mp</code> and needs no other package:
+      </p>
+      <CodeBlock
+        lang="bash"
+        code={`curl -LO https://github.com/sylvainHellin/mailypoppins/releases/latest/download/mailypoppins_amd64.deb
+sudo apt install ./mailypoppins_amd64.deb`}
+      />
+      <p>
+        apt does not update a package installed from a file, so a new version
+        installs with the same two commands; then run
+        <code>mp daemon restart</code> so a running daemon moves to it.
+        Opening attachments uses <code>xdg-open</code> and notifications use
+        <code>notify-send</code>, which a desktop already has and the package
+        only suggests. <code>sudo apt remove mailypoppins</code> uninstalls it;
+        your mail and <code>config.toml</code> stay where
+        <code>mp config path</code> says.
+      </p>
+
       <h3>Prebuilt binaries</h3>
       <p>
         Download the archive for your platform (macOS arm64, Linux x86_64 gnu or

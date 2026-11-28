@@ -5,6 +5,7 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Every release carries `mailypoppins_amd64.deb`, built by cargo-deb from the static musl binary, so Debian, Ubuntu and WSL install mp with `sudo apt install ./mailypoppins_amd64.deb` (PERSO-198).
 - Desktop: a click on a new-mail notification opens that account's Inbox, from any view, with the list focused, and asks first when an embedded editor runs, as any other navigation does; it only brought the window forward (PERSO-305).
 - Desktop: the embedded terminal draws Nerd Font icons (editor plugin marks, file-type and git symbols) with the Nerd Fonts symbols font the app now ships, on any machine, with no font to install.
 - Desktop: Settings sets the embedded terminal's font family and size (`terminal_font_family`, `terminal_font_size` in `desktop.json`), the family drawn before the app's mono font and the Nerd Font symbols, and open editor and agent terminals take a change at once.

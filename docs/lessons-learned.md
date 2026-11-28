@@ -3992,3 +3992,9 @@ The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the
 - Since the lettre bump (bc3e84f8, 2026-11-20) the tag's lettre 0.11.19 needs `chumsky`, which today's lock no longer pulls in, so every CI run failed 52 tests of `tests/daemon_admin_slice.rs` with "no matching package named `chumsky` found", and `cargo test` stopped there without running the suites after it; the home server passed on its cached oracle.
 - The build now runs without `--offline`: `--locked` downloads only the missing crates, and with a warm registry it touches no network (checked with `CARGO_HTTP_PROXY` on a closed port).
 - To reproduce a CI-only oracle failure, run the parity test binary with `HOME` and `CARGO_HOME` pointing at empty directories, after `CARGO_HOME=<that dir> cargo fetch --locked` in the repository, and `RUSTUP_HOME` left at the real one.
+
+## The release builds musl with cross, and a .deb wants Suggests, not Recommends (2026-11-28)
+
+- taiki-e/upload-rust-binary-action builds `x86_64-unknown-linux-musl` on the x86_64 gnu runner with `cross` (`+ cross build --release --bin mp --features vendored-openssl --target x86_64-unknown-linux-musl` in the v0.12.0 log), so the job's former `musl-tools` install went unused; the binary still lands in the host's `target/x86_64-unknown-linux-musl/release/`, where `cargo deb --no-build --target x86_64-unknown-linux-musl` picks it up.
+- cargo-deb 3.8.0 always writes a `Depends` line, empty for a static binary (lintian `empty-field`); `$auto` gives the same field plus a warning.
+- On a minimal Debian, `Recommends: xdg-utils` makes apt install about 146 packages through xdg-utils' own recommends; `Suggests` keeps `apt install ./mailypoppins_amd64.deb` to one package.
