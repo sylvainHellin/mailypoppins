@@ -2376,9 +2376,10 @@ async fn routed_send_approved(
     // The pre-daemon loop loaded a transport per account and said so when it
     // could not. The line is the user's; the load behind it goes with the rest
     // of the client's transport handling in P4-U15.
-    // A Graph account has no SMTP transport by design, so there is nothing to
+    // A Graph account has no SMTP transport by design, nor has an account
+    // whose one server is its calendar's (PERSO-318), so there is nothing to
     // warn about.
-    if account_config.auth_method != AuthMethod::Graph {
+    if account_config.auth_method != AuthMethod::Graph && !account_config.syncs_only_a_calendar() {
         if let Err(e) = SmtpConfig::load(account_config) {
             eprintln!("{} Could not load SMTP config: {}", "\u{26a0}".yellow(), e);
         }
@@ -7529,13 +7530,15 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
     // P4-U15. The call itself stays: the two warning lines it prints when there
     // are no credentials are part of what every command has always printed.
     // A Graph account sends through Graph and has no SMTP transport by design,
-    // so it skips the load and its warning, and so does the nameless stand-in
-    // for no account at all: no configuration, or an `-A` naming none, which
-    // the lines above have already said (PERSO-199).
+    // so it skips the load and its warning, as does an account whose one
+    // server is its calendar's (PERSO-318), and so does the nameless
+    // stand-in for no account at all: no configuration, or an `-A` naming
+    // none, which the lines above have already said (PERSO-199).
     let _smtp_config = if launches_tui
         || !secrets_open
         || account_config.name.is_empty()
         || account_config.auth_method == AuthMethod::Graph
+        || account_config.syncs_only_a_calendar()
     {
         None
     } else {

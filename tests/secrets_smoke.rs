@@ -510,6 +510,34 @@ fn a_missing_password_names_the_account_and_the_command_that_stores_it() {
     daemon.stop();
 }
 
+/// A calendar-only account (PERSO-318) has no SMTP server, so the client
+/// loads no SMTP configuration for it and says nothing about an SMTP
+/// password, neither before its calendar password is stored nor after.
+#[test]
+fn a_calendar_only_account_is_not_warned_about_smtp() {
+    let tmp = root();
+    std::fs::write(
+        tmp.path().join("config.toml"),
+        "[[accounts]]\nname = \"cal\"\ndefault_from = \"cal@example.org\"\n\
+         calendar_backend = \"caldav\"\n\n[accounts.caldav]\nurl = \"https://127.0.0.1:9/\"\n\
+         username = \"cal@example.org\"\npassword_from = \"imap\"\n\n\
+         [accounts.imap]\nsync_interval_secs = 0\n",
+    )
+    .expect("write config.toml");
+    let daemon = DaemonFixture::start(tmp.path());
+    let out = mp(daemon.root(), &["config", "show"]);
+    assert_success(&out, "mp config show");
+    assert!(!stderr(&out).contains("SMTP"), "{}", stderr(&out));
+    let out = mp_with_stdin(
+        daemon.root(),
+        &["config", "set-password", "imap", "-A", "cal", "--stdin"],
+        "pw\n",
+    );
+    assert_success(&out, "mp config set-password imap");
+    assert!(!stderr(&out).contains("SMTP"), "{}", stderr(&out));
+    daemon.stop();
+}
+
 /// Before any configuration, `mp config set-password` says to run
 /// `mp config init` and nothing about an SMTP password of an account with no
 /// name, which is what the client's SMTP load used to warn about.
