@@ -1345,6 +1345,7 @@ Options:
       --teams                Add a Teams meeting link (when the calendar offers Teams)
       --reminder <MIN>       Minutes before the start the reminder fires (default the mailbox's)
       --no-reminder          No reminder
+      --show-as <WORD>       How the time shows to others: free, tentative, busy (the default), oof, working-elsewhere
       --transaction-id <ID>  The id of an earlier run of this create, which the server makes once
       --repeat <FREQ>        Repeat the event as a series [possible values: daily, weekly, monthly, yearly]
       --every <N>            Every N days, weeks, months or years (default 1)

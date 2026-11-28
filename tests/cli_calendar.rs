@@ -919,9 +919,12 @@ fn event_create_through_the_cli() {
         "--end",
         &day(13).date_naive().to_string(),
         "--no-reminder",
+        "--show-as",
+        "oof",
         "--json",
     ]);
     assert_eq!(created["event"]["time"]["kind"], "all-day");
+    assert_eq!(created["event"]["show_as"], "oof", "{created}");
     assert!(created["event"].get("reminder").is_none(), "{created}");
     let transaction_id = created["transaction_id"].as_str().unwrap().to_string();
     let id = created["event"]["id"].as_str().unwrap().to_string();

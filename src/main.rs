@@ -1458,6 +1458,10 @@ struct CreateFlags {
     /// No reminder
     #[arg(long)]
     no_reminder: bool,
+    /// How the time shows to others: free, tentative, busy (the default),
+    /// oof, working-elsewhere
+    #[arg(long, value_name = "WORD")]
+    show_as: Option<String>,
     /// The id of an earlier run of this create, which the server makes once
     #[arg(long, value_name = "ID")]
     transaction_id: Option<String>,
@@ -1509,6 +1513,7 @@ impl CreateFlags {
                     (Some(minutes), false) => Some(Some(minutes)),
                     (None, false) => None,
                 },
+                show_as: self.show_as.clone(),
                 recurrence,
                 ..Default::default()
             },

@@ -5,6 +5,7 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `mp event create --show-as free|tentative|busy|oof|working-elsewhere` sets how the new event's time shows to others, as the TUI and desktop event forms and `mp event update` already could.
 - Desktop: after Open config.toml (or `sc`), coming back to the app window reloads the file when it changed, with the outcome Reload in Settings shows (the accounts changed, or the refused line), as `mp config open` and the TUI's `sc` reload once their editor closes; an unchanged file asks the daemon nothing (PERSO-325).
 - Every release carries `mailypoppins_amd64.deb`, built by cargo-deb from the static musl binary, so Debian, Ubuntu and WSL install mp with `sudo apt install ./mailypoppins_amd64.deb` (PERSO-198).
 - Desktop: a click on a new-mail notification opens that account's Inbox, from any view, with the list focused, and asks first when an embedded editor runs, as any other navigation does; it only brought the window forward (PERSO-305).
