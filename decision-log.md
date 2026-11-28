@@ -619,3 +619,31 @@ Why: the Apple Developer membership costs 99 USD a year, and until then the only
 Rejected: buying it now.
 Source: report page 2026-11-12_calendar-and-open-tickets, comment export of 2026-11-19.
 Status: accepted
+
+## 2026-11-28 - A send that never reached the SMTP server is retried by the outbox for 24 hours, then parked with a notice (PERSO-330)
+
+Why: a send that failed offline goes out once the connection is back, as in other mail clients, and nothing leaves more than a day late.
+Rejected: retrying with no end, waiting 30 s and doubling to 15 min (a mail could leave days after it was written); keeping it parked until a manual retry.
+Source: report page 2026-11-12_calendar-and-open-tickets, comment export of 2026-11-28.
+Status: accepted
+
+## 2026-11-28 - Linux gets one .deb built by cargo-deb in the release pipeline, and nothing else until a user asks (PERSO-198)
+
+Why: one .deb built from the musl binary the release already makes serves Debian, Ubuntu and WSL for about 15 lines of package metadata and one release step; .rpm, AUR, an ARM build, an apt repository and the desktop app on Linux have no user yet.
+Rejected: an .rpm as well; the tarball and Homebrew as the only Linux install.
+Source: report page 2026-11-12_calendar-and-open-tickets, comment export of 2026-11-28.
+Status: accepted
+
+## 2026-11-28 - The desktop app reloads config.toml by itself when its window regains focus and the file changed (PERSO-325)
+
+Why: after Open config.toml the edit happens in another app; on focus the app compares the file with the bytes it read when it opened and reloads only if they differ.
+Rejected: the Reload button only; reloading on every save (a half-finished save would raise notices); waiting for the editor to exit (GUI editors return at once).
+Source: report page 2026-11-12_calendar-and-open-tickets, comment export of 2026-11-28.
+Status: accepted
+
+## 2026-11-28 - The provider of the hellin.me mail and personal calendar is not chosen yet (PERSO-254)
+
+Why: Sylvain chose neither OVH Zimbra nor mailbox.org for now, and asked why phase 4 has to wait for the choice.
+Rejected, for now: mailbox.org Standard; OVH Zimbra Starter.
+Source: report page 2026-11-12_calendar-and-open-tickets, comment export of 2026-11-28.
+Status: accepted
