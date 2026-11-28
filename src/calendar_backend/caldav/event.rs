@@ -203,7 +203,11 @@ pub fn expand(ctx: &Context<'_>, calendar: &Component, window: CalendarWindow) -
         });
     }
     let series = series_of(ctx, master)?;
-    let template = series.master.as_deref().cloned().ok_or_else(|| anyhow!("no master"))?;
+    let template = series
+        .master
+        .as_deref()
+        .cloned()
+        .ok_or_else(|| anyhow!("no master"))?;
     let removed: HashSet<Original> = master
         .props("EXDATE")
         .flat_map(DateValue::list_of)
@@ -388,7 +392,10 @@ fn occurrences(
             .and_then(|rule| rule.validate(at(begin)));
         match parsed {
             Ok(rule) => set = set.rrule(rule),
-            Err(why) => warn!("[calendar] an RRULE mp cannot expand ({}): {why}", rule.value),
+            Err(why) => warn!(
+                "[calendar] an RRULE mp cannot expand ({}): {why}",
+                rule.value
+            ),
         }
     }
     let as_instant = |value: &DateValue| match value {
@@ -691,7 +698,9 @@ mod tests {
 
     fn window(from: (i32, u32, u32), to: (i32, u32, u32)) -> CalendarWindow {
         CalendarWindow {
-            start: Utc.with_ymd_and_hms(from.0, from.1, from.2, 0, 0, 0).unwrap(),
+            start: Utc
+                .with_ymd_and_hms(from.0, from.1, from.2, 0, 0, 0)
+                .unwrap(),
             end: Utc.with_ymd_and_hms(to.0, to.1, to.2, 0, 0, 0).unwrap(),
         }
     }
@@ -728,10 +737,17 @@ mod tests {
         assert_eq!(event.summary, "test-invitation");
         assert_eq!(
             event.time,
-            EventTime::timed(at(2026, 10, 29, 12, 0), at(2026, 10, 29, 12, 30), "Europe/Berlin")
-                .unwrap()
+            EventTime::timed(
+                at(2026, 10, 29, 12, 0),
+                at(2026, 10, 29, 12, 30),
+                "Europe/Berlin"
+            )
+            .unwrap()
         );
-        assert_eq!(event.organizer.as_ref().unwrap().email, "organizer@example.com");
+        assert_eq!(
+            event.organizer.as_ref().unwrap().email,
+            "organizer@example.com"
+        );
         assert_eq!(event.attendees.len(), 3);
         assert!(!event.is_organizer);
         assert_eq!(event.own_response, OwnResponse::NeedsAction);
@@ -761,8 +777,12 @@ mod tests {
              DTSTART;TZID=Europe/Berlin:20261028T034500\r\n\
              DTEND;TZID=Europe/Berlin:20261028T041500\r\nEND:VEVENT\r\n",
         );
-        let expanded = expand(&ctx(&me, "/c/s1.ics"), &ics, window((2026, 10, 1), (2026, 12, 1)))
-            .unwrap();
+        let expanded = expand(
+            &ctx(&me, "/c/s1.ics"),
+            &ics,
+            window((2026, 10, 1), (2026, 12, 1)),
+        )
+        .unwrap();
         let shown: Vec<(String, DateTime<Utc>, EventKind)> = expanded
             .events
             .iter()
@@ -771,10 +791,26 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("/c/s1.ics#20261020T010000Z".into(), at(2026, 10, 20, 1, 0), EventKind::Occurrence),
-                ("/c/s1.ics#20261021T010000Z".into(), at(2026, 10, 21, 1, 0), EventKind::Occurrence),
-                ("/c/s1.ics#20261028T020000Z".into(), at(2026, 10, 28, 2, 45), EventKind::Exception),
-                ("/c/s1.ics#20261111T020000Z".into(), at(2026, 11, 11, 2, 0), EventKind::Occurrence),
+                (
+                    "/c/s1.ics#20261020T010000Z".into(),
+                    at(2026, 10, 20, 1, 0),
+                    EventKind::Occurrence
+                ),
+                (
+                    "/c/s1.ics#20261021T010000Z".into(),
+                    at(2026, 10, 21, 1, 0),
+                    EventKind::Occurrence
+                ),
+                (
+                    "/c/s1.ics#20261028T020000Z".into(),
+                    at(2026, 10, 28, 2, 45),
+                    EventKind::Exception
+                ),
+                (
+                    "/c/s1.ics#20261111T020000Z".into(),
+                    at(2026, 11, 11, 2, 0),
+                    EventKind::Occurrence
+                ),
             ]
         );
         let moved = &expanded.events[2];
@@ -801,12 +837,21 @@ mod tests {
              DTEND;VALUE=DATE:20261202\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=1;UNTIL=20270301\r\n\
              RDATE;VALUE=DATE:20270115\r\nEND:VEVENT\r\n",
         );
-        let expanded = expand(&ctx(&me, "/c/a1.ics"), &ics, window((2027, 1, 1), (2027, 6, 1)))
-            .unwrap();
+        let expanded = expand(
+            &ctx(&me, "/c/a1.ics"),
+            &ics,
+            window((2027, 1, 1), (2027, 6, 1)),
+        )
+        .unwrap();
         let days: Vec<String> = expanded.events.iter().map(|e| e.id.clone()).collect();
         assert_eq!(
             days,
-            ["/c/a1.ics#20270101", "/c/a1.ics#20270115", "/c/a1.ics#20270201", "/c/a1.ics#20270301"]
+            [
+                "/c/a1.ics#20270101",
+                "/c/a1.ics#20270115",
+                "/c/a1.ics#20270201",
+                "/c/a1.ics#20270301"
+            ]
         );
         assert_eq!(
             expanded.events[1].time,
@@ -816,7 +861,10 @@ mod tests {
             )
             .unwrap()
         );
-        assert_eq!(expanded.events[0].recurrence_id.as_deref(), Some("2027-01-01"));
+        assert_eq!(
+            expanded.events[0].recurrence_id.as_deref(),
+            Some("2027-01-01")
+        );
     }
 
     /// A local UNTIL on a zoned series is read in its zone, and an override
@@ -830,12 +878,20 @@ mod tests {
              BEGIN:VEVENT\r\nUID:d1\r\nSUMMARY:daily\r\nRECURRENCE-ID:20261201T020000Z\r\n\
              DTSTART:20261210T020000Z\r\nDTEND:20261210T023000Z\r\nEND:VEVENT\r\n",
         );
-        let expanded = expand(&ctx(&me, "/c/d1.ics"), &ics, window((2026, 12, 2), (2027, 1, 1)))
-            .unwrap();
+        let expanded = expand(
+            &ctx(&me, "/c/d1.ics"),
+            &ics,
+            window((2026, 12, 2), (2027, 1, 1)),
+        )
+        .unwrap();
         let ids: Vec<&str> = expanded.events.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["/c/d1.ics#20261202T020000Z", "/c/d1.ics#20261203T020000Z", "/c/d1.ics#20261201T020000Z"]
+            [
+                "/c/d1.ics#20261202T020000Z",
+                "/c/d1.ics#20261203T020000Z",
+                "/c/d1.ics#20261201T020000Z"
+            ]
         );
     }
 
@@ -846,7 +902,10 @@ mod tests {
             split_id("/c/x.ics#20261222T020000Z"),
             ("/c/x.ics", Some("20261222T020000Z"))
         );
-        assert_eq!(split_id("/c/x.ics#20261222"), ("/c/x.ics", Some("20261222")));
+        assert_eq!(
+            split_id("/c/x.ics#20261222"),
+            ("/c/x.ics", Some("20261222"))
+        );
         assert_eq!(split_id("/c/x#y.ics"), ("/c/x#y.ics", None));
         assert_eq!(
             Original::of_key("20261222T020000Z"),
@@ -869,7 +928,10 @@ mod tests {
                 .unwrap()
                 .reminder
         };
-        assert_eq!(reminder("BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n"), Some(15));
+        assert_eq!(
+            reminder("BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n"),
+            Some(15)
+        );
         assert_eq!(
             reminder("BEGIN:VALARM\r\nTRIGGER;RELATED=END:-PT45M\r\nEND:VALARM\r\n"),
             Some(15)
@@ -878,7 +940,10 @@ mod tests {
             reminder("BEGIN:VALARM\r\nTRIGGER;VALUE=DATE-TIME:20261222T014000Z\r\nEND:VALARM\r\n"),
             Some(20)
         );
-        assert_eq!(reminder("BEGIN:VALARM\r\nTRIGGER:PT5M\r\nEND:VALARM\r\n"), None);
+        assert_eq!(
+            reminder("BEGIN:VALARM\r\nTRIGGER:PT5M\r\nEND:VALARM\r\n"),
+            None
+        );
         assert_eq!(reminder(""), None);
     }
 }

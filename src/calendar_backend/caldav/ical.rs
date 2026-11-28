@@ -75,7 +75,8 @@ impl Property {
 
     /// Drop the parameter `name`.
     pub fn remove_param(&mut self, name: &str) {
-        self.params.retain(|(key, _)| !key.eq_ignore_ascii_case(name));
+        self.params
+            .retain(|(key, _)| !key.eq_ignore_ascii_case(name));
     }
 
     /// The value read as `TEXT`: escapes resolved.
@@ -165,7 +166,9 @@ impl Component {
             .position(|p| p.name.eq_ignore_ascii_case(&property.name));
         self.remove(&property.name);
         match at {
-            Some(at) => self.properties.insert(at.min(self.properties.len()), property),
+            Some(at) => self
+                .properties
+                .insert(at.min(self.properties.len()), property),
             None => self.properties.push(property),
         }
     }
@@ -245,7 +248,10 @@ pub fn parse(text: &str) -> Result<Component> {
             }
         } else {
             let Some(component) = open.last_mut() else {
-                bail!("the property {} stands outside any component", property.name);
+                bail!(
+                    "the property {} stands outside any component",
+                    property.name
+                );
             };
             component.properties.push(property);
         }
@@ -468,6 +474,15 @@ impl DateValue {
     }
 }
 
+/// The instant a UTC `DATE-TIME` text names (`20261029T120000Z`), as a
+/// `FREEBUSY` period writes its ends.
+pub fn utc_of(text: &str) -> Option<DateTime<Utc>> {
+    let at = text.trim().strip_suffix(['Z', 'z'])?;
+    NaiveDateTime::parse_from_str(at, "%Y%m%dT%H%M%S")
+        .ok()
+        .map(|at| at.and_utc())
+}
+
 /// The instant of the wall time `local` in `zone`: the earlier of two in a
 /// fold, the first after a gap.
 pub fn local_instant(zone: Tz, local: NaiveDateTime) -> DateTime<Utc> {
@@ -586,7 +601,10 @@ mod tests {
         assert_eq!(attendee.param("RSVP"), Some("TRUE"));
         assert_eq!(attendee.address().as_deref(), Some("john@example.org"));
         let written = calendar.to_ics();
-        assert!(written.lines().all(|line| line.len() <= FOLD_AT + 1), "{written}");
+        assert!(
+            written.lines().all(|line| line.len() <= FOLD_AT + 1),
+            "{written}"
+        );
         assert_eq!(parse(&written).unwrap(), calendar);
         assert!(written.contains("DESCRIPTION:line one\\nline two\\, with a comma\\; and a"));
         assert!(written.contains("ATTENDEE;CN=\"Doe, John\";ROLE=REQ-PARTICIPANT;"));
@@ -610,7 +628,10 @@ mod tests {
         assert!(written.contains("ATTENDEE;CN=\"Info, Mailypoppins\";PARTSTAT=DECLINED:mailto:"));
         assert!(written.lines().all(|line| line.len() <= FOLD_AT + 1));
         let back = parse(&written).unwrap();
-        assert_eq!(back.text("SUMMARY").as_deref(), Some("mp test; a, b\\c\nnext"));
+        assert_eq!(
+            back.text("SUMMARY").as_deref(),
+            Some("mp test; a, b\\c\nnext")
+        );
         assert_eq!(back.text("LOCATION"), Some("ü".repeat(60)));
         event.set_text("LOCATION", Some("  "));
         assert!(event.prop("LOCATION").is_none());
@@ -653,7 +674,10 @@ mod tests {
             read("DTSTART:20261222T030000").instant(berlin),
             Utc.with_ymd_and_hms(2026, 12, 22, 2, 0, 0).unwrap()
         );
-        assert_eq!(zone_named("/mozilla.org/20050126_1/Europe/Berlin"), Some(berlin));
+        assert_eq!(
+            zone_named("/mozilla.org/20050126_1/Europe/Berlin"),
+            Some(berlin)
+        );
         assert_eq!(zone_named("W. Europe Standard Time"), Some(berlin));
         assert_eq!(zone_named("Nowhere/Special"), None);
         let list = DateValue::list_of(
@@ -666,7 +690,10 @@ mod tests {
     fn durations_read_with_their_sign() {
         assert_eq!(duration("-PT15M"), Some(Duration::minutes(-15)));
         assert_eq!(duration("P1D"), Some(Duration::days(1)));
-        assert_eq!(duration("-P1DT2H"), Some(-(Duration::days(1) + Duration::hours(2))));
+        assert_eq!(
+            duration("-P1DT2H"),
+            Some(-(Duration::days(1) + Duration::hours(2)))
+        );
         assert_eq!(duration("P2W"), Some(Duration::weeks(2)));
         assert_eq!(duration("PT0S"), Some(Duration::zero()));
         assert_eq!(duration("PT"), None);

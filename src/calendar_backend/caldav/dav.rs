@@ -74,6 +74,9 @@ impl DavRequest {
 /// One answer: its status, its headers and its body, read whole.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DavResponse {
+    /// The URL that answered: the request's, or where a redirect on the
+    /// same server led it.
+    pub url: String,
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
@@ -131,7 +134,9 @@ impl fmt::Display for DavFetchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DavFetchError::LoginRefused(why) => write!(f, "{why}"),
-            DavFetchError::Transport(err) => write!(f, "could not reach the CalDAV server: {err:#}"),
+            DavFetchError::Transport(err) => {
+                write!(f, "could not reach the CalDAV server: {err:#}")
+            }
         }
     }
 }
@@ -161,12 +166,6 @@ impl<F: DavFetch> DavSession<F> {
             fetch,
             refused: Mutex::new(None),
         }
-    }
-
-    /// The seam itself, for a test that reads what was sent.
-    #[cfg(test)]
-    pub(super) fn fetch(&self) -> &F {
-        &self.fetch
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Option<String>> {
@@ -369,7 +368,10 @@ pub fn multistatus(body: &str) -> Result<(Vec<Entry>, Option<String>)> {
         let status = response.text_of("status").and_then(status_code);
         let mut propstats = Vec::new();
         for propstat in response.children_named("propstat") {
-            let code = propstat.text_of("status").and_then(status_code).unwrap_or(0);
+            let code = propstat
+                .text_of("status")
+                .and_then(status_code)
+                .unwrap_or(0);
             if let Some(prop) = propstat.child("prop") {
                 propstats.push((code, prop.clone()));
             }
@@ -450,7 +452,10 @@ mod tests {
         let (entries, token) = multistatus(PRINCIPAL).unwrap();
         assert_eq!(token, None);
         let principal = &entries[0];
-        assert_eq!(principal.href, "/principals/users/assistant%40mailypoppins.com/");
+        assert_eq!(
+            principal.href,
+            "/principals/users/assistant%40mailypoppins.com/"
+        );
         assert_eq!(
             principal.href_in("calendar-home-set").as_deref(),
             Some("/dav/assistant%40mailypoppins.com/")
@@ -504,7 +509,10 @@ mod tests {
             "https://y.org/z/"
         );
         assert_eq!(path_of("https://x.org/dav/a%40b/"), "/dav/a%40b/");
-        assert!(same_href("/dav/a%40b.com/Calendar/", "https://x.org/dav/a@b.com/Calendar"));
+        assert!(same_href(
+            "/dav/a%40b.com/Calendar/",
+            "https://x.org/dav/a@b.com/Calendar"
+        ));
         assert!(!same_href("/dav/a/Calendar/", "/dav/a/Tasks/"));
     }
 

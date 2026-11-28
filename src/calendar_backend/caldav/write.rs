@@ -60,7 +60,8 @@ pub fn new_calendar(
     calendar.properties.push(Property::new("PRODID", PRODID));
     let mut part = Component::new("VEVENT");
     part.properties.push(Property::new("UID", uid));
-    part.properties.push(Property::new("DTSTAMP", ical::utc_value(now)));
+    part.properties
+        .push(Property::new("DTSTAMP", ical::utc_value(now)));
     part.properties.push(Property::new("SEQUENCE", "0"));
     part.set_text("SUMMARY", Some(&input.summary));
     set_time(&mut calendar, &mut part, &input.time, host);
@@ -116,7 +117,9 @@ pub fn patch_master(
             .components
             .retain(|c| !(c.name == "VEVENT" && c.prop("RECURRENCE-ID").is_some()));
     }
-    calendar.components.insert(at.min(calendar.components.len()), part);
+    calendar
+        .components
+        .insert(at.min(calendar.components.len()), part);
     result
 }
 
@@ -137,7 +140,9 @@ pub fn patch_occurrence(
     let at = override_index(calendar, original, host)?;
     let mut part = calendar.components.remove(at);
     let result = apply(calendar, &mut part, patch, organizer, host, now);
-    calendar.components.insert(at.min(calendar.components.len()), part);
+    calendar
+        .components
+        .insert(at.min(calendar.components.len()), part);
     result
 }
 
@@ -155,22 +160,56 @@ pub fn exclude(calendar: &mut Component, original: Original, host: Tz, now: Date
     }
 }
 
+/// Mark the event of `calendar`, or its occurrence `original` through its
+/// override, `STATUS:CANCELLED` with `comment`, its `SEQUENCE` raised: the
+/// update a scheduling server tells the attendees with the comment in it,
+/// before the event or the occurrence is taken out.
+pub fn mark_cancelled(
+    calendar: &mut Component,
+    original: Option<Original>,
+    comment: Option<&str>,
+    host: Tz,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let at = match original {
+        Some(original) => override_index(calendar, original, host)?,
+        None => master_index(calendar)?,
+    };
+    let part = &mut calendar.components[at];
+    part.set(Property::new("STATUS", "CANCELLED"));
+    part.set_text("COMMENT", comment);
+    bump(part, now);
+    Ok(())
+}
+
+/// The user's answer to an invitation: the response, the comment the reply
+/// carries, and whether the organizer is told.
+#[derive(Debug, Clone, Copy)]
+pub struct Answer<'a> {
+    pub response: Response,
+    pub comment: Option<&'a str>,
+    pub send: bool,
+}
+
 /// Write the user's answer into `calendar`: the `PARTSTAT` of its own
 /// `ATTENDEE` on the master, or on the override of the occurrence
-/// `original`, made from the master when there is none yet, with `comment`
-/// as the `COMMENT` the reply carries. Without `send`, the `ORGANIZER`
-/// takes `SCHEDULE-AGENT=CLIENT` (RFC 6638 7.1), which tells the server
-/// not to send the reply.
+/// `original`, made from the master when there is none yet, with the
+/// comment as the `COMMENT` the reply carries. An answer not sent gives the
+/// `ORGANIZER` `SCHEDULE-AGENT=CLIENT` (RFC 6638 7.1), which tells the
+/// server not to send the reply.
 pub fn answer(
     calendar: &mut Component,
     original: Option<Original>,
     me: &Me,
-    response: Response,
-    comment: Option<&str>,
-    send: bool,
+    reply: Answer<'_>,
     host: Tz,
     now: DateTime<Utc>,
 ) -> Result<()> {
+    let Answer {
+        response,
+        comment,
+        send,
+    } = reply;
     let at = match original {
         Some(original) => override_index(calendar, original, host)?,
         None => master_index(calendar)?,
@@ -232,11 +271,16 @@ fn override_index(calendar: &mut Component, original: Original, host: Tz) -> Res
     let (master, _) = parts(calendar);
     let master = master.ok_or_else(|| anyhow!("the resource holds no master event"))?;
     if !event::repeats(master) {
-        bail!("the event is no series, so it has no occurrence {}", original.key());
+        bail!(
+            "the event is no series, so it has no occurrence {}",
+            original.key()
+        );
     }
     let length = event::duration_of(&event::time_of(master, host)?);
     let mut part = master.clone();
-    for name in ["RRULE", "RDATE", "EXDATE", "EXRULE", "DTSTART", "DTEND", "DURATION"] {
+    for name in [
+        "RRULE", "RDATE", "EXDATE", "EXRULE", "DTSTART", "DTEND", "DURATION",
+    ] {
         part.remove(name);
     }
     let start = in_form_of(master, "DTSTART", original);
@@ -376,8 +420,10 @@ fn set_time(calendar: &mut Component, part: &mut Component, time: &EventTime, ho
                 return;
             }
             for (name, at) in [("DTSTART", *start), ("DTEND", *end)] {
-                let mut property =
-                    Property::new(name, ical::local_value(at.with_timezone(&zone).naive_local()));
+                let mut property = Property::new(
+                    name,
+                    ical::local_value(at.with_timezone(&zone).naive_local()),
+                );
                 property.set_param("TZID", zone.name());
                 part.set(property);
             }
@@ -413,7 +459,12 @@ fn set_attendees(part: &mut Component, wanted: &[AttendeeInput]) {
                 property
             }
         };
-        if let Some(name) = attendee.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        if let Some(name) = attendee
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+        {
             property.set_param("CN", name);
         }
         match attendee.role {
@@ -443,7 +494,9 @@ fn set_reminder(part: &mut Component, minutes: Option<u32>) {
         let mut trigger = Property::new("TRIGGER", format!("-PT{minutes}M"));
         trigger.set_param("RELATED", "START");
         alarm.properties.push(trigger);
-        alarm.properties.push(Property::new("DESCRIPTION", "Reminder"));
+        alarm
+            .properties
+            .push(Property::new("DESCRIPTION", "Reminder"));
         part.components.push(alarm);
     }
 }
@@ -524,9 +577,11 @@ pub fn rrule_of(rule: &Recurrence, time: &EventTime) -> String {
                 }
             }
             match (rule.week_index, rule.weekdays.len()) {
-                (Some(index), 1) => {
-                    parts.push(format!("BYDAY={}{}", index.position(), rule.weekdays[0].code()))
-                }
+                (Some(index), 1) => parts.push(format!(
+                    "BYDAY={}{}",
+                    index.position(),
+                    rule.weekdays[0].code()
+                )),
                 (Some(index), n) if n > 1 => {
                     parts.push(format!("BYDAY={}", days(rule)));
                     parts.push(format!("BYSETPOS={}", index.position()));
@@ -588,7 +643,9 @@ pub fn vtimezone(zone: Tz, year: i32) -> Option<Component> {
         day = next;
     }
     let mut vtimezone = Component::new("VTIMEZONE");
-    vtimezone.properties.push(Property::new("TZID", zone.name()));
+    vtimezone
+        .properties
+        .push(Property::new("TZID", zone.name()));
     let offset = |seconds: i32| {
         let sign = if seconds < 0 { '-' } else { '+' };
         let minutes = seconds.abs() / 60;
@@ -597,10 +654,16 @@ pub fn vtimezone(zone: Tz, year: i32) -> Option<Component> {
     if changes.is_empty() {
         let held = offset_at(from);
         let mut standard = Component::new("STANDARD");
-        standard.properties.push(Property::new("DTSTART", "19700101T000000"));
+        standard
+            .properties
+            .push(Property::new("DTSTART", "19700101T000000"));
         let seconds = held.fix().local_minus_utc();
-        standard.properties.push(Property::new("TZOFFSETFROM", offset(seconds)));
-        standard.properties.push(Property::new("TZOFFSETTO", offset(seconds)));
+        standard
+            .properties
+            .push(Property::new("TZOFFSETFROM", offset(seconds)));
+        standard
+            .properties
+            .push(Property::new("TZOFFSETTO", offset(seconds)));
         if let Some(name) = held.abbreviation() {
             standard.properties.push(Property::new("TZNAME", name));
         }
@@ -648,8 +711,8 @@ pub fn vtimezone(zone: Tz, year: i32) -> Option<Component> {
 mod tests {
     use super::*;
     use crate::calendar_backend::caldav::event::{expand, Context};
-    use chrono::NaiveDate;
     use crate::calendar_model::{CalendarWindow, Frequency, OwnResponse, WeekIndex, Weekday};
+    use chrono::NaiveDate;
 
     fn berlin() -> Tz {
         "Europe/Berlin".parse().unwrap()
@@ -688,8 +751,12 @@ mod tests {
     fn input() -> EventInput {
         let mut input = EventInput::new(
             "mp test caldav",
-            EventTime::timed(at(2026, 12, 22, 2, 0), at(2026, 12, 22, 2, 30), "Europe/Berlin")
-                .unwrap(),
+            EventTime::timed(
+                at(2026, 12, 22, 2, 0),
+                at(2026, 12, 22, 2, 30),
+                "Europe/Berlin",
+            )
+            .unwrap(),
         );
         input.attendees = vec![AttendeeInput {
             email: "info@mailypoppins.com".into(),
@@ -707,15 +774,36 @@ mod tests {
     /// asked, transaction id included.
     #[test]
     fn a_new_event_reads_back_as_its_input() {
-        let calendar =
-            new_calendar(&input(), "tx-1", "tx 1", Some("assistant@mailypoppins.com"), berlin(), at(2026, 11, 28, 22, 0))
-                .unwrap();
+        let calendar = new_calendar(
+            &input(),
+            "tx-1",
+            "tx 1",
+            Some("assistant@mailypoppins.com"),
+            berlin(),
+            at(2026, 11, 28, 22, 0),
+        )
+        .unwrap();
         let text = calendar.to_ics();
-        assert!(text.contains("DTSTART;TZID=Europe/Berlin:20261222T030000\r\n"), "{text}");
-        assert!(text.contains("BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\n"), "{text}");
-        assert!(text.contains("ORGANIZER:mailto:assistant@mailypoppins.com\r\n"), "{text}");
+        assert!(
+            text.contains("DTSTART;TZID=Europe/Berlin:20261222T030000\r\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("ORGANIZER:mailto:assistant@mailypoppins.com\r\n"),
+            "{text}"
+        );
         let parsed = ical::parse(&text).unwrap();
-        let attendee = parsed.children("VEVENT").next().unwrap().prop("ATTENDEE").unwrap().clone();
+        let attendee = parsed
+            .children("VEVENT")
+            .next()
+            .unwrap()
+            .prop("ATTENDEE")
+            .unwrap()
+            .clone();
         assert_eq!(attendee.raw_param("CN"), Some("\"Info, Mailypoppins\""));
         assert_eq!(attendee.param("PARTSTAT"), Some("NEEDS-ACTION"));
         assert_eq!(attendee.param("ROLE"), Some("REQ-PARTICIPANT"));
@@ -726,7 +814,10 @@ mod tests {
         assert!(input().matches(event), "{event:#?}");
         assert_eq!(event.transaction_id.as_deref(), Some("tx 1"));
         assert_eq!(event.own_response, OwnResponse::Organizer);
-        assert_eq!(event.attendees[0].name.as_deref(), Some("Info, Mailypoppins"));
+        assert_eq!(
+            event.attendees[0].name.as_deref(),
+            Some("Info, Mailypoppins")
+        );
     }
 
     /// A weekly series writes its rule and its end, and each occurrence
@@ -735,8 +826,12 @@ mod tests {
     fn a_series_is_written_in_its_zone_with_its_rule() {
         let mut input = input();
         input.attendees.clear();
-        input.time = EventTime::timed(at(2027, 3, 16, 2, 0), at(2027, 3, 16, 2, 30), "Europe/Berlin")
-            .unwrap();
+        input.time = EventTime::timed(
+            at(2027, 3, 16, 2, 0),
+            at(2027, 3, 16, 2, 30),
+            "Europe/Berlin",
+        )
+        .unwrap();
         input.recurrence = Some(Recurrence {
             frequency: Frequency::Weekly,
             interval: 1,
@@ -749,8 +844,15 @@ mod tests {
             until: NaiveDate::from_ymd_opt(2027, 3, 30),
             count: None,
         });
-        let calendar = new_calendar(&input, "tx-1", "tx-1", None, berlin(), at(2026, 11, 28, 22, 0))
-            .unwrap();
+        let calendar = new_calendar(
+            &input,
+            "tx-1",
+            "tx-1",
+            None,
+            berlin(),
+            at(2026, 11, 28, 22, 0),
+        )
+        .unwrap();
         assert!(calendar
             .to_ics()
             .contains("RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20270330T215959Z\r\n"));
@@ -761,8 +863,20 @@ mod tests {
             .map(|e| e.utc_interval(chrono_tz::UTC).0)
             .collect();
         // 28 March 2027 moves Berlin to summer time.
-        assert_eq!(starts, [at(2027, 3, 16, 2, 0), at(2027, 3, 23, 2, 0), at(2027, 3, 30, 1, 0)]);
-        assert!(expanded.series.unwrap().recurrence.unwrap().same_rule(input.recurrence.as_ref().unwrap()));
+        assert_eq!(
+            starts,
+            [
+                at(2027, 3, 16, 2, 0),
+                at(2027, 3, 23, 2, 0),
+                at(2027, 3, 30, 1, 0)
+            ]
+        );
+        assert!(expanded
+            .series
+            .unwrap()
+            .recurrence
+            .unwrap()
+            .same_rule(input.recurrence.as_ref().unwrap()));
     }
 
     /// A change to one occurrence makes its override from the master, in
@@ -771,8 +885,12 @@ mod tests {
     #[test]
     fn an_occurrence_is_changed_through_its_override_and_cancelled_by_an_exdate() {
         let mut input = input();
-        input.time = EventTime::timed(at(2026, 12, 22, 2, 0), at(2026, 12, 22, 2, 30), "Europe/Berlin")
-            .unwrap();
+        input.time = EventTime::timed(
+            at(2026, 12, 22, 2, 0),
+            at(2026, 12, 22, 2, 30),
+            "Europe/Berlin",
+        )
+        .unwrap();
         input.recurrence = Some(Recurrence {
             frequency: Frequency::Daily,
             interval: 1,
@@ -786,23 +904,52 @@ mod tests {
             count: Some(3),
         });
         let now = at(2026, 11, 28, 22, 0);
-        let mut calendar =
-            new_calendar(&input, "tx-1", "tx-1", Some("assistant@mailypoppins.com"), berlin(), now).unwrap();
+        let mut calendar = new_calendar(
+            &input,
+            "tx-1",
+            "tx-1",
+            Some("assistant@mailypoppins.com"),
+            berlin(),
+            now,
+        )
+        .unwrap();
         let second = Original::At(at(2026, 12, 23, 2, 0));
         let patch = EventPatch {
             summary: Some("mp test moved".into()),
             time: Some(
-                EventTime::timed(at(2026, 12, 23, 2, 15), at(2026, 12, 23, 2, 45), "Europe/Berlin")
-                    .unwrap(),
+                EventTime::timed(
+                    at(2026, 12, 23, 2, 15),
+                    at(2026, 12, 23, 2, 45),
+                    "Europe/Berlin",
+                )
+                .unwrap(),
             ),
             ..Default::default()
         };
-        patch_occurrence(&mut calendar, second, &patch, Some("assistant@mailypoppins.com"), berlin(), now)
-            .unwrap();
-        exclude(&mut calendar, Original::At(at(2026, 12, 24, 2, 0)), berlin(), now);
+        patch_occurrence(
+            &mut calendar,
+            second,
+            &patch,
+            Some("assistant@mailypoppins.com"),
+            berlin(),
+            now,
+        )
+        .unwrap();
+        exclude(
+            &mut calendar,
+            Original::At(at(2026, 12, 24, 2, 0)),
+            berlin(),
+            now,
+        );
         let text = calendar.to_ics();
-        assert!(text.contains("RECURRENCE-ID;TZID=Europe/Berlin:20261223T030000\r\n"), "{text}");
-        assert!(text.contains("EXDATE;TZID=Europe/Berlin:20261224T030000\r\n"), "{text}");
+        assert!(
+            text.contains("RECURRENCE-ID;TZID=Europe/Berlin:20261223T030000\r\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("EXDATE;TZID=Europe/Berlin:20261224T030000\r\n"),
+            "{text}"
+        );
         let expanded = read(&calendar);
         let shown: Vec<(&str, &str)> = expanded
             .events
@@ -820,6 +967,72 @@ mod tests {
         let (master, overrides) = parts(&calendar);
         assert_eq!(master.unwrap().value("SEQUENCE"), Some("1"));
         assert_eq!(overrides[0].value("SEQUENCE"), Some("1"));
+    }
+
+    /// A cancel with a comment marks the event, or the occurrence through
+    /// its override, cancelled with the comment, as an update the
+    /// attendees' clients read by its raised SEQUENCE.
+    #[test]
+    fn a_cancel_marks_the_event_or_its_occurrence_cancelled_with_the_comment() {
+        let now = at(2026, 11, 28, 22, 0);
+        let mut single = new_calendar(
+            &input(),
+            "tx-1",
+            "tx-1",
+            Some("assistant@mailypoppins.com"),
+            berlin(),
+            now,
+        )
+        .unwrap();
+        mark_cancelled(&mut single, None, Some("Off, sorry"), berlin(), now).unwrap();
+        let (master, _) = parts(&single);
+        let master = master.unwrap();
+        assert_eq!(master.value("STATUS"), Some("CANCELLED"));
+        assert_eq!(master.text("COMMENT").as_deref(), Some("Off, sorry"));
+        assert_eq!(master.value("SEQUENCE"), Some("1"));
+        assert!(read(&single).events[0].cancelled);
+
+        let mut input = input();
+        input.recurrence = Some(Recurrence {
+            frequency: Frequency::Daily,
+            interval: 1,
+            weekdays: Vec::new(),
+            day_of_month: None,
+            week_index: None,
+            month: None,
+            first_day_of_week: None,
+            start: None,
+            until: None,
+            count: Some(3),
+        });
+        let mut series = new_calendar(
+            &input,
+            "tx-2",
+            "tx-2",
+            Some("assistant@mailypoppins.com"),
+            berlin(),
+            now,
+        )
+        .unwrap();
+        let second = Original::At(at(2026, 12, 23, 2, 0));
+        mark_cancelled(
+            &mut series,
+            Some(second),
+            Some("Not this one"),
+            berlin(),
+            now,
+        )
+        .unwrap();
+        let (master, overrides) = parts(&series);
+        assert_eq!(master.unwrap().value("STATUS"), None);
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].value("STATUS"), Some("CANCELLED"));
+        assert_eq!(
+            overrides[0].text("COMMENT").as_deref(),
+            Some("Not this one")
+        );
+        let cancelled: Vec<bool> = read(&series).events.iter().map(|e| e.cancelled).collect();
+        assert_eq!(cancelled, [false, true, false]);
     }
 
     /// A new time for a whole series drops the overrides and EXDATEs that
@@ -842,11 +1055,20 @@ mod tests {
         });
         let now = at(2026, 11, 28, 22, 0);
         let mut calendar = new_calendar(&input, "tx-1", "tx-1", None, berlin(), now).unwrap();
-        exclude(&mut calendar, Original::At(at(2026, 12, 23, 2, 0)), berlin(), now);
+        exclude(
+            &mut calendar,
+            Original::At(at(2026, 12, 23, 2, 0)),
+            berlin(),
+            now,
+        );
         let patch = EventPatch {
             time: Some(
-                EventTime::timed(at(2026, 12, 22, 3, 0), at(2026, 12, 22, 3, 30), "Europe/Berlin")
-                    .unwrap(),
+                EventTime::timed(
+                    at(2026, 12, 22, 3, 0),
+                    at(2026, 12, 22, 3, 30),
+                    "Europe/Berlin",
+                )
+                .unwrap(),
             ),
             ..Default::default()
         };
@@ -868,20 +1090,61 @@ mod tests {
         )
         .unwrap();
         let now = at(2026, 11, 28, 22, 0);
-        answer(&mut calendar, None, &me(), Response::Tentative, Some("maybe, later"), false, berlin(), now)
-            .unwrap();
+        answer(
+            &mut calendar,
+            None,
+            &me(),
+            Answer {
+                response: Response::Tentative,
+                comment: Some("maybe, later"),
+                send: false,
+            },
+            berlin(),
+            now,
+        )
+        .unwrap();
         let text = calendar.to_ics();
-        assert!(text.contains("ATTENDEE;PARTSTAT=TENTATIVE;RSVP=TRUE:mailto:Assistant@"), "{text}");
+        assert!(
+            text.contains("ATTENDEE;PARTSTAT=TENTATIVE;RSVP=TRUE:mailto:Assistant@"),
+            "{text}"
+        );
         assert!(text.contains("COMMENT:maybe\\, later\r\n"), "{text}");
-        assert!(text.contains("ORGANIZER;CN=Info;SCHEDULE-AGENT=CLIENT:mailto:"), "{text}");
-        answer(&mut calendar, None, &me(), Response::Accept, None, true, berlin(), now).unwrap();
+        assert!(
+            text.contains("ORGANIZER;CN=Info;SCHEDULE-AGENT=CLIENT:mailto:"),
+            "{text}"
+        );
+        answer(
+            &mut calendar,
+            None,
+            &me(),
+            Answer {
+                response: Response::Accept,
+                comment: None,
+                send: true,
+            },
+            berlin(),
+            now,
+        )
+        .unwrap();
         let text = calendar.to_ics();
         assert!(!text.contains("SCHEDULE-AGENT"), "{text}");
         assert!(!text.contains("COMMENT"), "{text}");
         let stranger = Me {
             addresses: vec!["nobody@x.org".into()],
         };
-        assert!(answer(&mut calendar, None, &stranger, Response::Accept, None, true, berlin(), now).is_err());
+        assert!(answer(
+            &mut calendar,
+            None,
+            &stranger,
+            Answer {
+                response: Response::Accept,
+                comment: None,
+                send: true,
+            },
+            berlin(),
+            now,
+        )
+        .is_err());
     }
 
     #[test]
@@ -929,8 +1192,13 @@ mod tests {
         assert!(text.contains("BEGIN:STANDARD\r\nDTSTART:20261025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nTZNAME:CET\r\n"), "{text}");
         assert!(text.contains("BEGIN:DAYLIGHT\r\nDTSTART:20260329T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nTZNAME:CEST\r\n"), "{text}");
         assert!(text.contains("RDATE:20270328T020000\r\n"), "{text}");
-        let tokyo = vtimezone("Asia/Tokyo".parse().unwrap(), 2027).unwrap().to_ics();
-        assert!(tokyo.contains("TZOFFSETFROM:+0900\r\nTZOFFSETTO:+0900\r\n"), "{tokyo}");
+        let tokyo = vtimezone("Asia/Tokyo".parse().unwrap(), 2027)
+            .unwrap()
+            .to_ics();
+        assert!(
+            tokyo.contains("TZOFFSETFROM:+0900\r\nTZOFFSETTO:+0900\r\n"),
+            "{tokyo}"
+        );
         assert!(vtimezone(chrono_tz::UTC, 2027).is_none());
     }
 

@@ -136,7 +136,8 @@ pub async fn invite_event(account: &AccountConfig, row_id: i64) -> Option<EventI
     let name = account.name.as_str();
     let server_id = {
         let store = Store::open(crate::config::store_path(name)).ok()?;
-        let server_id = invite_server_key(&store, account, row_id).ok()??;
+        let blobs = crate::store::BlobStore::for_account(name);
+        let server_id = invite_server_key(&store, &blobs, account, row_id).ok()??;
         if let Ok(Some(known)) = cache::cached_invite_event(&store, name, row_id, &server_id) {
             return known;
         }
@@ -168,17 +169,25 @@ pub async fn invite_event(account: &AccountConfig, row_id: i64) -> Option<EventI
 
 /// What the backend of `account` looks the invitation mail `row_id` up
 /// under: the mail's Message-ID on an EWS account, whose mail comes over
-/// IMAP, and its Graph id otherwise, `None` on a row no listing has bound to
-/// one (an IMAP row of any other account).
+/// IMAP; the `UID` of its stored invitation on a CalDAV account, the key its
+/// server event shares (D8); and its Graph id otherwise, `None` on a row no
+/// listing has bound to one (an IMAP row of any other account).
 fn invite_server_key(
     store: &Store,
+    blobs: &crate::store::BlobStore,
     account: &AccountConfig,
     row_id: i64,
 ) -> anyhow::Result<Option<String>> {
-    if account.calendar_backend() == crate::config::CalendarBackendKind::Ews {
-        return crate::store::read::message_id(store, row_id);
+    match account.calendar_backend() {
+        crate::config::CalendarBackendKind::Ews => crate::store::read::message_id(store, row_id),
+        crate::config::CalendarBackendKind::Caldav => {
+            Ok(crate::store::read::load_invite_ics(store, blobs, row_id)
+                .and_then(|ics| crate::calendar::parse_ics(&ics))
+                .and_then(|invite| invite.uid)
+                .filter(|uid| !uid.trim().is_empty()))
+        }
+        _ => crate::store::read::graph_id(store, row_id),
     }
-    crate::store::read::graph_id(store, row_id)
 }
 
 /// Sync `account`'s calendars from `backend` into `store` as of `now`.
@@ -566,7 +575,8 @@ mod tests {
     /// Message-ID, and an IMAP row on a Graph account, stand for nothing.
     #[test]
     fn an_invitation_is_looked_up_by_its_graph_id_or_its_message_id() {
-        let (_dir, store) = open();
+        let (dir, store) = open();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
         store
             .conn()
             .execute(
@@ -596,15 +606,81 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            invite_server_key(&store, &ews, row(1)).unwrap().as_deref(),
+            invite_server_key(&store, &blobs, &ews, row(1))
+                .unwrap()
+                .as_deref(),
             Some("<invite@tum.de>")
         );
-        assert_eq!(invite_server_key(&store, &ews, row(2)).unwrap(), None);
+        assert_eq!(
+            invite_server_key(&store, &blobs, &ews, row(2)).unwrap(),
+            None
+        );
         let graph = crate::config::AccountConfig {
             name: "tum".into(),
             auth_method: crate::config::AuthMethod::Graph,
             ..Default::default()
         };
-        assert_eq!(invite_server_key(&store, &graph, row(1)).unwrap(), None);
+        assert_eq!(
+            invite_server_key(&store, &blobs, &graph, row(1)).unwrap(),
+            None
+        );
+    }
+
+    /// A CalDAV account's invitation mail is looked up under the `UID` its
+    /// stored invitation carries, the key its server event shares (D8); a
+    /// mail without one stands for nothing.
+    #[test]
+    fn a_caldav_invitation_is_looked_up_by_its_uid() {
+        let (dir, store) = open();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+        store
+            .conn()
+            .execute(
+                "INSERT INTO messages (account, mailbox, uid, message_id, subject)
+                 VALUES ('zimbra', 'inbox', 1, '<invite@x.org>', 'Invitation'),
+                        ('zimbra', 'inbox', 2, '<plain@x.org>', 'Plain')",
+                [],
+            )
+            .unwrap();
+        let row = |uid: i64| -> i64 {
+            store
+                .conn()
+                .query_row("SELECT id FROM messages WHERE uid = ?1", [uid], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        let ics = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nMETHOD:REQUEST\r\n\
+                    BEGIN:VEVENT\r\nUID:meeting-1@x.org\r\nDTSTAMP:20261201T120000Z\r\n\
+                    DTSTART:20261222T020000Z\r\nSUMMARY:mp test\r\nEND:VEVENT\r\n\
+                    END:VCALENDAR\r\n";
+        let hash = blobs.write(ics).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO message_blobs (message_row, kind, hash, filename)
+                 VALUES (?1, 'attachment', ?2, ?3)",
+                rusqlite::params![
+                    row(1),
+                    hash.to_string(),
+                    crate::parse::CALENDAR_SIDECAR_NAME
+                ],
+            )
+            .unwrap();
+        let caldav = crate::config::AccountConfig {
+            name: "zimbra".into(),
+            calendar_backend: Some(crate::config::CalendarBackendKind::Caldav),
+            ..Default::default()
+        };
+        assert_eq!(
+            invite_server_key(&store, &blobs, &caldav, row(1))
+                .unwrap()
+                .as_deref(),
+            Some("meeting-1@x.org")
+        );
+        assert_eq!(
+            invite_server_key(&store, &blobs, &caldav, row(2)).unwrap(),
+            None
+        );
     }
 }

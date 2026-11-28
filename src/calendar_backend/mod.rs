@@ -10,9 +10,10 @@
 //! [`choose_backend`] and [`backend_for`] decide which backend serves an
 //! account: the fake when [`fake::FAKE_CALENDAR_ENV`] arms it, Graph for
 //! `calendar_backend = "graph"`, EWS for `"ews"` over the transport that logs
-//! in over NTLM ([`ews::http::EwsHttp`]), nothing for `none`, and a refusal
-//! for CalDAV, which a later phase builds. [`AccountBackend`] is the closed set they
-//! return, dispatched statically.
+//! in over NTLM ([`ews::http::EwsHttp`]), CalDAV for `"caldav"` over the
+//! transport that logs in with HTTP Basic ([`caldav::http::DavHttp`]), and
+//! nothing for `none`. [`AccountBackend`] is the closed set they return,
+//! dispatched statically.
 
 pub mod caldav;
 pub mod ews;
@@ -32,8 +33,10 @@ use crate::calendar_model::{
     Calendar, CalendarFeature, CalendarWindow, Event, EventId, Recurrence,
 };
 use crate::calendar_write::{EventInput, EventPatch, ProposedTime};
-use crate::config::{AccountConfig, AuthMethod, CalendarBackendKind, EwsLogin};
+use crate::config::{AccountConfig, AuthMethod, CaldavLogin, CalendarBackendKind, EwsLogin};
 
+use caldav::http::DavHttp;
+use caldav::CaldavCalendarBackend;
 use ews::http::EwsHttp;
 use ews::EwsCalendarBackend;
 use fake::FakeCalendarBackend;
@@ -338,15 +341,16 @@ pub enum BackendChoice {
     /// Exchange Web Services, logged in as its checked `[accounts.ews]`
     /// names.
     Ews(EwsLogin),
+    /// CalDAV, logged in as its checked `[accounts.caldav]` names.
+    Caldav(CaldavLogin),
 }
 
 /// The backend `account`'s calendar uses.
 ///
 /// The fake, when the daemon runs under [`fake::FAKE_CALENDAR_ENV`], stands
 /// in for every account whose `calendar_backend` is not `none`, whatever that
-/// backend is. An `ews` account whose `[accounts.ews]` lacks a field is
-/// refused with the field ([`EwsLogin::of`]), and `caldav`, which a later
-/// phase builds, with a sentence naming it.
+/// backend is. An `ews` or `caldav` account whose table lacks a field is
+/// refused with the field ([`EwsLogin::of`], [`CaldavLogin::of`]).
 pub fn choose_backend(account: &AccountConfig) -> BackendResult<BackendChoice> {
     let kind = account.calendar_backend();
     if kind == CalendarBackendKind::None {
@@ -359,16 +363,8 @@ pub fn choose_backend(account: &AccountConfig) -> BackendResult<BackendChoice> {
         CalendarBackendKind::Graph => Ok(BackendChoice::Graph),
         CalendarBackendKind::None => Ok(BackendChoice::None),
         CalendarBackendKind::Ews => Ok(BackendChoice::Ews(EwsLogin::of(account)?)),
-        other => Err(unsupported(other)),
+        CalendarBackendKind::Caldav => Ok(BackendChoice::Caldav(CaldavLogin::of(account)?)),
     }
-}
-
-/// The refusal of a backend this build does not implement yet.
-pub fn unsupported(kind: CalendarBackendKind) -> CalendarBackendError {
-    CalendarBackendError::Other(anyhow!(
-        "calendar backend {} is not supported yet",
-        kind.as_str()
-    ))
 }
 
 /// Whether `account`'s calendar is served by a backend this build runs: the
@@ -377,7 +373,10 @@ pub fn unsupported(kind: CalendarBackendKind) -> CalendarBackendError {
 pub fn has_backend(account: &AccountConfig) -> bool {
     matches!(
         choose_backend(account),
-        Ok(BackendChoice::Fake(_) | BackendChoice::Graph | BackendChoice::Ews(_))
+        Ok(BackendChoice::Fake(_)
+            | BackendChoice::Graph
+            | BackendChoice::Ews(_)
+            | BackendChoice::Caldav(_))
     )
 }
 
@@ -390,6 +389,7 @@ pub fn features(account: &AccountConfig) -> Vec<CalendarFeature> {
         Ok(BackendChoice::Fake(fake)) => fake.features(),
         Ok(BackendChoice::Graph) => graph::FEATURES.to_vec(),
         Ok(BackendChoice::Ews(_)) => ews::FEATURES.to_vec(),
+        Ok(BackendChoice::Caldav(_)) => caldav::FEATURES.to_vec(),
         Ok(BackendChoice::None) | Err(_) => Vec::new(),
     }
 }
@@ -413,15 +413,15 @@ pub fn preflight_scope(account: &AccountConfig) -> BackendResult<()> {
     match choose_backend(account)? {
         BackendChoice::Fake(fake) => fake.check_scope(),
         BackendChoice::Graph => calendar_scope_check(account),
-        BackendChoice::None | BackendChoice::Ews(_) => Ok(()),
+        BackendChoice::None | BackendChoice::Ews(_) | BackendChoice::Caldav(_) => Ok(()),
     }
 }
 
 /// The backend serving `account`, connected: `None` for an account without
 /// one. A Graph token without the calendar scope is
-/// [`CalendarBackendError::MissingScope`] before any network call; an EWS
-/// backend reads its stored password here and opens no connection until its
-/// first call.
+/// [`CalendarBackendError::MissingScope`] before any network call; an EWS or
+/// CalDAV backend reads its stored password here and opens no connection
+/// until its first call.
 pub async fn backend_for(account: &AccountConfig) -> BackendResult<Option<AccountBackend>> {
     Ok(match choose_backend(account)? {
         BackendChoice::None => None,
@@ -438,7 +438,47 @@ pub async fn backend_for(account: &AccountConfig) -> BackendResult<Option<Accoun
                 password.ok(),
             )?)))
         }
+        BackendChoice::Caldav(login) => {
+            let password =
+                crate::config::get_secret(&login.password_from.secret_key(&account.name));
+            Some(AccountBackend::Caldav(Box::new(caldav_backend(
+                account,
+                &login,
+                password.ok(),
+            )?)))
+        }
     })
+}
+
+/// The CalDAV backend of `account` over the transport, logging in as
+/// `login` with `password`, the stored one `password_from` names; without
+/// one it is refused with the command that stores it.
+fn caldav_backend(
+    account: &AccountConfig,
+    login: &CaldavLogin,
+    password: Option<String>,
+) -> BackendResult<CaldavCalendarBackend<DavHttp>> {
+    let Some(password) = password.filter(|password| !password.is_empty()) else {
+        let source = login.password_from.as_str();
+        return Err(CalendarBackendError::Other(anyhow!(
+            "the CalDAV calendar of {} logs in with the {source} password, and none is stored; \
+             set it with `{}`",
+            account.name,
+            mp_core::mp_command::here(&[
+                "config",
+                "set-password",
+                source,
+                "--account",
+                &account.name,
+            ])
+        )));
+    };
+    let transport = DavHttp::new(&account.name, login, password)?;
+    Ok(CaldavCalendarBackend::with_fetch(
+        &account.name,
+        login,
+        transport,
+    ))
 }
 
 /// The EWS backend of `account` over the transport, logging in as `login`
@@ -478,6 +518,8 @@ pub enum AccountBackend {
     Graph(Box<GraphCalendarBackend>),
     /// Boxed as Graph's is.
     Ews(Box<EwsCalendarBackend<EwsHttp>>),
+    /// Boxed as Graph's is.
+    Caldav(Box<CaldavCalendarBackend<DavHttp>>),
 }
 
 impl CalendarBackend for AccountBackend {
@@ -486,6 +528,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.list_calendars().await,
             AccountBackend::Graph(b) => b.list_calendars().await,
             AccountBackend::Ews(b) => b.list_calendars().await,
+            AccountBackend::Caldav(b) => b.list_calendars().await,
         }
     }
 
@@ -499,6 +542,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.sync_window(calendar, window, token).await,
             AccountBackend::Graph(b) => b.sync_window(calendar, window, token).await,
             AccountBackend::Ews(b) => b.sync_window(calendar, window, token).await,
+            AccountBackend::Caldav(b) => b.sync_window(calendar, window, token).await,
         }
     }
 
@@ -523,6 +567,10 @@ impl CalendarBackend for AccountBackend {
                 b.respond(event, response, comment, send_response, proposed)
                     .await
             }
+            AccountBackend::Caldav(b) => {
+                b.respond(event, response, comment, send_response, proposed)
+                    .await
+            }
         }
     }
 
@@ -536,6 +584,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.create_event(calendar, input, transaction_id).await,
             AccountBackend::Graph(b) => b.create_event(calendar, input, transaction_id).await,
             AccountBackend::Ews(b) => b.create_event(calendar, input, transaction_id).await,
+            AccountBackend::Caldav(b) => b.create_event(calendar, input, transaction_id).await,
         }
     }
 
@@ -549,6 +598,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.update_event(calendar, event, patch).await,
             AccountBackend::Graph(b) => b.update_event(calendar, event, patch).await,
             AccountBackend::Ews(b) => b.update_event(calendar, event, patch).await,
+            AccountBackend::Caldav(b) => b.update_event(calendar, event, patch).await,
         }
     }
 
@@ -557,6 +607,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.cancel_event(event, comment).await,
             AccountBackend::Graph(b) => b.cancel_event(event, comment).await,
             AccountBackend::Ews(b) => b.cancel_event(event, comment).await,
+            AccountBackend::Caldav(b) => b.cancel_event(event, comment).await,
         }
     }
 
@@ -565,6 +616,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.delete_event(event).await,
             AccountBackend::Graph(b) => b.delete_event(event).await,
             AccountBackend::Ews(b) => b.delete_event(event).await,
+            AccountBackend::Caldav(b) => b.delete_event(event).await,
         }
     }
 
@@ -573,6 +625,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.dismiss_reminder(event).await,
             AccountBackend::Graph(b) => b.dismiss_reminder(event).await,
             AccountBackend::Ews(b) => b.dismiss_reminder(event).await,
+            AccountBackend::Caldav(b) => b.dismiss_reminder(event).await,
         }
     }
 
@@ -581,6 +634,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.snooze_reminder(event, until).await,
             AccountBackend::Graph(b) => b.snooze_reminder(event, until).await,
             AccountBackend::Ews(b) => b.snooze_reminder(event, until).await,
+            AccountBackend::Caldav(b) => b.snooze_reminder(event, until).await,
         }
     }
 
@@ -589,6 +643,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.free_busy(query).await,
             AccountBackend::Graph(b) => b.free_busy(query).await,
             AccountBackend::Ews(b) => b.free_busy(query).await,
+            AccountBackend::Caldav(b) => b.free_busy(query).await,
         }
     }
 
@@ -597,6 +652,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.remember_series(known),
             AccountBackend::Graph(b) => b.remember_series(known),
             AccountBackend::Ews(b) => b.remember_series(known),
+            AccountBackend::Caldav(b) => b.remember_series(known),
         }
     }
 
@@ -605,6 +661,7 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Fake(b) => b.event_for_message(message_id).await,
             AccountBackend::Graph(b) => b.event_for_message(message_id).await,
             AccountBackend::Ews(b) => b.event_for_message(message_id).await,
+            AccountBackend::Caldav(b) => b.event_for_message(message_id).await,
         }
     }
 }
@@ -670,11 +727,11 @@ mod tests {
     }
 
     /// `none` has no backend, `graph` is Graph's, `ews` is EWS's once its
-    /// `[accounts.ews]` names its login, and `caldav`, which a later phase
-    /// builds, is refused by name. The test process never arms the fake, so
+    /// `[accounts.ews]` names its login, and `caldav` is CalDAV's once its
+    /// `[accounts.caldav]` does. The test process never arms the fake, so
     /// the choice is the configured one.
     #[test]
-    fn the_choice_follows_the_setting_and_refuses_the_later_backends() {
+    fn the_choice_follows_the_setting() {
         assert!(std::env::var(fake::FAKE_CALENDAR_ENV).is_err());
         let choice = |auth, kind| choose_backend(&account(auth, kind));
         assert!(matches!(
@@ -700,12 +757,24 @@ mod tests {
         assert!(has_backend(&ews));
         assert_eq!(features(&ews), ews::FEATURES);
         assert!(preflight_scope(&ews).is_ok());
-        let caldav = account(AuthMethod::Password, Some(CalendarBackendKind::Caldav));
+        let caldav = caldav_account();
+        match choose_backend(&caldav) {
+            Ok(BackendChoice::Caldav(login)) => {
+                assert_eq!(login.host, "zimbra1.mail.ovh.net");
+                assert_eq!(login.username, "assistant@mailypoppins.com");
+            }
+            other => panic!("not the CalDAV backend: {other:?}"),
+        }
+        assert!(has_backend(&caldav));
+        assert_eq!(features(&caldav), caldav::FEATURES);
+        assert!(preflight_scope(&caldav).is_ok());
+        let bare_caldav = account(AuthMethod::Password, Some(CalendarBackendKind::Caldav));
         assert_eq!(
-            choose_backend(&caldav).unwrap_err().to_string(),
-            "calendar backend caldav is not supported yet"
+            choose_backend(&bare_caldav).unwrap_err().to_string(),
+            "account \"work\": calendar_backend = \"caldav\" needs an [accounts.caldav] table \
+             with url, username and password_from"
         );
-        assert!(!has_backend(&caldav));
+        assert!(!has_backend(&bare_caldav));
         let bare_ews = account(AuthMethod::Password, Some(CalendarBackendKind::Ews));
         assert_eq!(
             choose_backend(&bare_ews).unwrap_err().to_string(),
@@ -727,6 +796,38 @@ mod tests {
             }),
             ..account(AuthMethod::Password, Some(CalendarBackendKind::Ews))
         }
+    }
+
+    fn caldav_account() -> AccountConfig {
+        AccountConfig {
+            caldav: Some(crate::config::CaldavSettings {
+                url: "https://zimbra1.mail.ovh.net/".into(),
+                username: "assistant@mailypoppins.com".into(),
+                password_from: Some(crate::config::PasswordSource::Imap),
+            }),
+            ..account(AuthMethod::Password, Some(CalendarBackendKind::Caldav))
+        }
+    }
+
+    /// The CalDAV backend is built over the transport with the stored
+    /// password its `password_from` names; without one it is refused with
+    /// the command that stores it, before any connection.
+    #[test]
+    fn the_caldav_backend_takes_its_stored_password() {
+        let caldav = caldav_account();
+        let login = crate::config::CaldavLogin::of(&caldav).unwrap();
+        assert!(caldav_backend(&caldav, &login, Some("secret".into())).is_ok());
+        let err = caldav_backend(&caldav, &login, Some(String::new()))
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "the CalDAV calendar of work logs in with the imap password, and none is \
+                 stored; set it with `{}`",
+                mp_core::mp_command::here(&["config", "set-password", "imap", "--account", "work"])
+            )
+        );
     }
 
     /// The EWS backend is built over the transport with the stored password

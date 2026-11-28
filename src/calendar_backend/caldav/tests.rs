@@ -1,0 +1,887 @@
+//! The backend against a CalDAV server held in memory: discovery and the
+//! home's listing answer with Zimbra's own answers (`tests/fixtures/caldav`),
+//! and the calendar holds resources by path with an etag each and a ctag
+//! that moves with every write, as Zimbra's does.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use chrono::TimeZone;
+
+use super::dav::{DavFetch, DavFetchError, DavRequest, DavResponse};
+use super::*;
+use crate::calendar_model::{AttendeeRole, EventKind, EventTime, Frequency, OwnResponse, ShowAs};
+use crate::calendar_write::AttendeeInput;
+
+const ROOT: &str = include_str!("../../../tests/fixtures/caldav/propfind_root.xml");
+const PRINCIPAL: &str = include_str!("../../../tests/fixtures/caldav/propfind_principal.xml");
+const HOME: &str = include_str!("../../../tests/fixtures/caldav/propfind_home.xml");
+const OUTBOX: &str = include_str!("../../../tests/fixtures/caldav/outbox_freebusy.xml");
+const REFUSED_SYNC: &str =
+    include_str!("../../../tests/fixtures/caldav/sync_collection_refused.xml");
+
+const BASE: &str = "https://zimbra1.mail.ovh.net/";
+const CAL: &str = "/dav/assistant%40mailypoppins.com/Calendar/";
+
+/// What the server holds and how it behaves.
+#[derive(Default)]
+struct State {
+    /// Path to etag number and calendar data.
+    resources: BTreeMap<String, (u32, String)>,
+    ctag: u32,
+    /// Sync-collection offered, with its token history: the token number
+    /// and the path each write touched.
+    sync_collection: bool,
+    changes: Vec<(u32, String)>,
+    /// `calendar-auto-schedule` left out of the `DAV` header.
+    no_auto_schedule: bool,
+    /// The status of the PROPFIND on the configured URL (207 when 0).
+    root_status: u16,
+    /// Every request a 401.
+    refuse: bool,
+    sent: Vec<DavRequest>,
+}
+
+#[derive(Clone, Default)]
+struct Server(Arc<Mutex<State>>);
+
+impl Server {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.0.lock().unwrap()
+    }
+
+    fn put(&self, name: &str, ics: &str) -> String {
+        let path = format!("{CAL}{name}");
+        let mut state = self.state();
+        state.ctag += 1;
+        let etag = state.ctag;
+        state
+            .resources
+            .insert(path.clone(), (etag, ics.to_string()));
+        state.changes.push((etag, path.clone()));
+        path
+    }
+
+    fn remove(&self, path: &str) {
+        let mut state = self.state();
+        state.ctag += 1;
+        let tag = state.ctag;
+        state.resources.remove(path);
+        state.changes.push((tag, path.to_string()));
+    }
+
+    fn sent(&self) -> Vec<DavRequest> {
+        self.state().sent.clone()
+    }
+
+    fn sent_since(&self, from: usize) -> Vec<String> {
+        self.sent()[from..]
+            .iter()
+            .map(|r| format!("{} {}", r.method, dav::path_of(&r.url)))
+            .collect()
+    }
+
+    fn ics(&self, path: &str) -> String {
+        self.state().resources[path].1.clone()
+    }
+}
+
+fn answer(status: u16, body: impl Into<String>) -> DavResponse {
+    DavResponse {
+        url: String::new(),
+        status,
+        headers: Vec::new(),
+        body: body.into(),
+    }
+}
+
+/// One `response` of a generated multi-status.
+fn entry(href: &str, props: &str) -> String {
+    format!(
+        "<d:response><d:href>{href}</d:href><d:propstat><d:status>HTTP/1.1 200 OK</d:status>\
+         <d:prop>{props}</d:prop></d:propstat></d:response>"
+    )
+}
+
+fn multi(entries: &str, extra: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\" \
+         xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:cs=\"http://calendarserver.org/ns/\">\
+         {entries}{extra}</d:multistatus>"
+    )
+}
+
+fn data_entry(path: &str, etag: u32, ics: Option<&str>) -> String {
+    let data = ics
+        .map(|ics| {
+            format!(
+                "<c:calendar-data>{}</c:calendar-data>",
+                crate::calendar_backend::xml::escape(ics)
+            )
+        })
+        .unwrap_or_default();
+    entry(path, &format!("<d:getetag>\"{etag}\"</d:getetag>{data}"))
+}
+
+impl State {
+    fn answer(&mut self, request: &DavRequest) -> DavResponse {
+        let path = dav::path_of(&request.url);
+        let body = request.body.as_ref().map(|(_, b)| b.as_str()).unwrap_or("");
+        let header = |name: &str| {
+            request
+                .headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.as_str())
+        };
+        match (request.method, path.as_str()) {
+            ("PROPFIND", "/") if self.root_status != 0 => answer(self.root_status, ""),
+            ("PROPFIND", "/" | "/.well-known/caldav") => answer(207, ROOT),
+            ("PROPFIND", "/principals/users/assistant%40mailypoppins.com/") => {
+                answer(207, PRINCIPAL)
+            }
+            ("PROPFIND", "/dav/assistant%40mailypoppins.com/") => answer(207, HOME),
+            ("PROPFIND", CAL) => {
+                let sync = if self.sync_collection {
+                    format!(
+                        "<d:sync-token>tok-{}</d:sync-token><d:supported-report-set>\
+                         <d:supported-report><d:report><c:calendar-query/></d:report>\
+                         </d:supported-report><d:supported-report><d:report>\
+                         <d:sync-collection/></d:report></d:supported-report>\
+                         </d:supported-report-set>",
+                        self.ctag
+                    )
+                } else {
+                    String::new()
+                };
+                let props = format!("<cs:getctag>1-{}</cs:getctag>{sync}", self.ctag);
+                answer(207, multi(&entry(CAL, &props), ""))
+            }
+            ("REPORT", CAL) if body.contains("sync-collection") => {
+                if !self.sync_collection {
+                    return answer(403, REFUSED_SYNC);
+                }
+                let from: u32 = body
+                    .split("tok-")
+                    .nth(1)
+                    .and_then(|rest| rest.split('<').next())
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                let mut touched: Vec<&String> = self
+                    .changes
+                    .iter()
+                    .filter(|(tag, _)| *tag > from)
+                    .map(|(_, path)| path)
+                    .collect();
+                touched.dedup();
+                let entries: String = touched
+                    .iter()
+                    .map(|path| match self.resources.get(*path) {
+                        Some((etag, _)) => data_entry(path, *etag, None),
+                        None => format!(
+                            "<d:response><d:href>{path}</d:href>\
+                             <d:status>HTTP/1.1 404 Not Found</d:status></d:response>"
+                        ),
+                    })
+                    .collect();
+                answer(
+                    207,
+                    multi(
+                        &entries,
+                        &format!("<d:sync-token>tok-{}</d:sync-token>", self.ctag),
+                    ),
+                )
+            }
+            ("REPORT", CAL) if body.contains("calendar-multiget") => {
+                let tree = crate::calendar_backend::xml::parse(body).unwrap();
+                let entries: String = tree
+                    .children_named("href")
+                    .filter_map(|href| {
+                        let (etag, ics) = self.resources.get(href.text.trim())?;
+                        Some(data_entry(href.text.trim(), *etag, Some(ics)))
+                    })
+                    .collect();
+                answer(207, multi(&entries, ""))
+            }
+            ("REPORT", CAL) => {
+                let data = body.contains("calendar-data");
+                let uid = body
+                    .split("<c:text-match collation=\"i;octet\">")
+                    .nth(1)
+                    .and_then(|rest| rest.split('<').next());
+                let entries: String = self
+                    .resources
+                    .iter()
+                    // A text-match is a substring match unless it says otherwise.
+                    .filter(|(_, (_, ics))| uid.is_none_or(|uid| ics.contains(uid)))
+                    .map(|(path, (etag, ics))| {
+                        data_entry(path, *etag, data.then_some(ics.as_str()))
+                    })
+                    .collect();
+                answer(207, multi(&entries, ""))
+            }
+            ("GET", _) => match self.resources.get(&path) {
+                Some((etag, ics)) => DavResponse {
+                    headers: vec![("ETag".into(), format!("\"{etag}\""))],
+                    ..answer(200, ics.clone())
+                },
+                None => answer(404, ""),
+            },
+            ("PUT", _) => {
+                let held = self
+                    .resources
+                    .get(&path)
+                    .map(|(etag, _)| format!("\"{etag}\""));
+                if header("If-None-Match") == Some("*") && held.is_some() {
+                    return answer(412, "");
+                }
+                if let Some(wanted) = header("If-Match") {
+                    if held.as_deref() != Some(wanted) {
+                        return answer(412, "");
+                    }
+                }
+                self.ctag += 1;
+                let etag = self.ctag;
+                self.resources
+                    .insert(path.clone(), (etag, body.to_string()));
+                self.changes.push((etag, path));
+                DavResponse {
+                    headers: vec![("ETag".into(), format!("\"{etag}\""))],
+                    ..answer(if held.is_some() { 204 } else { 201 }, "")
+                }
+            }
+            ("DELETE", _) => {
+                if self.resources.remove(&path).is_none() {
+                    return answer(404, "");
+                }
+                self.ctag += 1;
+                let tag = self.ctag;
+                self.changes.push((tag, path));
+                answer(204, "")
+            }
+            ("POST", "/dav/assistant%40mailypoppins.com/Sent/") => answer(200, OUTBOX),
+            ("OPTIONS", _) => answer(200, ""),
+            _ => answer(404, ""),
+        }
+    }
+}
+
+impl DavFetch for Server {
+    async fn send(&self, request: DavRequest) -> Result<DavResponse, DavFetchError> {
+        let mut state = self.state();
+        state.sent.push(request.clone());
+        if state.refuse {
+            return Err(DavFetchError::LoginRefused(
+                "CalDAV login failed: HTTP 401 for assistant@mailypoppins.com".into(),
+            ));
+        }
+        let mut answer = state.answer(&request);
+        answer.url = request.url.clone();
+        let mut dav = "1, 2, 3, access-control, calendar-access".to_string();
+        if !state.no_auto_schedule {
+            dav.push_str(", calendar-auto-schedule");
+        }
+        answer.headers.push(("DAV".into(), dav));
+        Ok(answer)
+    }
+}
+
+fn login() -> CaldavLogin {
+    CaldavLogin {
+        url: BASE.into(),
+        host: "zimbra1.mail.ovh.net".into(),
+        username: "assistant@mailypoppins.com".into(),
+        password_from: PasswordSource::Imap,
+    }
+}
+
+fn backend(server: &Server) -> CaldavCalendarBackend<Server> {
+    CaldavCalendarBackend::with_fetch("assistant", &login(), server.clone()).in_zone(chrono_tz::UTC)
+}
+
+fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap()
+}
+
+fn window() -> CalendarWindow {
+    CalendarWindow {
+        start: at(2026, 11, 1, 0, 0),
+        end: at(2027, 12, 1, 0, 0),
+    }
+}
+
+fn single(uid: &str, summary: &str, day: u32) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+         SUMMARY:{summary}\r\nDTSTART:202612{day:02}T020000Z\r\nDTEND:202612{day:02}T023000Z\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+fn meeting(uid: &str, rule: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+         SUMMARY:mp test meeting\r\nDTSTART:20261222T020000Z\r\nDTEND:20261222T023000Z\r\n\
+         {rule}SEQUENCE:0\r\nORGANIZER:mailto:assistant@mailypoppins.com\r\n\
+         ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:info@mailypoppins.com\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+fn invitation(uid: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+         SUMMARY:their meeting\r\nDTSTART:20261222T020000Z\r\nDTEND:20261222T023000Z\r\n\
+         ORGANIZER;CN=Info:mailto:info@mailypoppins.com\r\n\
+         ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:assistant@mailypoppins.com\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+async fn calendar(backend: &CaldavCalendarBackend<Server>) -> Calendar {
+    backend.list_calendars().await.unwrap().remove(0)
+}
+
+/// Discovery goes from the server's URL to the principal and its calendar
+/// home, and the listing keeps the collections that hold events: Zimbra's
+/// Calendar, not its Tasks, Inbox or Sent, with its colour as `#rrggbb`.
+#[tokio::test]
+async fn discovery_finds_the_home_and_lists_its_event_calendars() {
+    let server = Server::default();
+    let calendars = backend(&server).list_calendars().await.unwrap();
+    assert_eq!(
+        calendars,
+        [Calendar {
+            account: "assistant".into(),
+            id: CAL.into(),
+            name: "Calendar".into(),
+            color: Some("#f57802".into()),
+            is_default: true,
+            can_edit: true,
+            visible: true,
+            online_meeting_providers: Vec::new(),
+        }]
+    );
+    let asked: Vec<(String, Option<&str>)> = server
+        .sent()
+        .iter()
+        .map(|r| (format!("{} {}", r.method, dav::path_of(&r.url)), r.depth))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            ("PROPFIND /".to_string(), Some("0")),
+            (
+                "PROPFIND /principals/users/assistant%40mailypoppins.com/".to_string(),
+                Some("0")
+            ),
+            (
+                "PROPFIND /dav/assistant%40mailypoppins.com/".to_string(),
+                Some("1")
+            ),
+        ]
+    );
+}
+
+/// A configured URL that names nothing CalDAV reads is followed by the
+/// well-known path (RFC 6764).
+#[tokio::test]
+async fn the_well_known_path_follows_a_url_that_names_nothing() {
+    let server = Server::default();
+    server.state().root_status = 404;
+    let calendars = backend(&server).list_calendars().await.unwrap();
+    assert_eq!(calendars.len(), 1);
+    assert_eq!(
+        server.sent_since(0)[..2],
+        ["PROPFIND /", "PROPFIND /.well-known/caldav"]
+    );
+}
+
+/// A baseline reads the window in one calendar-query with the data; a sync
+/// whose ctag has not moved asks nothing more of the calendar.
+#[tokio::test]
+async fn a_baseline_reads_the_window_and_an_unmoved_ctag_reads_nothing() {
+    let server = Server::default();
+    server.put("a.ics", &single("a", "mp test a", 22));
+    server.put(
+        "old.ics",
+        &single("old", "before the window", 1).replace("202612", "202601"),
+    );
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let first = backend
+        .sync_window(&calendar, window(), None)
+        .await
+        .unwrap();
+    assert!(first.full_resync);
+    let ids: Vec<&str> = first.upserts.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, [format!("{CAL}a.ics")]);
+    assert_eq!(first.upserts[0].summary, "mp test a");
+    let sent = server.sent().len();
+    let second = backend
+        .sync_window(&calendar, window(), first.token.clone())
+        .await
+        .unwrap();
+    assert!(!second.full_resync);
+    assert!(second.upserts.is_empty() && second.removed.is_empty());
+    assert_eq!(second.token, first.token);
+    assert_eq!(server.sent_since(sent), [format!("PROPFIND {CAL}")]);
+}
+
+/// A moved ctag lists the window's etags and reads only what changed: a new
+/// resource and a changed one through one multiget, a deleted one removed,
+/// and a changed one removed first, so one that became a series leaves no
+/// single event behind.
+#[tokio::test]
+async fn a_moved_ctag_reads_only_the_changed_resources() {
+    let server = Server::default();
+    let kept = server.put("kept.ics", &single("kept", "kept", 22));
+    let changed = server.put("changed.ics", &single("changed", "before", 23));
+    let gone = server.put("gone.ics", &single("gone", "gone", 24));
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let first = backend
+        .sync_window(&calendar, window(), None)
+        .await
+        .unwrap();
+    server.put(
+        "changed.ics",
+        &meeting("changed", "RRULE:FREQ=DAILY;COUNT=2\r\n"),
+    );
+    let added = server.put("added.ics", &single("added", "added", 25));
+    server.remove(&gone);
+    let sent = server.sent().len();
+    let next = backend
+        .sync_window(&calendar, window(), first.token)
+        .await
+        .unwrap();
+    assert!(!next.full_resync);
+    let mut removed = next.removed.clone();
+    removed.sort();
+    assert_eq!(removed, [changed.clone(), gone]);
+    let mut ids: Vec<&str> = next.upserts.iter().map(|e| e.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            added.as_str(),
+            &format!("{changed}#20261222T020000Z"),
+            &format!("{changed}#20261223T020000Z"),
+        ]
+    );
+    assert_eq!(next.series.len(), 1);
+    assert_eq!(next.series[0].master_id, changed);
+    let multiget = &server.sent()[sent + 2];
+    let body = &multiget.body.as_ref().unwrap().1;
+    assert!(body.contains("calendar-multiget"));
+    assert!(body.contains(&added) && body.contains(&changed) && !body.contains(&kept));
+    assert_eq!(server.sent().len(), sent + 3);
+}
+
+/// A server that offers sync-collection is followed by its token: only the
+/// resources it names are read, a 404 among them removed.
+#[tokio::test]
+async fn sync_collection_is_followed_where_the_server_offers_it() {
+    let server = Server::default();
+    server.state().sync_collection = true;
+    let gone = server.put("gone.ics", &single("gone", "gone", 22));
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let first = backend
+        .sync_window(&calendar, window(), None)
+        .await
+        .unwrap();
+    let added = server.put("added.ics", &single("added", "added", 25));
+    server.remove(&gone);
+    let sent = server.sent().len();
+    let next = backend
+        .sync_window(&calendar, window(), first.token)
+        .await
+        .unwrap();
+    assert_eq!(next.path.as_deref(), Some("sync-collection"));
+    assert!(next.removed.contains(&gone));
+    assert_eq!(next.upserts.len(), 1);
+    assert_eq!(next.upserts[0].id, added);
+    let report = &server.sent()[sent + 1];
+    assert!(report
+        .body
+        .as_ref()
+        .unwrap()
+        .1
+        .contains("<d:sync-token>tok-"));
+}
+
+/// A create puts a new resource named by the transaction id, refusing to
+/// overwrite one, and answers what the server holds; a retry with the same
+/// id finds the first one instead of making a second.
+#[tokio::test]
+async fn a_create_cannot_be_duplicated_by_its_retry() {
+    let server = Server::default();
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let mut input = EventInput::new(
+        "mp test create",
+        EventTime::timed(
+            at(2026, 12, 22, 2, 0),
+            at(2026, 12, 22, 2, 30),
+            "Europe/Berlin",
+        )
+        .unwrap(),
+    );
+    input.attendees = vec![AttendeeInput {
+        email: "info@mailypoppins.com".into(),
+        name: None,
+        role: AttendeeRole::Required,
+    }];
+    let Written::Event(event) = backend
+        .create_event(&calendar, &input, "tx 1")
+        .await
+        .unwrap()
+    else {
+        panic!("a single event");
+    };
+    let path = format!("{CAL}tx-1.ics");
+    assert_eq!(event.id, path);
+    assert_eq!(event.uid, "tx-1");
+    assert_eq!(event.transaction_id.as_deref(), Some("tx 1"));
+    assert!(event.is_organizer);
+    assert_eq!(event.attendees[0].email, "info@mailypoppins.com");
+    let put = server
+        .sent()
+        .into_iter()
+        .find(|r| r.method == "PUT")
+        .unwrap();
+    assert_eq!(dav::path_of(&put.url), path);
+    assert!(put.headers.contains(&("If-None-Match", "*".to_string())));
+    let Written::Event(again) = backend
+        .create_event(&calendar, &input, "tx 1")
+        .await
+        .unwrap()
+    else {
+        panic!("a single event");
+    };
+    assert_eq!(again.id, event.id);
+    assert_eq!(server.state().resources.len(), 1);
+}
+
+/// A recurring create answers the series, with its master.
+#[tokio::test]
+async fn a_recurring_create_answers_the_series() {
+    let server = Server::default();
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let mut input = EventInput::new(
+        "mp test series",
+        EventTime::timed(
+            at(2026, 12, 22, 2, 0),
+            at(2026, 12, 22, 2, 30),
+            "Europe/Berlin",
+        )
+        .unwrap(),
+    );
+    input.recurrence = Some(crate::calendar_model::Recurrence {
+        frequency: Frequency::Daily,
+        interval: 1,
+        weekdays: Vec::new(),
+        day_of_month: None,
+        week_index: None,
+        month: None,
+        first_day_of_week: None,
+        start: None,
+        until: None,
+        count: Some(3),
+    });
+    let Written::Series(series) = backend
+        .create_event(&calendar, &input, "tx-s")
+        .await
+        .unwrap()
+    else {
+        panic!("a series");
+    };
+    assert_eq!(series.master_id, format!("{CAL}tx-s.ics"));
+    assert_eq!(series.recurrence.unwrap().count, Some(3));
+    assert_eq!(
+        series.master.unwrap().transaction_id.as_deref(),
+        Some("tx-s")
+    );
+}
+
+/// An update reads the resource, writes the change over the etag it read,
+/// and answers what the server then holds: one occurrence through its
+/// override, the whole series as the series.
+#[tokio::test]
+async fn an_update_writes_over_the_etag_it_read() {
+    let server = Server::default();
+    let path = server.put("m.ics", &meeting("m", "RRULE:FREQ=DAILY;COUNT=3\r\n"));
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let occurrence = format!("{path}#20261223T020000Z");
+    let patch = EventPatch {
+        summary: Some("mp test moved".into()),
+        ..Default::default()
+    };
+    let Written::Event(event) = backend
+        .update_event(&calendar.id, &occurrence, &patch)
+        .await
+        .unwrap()
+    else {
+        panic!("the occurrence");
+    };
+    assert_eq!(event.id, occurrence);
+    assert_eq!(event.kind, EventKind::Exception);
+    assert_eq!(event.summary, "mp test moved");
+    let put = server
+        .sent()
+        .into_iter()
+        .rfind(|r| r.method == "PUT")
+        .unwrap();
+    assert!(put.headers.contains(&("If-Match", "\"1\"".to_string())));
+    let Written::Series(series) = backend
+        .update_event(
+            &calendar.id,
+            &path,
+            &EventPatch {
+                location: Some(Some("Room 2".into())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("the series");
+    };
+    assert_eq!(series.master.unwrap().location.as_deref(), Some("Room 2"));
+    assert!(server.ics(&path).contains("SUMMARY:mp test moved"));
+}
+
+/// A cancel deletes the meeting, the server telling its attendees; with a
+/// comment it first marks the meeting cancelled with the comment. An
+/// occurrence is taken out by an EXDATE. A meeting already gone counts as
+/// cancelled.
+#[tokio::test]
+async fn a_cancel_removes_the_meeting_or_its_occurrence() {
+    let server = Server::default();
+    let single = server.put("s.ics", &meeting("s", ""));
+    let series = server.put("r.ics", &meeting("r", "RRULE:FREQ=DAILY;COUNT=3\r\n"));
+    let backend = backend(&server);
+    calendar(&backend).await;
+    let from = server.sent().len();
+    backend.cancel_event(&single, None).await.unwrap();
+    assert_eq!(
+        server.sent_since(from),
+        [format!("GET {single}"), format!("DELETE {single}")]
+    );
+    assert!(!server.state().resources.contains_key(&single));
+    backend.cancel_event(&single, None).await.unwrap();
+
+    let with_comment = server.put("c.ics", &meeting("c", ""));
+    let from = server.sent().len();
+    backend
+        .cancel_event(&with_comment, Some("Off, sorry".into()))
+        .await
+        .unwrap();
+    let put = &server.sent()[from + 1];
+    assert_eq!(put.method, "PUT");
+    let body = &put.body.as_ref().unwrap().1;
+    assert!(body.contains("STATUS:CANCELLED") && body.contains("COMMENT:Off\\, sorry"));
+    assert_eq!(server.sent_since(from)[2], format!("DELETE {with_comment}"));
+
+    backend
+        .cancel_event(&format!("{series}#20261223T020000Z"), None)
+        .await
+        .unwrap();
+    assert!(server.ics(&series).contains("EXDATE:20261223T020000Z"));
+}
+
+/// A delete removes the resource without a reply to anybody
+/// (`Schedule-Reply: F`), an occurrence by an EXDATE; one already gone
+/// counts as deleted.
+#[tokio::test]
+async fn a_delete_tells_nobody() {
+    let server = Server::default();
+    let path = server.put("d.ics", &single("d", "mine", 22));
+    let backend = backend(&server);
+    backend.delete_event(&path).await.unwrap();
+    let delete = server
+        .sent()
+        .into_iter()
+        .rfind(|r| r.method == "DELETE")
+        .unwrap();
+    assert!(delete
+        .headers
+        .contains(&("Schedule-Reply", "F".to_string())));
+    assert!(server.state().resources.is_empty());
+    backend.delete_event(&path).await.unwrap();
+}
+
+/// An answer sets the user's PARTSTAT with its comment; one the user does
+/// not send tells the server not to send it (SCHEDULE-AGENT=CLIENT on the
+/// organizer).
+#[tokio::test]
+async fn an_answer_is_the_attendees_partstat() {
+    let server = Server::default();
+    let path = server.put("i.ics", &invitation("i"));
+    let backend = backend(&server);
+    backend
+        .respond(&path, Response::Accept, Some("Gladly".into()), true, None)
+        .await
+        .unwrap();
+    let ics = server.ics(&path);
+    assert!(ics.contains("PARTSTAT=ACCEPTED"), "{ics}");
+    assert!(ics.contains("COMMENT:Gladly"));
+    assert!(!ics.contains("SCHEDULE-AGENT"));
+    backend
+        .respond(&path, Response::Decline, None, false, None)
+        .await
+        .unwrap();
+    let ics = server.ics(&path);
+    assert!(ics.contains("PARTSTAT=DECLINED"));
+    assert!(ics.contains("SCHEDULE-AGENT=CLIENT"));
+    let calendar = calendar(&backend).await;
+    let synced = backend
+        .sync_window(&calendar, window(), None)
+        .await
+        .unwrap();
+    assert_eq!(synced.upserts[0].own_response, OwnResponse::Declined);
+}
+
+/// Free/busy goes to the principal's schedule outbox as one VFREEBUSY
+/// request and reads each recipient's answer, a tentative block as one.
+#[tokio::test]
+async fn free_busy_asks_the_schedule_outbox() {
+    let server = Server::default();
+    let backend = backend(&server);
+    let query = FreeBusyQuery {
+        addresses: vec![
+            "assistant@mailypoppins.com".into(),
+            "info@mailypoppins.com".into(),
+            "absent@example.org".into(),
+        ],
+        window: CalendarWindow {
+            start: at(2026, 10, 28, 0, 0),
+            end: at(2026, 11, 5, 0, 0),
+        },
+        interval: 30,
+    };
+    let schedules = backend.free_busy(&query).await.unwrap();
+    assert_eq!(schedules.len(), 3);
+    assert_eq!(schedules[0].items.len(), 1);
+    assert_eq!(schedules[0].items[0].status, ShowAs::Tentative);
+    assert_eq!(schedules[0].items[0].start, at(2026, 10, 29, 12, 0));
+    assert!(schedules[1].items.is_empty() && schedules[1].error.is_none());
+    assert!(schedules[2].error.is_some());
+    let post = server
+        .sent()
+        .into_iter()
+        .find(|r| r.method == "POST")
+        .unwrap();
+    let body = &post.body.as_ref().unwrap().1;
+    assert!(body.contains("BEGIN:VFREEBUSY"));
+    assert!(body.contains("ATTENDEE:mailto:absent@example.org"));
+    assert!(body.contains("ORGANIZER:mailto:assistant@mailypoppins.com"));
+}
+
+/// An invitation mail is linked to its server event by its UID.
+#[tokio::test]
+async fn an_invitation_is_found_by_its_uid() {
+    let server = Server::default();
+    server.put("w.ics", &invitation("uid-1@example.org.copy"));
+    let path = server.put("x.ics", &invitation("uid-1@example.org"));
+    let backend = backend(&server);
+    assert_eq!(
+        backend
+            .event_for_message("uid-1@example.org")
+            .await
+            .unwrap(),
+        Some(path)
+    );
+    assert_eq!(
+        backend
+            .event_for_message("uid-2@example.org")
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+/// A refused login stops at once, with the way out, and no later call of
+/// the backend asks the server again.
+#[tokio::test]
+async fn a_refused_login_is_held_with_the_way_out() {
+    let server = Server::default();
+    server.state().refuse = true;
+    let backend = backend(&server);
+    let Err(CalendarBackendError::LoginRefused(why)) = backend.list_calendars().await else {
+        panic!("a refused login");
+    };
+    assert!(
+        why.starts_with("CalDAV login failed: HTTP 401 for assistant@mailypoppins.com; "),
+        "{why}"
+    );
+    assert!(why.contains("set-password"), "{why}");
+    assert!(backend.list_calendars().await.is_err());
+    assert_eq!(server.sent().len(), 1);
+}
+
+/// A server that does not schedule (no `calendar-auto-schedule`) would
+/// tell nobody, and mp does not send the iMIP itself over CalDAV: a write
+/// that would invite, update or answer anybody is refused before it is
+/// made, and one that tells nobody goes through.
+#[tokio::test]
+async fn a_server_that_does_not_schedule_refuses_what_would_tell_somebody() {
+    let server = Server::default();
+    server.state().no_auto_schedule = true;
+    let path = server.put("i.ics", &invitation("i"));
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let mut input = EventInput::new(
+        "mp test",
+        EventTime::timed(at(2026, 12, 22, 2, 0), at(2026, 12, 22, 2, 30), "UTC").unwrap(),
+    );
+    let Written::Event(_) = backend
+        .create_event(&calendar, &input, "solo")
+        .await
+        .unwrap()
+    else {
+        panic!("an event");
+    };
+    input.attendees = vec![AttendeeInput {
+        email: "info@mailypoppins.com".into(),
+        name: None,
+        role: AttendeeRole::Required,
+    }];
+    let err = backend
+        .create_event(&calendar, &input, "meeting")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("calendar-auto-schedule"), "{err}");
+    assert!(backend
+        .respond(&path, Response::Accept, None, true, None)
+        .await
+        .is_err());
+    backend
+        .respond(&path, Response::Accept, None, false, None)
+        .await
+        .unwrap();
+    assert!(!server
+        .state()
+        .resources
+        .contains_key(&format!("{CAL}meeting.ics")));
+}
+
+/// The token a sync hands the engine is the backend's JSON; one it cannot
+/// read starts a baseline.
+#[tokio::test]
+async fn an_unreadable_token_starts_a_baseline() {
+    let server = Server::default();
+    server.put("a.ics", &single("a", "a", 22));
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let result = backend
+        .sync_window(&calendar, window(), Some("garbage".into()))
+        .await
+        .unwrap();
+    assert!(result.full_resync);
+    assert_eq!(result.upserts.len(), 1);
+}
