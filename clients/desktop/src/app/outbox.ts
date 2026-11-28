@@ -7,6 +7,7 @@ import type { OutboxListing, OutboxRetryOutcome, OutboxRow } from "@/protocol/ty
 import type { GuiError } from "@/lib/gui-types";
 import type { ActionId } from "@/keymap/catalog";
 import { pushNotice } from "@/app/pending";
+import { retrying, retryStoppedSentence } from "@/app/outboxRetry";
 import {
   emptyLoadable,
   markStale,
@@ -52,6 +53,8 @@ export function retryable(row: OutboxRow): boolean {
  */
 export function stateLabel(row: OutboxRow): string {
   if (row.partial) return "Partly delivered";
+  // Queued, and the daemon sends it again on its own: its last pass never reached the server (PERSO-330).
+  if (retrying(row)) return "Retrying";
   switch (row.state) {
     case "done":
       return "Copy only on this machine";
@@ -88,7 +91,29 @@ export function staleAllOutboxes(s: AppState): AppState {
 
 export function outboxLoaded(s: AppState, account: string, gen: number, listing: OutboxListing): AppState {
   const l = loadableOf(s, account);
-  return { ...s, outbox: { ...s.outbox, [account]: { ...l, data: listing, loadedGen: gen, error: null } } };
+  return tellRetryStops({ ...s, outbox: { ...s.outbox, [account]: { ...l, data: listing, loadedGen: gen, error: null } } }, account, listing);
+}
+
+/** The notice of a row the daemon parked once it stopped retrying it, in the GUI's words. */
+export function retryStoppedNotice(row: OutboxRow): string {
+  return `Outbox row ${row.id} ${retryStoppedSentence()}: Retry (R) in the outbox sends it`;
+}
+
+/**
+ * Say, once per window, each row of `listing` the daemon parked once it
+ * stopped retrying it, a day after it was queued with the server still out
+ * of reach (PERSO-330): the outbox the drains wrote it into is re-read on
+ * the invalidation that parking moved, and the row's note says the rest. A
+ * row parked while no window was open is said at the first read of its
+ * outbox, as the TUI says it.
+ */
+function tellRetryStops(s: AppState, account: string, listing: OutboxListing): AppState {
+  const key = (row: OutboxRow) => `${account}#${row.id}`;
+  const fresh = listing.rows.filter((r) => r.retry_stopped && r.state === "failed" && !r.discarded && !s.retryStopsTold.has(key(r)));
+  if (fresh.length === 0) return s;
+  let next: AppState = { ...s, retryStopsTold: new Set([...s.retryStopsTold, ...fresh.map(key)]) };
+  for (const row of fresh) next = pushNotice(next, { kind: "send_failed", account, text: retryStoppedNotice(row) });
+  return next;
 }
 
 export function outboxFailed(s: AppState, account: string, gen: number, error: GuiError): AppState {

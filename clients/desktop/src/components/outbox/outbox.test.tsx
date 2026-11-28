@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
 import { emitEnvelope, mock } from "@/test/tauri-mock";
 import { GUI_ENTRIES } from "@/keymap/catalog";
+import { localMinute } from "@/app/outboxRetry";
+import { rowNotes } from "@/components/outbox/OutboxView";
 import type { OutboxRow } from "@/protocol/types";
 
 function row(id: number, patch: Partial<OutboxRow> = {}): OutboxRow {
@@ -114,6 +116,46 @@ describe("the outbox view", () => {
     expect(within(partial).queryByRole("button", { name: /Retry/ })).toBeNull();
     // The sidebar line reads the listing, partial count included.
     expect(screen.getByRole("button", { name: "Outbox of work: 1 queued, 1 failed, 1 partly delivered, key g o" })).toBeInTheDocument();
+  });
+
+  // PERSO-330: a send that never reached the server is retried by the daemon for a day after it was queued, then parked.
+  it("shows a row the daemon retries as retrying, and one it stopped retrying as failed with a notice", async () => {
+    const queued = 1_790_000_000;
+    const unreached = "not sent to robin@example.com: could not connect to smtp.example.com:587: connection refused; nothing was sent";
+    const { user } = renderApp(1400, () => {
+      mock.outbox.work = {
+        ever_used: true,
+        rows: [
+          row(8, { state: "pending_send", never_submitted: true, may_be_delivered: false, last_error: unreached, retry_at: queued + 30, retry_until: queued + 86_400 }),
+          row(9, { may_be_delivered: false, last_error: unreached, retry_stopped: true }),
+        ],
+      };
+    });
+    await shellReady();
+    await user.keyboard("go");
+    await view("work");
+    await waitFor(() => expect(rowEl(9)).not.toBeNull());
+    const retrying = rowEl(8);
+    expect(retrying).toHaveAttribute("data-state", "retrying");
+    expect(retrying.querySelector('[data-slot="outbox-state"]')).toHaveTextContent("Retrying");
+    expect(retrying).toHaveTextContent(`Retrying on its own, next try with the next sync, until ${localMinute(queued + 86_400)}, 24 hours after it was queued`);
+    expect(retrying).toHaveTextContent(`Last error: ${unreached}`);
+    expect(retrying).not.toHaveTextContent("Never submitted");
+    expect(within(retrying).queryByRole("button", { name: /Retry/ })).toBeNull();
+    const stopped = rowEl(9);
+    expect(stopped.querySelector('[data-slot="outbox-state"]')).toHaveTextContent("Failed");
+    expect(stopped).toHaveTextContent("Stopped retrying 24 hours after it was queued, the server still out of reach, so nothing was sent: Retry sends it");
+    expect(within(stopped).getByRole("button", { name: "Retry row 9" })).toBeInTheDocument();
+    const area = screen.getByRole("region", { name: "Activity" });
+    await waitFor(() =>
+      expect(area).toHaveTextContent(
+        "Outbox row 9 stopped retrying 24 hours after it was queued, the server still out of reach, so nothing was sent: Retry (R) in the outbox sends it",
+      ),
+    );
+    // A retrying row whose backoff is still running names the minute of its next try.
+    expect(rowNotes(row(8, { state: "pending_send", retry_at: queued + 30, retry_until: queued + 86_400 }), queued)).toContain(
+      `Retrying on its own, next try after ${localMinute(queued + 30)}, until ${localMinute(queued + 86_400)}, 24 hours after it was queued`,
+    );
   });
 
   it("R retries the cursor row after the warning, and the settle says how it ended", async () => {

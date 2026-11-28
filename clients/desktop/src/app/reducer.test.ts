@@ -4,6 +4,7 @@ import { runAction } from "@/app/actions";
 import { ACTIVITY_CAP } from "@/app/pending";
 import { ACCOUNT_NOT_READY, accountExpanded, isStale, listKey, refusedWhileOpening, type AppState } from "@/app/state";
 import { CLOSE_OUTBOX_FIRST } from "@/app/outbox";
+import { localMinute } from "@/app/outboxRetry";
 import { BACK_TO_MAIL_FIRST, hiddenByView, hiddenNotice } from "@/app/views";
 import { openableHits } from "@/app/search";
 import { fixtures, mailboxListing } from "@/test/tauri-mock";
@@ -903,6 +904,30 @@ describe("mutations and pending state", () => {
         text: "Partly delivered: r1@example.com (550 no such mailbox)",
         sticky: true,
       });
+    });
+
+    // PERSO-330: a send that reached no server is sent again by the daemon's drains for a day, so it is not a failure yet.
+    it("a send that reached no server says it is not sent yet and until when the outbox retries it", () => {
+      const until = 1_790_086_400;
+      const unreached = {
+        ...outcome([false]),
+        status_line: "not sent yet, the outbox retries it (see `mp outbox list`)",
+        recipients: [{ address: "r0@example.com", role: "To", delivered: false, error: "could not connect to smtp:587: connection refused; nothing was sent", nothing_sent: true }],
+        sent_copy: "pending",
+        retry_until: until,
+      };
+      const text = `Not sent yet: the outbox retries it on its own, until ${localMinute(until)}, 24 hours after it was queued`;
+      let s = run(booted(), requested(), { type: "send_started", token: 1, operation_id: "send-1", held: false });
+      s = run(s, finished("succeeded", { result: unreached }));
+      expect(last(s)).toMatchObject({ kind: "send_partial", text });
+      s = run(s, { type: "send_requested", token: 2, kind: "approved", account: "work", drafts: ["angebot-antwort"], subject: null });
+      s = run(s, { type: "send_started", token: 2, operation_id: "send-2", held: false });
+      s = run(s, finished("succeeded", { result: { account: "work", results: [unreached], sent: 0, failed: 1 } }, "send-2", 700));
+      expect(last(s)).toMatchObject({ rows: [{ label: "angebot-antwort", reason: text }] });
+      // Without the daemon's date it is the failure it always was.
+      s = run(s, requested(3), { type: "send_started", token: 3, operation_id: "send-3", held: false });
+      s = run(s, finished("succeeded", { result: { ...unreached, retry_until: undefined } }, "send-3", 800));
+      expect(last(s)).toMatchObject({ kind: "send_failed", text: expect.stringMatching(/^Failed: every recipient was refused/) });
     });
 
     it("a failed send says Failed with the daemon's reason", () => {

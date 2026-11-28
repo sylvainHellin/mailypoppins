@@ -1156,6 +1156,8 @@ export type AppState = {
   outboxActions: OutboxAction[];
   /** Operation ends that arrived while an `outbox_retry` was unanswered, for its id. */
   outboxEarly: OperationEnd[];
+  /** The outbox rows (`account#id`) whose stopped retries this window has said (PERSO-330), so each is said once. */
+  retryStopsTold: ReadonlySet<string>;
   /**
    * The events of the Calendar view's days (`calendar_view`), every account
    * merged, stale again on `calendar.changed`, on every change to an
@@ -1384,6 +1386,7 @@ export function initialState(prefs: Prefs = DEFAULT_PREFS): AppState {
     outboxView: null,
     outboxActions: [],
     outboxEarly: [],
+    retryStopsTold: new Set<string>(),
     calendar: emptyLoadable<CalendarLoad>(),
     calendars: emptyLoadable<CalendarInfo[]>(),
     calendarView: null,

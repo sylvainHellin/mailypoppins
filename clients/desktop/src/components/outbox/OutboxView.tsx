@@ -4,33 +4,42 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { runAction } from "@/app/actions";
 import { cursorRow, outboxRows, outboxSummary, retryable, rowAction, stateLabel } from "@/app/outbox";
+import { localMinute, nextTryPhrase, retrying, retryStoppedSentence, retryUntilPhrase } from "@/app/outboxRetry";
 import { useAppState, useDispatch } from "@/app/store";
 import { usePaneFocused } from "@/hooks/use-pane-focused";
 import type { OutboxAction } from "@/app/state";
 import type { OutboxRow } from "@/protocol/types";
 
-/** A unix timestamp in local time to the minute, as `mp outbox list` prints it. */
-export function localMinute(ts: number): string {
-  if (ts <= 0) return "-";
-  const d = new Date(ts * 1000);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 const CHIP_TONE: Record<string, string> = {
   failed: "bg-destructive/10 text-destructive",
   partial: "bg-warning/15 text-warning",
+  retrying: "bg-warning/15 text-warning",
   sent_pending_append: "bg-secondary text-secondary-foreground",
   pending_send: "bg-secondary text-secondary-foreground",
 };
 
-/** The lines `mp outbox list` indents under a row, in the GUI's words. */
-export function rowNotes(row: OutboxRow): string[] {
+/** The tone key of a row's chip: a partial delivery and a row the daemon retries are their own. */
+function chipKey(row: OutboxRow): string {
+  if (row.partial) return "partial";
+  return retrying(row) ? "retrying" : row.state;
+}
+
+/**
+ * The lines `mp outbox list` indents under a row, in the GUI's words. `now`,
+ * in unix seconds, decides whether a retrying row's next try is still to come.
+ */
+export function rowNotes(row: OutboxRow, now: number = Date.now() / 1000): string[] {
   const notes: string[] = [];
   if (row.target_mailbox) {
     notes.push(row.state === "sent_pending_append" ? `Sent copy owed to ${row.target_mailbox}` : `Sent copy goes to ${row.target_mailbox}`);
   }
-  if (row.never_submitted) notes.push("Never submitted; the next sync sends it");
+  // Its last pass never reached the server, which the last error says; the daemon sends it on its own (PERSO-330).
+  if (retrying(row)) notes.push(`Retrying on its own, ${nextTryPhrase(row.retry_at, now)}, ${retryUntilPhrase(row.retry_until)}`);
+  else if (row.never_submitted) notes.push("Never submitted; the next sync sends it");
+  if (row.retry_stopped && row.state === "failed") {
+    const said = retryStoppedSentence();
+    notes.push(`${said[0].toUpperCase()}${said.slice(1)}: Retry sends it`);
+  }
   for (const [address, reason] of row.rejected) notes.push(`Never delivered to ${address} (${reason})`);
   // A `done` row owes nobody anything more: the note says who missed out.
   if (row.outstanding.length > 0 && row.state !== "done") notes.push(`Still to deliver to ${row.outstanding.join(", ")}`);
@@ -65,12 +74,12 @@ function OutboxRowItem({
       data-roving={cursor ? "active" : undefined}
       data-cursor={cursor || undefined}
       data-outbox-row={row.id}
-      data-state={row.partial ? "partial" : row.state}
+      data-state={chipKey(row)}
       onClick={onSelect}
       className="flex flex-col gap-1 border-b border-border px-3 py-2 text-sm outline-none data-[cursor]:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div className="flex items-center gap-2">
-        <Badge data-slot="outbox-state" className={CHIP_TONE[row.partial ? "partial" : row.state] ?? "bg-secondary text-secondary-foreground"}>
+        <Badge data-slot="outbox-state" className={CHIP_TONE[chipKey(row)] ?? "bg-secondary text-secondary-foreground"}>
           {label}
         </Badge>
         <span className="font-medium tabular-nums">Row {row.id}</span>

@@ -42,6 +42,7 @@ import {
   type Target,
 } from "@/app/state";
 import { holdFiredLine, logActivity, noticeLevel, noticeLine } from "@/app/activity";
+import { retryUntilPhrase } from "@/app/outboxRetry";
 
 /** The notices `state.activity` keeps; a newer one drops the oldest, failure or not. */
 export const ACTIVITY_CAP = 20;
@@ -1014,6 +1015,11 @@ export function sendResult(outcome: SendOutcome): SendResult {
   if (refused.length < outcome.recipients.length) {
     return { tone: "partial", text: `Partly delivered: ${refusedList(refused)}`, sticky: true };
   }
+  // The server was never reached, so the daemon sends it on its own once it answers (PERSO-330): not a failure yet, and
+  // not everyone has it, which is the partial tone's alert.
+  if (outcome.retry_until != null) {
+    return { tone: "partial", text: `Not sent yet: the outbox retries it on its own, ${retryUntilPhrase(outcome.retry_until)}`, sticky: true };
+  }
   return { tone: "failed", text: `Failed: every recipient was refused: ${refusedList(refused)}`, sticky: true };
 }
 
@@ -1035,7 +1041,12 @@ export function approvedResult(outcome: ApprovedOutcome, account: string): { res
     const refused = r.recipients.filter((x) => !x.delivered);
     const delivered = r.recipients.length - refused.length;
     if (refused.length === 0 && delivered > 0) return [];
-    const reason = delivered > 0 ? `Partly delivered: ${refusedList(refused)}` : `Failed: ${r.status_line}`;
+    const reason =
+      delivered > 0
+        ? `Partly delivered: ${refusedList(refused)}`
+        : r.retry_until != null
+          ? `Not sent yet: the outbox retries it on its own, ${retryUntilPhrase(r.retry_until)}`
+          : `Failed: ${r.status_line}`;
     const id = draftOf(r.selector);
     return [{ key: `${account}#draft:${id}`, label: id, reason }];
   });

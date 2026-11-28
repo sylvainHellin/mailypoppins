@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { reducer, type Action } from "@/app/reducer";
+import { UNREACHED_RETRY_HOURS } from "@/app/outboxRetry";
 import { cursorRow, hiddenByOutbox, outboxRows, outboxSummary, queueDepth, queueText, retryDialog, retryResult, discardDialog, stateLabel } from "@/app/outbox";
 import { initialState, isStale, type AppState } from "@/app/state";
 import { fixtures, outboxListing, mock, resetMock } from "@/test/tauri-mock";
@@ -295,6 +298,56 @@ describe("the confirmations and the words", () => {
     expect(queueDepth(s)).toEqual({ ...before, sending: 0, total: before.total });
     s = run(s, { type: "outbox_action_requested", token: 2, kind: "retry", account: "work", row_id: 5 });
     expect(queueDepth(s)).toEqual({ ...before, sending: 1, total: before.total + 1 });
+  });
+});
+
+// PERSO-330: a send that never reached the server is sent again by the daemon's drains for a day after it was queued, then parked.
+describe("a send the outbox retries on its own", () => {
+  const queued = 1_790_000_000;
+  const retryingRow = (id: number) =>
+    row(id, {
+      state: "pending_send",
+      never_submitted: true,
+      may_be_delivered: false,
+      last_error: "not sent to robin@example.com: could not connect to smtp.example.com:587: connection refused; nothing was sent",
+      retry_at: queued + 30,
+      retry_until: queued + UNREACHED_RETRY_HOURS * 3600,
+    });
+  const stoppedRow = (id: number) => row(id, { may_be_delivered: false, retry_stopped: true });
+  const stops = (s: AppState) => s.activity.filter((n) => n.kind === "send_failed");
+
+  it("labels a row the daemon retries Retrying, which it does not let R retry, and a parked one Failed", () => {
+    expect(stateLabel(retryingRow(5))).toBe("Retrying");
+    expect(stateLabel(row(6, { state: "pending_send" }))).toBe("Queued");
+    expect(retryDialog("work", retryingRow(5))).toMatch(/row 5 is retrying$/);
+    expect(stateLabel(stoppedRow(7))).toBe("Failed");
+    expect(retryDialog("work", stoppedRow(7))).toMatchObject({ title: "Send row 7 again?", warning: null });
+  });
+
+  it("says once per window that the daemon stopped retrying a row, on the read that shows it parked", () => {
+    let s = opened([retryingRow(5)]);
+    expect(stops(s)).toEqual([]);
+    s = run(s, invalidate("outbox:work"));
+    s = run(s, { type: "outbox_loaded", account: "work", gen: s.outbox.work.gen, listing: listing("work", [stoppedRow(5), row(6)]) });
+    expect(stops(s)).toHaveLength(1);
+    expect(last(s)).toMatchObject({
+      kind: "send_failed",
+      account: "work",
+      text: "Outbox row 5 stopped retrying 24 hours after it was queued, the server still out of reach, so nothing was sent: Retry (R) in the outbox sends it",
+    });
+    s = run(s, invalidate("outbox:work", 701));
+    s = run(s, { type: "outbox_loaded", account: "work", gen: s.outbox.work.gen, listing: listing("work", [stoppedRow(5), row(6)]) });
+    expect(stops(s)).toHaveLength(1);
+    // The same row id of another account is another row.
+    s = run(s, invalidate("outbox:home", 702));
+    s = run(s, { type: "outbox_loaded", account: "home", gen: s.outbox.home.gen, listing: listing("home", [stoppedRow(5)]) });
+    expect(stops(s)).toHaveLength(2);
+    expect(last(s)).toMatchObject({ account: "home" });
+  });
+
+  it("counts the day in the daemon's hours", () => {
+    const rust = readFileSync(resolve(process.cwd(), "../../crates/mp-protocol/src/send.rs"), "utf8");
+    expect(rust).toContain(`pub const UNREACHED_RETRY_HOURS: i64 = ${UNREACHED_RETRY_HOURS};`);
   });
 });
 
