@@ -303,6 +303,10 @@ pub struct UnsettledChange {
     /// The outbox row, as `mp outbox retry|discard` names it.
     pub row_id: i64,
     pub stage: Unsettled,
+    /// Until when the outbox retries the row on its own, as a unix time,
+    /// when it is [`Unsettled::Queued`] because its last pass never reached
+    /// the server ([`crate::outbox::OutboxRow::retry_until`], PERSO-330).
+    pub retry_until: Option<i64>,
 }
 
 /// Where an earlier change of an invitation stands in the outbox.
@@ -377,6 +381,7 @@ pub fn unsettled_change(
             return Ok(Some(UnsettledChange {
                 row_id: row.id,
                 stage,
+                retry_until: row.retry_until(),
             }));
         }
     }

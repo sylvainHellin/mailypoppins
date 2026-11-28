@@ -1188,11 +1188,21 @@ fn unsettled_refusal(
     // (`outbox::discard`), so it is a way out in every stage.
     let kept = "a version some attendee may already hold stays on the agenda";
     match waiting.stage {
-        crate::invite::Unsettled::Queued => format!(
-            "{lead} that has not reached every attendee yet, and {stale}; it goes out on its \
-             own with a later sync of {name}, so change {summary} once it has, or drop it \
-             first with mp outbox discard -A {name} {id} ({kept})"
-        ),
+        crate::invite::Unsettled::Queued => match waiting.retry_until {
+            // The listing's words for the end of the retries (PERSO-330).
+            Some(until) => format!(
+                "{lead} that has not reached every attendee yet, and {stale}; the server could \
+                 not be reached, and the outbox retries it on its own with a later sync of \
+                 {name} {}, so change {summary} once it has gone out, or drop it first with mp \
+                 outbox discard -A {name} {id} ({kept})",
+                mp_client::format::retry_until_phrase(until)
+            ),
+            None => format!(
+                "{lead} that has not reached every attendee yet, and {stale}; it goes out on its \
+                 own with a later sync of {name}, so change {summary} once it has, or drop it \
+                 first with mp outbox discard -A {name} {id} ({kept})"
+            ),
+        },
         crate::invite::Unsettled::Filing => format!(
             "{lead}: it was sent and its copy is not filed in Sent yet, where the agenda reads \
              it, so {stale}; it is filed on its own with a later sync of {name}, so change \
@@ -3116,7 +3126,11 @@ mod tests {
             unsettled_refusal(
                 "Review",
                 "work",
-                &crate::invite::UnsettledChange { row_id: 9, stage },
+                &crate::invite::UnsettledChange {
+                    row_id: 9,
+                    stage,
+                    retry_until: None,
+                },
             )
         };
         let unsent = refusal(crate::invite::Unsettled::Unsent);
@@ -3134,6 +3148,69 @@ mod tests {
         assert!(
             unconfirmed.contains("the server gave no verdict"),
             "{unconfirmed}"
+        );
+    }
+
+    /// PERSO-330: a change refused because an earlier one is still queued
+    /// for the outbox's own retries, having never reached the server, says
+    /// that the server could not be reached and until when the outbox
+    /// retries it, in the words the outbox listing uses for that time.
+    #[test]
+    fn a_change_held_by_one_the_outbox_retries_says_the_server_could_not_be_reached() {
+        use crate::outbox::{self, SubmitOutcome};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = BlobStore::new(dir.path().join("blobs"));
+        let raw = "From: me@example.com\r\nTo: bob@example.com\r\nSubject: Review\r\n\
+             Message-ID: <change@example.com>\r\nMIME-Version: 1.0\r\n\
+             Content-Type: text/calendar; method=REQUEST; charset=UTF-8\r\n\r\n\
+             BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nMETHOD:REQUEST\r\n\
+             BEGIN:VEVENT\r\nUID:review@example.com\r\nSEQUENCE:1\r\n\
+             DTSTAMP:20240101T120000Z\r\nDTSTART:20240110T090000Z\r\n\
+             ORGANIZER:mailto:me@example.com\r\nATTENDEE:mailto:bob@example.com\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let id = outbox::enqueue(
+            &store,
+            &blobs,
+            "work",
+            None,
+            "<change@example.com>",
+            raw.as_bytes(),
+            &outbox::Envelope {
+                from: "me@example.com".into(),
+                recipients: vec![("bob@example.com".into(), crate::send::RecipientRole::To)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        outbox::mark_submission_started(&store, id).unwrap();
+        let unreached = SubmitOutcome::PerRecipient(outbox::RecipientVerdicts {
+            unsent: vec![("bob@example.com".into(), REFUSED.into())],
+            ..Default::default()
+        });
+        outbox::record_submission(&store, &blobs, id, &unreached).unwrap();
+        let until = outbox::load(&store, id)
+            .unwrap()
+            .unwrap()
+            .retry_until()
+            .expect("the outbox retries it on its own");
+
+        let waiting = crate::invite::unsettled_change(&store, &blobs, "work", "review@example.com")
+            .unwrap()
+            .expect("the change holds the next one back");
+        let refusal = unsettled_refusal("Review", "work", &waiting);
+
+        assert!(
+            refusal.contains(&format!(
+                "the server could not be reached, and the outbox retries it on its own with a \
+                 later sync of work {}, so change Review once it has gone out",
+                mp_client::format::retry_until_phrase(until)
+            )),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains(&format!("mp outbox discard -A work {id}")),
+            "{refusal}"
         );
     }
 
