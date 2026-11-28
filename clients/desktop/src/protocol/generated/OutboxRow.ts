@@ -19,7 +19,9 @@ state: string,
 partial: boolean,
 /**
  * Whether the transport was provably never entered for it, which is what
- * the "the next sync sends it" note is about.
+ * the "the next sync sends it" note is about. A row the drains retry
+ * because its last pass never reached the server says so with
+ * `retry_at`, which a client reads first.
  */
 never_submitted: boolean,
 /**
@@ -73,4 +75,28 @@ discarded: boolean,
  * version stays on the organizer's agenda and the bytes are not
  * released. Absent from an older daemon, which reads as `false`.
  */
-discard_keeps_version: boolean, };
+discard_keeps_version: boolean,
+/**
+ * When the outbox sends this `pending_send` row again on its own, as a
+ * unix timestamp: its last pass never reached the server (the lookup,
+ * the connect or the TLS handshake failed) for any recipient still
+ * owed it, so nothing was sent to them, and the drains retry it under
+ * the backoff until `retry_until` (PERSO-330). The first drain from
+ * then on sends it. Absent for every other row, and from an older
+ * daemon.
+ */
+retry_at?: number,
+/**
+ * When the drains stop retrying it, [`UNREACHED_RETRY_HOURS`] after it
+ * was queued, as a unix timestamp; present with `retry_at`. A drain
+ * after it parks the row as `failed`, with `retry_stopped`.
+ */
+retry_until?: number,
+/**
+ * Whether this `failed` row was parked because the drains stopped
+ * retrying it [`UNREACHED_RETRY_HOURS`] after it was queued, the server
+ * still out of reach (PERSO-330): `send.outbox_retry` sends it. Sent
+ * only when `true`, and absent from an older daemon, which reads as
+ * `false`.
+ */
+retry_stopped?: boolean, };

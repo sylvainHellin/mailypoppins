@@ -788,10 +788,12 @@ enum AccountAction {
 /// Operator commands for the durable outbox (#0037).
 ///
 /// The outbox drives itself: queued messages are submitted and their Sent copy
-/// appended on the next startup or sync. These are for the two cases it cannot
-/// decide alone, a submission that died without a verdict and may or may not
-/// have been delivered, and one that a recipient was refused (#0063), which
-/// nothing but a human can close.
+/// appended on the next startup or sync, and a send that never reached the
+/// server is sent again by the drains for a day after it was queued
+/// (PERSO-330). These are for the cases it cannot decide alone: a submission
+/// that died without a verdict and may or may not have been delivered, one
+/// that a recipient was refused (#0063), and one whose server stayed out of
+/// reach for that day, which nothing but a human can close.
 #[derive(Subcommand)]
 enum OutboxAction {
     /// List every queued, retrying, failed or partly delivered submission
@@ -1995,7 +1997,9 @@ struct InviteArgs {
 /// Everything here is deliberately manual. A submission that died without a
 /// verdict may or may not have been delivered, and no automatic rule can tell
 /// the difference, so the row waits in `failed` until a human has looked in the
-/// recipient's mailbox and decided between `retry` and `discard`.
+/// recipient's mailbox and decided between `retry` and `discard`. A send that
+/// never reached the server is the drains' to retry until a day after it was
+/// queued (PERSO-330), and then waits here too, with nothing to check first.
 async fn cmd_outbox(
     account_config: &mailypoppins::config::AccountConfig,
     action: OutboxAction,
@@ -2342,10 +2346,19 @@ async fn routed_send(
 
     print_lines(&mp_client::format::send_cli_lines(&outcome));
     if delivered == 0 {
-        return Err(anyhow!(
-            "Failed to send to all {} recipient(s)",
-            outcome.recipients.len()
-        ));
+        // A send the outbox retries on its own is not sent yet rather than
+        // failed (PERSO-330), and still no success for a script to go on
+        // from.
+        return Err(match outcome.retry_until {
+            Some(_) => anyhow!(
+                "Not sent yet to any of the {} recipient(s); it waits in the outbox",
+                outcome.recipients.len()
+            ),
+            None => anyhow!(
+                "Failed to send to all {} recipient(s)",
+                outcome.recipients.len()
+            ),
+        });
     }
     Ok(())
 }
@@ -9120,6 +9133,7 @@ mod tests {
                 recipients: Vec::new(),
                 sent_copy: SentCopy::NotRequested,
                 settle_error: None,
+                retry_until: None,
             }
         }
 

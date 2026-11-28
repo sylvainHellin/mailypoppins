@@ -3419,6 +3419,9 @@ impl State {
                     may_be_delivered: false,
                     discarded: false,
                     discard_keeps_version: false,
+                    retry_at: None,
+                    retry_until: None,
+                    retry_stopped: false,
                 });
             }
         }
@@ -3654,6 +3657,9 @@ impl State {
             may_be_delivered: false,
             discarded: false,
             discard_keeps_version: false,
+            retry_at: None,
+            retry_until: None,
+            retry_stopped: false,
         };
         let mut sent_copy = SentCopy::Filed;
         match simulation {
@@ -3729,6 +3735,7 @@ impl State {
             recipients,
             sent_copy,
             settle_error,
+            retry_until: None,
         };
         (Ok(outcome), owed)
     }
@@ -6240,6 +6247,7 @@ impl Fixture {
                                 recipients: Vec::new(),
                                 sent_copy: SentCopy::NotRequested,
                                 settle_error: None,
+                                retry_until: None,
                             },
                         };
                         if result.recipients.iter().any(|r| r.delivered) {
@@ -6291,6 +6299,9 @@ impl Fixture {
                 discarded: false,
                 // A reply is no invitation version: its discard keeps nothing.
                 discard_keeps_version: false,
+                retry_at: None,
+                retry_until: None,
+                retry_stopped: false,
             };
             let outbox = s.outbox.entry(account.clone()).or_default();
             outbox.ever_used = true;
@@ -6433,6 +6444,9 @@ impl Fixture {
                 discarded: false,
                 // An invitation some attendee may hold: its discard keeps the version.
                 discard_keeps_version: true,
+                retry_at: None,
+                retry_until: None,
+                retry_stopped: false,
             };
             let outbox = s.outbox.entry(account.clone()).or_default();
             outbox.ever_used = true;
@@ -6500,6 +6514,7 @@ impl Fixture {
             recipients,
             sent_copy: SentCopy::Filed,
             settle_error: None,
+            retry_until: None,
         };
         let result = serde_json::to_value(outcome).unwrap_or_default();
         self.settle(op, "succeeded", Some(result));

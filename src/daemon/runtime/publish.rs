@@ -84,10 +84,44 @@ fn failure_line(account: &str, outcome: &TickOutcome) -> Option<String> {
 ///
 /// A `status-only` folder's counts are the server's, read by the tick's
 /// `STATUS`; every other mailbox's are the store's.
+///
+/// The account's outbox counts follow, as one [`Change::OutboxCounts`] when
+/// they moved: a pass's drains send, park and file rows on their own, a send
+/// that never reached the server among them, retried for a day and then
+/// parked (PERSO-330), and the `outbox:<account>` invalidation it travels as
+/// is what tells an open client to read `send.outbox_list` again.
 pub async fn publish_changed_counts(canonical: &Arc<CanonicalState>, account: &AccountConfig) {
     if let Some((seed, fresh)) = read_hierarchy(account).await {
         land_hierarchy(canonical, &account.name, seed, fresh, false);
     }
+    let name = account.name.clone();
+    match tokio::task::spawn_blocking(move || crate::outbox::counts_for_account(&name)).await {
+        Ok(counts) => commit_changed_outbox(canonical, &account.name, counts),
+        Err(e) => warn!("[daemon] the outbox count task for {} {e}", account.name),
+    }
+}
+
+/// The comparison and the commit of the outbox half of
+/// [`publish_changed_counts`], apart from the store read so a test can drive
+/// it. `queued` is the rows still working, `failed` the rows parked for the
+/// user, as the sidebar's outbox line counts them.
+fn commit_changed_outbox(
+    canonical: &CanonicalState,
+    account: &str,
+    counts: crate::outbox::OutboxCounts,
+) {
+    let fresh = (counts.open as u64, counts.failed as u64);
+    if canonical
+        .outbox_counts(account)
+        .is_none_or(|held| held == fresh)
+    {
+        return;
+    }
+    canonical.apply(Change::OutboxCounts {
+        account: account.to_string(),
+        queued: fresh.0,
+        failed: fresh.1,
+    });
 }
 
 /// Complete `account`'s seed from its store once the runtime start has opened
@@ -400,5 +434,36 @@ mod tests {
             before + 2,
             "a row the hierarchy just gained is announced even at 0/0"
         );
+    }
+
+    /// The outbox counts are committed when a drain moved them, a row the
+    /// drains retried for a day and then parked among them (PERSO-330), so
+    /// an open client reads the outbox again; a pass that moved none commits
+    /// nothing, and an account the state does not list is left alone.
+    #[test]
+    fn only_moved_outbox_counts_are_committed() {
+        let state = seeded_state();
+        let before = state.revision().get();
+        let retrying = crate::outbox::OutboxCounts {
+            open: 1,
+            ..Default::default()
+        };
+        commit_changed_outbox(&state, "alpha", retrying);
+        assert_eq!(state.revision().get(), before + 1);
+        assert_eq!(state.outbox_counts("alpha"), Some((1, 0)));
+
+        commit_changed_outbox(&state, "alpha", retrying);
+        assert_eq!(state.revision().get(), before + 1, "nothing moved");
+
+        let parked = crate::outbox::OutboxCounts {
+            failed: 1,
+            ..Default::default()
+        };
+        commit_changed_outbox(&state, "alpha", parked);
+        assert_eq!(state.outbox_counts("alpha"), Some((0, 1)));
+        assert_eq!(state.revision().get(), before + 2);
+
+        commit_changed_outbox(&state, "nobody", parked);
+        assert_eq!(state.revision().get(), before + 2, "not a listed account");
     }
 }

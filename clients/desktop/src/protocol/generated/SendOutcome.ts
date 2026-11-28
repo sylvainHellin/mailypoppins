@@ -39,4 +39,14 @@ sent_copy: SentCopy,
  * while retiring the draft file. Never a failed send: the message is on the
  * server either way.
  */
-settle_error: string | null, };
+settle_error: string | null,
+/**
+ * Until when the outbox sends it again on its own, as a unix timestamp,
+ * [`UNREACHED_RETRY_HOURS`] after it was queued: the transport never
+ * reached the server for any recipient still owed it (the lookup, the
+ * connect or the TLS handshake failed), so nothing was sent to them,
+ * and the drains retry it under the backoff (PERSO-330). A client
+ * words such a send as not sent yet rather than failed. Absent for
+ * every other send, and from an older daemon.
+ */
+retry_until?: number, };

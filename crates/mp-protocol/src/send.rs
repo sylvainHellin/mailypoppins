@@ -86,6 +86,16 @@ pub struct SendOutcome {
     /// while retiring the draft file. Never a failed send: the message is on the
     /// server either way.
     pub settle_error: Option<String>,
+    /// Until when the outbox sends it again on its own, as a unix timestamp,
+    /// [`UNREACHED_RETRY_HOURS`] after it was queued: the transport never
+    /// reached the server for any recipient still owed it (the lookup, the
+    /// connect or the TLS handshake failed), so nothing was sent to them,
+    /// and the drains retry it under the backoff (PERSO-330). A client
+    /// words such a send as not sent yet rather than failed. Absent for
+    /// every other send, and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub retry_until: Option<i64>,
 }
 
 /// What one `send.approved` batch did, in the order it walked the drafts.
@@ -126,7 +136,9 @@ pub struct OutboxRow {
     /// recipient never got (`SND-08`) rather than a finished one.
     pub partial: bool,
     /// Whether the transport was provably never entered for it, which is what
-    /// the "the next sync sends it" note is about.
+    /// the "the next sync sends it" note is about. A row the drains retry
+    /// because its last pass never reached the server says so with
+    /// `retry_at`, which a client reads first.
     pub never_submitted: bool,
     /// The `Message-ID` the row carries.
     pub message_id: String,
@@ -165,6 +177,29 @@ pub struct OutboxRow {
     /// released. Absent from an older daemon, which reads as `false`.
     #[serde(default)]
     pub discard_keeps_version: bool,
+    /// When the outbox sends this `pending_send` row again on its own, as a
+    /// unix timestamp: its last pass never reached the server (the lookup,
+    /// the connect or the TLS handshake failed) for any recipient still
+    /// owed it, so nothing was sent to them, and the drains retry it under
+    /// the backoff until `retry_until` (PERSO-330). The first drain from
+    /// then on sends it. Absent for every other row, and from an older
+    /// daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub retry_at: Option<i64>,
+    /// When the drains stop retrying it, [`UNREACHED_RETRY_HOURS`] after it
+    /// was queued, as a unix timestamp; present with `retry_at`. A drain
+    /// after it parks the row as `failed`, with `retry_stopped`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub retry_until: Option<i64>,
+    /// Whether this `failed` row was parked because the drains stopped
+    /// retrying it [`UNREACHED_RETRY_HOURS`] after it was queued, the server
+    /// still out of reach (PERSO-330): `send.outbox_retry` sends it. Sent
+    /// only when `true`, and absent from an older daemon, which reads as
+    /// `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retry_stopped: bool,
 }
 
 /// What an older daemon's row, which carries no `may_be_delivered`, reads as.

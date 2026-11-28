@@ -734,6 +734,9 @@ fn listed_row(row: &crate::outbox::OutboxRow, discard_keeps_version: bool) -> Ou
         may_be_delivered: row.may_be_delivered(),
         discarded: row.is_discarded(),
         discard_keeps_version,
+        retry_at: row.retry_at(),
+        retry_until: row.retry_until(),
+        retry_stopped: row.retry_stopped(),
     }
 }
 
@@ -1152,7 +1155,22 @@ fn outcome_of(
             (true, _) => SentCopy::Pending,
         },
         settle_error: settle_error.map(|e| format!("{e}")),
+        retry_until: retry_until(account, report),
     }
+}
+
+/// Until when the outbox sends the row of `report` again on its own, read
+/// from the row ([`outbox::OutboxRow::retry_until`]): a send that never
+/// reached the server is retried by the drains for a day (PERSO-330).
+/// `None` for every other send, and when the row cannot be read, which
+/// then reads as the send it was before.
+fn retry_until(account: &AccountConfig, report: &crate::send::SendReport) -> Option<i64> {
+    let row_id = report.row_id?;
+    if report.state != Some(OutboxState::PendingSend) {
+        return None;
+    }
+    let store = crate::store::Store::open(crate::config::store_path(&account.name)).ok()?;
+    outbox::load(&store, row_id).ok()??.retry_until()
 }
 
 /// `send.approved`: every approved draft of one account, in listing order, with
@@ -1220,6 +1238,7 @@ async fn send_approved(
                 recipients: Vec::new(),
                 sent_copy: SentCopy::NotRequested,
                 settle_error: None,
+                retry_until: None,
             },
         };
         if result.recipients.iter().any(|r| r.delivered) {
@@ -1440,6 +1459,60 @@ mod tests {
         };
         assert!(listed_row(&row(Vec::new()), false).may_be_delivered);
         assert!(!listed_row(&row(vec!["bob@x".into()]), false).may_be_delivered);
+    }
+
+    /// PERSO-330: a queued row whose last pass never reached the server is
+    /// listed with when the drains next try it and until when they do, and
+    /// a parked row whose retries stopped says so; every other row carries
+    /// none of the three.
+    #[test]
+    fn a_listed_row_says_when_the_outbox_retries_it_and_when_it_stopped() {
+        let row = |state: OutboxState, unsent: Vec<String>, stopped: Option<i64>| {
+            crate::outbox::OutboxRow {
+                id: 9,
+                account: "work".into(),
+                target_mailbox: None,
+                message_id: "<m@x>".into(),
+                raw_blob: crate::store::blobs::BlobHash::parse(&"a".repeat(64)).unwrap(),
+                state,
+                attempts: 2,
+                last_error: Some("not sent to bob@x: could not connect; nothing was sent".into()),
+                appended_uid: None,
+                created: 1_000,
+                updated: 2_000,
+                submission_started_at: None,
+                envelope: Some(crate::outbox::Envelope {
+                    from: "me@x".into(),
+                    recipients: vec![("bob@x".into(), crate::send::RecipientRole::To)],
+                    unsent,
+                    retry_stopped: stopped,
+                    ..Default::default()
+                }),
+            }
+        };
+        let retrying = listed_row(
+            &row(OutboxState::PendingSend, vec!["bob@x".into()], None),
+            false,
+        );
+        assert_eq!(retrying.retry_at, Some(2_000 + outbox::backoff_secs(2)));
+        assert_eq!(
+            retrying.retry_until,
+            Some(1_000 + outbox::UNREACHED_RETRY_SECS)
+        );
+        assert!(!retrying.retry_stopped);
+
+        let stopped = listed_row(
+            &row(OutboxState::Failed, vec!["bob@x".into()], Some(3_000)),
+            false,
+        );
+        assert_eq!((stopped.retry_at, stopped.retry_until), (None, None));
+        assert!(stopped.retry_stopped);
+
+        let queued = listed_row(&row(OutboxState::PendingSend, Vec::new(), None), false);
+        assert_eq!(
+            (queued.retry_at, queued.retry_until, queued.retry_stopped),
+            (None, None, false)
+        );
     }
 
     /// The array is the family, in method-name order, and every one of it is

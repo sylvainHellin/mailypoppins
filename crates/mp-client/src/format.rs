@@ -490,12 +490,71 @@ pub fn outbox_cli_lines(listing: &OutboxListing) -> Vec<String> {
     lines
 }
 
+/// Until when the outbox retries a send that never reached the server, as
+/// every client says it (PERSO-330): the local minute, and that it is a day
+/// after the send was queued, `UNREACHED_RETRY_HOURS` read from the
+/// daemon's own constant.
+pub fn retry_until_phrase(retry_until: i64) -> String {
+    format!(
+        "until {}, {} hours after it was queued",
+        local_minute(retry_until),
+        mp_protocol::send::UNREACHED_RETRY_HOURS
+    )
+}
+
+/// When the outbox next tries a row it retries on its own: the local minute
+/// its backoff ends at, or the next sync once it has, since only a drain
+/// sends it.
+pub fn next_try_phrase(retry_at: i64, now: i64) -> String {
+    if retry_at > now {
+        format!("next try after {}", local_minute(retry_at))
+    } else {
+        "next try with the next sync".to_string()
+    }
+}
+
+/// What every client says of a row the drains parked once they stopped
+/// retrying it (PERSO-330), before it names its own way to send it.
+pub fn retry_stopped_sentence() -> String {
+    format!(
+        "stopped retrying {} hours after it was queued, the server still out of reach, so \
+         nothing was sent",
+        mp_protocol::send::UNREACHED_RETRY_HOURS
+    )
+}
+
+/// The notice a row whose retries stopped is told with where no outbox is
+/// listed (the TUI's activity log), naming the account and the row and the
+/// command that sends it.
+pub fn outbox_retry_stopped_notice(account: &str, row: &OutboxRow) -> String {
+    format!(
+        "Outbox row {} of {account} ({}) {}: mp outbox retry -A {account} {} sends it",
+        row.id,
+        row.message_id,
+        retry_stopped_sentence(),
+        row.id
+    )
+}
+
 /// One row and everything indented under it.
 fn outbox_row_lines(row: &OutboxRow) -> Vec<String> {
+    outbox_row_lines_at(row, chrono::Utc::now().timestamp())
+}
+
+/// [`outbox_row_lines`] against `now`, which decides whether the next try of
+/// a retrying row is still to come.
+fn outbox_row_lines_at(row: &OutboxRow, now: i64) -> Vec<String> {
     // The state column is padded to a fixed width, so a listing reads as a
     // table; the caller may colour the word inside it, which is what costs the
     // padding on a terminal, exactly as it did before the daemon.
-    let state = if row.partial { "partial" } else { &row.state };
+    let retrying = row.retry_at.zip(row.retry_until);
+    let state = if row.partial {
+        "partial"
+    } else if retrying.is_some() {
+        "retrying"
+    } else {
+        &row.state
+    };
     let mut lines = vec![format!(
         "  {:>4}  {:<20} {}  {}",
         row.id,
@@ -506,8 +565,25 @@ fn outbox_row_lines(row: &OutboxRow) -> Vec<String> {
     if let Some(target) = row.target_mailbox.as_deref() {
         lines.push(format!("        sent copy -> {target}"));
     }
-    if row.never_submitted {
-        lines.push("        never submitted; the next sync sends it".to_string());
+    match retrying {
+        // Its last pass never reached the server, which the last error
+        // says; the outbox sends it on its own (PERSO-330).
+        Some((retry_at, retry_until)) => lines.push(format!(
+            "        retrying on its own, {}, {}",
+            next_try_phrase(retry_at, now),
+            retry_until_phrase(retry_until)
+        )),
+        None if row.never_submitted => {
+            lines.push("        never submitted; the next sync sends it".to_string())
+        }
+        None => {}
+    }
+    if row.retry_stopped && row.state == "failed" {
+        lines.push(format!(
+            "        {}: mp outbox retry {} sends it",
+            retry_stopped_sentence(),
+            row.id
+        ));
     }
     if row.discarded {
         lines.push(
@@ -630,6 +706,15 @@ pub fn send_cli_lines(outcome: &SendOutcome) -> Vec<String> {
     let mut lines: Vec<String> = outcome.recipients.iter().map(recipient_line).collect();
     let delivered = outcome.recipients.iter().filter(|r| r.delivered).count();
     if delivered == 0 {
+        // The server was never reached, so the outbox sends it on its own
+        // once it answers (PERSO-330).
+        if let Some(until) = outcome.retry_until {
+            lines.push(format!(
+                "  \u{29d7} not sent yet: the outbox retries it on its own, {}; mp outbox list \
+                 shows it",
+                retry_until_phrase(until)
+            ));
+        }
         return lines;
     }
     if let Some(error) = outcome.settle_error.as_deref() {
@@ -732,6 +817,19 @@ pub fn send_approved_line(outcome: &SendOutcome) -> String {
         return format!("\u{2717} {}", outcome.status_line);
     }
     let delivered = outcome.recipients.iter().filter(|r| r.delivered).count();
+    if let (0, Some(until)) = (delivered, outcome.retry_until) {
+        // The server was never reached, so the outbox sends it on its own
+        // once it answers (PERSO-330): not a failure yet.
+        let reason = outcome
+            .recipients
+            .iter()
+            .find_map(|r| r.error.as_deref())
+            .unwrap_or("the server could not be reached");
+        return format!(
+            "\u{29d7} not sent yet: {reason}; the outbox retries it on its own, {}",
+            retry_until_phrase(until)
+        );
+    }
     if delivered == 0 {
         return match outcome.recipients.iter().find_map(|r| r.error.as_deref()) {
             Some(reason) => format!(
@@ -1511,7 +1609,139 @@ mod tests {
             may_be_delivered,
             discarded: false,
             discard_keeps_version: false,
+            retry_at: None,
+            retry_until: None,
+            retry_stopped: false,
         }
+    }
+
+    /// PERSO-330: a row whose last pass never reached the server lists as
+    /// retrying, with its next try and the end of its day, and not as one
+    /// never submitted; once that day is over and the row is parked, it
+    /// says the retries stopped and that mp outbox retry sends it.
+    #[test]
+    fn a_row_the_outbox_retries_lists_as_retrying_and_one_it_stopped_says_so() {
+        use super::{local_minute, outbox_row_lines_at};
+        let queued = 1_790_000_000;
+        let retrying = mp_protocol::send::OutboxRow {
+            state: "pending_send".to_string(),
+            never_submitted: true,
+            may_be_delivered: false,
+            retry_at: Some(queued + 30),
+            retry_until: Some(queued + 24 * 3600),
+            ..failed_row(false)
+        };
+        let lines = outbox_row_lines_at(&retrying, queued + 5);
+        assert!(lines[0].contains(" retrying "), "{lines:#?}");
+        assert!(
+            lines.contains(&format!(
+                "        retrying on its own, next try after {}, until {}, 24 hours after it \
+                 was queued",
+                local_minute(queued + 30),
+                local_minute(queued + 24 * 3600)
+            )),
+            "{lines:#?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("never submitted")),
+            "{lines:#?}"
+        );
+        assert!(outbox_row_lines_at(&retrying, queued + 60)
+            .iter()
+            .any(|line| line.contains("next try with the next sync")));
+
+        let stopped = mp_protocol::send::OutboxRow {
+            retry_stopped: true,
+            ..failed_row(false)
+        };
+        let lines = outbox_row_lines_at(&stopped, queued);
+        assert!(lines[0].contains(" failed "), "{lines:#?}");
+        assert!(
+            lines.contains(
+                &"        stopped retrying 24 hours after it was queued, the server still out of \
+                  reach, so nothing was sent: mp outbox retry 7 sends it"
+                    .to_string()
+            ),
+            "{lines:#?}"
+        );
+        assert!(!outbox_row_lines_at(&failed_row(false), queued)
+            .iter()
+            .any(|line| line.contains("retrying")));
+    }
+
+    /// PERSO-330: a send that reached no server says it is not sent yet and
+    /// that the outbox retries it, until when, in `mp send` and in a batch
+    /// of `mp send-approved`.
+    #[test]
+    fn a_send_the_outbox_retries_says_it_is_not_sent_yet() {
+        use super::{local_minute, send_approved_line, send_cli_lines};
+        let until = 1_790_086_400;
+        let outcome = mp_protocol::send::SendOutcome {
+            account: "work".to_string(),
+            selector: None,
+            message_id: "<m@example.com>".to_string(),
+            status_line: "not sent yet, the outbox retries it (see `mp outbox list`)".to_string(),
+            recipients: vec![mp_protocol::send::RecipientOutcome {
+                address: "bob@example.com".to_string(),
+                role: "To".to_string(),
+                delivered: false,
+                error: Some(
+                    "could not connect to smtp:587: connection refused; nothing was sent"
+                        .to_string(),
+                ),
+                nothing_sent: true,
+            }],
+            sent_copy: mp_protocol::send::SentCopy::Pending,
+            settle_error: None,
+            retry_until: Some(until),
+        };
+        let lines = send_cli_lines(&outcome);
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some(
+                format!(
+                    "  \u{29d7} not sent yet: the outbox retries it on its own, until {}, 24 \
+                     hours after it was queued; mp outbox list shows it",
+                    local_minute(until)
+                )
+                .as_str()
+            )
+        );
+        assert_eq!(
+            send_approved_line(&outcome),
+            format!(
+                "\u{29d7} not sent yet: could not connect to smtp:587: connection refused; \
+                 nothing was sent; the outbox retries it on its own, until {}, 24 hours after \
+                 it was queued",
+                local_minute(until)
+            )
+        );
+        let failed = mp_protocol::send::SendOutcome {
+            retry_until: None,
+            ..outcome
+        };
+        assert!(!send_cli_lines(&failed)
+            .iter()
+            .any(|line| line.contains("not sent yet")));
+        assert!(send_approved_line(&failed).starts_with("\u{2717} all recipients failed"));
+    }
+
+    /// A row from a daemon that predates the retries reads as one that is
+    /// neither retrying nor stopped.
+    #[test]
+    fn a_row_without_the_retry_fields_reads_as_neither_retrying_nor_stopped() {
+        let value = serde_json::to_value(failed_row(false)).unwrap();
+        for absent in ["retry_at", "retry_until", "retry_stopped"] {
+            assert!(
+                value.get(absent).is_none(),
+                "{absent} is not sent when unset"
+            );
+        }
+        let row: mp_protocol::send::OutboxRow = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            (row.retry_at, row.retry_until, row.retry_stopped),
+            (None, None, false)
+        );
     }
 
     /// PERSO-330: `mp outbox retry` warns in one line, before it sends, when

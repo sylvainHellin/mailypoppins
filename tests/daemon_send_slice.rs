@@ -694,6 +694,7 @@ fn partly_delivered() -> SendOutcome {
         ],
         sent_copy: SentCopy::Filed,
         settle_error: None,
+        retry_until: None,
     }
 }
 

@@ -528,6 +528,17 @@ impl CanonicalState {
             .map(|view| (view.total, view.unread))
     }
 
+    /// The `(queued, failed)` outbox counts the state holds for one account,
+    /// `None` for an account it does not list: what a publisher compares the
+    /// store's counts against, as [`CanonicalState::mailbox_counts`] is for
+    /// a mailbox (PERSO-330).
+    pub fn outbox_counts(&self, account: &str) -> Option<(u64, u64)> {
+        lock(&self.inner)
+            .outbox
+            .get(account)
+            .map(|view| (view.queued, view.failed))
+    }
+
     /// The daemon process this state belongs to.
     pub fn instance_id(&self) -> InstanceId {
         self.instance.clone()
