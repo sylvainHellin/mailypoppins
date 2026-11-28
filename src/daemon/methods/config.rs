@@ -666,12 +666,19 @@ fn release_written(account: &crate::config::AccountConfig, kinds: &[SecretKind])
         if let Some(login) = crate::login_gate::Login::of(account, login) {
             crate::login_gate::forget(&login);
         }
-        // The EWS login presents one of the two passwords.
-        if let Some(login @ crate::login_gate::Login::Ews(_, source)) =
-            crate::login_gate::Login::of(account, mp_protocol::account::RejectedLogin::Ews)
-        {
-            if source.as_str() == kind.as_str() {
-                crate::login_gate::forget(&login);
+        // The EWS and CalDAV logins present one of the two passwords.
+        for calendar in [
+            mp_protocol::account::RejectedLogin::Ews,
+            mp_protocol::account::RejectedLogin::Caldav,
+        ] {
+            if let Some(
+                login @ (crate::login_gate::Login::Ews(_, source)
+                | crate::login_gate::Login::Caldav(_, source)),
+            ) = crate::login_gate::Login::of(account, calendar)
+            {
+                if source.as_str() == kind.as_str() {
+                    crate::login_gate::forget(&login);
+                }
             }
         }
     }

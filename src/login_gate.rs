@@ -266,6 +266,11 @@ pub enum Login {
     /// account, as the IMAP login presents it), and which stored password it
     /// presents.
     Ews(ServerLogin, crate::config::PasswordSource),
+    /// The CalDAV login of an account whose calendar is CalDAV (PERSO-257):
+    /// the URL's host, the user as `[accounts.caldav]` names it, and which
+    /// stored password it presents. It sends the password with every
+    /// request (HTTP Basic), so each request dials the gate.
+    Caldav(ServerLogin, crate::config::PasswordSource),
 }
 
 impl Login {
@@ -273,7 +278,10 @@ impl Login {
     /// under.
     pub fn account(&self) -> &str {
         match self {
-            Login::Imap(server) | Login::Smtp(server) | Login::Ews(server, _) => &server.account,
+            Login::Imap(server)
+            | Login::Smtp(server)
+            | Login::Ews(server, _)
+            | Login::Caldav(server, _) => &server.account,
             Login::Graph(account) => account,
         }
     }
@@ -285,6 +293,7 @@ impl Login {
             Login::Smtp(_) => RejectedLogin::Smtp,
             Login::Graph(_) => RejectedLogin::Graph,
             Login::Ews(..) => RejectedLogin::Ews,
+            Login::Caldav(..) => RejectedLogin::Caldav,
         }
     }
 
@@ -309,6 +318,23 @@ impl Login {
         )
     }
 
+    /// The CalDAV login of `account`, which `login` names.
+    pub fn caldav(account: &str, login: &crate::config::CaldavLogin) -> Login {
+        let port = reqwest::Url::parse(&login.url)
+            .ok()
+            .and_then(|url| url.port_or_known_default())
+            .unwrap_or(443);
+        Login::Caldav(
+            ServerLogin {
+                account: account.to_string(),
+                host: login.host.clone(),
+                port,
+                username: login.username.clone(),
+            },
+            login.password_from,
+        )
+    }
+
     /// `account`'s login of `kind`, `None` when the account makes no such
     /// login: a local-only account makes no mail login, a password account
     /// no Graph sign-in, a Graph account no IMAP or SMTP login, an account
@@ -324,6 +350,13 @@ impl Login {
                 }
                 let login = crate::config::EwsLogin::of(account).ok()?;
                 Some(Login::ews(&account.name, &login))
+            }
+            (_, RejectedLogin::Caldav) => {
+                if account.calendar_backend() != crate::config::CalendarBackendKind::Caldav {
+                    return None;
+                }
+                let login = crate::config::CaldavLogin::of(account).ok()?;
+                Some(Login::caldav(&account.name, &login))
             }
             _ if account.is_local_only() => None,
             (AuthMethod::Password, RejectedLogin::Imap) => {
@@ -355,6 +388,7 @@ impl Login {
         Login::of_mail(account)
             .into_iter()
             .chain(Login::of(account, RejectedLogin::Ews))
+            .chain(Login::of(account, RejectedLogin::Caldav))
             .collect()
     }
 
@@ -441,6 +475,7 @@ impl fmt::Display for LoginRejected {
             RejectedLogin::Smtp => write!(f, "SMTP login failed: {}", self.answer)?,
             RejectedLogin::Graph => write!(f, "OAuth2 sign-in refused: {}", self.answer)?,
             RejectedLogin::Ews => write!(f, "EWS login failed: {}", self.answer)?,
+            RejectedLogin::Caldav => write!(f, "CalDAV login failed: {}", self.answer)?,
         }
         if let Some(held) = self.held {
             let (who, what, attempt, again) = match self.kind {
@@ -462,7 +497,7 @@ impl fmt::Display for LoginRejected {
                     "a sign-in",
                     "a sync or a send is started",
                 ),
-                RejectedLogin::Ews => (
+                RejectedLogin::Ews | RejectedLogin::Caldav => (
                     "the server",
                     "this password",
                     "a login",
@@ -474,6 +509,7 @@ impl fmt::Display for LoginRejected {
                 RejectedLogin::Imap => " at the IMAP login",
                 RejectedLogin::Smtp => " at the SMTP login",
                 RejectedLogin::Ews => " at the EWS login",
+                RejectedLogin::Caldav => " at the CalDAV login",
                 RejectedLogin::Graph => "",
             };
             let set = match self.kind {
@@ -548,23 +584,24 @@ pub fn shared_password(account: &str) -> bool {
 /// What every surface says about `account`'s refused `login`
 /// ([`mp_core::mp_command::login_rejected_detail`]), with the kind-less
 /// set-password command when the account uses one password for both logins;
-/// `ews_password` is the password an EWS login presents, unread for the
-/// others.
+/// `calendar_password` is the password an EWS or CalDAV login presents,
+/// unread for the others.
 pub fn rejected_detail(
     account: &str,
     login: RejectedLogin,
-    ews_password: Option<crate::config::PasswordSource>,
+    calendar_password: Option<crate::config::PasswordSource>,
 ) -> String {
     let shared = login != RejectedLogin::Graph && shared_password(account);
-    mp_core::mp_command::login_rejected_detail(account, login, shared, ews_password)
+    mp_core::mp_command::login_rejected_detail(account, login, shared, calendar_password)
 }
 
 /// Every login kind, in the order of [`RejectedLogin`].
-const KINDS: [RejectedLogin; 4] = [
+const KINDS: [RejectedLogin; 5] = [
     RejectedLogin::Imap,
     RejectedLogin::Smtp,
     RejectedLogin::Graph,
     RejectedLogin::Ews,
+    RejectedLogin::Caldav,
 ];
 
 /// The logins of `account` the list holds a running refusal of, in the order
@@ -605,8 +642,10 @@ pub fn forget_account(account: &AccountConfig) {
 /// user starts asks for: the EWS login of an account whose calendar is EWS,
 /// and nothing for any other.
 pub fn forget_calendar(account: &AccountConfig) {
-    if let Some(login) = Login::of(account, RejectedLogin::Ews) {
-        forget(&login);
+    for kind in [RejectedLogin::Ews, RejectedLogin::Caldav] {
+        if let Some(login) = Login::of(account, kind) {
+            forget(&login);
+        }
     }
 }
 
@@ -617,7 +656,7 @@ pub fn forget_calendar(account: &AccountConfig) {
 /// fallback, as `calendar_backend::backend_for` reads it.
 fn stored_secret(login: &Login) -> Option<String> {
     match login {
-        Login::Ews(server, source) => {
+        Login::Ews(server, source) | Login::Caldav(server, source) => {
             crate::config::get_secret(&source.secret_key(&server.account)).ok()
         }
         Login::Imap(server) => crate::config::imap_password_of(&server.account).ok(),
@@ -776,7 +815,10 @@ impl RowKey {
 /// The identity `login` presents to its server, apart from its secret.
 fn identity(login: &Login) -> String {
     match login {
-        Login::Imap(server) | Login::Smtp(server) | Login::Ews(server, _) => {
+        Login::Imap(server)
+        | Login::Smtp(server)
+        | Login::Ews(server, _)
+        | Login::Caldav(server, _) => {
             server.username.to_ascii_lowercase()
         }
         Login::Graph(account) => account.clone(),
@@ -1355,6 +1397,76 @@ mod tests {
             ..ews
         };
         assert_eq!(Login::of(&mail, RejectedLogin::Ews), None);
+    }
+
+    /// An account whose calendar is CalDAV makes a CalDAV login as its
+    /// `[accounts.caldav]` names it (PERSO-257), which shares its row with
+    /// the IMAP login of the same user and password, is one of the account's
+    /// `rejected_logins` once refused, and is let go of by a sync and a
+    /// calendar rebuild; any other account makes none.
+    #[test]
+    fn a_caldav_account_makes_the_caldav_login_its_table_names() {
+        let mut account = AccountConfig {
+            name: "caldav-login".into(),
+            calendar_backend: Some(crate::config::CalendarBackendKind::Caldav),
+            caldav: Some(crate::config::CaldavSettings {
+                url: "https://Dav.Example.org/".into(),
+                username: "caldav-login-user@example.org".into(),
+                password_from: Some(crate::config::PasswordSource::Imap),
+            }),
+            ..Default::default()
+        };
+        account.imap.host = "imap.example.org".into();
+        account.imap.username = "Caldav-Login-User@example.org".into();
+        let caldav = Login::of(&account, RejectedLogin::Caldav).unwrap();
+        assert_eq!(
+            caldav,
+            Login::Caldav(
+                ServerLogin {
+                    account: "caldav-login".into(),
+                    host: "dav.example.org".into(),
+                    port: 443,
+                    username: "caldav-login-user@example.org".into(),
+                },
+                crate::config::PasswordSource::Imap,
+            )
+        );
+        assert_eq!(caldav.kind(), RejectedLogin::Caldav);
+        assert_eq!(
+            Login::of_sync(&account),
+            [Login::of_mail(&account).unwrap(), caldav.clone()]
+        );
+
+        let mut list = Refusals::default();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        list.record(caldav.clone(), wrong, &rejected(&caldav), now);
+        let imap = Login::of(&account, RejectedLogin::Imap).unwrap();
+        let held = list
+            .refused(&imap, &wrong, now + SECOND, wall())
+            .expect("the IMAP login of the same user and password is held");
+        assert!(
+            held.to_string()
+                .contains("(the server refused this password at the CalDAV login earlier"),
+            "{held}"
+        );
+
+        assert!(rejected_logins(&account).is_empty());
+        refuse_for_test(caldav.clone());
+        assert_eq!(rejected_logins(&account), [RejectedLogin::Caldav]);
+        forget_calendar(&account);
+        assert!(rejected_logins(&account).is_empty());
+
+        let bare = AccountConfig {
+            caldav: None,
+            ..account.clone()
+        };
+        assert_eq!(Login::of(&bare, RejectedLogin::Caldav), None);
+        let mail = AccountConfig {
+            calendar_backend: None,
+            ..account
+        };
+        assert_eq!(Login::of(&mail, RejectedLogin::Caldav), None);
     }
 
     /// A refusal at either login is the next in the one row, and the hold it

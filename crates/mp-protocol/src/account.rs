@@ -95,6 +95,10 @@ pub enum RejectedLogin {
     /// names: the calendar does not sync until a password the server takes
     /// is set.
     Ews,
+    /// The CalDAV login of an account whose calendar is CalDAV (PERSO-257),
+    /// made with the IMAP or SMTP password its `[accounts.caldav]` names:
+    /// the calendar does not sync until a password the server takes is set.
+    Caldav,
 }
 
 /// The `result` of `account.credentials`: every configured account in the

@@ -393,14 +393,26 @@ impl Diagnostics {
                     &crate::calendar_backend::missing_scopes(account),
                 ));
             }
-            let ews = mp_protocol::account::RejectedLogin::Ews;
-            if let Some(login @ crate::login_gate::Login::Ews(_, source)) =
-                crate::login_gate::Login::of(account, ews)
-            {
-                let refused = crate::login_gate::is_refused(&login);
-                // The secrets are read only for a refused password.
-                let shared = refused && crate::login_gate::shared_password(&account.name);
-                checks.push(ews_calendar_check(&account.name, refused, shared, source));
+            for kind in [
+                mp_protocol::account::RejectedLogin::Ews,
+                mp_protocol::account::RejectedLogin::Caldav,
+            ] {
+                if let Some(
+                    login @ (crate::login_gate::Login::Ews(_, source)
+                    | crate::login_gate::Login::Caldav(_, source)),
+                ) = crate::login_gate::Login::of(account, kind)
+                {
+                    let refused = crate::login_gate::is_refused(&login);
+                    // The secrets are read only for a refused password.
+                    let shared = refused && crate::login_gate::shared_password(&account.name);
+                    checks.push(calendar_login_check(
+                        &account.name,
+                        kind,
+                        refused,
+                        shared,
+                        source,
+                    ));
+                }
             }
         }
         checks
@@ -615,43 +627,48 @@ fn with_rejected_logins(
 }
 
 /// The logins of `rejected` the account's mail goes through, which its
-/// `account:<name>` check is about: the EWS login is its calendar's, which
-/// the `calendar:<name>` check reports.
+/// `account:<name>` check is about: the EWS and CalDAV logins are its
+/// calendar's, which the `calendar:<name>` check reports.
 fn mail_logins(
     rejected: &[mp_protocol::account::RejectedLogin],
 ) -> Vec<mp_protocol::account::RejectedLogin> {
     rejected
         .iter()
         .copied()
-        .filter(|login| *login != mp_protocol::account::RejectedLogin::Ews)
+        .filter(|login| {
+            !matches!(
+                login,
+                mp_protocol::account::RejectedLogin::Ews | mp_protocol::account::RejectedLogin::Caldav
+            )
+        })
         .collect()
 }
 
-/// An EWS calendar account's login (PERSO-256), as the check
-/// `calendar:<name>`: `warn` while the gate holds a refusal of its password
-/// (`refused`), with the sentence every client shows, naming the password
-/// `source` and the command that sets it, or the kind-less one when the
-/// account uses one password (`shared`); `ok` otherwise, so the recovery is
-/// published.
-fn ews_calendar_check(
+/// The login of an EWS (PERSO-256) or CalDAV (PERSO-257) calendar account,
+/// `login`, as the check `calendar:<name>`: `warn` while the gate holds a
+/// refusal of its password (`refused`), with the sentence every client
+/// shows, naming the password `source` and the command that sets it, or the
+/// kind-less one when the account uses one password (`shared`); `ok`
+/// otherwise, so the recovery is published.
+fn calendar_login_check(
     account: &str,
+    login: mp_protocol::account::RejectedLogin,
     refused: bool,
     shared: bool,
     source: crate::config::PasswordSource,
 ) -> HealthCheck {
     let name = format!("calendar:{account}");
     if !refused {
-        return health_check(name, CheckStatus::Ok, "the EWS login is not refused");
+        let word = match login {
+            mp_protocol::account::RejectedLogin::Caldav => "CalDAV",
+            _ => "EWS",
+        };
+        return health_check(name, CheckStatus::Ok, format!("the {word} login is not refused"));
     }
     health_check(
         name,
         CheckStatus::Warn,
-        mp_core::mp_command::login_rejected_detail(
-            account,
-            mp_protocol::account::RejectedLogin::Ews,
-            shared,
-            Some(source),
-        ),
+        mp_core::mp_command::login_rejected_detail(account, login, shared, Some(source)),
     )
 }
 
@@ -1338,7 +1355,7 @@ mod tests {
     fn a_rejected_ews_login_warns_on_the_calendar_check() {
         use crate::config::PasswordSource;
         use mp_protocol::account::RejectedLogin;
-        let refused = ews_calendar_check("tum", true, false, PasswordSource::Imap);
+        let refused = calendar_login_check("tum", RejectedLogin::Ews, true, false, PasswordSource::Imap);
         assert_eq!(refused.name, "calendar:tum");
         assert_eq!(refused.status, CheckStatus::Warn);
         assert_eq!(
@@ -1354,18 +1371,40 @@ mod tests {
             refused.detail,
             "the server rejected the EWS password; set it with mp config set-password -A tum imap"
         );
-        let shared = ews_calendar_check("tum", true, true, PasswordSource::Imap);
+        let shared = calendar_login_check("tum", RejectedLogin::Ews, true, true, PasswordSource::Imap);
         assert_eq!(
             shared.detail,
             "the server rejected the EWS password; set it with mp config set-password -A tum"
         );
-        let fine = ews_calendar_check("tum", false, false, PasswordSource::Imap);
+        let fine = calendar_login_check("tum", RejectedLogin::Ews, false, false, PasswordSource::Imap);
         assert_eq!(fine.status, CheckStatus::Ok);
         let serving = account_check("tum", RuntimeHealth::Ready, std::time::Duration::ZERO);
         assert_eq!(
             with_rejected_logins(serving, "tum", &mail_logins(&[RejectedLogin::Ews]), false).status,
             CheckStatus::Ok
         );
+    }
+
+    /// A CalDAV calendar's check warns as an EWS one does, naming the CalDAV
+    /// login, and says the login is fine otherwise; the account's own check
+    /// leaves a refusal of the CalDAV login to it (PERSO-257).
+    #[test]
+    fn a_rejected_caldav_login_warns_on_the_calendar_check() {
+        use crate::config::PasswordSource;
+        use mp_protocol::account::RejectedLogin;
+        let refused =
+            calendar_login_check("me", RejectedLogin::Caldav, true, false, PasswordSource::Smtp);
+        assert_eq!(refused.name, "calendar:me");
+        assert_eq!(refused.status, CheckStatus::Warn);
+        assert_eq!(
+            refused.detail,
+            "the server rejected the CalDAV password; set it with mp config set-password -A me smtp"
+        );
+        let fine =
+            calendar_login_check("me", RejectedLogin::Caldav, false, false, PasswordSource::Smtp);
+        assert_eq!(fine.status, CheckStatus::Ok);
+        assert_eq!(fine.detail, "the CalDAV login is not refused");
+        assert!(mail_logins(&[RejectedLogin::Caldav]).is_empty());
     }
 
     /// At `DEBUG` the writer adds the thread id and the module path, and both

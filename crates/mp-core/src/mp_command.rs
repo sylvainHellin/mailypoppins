@@ -40,10 +40,11 @@ pub fn here(args: &[&str]) -> String {
 /// password changed on the server changed for both logins; else it names the
 /// refused login's kind, leaving the other password alone.
 ///
-/// An EWS login (PERSO-256) presents the IMAP or SMTP password
-/// `ews_password` names (`[accounts.ews]` `password_from`), so its command
-/// names that kind, or none when the account uses one password or the caller
-/// does not know which; the argument is unread for the other logins.
+/// An EWS login (PERSO-256) and a CalDAV login (PERSO-257) present the IMAP
+/// or SMTP password `calendar_password` names (`password_from` of
+/// `[accounts.ews]` or `[accounts.caldav]`), so their command names that
+/// kind, or none when the account uses one password or the caller does not
+/// know which; the argument is unread for the other logins.
 ///
 /// Here rather than in `mp_client::format` beside the other shared
 /// sentences, because its command is [`here`]'s, on this process's profile
@@ -52,7 +53,7 @@ pub fn login_rejected_detail(
     account: &str,
     login: RejectedLogin,
     shared_password: bool,
-    ews_password: Option<crate::config::PasswordSource>,
+    calendar_password: Option<crate::config::PasswordSource>,
 ) -> String {
     let set_password = |kind: &str| {
         let mut args = vec!["config", "set-password", "-A", account];
@@ -74,12 +75,13 @@ pub fn login_rejected_detail(
             "the sign-in expired or was revoked; sign in again with {}",
             here(&["config", "oauth2-login", "-A", account])
         ),
-        RejectedLogin::Ews => {
-            let command = match ews_password {
+        RejectedLogin::Ews | RejectedLogin::Caldav => {
+            let command = match calendar_password {
                 Some(source) => set_password(source.as_str()),
                 None => here(&["config", "set-password", "-A", account]),
             };
-            format!("the server rejected the EWS password; set it with {command}")
+            let login = if login == RejectedLogin::Ews { "EWS" } else { "CalDAV" };
+            format!("the server rejected the {login} password; set it with {command}")
         }
     }
 }
@@ -220,6 +222,10 @@ mod tests {
         assert_eq!(
             login_rejected_detail("tum", RejectedLogin::Ews, false, None),
             "the server rejected the EWS password; set it with mp config set-password -A tum"
+        );
+        assert_eq!(
+            login_rejected_detail("me", RejectedLogin::Caldav, false, Some(PasswordSource::Imap)),
+            "the server rejected the CalDAV password; set it with mp config set-password -A me imap"
         );
     }
 }

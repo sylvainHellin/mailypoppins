@@ -53,8 +53,12 @@ pub(super) fn account_alerts(app: &App) -> Vec<Alert> {
                 login,
                 acct.credentials.is_some_and(|c| c.shared_password),
                 mp_core::config::EwsLogin::of(&acct.account_config)
-                    .ok()
-                    .map(|ews| ews.password_from),
+                    .map(|ews| ews.password_from)
+                    .or_else(|_| {
+                        mp_core::config::CaldavLogin::of(&acct.account_config)
+                            .map(|caldav| caldav.password_from)
+                    })
+                    .ok(),
             ),
             rows: LOGIN_REASON_ROWS,
         });

@@ -70,9 +70,9 @@ function HealthLine({ check, rejected }: { check: HealthCheck; rejected: Rejecte
           <LogIn aria-hidden="true" />
           Sign in again
         </Button>
-      ) : rejected && rejected.kind !== "ews" ? (
+      ) : rejected && rejected.kind !== "ews" && rejected.kind !== "caldav" ? (
         <PasswordButton account={rejected.account} kind={sharedPassword(s, rejected.account) ? null : rejected.kind} />
-      ) : null /* An EWS calendar's login (PERSO-256) is the calendar check's; its detail names the command. */}
+      ) : null /* An EWS or CalDAV calendar's login (PERSO-256, PERSO-257) is the calendar check's; its detail names the command. */}
       <Button
         size="icon-xs"
         variant="ghost"
