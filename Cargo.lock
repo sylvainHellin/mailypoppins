@@ -2038,6 +2038,7 @@ dependencies = [
  "ratatui",
  "regex",
  "reqwest",
+ "rrule",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3087,6 +3088,19 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rrule"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "720acfb4980b9d8a6a430f6d7a11933e701ebbeba5eee39cc9d8c5f932aaff74"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "log",
+ "regex",
+ "thiserror 2.0.17",
 ]
 
 [[package]]

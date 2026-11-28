@@ -102,9 +102,13 @@ mp-tui = { path = "clients/tui" }
 md4 = "0.10"
 md-5 = "0.10"
 hmac = "0.12"
-# The SOAP answers of the EWS calendar backend (PERSO-256), read in
-# src/calendar_backend/ews/xml.rs.
+# The SOAP answers of the EWS calendar backend (PERSO-256) and the WebDAV
+# answers of the CalDAV one (PERSO-257), read in src/calendar_backend/xml.rs.
 quick-xml = "0.42.0"
+# The client-side expansion of a CalDAV series (RRULE, RDATE, EXDATE) over
+# the cached window (PERSO-257); it brings only itself, its regex, chrono,
+# chrono-tz and thiserror being in the lockfile already.
+rrule = "0.14"
 
 [features]
 # Statically link OpenSSL (built from source). Required for the

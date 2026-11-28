@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<D:error xmlns:D="DAV:">
+  <D:supported-report>
+    <D:report>
+      <d:sync-collection xmlns:d="DAV:"/>
+    </D:report>
+  </D:supported-report>
+</D:error>

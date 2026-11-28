@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<C:schedule-response xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <C:response>
+    <C:recipient>
+      <D:href xmlns:D="DAV:">mailto:assistant@mailypoppins.com</D:href>
+    </C:recipient>
+    <C:request-status>2.0;Success</C:request-status>
+    <C:calendar-data>BEGIN:VCALENDAR
+PRODID:Zimbra-Calendar-Provider
+VERSION:2.0
+METHOD:REPLY
+BEGIN:VFREEBUSY
+ORGANIZER:mailto:assistant@mailypoppins.com
+ATTENDEE:mailto:assistant@mailypoppins.com
+DTSTAMP:20261128T223114Z
+DTSTART:20261028T000000Z
+DTEND:20261105T000000Z
+FREEBUSY;FBTYPE=BUSY-TENTATIVE:20261029T120000Z/20261029T123000Z
+END:VFREEBUSY
+END:VCALENDAR
+</C:calendar-data>
+  </C:response>
+  <C:response>
+    <C:recipient>
+      <D:href xmlns:D="DAV:">mailto:info@mailypoppins.com</D:href>
+    </C:recipient>
+    <C:request-status>2.0;Success</C:request-status>
+    <C:calendar-data>BEGIN:VCALENDAR
+PRODID:Zimbra-Calendar-Provider
+VERSION:2.0
+METHOD:REPLY
+BEGIN:VFREEBUSY
+ORGANIZER:mailto:assistant@mailypoppins.com
+ATTENDEE:mailto:info@mailypoppins.com
+DTSTAMP:20261128T223114Z
+DTSTART:20261028T000000Z
+DTEND:20261105T000000Z
+END:VFREEBUSY
+END:VCALENDAR
+</C:calendar-data>
+  </C:response>
+  <C:response>
+    <C:recipient>
+      <D:href xmlns:D="DAV:">mailto:nobody-here@mailypoppins.com</D:href>
+    </C:recipient>
+    <C:request-status>2.0;Success</C:request-status>
+    <C:calendar-data>BEGIN:VCALENDAR
+PRODID:Zimbra-Calendar-Provider
+VERSION:2.0
+METHOD:REPLY
+BEGIN:VFREEBUSY
+ORGANIZER:mailto:assistant@mailypoppins.com
+ATTENDEE:mailto:nobody-here@mailypoppins.com
+DTSTAMP:20261128T223114Z
+DTSTART:20261028T000000Z
+DTEND:20261105T000000Z
+END:VFREEBUSY
+END:VCALENDAR
+</C:calendar-data>
+  </C:response>
+</C:schedule-response>

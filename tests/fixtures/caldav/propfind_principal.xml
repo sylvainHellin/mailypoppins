@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/principals/users/assistant%40mailypoppins.com/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <C:schedule-inbox-URL xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <D:href>/dav/assistant%40mailypoppins.com/Inbox/</D:href>
+        </C:schedule-inbox-URL>
+        <D:displayname>Jean-Claude</D:displayname>
+        <C:calendar-user-address-set xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <D:href>mailto:assistant@mailypoppins.com</D:href>
+          <D:href>/principals/users/assistant%40mailypoppins.com</D:href>
+        </C:calendar-user-address-set>
+        <C:calendar-home-set xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <D:href>/dav/assistant%40mailypoppins.com/</D:href>
+        </C:calendar-home-set>
+        <C:schedule-outbox-URL xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <D:href>/dav/assistant%40mailypoppins.com/Sent/</D:href>
+        </C:schedule-outbox-URL>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+</D:multistatus>

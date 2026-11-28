@@ -1,0 +1,923 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:supported-report-set xmlns:d="DAV:"/>
+        <cs:getctag xmlns:cs="http://calendarserver.org/ns/"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+        </D:resourcetype>
+        <D:displayname>USER_ROOT</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Inbox/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:sync-token xmlns:d="DAV:"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+          <C:schedule-inbox xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+        </D:resourcetype>
+        <C:supported-calendar-component-set xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <C:comp name="VEVENT"/>
+          <C:comp name="VTODO"/>
+          <C:comp name="VFREEBUSY"/>
+        </C:supported-calendar-component-set>
+        <D:supported-report-set>
+          <D:supported-report>
+            <D:report>
+              <C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <C:calendar-multiget xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:acl-principal-prop-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-match/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-property-search/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-search-property-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:expand-property/>
+            </D:report>
+          </D:supported-report>
+        </D:supported-report-set>
+        <CS:getctag xmlns:CS="http://calendarserver.org/ns/">1-367</CS:getctag>
+        <D:displayname>Inbox</D:displayname>
+        <A:calendar-color xmlns:A="http://apple.com/ns/ical/">#F57802FF</A:calendar-color>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Trash/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:supported-report-set xmlns:d="DAV:"/>
+        <cs:getctag xmlns:cs="http://calendarserver.org/ns/"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+        </D:resourcetype>
+        <D:displayname>Trash</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Junk/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:supported-report-set xmlns:d="DAV:"/>
+        <cs:getctag xmlns:cs="http://calendarserver.org/ns/"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+        </D:resourcetype>
+        <D:displayname>Junk</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Sent/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:sync-token xmlns:d="DAV:"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+          <C:schedule-outbox xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+        </D:resourcetype>
+        <C:supported-calendar-component-set xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <C:comp name="VEVENT"/>
+          <C:comp name="VTODO"/>
+          <C:comp name="VFREEBUSY"/>
+        </C:supported-calendar-component-set>
+        <D:supported-report-set>
+          <D:supported-report>
+            <D:report>
+              <C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <C:calendar-multiget xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <C:free-busy-query xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:acl-principal-prop-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-match/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-property-search/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-search-property-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:expand-property/>
+            </D:report>
+          </D:supported-report>
+        </D:supported-report-set>
+        <CS:getctag xmlns:CS="http://calendarserver.org/ns/">1-418</CS:getctag>
+        <D:displayname>Sent</D:displayname>
+        <A:calendar-color xmlns:A="http://apple.com/ns/ical/">#F57802FF</A:calendar-color>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Drafts/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:supported-report-set xmlns:d="DAV:"/>
+        <cs:getctag xmlns:cs="http://calendarserver.org/ns/"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+        </D:resourcetype>
+        <D:displayname>Drafts</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Contacts/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+          <C:addressbook xmlns:C="urn:ietf:params:xml:ns:carddav"/>
+        </D:resourcetype>
+        <D:supported-report-set>
+          <D:supported-report>
+            <D:report>
+              <C:addressbook-multiget xmlns:C="urn:ietf:params:xml:ns:carddav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <C:addressbook-query xmlns:C="urn:ietf:params:xml:ns:carddav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:acl-principal-prop-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-match/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-property-search/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-search-property-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:expand-property/>
+            </D:report>
+          </D:supported-report>
+        </D:supported-report-set>
+        <CS:getctag xmlns:CS="http://calendarserver.org/ns/">1-1</CS:getctag>
+        <D:displayname>Contacts</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Calendar/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:sync-token xmlns:d="DAV:"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+          <C:calendar xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+        </D:resourcetype>
+        <C:supported-calendar-component-set xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <C:comp name="VEVENT"/>
+          <C:comp name="VFREEBUSY"/>
+        </C:supported-calendar-component-set>
+        <D:supported-report-set>
+          <D:supported-report>
+            <D:report>
+              <C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <C:calendar-multiget xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <C:free-busy-query xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:acl-principal-prop-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-match/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-property-search/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-search-property-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:expand-property/>
+            </D:report>
+          </D:supported-report>
+        </D:supported-report-set>
+        <CS:getctag xmlns:CS="http://calendarserver.org/ns/">1-209</CS:getctag>
+        <D:displayname>Calendar</D:displayname>
+        <A:calendar-color xmlns:A="http://apple.com/ns/ical/">#F57802FF</A:calendar-color>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Emailed%20Contacts/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+          <C:addressbook xmlns:C="urn:ietf:params:xml:ns:carddav"/>
+        </D:resourcetype>
+        <D:supported-report-set>
+          <D:supported-report>
+            <D:report>
+              <C:addressbook-multiget xmlns:C="urn:ietf:params:xml:ns:carddav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <C:addressbook-query xmlns:C="urn:ietf:params:xml:ns:carddav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:acl-principal-prop-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-match/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-property-search/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-search-property-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:expand-property/>
+            </D:report>
+          </D:supported-report>
+        </D:supported-report-set>
+        <CS:getctag xmlns:CS="http://calendarserver.org/ns/">1-1</CS:getctag>
+        <D:displayname>Emailed Contacts</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Chats/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:supported-report-set xmlns:d="DAV:"/>
+        <cs:getctag xmlns:cs="http://calendarserver.org/ns/"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+        </D:resourcetype>
+        <D:displayname>Chats</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Tasks/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:sync-token xmlns:d="DAV:"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+          <C:calendar xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+        </D:resourcetype>
+        <C:supported-calendar-component-set xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <C:comp name="VTODO"/>
+          <C:comp name="VFREEBUSY"/>
+        </C:supported-calendar-component-set>
+        <D:supported-report-set>
+          <D:supported-report>
+            <D:report>
+              <C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <C:calendar-multiget xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <C:free-busy-query xmlns:C="urn:ietf:params:xml:ns:caldav"/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:acl-principal-prop-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-match/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-property-search/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:principal-search-property-set/>
+            </D:report>
+          </D:supported-report>
+          <D:supported-report>
+            <D:report>
+              <D:expand-property/>
+            </D:report>
+          </D:supported-report>
+        </D:supported-report-set>
+        <CS:getctag xmlns:CS="http://calendarserver.org/ns/">1-1</CS:getctag>
+        <D:displayname>Tasks</D:displayname>
+        <A:calendar-color xmlns:A="http://apple.com/ns/ical/">#F57802FF</A:calendar-color>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Briefcase/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:supported-report-set xmlns:d="DAV:"/>
+        <cs:getctag xmlns:cs="http://calendarserver.org/ns/"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+        </D:resourcetype>
+        <D:displayname>Briefcase</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Files%20shared%20with%20me/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:supported-report-set xmlns:d="DAV:"/>
+        <cs:getctag xmlns:cs="http://calendarserver.org/ns/"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+        </D:resourcetype>
+        <D:displayname>Files shared with me</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/Archive/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:supported-report-set xmlns:d="DAV:"/>
+        <cs:getctag xmlns:cs="http://calendarserver.org/ns/"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+        </D:resourcetype>
+        <D:displayname>Archive</D:displayname>
+        <D:current-user-privilege-set>
+          <D:privilege>
+            <D:read-current-user-privilege-set/>
+          </D:privilege>
+          <D:privilege>
+            <D:read/>
+          </D:privilege>
+          <D:privilege>
+            <D:write/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-content/>
+          </D:privilege>
+          <D:privilege>
+            <D:write-properties/>
+          </D:privilege>
+          <D:privilege>
+            <D:bind/>
+          </D:privilege>
+          <D:privilege>
+            <D:unbind/>
+          </D:privilege>
+        </D:current-user-privilege-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/assistant%40mailypoppins.com/attachments/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop>
+        <c:schedule-default-calendar-URL xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <c:supported-calendar-component-set xmlns:c="urn:ietf:params:xml:ns:caldav"/>
+        <d:supported-report-set xmlns:d="DAV:"/>
+        <cs:getctag xmlns:cs="http://calendarserver.org/ns/"/>
+        <d:sync-token xmlns:d="DAV:"/>
+        <a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>
+        <d:current-user-privilege-set xmlns:d="DAV:"/>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype>
+          <D:collection/>
+        </D:resourcetype>
+        <D:displayname>attachments</D:displayname>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+</D:multistatus>
