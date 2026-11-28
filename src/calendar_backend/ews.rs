@@ -57,7 +57,6 @@ pub mod http;
 pub mod ntlm;
 pub mod parse;
 mod write;
-pub mod xml;
 
 use std::collections::{HashMap, HashSet};
 
@@ -66,6 +65,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
 
+use super::xml;
 use super::{
     BackendResult, CalendarBackend, CalendarBackendError, Response, SeriesInfo, SyncResult, Written,
 };
@@ -74,7 +74,7 @@ use crate::calendar_model::{
     Calendar, CalendarFeature, CalendarWindow, Event, EventId, Recurrence,
 };
 use crate::calendar_write::{EventInput, EventPatch, ProposedTime};
-use crate::config::EwsPasswordSource;
+use crate::config::PasswordSource;
 use fetch::{EwsFetch, EwsFetchError, EwsSession};
 use parse::{AnswerError, Change, ItemType, Message, SyncAnswer, ViewItem};
 
@@ -161,7 +161,7 @@ fn last_word(changes: Vec<Change>) -> Vec<Change> {
 pub struct EwsCalendarBackend<F> {
     account: String,
     /// Which stored password the login uses, for the sentence of a refusal.
-    password_from: EwsPasswordSource,
+    password_from: PasswordSource,
     /// The mailboxes whose calendar the user reads as a delegate
     /// (`delegate_calendars` of `[accounts.ews]`).
     delegates: Vec<String>,
@@ -171,7 +171,7 @@ pub struct EwsCalendarBackend<F> {
 impl<F: EwsFetch> EwsCalendarBackend<F> {
     /// The backend of `account` over any [`EwsFetch`], the seam the tests
     /// use and the transport implements.
-    pub fn with_fetch(account: &str, password_from: EwsPasswordSource, fetch: F) -> Self {
+    pub fn with_fetch(account: &str, password_from: PasswordSource, fetch: F) -> Self {
         EwsCalendarBackend {
             account: account.to_string(),
             password_from,

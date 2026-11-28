@@ -4,7 +4,7 @@
 use chrono::{NaiveDate, TimeZone, Utc};
 
 use super::super::parse::{self, AnswerError, Change, ItemType, SyncAnswer};
-use super::super::xml;
+use crate::calendar_backend::xml;
 use crate::calendar_model::{
     AttendeeRole, EventKind, EventTime, Frequency, OwnResponse, ResponseStatus, Sensitivity,
     ShowAs, WeekIndex, Weekday,

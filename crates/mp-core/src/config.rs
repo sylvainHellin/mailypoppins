@@ -386,7 +386,7 @@ pub struct EwsSettings {
     /// The stored password the login uses, the one
     /// `mp config set-password imap|smtp` stored.
     #[serde(default)]
-    pub password_from: Option<EwsPasswordSource>,
+    pub password_from: Option<PasswordSource>,
     /// The addresses of other mailboxes whose calendar the account reads as
     /// a delegate (TUM's rooms), listed beside its own calendars.
     #[serde(default)]
@@ -396,19 +396,19 @@ pub struct EwsSettings {
 /// Which stored password an EWS login uses.
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
-pub enum EwsPasswordSource {
+pub enum PasswordSource {
     /// The IMAP password (`imap-password-<account>`).
     Imap,
     /// The SMTP password (`smtp-password-<account>`).
     Smtp,
 }
 
-impl EwsPasswordSource {
+impl PasswordSource {
     /// The value as the config file and `mp config set-password` spell it.
     pub fn as_str(self) -> &'static str {
         match self {
-            EwsPasswordSource::Imap => "imap",
-            EwsPasswordSource::Smtp => "smtp",
+            PasswordSource::Imap => "imap",
+            PasswordSource::Smtp => "smtp",
         }
     }
 
@@ -428,7 +428,7 @@ pub struct EwsLogin {
     /// `http/<host>`.
     pub host: String,
     pub username: String,
-    pub password_from: EwsPasswordSource,
+    pub password_from: PasswordSource,
     /// The delegate calendars' mailbox addresses, trimmed, each once
     /// whatever its case, in the order written.
     pub delegate_calendars: Vec<String>,
@@ -2798,14 +2798,14 @@ password_from = "smtp"
                 endpoint: "https://Mail.TUM.de/ews/exchange.asmx".into(),
                 host: "mail.tum.de".into(),
                 username: "ab12cde".into(),
-                password_from: EwsPasswordSource::Imap,
+                password_from: PasswordSource::Imap,
                 delegate_calendars: Vec::new(),
             }
         );
         assert_eq!(login.password_from.secret_key("tum"), "imap-password-tum");
         let other = EwsLogin::of(&config.accounts[1]).unwrap();
         assert_eq!(other.host, "xmail.mwn.de");
-        assert_eq!(other.password_from, EwsPasswordSource::Smtp);
+        assert_eq!(other.password_from, PasswordSource::Smtp);
         assert_eq!(
             other.password_from.secret_key("other"),
             "smtp-password-other"

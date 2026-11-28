@@ -10,7 +10,7 @@ use super::parse::{CALENDAR_ID, EXCEPTION_ID, OCCURRENCE_ID, SERIES_UID, SINGLE_
 use super::ScriptedFetch;
 use crate::calendar_backend::{CalendarBackend, CalendarBackendError};
 use crate::calendar_model::{window_for, Calendar, CalendarWindow, EventKind};
-use crate::config::EwsPasswordSource;
+use crate::config::PasswordSource;
 
 const GET_FOLDER: &str = include_str!("../../../../tests/fixtures/ews/getfolder_calendar.xml");
 const ROOM_FOLDER: &str =
@@ -41,7 +41,7 @@ pub(super) const NOT_FOUND: &str = "<m:GetItemResponseMessage ResponseClass=\"Er
     <m:DescriptiveLinkKey>0</m:DescriptiveLinkKey><m:Items/></m:GetItemResponseMessage>";
 
 fn backend(fetch: ScriptedFetch) -> EwsCalendarBackend<ScriptedFetch> {
-    EwsCalendarBackend::with_fetch("tum", EwsPasswordSource::Imap, fetch)
+    EwsCalendarBackend::with_fetch("tum", PasswordSource::Imap, fetch)
 }
 
 pub(super) fn calendar() -> Calendar {
@@ -632,7 +632,7 @@ async fn a_refused_login_stops_the_pass_and_is_never_retried() {
         crate::login_gate::rejected_detail(
             "tum",
             mp_protocol::account::RejectedLogin::Ews,
-            Some(EwsPasswordSource::Imap)
+            Some(PasswordSource::Imap)
         )
     );
     assert!(expected.contains("the server rejected the EWS password; set it with mp config"));

@@ -265,7 +265,7 @@ pub enum Login {
     /// endpoint's host, the user without its `DOMAIN\\` (the directory
     /// account, as the IMAP login presents it), and which stored password it
     /// presents.
-    Ews(ServerLogin, crate::config::EwsPasswordSource),
+    Ews(ServerLogin, crate::config::PasswordSource),
 }
 
 impl Login {
@@ -553,7 +553,7 @@ pub fn shared_password(account: &str) -> bool {
 pub fn rejected_detail(
     account: &str,
     login: RejectedLogin,
-    ews_password: Option<crate::config::EwsPasswordSource>,
+    ews_password: Option<crate::config::PasswordSource>,
 ) -> String {
     let shared = login != RejectedLogin::Graph && shared_password(account);
     mp_core::mp_command::login_rejected_detail(account, login, shared, ews_password)
@@ -1211,7 +1211,7 @@ mod tests {
                 port: 443,
                 username: "ALPHA@example.com".into(),
             },
-            crate::config::EwsPasswordSource::Imap,
+            crate::config::PasswordSource::Imap,
         )
     }
 
@@ -1226,7 +1226,7 @@ mod tests {
             ews: Some(crate::config::EwsSettings {
                 endpoint: "https://mail.tum.de/ews/exchange.asmx".into(),
                 username: "ews-credentials-user".into(),
-                password_from: Some(crate::config::EwsPasswordSource::Imap),
+                password_from: Some(crate::config::PasswordSource::Imap),
                 delegate_calendars: Vec::new(),
             }),
             ..Default::default()
@@ -1249,7 +1249,7 @@ mod tests {
             ews: Some(crate::config::EwsSettings {
                 endpoint: "https://mail.tum.de/ews/exchange.asmx".into(),
                 username: "ews-sync-user".into(),
-                password_from: Some(crate::config::EwsPasswordSource::Imap),
+                password_from: Some(crate::config::PasswordSource::Imap),
                 delegate_calendars: Vec::new(),
             }),
             ..Default::default()
@@ -1328,7 +1328,7 @@ mod tests {
             ews: Some(crate::config::EwsSettings {
                 endpoint: "https://mail.tum.de/ews/exchange.asmx".into(),
                 username: "ADS\\ab12cde".into(),
-                password_from: Some(crate::config::EwsPasswordSource::Smtp),
+                password_from: Some(crate::config::PasswordSource::Smtp),
                 delegate_calendars: Vec::new(),
             }),
             ..Default::default()
@@ -1342,7 +1342,7 @@ mod tests {
                     port: 443,
                     username: "ab12cde".into(),
                 },
-                crate::config::EwsPasswordSource::Smtp,
+                crate::config::PasswordSource::Smtp,
             ))
         );
         let bare = AccountConfig {

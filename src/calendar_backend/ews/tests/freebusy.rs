@@ -10,7 +10,7 @@ use super::ScriptedFetch;
 use crate::calendar_backend::CalendarBackend;
 use crate::calendar_freebusy::{FreeBusyQuery, Schedule};
 use crate::calendar_model::{CalendarWindow, ShowAs};
-use crate::config::EwsPasswordSource;
+use crate::config::PasswordSource;
 
 const SELF: &str = include_str!("../../../../tests/fixtures/ews/getuseravailability_self.xml");
 const ROOM: &str = include_str!("../../../../tests/fixtures/ews/getuseravailability_room.xml");
@@ -22,7 +22,7 @@ const UTC_REFUSED: &str =
     include_str!("../../../../tests/fixtures/ews/getuseravailability_utc_refused.xml");
 
 fn backend(fetch: ScriptedFetch) -> EwsCalendarBackend<ScriptedFetch> {
-    EwsCalendarBackend::with_fetch("tum", EwsPasswordSource::Imap, fetch)
+    EwsCalendarBackend::with_fetch("tum", PasswordSource::Imap, fetch)
 }
 
 /// The Berlin day of 20 November 2026 at hour slots: the user, a room and

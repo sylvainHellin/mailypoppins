@@ -27,7 +27,7 @@ use std::str::FromStr;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
 use chrono_tz::Tz;
 
-use super::xml::{self, Element};
+use crate::calendar_backend::xml::{self, Element};
 use crate::calendar_model::{
     Attendee, AttendeeRole, Calendar, Event, EventKind, EventTime, Frequency, OwnResponse, Person,
     Recurrence, ResponseStatus, Sensitivity, ShowAs, WeekIndex, Weekday,

@@ -318,7 +318,7 @@ impl EwsHttp {
                 port: endpoint.port,
                 username: split_user(username).0.to_string(),
             },
-            crate::config::EwsPasswordSource::Imap,
+            crate::config::PasswordSource::Imap,
         );
         Self::build(url, username, password.to_string(), timeouts, true, login).unwrap()
     }

@@ -52,7 +52,7 @@ pub fn login_rejected_detail(
     account: &str,
     login: RejectedLogin,
     shared_password: bool,
-    ews_password: Option<crate::config::EwsPasswordSource>,
+    ews_password: Option<crate::config::PasswordSource>,
 ) -> String {
     let set_password = |kind: &str| {
         let mut args = vec!["config", "set-password", "-A", account];
@@ -204,32 +204,17 @@ mod tests {
     /// caller that does not know the kind names the kind-less one.
     #[test]
     fn a_rejected_ews_password_names_the_password_it_logs_in_with() {
-        use crate::config::EwsPasswordSource;
+        use crate::config::PasswordSource;
         assert_eq!(
-            login_rejected_detail(
-                "tum",
-                RejectedLogin::Ews,
-                false,
-                Some(EwsPasswordSource::Imap)
-            ),
+            login_rejected_detail("tum", RejectedLogin::Ews, false, Some(PasswordSource::Imap)),
             "the server rejected the EWS password; set it with mp config set-password -A tum imap"
         );
         assert_eq!(
-            login_rejected_detail(
-                "tum",
-                RejectedLogin::Ews,
-                false,
-                Some(EwsPasswordSource::Smtp)
-            ),
+            login_rejected_detail("tum", RejectedLogin::Ews, false, Some(PasswordSource::Smtp)),
             "the server rejected the EWS password; set it with mp config set-password -A tum smtp"
         );
         assert_eq!(
-            login_rejected_detail(
-                "tum",
-                RejectedLogin::Ews,
-                true,
-                Some(EwsPasswordSource::Smtp)
-            ),
+            login_rejected_detail("tum", RejectedLogin::Ews, true, Some(PasswordSource::Smtp)),
             "the server rejected the EWS password; set it with mp config set-password -A tum"
         );
         assert_eq!(

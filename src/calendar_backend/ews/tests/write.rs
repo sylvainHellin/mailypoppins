@@ -17,14 +17,14 @@ use crate::calendar_model::{
     WeekIndex, Weekday,
 };
 use crate::calendar_write::{AttendeeInput, EventInput, EventPatch, ProposedTime};
-use crate::config::EwsPasswordSource;
+use crate::config::PasswordSource;
 
 const SINGLE: &str = include_str!("../../../../tests/fixtures/ews/getitem_single_attendees.xml");
 const OCCURRENCE: &str = include_str!("../../../../tests/fixtures/ews/getitem_occurrence.xml");
 const MASTER: &str = include_str!("../../../../tests/fixtures/ews/getitem_recurring_master.xml");
 
 fn backend(fetch: ScriptedFetch) -> EwsCalendarBackend<ScriptedFetch> {
-    EwsCalendarBackend::with_fetch("tum", EwsPasswordSource::Imap, fetch)
+    EwsCalendarBackend::with_fetch("tum", PasswordSource::Imap, fetch)
 }
 
 /// What the server answers a response object made through `CreateItem`

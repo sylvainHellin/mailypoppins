@@ -637,7 +637,7 @@ fn ews_calendar_check(
     account: &str,
     refused: bool,
     shared: bool,
-    source: crate::config::EwsPasswordSource,
+    source: crate::config::PasswordSource,
 ) -> HealthCheck {
     let name = format!("calendar:{account}");
     if !refused {
@@ -1336,9 +1336,9 @@ mod tests {
     /// alone.
     #[test]
     fn a_rejected_ews_login_warns_on_the_calendar_check() {
-        use crate::config::EwsPasswordSource;
+        use crate::config::PasswordSource;
         use mp_protocol::account::RejectedLogin;
-        let refused = ews_calendar_check("tum", true, false, EwsPasswordSource::Imap);
+        let refused = ews_calendar_check("tum", true, false, PasswordSource::Imap);
         assert_eq!(refused.name, "calendar:tum");
         assert_eq!(refused.status, CheckStatus::Warn);
         assert_eq!(
@@ -1347,19 +1347,19 @@ mod tests {
                 "tum",
                 RejectedLogin::Ews,
                 false,
-                Some(EwsPasswordSource::Imap)
+                Some(PasswordSource::Imap)
             )
         );
         assert_eq!(
             refused.detail,
             "the server rejected the EWS password; set it with mp config set-password -A tum imap"
         );
-        let shared = ews_calendar_check("tum", true, true, EwsPasswordSource::Imap);
+        let shared = ews_calendar_check("tum", true, true, PasswordSource::Imap);
         assert_eq!(
             shared.detail,
             "the server rejected the EWS password; set it with mp config set-password -A tum"
         );
-        let fine = ews_calendar_check("tum", false, false, EwsPasswordSource::Imap);
+        let fine = ews_calendar_check("tum", false, false, PasswordSource::Imap);
         assert_eq!(fine.status, CheckStatus::Ok);
         let serving = account_check("tum", RuntimeHealth::Ready, std::time::Duration::ZERO);
         assert_eq!(

@@ -17,6 +17,7 @@
 pub mod ews;
 pub mod fake;
 pub mod graph;
+pub mod xml;
 
 use std::fmt;
 use std::future::Future;
@@ -720,7 +721,7 @@ mod tests {
             ews: Some(crate::config::EwsSettings {
                 endpoint: "https://mail.tum.de/ews/exchange.asmx".into(),
                 username: "ab12cde".into(),
-                password_from: Some(crate::config::EwsPasswordSource::Imap),
+                password_from: Some(crate::config::PasswordSource::Imap),
                 delegate_calendars: delegates.iter().map(|d| d.to_string()).collect(),
             }),
             ..account(AuthMethod::Password, Some(CalendarBackendKind::Ews))

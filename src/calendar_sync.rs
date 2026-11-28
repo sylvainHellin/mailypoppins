@@ -590,7 +590,7 @@ mod tests {
             ews: Some(crate::config::EwsSettings {
                 endpoint: "https://mail.tum.de/ews/exchange.asmx".into(),
                 username: "ab12cde".into(),
-                password_from: Some(crate::config::EwsPasswordSource::Imap),
+                password_from: Some(crate::config::PasswordSource::Imap),
                 delegate_calendars: Vec::new(),
             }),
             ..Default::default()

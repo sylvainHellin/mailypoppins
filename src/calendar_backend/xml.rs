@@ -1,11 +1,13 @@
-//! A small element tree over quick-xml, which the EWS answers are read from
-//! (PERSO-256).
+//! A small element tree over quick-xml, which the EWS answers (PERSO-256)
+//! and the CalDAV answers (PERSO-257) are read from.
 //!
 //! An answer is a few kilobytes to a few hundred, read once, so a tree is
 //! simpler to walk than a stream and costs nothing that matters. Elements are
 //! named by their local name: EWS answers mix the `m:` and `t:` prefixes with
-//! default namespaces (GetUserAvailability, GetReminders), and no two
-//! elements an answer is read by share a local name across namespaces.
+//! default namespaces (GetUserAvailability, GetReminders), a WebDAV server
+//! picks its own prefixes (`D:`, `d:`, `ns0:`) for `DAV:` and the CalDAV
+//! namespaces, and no two elements an answer is read by share a local name
+//! across namespaces.
 //!
 //! A document that is not well formed, or ends before its root closes (an
 //! answer cut short), is an error, never an empty tree.

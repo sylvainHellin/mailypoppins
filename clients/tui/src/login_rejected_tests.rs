@@ -297,7 +297,7 @@ fn a_rejected_ews_login_names_the_password_it_logs_in_with() {
     ews.accounts[0].ews = Some(mp_core::config::EwsSettings {
         endpoint: "https://mail.tum.de/ews/exchange.asmx".into(),
         username: "ab12cde".into(),
-        password_from: Some(mp_core::config::EwsPasswordSource::Smtp),
+        password_from: Some(mp_core::config::PasswordSource::Smtp),
         delegate_calendars: Vec::new(),
     });
     let (mut app, daemon) = app_of(ews);
@@ -312,7 +312,7 @@ fn a_rejected_ews_login_names_the_password_it_logs_in_with() {
                 ACCOUNT,
                 RejectedLogin::Ews,
                 false,
-                Some(mp_core::config::EwsPasswordSource::Smtp),
+                Some(mp_core::config::PasswordSource::Smtp),
             ),
         },
     ));

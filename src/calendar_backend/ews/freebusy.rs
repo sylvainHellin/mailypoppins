@@ -26,8 +26,8 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 
 use super::fetch::EwsFetch;
 use super::parse::{fault_of, malformed, AnswerError};
-use super::xml::{self, Element};
 use super::{answer_error, EwsCalendarBackend};
+use crate::calendar_backend::xml::{self, Element};
 use crate::calendar_backend::BackendResult;
 use crate::calendar_freebusy::{raised_by, slot_digit, FreeBusyQuery, Schedule, ScheduleItem};
 use crate::calendar_model::ShowAs;

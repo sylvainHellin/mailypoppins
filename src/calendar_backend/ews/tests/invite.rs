@@ -6,7 +6,7 @@ use super::super::fetch::envelope;
 use super::super::EwsCalendarBackend;
 use super::{built_answer, success_message, ScriptedFetch};
 use crate::calendar_backend::CalendarBackend;
-use crate::config::EwsPasswordSource;
+use crate::config::PasswordSource;
 
 const FOUND: &str = include_str!("../../../../tests/fixtures/ews/finditem_meeting_request.xml");
 const REQUEST: &str = include_str!("../../../../tests/fixtures/ews/getitem_meeting_request.xml");
@@ -20,7 +20,7 @@ const TWO_FOLDERS: &str =
     include_str!("../../../../tests/fixtures/ews/finditem_message_id_two_folders.xml");
 
 fn backend(fetch: ScriptedFetch) -> EwsCalendarBackend<ScriptedFetch> {
-    EwsCalendarBackend::with_fetch("tum", EwsPasswordSource::Imap, fetch)
+    EwsCalendarBackend::with_fetch("tum", PasswordSource::Imap, fetch)
 }
 
 /// The text of the first `Id` attribute after `tag` in `xml`.
