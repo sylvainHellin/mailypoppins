@@ -906,12 +906,12 @@ async fn a_cancel_tells_every_attendee_and_a_gone_meeting_counts_as_cancelled() 
         sent[1],
         envelope(&format!(
             "<m:CreateItem MessageDisposition=\"SendAndSaveCopy\"><m:Items>\
-             <t:CancelCalendarItem><t:Body BodyType=\"Text\">Sick &lt;again&gt;</t:Body>\
-             <t:ReferenceItemId Id=\"{SINGLE_ID}\" ChangeKey=\"{KEY}\"/>\
+             <t:CancelCalendarItem><t:ReferenceItemId Id=\"{SINGLE_ID}\" ChangeKey=\"{KEY}\"/>\
+             <t:NewBodyContent BodyType=\"Text\">Sick &lt;again&gt;</t:NewBodyContent>\
              </t:CancelCalendarItem></m:Items></m:CreateItem>"
         ))
     );
-    assert!(!sent[3].contains("<t:Body"));
+    assert!(!sent[3].contains("<t:NewBodyContent"));
 }
 
 /// TUM's answer of 2026-11-18 to a cancel naming the meeting by its id

@@ -38,7 +38,8 @@
 //!   the reminder action dismisses the one reminder, as Outlook does. An
 //!   event already gone has no reminder left, which counts as done.
 //! - A cancel is a `CancelCalendarItem` response object on a meeting the
-//!   user organizes, with the comment as its body, naming the meeting with
+//!   user organizes, with the comment as its `NewBodyContent` (the server
+//!   drops a `Body` there and mails the event's description), naming the meeting with
 //!   its current change key, which TUM's server requires for it
 //!   (`ErrorChangeKeyRequiredForWriteOperations`, 2026-11-18) where it
 //!   takes an answer without one; the key is read with a GetItem first. A
@@ -896,13 +897,21 @@ impl<F: EwsFetch> EwsCalendarBackend<F> {
             );
             return Ok(());
         };
+        // The comment is the cancel's `NewBodyContent`, after the reference:
+        // TUM's server sent the attendees the event's own description and
+        // dropped a `Body` there (2026-11-28).
         let body = comment
             .filter(|comment| !comment.trim().is_empty())
-            .map(body_element)
+            .map(|comment| {
+                format!(
+                    "<t:NewBodyContent BodyType=\"Text\">{}</t:NewBodyContent>",
+                    xml::escape(comment)
+                )
+            })
             .unwrap_or_default();
         let request = format!(
             "<m:CreateItem MessageDisposition=\"SendAndSaveCopy\"><m:Items><t:CancelCalendarItem>\
-             {body}<t:ReferenceItemId Id=\"{}\" ChangeKey=\"{}\"/></t:CancelCalendarItem>\
+             <t:ReferenceItemId Id=\"{}\" ChangeKey=\"{}\"/>{body}</t:CancelCalendarItem>\
              </m:Items></m:CreateItem>",
             xml::escape(event),
             xml::escape(&key)
