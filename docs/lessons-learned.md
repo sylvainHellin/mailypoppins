@@ -3998,3 +3998,10 @@ The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the
 - taiki-e/upload-rust-binary-action builds `x86_64-unknown-linux-musl` on the x86_64 gnu runner with `cross` (`+ cross build --release --bin mp --features vendored-openssl --target x86_64-unknown-linux-musl` in the v0.12.0 log), so the job's former `musl-tools` install went unused; the binary still lands in the host's `target/x86_64-unknown-linux-musl/release/`, where `cargo deb --no-build --target x86_64-unknown-linux-musl` picks it up.
 - cargo-deb 3.8.0 always writes a `Depends` line, empty for a static binary (lintian `empty-field`); `$auto` gives the same field plus a warning.
 - On a minimal Debian, `Recommends: xdg-utils` makes apt install about 146 packages through xdg-utils' own recommends; `Suggests` keeps `apt install ./mailypoppins_amd64.deb` to one package.
+
+## Exchange calendar behaviour seen in the live checks of 2026-11-28
+
+- Exchange 2019 ignores a `t:Body` on `CancelCalendarItem` and mails the attendees the event's own description; the cancel's text is its `t:NewBodyContent`, after the `ReferenceItemId` (checked live: the attendee's "Canceled:" mail carries the comment since then).
+- Exchange's calendar processing moves a superseded iMIP `REQUEST` from TUM's Inbox to Deleted Items once a newer version of the same invitation arrives, so the store's Inbox row of the older version vanishes on the server; the prune's age guard (`prunable_uids` in `src/ingest.rs`) keeps a row dated in the last few minutes for one more sync cycle, so a manual `mp sync` right after shows it still, and the next scheduled pass drops it.
+- Exchange's IMAP shows a calendar item deleted into Deleted Items as a placeholder mail "Retrieval using the IMAP4 protocol failed …".
+- Exchange writes every `RECURRENCE-ID` of a series in the TZID form of its `DTSTART` (`RECURRENCE-ID;TZID=W. Europe Standard Time:20270128T030000`), never in UTC.

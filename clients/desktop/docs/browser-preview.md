@@ -13,6 +13,7 @@ pnpm preview:browser --host 100.76.10.100     # on the Mac's tailnet address, fo
 ```
 
 The dev server listens on port 1430, beside `pnpm tauri dev` on 1420.
+On the home server the file watchers can run out ("too many open files", EMFILE); `CHOKIDAR_USEPOLLING=1 CHOKIDAR_INTERVAL=2000 pnpm preview:browser` polls instead.
 A reload starts from the fixtures again, with the preferences the page kept in its `localStorage`.
 
 ## How it is wired
@@ -51,6 +52,19 @@ mpFixture.mock.picked = "/home/fixture/Documents/report.pdf"   // what the next 
 ```
 
 The fixture's calendar events sit in the week of 12 October 2099: in the Calendar view, `g t`, `2099-10-14` and Enter go there.
+
+State the app reads at startup (a calendar-only account, a refused login, outbox rows, a failing connection) has to be in `mock` before the app renders, which a change after the page loaded is too late for.
+A driver sets it with an init script that traps the assignment of `window.mpFixture` and runs its setup on the module before `preview.ts` returns:
+
+```js
+Object.defineProperty(window, "mpFixture", {
+  configurable: true,
+  set(fx) {
+    Object.defineProperty(window, "mpFixture", { value: fx, writable: true, configurable: true });
+    fx.mock.accounts[0].calendar_only = true;     // the setup, before the first render
+  },
+});
+```
 
 Holds never fire on their own: Cancel ends one, and `mpFixture.mock.holds` lists them.
 An editor open is journaled in `mpFixture.mock.editorOpens` and launches nothing, as fixture mode does.
