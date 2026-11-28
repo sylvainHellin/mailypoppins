@@ -171,6 +171,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 - Cancelling a meeting on an Exchange (EWS) calendar with a comment now sends the comment to the attendees; the server had dropped it and mailed the event's own description instead.
+- Desktop: the recurring-event chooser (This occurrence or The whole series) keeps its three buttons inside the dialog; "Keep it" stuck out on the left, and a dialog whose buttons do not fit in one row now wraps them.
 - `mp config init` and `mp config add-account` answered through a pipe stop with "stdin closed before the setup was answered" once their answers run out, and give up at a refused probe's "Retry? [Y/n]", where they took the end of the pipe for Enter, retried the probe in a loop and filled the daemon's logs.
 - Desktop: cancelling the sync of a calendar-only account says it stopped waiting and the calendar sync finishes in the daemon, as `mp sync` and the TUI do, where it said the sync was cancelled; `account.list` now says which accounts are calendar-only (PERSO-339).
 - A draft whose frontmatter is not valid YAML is reported with the YAML parser's reason and its line in the file, and a key written twice is named with the line of its second copy, in the CLI, the TUI, the desktop app and the daemon's `draft.invalid` diagnostic, instead of "invalid type: null, expected struct EmailFrontmatter".

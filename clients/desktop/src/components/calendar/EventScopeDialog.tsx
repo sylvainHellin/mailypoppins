@@ -41,7 +41,7 @@ export function EventScopeDialog({ dialog, onOpenChange }: EventScopeDialogProps
   const remove = dialog?.remove ?? false;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent initialFocus={occurrenceRef} showCloseButton={false} data-slot="event-scope">
+      <DialogContent initialFocus={occurrenceRef} showCloseButton={false} data-slot="event-scope" className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{remove ? "Cancel or delete a recurring event" : "Edit a recurring event"}</DialogTitle>
           <DialogDescription className="break-words">
