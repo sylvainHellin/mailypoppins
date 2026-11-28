@@ -643,7 +643,14 @@ Status: accepted
 
 ## 2026-11-28 - The provider of the hellin.me mail and personal calendar is not chosen yet (PERSO-254)
 
-Why: Sylvain chose neither OVH Zimbra nor mailbox.org for now, and asked why phase 4 has to wait for the choice.
+Why: Sylvain chose neither OVH Zimbra nor mailbox.org for now; phase 4 is built without waiting for the choice (next entry).
 Rejected, for now: mailbox.org Standard; OVH Zimbra Starter.
 Source: report page 2026-11-12_calendar-and-open-tickets, comment export of 2026-11-28.
+Status: accepted
+
+## 2026-11-28 - CalDAV phase 4 is built now as a generic backend, tested against the OVH Zimbra mailboxes, with libdav, rrule and calcard or icalendar approved (PERSO-257)
+
+Why: the backend is generic CalDAV (D4 of the calendar plan) and needs no provider choice; assistant@mailypoppins.com and info@mailypoppins.com are Zimbra mailboxes, whose CalDAV advertises server scheduling (a read-only probe of 2026-11-28), so it is built and checked there and then on whichever provider holds hellin.me.
+Rejected: waiting for the provider choice of PERSO-254.
+Source: chat, 2026-11-28.
 Status: accepted
