@@ -1887,7 +1887,9 @@ fn a_pass_with_no_verdict_beside_an_unreached_recipient_is_parked_and_not_retrie
 
 /// A pass that reaches no server a day after the send was queued parks the
 /// row as failed, as such a pass always did: nothing leaves more than a day
-/// after it was written.
+/// after it was written. The row says its retries stopped, which is what
+/// every client tells the user, and `mp outbox retry` takes that back, so the
+/// pass the retry starts records its own end.
 #[test]
 fn a_pass_that_reached_no_server_a_day_after_queueing_parks_the_row() {
     let account = Account::new();
@@ -1907,6 +1909,17 @@ fn a_pass_that_reached_no_server_a_day_after_queueing_parks_the_row() {
             .is_some_and(|e| e.contains("nothing was sent")),
         "{:?}",
         row.last_error
+    );
+    assert!(row.retry_stopped(), "the clients say the retries stopped");
+    assert!(envelope_of(&account, id).retry_stopped.is_some());
+
+    outbox::retry(&store, id).unwrap();
+
+    assert_eq!(state_of(&account, id), OutboxState::PendingSend);
+    assert_eq!(
+        envelope_of(&account, id).retry_stopped,
+        None,
+        "the retried row's retries have not stopped"
     );
 }
 
