@@ -510,6 +510,7 @@ When the daemon arms a hold, the send's card counts down in the activity area an
 - "Send cancelled", after a cancel from this window, another window or the TUI; the draft stays approved.
 - "Failed: <reason>", when the operation failed, with the daemon's reason, or when every recipient was refused.
 - "Partly delivered: <address (reason)>, …", when some recipients were refused (`SND-08`); never a plain failure, since the others have the message.
+- "Not sent yet: the outbox retries it on its own, until <minute>, 24 hours after it was queued", in the partial tone, when the send reached no server and the daemon sends it again once it answers (PERSO-330, the outcome's `retry_until`).
 - "Sent N, failed M" for `cX`, or "No approved emails found" for an empty batch; each draft that failed or went to only some recipients is a row of an alert notice with the same headline.
 
 With no hold (`email.send_hold_secs = 0`) no card shows, and the same words come as a notice: "Sent" among the applied notices, a failure or a partial delivery as an alert.
@@ -564,12 +565,18 @@ Each row shows a state chip, its id, when it last moved in local time, and its `
 | State | Chip | Retry |
 |---|---|---|
 | `pending_send` | Queued | no |
+| `pending_send` with `retry_at` | Retrying | no |
 | `failed` | Failed | yes |
 | `sent_pending_append` | Sent, copy owed | yes |
 | `done` with `partial` | Partly delivered | no |
 
 Under it come the lines `mp outbox list` indents: "Sent copy owed to <mailbox>" or "Sent copy goes to <mailbox>", "Never submitted; the next sync sends it" for a row that never reached the transport, "Never delivered to <address> (<reason>)" per refused recipient, "Still to deliver to <addresses>" unless the row is `done`, and the last error, labelled "Outcome" on a partial row.
 A partly delivered row never reads as a failure (`SND-08`): its chip, its label and its note name the recipients who did not get it, and the others did.
+
+A send whose last pass never reached the server (the lookup, the connect or the TLS handshake failed) is sent again by the daemon's drains for 24 hours after it was queued (PERSO-330).
+Its row reads Retrying, in the partial chip's warning tone, and its note "Retrying on its own, next try after <minute>, until <minute>, 24 hours after it was queued" replaces the never-submitted one; "next try with the next sync" once its backoff is over.
+Once the day is over the daemon parks it: the row reads Failed with "Stopped retrying 24 hours after it was queued, the server still out of reach, so nothing was sent: Retry sends it", its Retry asks with no warning, and the first read of that outbox in a window says it once as an alert, "Outbox row N stopped retrying 24 hours after it was queued, the server still out of reach, so nothing was sent: Retry (R) in the outbox sends it" (`state.retryStopsTold` keeps the rows said).
+The words come from `src/app/outboxRetry.ts`, which mirrors `mp_client::format`'s.
 
 ### Retry and discard
 
