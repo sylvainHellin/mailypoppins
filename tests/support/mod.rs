@@ -45,7 +45,7 @@
 //! it for a counted number of passes (PERSO-222); the runtime suite and the
 //! library's unit tests include it by path.
 //! [`closed_port`] holds a localhost port nothing listens on, which refuses
-//! every connect and which no other bind takes while the guard lives
+//! every connect and which no bind of port 0 hands out while the guard lives
 //! (PERSO-342); the config suite and the library's unit tests include it by
 //! path.
 

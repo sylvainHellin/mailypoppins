@@ -27,7 +27,7 @@ For a smoother experience, stick with the default `encrypted-file` backend until
 cargo test --workspace
 ```
 
-All tests run offline in a few seconds.
+All tests run offline in a few seconds, except the first run on a machine, which builds the parity oracle into `~/.cache/mp-oracle` and downloads the crates of the `pre-daemon` tag it needs.
 See `AGENTS.md` for the testing conventions.
 
 ## Troubleshooting

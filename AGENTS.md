@@ -19,7 +19,7 @@ A bug report that names no client may be about the desktop app as much as the TU
 
 ```sh
 cargo install --path .                     # install / reinstall, run after every code change
-cargo test --workspace                     # offline, the whole tree including the daemon
+cargo test --workspace                     # the whole tree including the daemon; offline once the parity oracle is built
 cargo insta review                         # approve markdown_to_html snapshot diffs
 ```
 

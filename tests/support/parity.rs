@@ -30,7 +30,8 @@
 //!
 //! Resolution order, once per process ([`oracle_bin`]):
 //!
-//! 1. `$MP_ORACLE_BIN`, if it names an existing file. CI and bisects set this.
+//! 1. `$MP_ORACLE_BIN`, if it names an existing file. A bisect sets this;
+//!    CI does not, and builds the oracle by step 3.
 //! 2. `~/.cache/mp-oracle/pre-daemon/mp`, if it is already there.
 //! 3. A build of the `pre-daemon` tag, into that path.
 //!
