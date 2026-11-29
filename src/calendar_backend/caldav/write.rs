@@ -95,10 +95,15 @@ fn no_address() -> anyhow::Error {
 }
 
 /// Change the master of `calendar` as `patch` says: the single event, or
-/// the whole series. A new time for a series drops its overrides and
-/// `EXDATE`s, which named occurrences of the old times; any other change
-/// reaches each override in the fields it still shares with the master
-/// ([`following`]), so an occurrence keeps only what was changed on it.
+/// the whole series. A series keeps its exceptions (its `EXDATE`s and its
+/// overrides, which name occurrences by their original start) as far as
+/// the new time and rule place the same occurrences ([`Carry`]): a new end
+/// keeps them, a start moved within its day under the same rule moves them
+/// with it, and a new rule or a start on another day drops them. An
+/// override still at its occurrence's time takes the occurrence's new
+/// time; any other change reaches each override in the fields it still
+/// shares with the master ([`following`]), so an occurrence keeps only
+/// what was changed on it.
 pub fn patch_master(
     calendar: &mut Component,
     patch: &EventPatch,
@@ -109,16 +114,9 @@ pub fn patch_master(
     let at = master_index(calendar)?;
     let mut part = calendar.components.remove(at);
     let before = part.clone();
-    let retimed = match &patch.time {
-        Some(time) => event::time_of(&part, host).map_or(true, |held| held != *time),
-        None => false,
-    };
     apply(calendar, &mut part, patch, organizer, host, now)?;
-    if retimed && event::repeats(&part) {
-        part.remove("EXDATE");
-        calendar
-            .components
-            .retain(|c| !(c.name == "VEVENT" && c.prop("RECURRENCE-ID").is_some()));
+    if event::repeats(&part) {
+        carry_exceptions(calendar, &before, &mut part, organizer, host, now);
     }
     for index in 0..calendar.components.len() {
         let held = &calendar.components[index];
@@ -138,6 +136,187 @@ pub fn patch_master(
         .components
         .insert(at.min(calendar.components.len()), part);
     Ok(())
+}
+
+/// What a change of a series' master does to the originals its exceptions
+/// name: the occurrence of each original before the change is the one of
+/// [`Carry::moved`] after it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Carry {
+    /// The start and the rule are unchanged: every occurrence keeps its
+    /// original.
+    Keep,
+    /// The start moved within its day under the same rule: each occurrence
+    /// keeps its day and moves by the same wall time `by`, read in the zone
+    /// `from` of the old start and written in the zone `to` of the new one.
+    Shift { from: Tz, to: Tz, by: Duration },
+    /// The rule changed, or the start moved to another day, where a rule
+    /// with `BYDAY` or `BYMONTHDAY` places other days: the old originals
+    /// name nothing the new series is sure to place.
+    Drop,
+}
+
+impl Carry {
+    /// How the master `after`, changed from `before`, carries the
+    /// originals.
+    fn of(before: &Component, after: &Component, host: Tz) -> Carry {
+        if !same_rule(before, after, host) {
+            return Carry::Drop;
+        }
+        let start = |part: &Component| part.prop("DTSTART").and_then(DateValue::of);
+        let (Some(old), Some(new)) = (start(before), start(after)) else {
+            return Carry::Drop;
+        };
+        if old == new {
+            return Carry::Keep;
+        }
+        let local = |value: &DateValue| match value {
+            DateValue::Date(_) => None,
+            DateValue::Utc(at) => Some(at.naive_utc()),
+            DateValue::Zoned(at, _) | DateValue::Floating(at) => Some(*at),
+        };
+        // A rule that places hours of its own does not move with the start.
+        let by_time = after.value("RRULE").is_some_and(|rule| {
+            rule.split(';').any(|part| {
+                let key = part.split('=').next().unwrap_or_default().trim();
+                ["BYHOUR", "BYMINUTE", "BYSECOND"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+            })
+        });
+        match (local(&old), local(&new), old.zone(host), new.zone(host)) {
+            (Some(was), Some(is), Some(from), Some(to)) if was.date() == is.date() && !by_time => {
+                Carry::Shift {
+                    from,
+                    to,
+                    by: is - was,
+                }
+            }
+            _ => Carry::Drop,
+        }
+    }
+
+    /// The original after the change of the one `original` named before.
+    fn moved(self, original: Original) -> Original {
+        match (self, original) {
+            (Carry::Shift { from, to, by }, Original::At(at)) => Original::At(ical::local_instant(
+                to,
+                at.with_timezone(&from).naive_local() + by,
+            )),
+            _ => original,
+        }
+    }
+}
+
+/// Whether the master `after` repeats by the rule `before` did: the same
+/// `RRULE`, or one the model reads as the same ([`Recurrence::same_rule`]),
+/// as a client that states the rule again writes it.
+fn same_rule(before: &Component, after: &Component, host: Tz) -> bool {
+    let rule = |part: &Component| -> Option<(String, Option<Recurrence>)> {
+        let raw = part.value("RRULE")?;
+        let read = event::time_of(part, host).ok().and_then(|time| {
+            let zone = time.zone();
+            let first = crate::calendar_write::first_day(&time, zone.unwrap_or(host));
+            Recurrence::from_rrule(raw, zone.unwrap_or(chrono_tz::UTC))
+                .map(|rule| rule.anchored(first))
+        });
+        Some((raw.to_string(), read))
+    };
+    match (rule(before), rule(after)) {
+        (None, None) => true,
+        (Some((was, read_was)), Some((is, read_is))) => {
+            was == is
+                || read_was
+                    .zip(read_is)
+                    .is_some_and(|(was, is)| was.same_rule(&is))
+        }
+        _ => false,
+    }
+}
+
+/// Carry the exceptions of `calendar`'s series from its master `before`
+/// to `master`, the master changed and taken out of `calendar`, as
+/// [`Carry::of`] says: each `EXDATE`, `RDATE` (but a `PERIOD`) and
+/// `RECURRENCE-ID` moved to its new original, an override still at its
+/// occurrence's time given the occurrence's new time, each override
+/// changed stamped as `organizer`'s change; or every `EXDATE` and override
+/// dropped.
+fn carry_exceptions(
+    calendar: &mut Component,
+    before: &Component,
+    master: &mut Component,
+    organizer: Option<&str>,
+    host: Tz,
+    now: DateTime<Utc>,
+) {
+    let lengths = event::time_of(before, host)
+        .and_then(|was| Ok((was, event::time_of(master, host)?)))
+        .map(|(was, is)| (event::duration_of(&was), event::duration_of(&is)));
+    let carry = Carry::of(before, master, host);
+    let (Ok((was_long, is_long)), false) = (lengths, carry == Carry::Drop) else {
+        master.remove("EXDATE");
+        calendar
+            .components
+            .retain(|c| !(c.name == "VEVENT" && c.prop("RECURRENCE-ID").is_some()));
+        return;
+    };
+    if carry != Carry::Keep {
+        for name in ["EXDATE", "RDATE"] {
+            let (periods, values): (Vec<Property>, Vec<Property>) = master
+                .props(name)
+                .cloned()
+                .partition(|p| p.value.contains('/'));
+            let moved: Vec<Property> = values
+                .iter()
+                .flat_map(DateValue::list_of)
+                .map(|value| {
+                    let original = carry.moved(Original::of_value(&value, host));
+                    in_form_of(master, name, original, host)
+                })
+                .collect();
+            master.remove(name);
+            master.properties.extend(periods);
+            master.properties.extend(moved);
+        }
+    }
+    for held in calendar.components.iter_mut() {
+        if held.name != "VEVENT" {
+            continue;
+        }
+        let Some(original) = original_of(held, host) else {
+            continue;
+        };
+        let moved = carry.moved(original);
+        let at_occurrence = event::time_of(held, host)
+            .is_ok_and(|time| span(&time) == (original, end_of(original, was_long)));
+        if moved == original && !(at_occurrence && was_long != is_long) {
+            continue;
+        }
+        held.set(in_form_of(master, "RECURRENCE-ID", moved, host));
+        if at_occurrence {
+            held.remove("DURATION");
+            held.set(in_form_of(master, "DTSTART", moved, host));
+            held.set(in_form_of(master, "DTEND", end_of(moved, is_long), host));
+        }
+        stamp(held, organizer, now);
+    }
+}
+
+/// The original start and end of an event's time.
+fn span(time: &EventTime) -> (Original, Original) {
+    match time {
+        EventTime::Timed { start, end, .. } => (Original::At(*start), Original::At(*end)),
+        EventTime::AllDay { start, end } => (Original::Date(*start), Original::Date(*end)),
+    }
+}
+
+/// The end of an occurrence that starts at `start` and lasts `length`, an
+/// all-day one at least a day.
+fn end_of(start: Original, length: Duration) -> Original {
+    match start {
+        Original::Date(date) => Original::Date(date + Duration::days(length.num_days().max(1))),
+        Original::At(at) => Original::At(at + length),
+    }
 }
 
 /// The part of a series change `patch` the override `held` follows: each
@@ -384,13 +563,7 @@ fn override_index(calendar: &mut Component, original: Original, host: Tz) -> Res
         part.remove(name);
     }
     let start = in_form_of(master, "DTSTART", original, host);
-    let end = match original {
-        Original::Date(date) => {
-            let end = date + Duration::days(length.num_days().max(1));
-            in_form_of(master, "DTEND", Original::Date(end), host)
-        }
-        Original::At(at) => in_form_of(master, "DTEND", Original::At(at + length), host),
-    };
+    let end = in_form_of(master, "DTEND", end_of(original, length), host);
     let mut recurrence_id = start.clone();
     recurrence_id.name = "RECURRENCE-ID".into();
     part.properties.insert(0, recurrence_id);
@@ -479,8 +652,14 @@ fn apply(
         let time = event::time_of(part, host)?;
         part.set(Property::new("RRULE", rrule_of(rule, &time)));
     }
-    // Only the organizer's copy is an update the attendees get; an
-    // attendee changes its own reminder and free/busy without one.
+    stamp(part, organizer, now);
+    Ok(())
+}
+
+/// Stamp `part`, changed by `organizer`: only the organizer's copy is an
+/// update the attendees get, so its `SEQUENCE` is raised; an attendee
+/// changes its own reminder and free/busy without one.
+fn stamp(part: &mut Component, organizer: Option<&str>, now: DateTime<Utc>) {
     let own_copy = part
         .prop("ORGANIZER")
         .and_then(Property::address)
@@ -490,7 +669,6 @@ fn apply(
     } else {
         part.set(Property::new("DTSTAMP", ical::utc_value(now)));
     }
-    Ok(())
 }
 
 /// Raise `part`'s `SEQUENCE` and stamp its `DTSTAMP`.
@@ -1267,13 +1445,142 @@ mod tests {
         }
     }
 
-    /// A new time for a whole series drops the overrides and EXDATEs that
-    /// named the old times.
+    /// A daily series of four in Berlin at 03:00 with its third occurrence
+    /// taken out, its second renamed and its fourth moved to 05:00.
+    fn series_with_exceptions() -> Component {
+        ical::parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:daily\r\n\
+             DTSTART;TZID=Europe/Berlin:20261222T030000\r\n\
+             DTEND;TZID=Europe/Berlin:20261222T033000\r\nRRULE:FREQ=DAILY;COUNT=4\r\n\
+             EXDATE;TZID=Europe/Berlin:20261224T030000\r\nSEQUENCE:0\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:x\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261223T030000\r\n\
+             SUMMARY:renamed\r\nDTSTART;TZID=Europe/Berlin:20261223T030000\r\n\
+             DTEND;TZID=Europe/Berlin:20261223T033000\r\nSEQUENCE:0\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:x\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261225T030000\r\n\
+             SUMMARY:daily\r\nDTSTART;TZID=Europe/Berlin:20261225T050000\r\n\
+             DTEND;TZID=Europe/Berlin:20261225T053000\r\nSEQUENCE:0\r\nEND:VEVENT\r\n\
+             END:VCALENDAR\r\n",
+        )
+        .unwrap()
+    }
+
+    /// `patch` on [`series_with_exceptions`]: the resource written, and
+    /// each event read back in Berlin as its id key, summary and UTC span.
+    fn retimed(patch: &EventPatch) -> (String, Vec<(String, String, String, String)>) {
+        let mut calendar = series_with_exceptions();
+        patch_master(&mut calendar, patch, None, berlin(), at(2026, 11, 29, 1, 0)).unwrap();
+        let shown = read_in(&calendar, berlin())
+            .events
+            .iter()
+            .map(|e| {
+                let (start, end) = e.utc_interval(berlin());
+                (
+                    event::split_id(&e.id).1.unwrap_or_default().to_string(),
+                    e.summary.clone(),
+                    ical::utc_value(start),
+                    ical::utc_value(end),
+                )
+            })
+            .collect();
+        (calendar.to_ics(), shown)
+    }
+
+    fn berlin_time(day: u32, from: (u32, u32), to: (u32, u32)) -> EventPatch {
+        EventPatch {
+            time: Some(
+                EventTime::timed(
+                    at(2026, 12, day, from.0, from.1),
+                    at(2026, 12, day, to.0, to.1),
+                    "Europe/Berlin",
+                )
+                .unwrap(),
+            ),
+            ..Default::default()
+        }
+    }
+
+    fn shown(rows: &[(&str, &str, &str, &str)]) -> Vec<(String, String, String, String)> {
+        rows.iter()
+            .map(|(a, b, c, d)| (a.to_string(), b.to_string(), c.to_string(), d.to_string()))
+            .collect()
+    }
+
+    /// A new end for a series keeps its exceptions, and an occurrence
+    /// changed in other fields than its time takes the new length; a start
+    /// moved within its day moves every EXDATE and RECURRENCE-ID with it, so
+    /// the same occurrences stay out or changed, a moved one keeping its own
+    /// time.
     #[test]
-    fn a_new_series_time_drops_its_exceptions() {
-        let mut input = input();
-        input.attendees.clear();
-        input.recurrence = Some(Recurrence {
+    fn a_new_series_time_on_the_same_day_carries_its_exceptions() {
+        let (text, events) = retimed(&berlin_time(22, (2, 0), (2, 45)));
+        assert!(
+            text.contains("EXDATE;TZID=Europe/Berlin:20261224T030000\r\n"),
+            "{text}"
+        );
+        assert_eq!(
+            events,
+            shown(&[
+                (
+                    "20261222T020000Z",
+                    "daily",
+                    "20261222T020000Z",
+                    "20261222T024500Z"
+                ),
+                (
+                    "20261223T020000Z",
+                    "renamed",
+                    "20261223T020000Z",
+                    "20261223T024500Z"
+                ),
+                (
+                    "20261225T020000Z",
+                    "daily",
+                    "20261225T040000Z",
+                    "20261225T043000Z"
+                ),
+            ])
+        );
+
+        let (text, events) = retimed(&berlin_time(22, (2, 15), (2, 45)));
+        for line in [
+            "EXDATE;TZID=Europe/Berlin:20261224T031500\r\n",
+            "RECURRENCE-ID;TZID=Europe/Berlin:20261223T031500\r\n",
+            "RECURRENCE-ID;TZID=Europe/Berlin:20261225T031500\r\n",
+        ] {
+            assert!(text.contains(line), "{line} in {text}");
+        }
+        assert_eq!(
+            events,
+            shown(&[
+                (
+                    "20261222T021500Z",
+                    "daily",
+                    "20261222T021500Z",
+                    "20261222T024500Z"
+                ),
+                (
+                    "20261223T021500Z",
+                    "renamed",
+                    "20261223T021500Z",
+                    "20261223T024500Z"
+                ),
+                (
+                    "20261225T021500Z",
+                    "daily",
+                    "20261225T040000Z",
+                    "20261225T043000Z"
+                ),
+            ])
+        );
+    }
+
+    /// A series whose start moves to another day, or whose rule changes,
+    /// drops its overrides and EXDATEs: the rule then places other
+    /// occurrences than the ones they named. The same rule given again
+    /// keeps them.
+    #[test]
+    fn a_new_series_day_or_rule_drops_its_exceptions() {
+        let daily = |count| Recurrence {
             frequency: Frequency::Daily,
             interval: 1,
             weekdays: Vec::new(),
@@ -1283,31 +1590,32 @@ mod tests {
             first_day_of_week: None,
             start: None,
             until: None,
-            count: Some(3),
-        });
-        let now = at(2026, 11, 28, 22, 0);
-        let mut calendar = new_calendar(&input, "tx-1", "tx-1", None, berlin(), now).unwrap();
-        exclude(
-            &mut calendar,
-            Original::At(at(2026, 12, 23, 2, 0)),
-            berlin(),
-            now,
-        );
-        let patch = EventPatch {
-            time: Some(
-                EventTime::timed(
-                    at(2026, 12, 22, 3, 0),
-                    at(2026, 12, 22, 3, 30),
-                    "Europe/Berlin",
-                )
-                .unwrap(),
-            ),
-            ..Default::default()
+            count: Some(count),
         };
-        patch_master(&mut calendar, &patch, None, berlin(), now).unwrap();
-        let expanded = read(&calendar);
-        assert_eq!(expanded.events.len(), 3);
-        assert!(!calendar.to_ics().contains("EXDATE"));
+        let (text, events) = retimed(&berlin_time(21, (2, 0), (2, 30)));
+        assert!(
+            !text.contains("EXDATE") && !text.contains("RECURRENCE-ID"),
+            "{text}"
+        );
+        assert_eq!(events.len(), 4);
+        let (text, events) = retimed(&EventPatch {
+            recurrence: Some(daily(5)),
+            ..Default::default()
+        });
+        assert!(
+            !text.contains("EXDATE") && !text.contains("RECURRENCE-ID"),
+            "{text}"
+        );
+        assert_eq!(events.len(), 5);
+        let (text, events) = retimed(&EventPatch {
+            recurrence: Some(daily(4)),
+            ..Default::default()
+        });
+        assert!(
+            text.contains("EXDATE") && text.contains("RECURRENCE-ID"),
+            "{text}"
+        );
+        assert_eq!(events.len(), 3);
     }
 
     /// An answer sets the user's own PARTSTAT and the comment, and an
