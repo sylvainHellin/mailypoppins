@@ -4080,15 +4080,24 @@ fn an_answer_cut_off_by_the_daemon_going_away_says_how_to_check_it() {
 /// owe the iTIP the daemon mails, and [`SERVER`] on the fake SMTP and IMAP
 /// servers; `setup` makes what it tests of them.
 fn unscheduled_slice(setup: impl FnOnce(&WireServers)) -> Slice {
+    unscheduled_slice_with(|_| (), setup)
+}
+
+/// [`unscheduled_slice`] with the fake's spec changed by `spec`.
+fn unscheduled_slice_with(
+    spec: impl FnOnce(&mut Value),
+    setup: impl FnOnce(&WireServers),
+) -> Slice {
     Slice::start_wired_with(
         &[],
         |_| (),
         SERVER,
         |log| {
-            let mut spec: Value = serde_json::from_str(&fake_spec_with(log, false, Vec::new()))
+            let mut armed: Value = serde_json::from_str(&fake_spec_with(log, false, Vec::new()))
                 .expect("the fake's spec is JSON");
-            spec["owes_itip"] = json!(true);
-            spec.to_string()
+            armed["owes_itip"] = json!(true);
+            spec(&mut armed);
+            armed.to_string()
         },
         setup,
     )
@@ -4243,5 +4252,148 @@ async fn a_refused_invitation_on_a_server_that_does_not_schedule_still_settles_t
             .unwrap()
             .contains("no such user"),
         "{result}"
+    );
+}
+
+/// A write the server took owes its message even when the backend fails
+/// after it, as a CalDAV read-back GET can after a PUT that went through:
+/// the daemon mails what the write owes before it fails the operation, for
+/// a create, an update, a cancel and an answer (PERSO-348, review).
+#[tokio::test]
+async fn a_write_that_fails_after_the_server_took_it_still_mails_what_it_owes() {
+    let slice = unscheduled_slice_with(|spec| spec["fails_after_write"] = json!(true), |_| ());
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+
+    let failed = |status: &Value| {
+        assert_eq!(status["state"], "failed", "{status}");
+    };
+    let created = run_operation(
+        &mut conn,
+        "event.create",
+        json!({"account": SERVER, "event": meeting_input(), "transaction_id": "tx-lost"}),
+    )
+    .await;
+    failed(&created);
+    assert_eq!(
+        mailed(slice.wire()),
+        pairs(&[
+            ("REQUEST: Planning", "ada@example.com"),
+            ("REQUEST: Planning", "room-1@example.com"),
+        ])
+    );
+
+    // The event the create made, read into the cache by a sync.
+    let synced = run_operation(&mut conn, "calendar.rebuild", json!({"account": SERVER})).await;
+    succeeded(&synced);
+    let updated = run_operation(
+        &mut conn,
+        "event.update",
+        json!({"account": SERVER, "event": "fake-created-1", "fields": {"location": "Room 2"}}),
+    )
+    .await;
+    failed(&updated);
+    assert_eq!(
+        mailed(slice.wire())[2..],
+        pairs(&[
+            ("REQUEST: Planning", "ada@example.com"),
+            ("REQUEST: Planning", "room-1@example.com"),
+        ])
+    );
+
+    let cancelled = run_operation(
+        &mut conn,
+        "event.cancel",
+        json!({"account": SERVER, "event": "fake-created-1"}),
+    )
+    .await;
+    failed(&cancelled);
+    assert_eq!(
+        mailed(slice.wire())[4..],
+        pairs(&[
+            ("CANCEL: Planning", "ada@example.com"),
+            ("CANCEL: Planning", "room-1@example.com"),
+        ])
+    );
+
+    let answered = run_operation(
+        &mut conn,
+        "event.respond",
+        json!({"account": SERVER, "event": "ev-meeting", "response": "accept"}),
+    )
+    .await;
+    failed(&answered);
+    assert_eq!(
+        mailed(slice.wire())[6..],
+        pairs(&[("REPLY: Project review", "ada@example.com")])
+    );
+}
+
+/// A retry of a create whose first try the cache holds, on a server that
+/// does not schedule, reads what became of the invitation from the outbox
+/// row the first try left, recipient by recipient: the refused attendee
+/// stays refused rather than being reported invited. With no such row,
+/// the invitation never went out, and the retry reaches the server again
+/// and mails it; the same holds when the retry finds no cached event and
+/// adopts the server's (PERSO-348, review).
+#[tokio::test]
+async fn a_create_retry_reports_its_invitation_from_the_outbox_row() {
+    let slice = unscheduled_slice(|wire| refuse(wire, "ada@example.com", "550 5.1.1 no such user"));
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let create =
+        json!({"account": SERVER, "event": meeting_input(), "transaction_id": "tx-retried"});
+    let first = run_operation(&mut conn, "event.create", create.clone()).await;
+    let first = succeeded(&first).clone();
+    assert_eq!(first["invited"], json!(["room-1@example.com"]), "{first}");
+    let id = first["event"]["id"].as_str().unwrap().to_string();
+    let asked_once = asked(slice.wire()).len();
+
+    let cached = run_operation(&mut conn, "event.create", create.clone()).await;
+    let cached = succeeded(&cached).clone();
+    assert_eq!(cached["event"]["id"], id.as_str());
+    assert_eq!(cached["invited"], json!(["room-1@example.com"]), "{cached}");
+    let refused = cached["refused"].as_array().expect("the refused attendee");
+    assert_eq!(refused.len(), 1, "{cached}");
+    assert_eq!(refused[0]["address"], "ada@example.com");
+    assert!(
+        refused[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("no such user"),
+        "{cached}"
+    );
+    assert_eq!(asked(slice.wire()).len(), asked_once, "nothing sent again");
+
+    // Adopted from the server: the row's outcomes again.
+    let store = read_fixture::store(slice.root(), SERVER);
+    store
+        .conn()
+        .execute(
+            "DELETE FROM calendar_events WHERE account = ?1 AND event_id = ?2",
+            [SERVER, id.as_str()],
+        )
+        .unwrap();
+    let adopted = run_operation(&mut conn, "event.create", create.clone()).await;
+    let adopted = succeeded(&adopted).clone();
+    assert_eq!(
+        adopted["invited"],
+        json!(["room-1@example.com"]),
+        "{adopted}"
+    );
+    assert_eq!(
+        adopted["refused"][0]["address"], "ada@example.com",
+        "{adopted}"
+    );
+    assert_eq!(asked(slice.wire()).len(), asked_once, "nothing sent again");
+
+    // No outbox row: the invitation never went out, so the retry sends it.
+    store.conn().execute("DELETE FROM outbox", []).unwrap();
+    let resent = run_operation(&mut conn, "event.create", create).await;
+    let resent = succeeded(&resent).clone();
+    assert_eq!(resent["invited"], json!(["room-1@example.com"]), "{resent}");
+    assert!(
+        asked(slice.wire()).len() > asked_once,
+        "the invitation sent"
     );
 }

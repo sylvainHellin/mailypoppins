@@ -148,6 +148,13 @@ pub struct OwedItip {
     pub once: Option<String>,
 }
 
+/// The key a create's invitation is owed under ([`OwedItip::once`]), by
+/// its transaction id: the outbox row it leaves is what a retry of the
+/// create reads to tell what became of it.
+pub fn invitation_key(transaction_id: &str) -> String {
+    format!("calendar-create:{transaction_id}")
+}
+
 /// Why a backend call failed.
 #[derive(Debug)]
 pub enum CalendarBackendError {

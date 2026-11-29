@@ -19,9 +19,14 @@
 //!   "features": ["write", ...],
 //!   "series": [<SeriesInfo>...],
 //!   "free_busy": {"<address>": [<ScheduleItem>...]},
-//!   "owes_itip": false
+//!   "owes_itip": false,
+//!   "fails_after_write": false
 //! }
 //! ```
+//!
+//! `fails_after_write` fails every create, update, cancel and answer once
+//! the fake holds it and owes its message, as a CalDAV backend's read-back
+//! can fail after its write went through.
 //!
 //! `owes_itip` makes the fake a server that does not schedule, as a CalDAV
 //! one without `calendar-auto-schedule` (PERSO-348): a write that tells
@@ -220,6 +225,8 @@ struct FakeSpec {
     free_busy: HashMap<String, Vec<ScheduleItem>>,
     #[serde(default)]
     owes_itip: bool,
+    #[serde(default)]
+    fails_after_write: bool,
 }
 
 /// A calendar server with fixed contents that records every answer.
@@ -247,6 +254,10 @@ pub struct FakeCalendarBackend {
     owes_itip: bool,
     /// What the writes owe until the daemon takes it.
     owed: Arc<Mutex<Vec<OwedItip>>>,
+    /// Every create, update, cancel and answer fails once the fake holds
+    /// it and owes its message, as a CalDAV backend's read-back can fail
+    /// after its write went through.
+    fails_after_write: bool,
 }
 
 impl FakeCalendarBackend {
@@ -342,6 +353,7 @@ impl FakeCalendarBackend {
         fake.message_events = spec.message_events;
         fake.features = spec.features;
         fake.owes_itip = spec.owes_itip;
+        fake.fails_after_write = spec.fails_after_write;
         fake.state().series = spec.series;
         fake.state().free_busy = spec
             .free_busy
@@ -557,6 +569,14 @@ impl FakeCalendarBackend {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(recorded);
+        Ok(())
+    }
+
+    /// The failure of a write the fake holds, when it fails after them.
+    fn after_write(&self) -> BackendResult<()> {
+        if self.fails_after_write {
+            return Err(anyhow!("the fake lost its answer after the write").into());
+        }
         Ok(())
     }
 
@@ -997,7 +1017,8 @@ impl CalendarBackend for FakeCalendarBackend {
             comment,
             send_response,
             proposed_time: proposed,
-        })
+        })?;
+        self.after_write()
     }
 
     /// A read-only calendar refuses the create, as a server does; a create
@@ -1110,8 +1131,9 @@ impl CalendarBackend for FakeCalendarBackend {
             &event,
             &invited(&event),
             false,
-            Some(format!("fake-create:{transaction_id}")),
+            Some(super::invitation_key(transaction_id)),
         );
+        self.after_write()?;
         Ok(Written::Event(Box::new(event)))
     }
 
@@ -1162,6 +1184,7 @@ impl CalendarBackend for FakeCalendarBackend {
             event: event.to_string(),
             patch: patch.clone(),
         })?;
+        self.after_write()?;
         Ok(Written::Event(Box::new(updated)))
     }
 
@@ -1194,7 +1217,8 @@ impl CalendarBackend for FakeCalendarBackend {
         self.record_write(RecordedWrite::Cancel {
             event: event.to_string(),
             comment,
-        })
+        })?;
+        self.after_write()
     }
 
     async fn delete_event(&self, event: &str) -> BackendResult<()> {

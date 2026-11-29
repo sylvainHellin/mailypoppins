@@ -177,8 +177,8 @@ use mp_protocol::send::RecipientOutcome;
 use mp_protocol::RpcError;
 
 use crate::calendar_backend::{
-    backend_for, calendar_features, choose_backend, has_backend, preflight_scope, BackendChoice,
-    CalendarBackend, CalendarBackendError, OwedItip, Response, Written,
+    backend_for, calendar_features, choose_backend, has_backend, preflight_scope, AccountBackend,
+    BackendChoice, CalendarBackend, CalendarBackendError, OwedItip, Response, Written,
 };
 use crate::calendar_model::{
     window_for, Calendar, CalendarFeature, Event as CachedEvent, EventKind,
@@ -1996,9 +1996,12 @@ async fn change(work: ChangeWork, handle: OperationHandle) {
         }
         let (changed, mailed) = match change {
             Change::Update(patch) => {
-                let written = backend.update_event(&calendar, &id, &patch).await?;
-                let mailed = mail_owed(&account, backend.take_owed(), &email).await;
-                let changed = match written {
+                // What the write owes is mailed before any failure of the
+                // backend after it is passed on: it went out only once the
+                // server held the write.
+                let written = backend.update_event(&calendar, &id, &patch).await;
+                let mailed = mail_owed(&account, &backend, &email).await;
+                let changed = match written? {
                     Written::Event(event) if !series_scope => Changed::Updated(event),
                     Written::Series(series) if series_scope => Changed::SeriesUpdated(series),
                     Written::Event(event) => {
@@ -2019,10 +2022,12 @@ async fn change(work: ChangeWork, handle: OperationHandle) {
                 (changed, mailed)
             }
             Change::Cancel { comment } => {
-                backend.cancel_event(&id, comment).await?;
-                let mailed = mail_owed(&account, backend.take_owed(), &email).await;
-                // Who the cancellation mp mailed reached, when it mailed one.
-                let notified = mailed.told().unwrap_or(notified);
+                let cancelled = backend.cancel_event(&id, comment).await;
+                let mailed = mail_owed(&account, &backend, &email).await;
+                cancelled?;
+                // Who the cancellation mp mailed reached, when mp mails for
+                // the server.
+                let notified = mailed.told().map_or(notified, <[String]>::to_vec);
                 let removal = Removal {
                     method: method.to_string(),
                     notified,
@@ -2233,7 +2238,7 @@ async fn respond(work: RespondWork, handle: OperationHandle) {
         if !commit_point("event.respond", &token).await {
             return Ok(None);
         }
-        backend
+        let answered = backend
             .respond(
                 &answer_event,
                 response,
@@ -2241,8 +2246,9 @@ async fn respond(work: RespondWork, handle: OperationHandle) {
                 send_response,
                 proposed,
             )
-            .await?;
-        let mailed = mail_owed(&account, backend.take_owed(), &email).await;
+            .await;
+        let mailed = mail_owed(&account, &backend, &email).await;
+        answered?;
         let synced = async {
             let store = Store::open(crate::config::store_path(&account.name))?;
             let lock = crate::calendar_sync::account_lock(&account.name);
@@ -2270,10 +2276,10 @@ async fn respond(work: RespondWork, handle: OperationHandle) {
                 handle.announce(super::contact::contact_changed(&name, contacts));
             }
             // The reply mp mailed for a server that does not schedule, when
-            // the answer owed one.
+            // the answer sends one.
             let (via, delivered) = match mailed.told() {
-                Some(told) => ("imip", !told.is_empty()),
-                None => ("server", send_response),
+                Some(told) if send_response => ("imip", !told.is_empty()),
+                _ => ("server", send_response),
             };
             settle(
                 &handle,
@@ -2327,29 +2333,50 @@ async fn create(work: CreateWork, handle: OperationHandle) {
                 (event, same)
             })
         };
+        let connect = || async {
+            backend_for(&account).await?.ok_or_else(|| {
+                CalendarBackendError::from(anyhow::anyhow!(
+                    "{} has no calendar backend",
+                    account.name
+                ))
+            })
+        };
+        let mut connected = None;
         if let Some((event, true)) = &made {
-            return Ok::<_, CalendarBackendError>(Some((event.clone(), Mailed::default())));
+            if event.attendees.is_empty() {
+                return Ok::<_, CalendarBackendError>(Some((event.clone(), Mailed::default())));
+            }
+            let backend = connect().await?;
+            if let Some(mailed) = invitation_made(&store, &account, &backend, &tx).await? {
+                return Ok(Some((event.clone(), mailed)));
+            }
+            connected = Some(backend);
         }
-        let backend = backend_for(&account)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("{} has no calendar backend", account.name))?;
+        let backend = match connected {
+            Some(backend) => backend,
+            None => connect().await?,
+        };
         if !commit_point("event.create", &token).await {
             return Ok(None);
         }
         // A retry that changed the event a first try made patches it, as the
-        // backend adopts it on Graph's ErrorDuplicateTransactionId.
+        // backend adopts it on Graph's ErrorDuplicateTransactionId; one that
+        // did not, and whose invitation no outbox row holds, creates it
+        // again, which adopts the event and owes the invitation anew.
         let written = match &made {
-            Some((event, _)) => {
+            Some((event, false)) => {
                 backend
                     .update_event(&event.calendar, &event.id, &input.as_patch())
-                    .await?
+                    .await
             }
-            None => backend.create_event(&calendar, &input, &tx).await?,
+            _ => backend.create_event(&calendar, &input, &tx).await,
         };
-        // Mailed before the cache holds the event: a retry that finds it
-        // there writes and mails nothing, and one that does not adopts the
-        // resource and finds the invitation's outbox row.
-        let mailed = mail_owed(&account, backend.take_owed(), &email).await;
+        // Mailed before the cache holds the event, and before a failure of
+        // the backend after its write is passed on: a retry that finds the
+        // event there, or adopts the resource, finds the invitation's
+        // outbox row.
+        let mailed = mail_owed(&account, &backend, &email).await;
+        let written = written?;
         let lock = crate::calendar_sync::account_lock(&account.name);
         let _held = lock.lock().await;
         let event = match written {
@@ -2391,9 +2418,10 @@ async fn create(work: CreateWork, handle: OperationHandle) {
             }
             // Who took the invitation mp mailed for a server that does not
             // schedule, else every attendee, whom the server invites.
-            let invited = mailed
-                .told()
-                .unwrap_or_else(|| event.attendees.iter().map(|a| a.email.clone()).collect());
+            let invited = mailed.told().map_or_else(
+                || event.attendees.iter().map(|a| a.email.clone()).collect(),
+                <[String]>::to_vec,
+            );
             let unreached = mailed.unreached();
             let wired = Sourced {
                 event,
@@ -3011,14 +3039,17 @@ async fn send_itip(
 }
 
 /// What mp mailed for a write to a CalDAV server that does not schedule
-/// (PERSO-348), the messages it owed ([`OwedItip`]): nothing for a write
-/// that owed none.
+/// (PERSO-348), the messages it owed ([`OwedItip`]).
 #[derive(Default)]
 struct Mailed {
+    /// Whether mp mails what the backend's writes owe, as its server
+    /// leaves scheduling to the client: who was told is then who took the
+    /// messages, nobody for a write that owed none. Otherwise the server
+    /// told whoever it tells.
+    by_mp: bool,
     /// What the message about the change itself did, the invitation, the
-    /// update, the cancellation or the reply; `None` when the write owed
-    /// none, so the server told whoever it tells.
-    change: Option<Reached>,
+    /// update, the cancellation or the reply.
+    change: Reached,
     /// What the cancellation to the attendees the change drops did.
     dropped: Reached,
     /// How many contacts the index holds once the recipients were counted.
@@ -3026,17 +3057,17 @@ struct Mailed {
 }
 
 impl Mailed {
-    /// The addresses the message about the change took, when the write
-    /// owed one.
-    fn told(&self) -> Option<Vec<String>> {
-        self.change.as_ref().map(|change| change.told.clone())
+    /// The addresses the message about the change took, when mp mails
+    /// for the server; `None` when the server tells them itself.
+    fn told(&self) -> Option<&[String]> {
+        self.by_mp.then_some(self.change.told.as_slice())
     }
 
     /// Every recipient the messages did not reach, refused, queued or
     /// parked, as the results name them.
     fn unreached(&self) -> Reached {
         let mut all = Reached::default();
-        for reached in self.change.iter().chain([&self.dropped]) {
+        for reached in [&self.change, &self.dropped] {
             all.refused.extend(reached.refused.iter().cloned());
             all.queued.extend(reached.queued.iter().cloned());
             all.parked.extend(reached.parked.iter().cloned());
@@ -3045,18 +3076,23 @@ impl Mailed {
     }
 }
 
-/// Mail what a write owes and its server did not send ([`OwedItip`]), each
-/// message through the account's SMTP and the durable outbox, once the
-/// write is on the server: past the operation's commit point, so a cancel
-/// does not stop it, and judged recipient by recipient, never failing the
-/// write the server holds. A message owed under a key goes out once: a
-/// retry finds the outbox row the first try left ([`already_mailed`]).
+/// Mail what a write of `backend` owes and its server did not send
+/// ([`OwedItip`]), each message through the account's SMTP and the durable
+/// outbox, once the write is on the server: past the operation's commit
+/// point, so a cancel does not stop it, and judged recipient by recipient,
+/// never failing the write the server holds. A message owed under a key
+/// goes out once: a retry finds the outbox row the first try left
+/// ([`already_mailed`]).
 async fn mail_owed(
     account: &AccountConfig,
-    owed: Vec<OwedItip>,
+    backend: &AccountBackend,
     email: &crate::config::EmailSettings,
 ) -> Mailed {
-    let mut mailed = Mailed::default();
+    let owed = backend.take_owed();
+    let mut mailed = Mailed {
+        by_mp: !owed.is_empty() || matches!(backend.leaves_scheduling().await, Ok(true)),
+        ..Mailed::default()
+    };
     if owed.is_empty() {
         return mailed;
     }
@@ -3073,14 +3109,10 @@ async fn mail_owed(
         if owed.dropped {
             mailed.dropped.extend(reached);
         } else {
-            mailed
-                .change
-                .get_or_insert_with(Reached::default)
-                .extend(reached);
+            mailed.change.extend(reached);
         }
     }
-    let told =
-        mailed.told().is_some_and(|told| !told.is_empty()) || !mailed.dropped.told.is_empty();
+    let told = !mailed.change.told.is_empty() || !mailed.dropped.told.is_empty();
     if told {
         mailed.contacts = crate::contacts::hooks::bump_owed_sends(account);
     }
@@ -3118,42 +3150,106 @@ async fn mail_one(
     }
 }
 
-/// What became of `message`, owed under `key`, when a first try sent it:
-/// its outbox row told its recipients (or holds them for its copy's
-/// filing), waits to send it, or is parked for a human, who may find it
-/// delivered; `None` when no row holds it, or the one that does failed
-/// with proof that nothing went out, so it is sent now.
+/// What became of `message`, owed under `key`, when a first try sent it,
+/// read from the outbox row it left ([`row_reached`]); `None` when no row
+/// holds it, or the one that does failed with proof that nothing went out,
+/// so it is sent now.
 fn already_mailed(
     account: &AccountConfig,
     key: &str,
     message: &crate::invite::ItipMessage,
 ) -> Option<Reached> {
-    use crate::outbox::OutboxState;
     let store = Store::open(crate::config::store_path(&account.name)).ok()?;
     let row = crate::outbox::newest_for_draft(&store, &account.name, key).ok()??;
-    let held = |why: String| recipients_of(message, &anyhow::anyhow!(why));
-    Some(match row.state {
-        OutboxState::Done | OutboxState::SentPendingAppend => Reached {
-            told: addresses_of(message),
-            ..Reached::default()
-        },
-        OutboxState::PendingSend => Reached {
-            queued: held(format!(
-                "a first try queued it as outbox row {}, which sends it",
-                row.id
-            )),
-            ..Reached::default()
-        },
-        OutboxState::Failed if row.submission_started_at.is_some() => Reached {
-            parked: held(format!(
-                "a first try's send of it, outbox row {}, is parked: mp outbox retry {} sends \
-                 it again",
-                row.id, row.id
-            )),
-            ..Reached::default()
-        },
-        OutboxState::Failed => return None,
-    })
+    row_reached(&row, &addresses_of(message))
+}
+
+/// What the create `tx` a first try made did with its invitation, for a
+/// retry that finds the event in the cache: on a server that schedules,
+/// the server invited every attendee; on one that leaves it to mp, the
+/// outbox row the invitation left under its key ([`row_reached`]). `None`
+/// when no row holds it, or the one that does failed with proof that
+/// nothing went out: the retry then creates the event again, which adopts
+/// it and owes the invitation anew.
+async fn invitation_made(
+    store: &Store,
+    account: &AccountConfig,
+    backend: &AccountBackend,
+    tx: &str,
+) -> Result<Option<Mailed>, CalendarBackendError> {
+    if !backend.leaves_scheduling().await? {
+        return Ok(Some(Mailed::default()));
+    }
+    let key = crate::calendar_backend::invitation_key(tx);
+    let Some(row) = crate::outbox::newest_for_draft(store, &account.name, &key)? else {
+        return Ok(None);
+    };
+    Ok(row_reached(&row, &[]).map(|change| Mailed {
+        by_mp: true,
+        change,
+        ..Mailed::default()
+    }))
+}
+
+/// What the outbox row of a message a first try sent did, recipient by
+/// recipient, as its envelope records them: a recipient it delivered to
+/// was told and one the server refused for good is `refused` with the
+/// server's reason; any other is told once the row went out, `queued`
+/// while it waits to send and `parked` once it waits for a human, who may
+/// find it delivered. `recipients` stand in for an envelope the row no
+/// longer reads. `None` for a row that failed with proof that nothing went
+/// out, which is sent again.
+fn row_reached(row: &crate::outbox::OutboxRow, recipients: &[String]) -> Option<Reached> {
+    use crate::outbox::OutboxState;
+    if row.state == OutboxState::Failed && row.submission_started_at.is_none() {
+        return None;
+    }
+    let envelope = row.envelope.clone().unwrap_or_default();
+    let listed: Vec<(String, String)> = if envelope.recipients.is_empty() {
+        recipients
+            .iter()
+            .map(|address| (address.clone(), "To".to_string()))
+            .collect()
+    } else {
+        envelope
+            .recipients
+            .iter()
+            .map(|(address, role)| (address.clone(), role.to_string()))
+            .collect()
+    };
+    let mut reached = Reached::default();
+    for (address, role) in listed {
+        let outcome = |error: String| RecipientOutcome {
+            address: address.clone(),
+            role: role.clone(),
+            delivered: false,
+            error: Some(error),
+            nothing_sent: envelope.is_unsent(&address),
+        };
+        if envelope.is_delivered(&address) {
+            reached.told.push(address);
+        } else if let Some((_, reason)) = envelope
+            .rejected
+            .iter()
+            .find(|(refused, _)| refused.trim().eq_ignore_ascii_case(address.trim()))
+        {
+            reached.refused.push(outcome(reason.clone()));
+        } else {
+            match row.state {
+                OutboxState::Done | OutboxState::SentPendingAppend => reached.told.push(address),
+                OutboxState::PendingSend => reached.queued.push(outcome(format!(
+                    "a first try queued it as outbox row {}, which sends it",
+                    row.id
+                ))),
+                OutboxState::Failed => reached.parked.push(outcome(format!(
+                    "a first try's send of it, outbox row {}, is parked: mp outbox retry {} \
+                     sends it again",
+                    row.id, row.id
+                ))),
+            }
+        }
+    }
+    Some(reached)
 }
 
 /// One recipient a submission did not reach, with the reason the server

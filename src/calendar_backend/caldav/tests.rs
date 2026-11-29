@@ -1401,7 +1401,7 @@ async fn a_create_on_a_server_that_does_not_schedule_owes_the_invitation() {
     assert_eq!(owed.message.to.as_deref(), Some("info@mailypoppins.com"));
     assert_eq!(owed.message.subject, "mp test invite");
     assert!(!owed.dropped);
-    assert_eq!(owed.once.as_deref(), Some("caldav-create:tx 1"));
+    assert_eq!(owed.once.as_deref(), Some("calendar-create:tx 1"));
     for line in [
         "METHOD:REQUEST\r\n",
         "UID:tx_201\r\n",

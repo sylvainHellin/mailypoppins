@@ -1194,7 +1194,7 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         self.owe(invitation.map(|message| OwedItip {
             message,
             dropped: false,
-            once: Some(format!("caldav-create:{transaction_id}")),
+            once: Some(super::invitation_key(transaction_id)),
         }));
         self.written(&found, &calendar.id, &href, None).await
     }
