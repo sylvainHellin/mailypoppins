@@ -731,7 +731,9 @@ fn set_time(calendar: &mut Component, part: &mut Component, time: &EventTime, ho
 }
 
 /// The attendees of `part` as `wanted` says: one who stays keeps the
-/// answer the server holds, a new one is asked for one.
+/// parameters the server holds, its answer and its kind (`CUTYPE=ROOM`,
+/// `GROUP`) included, its `ROLE` changed only when its role is, and a new
+/// one is asked for an answer.
 fn set_attendees(part: &mut Component, wanted: &[AttendeeInput]) {
     let held: Vec<Property> = part.props("ATTENDEE").cloned().collect();
     part.remove("ATTENDEE");
@@ -757,18 +759,30 @@ fn set_attendees(part: &mut Component, wanted: &[AttendeeInput]) {
         {
             property.set_param("CN", name);
         }
-        match attendee.role {
-            AttendeeRole::Required => {
-                property.set_param("ROLE", "REQ-PARTICIPANT");
-                property.remove_param("CUTYPE");
-            }
-            AttendeeRole::Optional => {
-                property.set_param("ROLE", "OPT-PARTICIPANT");
-                property.remove_param("CUTYPE");
-            }
-            AttendeeRole::Resource => {
-                property.set_param("ROLE", "NON-PARTICIPANT");
-                property.set_param("CUTYPE", "RESOURCE");
+        let is_resource = property.param("CUTYPE").is_some_and(|kind| {
+            ["ROOM", "RESOURCE"]
+                .iter()
+                .any(|r| kind.eq_ignore_ascii_case(r))
+        });
+        if kept.and_then(event::attendee_of).map(|held| held.role) != Some(attendee.role) {
+            match attendee.role {
+                AttendeeRole::Required | AttendeeRole::Optional => {
+                    let role = if attendee.role == AttendeeRole::Required {
+                        "REQ-PARTICIPANT"
+                    } else {
+                        "OPT-PARTICIPANT"
+                    };
+                    property.set_param("ROLE", role);
+                    if is_resource {
+                        property.remove_param("CUTYPE");
+                    }
+                }
+                AttendeeRole::Resource => {
+                    property.set_param("ROLE", "NON-PARTICIPANT");
+                    if !is_resource {
+                        property.set_param("CUTYPE", "RESOURCE");
+                    }
+                }
             }
         }
         part.properties.push(property);
@@ -1617,6 +1631,83 @@ mod tests {
             "{text}"
         );
         assert_eq!(events.len(), 3);
+    }
+
+    /// An attendee who stays keeps the parameters the server holds: a room
+    /// stays a room and a group a group, and a role changed on a group
+    /// changes its ROLE alone.
+    #[test]
+    fn an_attendee_who_stays_keeps_its_parameters() {
+        let mut calendar = ical::parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:rooms\r\n\
+             DTSTART:20261222T020000Z\r\nDTEND:20261222T023000Z\r\n\
+             ORGANIZER:mailto:assistant@mailypoppins.com\r\n\
+             ATTENDEE;CUTYPE=ROOM;ROLE=NON-PARTICIPANT;PARTSTAT=ACCEPTED:mailto:room@x.org\r\n\
+             ATTENDEE;CUTYPE=GROUP;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION:mailto:team@x.org\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+        .unwrap();
+        let attendee = |email: &str, role| AttendeeInput {
+            email: email.into(),
+            name: None,
+            role,
+        };
+        let patch = EventPatch {
+            attendees: Some(vec![
+                attendee("room@x.org", AttendeeRole::Resource),
+                attendee("team@x.org", AttendeeRole::Optional),
+                attendee("info@mailypoppins.com", AttendeeRole::Resource),
+            ]),
+            ..Default::default()
+        };
+        patch_master(
+            &mut calendar,
+            &patch,
+            &me(),
+            berlin(),
+            at(2026, 11, 29, 1, 0),
+        )
+        .unwrap();
+        let (master, _) = parts(&calendar);
+        let params = |address: &str| -> Vec<(String, String)> {
+            master
+                .unwrap()
+                .props("ATTENDEE")
+                .find(|p| p.address().as_deref() == Some(address))
+                .unwrap()
+                .params
+                .clone()
+        };
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        assert_eq!(
+            params("room@x.org"),
+            pairs(&[
+                ("CUTYPE", "ROOM"),
+                ("ROLE", "NON-PARTICIPANT"),
+                ("PARTSTAT", "ACCEPTED")
+            ])
+        );
+        assert_eq!(
+            params("team@x.org"),
+            pairs(&[
+                ("CUTYPE", "GROUP"),
+                ("ROLE", "OPT-PARTICIPANT"),
+                ("PARTSTAT", "NEEDS-ACTION")
+            ])
+        );
+        assert_eq!(
+            params("info@mailypoppins.com"),
+            pairs(&[
+                ("PARTSTAT", "NEEDS-ACTION"),
+                ("RSVP", "TRUE"),
+                ("ROLE", "NON-PARTICIPANT"),
+                ("CUTYPE", "RESOURCE")
+            ])
+        );
     }
 
     /// A meeting the user organizes under another of its addresses is the

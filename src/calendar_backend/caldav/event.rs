@@ -650,7 +650,9 @@ fn person_of(property: &Property) -> Option<Person> {
     })
 }
 
-fn attendee_of(property: &Property) -> Option<Attendee> {
+/// An `ATTENDEE` as the model's attendee; `None` for another scheme than
+/// `mailto`.
+pub fn attendee_of(property: &Property) -> Option<Attendee> {
     let person = person_of(property)?;
     let upper = |name: &str| property.param(name).map(str::to_ascii_uppercase);
     let role = match (upper("CUTYPE").as_deref(), upper("ROLE").as_deref()) {
