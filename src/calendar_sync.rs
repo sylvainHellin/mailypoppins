@@ -27,6 +27,7 @@ use log::{info, warn};
 
 use crate::calendar_backend::{backend_for, BackendResult, CalendarBackend, CalendarBackendError};
 use crate::calendar_model::{window_for, EventId};
+use crate::catalogue::FolderRole;
 use crate::config::AccountConfig;
 use crate::store::calendar as cache;
 use crate::store::Store;
@@ -121,7 +122,13 @@ pub async fn poll_account(account: &AccountConfig, now: DateTime<Utc>) -> Polled
         let _held = lock.lock().await;
         let report = sync_account(&store, &backend, name, now).await?;
         let blobs = crate::store::BlobStore::for_account(name);
-        if apply_mailed_itip(&store, &blobs, &backend, name).await? == 0 {
+        let catalogue = crate::catalogue::Catalogue::from_store(&store, account);
+        let skipped: Vec<String> = [FolderRole::Junk, FolderRole::Trash]
+            .into_iter()
+            .filter_map(|role| catalogue.role(role))
+            .map(|folder| folder.key.clone())
+            .collect();
+        if apply_mailed_itip(&store, &blobs, &backend, name, &skipped).await? == 0 {
             return Ok(Some(report));
         }
         // The copies the messages changed, read back into the cache.
@@ -283,6 +290,65 @@ static HANDLED_ITIP: LazyLock<Mutex<HashSet<HandledItip>>> = LazyLock::new(Mutex
 /// `SEQUENCE` and `DTSTAMP`.
 type HandledItip = (String, String, Option<String>, String, String, u32, String);
 
+/// The mails whose sender does not speak for their iTIP message, by account
+/// and row, which the pass logged once this run of the daemon
+/// ([`sender_mismatch`]).
+static LOGGED_MISMATCH: LazyLock<Mutex<HashSet<(String, i64)>>> = LazyLock::new(Mutex::default);
+
+/// Why the mail `invite` is not one its iTIP message's author sent, or
+/// `None` when it is: an organizer's update or cancellation comes from its
+/// `ORGANIZER` or from the address its `SENT-BY` names, an attendee's reply
+/// from `replier`, the attendee it answers for, and one of the addresses
+/// the mail's `From` names must be that one, whatever its case.
+///
+/// This is the check of the pass that writes a message into a server
+/// calendar ([`apply_mailed_itip`]) alone, never of the fold that shows an
+/// invitation row, which a mailing list or a calendar service that
+/// rewrites `From` must not hide. The store keeps no `Sender` header, so
+/// a delegate's mail passes through its `SENT-BY` only.
+fn sender_mismatch(invite: &crate::reconcile::InviteMessage, replier: &str) -> Option<String> {
+    let senders = invite
+        .from
+        .as_deref()
+        .map(crate::parse::mailbox_addresses)
+        .unwrap_or_default();
+    let authors: Vec<&str> = if replier.is_empty() {
+        invite
+            .parsed
+            .organizer
+            .iter()
+            .chain(&invite.parsed.organizer_sent_by)
+            .map(|address| address.trim())
+            .collect()
+    } else {
+        vec![replier]
+    };
+    let speaks = senders.iter().any(|sender| {
+        authors
+            .iter()
+            .any(|author| sender.eq_ignore_ascii_case(author))
+    });
+    if speaks {
+        return None;
+    }
+    let from = match senders.as_slice() {
+        [] => "no address".to_string(),
+        senders => senders.join(", "),
+    };
+    let author = if replier.is_empty() {
+        "its organizer"
+    } else {
+        "the attendee it answers for"
+    };
+    let named = match authors.as_slice() {
+        [] => "nobody".to_string(),
+        authors => authors.join(" or "),
+    };
+    Some(format!(
+        "its mail comes from {from}, not from {author}, {named}"
+    ))
+}
+
 /// Bring the iTIP messages that came by mail into the calendar, when
 /// `backend`'s server leaves them to the client (a CalDAV server without
 /// `calendar-auto-schedule`, PERSO-348): the attendees' replies into the
@@ -291,7 +357,10 @@ type HandledItip = (String, String, Option<String>, String, String, u32, String)
 /// holds ([`CalendarBackend::apply_organizer_change`]); how many changed a
 /// copy.
 ///
-/// The account's own mail in Sent is left out. The winner per event and
+/// The account's own mail in Sent is left out, and so is the mail in the
+/// folders `skipped` names (the account's Junk and Trash) and a mail whose
+/// sender does not speak for its message ([`sender_mismatch`]), which stays
+/// an invitation row and is logged once. The winner per event and
 /// occurrence, and per attendee for a reply, is the message of the highest
 /// `(SEQUENCE, DTSTAMP)`, and it goes to the backend only while the cache
 /// says it would change something: a reply while the cache shows that
@@ -304,6 +373,7 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
     blobs: &crate::store::BlobStore,
     backend: &B,
     account: &str,
+    skipped: &[String],
 ) -> BackendResult<usize> {
     use crate::reconcile::{occurrence_key, InviteMessage};
     if !backend.leaves_scheduling().await? {
@@ -313,7 +383,10 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
     // Keyed by UID, occurrence and the replying attendee, empty for an
     // organizer's message, so its update and its cancellation compete.
     let mut winners: HashMap<(String, Option<String>, String), &InviteMessage> = HashMap::new();
-    for invite in invites.iter().filter(|invite| !invite.is_sent_copy()) {
+    let taken = invites
+        .iter()
+        .filter(|invite| !invite.is_sent_copy() && !skipped.contains(&invite.mailbox));
+    for invite in taken {
         let Some(uid) = invite.uid() else {
             continue;
         };
@@ -325,6 +398,19 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
             "REQUEST" | "CANCEL" => String::new(),
             _ => continue,
         };
+        if let Some(mismatch) = sender_mismatch(invite, &replier) {
+            let first = LOGGED_MISMATCH
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert((account.to_string(), invite.row_id));
+            if first {
+                warn!(
+                    "[calendar] {account}: leaving the {} of {uid} out of the calendar: {mismatch}",
+                    invite.method()
+                );
+            }
+            continue;
+        }
         let key = (uid.to_string(), invite.occurrence_key(), replier);
         let rank = |invite: &InviteMessage| (invite.parsed.sequence, invite.dtstamp().to_string());
         if winners
@@ -877,21 +963,22 @@ mod tests {
         );
     }
 
-    /// Store `ics` as the invitation payload of a mail of `evoqs` in
-    /// `mailbox` under the IMAP uid `uid`.
+    /// Store `ics` as the invitation payload of a mail of `evoqs` from
+    /// `from` in `mailbox` under the IMAP uid `uid`.
     fn store_invite(
         store: &Store,
         blobs: &crate::store::BlobStore,
         mailbox: &str,
         uid: i64,
+        from: &str,
         ics: &str,
     ) {
         store
             .conn()
             .execute(
-                "INSERT INTO messages (account, mailbox, uid, message_id, subject)
-                 VALUES ('evoqs', ?1, ?2, ?3, 'Reply')",
-                rusqlite::params![mailbox, uid, format!("<reply-{mailbox}-{uid}@x.org>")],
+                "INSERT INTO messages (account, mailbox, uid, message_id, from_, subject)
+                 VALUES ('evoqs', ?1, ?2, ?3, ?4, 'Reply')",
+                rusqlite::params![mailbox, uid, format!("<reply-{mailbox}-{uid}@x.org>"), from],
             )
             .unwrap();
         let row: i64 = store
@@ -912,6 +999,10 @@ mod tests {
             )
             .unwrap();
     }
+
+    /// The sender of the organizer's messages and of the attendee's
+    /// replies of these tests, as a From header names her.
+    const ADA: &str = "Ada Lovelace <ada@example.com>";
 
     /// An attendee's reply to the event `uid`, sent at `stamp`.
     fn reply(uid: &str, sequence: u32, stamp: &str, from: &str, partstat: &str) -> String {
@@ -961,10 +1052,11 @@ mod tests {
             &blobs,
             "inbox",
             1,
+            ADA,
             &organizers("REQUEST", uid, 1, "20261101T080000Z", "Old"),
         );
         assert_eq!(
-            apply_mailed_itip(&store, &blobs, &fake, "evoqs")
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
                 .await
                 .unwrap(),
             0
@@ -974,6 +1066,7 @@ mod tests {
             &blobs,
             "inbox",
             2,
+            ADA,
             &organizers("REQUEST", uid, 2, "20261101T090000Z", "Moved"),
         );
         store_invite(
@@ -981,10 +1074,11 @@ mod tests {
             &blobs,
             "inbox",
             3,
+            ADA,
             &organizers("CANCEL", uid, 3, "20261101T100000Z", "Moved"),
         );
         assert_eq!(
-            apply_mailed_itip(&store, &blobs, &fake, "evoqs")
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
                 .await
                 .unwrap(),
             1
@@ -999,7 +1093,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            apply_mailed_itip(&store, &blobs, &fake, "evoqs")
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
                 .await
                 .unwrap(),
             0
@@ -1044,6 +1138,7 @@ mod tests {
             &blobs,
             "inbox",
             1,
+            ADA,
             &reply(
                 "mine@x.org",
                 0,
@@ -1057,6 +1152,7 @@ mod tests {
             &blobs,
             "inbox",
             2,
+            ADA,
             &reply(
                 "mine@x.org",
                 0,
@@ -1070,6 +1166,7 @@ mod tests {
             &blobs,
             "sent",
             3,
+            ADA,
             &reply(
                 "mine@x.org",
                 0,
@@ -1083,6 +1180,7 @@ mod tests {
             &blobs,
             "inbox",
             4,
+            ADA,
             &reply(
                 "meeting-1@example.com",
                 0,
@@ -1093,7 +1191,7 @@ mod tests {
         );
 
         assert_eq!(
-            apply_mailed_itip(&store, &blobs, &canned, "evoqs")
+            apply_mailed_itip(&store, &blobs, &canned, "evoqs", &[])
                 .await
                 .unwrap(),
             0
@@ -1104,7 +1202,7 @@ mod tests {
         );
 
         assert_eq!(
-            apply_mailed_itip(&store, &blobs, &fake, "evoqs")
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
                 .await
                 .unwrap(),
             1
@@ -1119,11 +1217,286 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            apply_mailed_itip(&store, &blobs, &fake, "evoqs")
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
                 .await
                 .unwrap(),
             0
         );
         assert_eq!(fake.writes().len(), 1);
+    }
+
+    /// The organizer's copy `id` of the event `uid`, which invites Ada.
+    fn organized(canned: &FakeCalendarBackend, id: &str, uid: &str) -> Event {
+        use crate::calendar_model::{Attendee, AttendeeRole, OwnResponse, ResponseStatus};
+        let mut organized = event(canned, "ev-meeting");
+        organized.id = id.into();
+        organized.uid = uid.into();
+        organized.is_organizer = true;
+        organized.own_response = OwnResponse::Organizer;
+        organized.attendees = vec![Attendee {
+            name: None,
+            email: "ada@example.com".into(),
+            role: AttendeeRole::Required,
+            status: ResponseStatus::NeedsAction,
+            proposed_time: None,
+        }];
+        organized
+    }
+
+    /// Only a message its sender speaks for is brought into the calendar
+    /// of a server that leaves scheduling to the client: an organizer's
+    /// update or cancellation from its ORGANIZER, or from the address its
+    /// SENT-BY names, a reply from the attendee who replies, compared
+    /// whatever their case. A message whose From names anybody else, and
+    /// one in the Junk or the Trash folder, writes nothing and stays an
+    /// invitation row (PERSO-348, review).
+    #[tokio::test]
+    async fn only_a_message_from_whom_it_speaks_for_reaches_the_calendar() {
+        use crate::calendar_backend::fake::RecordedWrite;
+        let (dir, store) = open();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+        let canned = FakeCalendarBackend::canned();
+        canned.put_event(organized(&canned, "ev-mine", "sender-mine@x.org"));
+        let mut theirs = event(&canned, "ev-meeting");
+        theirs.uid = "sender-theirs@x.org".into();
+        theirs.sequence = Some(1);
+        canned.put_event(theirs);
+        let fake = canned.not_scheduling();
+        sync_account(&store, &fake, "evoqs", at(1, 8))
+            .await
+            .unwrap();
+        let skipped = ["junk".to_string(), "trash".to_string()];
+        let stamp = "20261102T080000Z";
+        let accepted = reply("sender-mine@x.org", 0, stamp, "ada@example.com", "ACCEPTED");
+        let cancel = organizers("CANCEL", "sender-theirs@x.org", 2, stamp, "Off");
+        let mut row = 0;
+        let mut file = |mailbox: &str, from: &str, ics: &str| {
+            row += 1;
+            store_invite(&store, &blobs, mailbox, row, from, ics);
+        };
+        file("inbox", "Eve <eve@example.com>", &accepted);
+        file("inbox", "eve@example.com", &cancel);
+        file("junk", ADA, &accepted.replace(stamp, "20261102T090000Z"));
+        file("trash", ADA, &cancel.replace(stamp, "20261102T090000Z"));
+        assert_eq!(
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &skipped)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+
+        file(
+            "inbox",
+            "ADA@Example.com",
+            &accepted.replace(stamp, "20261102T070000Z"),
+        );
+        let sent_by = cancel.replace(
+            "ORGANIZER:mailto:ada@example.com",
+            "ORGANIZER;SENT-BY=\"mailto:Assistant@example.com\":mailto:ada@example.com",
+        );
+        file(
+            "inbox",
+            "Ada's assistant <assistant@example.com>",
+            &sent_by.replace(stamp, "20261102T070000Z"),
+        );
+        assert_eq!(
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &skipped)
+                .await
+                .unwrap(),
+            2,
+            "{:?}",
+            fake.writes()
+        );
+        let taken = fake.writes();
+        assert!(
+            taken.iter().any(|write| matches!(write,
+                RecordedWrite::ApplyReply { event, .. } if event == "ev-mine")),
+            "{taken:?}"
+        );
+        assert!(
+            taken.iter().any(|write| matches!(write,
+                RecordedWrite::ApplyOrganizerChange { event, cancel: true } if event == "ev-meeting")),
+            "{taken:?}"
+        );
+    }
+
+    /// A copy of the weekly series' occurrence of `day` (a Tuesday of
+    /// November 2026) as the event `id` of the event `uid`.
+    fn weekly(canned: &FakeCalendarBackend, id: &str, uid: &str, day: u32) -> Event {
+        let mut occurrence = event(canned, "ev-weekly-2");
+        occurrence.id = id.into();
+        occurrence.uid = uid.into();
+        occurrence.recurrence_id = Some(format!("2026-11-{day:02}T14:00:00Z"));
+        occurrence.time = EventTime::timed(at(day, 14), at(day, 15), "Europe/Berlin").unwrap();
+        occurrence
+    }
+
+    /// A message about one occurrence goes to the backend while the cache
+    /// holds that occurrence otherwise, whatever the series' other
+    /// occurrences show: a reply for one whose attendee already shows the
+    /// answer is not asked again, one for an occurrence that shows another
+    /// is; an organizer's update of an occurrence the cache holds at its
+    /// SEQUENCE already is not, one of an occurrence held at a lower one
+    /// is (PERSO-348, review).
+    #[tokio::test]
+    async fn a_message_about_one_occurrence_is_due_by_that_occurrence() {
+        use crate::calendar_backend::fake::RecordedWrite;
+        use crate::calendar_model::ResponseStatus;
+        let (dir, store) = open();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+        let canned = FakeCalendarBackend::canned();
+        let template = organized(&canned, "ev-x", "occ-mine@x.org");
+        for (id, day, status) in [
+            ("ev-mine-10", 10, ResponseStatus::Accepted),
+            ("ev-mine-17", 17, ResponseStatus::NeedsAction),
+        ] {
+            let mut occurrence = weekly(&canned, id, "occ-mine@x.org", day);
+            occurrence.is_organizer = true;
+            occurrence.own_response = template.own_response;
+            occurrence.attendees = template.attendees.clone();
+            occurrence.attendees[0].status = status;
+            canned.put_event(occurrence);
+        }
+        for (id, day, sequence) in [("ev-theirs-10", 10, 2), ("ev-theirs-17", 17, 0)] {
+            let mut occurrence = weekly(&canned, id, "occ-theirs@x.org", day);
+            occurrence.is_organizer = false;
+            occurrence.organizer = event(&canned, "ev-meeting").organizer;
+            occurrence.sequence = Some(sequence);
+            canned.put_event(occurrence);
+        }
+        let fake = canned.not_scheduling();
+        sync_account(&store, &fake, "evoqs", at(1, 8))
+            .await
+            .unwrap();
+        let of = |ics: String, day: u32| {
+            ics.replace(
+                "DTSTART:20261103T090000Z",
+                &format!("RECURRENCE-ID:202611{day:02}T140000Z\r\nDTSTART:202611{day:02}T140000Z"),
+            )
+        };
+        let stamp = "20261103T080000Z";
+        store_invite(
+            &store,
+            &blobs,
+            "inbox",
+            1,
+            ADA,
+            &of(
+                reply("occ-mine@x.org", 0, stamp, "ada@example.com", "ACCEPTED"),
+                10,
+            ),
+        );
+        store_invite(
+            &store,
+            &blobs,
+            "inbox",
+            2,
+            ADA,
+            &of(
+                organizers("REQUEST", "occ-theirs@x.org", 1, stamp, "Moved"),
+                10,
+            ),
+        );
+        assert_eq!(
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+
+        store_invite(
+            &store,
+            &blobs,
+            "inbox",
+            3,
+            ADA,
+            &of(
+                reply("occ-mine@x.org", 0, stamp, "ada@example.com", "ACCEPTED"),
+                17,
+            ),
+        );
+        store_invite(
+            &store,
+            &blobs,
+            "inbox",
+            4,
+            ADA,
+            &of(
+                organizers("REQUEST", "occ-theirs@x.org", 1, stamp, "Moved"),
+                17,
+            ),
+        );
+        assert_eq!(
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
+                .await
+                .unwrap(),
+            2,
+            "{:?}",
+            fake.writes()
+        );
+        let taken = fake.writes();
+        assert!(
+            taken
+                .iter()
+                .any(|write| matches!(write, RecordedWrite::ApplyReply { .. })),
+            "{taken:?}"
+        );
+        assert!(
+            taken.iter().any(|write| matches!(write,
+                RecordedWrite::ApplyOrganizerChange { event, cancel: false } if event == "ev-theirs-17")),
+            "{taken:?}"
+        );
+    }
+
+    /// Two replies of one attendee at the same SEQUENCE and DTSTAMP: the
+    /// one the store lists first, by folder and IMAP uid, is applied, as
+    /// the agenda's fold of the replies keeps it, so the server's copy and
+    /// the invitation rows agree (PERSO-348, review).
+    #[tokio::test]
+    async fn a_tie_between_replies_is_the_first_the_store_lists() {
+        use crate::calendar_backend::fake::RecordedWrite;
+        use crate::calendar_model::ResponseStatus;
+        let (dir, store) = open();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+        let canned = FakeCalendarBackend::canned();
+        canned.put_event(organized(&canned, "ev-tie", "tie@x.org"));
+        let fake = canned.not_scheduling();
+        sync_account(&store, &fake, "evoqs", at(1, 8))
+            .await
+            .unwrap();
+        let stamp = "20261104T080000Z";
+        store_invite(
+            &store,
+            &blobs,
+            "inbox",
+            1,
+            ADA,
+            &reply("tie@x.org", 0, stamp, "ada@example.com", "TENTATIVE"),
+        );
+        store_invite(
+            &store,
+            &blobs,
+            "inbox",
+            2,
+            ADA,
+            &reply("tie@x.org", 0, stamp, "ada@example.com", "DECLINED"),
+        );
+        assert_eq!(
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
+                .await
+                .unwrap(),
+            1
+        );
+        let taken = fake.writes();
+        assert!(
+            matches!(taken.as_slice(), [RecordedWrite::ApplyReply { status, .. }]
+                if *status == ResponseStatus::Tentative),
+            "{taken:?}"
+        );
+        let invites = crate::reconcile::load_invites(&store, &blobs, "evoqs");
+        let folded = crate::reconcile::fold_replies(&invites);
+        assert_eq!(folded["tie@x.org"]["ada@example.com"].status, "tentative");
     }
 }

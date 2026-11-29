@@ -64,6 +64,12 @@ pub struct InviteMessage {
     pub mailbox: String,
     /// The row's UID, used only as the final identity tiebreak.
     pub uid: i64,
+    /// The row's `From` header as stored, which says who sent the mail:
+    /// what the pass that writes a message into a server calendar checks
+    /// against the organizer or the attendee its payload speaks for. The
+    /// fold here never reads it, as a mailing list or a calendar service
+    /// may rewrite it.
+    pub from: Option<String>,
     /// The email subject, the agenda's fallback title when the event carries
     /// no `SUMMARY`.
     pub subject: Option<String>,
@@ -578,6 +584,7 @@ mod tests {
             row_id,
             mailbox: "sent".to_string(),
             uid: row_id,
+            from: None,
             subject: None,
             parsed: crate::calendar::parse_ics(ics.as_bytes()).unwrap(),
         }
@@ -623,6 +630,7 @@ mod tests {
             row_id,
             mailbox: mailbox.to_string(),
             uid: row_id,
+            from: None,
             subject: None,
             parsed: crate::calendar::parse_ics(ics.as_bytes()).unwrap(),
         }

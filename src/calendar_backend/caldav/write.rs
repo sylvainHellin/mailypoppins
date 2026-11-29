@@ -663,10 +663,11 @@ impl MailedChange {
 /// occurrence its override, made when there is none, each keeping the
 /// user's alarms and adding the message's `VTIMEZONE`s; a cancellation
 /// marks every event of the copy, or the occurrence's override,
-/// `STATUS:CANCELLED` at the message's `SEQUENCE`. An event organized by
-/// the user or by somebody else than the message's organizer, or whose
-/// `SEQUENCE` is not below the message's, is left as it is. Whether
-/// anything changed.
+/// `STATUS:CANCELLED` at the message's `SEQUENCE`. Only the message's
+/// events of its first event's `UID` and `ORGANIZER` come in. An event
+/// organized by the user or by somebody else than the message's organizer,
+/// or whose `SEQUENCE` is not below the message's, is left as it is.
+/// Whether anything changed.
 pub fn take_organizer_change(
     calendar: &mut Component,
     change: &MailedChange,
@@ -729,7 +730,16 @@ pub fn take_organizer_change(
             calendar.components.insert(0, zone.clone());
         }
     }
-    for part in change.calendar.children("VEVENT") {
+    // Only the events of the UID and the organizer checked against the
+    // copy, and against the mail's sender before it came here.
+    let checked = |part: &&Component| {
+        part.value("UID") == Some(change.uid.as_str())
+            && part
+                .prop("ORGANIZER")
+                .and_then(Property::address)
+                .is_some_and(|organizer| organizer.eq_ignore_ascii_case(&change.organizer))
+    };
+    for part in change.calendar.children("VEVENT").filter(checked) {
         let mut part = part.clone();
         if part.children("VALARM").next().is_none() {
             part.components.extend(alarms.iter().cloned());

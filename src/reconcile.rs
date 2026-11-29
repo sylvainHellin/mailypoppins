@@ -42,6 +42,7 @@ fn invite_from_row(blobs: &BlobStore, row: MessageRow, hash: &str) -> Option<Inv
         row_id: row.id,
         mailbox: row.mailbox,
         uid: row.uid,
+        from: row.from,
         subject: row.subject,
         parsed,
     })

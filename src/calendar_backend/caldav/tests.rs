@@ -1867,6 +1867,41 @@ async fn an_organizers_mailed_change_reaches_the_attendees_copy() {
     );
 }
 
+/// An organizer's update that came by mail brings into the attendee's
+/// copy only the events of the UID and the organizer its first event
+/// names, which are the ones checked against the copy and the mail's
+/// sender: an event of another UID or by another organizer in the same
+/// message stays out of the resource (PERSO-348, review).
+#[tokio::test]
+async fn a_mailed_change_brings_in_only_the_events_of_its_uid_and_organizer() {
+    let server = Server::default();
+    let path = server.put(
+        "i.ics",
+        &invitation("i").replace(
+            "SUMMARY:their meeting\r\n",
+            "SUMMARY:their meeting\r\nSEQUENCE:1\r\n",
+        ),
+    );
+    let backend = mailing(&server);
+    let stowaways = "BEGIN:VEVENT\r\nUID:m\r\nDTSTAMP:20261201T120000Z\r\nSEQUENCE:9\r\n\
+                     SUMMARY:another uid\r\nDTSTART:20261224T030000Z\r\n\
+                     ORGANIZER:mailto:info@mailypoppins.com\r\nEND:VEVENT\r\n\
+                     BEGIN:VEVENT\r\nUID:i\r\nDTSTAMP:20261201T120000Z\r\nSEQUENCE:9\r\n\
+                     RECURRENCE-ID:20261223T030000Z\r\nSUMMARY:another organizer\r\n\
+                     DTSTART:20261223T050000Z\r\nORGANIZER:mailto:eve@example.com\r\nEND:VEVENT\r\n";
+    let mail = organizers_mail("REQUEST", "i", 2, "", "")
+        .replace("END:VCALENDAR", &format!("{stowaways}END:VCALENDAR"));
+    assert!(backend
+        .apply_organizer_change(mail.as_bytes())
+        .await
+        .unwrap());
+    let held = server.ics(&path);
+    assert!(held.contains("SUMMARY:their meeting, moved\r\n"), "{held}");
+    assert!(!held.contains("another uid"), "{held}");
+    assert!(!held.contains("another organizer"), "{held}");
+    assert!(!held.contains("eve@example.com"), "{held}");
+}
+
 /// The token a sync hands the engine is the backend's JSON; one it cannot
 /// read starts a baseline.
 #[tokio::test]

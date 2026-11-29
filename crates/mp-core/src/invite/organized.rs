@@ -762,6 +762,7 @@ mod tests {
             row_id,
             mailbox: "inbox".to_string(),
             uid: row_id,
+            from: None,
             subject: None,
             parsed: parse_ics(ics.as_bytes()).expect("the payload parses"),
         }
