@@ -1133,6 +1133,31 @@ pub fn active_submission_for_draft(
     }
 }
 
+/// The newest outbox row enqueued for the draft `key`, whatever its state:
+/// what became of a message sent once under that key, which a caller that
+/// must not send it twice reads before it sends it again (PERSO-348).
+pub fn newest_for_draft(store: &Store, account: &str, key: &str) -> Result<Option<OutboxRow>> {
+    let key = one_line(key);
+    let mut stmt = store
+        .conn()
+        .prepare("SELECT id, envelope FROM outbox WHERE account = ?1 ORDER BY id DESC")?;
+    let rows = stmt.query_map([account], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+    })?;
+    for row in rows {
+        let (id, encoded) = row?;
+        let holds_the_draft = encoded
+            .as_deref()
+            .map(Envelope::decode)
+            .and_then(|env| env.draft_key)
+            .is_some_and(|other| one_line(&other) == key);
+        if holds_the_draft {
+            return load(store, id);
+        }
+    }
+    Ok(None)
+}
+
 /// Commit "the SMTP session is about to open" for a `pending_send` row.
 ///
 /// The marker is what makes the resume path decidable: without it a

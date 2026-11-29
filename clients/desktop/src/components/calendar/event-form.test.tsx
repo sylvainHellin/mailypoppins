@@ -2,8 +2,8 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
 import { emit, mock, settleEventCreate } from "@/test/tauri-mock";
-import { eventParams, eventProblem, writableCalendars } from "@/app/eventForm";
-import type { CalendarInfo } from "@/protocol/types";
+import { createdText, eventParams, eventProblem, writableCalendars } from "@/app/eventForm";
+import type { CalendarInfo, EventWriteResult } from "@/protocol/types";
 import { NO_REPEAT } from "@/app/recurrence";
 import type { EventDialog } from "@/app/state";
 
@@ -92,6 +92,23 @@ describe("the event form's model", () => {
     expect(params.transaction_id).toBeUndefined();
     expect(params.event.show_as).toBeUndefined();
     expect(eventParams({ ...allDay, fields: { ...allDay.fields, showAs: "oof" } }, "Europe/Berlin").event.show_as).toBe("oof");
+  });
+});
+
+describe("a settled create", () => {
+  it("names who took the invitation and, on a CalDAV server that does not schedule, whom mp's invitation mail did not reach", () => {
+    const outcome = (address: string, error: string, nothingSent = false) => ({ address, role: "To", delivered: false, error, nothing_sent: nothingSent });
+    const result = {
+      account: "home",
+      event: { summary: "Kick-off" },
+      transaction_id: "mp-1",
+      invited: ["kim@example.com"],
+      queued: [outcome("bob@example.com", "451 try again later")],
+      refused: [outcome("robin@example.com", "550 no such user")],
+    } as unknown as EventWriteResult;
+    expect(createdText(result, "Kick-off")).toBe(
+      "Created Kick-off; invited kim@example.com; waits in the outbox for bob@example.com (451 try again later), goes out with a later sync; refused for good: robin@example.com (550 no such user)",
+    );
   });
 });
 

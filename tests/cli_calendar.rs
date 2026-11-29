@@ -28,7 +28,7 @@ use std::path::Path;
 use std::process::Output;
 
 use chrono::{Datelike, Days, NaiveDate, Utc};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use mailypoppins::calendar_backend::fake::{RecordedResponse, FAKE_CALENDAR_ENV};
@@ -204,16 +204,45 @@ impl Slice {
     /// the daemon over it; `setup` makes what it tests of the servers once
     /// the daemon's first drain has run ([`WireServers::await_startup_drain`]).
     fn start_wired(setup: impl FnOnce(&WireServers), seed_root: impl FnOnce(&Path)) -> Slice {
+        Slice::start_wired_on(IMIP, |spec| spec, setup, seed_root)
+    }
+
+    /// A slice whose calendar fake does not schedule, its writes owing the
+    /// iTIP the daemon mails, with [`SERVER`] on the fake servers, whose
+    /// SMTP answers the `RCPT` of each of `refused` with its reply
+    /// (PERSO-348).
+    fn start_unscheduled(refused: &[(&str, &str)]) -> Slice {
+        Slice::start_wired_on(
+            SERVER,
+            |mut spec| {
+                spec["owes_itip"] = json!(true);
+                spec
+            },
+            |wire| refuse_all(wire, refused),
+            seed_outlook,
+        )
+    }
+
+    /// [`Slice::start_wired`] with `account` on the fake servers and the
+    /// calendar fake's spec as `spec` makes it.
+    fn start_wired_on(
+        account: &str,
+        spec: impl FnOnce(Value) -> Value,
+        setup: impl FnOnce(&WireServers),
+        seed_root: impl FnOnce(&Path),
+    ) -> Slice {
         let tmp = tempfile::tempdir().unwrap();
         let ledger = tempfile::tempdir().unwrap();
         seed_root(tmp.path());
         let wire = WireServers::start();
-        wire.wire(tmp.path(), IMIP);
+        wire.wire(tmp.path(), account);
         let events = [weekly(), vec![proposed(), proposed_occurrence()]].concat();
-        let spec = fake_spec_with(&ledger.path().join("calendar.jsonl"), false, events);
+        let written = fake_spec_with(&ledger.path().join("calendar.jsonl"), false, events);
+        let spec =
+            spec(serde_json::from_str(&written).expect("the fake's spec is JSON")).to_string();
         let env = [(FAKE_CALENDAR_ENV, spec.as_str())];
         let daemon = DaemonFixture::start_with(tmp.path(), None, &env);
-        wire.await_startup_drain(tmp.path(), IMIP);
+        wire.await_startup_drain(tmp.path(), account);
         setup(&wire);
         Slice {
             tmp,
@@ -864,6 +893,42 @@ fn an_undelivered_imip_reply_fails_with_and_without_json() {
 
     let plain_err = slice.err(&["event", "respond", &event, "decline", "-A", IMIP]);
     assert!(plain_err.contains("Failed to send the RSVP"), "{plain_err}");
+}
+
+/// On a CalDAV server that does not schedule, `mp event create` prints who
+/// took the invitation mp mailed and each attendee it did not reach, with
+/// the SMTP server's reason (PERSO-348).
+#[test]
+fn event_create_names_whom_the_invitation_mail_did_not_reach() {
+    let slice = Slice::start_unscheduled(&[("ada@example.com", "550 5.1.1 no such user")]);
+    slice.ok(&["calendar", "rebuild", "-A", SERVER]);
+    let start = format!("{}T14:00", day(10).date_naive());
+    let printed = slice.ok(&[
+        "event",
+        "create",
+        "-A",
+        SERVER,
+        "--summary",
+        "Planning",
+        "--start",
+        &start,
+        "--duration",
+        "1h",
+        "--zone",
+        "Europe/Berlin",
+        "--to",
+        "ada@example.com",
+        "--room",
+        "room-1@example.com",
+    ]);
+    assert!(
+        printed.contains("invited: room-1@example.com\n"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("ada@example.com (To): 550 5.1.1 no such user"),
+        "{printed}"
+    );
 }
 
 /// `mp event create` sends the event the flags name through `event.create`,

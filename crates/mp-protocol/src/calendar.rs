@@ -528,8 +528,10 @@ pub struct EventRespondResult {
     pub response: String,
     pub comment: Option<String>,
     pub send_response: bool,
-    /// `server` when the calendar backend answered, `imip` when a reply mail
-    /// went out.
+    /// `server` when the calendar backend answered and its server tells the
+    /// organizer, `imip` when a reply mail went out: an invitation mail's,
+    /// or one mp sent beside the answer it wrote to a CalDAV server that
+    /// does not schedule (PERSO-348).
     pub via: String,
     /// Whether the reply reached the organizer: `true` once the server took
     /// the answer with `send_response`, the delivery of the iMIP reply
@@ -687,9 +689,24 @@ pub struct EventWriteResult {
     /// The event as the server holds it, now in the cache.
     pub event: CalendarEvent,
     pub transaction_id: String,
-    /// The addresses the server sent the invitation to, rooms included;
-    /// empty for an event that tells nobody.
+    /// The addresses the server sent the invitation to, rooms included,
+    /// or, on a CalDAV server that does not schedule, that took the
+    /// invitation mail mp sent (PERSO-348); empty for an event that tells
+    /// nobody.
     pub invited: Vec<String>,
+    /// The recipients mp's invitation mail will never reach, with the
+    /// reason, as [`EventUpdateResult::refused`] names them. Absent when
+    /// there is none, and on a server that sends the invitations itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<crate::send::RecipientOutcome>,
+    /// The recipients mp's invitation mail waits in the outbox for, as
+    /// [`EventUpdateResult::queued`] names them. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<crate::send::RecipientOutcome>,
+    /// The recipients mp's invitation mail is parked in the outbox for, as
+    /// [`EventUpdateResult::parked`] names them. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parked: Vec<crate::send::RecipientOutcome>,
 }
 
 /// The `params` of `calendar.freebusy` (PERSO-255): when the people and the
@@ -875,9 +892,10 @@ pub struct EventUpdateResult {
     /// The recipients the server refused a message of the change for good
     /// (a 5xx), or that no outbox row holds for a later attempt, with the
     /// reason, as `send.invite`'s `recipients` name them: an invitation
-    /// mail's attendees an update or a cancellation will never reach.
-    /// Absent when there is none, and on a server event, whose server tells
-    /// the attendees.
+    /// mail's attendees an update or a cancellation will never reach, or
+    /// those of a CalDAV server that does not schedule, which mp mails
+    /// (PERSO-348). Absent when there is none, and on a server event whose
+    /// server tells the attendees.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<crate::send::RecipientOutcome>,
     /// The recipients a message of the change waits in the outbox for, with
@@ -930,7 +948,9 @@ pub struct EventCancelParams {
 pub struct EventCancelResult {
     pub account: String,
     pub event: String,
-    /// The addresses the server sent the cancellation to, rooms included.
+    /// The addresses the server sent the cancellation to, rooms included,
+    /// or that took the cancellation mail mp sent: an invitation mail's,
+    /// or one of a CalDAV server that does not schedule (PERSO-348).
     pub notified: Vec<String>,
     /// The scope the cancel was made in; absent on a single event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -939,9 +959,10 @@ pub struct EventCancelResult {
     /// The recipients the server refused a message of the change for good
     /// (a 5xx), or that no outbox row holds for a later attempt, with the
     /// reason, as `send.invite`'s `recipients` name them: an invitation
-    /// mail's attendees an update or a cancellation will never reach.
-    /// Absent when there is none, and on a server event, whose server tells
-    /// the attendees.
+    /// mail's attendees an update or a cancellation will never reach, or
+    /// those of a CalDAV server that does not schedule, which mp mails
+    /// (PERSO-348). Absent when there is none, and on a server event whose
+    /// server tells the attendees.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<crate::send::RecipientOutcome>,
     /// The recipients a message of the change waits in the outbox for, with

@@ -18,9 +18,19 @@
 //!   "message_events": {"<server message id>": "<event id>"},
 //!   "features": ["write", ...],
 //!   "series": [<SeriesInfo>...],
-//!   "free_busy": {"<address>": [<ScheduleItem>...]}
+//!   "free_busy": {"<address>": [<ScheduleItem>...]},
+//!   "owes_itip": false
 //! }
 //! ```
+//!
+//! `owes_itip` makes the fake a server that does not schedule, as a CalDAV
+//! one without `calendar-auto-schedule` (PERSO-348): a write that tells
+//! somebody owes the iTIP message such a server leaves to the daemon
+//! ([`CalendarBackend::take_owed`]), a create the invitation to its
+//! attendees under its transaction id, an update the new version to the
+//! attendees it keeps and a cancellation to those it drops, a cancel the
+//! cancellation, and an answer that sends a response the reply to the
+//! organizer.
 //!
 //! `free_busy` is what [`CalendarBackend::free_busy`] answers: each address
 //! it names has those busy blocks, its view computed from them, and any other
@@ -68,7 +78,8 @@ use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BackendResult, CalendarBackend, CalendarBackendError, Response, SeriesInfo, SyncResult, Written,
+    BackendResult, CalendarBackend, CalendarBackendError, OwedItip, Response, SeriesInfo,
+    SyncResult, Written,
 };
 use crate::calendar_freebusy::{FreeBusyQuery, Schedule, ScheduleItem};
 use crate::calendar_model::{
@@ -194,6 +205,8 @@ struct FakeSpec {
     series: Vec<SeriesInfo>,
     #[serde(default)]
     free_busy: HashMap<String, Vec<ScheduleItem>>,
+    #[serde(default)]
+    owes_itip: bool,
 }
 
 /// A calendar server with fixed contents that records every answer.
@@ -216,6 +229,11 @@ pub struct FakeCalendarBackend {
     /// What the fake claims to serve ([`super::features`]): the spec's
     /// `features`, none unless a test names some.
     features: Vec<CalendarFeature>,
+    /// The fake does not schedule: its writes owe the iTIP the daemon
+    /// mails ([`CalendarBackend::take_owed`]).
+    owes_itip: bool,
+    /// What the writes owe until the daemon takes it.
+    owed: Arc<Mutex<Vec<OwedItip>>>,
 }
 
 impl FakeCalendarBackend {
@@ -310,6 +328,7 @@ impl FakeCalendarBackend {
         fake.write_log = spec.write_log;
         fake.message_events = spec.message_events;
         fake.features = spec.features;
+        fake.owes_itip = spec.owes_itip;
         fake.state().series = spec.series;
         fake.state().free_busy = spec
             .free_busy
@@ -529,6 +548,41 @@ impl FakeCalendarBackend {
             .push(recorded);
         Ok(())
     }
+
+    /// On a fake that does not schedule, owe the iTIP `method` about
+    /// `event` to `to`, unless it names nobody: the cancellation of the
+    /// attendees a change drops when `dropped`, under the key `once` a
+    /// retry owes it again under.
+    fn owe(&self, method: &str, event: &Event, to: &[String], dropped: bool, once: Option<String>) {
+        if !self.owes_itip || to.is_empty() {
+            return;
+        }
+        let ics = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//mailypoppins//fake//EN\r\n\
+             METHOD:{method}\r\nBEGIN:VEVENT\r\nUID:{}\r\nSEQUENCE:0\r\n\
+             DTSTAMP:20260101T000000Z\r\nSUMMARY:{}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            event.uid, event.summary
+        );
+        self.owed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(OwedItip {
+                message: crate::invite::ItipMessage {
+                    subject: format!("{method}: {}", event.summary),
+                    to: Some(to.join(", ")),
+                    cc: None,
+                    body: format!("{method}: {}", event.summary),
+                    ics,
+                },
+                dropped,
+                once,
+            });
+    }
+}
+
+/// The addresses `event` invites.
+fn invited(event: &Event) -> Vec<String> {
+    event.attendees.iter().map(|a| a.email.clone()).collect()
 }
 
 /// Append `value` to the log at `path`, if any, as one JSON line.
@@ -902,8 +956,19 @@ impl CalendarBackend for FakeCalendarBackend {
         proposed: Option<ProposedTime>,
     ) -> BackendResult<()> {
         self.check_scope()?;
-        if !self.state().events.iter().any(|known| known.id == event) {
+        let Some(answered) = self
+            .state()
+            .events
+            .iter()
+            .find(|known| known.id == event)
+            .cloned()
+        else {
             return Err(anyhow!("no event with id {event}").into());
+        };
+        if send_response {
+            let organizer: Vec<String> =
+                answered.organizer.iter().map(|o| o.email.clone()).collect();
+            self.owe("REPLY", &answered, &organizer, false, None);
         }
         self.record(RecordedResponse {
             event: event.to_string(),
@@ -1019,6 +1084,13 @@ impl CalendarBackend for FakeCalendarBackend {
             input: input.clone(),
             event: event.id.clone(),
         })?;
+        self.owe(
+            "REQUEST",
+            &event,
+            &invited(&event),
+            false,
+            Some(format!("fake-create:{transaction_id}")),
+        );
         Ok(Written::Event(Box::new(event)))
     }
 
@@ -1051,7 +1123,15 @@ impl CalendarBackend for FakeCalendarBackend {
             .find(|known| known.id == event)
             .cloned()
             .ok_or_else(|| anyhow!("no event with id {event}"))?;
+        let before = invited(&updated);
         apply_patch(&mut updated, patch);
+        let kept = invited(&updated);
+        let dropped: Vec<String> = before
+            .into_iter()
+            .filter(|address| !kept.contains(address))
+            .collect();
+        self.owe("REQUEST", &updated, &kept, false, None);
+        self.owe("CANCEL", &updated, &dropped, true, None);
         if updated.kind == EventKind::Occurrence {
             updated.kind = EventKind::Exception;
         }
@@ -1081,8 +1161,13 @@ impl CalendarBackend for FakeCalendarBackend {
             if organizer == Some(false) {
                 return Err(anyhow!("only the organizer can cancel {event}").into());
             }
+            let cancelled = state.events.iter().find(|known| known.id == event).cloned();
             if organizer.is_some() {
                 state.take_off(event);
+            }
+            drop(state);
+            if let Some(cancelled) = cancelled {
+                self.owe("CANCEL", &cancelled, &invited(&cancelled), false, None);
             }
         }
         self.record_write(RecordedWrite::Cancel {
@@ -1139,6 +1224,15 @@ impl CalendarBackend for FakeCalendarBackend {
                 },
             )
             .collect())
+    }
+
+    fn take_owed(&self) -> Vec<OwedItip> {
+        std::mem::take(
+            &mut *self
+                .owed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
     }
 }
 

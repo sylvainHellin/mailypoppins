@@ -132,6 +132,22 @@ pub enum Written {
     Series(Box<SeriesInfo>),
 }
 
+/// An iTIP message a write owes somebody that the account's server does not
+/// send itself (a CalDAV server without `calendar-auto-schedule`,
+/// PERSO-348): the daemon mails it from the account, through its SMTP and
+/// the durable outbox, once the write is on the server.
+#[derive(Debug, Clone)]
+pub struct OwedItip {
+    /// The message, built down to its `VCALENDAR`.
+    pub message: crate::invite::ItipMessage,
+    /// The cancellation a change sends the attendees it drops, rather than
+    /// the change itself.
+    pub dropped: bool,
+    /// The key a retry of the same write owes the message under, so it
+    /// goes out once: a create's invitation, by its transaction id.
+    pub once: Option<String>,
+}
+
 /// Why a backend call failed.
 #[derive(Debug)]
 pub enum CalendarBackendError {
@@ -326,6 +342,13 @@ pub trait CalendarBackend {
         _message_id: &str,
     ) -> impl Future<Output = BackendResult<Option<EventId>>> + Send {
         async { Ok(None) }
+    }
+
+    /// The iTIP messages the writes made through this backend owe and its
+    /// server does not send ([`OwedItip`]), taken once: the daemon mails
+    /// them right after the write. None on a server that schedules.
+    fn take_owed(&self) -> Vec<OwedItip> {
+        Vec::new()
     }
 }
 
@@ -669,6 +692,15 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Graph(b) => b.event_for_message(message_id).await,
             AccountBackend::Ews(b) => b.event_for_message(message_id).await,
             AccountBackend::Caldav(b) => b.event_for_message(message_id).await,
+        }
+    }
+
+    fn take_owed(&self) -> Vec<OwedItip> {
+        match self {
+            AccountBackend::Fake(b) => b.take_owed(),
+            AccountBackend::Graph(b) => b.take_owed(),
+            AccountBackend::Ews(b) => b.take_owed(),
+            AccountBackend::Caldav(b) => b.take_owed(),
         }
     }
 }

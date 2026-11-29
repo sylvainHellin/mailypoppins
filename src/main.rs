@@ -5769,6 +5769,16 @@ async fn routed_event_create(account: &str, flags: &CreateFlags, json: bool) -> 
     if !created.invited.is_empty() {
         println!("  invited: {}", created.invited.join(", "));
     }
+    // Whom the invitation mp mailed for a CalDAV server that does not
+    // schedule did not reach yet (PERSO-348).
+    for line in mp_client::format::change_recipient_lines(
+        account,
+        &created.refused,
+        &created.queued,
+        &created.parked,
+    ) {
+        println!("{line}");
+    }
     let names = calendar_list(&mut connection, Some(account)).await?;
     let names = mailypoppins::calendar_cmd::calendar_names(&calendar_infos(&names)?);
     print!(

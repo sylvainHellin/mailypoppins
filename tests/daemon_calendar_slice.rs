@@ -116,27 +116,35 @@ impl Slice {
         seed_more: impl FnOnce(&Path),
         setup: impl FnOnce(&WireServers),
     ) -> Slice {
-        Slice::start_wired_with(extra, seed_more, |wire, root| wire.wire(root, IMIP), setup)
+        Slice::start_wired_with(
+            extra,
+            seed_more,
+            IMIP,
+            |log| fake_spec_with(log, false, Vec::new()),
+            setup,
+        )
     }
 
-    /// [`Slice::start_wired`] with `wiring` moving [`IMIP`] onto the
-    /// servers in the root, before the daemon starts.
+    /// [`Slice::start_wired`] with `account` on the servers rather than
+    /// [`IMIP`] and the fake armed from `spec`, built over the answer log
+    /// it is given.
     fn start_wired_with(
         extra: &[(&str, String)],
         seed_more: impl FnOnce(&Path),
-        wiring: impl FnOnce(&WireServers, &Path),
+        account: &str,
+        spec: impl FnOnce(&Path) -> String,
         setup: impl FnOnce(&WireServers),
     ) -> Slice {
         let tmp = tempfile::tempdir().unwrap();
         seed(tmp.path());
         seed_more(tmp.path());
         let wire = WireServers::start();
-        wiring(&wire, tmp.path());
-        let spec = fake_spec_with(&tmp.path().join("calendar.jsonl"), false, Vec::new());
+        wire.wire(tmp.path(), account);
+        let spec = spec(&tmp.path().join("calendar.jsonl"));
         let mut env: Vec<(&str, &str)> = vec![(FAKE_CALENDAR_ENV, spec.as_str())];
         env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
         let daemon = DaemonFixture::start_with(tmp.path(), None, &env);
-        wire.await_startup_drain(tmp.path(), IMIP);
+        wire.await_startup_drain(tmp.path(), account);
         setup(&wire);
         Slice {
             tmp,
@@ -4008,5 +4016,179 @@ fn an_answer_cut_off_by_the_daemon_going_away_says_how_to_check_it() {
              before answering again"
         )),
         "{err}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A server that does not schedule (PERSO-348)
+// ---------------------------------------------------------------------------
+
+/// The slice with the fake a server that does not schedule, whose writes
+/// owe the iTIP the daemon mails, and [`SERVER`] on the fake SMTP and IMAP
+/// servers; `setup` makes what it tests of them.
+fn unscheduled_slice(setup: impl FnOnce(&WireServers)) -> Slice {
+    Slice::start_wired_with(
+        &[],
+        |_| (),
+        SERVER,
+        |log| {
+            let mut spec: Value = serde_json::from_str(&fake_spec_with(log, false, Vec::new()))
+                .expect("the fake's spec is JSON");
+            spec["owes_itip"] = json!(true);
+            spec.to_string()
+        },
+        setup,
+    )
+}
+
+/// Each message the SMTP server took and acknowledged, as its subject and
+/// the recipient it took it for, in order: the fake names the iTIP method
+/// in the subject.
+fn mailed(wire: &WireServers) -> Vec<(String, String)> {
+    wire.smtp
+        .deliveries()
+        .into_iter()
+        .filter(|delivery| delivery.acknowledged)
+        .flat_map(|delivery| {
+            let subject = support::wire_fixture::header_of(&delivery.data, "Subject");
+            delivery
+                .recipients
+                .into_iter()
+                .map(move |to| (subject.clone(), to))
+        })
+        .collect()
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+/// On a server that does not schedule, the daemon mails what each write
+/// owes from the account's SMTP once the server holds it, and settles each
+/// write with who took it: a create's invitation, an update's new version
+/// and the cancellation of the attendees it drops, a cancel's cancellation
+/// and an answer's reply. A retry of the create whose first try's cache
+/// write was lost reaches the server again and mails its invitation no
+/// second time.
+#[tokio::test]
+async fn a_server_that_does_not_schedule_has_the_daemon_mail_what_its_writes_owe() {
+    let slice = unscheduled_slice(|_| ());
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+
+    let create =
+        json!({"account": SERVER, "event": meeting_input(), "transaction_id": "tx-mailed"});
+    let created = run_operation(&mut conn, "event.create", create.clone()).await;
+    let result = succeeded(&created).clone();
+    assert_eq!(
+        result["invited"],
+        json!(["ada@example.com", "room-1@example.com"])
+    );
+    assert!(result.get("refused").is_none(), "{result}");
+    assert_eq!(
+        mailed(slice.wire()),
+        pairs(&[
+            ("REQUEST: Planning", "ada@example.com"),
+            ("REQUEST: Planning", "room-1@example.com"),
+        ])
+    );
+    let id = result["event"]["id"].as_str().unwrap().to_string();
+
+    // The first try's cache write lost: the retry reaches the server,
+    // which answers the event it made and owes its invitation again, and
+    // the outbox row the first try left keeps it from going out twice.
+    read_fixture::store(slice.root(), SERVER)
+        .conn()
+        .execute(
+            "DELETE FROM calendar_events WHERE account = ?1 AND event_id = ?2",
+            [SERVER, id.as_str()],
+        )
+        .unwrap();
+    let retried = run_operation(&mut conn, "event.create", create).await;
+    let result = succeeded(&retried).clone();
+    assert_eq!(result["event"]["id"], id.as_str());
+    assert_eq!(
+        result["invited"],
+        json!(["ada@example.com", "room-1@example.com"])
+    );
+    assert_eq!(writes(&slice).len(), 2, "the retry reached the server");
+    assert_eq!(mailed(slice.wire()).len(), 2, "{:?}", mailed(slice.wire()));
+
+    let updated = run_operation(
+        &mut conn,
+        "event.update",
+        json!({"account": SERVER, "event": id, "fields": {
+            "attendees": [{"email": "bob@example.com"}],
+        }}),
+    )
+    .await;
+    let result = succeeded(&updated).clone();
+    assert!(result.get("refused").is_none(), "{result}");
+    assert_eq!(
+        mailed(slice.wire())[2..],
+        pairs(&[
+            ("REQUEST: Planning", "bob@example.com"),
+            ("CANCEL: Planning", "ada@example.com"),
+            ("CANCEL: Planning", "room-1@example.com"),
+        ])
+    );
+
+    let cancelled = run_operation(
+        &mut conn,
+        "event.cancel",
+        json!({"account": SERVER, "event": id}),
+    )
+    .await;
+    assert_eq!(
+        succeeded(&cancelled)["notified"],
+        json!(["bob@example.com"])
+    );
+    assert_eq!(
+        mailed(slice.wire())[5..],
+        pairs(&[("CANCEL: Planning", "bob@example.com")])
+    );
+
+    let answered = run_operation(
+        &mut conn,
+        "event.respond",
+        json!({"account": SERVER, "event": "ev-meeting", "response": "accept"}),
+    )
+    .await;
+    let result = succeeded(&answered).clone();
+    assert_eq!(result["via"], "imip", "{result}");
+    assert_eq!(result["delivered"], true, "{result}");
+    assert_eq!(
+        mailed(slice.wire())[6..],
+        pairs(&[("REPLY: Project review", "ada@example.com")])
+    );
+}
+
+/// A recipient the SMTP server refuses does not fail the write the server
+/// holds: the create settles with the attendees the invitation reached
+/// and the refused one under `refused`, with the server's reason.
+#[tokio::test]
+async fn a_refused_invitation_on_a_server_that_does_not_schedule_still_settles_the_create() {
+    let slice = unscheduled_slice(|wire| refuse(wire, "ada@example.com", "550 5.1.1 no such user"));
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let created = run_operation(
+        &mut conn,
+        "event.create",
+        json!({"account": SERVER, "event": meeting_input()}),
+    )
+    .await;
+    let result = succeeded(&created).clone();
+    assert_eq!(result["invited"], json!(["room-1@example.com"]), "{result}");
+    let refused = result["refused"].as_array().expect("a refused recipient");
+    assert_eq!(refused.len(), 1, "{result}");
+    assert_eq!(refused[0]["address"], "ada@example.com");
+    assert!(
+        refused[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("no such user"),
+        "{result}"
     );
 }

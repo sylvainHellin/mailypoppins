@@ -10,7 +10,7 @@
 // which the reducer routes to, and at the bottom the commands.
 
 import type { Dispatch } from "react";
-import type { CalendarInfo, EventCreateParams, EventWriteResult } from "@/protocol/types";
+import type { CalendarInfo, EventCreateParams, EventWriteResult, RecipientOutcome } from "@/protocol/types";
 import { asGuiError } from "@/lib/gui-types";
 import * as cmd from "@/lib/commands";
 import type { Action } from "@/app/reducer";
@@ -218,13 +218,40 @@ function reopen(s: AppState, dialog: EventDialog, error: string, account: string
   return pushNotice({ ...s, keptEventDialog: again }, { kind: "failed", account, text: `${error}; New event opens the form again` });
 }
 
-/** What a settled create says: the event and who the server invited. */
+/** Recipients with the server's reason, as a partly delivered send names them. */
+function named(recipients: RecipientOutcome[]): string {
+  return recipients.map((r) => (r.error ? `${r.address} (${r.error})` : r.address)).join(", ");
+}
+
+/**
+ * What a settled write adds for each recipient its mail did not reach yet,
+ * an invitation mail's change or one mp mailed for a CalDAV server that does
+ * not schedule: waiting in the outbox for a later sync, parked there with no
+ * verdict, parked there never having reached the server, or refused for
+ * good; empty when it reached them all.
+ */
+export function unreachedText(result: unknown): string {
+  const settled = result as Partial<Pick<EventWriteResult, "queued" | "parked" | "refused">> | null;
+  const [queued, parked, refused] = [settled?.queued ?? [], settled?.parked ?? [], settled?.refused ?? []];
+  let text = "";
+  if (queued.length > 0) text = `${text}; waits in the outbox for ${named(queued)}, goes out with a later sync`;
+  // A parked attendee the transport never reached was sent nothing (PERSO-330); an older daemon sends no flag, worded as before.
+  const unverdicted = parked.filter((r) => !r.nothing_sent);
+  const unsent = parked.filter((r) => r.nothing_sent);
+  if (unverdicted.length > 0) text = `${text}; parked with no verdict for ${named(unverdicted)}, check, then retry or discard it in the outbox`;
+  if (unsent.length > 0) text = `${text}; never reached the server for ${named(unsent)}, nothing was sent, retry or discard it in the outbox`;
+  if (refused.length > 0) text = `${text}; refused for good: ${named(refused)}`;
+  return text;
+}
+
+/** What a settled create says: the event, who took the invitation, and whom the mail mp sent for a CalDAV server that does not schedule did not reach. */
 export function createdText(result: EventWriteResult | null, summary: string): string {
   const name = result?.event.summary || summary;
   const invited = result?.invited ?? [];
-  if (invited.length === 0) return `Created ${name}`;
-  if (invited.length === 1) return `Created ${name}; invited ${invited[0]}`;
-  return `Created ${name}; invited ${invited.length} people`;
+  const unreached = unreachedText(result);
+  if (invited.length === 0) return `Created ${name}${unreached}`;
+  if (invited.length === 1) return `Created ${name}; invited ${invited[0]}${unreached}`;
+  return `Created ${name}; invited ${invited.length} people${unreached}`;
 }
 
 /** A create of this window ended: say how; a failure or a vanished one opens the form again. */
@@ -240,7 +267,8 @@ function eventCreateEnded(s: AppState, run: EventCreateRun, end: OperationEnd): 
   }
   if (end.state !== "succeeded") return reopen(next, run.dialog, `The event was not created: ${end.error ?? end.state}`, run.account);
   const result = (end.result ?? null) as EventWriteResult | null;
-  return pushNotice(next, { kind: "applied", account: run.account, text: createdText(result, run.summary) });
+  const kind = unreachedText(result) ? "send_partial" : "applied";
+  return pushNotice(next, { kind, account: run.account, text: createdText(result, run.summary) });
 }
 
 /** An operation ended: a create this window awaits settles; while one is unanswered an unknown id waits for it. */

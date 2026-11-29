@@ -1111,8 +1111,9 @@ fn changed_line(done: &str, settled: &Value) -> String {
     line
 }
 
-/// `event.create`'s settled event as the status line: what was created, and
-/// who the server invited.
+/// `event.create`'s settled event as the status line: what was created, who
+/// took the invitation, and whom the one mp mailed for a CalDAV server that
+/// does not schedule did not reach yet, as [`changed_line`] names them.
 fn created_line(settled: &Value) -> Result<String, String> {
     let created: mp_protocol::calendar::EventWriteResult = serde_json::from_value(settled.clone())
         .map_err(|e| format!("the new event's outcome did not decode: {e}"))?;
@@ -1121,7 +1122,10 @@ fn created_line(settled: &Value) -> Result<String, String> {
         1 => format!("; invited {}", created.invited[0]),
         n => format!("; invited {n} people"),
     };
-    Ok(format!("Created {}{invited}", created.event.summary))
+    Ok(changed_line(
+        &format!("Created {}{invited}", created.event.summary),
+        settled,
+    ))
 }
 
 /// The Contacts view's `r`, as the operation it is since #0126.
@@ -2285,8 +2289,8 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::{
-        attachment_files, changed_line, draft_from_message, draft_from_source, eml_file,
-        local_search, markdown_rendition, sync_status_line, MessageAddress,
+        attachment_files, changed_line, created_line, draft_from_message, draft_from_source,
+        eml_file, local_search, markdown_rendition, sync_status_line, MessageAddress,
     };
     use crate::queries::Queries;
 
@@ -2596,6 +2600,29 @@ mod tests {
             "Updated Budget review; waits in the outbox for bob@example.com, goes out with a \
              later sync; parked with no verdict for eve@example.com, check, then mp outbox \
              list, then mp outbox retry <id> or discard <id>; refused for good: cy@example.com"
+        );
+    }
+
+    /// A settled create names who took the invitation and, on a CalDAV
+    /// server that does not schedule, the attendees mp's invitation mail
+    /// did not reach (PERSO-348).
+    #[test]
+    fn a_created_line_names_who_the_invitation_did_not_reach() {
+        use crate::ui::golden_frames::{calendar_event, timed};
+        let event = calendar_event(
+            "home",
+            "main",
+            "ev-1",
+            "Kick-off",
+            timed("2026-12-01T13:00:00Z", "2026-12-01T14:00:00Z"),
+        );
+        let settled = json!({"account": "home", "event": event, "transaction_id": "mp-1",
+                             "invited": ["kim@example.com"],
+                             "refused": [{"address": "robin@example.com", "role": "To",
+                                          "delivered": false, "error": "550 no such user"}]});
+        assert_eq!(
+            created_line(&settled).unwrap(),
+            "Created Kick-off; invited kim@example.com; refused for good: robin@example.com"
         );
     }
 

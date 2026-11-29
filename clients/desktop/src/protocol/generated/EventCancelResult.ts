@@ -6,7 +6,9 @@ import type { RecipientOutcome } from "./RecipientOutcome";
  */
 export type EventCancelResult = { account: string, event: string,
 /**
- * The addresses the server sent the cancellation to, rooms included.
+ * The addresses the server sent the cancellation to, rooms included,
+ * or that took the cancellation mail mp sent: an invitation mail's,
+ * or one of a CalDAV server that does not schedule (PERSO-348).
  */
 notified: Array<string>,
 /**
@@ -17,9 +19,10 @@ scope?: string,
  * The recipients the server refused a message of the change for good
  * (a 5xx), or that no outbox row holds for a later attempt, with the
  * reason, as `send.invite`'s `recipients` name them: an invitation
- * mail's attendees an update or a cancellation will never reach.
- * Absent when there is none, and on a server event, whose server tells
- * the attendees.
+ * mail's attendees an update or a cancellation will never reach, or
+ * those of a CalDAV server that does not schedule, which mp mails
+ * (PERSO-348). Absent when there is none, and on a server event whose
+ * server tells the attendees.
  */
 refused?: Array<RecipientOutcome>,
 /**

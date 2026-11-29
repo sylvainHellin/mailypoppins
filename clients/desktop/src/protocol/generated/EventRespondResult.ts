@@ -6,8 +6,10 @@ import type { CalendarTimeSlot } from "./CalendarTimeSlot";
  */
 export type EventRespondResult = { account: string, event: string, response: string, comment: string | null, send_response: boolean,
 /**
- * `server` when the calendar backend answered, `imip` when a reply mail
- * went out.
+ * `server` when the calendar backend answered and its server tells the
+ * organizer, `imip` when a reply mail went out: an invitation mail's,
+ * or one mp sent beside the answer it wrote to a CalDAV server that
+ * does not schedule (PERSO-348).
  */
 via: string,
 /**
