@@ -193,6 +193,46 @@ impl std::error::Error for CalendarBackendError {
     }
 }
 
+/// A server's refusal of a request with an HTTP status, carried inside
+/// [`CalendarBackendError::Other`] so a caller tells a refusal that asking
+/// again cannot change from a failure that may pass
+/// ([`CalendarBackendError::is_permanent`]).
+#[derive(Debug)]
+pub struct ServerRefusal {
+    pub status: u16,
+    /// What a client shows, the status in it.
+    pub sentence: String,
+}
+
+impl fmt::Display for ServerRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.sentence)
+    }
+}
+
+impl std::error::Error for ServerRefusal {}
+
+impl CalendarBackendError {
+    /// The server refused the request with `status`, as `sentence` says.
+    pub fn refused(status: u16, sentence: String) -> Self {
+        CalendarBackendError::Other(anyhow::Error::new(ServerRefusal { status, sentence }))
+    }
+
+    /// Whether asking again cannot change the answer: the server refused
+    /// the request with a 4xx other than 401, the login the gate holds, and
+    /// 412, a change made meanwhile that a fresh read gets past.
+    pub fn is_permanent(&self) -> bool {
+        match self {
+            CalendarBackendError::Other(err) => {
+                err.downcast_ref::<ServerRefusal>().is_some_and(|refusal| {
+                    (400..500).contains(&refusal.status) && !matches!(refusal.status, 401 | 412)
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
 impl From<anyhow::Error> for CalendarBackendError {
     fn from(err: anyhow::Error) -> Self {
         CalendarBackendError::Other(err)
@@ -780,6 +820,21 @@ impl CalendarBackend for AccountBackend {
 mod tests {
     use super::*;
     use crate::oauth2::TokenCache;
+
+    /// A server's 4xx is a refusal for good, but for the login (401) and a
+    /// change made meanwhile (412); a 5xx and an error without a status may
+    /// pass.
+    #[test]
+    fn a_refusal_is_permanent_for_a_4xx_but_401_and_412() {
+        let refused = |status| CalendarBackendError::refused(status, format!("HTTP {status}"));
+        assert!(refused(403).is_permanent());
+        assert!(refused(404).is_permanent());
+        assert!(!refused(401).is_permanent());
+        assert!(!refused(412).is_permanent());
+        assert!(!refused(500).is_permanent());
+        assert!(!CalendarBackendError::from(anyhow::anyhow!("connection reset")).is_permanent());
+        assert_eq!(refused(403).to_string(), "HTTP 403");
+    }
 
     fn account(auth: AuthMethod, backend: Option<CalendarBackendKind>) -> AccountConfig {
         AccountConfig {

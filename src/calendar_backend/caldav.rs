@@ -250,11 +250,13 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
     /// The entries of a `207` answer to `what`.
     fn entries(answer: &DavResponse, what: &str) -> BackendResult<(Vec<Entry>, Option<String>)> {
         if answer.status != 207 {
-            return Err(anyhow!(
-                "the CalDAV server answered {what} with HTTP {}",
-                answer.status
-            )
-            .into());
+            return Err(CalendarBackendError::refused(
+                answer.status,
+                format!(
+                    "the CalDAV server answered {what} with HTTP {}",
+                    answer.status
+                ),
+            ));
         }
         dav::multistatus(&answer.body)
             .map_err(|e| anyhow!("unreadable CalDAV answer to {what}: {e:#}").into())
@@ -436,11 +438,13 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
                 }
                 let answer = self.send(request, "DELETE").await?;
                 if !(answer.ok() || matches!(answer.status, 404 | 410)) {
-                    return Err(anyhow!(
-                        "the CalDAV server refused to remove {href} with HTTP {}",
-                        answer.status
-                    )
-                    .into());
+                    return Err(CalendarBackendError::refused(
+                        answer.status,
+                        format!(
+                            "the CalDAV server refused to remove {href} with HTTP {}",
+                            answer.status
+                        ),
+                    ));
                 }
                 message
             }
@@ -750,10 +754,10 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
                     .map_err(|e| anyhow!("unreadable calendar data at {href}: {e:#}"))?;
                 Ok(Some((calendar, answer.etag())))
             }
-            status => Err(anyhow!(
-                "the CalDAV server answered the GET of {href} with HTTP {status}"
-            )
-            .into()),
+            status => Err(CalendarBackendError::refused(
+                status,
+                format!("the CalDAV server answered the GET of {href} with HTTP {status}"),
+            )),
         }
     }
 
@@ -779,11 +783,13 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
         match answer.status {
             200..=299 => Ok(Some(answer.etag())),
             412 => Ok(None),
-            status => Err(anyhow!(
-                "the CalDAV server refused the change to {href} with HTTP {status}{}",
-                refusal_detail(&answer)
-            )
-            .into()),
+            status => Err(CalendarBackendError::refused(
+                status,
+                format!(
+                    "the CalDAV server refused the change to {href} with HTTP {status}{}",
+                    refusal_detail(&answer)
+                ),
+            )),
         }
     }
 
@@ -1185,11 +1191,13 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
                 href
             }
             status => {
-                return Err(anyhow!(
-                    "the CalDAV server refused the new event with HTTP {status}{}",
-                    refusal_detail(&answer)
-                )
-                .into())
+                return Err(CalendarBackendError::refused(
+                    status,
+                    format!(
+                        "the CalDAV server refused the new event with HTTP {status}{}",
+                        refusal_detail(&answer)
+                    ),
+                ))
             }
         };
         self.owe(invitation.map(|message| OwedItip {
@@ -1302,11 +1310,13 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
                 }
                 let answer = self.send(request, "DELETE").await?;
                 if !(answer.ok() || matches!(answer.status, 404 | 410)) {
-                    return Err(anyhow!(
-                        "the CalDAV server refused to remove {href} with HTTP {}",
-                        answer.status
-                    )
-                    .into());
+                    return Err(CalendarBackendError::refused(
+                        answer.status,
+                        format!(
+                            "the CalDAV server refused to remove {href} with HTTP {}",
+                            answer.status
+                        ),
+                    ));
                 }
             }
         }
@@ -1350,11 +1360,13 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         if answer.ok() || matches!(answer.status, 404 | 410) {
             return Ok(());
         }
-        Err(anyhow!(
-            "the CalDAV server refused to delete {href} with HTTP {}",
-            answer.status
-        )
-        .into())
+        Err(CalendarBackendError::refused(
+            answer.status,
+            format!(
+                "the CalDAV server refused to delete {href} with HTTP {}",
+                answer.status
+            ),
+        ))
     }
 
     /// A CalDAV account reminds from mp: [`FEATURES`] leaves the server's
@@ -1395,11 +1407,13 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         let request = DavRequest::new("POST", self.url_of(outbox)?).calendar(body);
         let answer = self.send(request, "the free/busy request").await?;
         if !answer.ok() {
-            return Err(anyhow!(
-                "the CalDAV server answered the free/busy request with HTTP {}",
-                answer.status
-            )
-            .into());
+            return Err(CalendarBackendError::refused(
+                answer.status,
+                format!(
+                    "the CalDAV server answered the free/busy request with HTTP {}",
+                    answer.status
+                ),
+            ));
         }
         let root = crate::calendar_backend::xml::parse(&answer.body)
             .map_err(|e| anyhow!("unreadable free/busy answer: {e:#}"))?;

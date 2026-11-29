@@ -278,9 +278,10 @@ pub async fn sync_account<B: CalendarBackend>(
 }
 
 /// The iTIP messages of each account this process has handed its backend,
-/// applied or found to change nothing (older than the copy, say): asked
-/// once each per run of the daemon, so a stale message costs no request on
-/// every tick. A failed attempt is not remembered and is tried again. A
+/// applied, found to change nothing (older than the copy, say) or refused
+/// for good ([`CalendarBackendError::is_permanent`]: a read-only calendar's
+/// 403): asked once each per run of the daemon, so a stale message costs no
+/// request on every tick. Any other failed attempt is tried again. A
 /// message is known by what it says ([`HandledItip`]), not by its row,
 /// whose id a rebuilt store may give another mail.
 static HANDLED_ITIP: LazyLock<Mutex<HashSet<HandledItip>>> = LazyLock::new(Mutex::default);
@@ -479,6 +480,13 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
                 err @ (CalendarBackendError::MissingScope { .. }
                 | CalendarBackendError::LoginRefused(_)),
             ) => return Err(err),
+            // A refusal asking again cannot change is logged once and left
+            // alone for this run, as a handled message is.
+            Err(err) if err.is_permanent() => warn!(
+                "[calendar] {account}: the server refuses the {} of {uid} for good, so this run \
+                 of the daemon leaves it alone: {err}",
+                invite.method()
+            ),
             Err(err) => {
                 warn!(
                     "[calendar] {account}: bringing the {} of {uid} into the calendar failed: \
@@ -1498,5 +1506,48 @@ mod tests {
         let invites = crate::reconcile::load_invites(&store, &blobs, "evoqs");
         let folded = crate::reconcile::fold_replies(&invites);
         assert_eq!(folded["tie@x.org"]["ada@example.com"].status, "tentative");
+    }
+
+    /// A message the server refuses for good, a 4xx other than 401 and 412
+    /// (a read-only calendar's 403), counts as handled for this run of the
+    /// daemon, so no tick asks again; one that failed otherwise (a 500) is
+    /// asked again on the next pass (PERSO-348, review).
+    #[tokio::test]
+    async fn a_message_the_server_refuses_for_good_is_not_asked_again_this_run() {
+        for (status, again) in [(403, 0), (500, 1)] {
+            let uid = format!("refused-{status}@x.org");
+            let (dir, store) = open();
+            let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+            let canned = FakeCalendarBackend::canned();
+            canned.put_event(organized(&canned, "ev-refused", &uid));
+            let fake = canned.not_scheduling();
+            sync_account(&store, &fake, "evoqs", at(1, 8))
+                .await
+                .unwrap();
+            let stamp = "20261105T080000Z";
+            store_invite(
+                &store,
+                &blobs,
+                "inbox",
+                1,
+                ADA,
+                &reply(&uid, 0, stamp, "ada@example.com", "ACCEPTED"),
+            );
+            fake.refuse_applies(Some(status));
+            assert_eq!(
+                apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
+                    .await
+                    .unwrap(),
+                0
+            );
+            fake.refuse_applies(None);
+            assert_eq!(
+                apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
+                    .await
+                    .unwrap(),
+                again,
+                "HTTP {status}"
+            );
+        }
     }
 }

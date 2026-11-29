@@ -137,6 +137,9 @@ struct FakeState {
     /// reports resolved, as Graph's does ([`SyncResult::series`]), so the
     /// store's series cache fills.
     series: Vec<SeriesInfo>,
+    /// The status every reply and organizer's change that came by mail is
+    /// refused with, when set ([`FakeCalendarBackend::refuse_applies`]).
+    apply_refusal: Option<u16>,
 }
 
 impl FakeState {
@@ -382,6 +385,24 @@ impl FakeCalendarBackend {
         self.message_events
             .insert(message_id.to_string(), event.to_string());
         self
+    }
+
+    /// Refuse every reply and organizer's change that came by mail with
+    /// `status`, or take them again with `None`, as a server does that
+    /// refuses a write to a read-only calendar.
+    pub fn refuse_applies(&self, status: Option<u16>) {
+        self.state().apply_refusal = status;
+    }
+
+    /// The refusal [`Self::refuse_applies`] set, if any.
+    fn apply_refused(&self) -> BackendResult<()> {
+        match self.state().apply_refusal {
+            Some(status) => Err(CalendarBackendError::refused(
+                status,
+                format!("the fake refused the write with HTTP {status}"),
+            )),
+            None => Ok(()),
+        }
     }
 
     /// A server that does not schedule, as the spec's `owes_itip` makes it.
@@ -1294,6 +1315,7 @@ impl CalendarBackend for FakeCalendarBackend {
         if !self.owes_itip {
             return Ok(false);
         }
+        self.apply_refused()?;
         let Some(parsed) = crate::calendar::parse_ics(ics) else {
             return Ok(false);
         };
@@ -1338,6 +1360,7 @@ impl CalendarBackend for FakeCalendarBackend {
         if !self.owes_itip {
             return Ok(false);
         }
+        self.apply_refused()?;
         let Some(parsed) = crate::calendar::parse_ics(ics) else {
             return Ok(false);
         };
