@@ -997,6 +997,41 @@ async fn a_delete_tells_nobody() {
     backend.delete_event(&path).await.unwrap();
 }
 
+/// A server that schedules tells the attendees of a meeting the user
+/// organizes when it, or one of its occurrences, is removed, whatever the
+/// request asks (RFC 6638 3.2.1; Zimbra mailed a CANCEL for a DELETE with
+/// `Schedule-Reply: F`, 2026-11-29): a delete, which tells nobody, refuses
+/// it before anything is written and names the cancel that tells them. A
+/// server that does not schedule tells nobody, so there the delete goes
+/// through.
+#[tokio::test]
+async fn a_delete_refuses_a_meeting_the_user_organizes() {
+    let server = Server::default();
+    let cancelled = meeting("c", "RRULE:FREQ=DAILY;COUNT=3\r\n")
+        .replace("SEQUENCE:0", "STATUS:CANCELLED\r\nSEQUENCE:0");
+    let path = server.put("c.ics", &cancelled);
+    let organizer = backend(&server);
+    calendar(&organizer).await;
+    let from = server.sent().len();
+    for id in [path.clone(), format!("{path}#20261223T020000Z")] {
+        let err = organizer.delete_event(&id).await.unwrap_err().to_string();
+        assert!(err.contains("cancel it"), "{err}");
+    }
+    assert!(
+        server.sent()[from..]
+            .iter()
+            .all(|r| r.method != "PUT" && r.method != "DELETE"),
+        "{:?}",
+        server.sent_since(from)
+    );
+
+    let quiet = Server::default();
+    quiet.state().no_auto_schedule = true;
+    let path = quiet.put("c.ics", &cancelled);
+    backend(&quiet).delete_event(&path).await.unwrap();
+    assert!(quiet.state().resources.is_empty());
+}
+
 /// Deleting an occurrence of a series the user was invited to (one its
 /// organizer cancelled) tells nobody either: the EXDATE goes up with
 /// `Schedule-Reply: F` and the attendee's copy keeps the organizer's

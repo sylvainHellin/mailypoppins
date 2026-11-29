@@ -54,7 +54,10 @@
 //! refused a comment, since making the override would mail an update
 //! first. A delete asks the server not to reply (`Schedule-Reply: F`),
 //! with the `DELETE` of the resource or the `PUT` of an occurrence's
-//! `EXDATE`, which raises the `SEQUENCE` of a copy the user organizes only.
+//! `EXDATE`, which raises the `SEQUENCE` of a copy the user organizes only;
+//! on a server that schedules it refuses a meeting the user organizes, whose
+//! removal the server sends its attendees as a cancellation whatever the
+//! request asks (RFC 6638 3.2.1.3, Zimbra 2026-11-29).
 //! Free/busy is a `VFREEBUSY` request to the schedule outbox (RFC 6638 5).
 //!
 //! What [`FEATURES`] leaves out: an online meeting (no server link to
@@ -828,12 +831,14 @@ fn linked(held: &Component, href: String, occurrence: Option<Original>, host: Tz
     }
 }
 
-/// Whether a change to `calendar` is one the server tells somebody of: it
-/// invites anybody (an `ATTENDEE` on any of its events) and is the copy
-/// the user `me` organizes. An attendee's change to its own copy (its
-/// reminder, its show-as) tells nobody (RFC 6638 3.2.2.3 schedules an
-/// attendee's answer only).
-fn tells_of_changes(calendar: &Component, me: &Me) -> bool {
+/// Whether a change to `calendar`, or its removal, is one a scheduling
+/// server tells somebody of: it invites anybody (an `ATTENDEE` on any of
+/// its events) and is the copy the user `me` organizes, whose removal the
+/// server sends the attendees as a cancellation whatever the request asks
+/// (RFC 6638 3.2.1.3). An attendee's change to its own copy (its reminder,
+/// its show-as) tells nobody (RFC 6638 3.2.2.3 schedules an attendee's
+/// answer only), nor does its removal with `Schedule-Reply: F`.
+fn tells_attendees(calendar: &Component, me: &Me) -> bool {
     calendar.children("VEVENT").any(|part| {
         part.prop("ATTENDEE").is_some()
             && part
@@ -1058,7 +1063,7 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         let now = Utc::now();
         let written = self
             .edit(href, false, |held| {
-                self.check_schedules(&found, adds_attendees || tells_of_changes(held, &found.me))?;
+                self.check_schedules(&found, adds_attendees || tells_attendees(held, &found.me))?;
                 match original {
                     Some(original) => {
                         write::patch_occurrence(held, original, patch, &found.me, self.host, now)?
@@ -1132,18 +1137,38 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
     }
 
     async fn delete_event(&self, event: &str) -> BackendResult<()> {
+        let found = self.found().await?;
         let (href, key) = event::split_id(event);
+        let quiet = |held: &Component| -> BackendResult<()> {
+            if found.auto_schedule && tells_attendees(held, &found.me) {
+                return Err(anyhow!(
+                    "the CalDAV server tells the attendees of a meeting you organize when it is \
+                     removed, whatever mp asks, so mp cannot delete it without telling them; \
+                     cancel it, which tells them"
+                )
+                .into());
+            }
+            Ok(())
+        };
         if let Some(original) = key.and_then(Original::of_key) {
-            let found = self.found().await?;
             let now = Utc::now();
             self.edit(href, true, |held| {
+                quiet(held)?;
                 write::exclude(held, original, &found.me, self.host, now);
                 Ok(())
             })
             .await?;
             return Ok(());
         }
-        let request = DavRequest::new("DELETE", self.url_of(href)?).header("Schedule-Reply", "F");
+        let Some((held, etag)) = self.get(href).await? else {
+            return Ok(());
+        };
+        quiet(&held)?;
+        let mut request =
+            DavRequest::new("DELETE", self.url_of(href)?).header("Schedule-Reply", "F");
+        if let Some(etag) = etag {
+            request = request.header("If-Match", etag);
+        }
         let answer = self.send(request, "DELETE").await?;
         if answer.ok() || matches!(answer.status, 404 | 410) {
             return Ok(());
