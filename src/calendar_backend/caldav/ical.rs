@@ -16,7 +16,7 @@
 use std::fmt::Write as _;
 
 use anyhow::{anyhow, bail, Result};
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::Tz;
 
 /// The longest line, in octets, [`Component::to_ics`] writes before folding
@@ -483,16 +483,12 @@ pub fn utc_of(text: &str) -> Option<DateTime<Utc>> {
         .map(|at| at.and_utc())
 }
 
-/// The instant of the wall time `local` in `zone`: the earlier of two in a
-/// fold, the first after a gap.
+/// The instant of the wall time `local` in `zone` as mp reads one
+/// everywhere ([`crate::calendar::resolve_local`]): the earlier of two in a
+/// fold, and one in a gap with the offset before it (RFC 5545 3.3.5).
 pub fn local_instant(zone: Tz, local: NaiveDateTime) -> DateTime<Utc> {
-    match zone.from_local_datetime(&local) {
-        chrono::LocalResult::Single(at) => at.with_timezone(&Utc),
-        chrono::LocalResult::Ambiguous(early, _) => early.with_timezone(&Utc),
-        chrono::LocalResult::None => {
-            local_instant(zone, local + Duration::hours(1)) - Duration::hours(1)
-        }
-    }
+    crate::calendar::resolve_local(&zone, &local)
+        .map_or_else(|| local.and_utc(), |at| at.with_timezone(&Utc))
 }
 
 /// The IANA zone a `TZID` names: an IANA name, one behind a vendor prefix
@@ -569,6 +565,7 @@ pub fn local_value(local: NaiveDateTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     const ZIMBRA: &str = "BEGIN:VCALENDAR\r\nPRODID:Zimbra-Calendar-Provider\r\nVERSION:2.0\r\n\
         BEGIN:VEVENT\r\nUID:040000008200E00074C5B7101A82E008000000005CF064C79A67DD010000000000000000\r\n \
@@ -684,6 +681,24 @@ mod tests {
             &content_line("EXDATE;TZID=Europe/Berlin:20261229T030000,20270105T030000").unwrap(),
         );
         assert_eq!(list.len(), 2);
+    }
+
+    /// A wall time in a gap reads with the offset before it (RFC 5545
+    /// 3.3.5): 02:30 on Berlin's spring-forward day is 01:30 UTC, as the
+    /// rest of mp reads it ([`crate::calendar::resolve_local`]); one in a
+    /// fold is the earlier.
+    #[test]
+    fn a_wall_time_in_a_gap_reads_with_the_offset_before_it() {
+        let berlin: Tz = "Europe/Berlin".parse().unwrap();
+        let local = |text: &str| NaiveDateTime::parse_from_str(text, "%Y%m%dT%H%M%S").unwrap();
+        assert_eq!(
+            local_instant(berlin, local("20270328T023000")),
+            Utc.with_ymd_and_hms(2027, 3, 28, 1, 30, 0).unwrap()
+        );
+        assert_eq!(
+            local_instant(berlin, local("20271031T023000")),
+            Utc.with_ymd_and_hms(2027, 10, 31, 0, 30, 0).unwrap()
+        );
     }
 
     #[test]
