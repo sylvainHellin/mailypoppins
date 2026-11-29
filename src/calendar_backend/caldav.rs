@@ -1461,9 +1461,9 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
             .map(|(href, held)| linked(&held, href, occurrence, self.host)))
     }
 
-    /// A server that does not schedule never sees the replies, which come
-    /// to the organizer by mail.
-    async fn applies_replies(&self) -> BackendResult<bool> {
+    /// A server that does not schedule never sees the iTIP messages, which
+    /// come by mail.
+    async fn leaves_scheduling(&self) -> BackendResult<bool> {
         Ok(!self.found().await?.auto_schedule)
     }
 
@@ -1487,6 +1487,31 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         let mut taken = false;
         self.edit(&href, true, |held| {
             taken = write::take_reply(held, &reply, &found.me, self.host);
+            Ok(())
+        })
+        .await?;
+        Ok(taken)
+    }
+
+    /// The change written into the copy its `UID` finds when that copy
+    /// takes it ([`write::take_organizer_change`]), as for a reply.
+    async fn apply_organizer_change(&self, ics: &[u8]) -> BackendResult<bool> {
+        let found = self.found().await?;
+        if found.auto_schedule {
+            return Ok(false);
+        }
+        let Some(change) = write::MailedChange::of(ics, self.host) else {
+            return Ok(false);
+        };
+        let Some((href, mut held)) = self.held_by_uid(&found, &change.uid).await? else {
+            return Ok(false);
+        };
+        if !write::take_organizer_change(&mut held, &change, &found.me, self.host) {
+            return Ok(false);
+        }
+        let mut taken = false;
+        self.edit(&href, true, |held| {
+            taken = write::take_organizer_change(held, &change, &found.me, self.host);
             Ok(())
         })
         .await?;

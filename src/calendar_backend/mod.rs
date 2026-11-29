@@ -351,12 +351,14 @@ pub trait CalendarBackend {
         Vec::new()
     }
 
-    /// Whether the attendees' replies that come by mail are the client's to
-    /// apply to the organizer's copies ([`CalendarBackend::apply_reply`]):
+    /// Whether the iTIP messages that come by mail are the client's to bring
+    /// into the calendar: the attendees' replies into the organizer's copies
+    /// ([`CalendarBackend::apply_reply`]) and the organizer's updates and
+    /// cancellations into the attendees' ([`CalendarBackend::apply_organizer_change`]),
     /// on a server that does not schedule (a CalDAV one without
     /// `calendar-auto-schedule`, PERSO-348), which never sees them. A server
-    /// that schedules applies them itself.
-    fn applies_replies(&self) -> impl Future<Output = BackendResult<bool>> + Send {
+    /// that schedules brings them in itself.
+    fn leaves_scheduling(&self) -> impl Future<Output = BackendResult<bool>> + Send {
         async { Ok(false) }
     }
 
@@ -368,6 +370,22 @@ pub trait CalendarBackend {
     /// from somebody the copy does not invite, or one about an event the
     /// user does not organize.
     fn apply_reply(&self, _ics: &[u8]) -> impl Future<Output = BackendResult<bool>> + Send {
+        async { Ok(false) }
+    }
+
+    /// Bring an organizer's update or cancellation that came by mail, the
+    /// stored invitation's `ics`, into the attendee's copy the calendar
+    /// holds, on a server that leaves it to the client
+    /// ([`CalendarBackend::leaves_scheduling`]): the copy, or the
+    /// occurrence the message names, takes the new version or is marked
+    /// cancelled. Whether it changed the copy: not for a message no newer
+    /// than the copy's `SEQUENCE`, one from somebody else than its
+    /// organizer, one about an event the user organizes, or one about an
+    /// event the calendar does not hold, which stays the invitation mail's.
+    fn apply_organizer_change(
+        &self,
+        _ics: &[u8],
+    ) -> impl Future<Output = BackendResult<bool>> + Send {
         async { Ok(false) }
     }
 }
@@ -723,12 +741,12 @@ impl CalendarBackend for AccountBackend {
         }
     }
 
-    async fn applies_replies(&self) -> BackendResult<bool> {
+    async fn leaves_scheduling(&self) -> BackendResult<bool> {
         match self {
-            AccountBackend::Fake(b) => b.applies_replies().await,
-            AccountBackend::Graph(b) => b.applies_replies().await,
-            AccountBackend::Ews(b) => b.applies_replies().await,
-            AccountBackend::Caldav(b) => b.applies_replies().await,
+            AccountBackend::Fake(b) => b.leaves_scheduling().await,
+            AccountBackend::Graph(b) => b.leaves_scheduling().await,
+            AccountBackend::Ews(b) => b.leaves_scheduling().await,
+            AccountBackend::Caldav(b) => b.leaves_scheduling().await,
         }
     }
 
@@ -738,6 +756,15 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Graph(b) => b.apply_reply(ics).await,
             AccountBackend::Ews(b) => b.apply_reply(ics).await,
             AccountBackend::Caldav(b) => b.apply_reply(ics).await,
+        }
+    }
+
+    async fn apply_organizer_change(&self, ics: &[u8]) -> BackendResult<bool> {
+        match self {
+            AccountBackend::Fake(b) => b.apply_organizer_change(ics).await,
+            AccountBackend::Graph(b) => b.apply_organizer_change(ics).await,
+            AccountBackend::Ews(b) => b.apply_organizer_change(ics).await,
+            AccountBackend::Caldav(b) => b.apply_organizer_change(ics).await,
         }
     }
 }

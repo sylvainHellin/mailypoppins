@@ -1,8 +1,10 @@
 //! The writes of the CalDAV backend as changes to a resource's `VCALENDAR`
 //! (PERSO-257): a new event built from an [`EventInput`], a patch to the
 //! master or to one occurrence's override, an occurrence taken out by an
-//! `EXDATE`, the attendee's answer as its `PARTSTAT`, and on the
-//! organizer's copy the `PARTSTAT` of an attendee whose reply came by mail.
+//! `EXDATE`, the attendee's answer as its `PARTSTAT`, on the organizer's
+//! copy the `PARTSTAT` of an attendee whose reply came by mail, and on the
+//! attendee's copy the organizer's update or cancellation that came by
+//! mail.
 //!
 //! A change keeps every property and component it does not mean to touch
 //! as the server wrote them, so the copy sent back is the server's own with
@@ -616,6 +618,125 @@ pub fn take_reply(calendar: &mut Component, reply: &MailedReply, me: &Me, host: 
         }
     }
     !targets.is_empty()
+}
+
+/// An organizer's update or cancellation that came by mail, as the
+/// attendee's copy takes it ([`take_organizer_change`]).
+pub struct MailedChange {
+    pub uid: String,
+    /// A `CANCEL`, else a `REQUEST`.
+    pub cancel: bool,
+    /// The occurrence it is about; `None` for the whole event.
+    pub original: Option<Original>,
+    pub organizer: String,
+    pub sequence: u32,
+    /// The message's `VCALENDAR`.
+    pub calendar: Component,
+}
+
+impl MailedChange {
+    /// The change `ics` carries, by its `METHOD` and its first `VEVENT`;
+    /// `None` for any other method, or a message without a `UID` or an
+    /// `ORGANIZER`.
+    pub fn of(ics: &[u8], host: Tz) -> Option<Self> {
+        let calendar = ical::parse(std::str::from_utf8(ics).ok()?).ok()?;
+        let cancel = match calendar.value("METHOD")?.to_ascii_uppercase().as_str() {
+            "CANCEL" => true,
+            "REQUEST" => false,
+            _ => return None,
+        };
+        let part = calendar.children("VEVENT").next()?;
+        Some(MailedChange {
+            uid: part.value("UID").filter(|uid| !uid.is_empty())?.to_string(),
+            cancel,
+            original: original_of(part, host),
+            organizer: part.prop("ORGANIZER").and_then(Property::address)?,
+            sequence: super::itip::sequence_of(part),
+            calendar,
+        })
+    }
+}
+
+/// Bring `change` into the attendee's copy `calendar`, as a server that
+/// schedules does with the organizer's message (RFC 6638 3.2): an update of
+/// the whole event replaces its events with the message's, an update of an
+/// occurrence its override, made when there is none, each keeping the
+/// user's alarms and adding the message's `VTIMEZONE`s; a cancellation
+/// marks every event of the copy, or the occurrence's override,
+/// `STATUS:CANCELLED` at the message's `SEQUENCE`. An event organized by
+/// the user or by somebody else than the message's organizer, or whose
+/// `SEQUENCE` is not below the message's, is left as it is. Whether
+/// anything changed.
+pub fn take_organizer_change(
+    calendar: &mut Component,
+    change: &MailedChange,
+    me: &Me,
+    host: Tz,
+) -> bool {
+    let theirs = |part: &Component| {
+        part.prop("ORGANIZER")
+            .and_then(Property::address)
+            .is_some_and(|organizer| {
+                !me.is(&organizer) && organizer.eq_ignore_ascii_case(&change.organizer)
+            })
+            && super::itip::sequence_of(part) < change.sequence
+    };
+    // The events the change replaces or marks, the override of its
+    // occurrence made from the master when that one takes it.
+    let targets: Vec<usize> = match change.original {
+        None => (0..calendar.components.len())
+            .filter(|at| {
+                let part = &calendar.components[*at];
+                part.name == "VEVENT" && theirs(part)
+            })
+            .collect(),
+        Some(original) => match held_override(calendar, original, host) {
+            Some(at) if theirs(&calendar.components[at]) => vec![at],
+            Some(_) => Vec::new(),
+            None if parts(calendar).0.is_some_and(theirs) => {
+                override_index(calendar, original, host).map_or_else(|_| Vec::new(), |at| vec![at])
+            }
+            None => Vec::new(),
+        },
+    };
+    if targets.is_empty() || (change.original.is_none() && !parts(calendar).0.is_some_and(theirs)) {
+        return false;
+    }
+    if change.cancel {
+        for at in targets {
+            let part = &mut calendar.components[at];
+            part.set(Property::new("STATUS", "CANCELLED"));
+            part.set(Property::new("SEQUENCE", change.sequence.to_string()));
+        }
+        return true;
+    }
+    let alarms: Vec<Component> = calendar.components[targets[0]]
+        .children("VALARM")
+        .cloned()
+        .collect();
+    let mut targets = targets;
+    if change.original.is_none() {
+        targets = (0..calendar.components.len())
+            .filter(|at| calendar.components[*at].name == "VEVENT")
+            .collect();
+    }
+    for at in targets.into_iter().rev() {
+        calendar.components.remove(at);
+    }
+    for zone in change.calendar.children("VTIMEZONE") {
+        let named = |held: &Component| held.value("TZID") == zone.value("TZID");
+        if !calendar.children("VTIMEZONE").any(named) {
+            calendar.components.insert(0, zone.clone());
+        }
+    }
+    for part in change.calendar.children("VEVENT") {
+        let mut part = part.clone();
+        if part.children("VALARM").next().is_none() {
+            part.components.extend(alarms.iter().cloned());
+        }
+        calendar.components.push(part);
+    }
+    true
 }
 
 /// The index of `calendar`'s master `VEVENT`.

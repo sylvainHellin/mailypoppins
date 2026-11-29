@@ -1699,7 +1699,7 @@ async fn a_mailed_reply_is_applied_to_the_organizers_copy() {
     );
     server.put("i.ics", &invitation("i"));
     let organizer = mailing(&server);
-    assert!(organizer.applies_replies().await.unwrap());
+    assert!(organizer.leaves_scheduling().await.unwrap());
     let info = "info@mailypoppins.com";
     let apply = |ics: String| {
         let organizer = &organizer;
@@ -1751,12 +1751,120 @@ async fn a_mailed_reply_is_applied_to_the_organizers_copy() {
     let scheduling = Server::default();
     let path = scheduling.put("m.ics", &meeting("m", ""));
     let scheduled = backend(&scheduling).with_smtp(true);
-    assert!(!scheduled.applies_replies().await.unwrap());
+    assert!(!scheduled.leaves_scheduling().await.unwrap());
     assert!(!scheduled
         .apply_reply(mailed_reply("m", 0, "ACCEPTED", "", info).as_bytes())
         .await
         .unwrap());
     assert!(scheduling.ics(&path).contains("PARTSTAT=NEEDS-ACTION"));
+}
+
+/// The organizer's message about `uid` as it comes by mail, `method` at
+/// `sequence`, about the occurrence `rid` names when it is a RECURRENCE-ID
+/// line, with `extra` content lines in its VEVENT.
+fn organizers_mail(method: &str, uid: &str, sequence: u32, rid: &str, extra: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nMETHOD:{method}\r\n\
+         BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261201T120000Z\r\nSEQUENCE:{sequence}\r\n\
+         {rid}SUMMARY:their meeting, moved\r\nDTSTART:20261222T030000Z\r\n\
+         DTEND:20261222T033000Z\r\n{extra}ORGANIZER;CN=Info:mailto:info@mailypoppins.com\r\n\
+         ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:assistant@mailypoppins.com\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+/// On a server that does not schedule, the organizer's update or
+/// cancellation that came by mail is the client's to bring into the
+/// attendee's copy the calendar holds: an update of the whole event
+/// replaces its events with the mail's, keeping the user's alarm, one of
+/// an occurrence its override; a cancellation marks the copy, or the
+/// occurrence's override, CANCELLED. A message no newer than the copy, one
+/// from somebody else than its organizer, one about a copy the user
+/// organizes and one about an event the calendar does not hold write
+/// nothing (PERSO-348).
+#[tokio::test]
+async fn an_organizers_mailed_change_reaches_the_attendees_copy() {
+    let server = Server::default();
+    let path = server.put(
+        "i.ics",
+        &invitation("i").replace(
+            "SUMMARY:their meeting\r\n",
+            "SUMMARY:their meeting\r\nSEQUENCE:1\r\nRRULE:FREQ=DAILY;COUNT=3\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\n",
+        ),
+    );
+    server.put("m.ics", &meeting("m", ""));
+    let backend = mailing(&server);
+    let apply = |ics: String| {
+        let backend = &backend;
+        async move {
+            backend
+                .apply_organizer_change(ics.as_bytes())
+                .await
+                .unwrap()
+        }
+    };
+    let puts = |server: &Server| server.sent().iter().filter(|r| r.method == "PUT").count();
+    let before = puts(&server);
+    for ignored in [
+        organizers_mail("REQUEST", "i", 1, "", "RRULE:FREQ=DAILY;COUNT=3\r\n"),
+        organizers_mail("REQUEST", "i", 2, "", "").replace(
+            "ORGANIZER;CN=Info:mailto:info@mailypoppins.com",
+            "ORGANIZER:mailto:eve@example.com",
+        ),
+        organizers_mail("CANCEL", "m", 5, "", "").replace(
+            "ORGANIZER;CN=Info:mailto:info@mailypoppins.com",
+            "ORGANIZER:mailto:assistant@mailypoppins.com",
+        ),
+        organizers_mail("CANCEL", "nobody", 5, "", ""),
+    ] {
+        assert!(!apply(ignored).await);
+    }
+    assert_eq!(puts(&server), before);
+
+    assert!(
+        apply(organizers_mail(
+            "REQUEST",
+            "i",
+            2,
+            "",
+            "RRULE:FREQ=DAILY;COUNT=3\r\n"
+        ))
+        .await
+    );
+    let held = server.ics(&path);
+    assert!(held.contains("SUMMARY:their meeting, moved\r\n"), "{held}");
+    assert!(held.contains("SEQUENCE:2\r\n"), "{held}");
+    assert!(
+        held.contains("TRIGGER:-PT10M\r\n"),
+        "the user's alarm stays: {held}"
+    );
+    assert!(!held.contains("METHOD:"), "{held}");
+
+    assert!(
+        apply(organizers_mail(
+            "CANCEL",
+            "i",
+            3,
+            "RECURRENCE-ID:20261223T030000Z\r\n",
+            "STATUS:CANCELLED\r\n"
+        ))
+        .await
+    );
+    let held = server.ics(&path);
+    assert!(
+        held.contains("RECURRENCE-ID:20261223T030000Z\r\n"),
+        "{held}"
+    );
+    assert_eq!(held.matches("STATUS:CANCELLED").count(), 1, "{held}");
+
+    assert!(apply(organizers_mail("CANCEL", "i", 4, "", "")).await);
+    let held = server.ics(&path);
+    assert_eq!(held.matches("STATUS:CANCELLED").count(), 2, "{held}");
+    assert!(
+        backend.take_owed().is_empty(),
+        "a change taken in tells nobody"
+    );
 }
 
 /// The token a sync hands the engine is the backend's JSON; one it cannot
