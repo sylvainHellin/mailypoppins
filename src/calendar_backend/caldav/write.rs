@@ -107,16 +107,16 @@ fn no_address() -> anyhow::Error {
 pub fn patch_master(
     calendar: &mut Component,
     patch: &EventPatch,
-    organizer: Option<&str>,
+    me: &Me,
     host: Tz,
     now: DateTime<Utc>,
 ) -> Result<()> {
     let at = master_index(calendar)?;
     let mut part = calendar.components.remove(at);
     let before = part.clone();
-    apply(calendar, &mut part, patch, organizer, host, now)?;
+    apply(calendar, &mut part, patch, me, host, now)?;
     if event::repeats(&part) {
-        carry_exceptions(calendar, &before, &mut part, organizer, host, now);
+        carry_exceptions(calendar, &before, &mut part, me, host, now);
     }
     for index in 0..calendar.components.len() {
         let held = &calendar.components[index];
@@ -128,7 +128,7 @@ pub fn patch_master(
             continue;
         }
         let mut part = calendar.components.remove(index);
-        let result = apply(calendar, &mut part, &follow, organizer, host, now);
+        let result = apply(calendar, &mut part, &follow, me, host, now);
         calendar.components.insert(index, part);
         result?;
     }
@@ -239,13 +239,13 @@ fn same_rule(before: &Component, after: &Component, host: Tz) -> bool {
 /// [`Carry::of`] says: each `EXDATE`, `RDATE` (but a `PERIOD`) and
 /// `RECURRENCE-ID` moved to its new original, an override still at its
 /// occurrence's time given the occurrence's new time, each override
-/// changed stamped as `organizer`'s change; or every `EXDATE` and override
+/// changed stamped as the user's change; or every `EXDATE` and override
 /// dropped.
 fn carry_exceptions(
     calendar: &mut Component,
     before: &Component,
     master: &mut Component,
-    organizer: Option<&str>,
+    me: &Me,
     host: Tz,
     now: DateTime<Utc>,
 ) {
@@ -298,7 +298,7 @@ fn carry_exceptions(
             held.set(in_form_of(master, "DTSTART", moved, host));
             held.set(in_form_of(master, "DTEND", end_of(moved, is_long), host));
         }
-        stamp(held, organizer, now);
+        stamp(held, me, now);
     }
 }
 
@@ -385,7 +385,7 @@ pub fn patch_occurrence(
     calendar: &mut Component,
     original: Original,
     patch: &EventPatch,
-    organizer: Option<&str>,
+    me: &Me,
     host: Tz,
     now: DateTime<Utc>,
 ) -> Result<()> {
@@ -394,7 +394,7 @@ pub fn patch_occurrence(
     }
     let at = override_index(calendar, original, host)?;
     let mut part = calendar.components.remove(at);
-    let result = apply(calendar, &mut part, patch, organizer, host, now);
+    let result = apply(calendar, &mut part, patch, me, host, now);
     calendar
         .components
         .insert(at.min(calendar.components.len()), part);
@@ -609,7 +609,7 @@ fn apply(
     calendar: &mut Component,
     part: &mut Component,
     patch: &EventPatch,
-    organizer: Option<&str>,
+    me: &Me,
     host: Tz,
     now: DateTime<Utc>,
 ) -> Result<()> {
@@ -630,7 +630,7 @@ fn apply(
             part.remove("ATTENDEE");
         } else {
             if part.prop("ORGANIZER").is_none() {
-                let organizer = organizer.ok_or_else(no_address)?;
+                let organizer = me.address().ok_or_else(no_address)?;
                 part.set(Property::new("ORGANIZER", format!("mailto:{organizer}")));
             }
             set_attendees(part, attendees);
@@ -652,18 +652,19 @@ fn apply(
         let time = event::time_of(part, host)?;
         part.set(Property::new("RRULE", rrule_of(rule, &time)));
     }
-    stamp(part, organizer, now);
+    stamp(part, me, now);
     Ok(())
 }
 
-/// Stamp `part`, changed by `organizer`: only the organizer's copy is an
+/// Stamp `part`, changed by the user `me`: only the organizer's copy, one
+/// whose `ORGANIZER` is any of the user's addresses, is an
 /// update the attendees get, so its `SEQUENCE` is raised; an attendee
 /// changes its own reminder and free/busy without one.
-fn stamp(part: &mut Component, organizer: Option<&str>, now: DateTime<Utc>) {
+fn stamp(part: &mut Component, me: &Me, now: DateTime<Utc>) {
     let own_copy = part
         .prop("ORGANIZER")
         .and_then(Property::address)
-        .is_none_or(|address| organizer.is_some_and(|me| me.eq_ignore_ascii_case(&address)));
+        .is_none_or(|address| me.is(&address));
     if own_copy {
         bump(part, now);
     } else {
@@ -1213,15 +1214,7 @@ mod tests {
             ),
             ..Default::default()
         };
-        patch_occurrence(
-            &mut calendar,
-            second,
-            &patch,
-            Some("assistant@mailypoppins.com"),
-            berlin(),
-            now,
-        )
-        .unwrap();
+        patch_occurrence(&mut calendar, second, &patch, &me(), berlin(), now).unwrap();
         exclude(
             &mut calendar,
             Original::At(at(2026, 12, 24, 2, 0)),
@@ -1312,15 +1305,7 @@ mod tests {
             summary: Some("moved".into()),
             ..Default::default()
         };
-        patch_occurrence(
-            &mut series,
-            second,
-            &patch,
-            Some("assistant@mailypoppins.com"),
-            berlin(),
-            now,
-        )
-        .unwrap();
+        patch_occurrence(&mut series, second, &patch, &me(), berlin(), now).unwrap();
         comment_cancel(&mut series, Some(second), "Not this one", berlin()).unwrap();
         let (master, overrides) = parts(&series);
         assert_eq!(master.unwrap().text("COMMENT"), None);
@@ -1357,7 +1342,7 @@ mod tests {
         patch_master(
             &mut calendar,
             &patch,
-            None,
+            &Me::default(),
             berlin(),
             at(2026, 11, 29, 1, 0),
         )
@@ -1425,7 +1410,7 @@ mod tests {
                 summary: Some("moved".into()),
                 ..Default::default()
             };
-            patch_occurrence(&mut calendar, second, &patch, None, berlin(), now).unwrap();
+            patch_occurrence(&mut calendar, second, &patch, &Me::default(), berlin(), now).unwrap();
             exclude(&mut calendar, third, berlin(), now);
             let text = calendar.to_ics();
             assert!(text.contains(exdate), "{text}");
@@ -1468,7 +1453,14 @@ mod tests {
     /// each event read back in Berlin as its id key, summary and UTC span.
     fn retimed(patch: &EventPatch) -> (String, Vec<(String, String, String, String)>) {
         let mut calendar = series_with_exceptions();
-        patch_master(&mut calendar, patch, None, berlin(), at(2026, 11, 29, 1, 0)).unwrap();
+        patch_master(
+            &mut calendar,
+            patch,
+            &Me::default(),
+            berlin(),
+            at(2026, 11, 29, 1, 0),
+        )
+        .unwrap();
         let shown = read_in(&calendar, berlin())
             .events
             .iter()
@@ -1616,6 +1608,34 @@ mod tests {
             "{text}"
         );
         assert_eq!(events.len(), 3);
+    }
+
+    /// A meeting the user organizes under another of its addresses is the
+    /// user's own: a change raises its SEQUENCE, which the attendees read
+    /// an update by.
+    #[test]
+    fn a_meeting_organized_under_an_alias_is_updated_as_the_users_own() {
+        let mut calendar = ical::parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:aliased\r\n\
+             DTSTART:20261222T020000Z\r\nDTEND:20261222T023000Z\r\nSEQUENCE:3\r\n\
+             ORGANIZER:mailto:Alias@MailyPoppins.com\r\n\
+             ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:info@mailypoppins.com\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+        .unwrap();
+        let me = Me {
+            addresses: vec![
+                "assistant@mailypoppins.com".into(),
+                "alias@mailypoppins.com".into(),
+            ],
+        };
+        let patch = EventPatch {
+            summary: Some("renamed".into()),
+            ..Default::default()
+        };
+        patch_master(&mut calendar, &patch, &me, berlin(), at(2026, 11, 29, 1, 0)).unwrap();
+        let (master, _) = parts(&calendar);
+        assert_eq!(master.unwrap().value("SEQUENCE"), Some("4"));
     }
 
     /// An answer sets the user's own PARTSTAT and the comment, and an

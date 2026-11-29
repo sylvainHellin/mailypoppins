@@ -1001,22 +1001,16 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
             }
             None => None,
         };
-        let organizer = found.me.address().map(str::to_string);
         let adds_attendees = patch.attendees.as_ref().is_some_and(|a| !a.is_empty());
         let now = Utc::now();
         let written = self
             .edit(href, |held| {
                 self.check_schedules(&found, adds_attendees || invites(held))?;
                 match original {
-                    Some(original) => write::patch_occurrence(
-                        held,
-                        original,
-                        patch,
-                        organizer.as_deref(),
-                        self.host,
-                        now,
-                    )?,
-                    None => write::patch_master(held, patch, organizer.as_deref(), self.host, now)?,
+                    Some(original) => {
+                        write::patch_occurrence(held, original, patch, &found.me, self.host, now)?
+                    }
+                    None => write::patch_master(held, patch, &found.me, self.host, now)?,
                 }
                 Ok(())
             })
