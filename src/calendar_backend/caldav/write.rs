@@ -631,6 +631,9 @@ fn apply(
     }
     if let Some(body) = &patch.body {
         part.set_text("DESCRIPTION", body.as_deref());
+        // The HTML description Outlook and Zimbra keep beside it would
+        // still show the old text.
+        part.remove("X-ALT-DESC");
     }
     if let Some(attendees) = &patch.attendees {
         if attendees.is_empty() {
@@ -1708,6 +1711,39 @@ mod tests {
                 ("CUTYPE", "RESOURCE")
             ])
         );
+    }
+
+    /// A new description drops the HTML one Outlook and Zimbra keep beside
+    /// it (`X-ALT-DESC`), which a client would show instead of the new
+    /// text; a change that leaves the description alone keeps it.
+    #[test]
+    fn a_new_description_drops_the_html_one() {
+        let held = ical::parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:notes\r\n\
+             DTSTART:20261222T020000Z\r\nDTEND:20261222T023000Z\r\n\
+             DESCRIPTION:old text\r\n\
+             X-ALT-DESC;FMTTYPE=text/html:<html><body>old text</body></html>\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+        .unwrap();
+        let now = at(2026, 11, 29, 1, 0);
+        let mut renamed = held.clone();
+        let patch = EventPatch {
+            summary: Some("renamed".into()),
+            ..Default::default()
+        };
+        patch_master(&mut renamed, &patch, &me(), berlin(), now).unwrap();
+        assert!(renamed.to_ics().contains("X-ALT-DESC"));
+        for body in [Some("new text".to_string()), None] {
+            let mut changed = held.clone();
+            let patch = EventPatch {
+                body: Some(body),
+                ..Default::default()
+            };
+            patch_master(&mut changed, &patch, &me(), berlin(), now).unwrap();
+            let text = changed.to_ics();
+            assert!(!text.contains("X-ALT-DESC"), "{text}");
+        }
     }
 
     /// A meeting the user organizes under another of its addresses is the
