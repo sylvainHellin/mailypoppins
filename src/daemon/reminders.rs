@@ -575,6 +575,7 @@ mod tests {
             allow_new_time_proposals: true,
             response_requested: true,
             transaction_id: None,
+            sequence: None,
         }
     }
 

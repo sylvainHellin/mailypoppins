@@ -1134,6 +1134,12 @@ pub struct Event {
     /// created with one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction_id: Option<String>,
+    /// The iCalendar `SEQUENCE` of this version (RFC 5545 3.8.7.4), when
+    /// the source names it (a CalDAV resource, an invitation mail; Graph and
+    /// EWS do not): what tells an invitation mail newer than the server's
+    /// copy (PERSO-348).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<u32>,
 }
 
 impl Event {
@@ -1328,6 +1334,7 @@ mod tests {
             allow_new_time_proposals: true,
             response_requested: true,
             transaction_id: None,
+            sequence: None,
         }
     }
 

@@ -741,6 +741,7 @@ pub fn calendar_event(account: &str, calendar: &str, item: &Element) -> Result<E
         allow_new_time_proposals: item.flag("AllowNewTimeProposal").unwrap_or(true),
         response_requested: item.flag("IsResponseRequested").unwrap_or(true),
         transaction_id: transaction_of(item),
+        sequence: None,
     })
 }
 

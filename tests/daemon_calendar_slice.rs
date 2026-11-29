@@ -466,6 +466,59 @@ async fn calendar_view_merges_dedups_and_hides() {
     assert_eq!(zone.code, -32602);
 }
 
+/// An invitation mail newer than the server's copy of its event (a higher
+/// SEQUENCE, as an organizer's update that a server that does not schedule
+/// has not brought into the calendar yet) shows in place of the stale copy;
+/// one no newer gives way to the copy, as does any mail about a copy whose
+/// server names no SEQUENCE, as Graph's (PERSO-348).
+#[tokio::test]
+async fn an_invitation_newer_than_the_server_copy_wins_the_view() {
+    let slice = Slice::start_spec(|log| {
+        let mut spec: Value = serde_json::from_str(&fake_spec_with(log, false, Vec::new()))
+            .expect("the fake's spec is JSON");
+        for event in spec["events"].as_array_mut().unwrap() {
+            if event["id"] == "ev-meeting" {
+                event["sequence"] = json!(0);
+            }
+        }
+        spec.to_string()
+    });
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let of_meeting = |events: &[Value]| -> Vec<Value> {
+        events
+            .iter()
+            .filter(|event| event["uid"] == MEETING_UID)
+            .cloned()
+            .collect()
+    };
+    let shown = of_meeting(&view(&mut conn, json!({"accounts": [SERVER]})).await);
+    assert_eq!(ids(&shown), [format!("{SERVER}/ev-meeting")]);
+
+    let mut mail = read_fixture::email(
+        "Ada <ada@example.com>",
+        "sylvain@example.com",
+        "Updated invitation: Project review",
+        "Tue, 7 Jul 2026 10:00:00 +0200",
+        "moved\n",
+    );
+    mail.message_id = Some("<meeting-moved@example.com>".into());
+    let moved = String::from_utf8(support::calendar_fixture::request_ics(
+        MEETING_UID,
+        "Project review, moved",
+        at(4, 9),
+        "sylvain@example.com",
+    ))
+    .unwrap()
+    .replace("SEQUENCE:0", "SEQUENCE:1");
+    mail.calendar_ics = Some(moved.into_bytes());
+    read_fixture::ingest(slice.root(), SERVER, "inbox", 2, &mail);
+    let shown = of_meeting(&view(&mut conn, json!({"accounts": [SERVER]})).await);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0]["source"]["kind"], "imip", "{shown:?}");
+    assert_eq!(shown[0]["summary"], "Project review, moved");
+}
+
 /// A series invitation, which carries no RECURRENCE-ID, gives way to the
 /// server's occurrences of its UID: the view shows the two occurrences and
 /// no copy of the mail beside them.

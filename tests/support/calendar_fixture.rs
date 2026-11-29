@@ -123,6 +123,7 @@ pub fn event(id: &str, calendar: &str, uid: &str, summary: &str, time: EventTime
         allow_new_time_proposals: true,
         response_requested: true,
         transaction_id: None,
+        sequence: None,
     }
 }
 

@@ -853,6 +853,7 @@ pub(crate) fn from_graph(
             .clone()
             .filter(|id| !id.trim().is_empty()),
         time,
+        sequence: None,
     };
     if let Some(master) = master.filter(|_| is_trimmed(event)) {
         converted.inherit_from(master);

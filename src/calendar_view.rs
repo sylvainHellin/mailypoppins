@@ -13,10 +13,16 @@
 //! of the accounts in view carries is dropped: the server copy wins, wherever
 //! it sits in time (a rescheduled event leaves its older invitation behind),
 //! and whether or not its calendar is shown, so hiding a calendar never brings
-//! the mail's copy of its events back. Server events are never deduplicated
-//! against one another: each is an entry in a calendar of its own.
+//! the mail's copy of its events back. The one exception is a mail whose
+//! `SEQUENCE` is above every copy's, an organizer's update the server has not
+//! brought into the calendar (a CalDAV server that does not schedule,
+//! PERSO-348): the mail shows in place of the copies of its key, and of every
+//! copy of its `UID` for a mail about the whole series. A server that names
+//! no `SEQUENCE` (Graph, EWS) keeps its copy. Server events are never
+//! deduplicated against one another: each is an entry in a calendar of its
+//! own.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -99,19 +105,23 @@ pub fn view(
 ) -> Result<Vec<Sourced>> {
     let mut server: Vec<(Sourced, bool)> = Vec::new();
     let mut imip: Vec<(Sourced, bool)> = Vec::new();
-    let mut taken: HashSet<EventKey> = HashSet::new();
+    // Each key the cached server events carry, with the highest SEQUENCE
+    // its copies name (`None` from a server that names none).
+    let mut held: HashMap<EventKey, Option<u32>> = HashMap::new();
     for account in accounts {
         let name = account.name.as_str();
         let store = open_store(name)?;
         if has_backend(account) {
-            for key in cache::event_keys(&store, name)? {
+            for (key, sequence) in cache::event_versions(&store, name)? {
                 // A series invitation carries no RECURRENCE-ID, and the cache
                 // holds a series' occurrences but never its master: any
                 // occurrence of the UID takes the series' key too.
                 if key.recurrence_id.is_some() {
-                    taken.insert(EventKey::new(&key.uid, None));
+                    let series = held.entry(EventKey::new(&key.uid, None)).or_default();
+                    *series = (*series).max(sequence);
                 }
-                taken.insert(key);
+                let own = held.entry(key).or_default();
+                *own = (*own).max(sequence);
             }
             let visible: Vec<(String, bool)> = cache::list_calendars(&store, name)?
                 .into_iter()
@@ -140,14 +150,32 @@ pub fn view(
     }
 
     let mut merged = server;
+    let mut taken: HashSet<EventKey> = HashSet::new();
+    // The keys whose invitation mail is newer than every server copy.
+    let mut superseded: HashSet<EventKey> = HashSet::new();
     for (sourced, shown) in imip {
         // An invitation with no UID cannot be matched, and keeps its row.
-        let dedupable = !sourced.event.uid.starts_with("row:");
-        if dedupable && !taken.insert(sourced.event.dedup_key()) {
-            continue;
+        if !sourced.event.uid.starts_with("row:") {
+            let key = sourced.event.dedup_key();
+            if let Some(copy) = held.get(&key) {
+                if !matches!((sourced.event.sequence, copy), (Some(mail), Some(copy)) if mail > *copy)
+                {
+                    continue;
+                }
+                superseded.insert(key.clone());
+            }
+            if !taken.insert(key) {
+                continue;
+            }
         }
         merged.push((sourced, shown));
     }
+    merged.retain(|(sourced, _)| {
+        let event = &sourced.event;
+        sourced.source.is_some()
+            || !(superseded.contains(&event.dedup_key())
+                || superseded.contains(&EventKey::new(&event.uid, None)))
+    });
 
     let mut events: Vec<Sourced> = merged
         .into_iter()
@@ -432,6 +460,7 @@ pub fn imip_event(row: &AgendaEvent, account: &str, viewer: Tz) -> Option<Event>
         allow_new_time_proposals: true,
         response_requested: true,
         transaction_id: None,
+        sequence: Some(fm.sequence),
     })
 }
 

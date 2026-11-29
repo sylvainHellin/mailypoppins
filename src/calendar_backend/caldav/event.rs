@@ -579,6 +579,7 @@ pub fn event_of(ctx: &Context<'_>, part: &Component, id: &str) -> Result<Event> 
             .and_then(|a| a.param("RSVP"))
             .is_none_or(|rsvp| !rsvp.eq_ignore_ascii_case("FALSE")),
         transaction_id: part.value(TRANSACTION_PROPERTY).map(str::to_string),
+        sequence: Some(super::itip::sequence_of(part)),
     })
 }
 
@@ -720,7 +721,8 @@ mod tests {
 
     /// The invitation Zimbra filed into the calendar reads as the meeting
     /// it is: its zone, its organizer and attendees, the user's own answer
-    /// still to give, its five-minute reminder and its Teams link.
+    /// still to give, its five-minute reminder, its Teams link and the
+    /// SEQUENCE of its version.
     #[test]
     fn a_zimbra_invitation_reads_as_its_meeting() {
         let (entries, _) = super::super::dav::multistatus(QUERY).unwrap();
@@ -758,6 +760,7 @@ mod tests {
         assert!(event.is_online_meeting);
         assert!(event.body.as_deref().unwrap().starts_with("\n\nhi\n"));
         assert_eq!(event.location.as_deref(), Some("Teams"));
+        assert_eq!(event.sequence, Some(2));
     }
 
     /// A weekly series in Berlin keeps its wall time across the change to

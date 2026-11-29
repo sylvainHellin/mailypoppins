@@ -232,8 +232,9 @@ pub fn ensure_columns(conn: &rusqlite::Connection) -> Result<()> {
 /// 1 is the read side of PERSO-255: the occurrence kind, the online meeting
 /// and its provider, the proposal and answer flags, the transaction id, each
 /// attendee's proposed time and the structured series rule. A store with no
-/// stamp predates it.
-pub const MODEL_VERSION: i64 = 1;
+/// stamp predates it. 2 is the `SEQUENCE` a CalDAV event carries
+/// (PERSO-348), which tells an invitation mail newer than the copy.
+pub const MODEL_VERSION: i64 = 2;
 
 /// `meta` key holding the [`MODEL_VERSION`] the cache was last baselined
 /// under.
@@ -776,21 +777,25 @@ pub fn events_in_range(
     Ok(events)
 }
 
-/// The dedup keys of every cached event of `account`, whatever its window
-/// or calendar: what an invitation mail's copy of an event is matched
-/// against.
-pub fn event_keys(store: &Store, account: &str) -> Result<HashSet<EventKey>> {
+/// The dedup key of every cached event of `account`, whatever its window
+/// or calendar, with the `SEQUENCE` it names, if any: what an invitation
+/// mail's copy of an event is matched against.
+pub fn event_versions(store: &Store, account: &str) -> Result<Vec<(EventKey, Option<u32>)>> {
     let mut stmt = store.conn().prepare(&format!(
-        "SELECT uid, recurrence_id FROM {EVENTS_TABLE} WHERE account = ?1"
+        "SELECT uid, recurrence_id, json_extract(event_json, '$.sequence')
+         FROM {EVENTS_TABLE} WHERE account = ?1"
     ))?;
     let keys = stmt
         .query_map([account], |row| {
-            Ok(EventKey::new(
-                &row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?.as_deref(),
+            Ok((
+                EventKey::new(
+                    &row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?.as_deref(),
+                ),
+                row.get::<_, Option<u32>>(2)?,
             ))
         })?
-        .collect::<rusqlite::Result<HashSet<_>>>()
+        .collect::<rusqlite::Result<Vec<_>>>()
         .context("reading the cached event keys")?;
     Ok(keys)
 }
@@ -1328,6 +1333,7 @@ mod tests {
             allow_new_time_proposals: true,
             response_requested: true,
             transaction_id: None,
+            sequence: None,
         }
     }
 

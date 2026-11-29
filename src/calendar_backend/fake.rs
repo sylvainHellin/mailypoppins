@@ -477,6 +477,7 @@ impl FakeCalendarBackend {
             allow_new_time_proposals: true,
             response_requested: true,
             transaction_id: None,
+            sequence: None,
         };
         let at = |d: u32, h: u32| Utc.with_ymd_and_hms(2026, 11, d, h, 0, 0).unwrap();
         let day = |d: u32| NaiveDate::from_ymd_opt(2026, 11, d).unwrap();
@@ -679,6 +680,7 @@ fn created_event(calendar: &Calendar, id: &str, input: &EventInput, transaction_
         allow_new_time_proposals: input.allow_new_time_proposals.unwrap_or(true),
         response_requested: true,
         transaction_id: Some(transaction_id.to_string()).filter(|t| !t.trim().is_empty()),
+        sequence: None,
     };
     if input.online_meeting {
         provision_meeting(&mut event);
