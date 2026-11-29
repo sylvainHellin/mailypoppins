@@ -51,7 +51,9 @@
 //! the meeting `STATUS:CANCELLED` instead made Zimbra drop it without
 //! telling anybody); an occurrence the series holds no override for is
 //! refused a comment, since making the override would mail an update
-//! first. A delete asks the server not to reply (`Schedule-Reply: F`).
+//! first. A delete asks the server not to reply (`Schedule-Reply: F`),
+//! with the `DELETE` of the resource or the `PUT` of an occurrence's
+//! `EXDATE`, which raises the `SEQUENCE` of a copy the user organizes only.
 //! Free/busy is a `VFREEBUSY` request to the schedule outbox (RFC 6638 5).
 //!
 //! What [`FEATURES`] leaves out: an online meeting (no server link to
@@ -615,16 +617,22 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
     }
 
     /// Put `calendar` at `href` over `etag`, answering the new etag when the
-    /// server names one; `None` when someone changed it meanwhile (412).
+    /// server names one; `None` when someone changed it meanwhile (412). A
+    /// `quiet` put asks the server to send nobody a reply for it
+    /// (`Schedule-Reply: F`).
     async fn put(
         &self,
         href: &str,
         calendar: &Component,
         etag: Option<&str>,
+        quiet: bool,
     ) -> BackendResult<Option<Option<String>>> {
         let mut request = DavRequest::new("PUT", self.url_of(href)?).calendar(calendar.to_ics());
         if let Some(etag) = etag {
             request = request.header("If-Match", etag);
+        }
+        if quiet {
+            request = request.header("Schedule-Reply", "F");
         }
         let answer = self.send(request, "PUT").await?;
         match answer.status {
@@ -640,10 +648,12 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
 
     /// Read `href`, change it with `change`, and put it back over the etag
     /// it was read with, read again once when someone changed it meanwhile;
-    /// the etag the put answered, or `None` when the resource is gone.
+    /// the etag the put answered, or `None` when the resource is gone. A
+    /// `quiet` edit is put with `Schedule-Reply: F`.
     async fn edit(
         &self,
         href: &str,
+        quiet: bool,
         mut change: impl FnMut(&mut Component) -> BackendResult<()>,
     ) -> BackendResult<Option<Option<String>>> {
         for _ in 0..2 {
@@ -651,7 +661,7 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
                 return Ok(None);
             };
             change(&mut calendar)?;
-            if let Some(etag) = self.put(href, &calendar, etag.as_deref()).await? {
+            if let Some(etag) = self.put(href, &calendar, etag.as_deref(), quiet).await? {
                 return Ok(Some(etag));
             }
         }
@@ -899,7 +909,7 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         let now = Utc::now();
         let comment = comment.as_deref().map(str::trim).filter(|c| !c.is_empty());
         let done = self
-            .edit(href, |calendar| {
+            .edit(href, false, |calendar| {
                 let reply = write::Answer {
                     response,
                     comment,
@@ -1004,7 +1014,7 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         let adds_attendees = patch.attendees.as_ref().is_some_and(|a| !a.is_empty());
         let now = Utc::now();
         let written = self
-            .edit(href, |held| {
+            .edit(href, false, |held| {
                 self.check_schedules(&found, adds_attendees || invites(held))?;
                 match original {
                     Some(original) => {
@@ -1036,7 +1046,7 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         let mut commented = None;
         if let Some(comment) = comment {
             let Some(etag) = self
-                .edit(href, |held| {
+                .edit(href, false, |held| {
                     Ok(write::comment_cancel(held, original, comment, self.host)?)
                 })
                 .await?
@@ -1047,8 +1057,8 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         }
         match original {
             Some(original) => {
-                self.edit(href, |held| {
-                    write::exclude(held, original, self.host, now);
+                self.edit(href, false, |held| {
+                    write::exclude(held, original, &found.me, self.host, now);
                     Ok(())
                 })
                 .await?;
@@ -1081,9 +1091,10 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
     async fn delete_event(&self, event: &str) -> BackendResult<()> {
         let (href, key) = event::split_id(event);
         if let Some(original) = key.and_then(Original::of_key) {
+            let found = self.found().await?;
             let now = Utc::now();
-            self.edit(href, |held| {
-                write::exclude(held, original, self.host, now);
+            self.edit(href, true, |held| {
+                write::exclude(held, original, &found.me, self.host, now);
                 Ok(())
             })
             .await?;

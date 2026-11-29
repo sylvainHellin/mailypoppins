@@ -777,6 +777,38 @@ async fn a_delete_tells_nobody() {
     backend.delete_event(&path).await.unwrap();
 }
 
+/// Deleting an occurrence of a series the user was invited to (one its
+/// organizer cancelled) tells nobody either: the EXDATE goes up with
+/// `Schedule-Reply: F` and the attendee's copy keeps the organizer's
+/// SEQUENCE, which is the organizer's to raise.
+#[tokio::test]
+async fn deleting_an_occurrence_of_an_invitation_tells_nobody() {
+    let server = Server::default();
+    let series = invitation("s@example.org").replace(
+        "END:VEVENT\r\nEND:VCALENDAR",
+        "RRULE:FREQ=DAILY;COUNT=3\r\nSEQUENCE:2\r\nEND:VEVENT\r\nEND:VCALENDAR",
+    );
+    let path = server.put("s.ics", &series);
+    let backend = backend(&server);
+    backend
+        .delete_event(&format!("{path}#20261223T020000Z"))
+        .await
+        .unwrap();
+    let put = server
+        .sent()
+        .into_iter()
+        .rfind(|r| r.method == "PUT")
+        .unwrap();
+    assert!(
+        put.headers.contains(&("Schedule-Reply", "F".to_string())),
+        "{:?}",
+        put.headers
+    );
+    let ics = server.ics(&path);
+    assert!(ics.contains("EXDATE:20261223T020000Z"), "{ics}");
+    assert!(ics.contains("SEQUENCE:2\r\n"), "{ics}");
+}
+
 /// An answer sets the user's PARTSTAT with its comment; one the user does
 /// not send tells the server not to send it (SCHEDULE-AGENT=CLIENT on the
 /// organizer).

@@ -403,9 +403,16 @@ pub fn patch_occurrence(
 
 /// Take the occurrence `original` out of `calendar`'s series: an `EXDATE`
 /// on the master, unless one names it already (Zimbra turns a cancelled
-/// override into one), and its override gone, the master's `SEQUENCE`
-/// raised.
-pub fn exclude(calendar: &mut Component, original: Original, host: Tz, now: DateTime<Utc>) {
+/// override into one), and its override gone, the master stamped as the
+/// user `me`'s change ([`stamp`]): its `SEQUENCE` raised on a copy the user
+/// organizes, left to the organizer on an attendee's.
+pub fn exclude(
+    calendar: &mut Component,
+    original: Original,
+    me: &Me,
+    host: Tz,
+    now: DateTime<Utc>,
+) {
     calendar.components.retain(|c| {
         !(c.name == "VEVENT" && original_of(c, host).is_some_and(|held| held == original))
     });
@@ -419,7 +426,7 @@ pub fn exclude(calendar: &mut Component, original: Original, host: Tz, now: Date
             let exdate = in_form_of(master, "EXDATE", original, host);
             master.properties.push(exdate);
         }
-        bump(master, now);
+        stamp(master, me, now);
     }
 }
 
@@ -1218,6 +1225,7 @@ mod tests {
         exclude(
             &mut calendar,
             Original::At(at(2026, 12, 24, 2, 0)),
+            &me(),
             berlin(),
             now,
         );
@@ -1316,7 +1324,7 @@ mod tests {
         );
         assert_eq!(overrides[0].value("STATUS"), None);
         assert_eq!(overrides[0].value("SEQUENCE"), Some("1"));
-        exclude(&mut series, second, berlin(), now);
+        exclude(&mut series, second, &me(), berlin(), now);
         assert!(parts(&series).1.is_empty());
     }
 
@@ -1371,6 +1379,7 @@ mod tests {
         exclude(
             &mut calendar,
             Original::At(at(2026, 12, 24, 2, 0)),
+            &me(),
             berlin(),
             at(2026, 11, 28, 22, 0),
         );
@@ -1411,7 +1420,7 @@ mod tests {
                 ..Default::default()
             };
             patch_occurrence(&mut calendar, second, &patch, &Me::default(), berlin(), now).unwrap();
-            exclude(&mut calendar, third, berlin(), now);
+            exclude(&mut calendar, third, &me(), berlin(), now);
             let text = calendar.to_ics();
             assert!(text.contains(exdate), "{text}");
             assert!(text.contains(recurrence_id), "{text}");
