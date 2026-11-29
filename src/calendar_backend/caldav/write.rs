@@ -28,21 +28,21 @@ use crate::calendar_write::{AttendeeInput, EventInput, EventPatch};
 pub const PRODID: &str = "-//mailypoppins//mailypoppins//EN";
 
 /// The resource name, and the `UID`, of the event a create with
-/// `transaction_id` makes: the id with every character a path or a `UID`
-/// could trip on replaced, so a retry with the same id writes to the same
-/// resource, which the server then refuses as existing.
+/// `transaction_id` makes: the id with each byte of a character a path or
+/// a `UID` could trip on, and of the escape `_` itself, written as `_` and
+/// two hex digits, so a retry with the same id writes to the same resource,
+/// which the server then refuses as existing, and two ids never share one
+/// (a server that ignores `If-None-Match` would write one over the other).
 pub fn resource_name(transaction_id: &str) -> String {
-    transaction_id
-        .trim()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect()
+    let mut name = String::with_capacity(transaction_id.len());
+    for byte in transaction_id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.') {
+            name.push(char::from(byte));
+        } else {
+            name.push_str(&format!("_{byte:02x}"));
+        }
+    }
+    name
 }
 
 /// A new `VCALENDAR` holding `input` as the event `uid`, organized by
@@ -1967,9 +1967,19 @@ mod tests {
         assert!(vtimezone(chrono_tz::UTC, 2027).is_none());
     }
 
+    /// A transaction id names its resource one to one: the characters a
+    /// path or a UID could trip on, and the escape itself, are written as
+    /// their bytes, so two ids never share a resource.
     #[test]
     fn a_transaction_id_names_its_resource() {
-        assert_eq!(resource_name(" 6f1c/ab:9 "), "6f1c-ab-9");
-        assert_eq!(resource_name("a.b_c-d"), "a.b_c-d");
+        assert_eq!(
+            resource_name("6f1c2b9e-0d4a-4c1f-9a7e-5b3d2c1a0f9e"),
+            "6f1c2b9e-0d4a-4c1f-9a7e-5b3d2c1a0f9e"
+        );
+        assert_eq!(resource_name(" 6f1c/ab:9"), "_206f1c_2fab_3a9");
+        assert_eq!(resource_name("a.b_c-d"), "a.b_5fc-d");
+        assert_eq!(resource_name("é"), "_c3_a9");
+        assert_ne!(resource_name("tx 1"), resource_name("tx-1"));
+        assert_ne!(resource_name("tx_201"), resource_name("tx 1"));
     }
 }

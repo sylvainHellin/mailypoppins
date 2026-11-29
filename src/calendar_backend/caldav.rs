@@ -43,8 +43,9 @@
 //! puts a new resource named by its transaction id with `If-None-Match: *`,
 //! so a retry whose first try landed writes to the same resource and never
 //! makes a second: a server that honours the header refuses it (412) and the
-//! retry adopts what is there, and one that ignores it (Zimbra answered 201,
-//! 2026-11-29) writes the same event over itself.
+//! retry adopts what is there when it carries the transaction id, and one
+//! that ignores it (Zimbra answered 201, 2026-11-29) writes the same event
+//! over itself.
 //! A cancel with a comment first writes the comment into the meeting, or
 //! into the override of the occurrence, and nothing else, then removes it,
 //! so the CANCEL the server builds from the stored copy carries it (marking
@@ -1001,13 +1002,14 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
             200..=299 => answer.header("Location").map(dav::path_of).unwrap_or(href),
             412 => {
                 // A first try with this transaction id made the resource:
-                // it is this create's, if it is mp's event of that UID.
+                // it is this create's, if its event carries the id.
                 let (held, _) = self
                     .get(&href)
                     .await?
                     .ok_or_else(|| anyhow!("{href} exists and is gone again"))?;
                 let (master, _) = event::parts(&held);
-                if master.and_then(|m| m.value("UID")) != Some(name.as_str()) {
+                if master.and_then(|m| m.value(event::TRANSACTION_PROPERTY)) != Some(transaction_id)
+                {
                     return Err(anyhow!(
                         "{href} holds another event than the one transaction {transaction_id} \
                          made"

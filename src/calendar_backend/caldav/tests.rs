@@ -660,9 +660,9 @@ async fn a_create_cannot_be_duplicated_by_its_retry() {
     else {
         panic!("a single event");
     };
-    let path = format!("{CAL}tx-1.ics");
+    let path = format!("{CAL}tx_201.ics");
     assert_eq!(event.id, path);
-    assert_eq!(event.uid, "tx-1");
+    assert_eq!(event.uid, "tx_201");
     assert_eq!(event.transaction_id.as_deref(), Some("tx 1"));
     assert!(event.is_organizer);
     assert_eq!(event.attendees[0].email, "info@mailypoppins.com");
@@ -682,6 +682,49 @@ async fn a_create_cannot_be_duplicated_by_its_retry() {
     };
     assert_eq!(again.id, event.id);
     assert_eq!(server.state().resources.len(), 1);
+}
+
+/// Two creates whose transaction ids differ never share a resource, and a
+/// create whose resource holds an event another transaction made refuses
+/// to adopt it: the retry finds its own event by its transaction id.
+#[tokio::test]
+async fn a_create_adopts_only_the_event_of_its_own_transaction() {
+    let server = Server::default();
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let input = EventInput::new(
+        "mp test create",
+        EventTime::timed(at(2026, 12, 22, 2, 0), at(2026, 12, 22, 2, 30), "UTC").unwrap(),
+    );
+    let mut ids = Vec::new();
+    for transaction in ["tx 1", "tx-1"] {
+        let Written::Event(event) = backend
+            .create_event(&calendar, &input, transaction)
+            .await
+            .unwrap()
+        else {
+            panic!("a single event");
+        };
+        assert_eq!(event.transaction_id.as_deref(), Some(transaction));
+        ids.push(event.id);
+    }
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(server.state().resources.len(), 2);
+
+    let name = write::resource_name("tx-9");
+    server.put(
+        &format!("{name}.ics"),
+        &single(&name, "another transaction's", 23).replace(
+            "END:VEVENT",
+            "X-MAILYPOPPINS-TRANSACTION:someone else\r\nEND:VEVENT",
+        ),
+    );
+    let err = backend
+        .create_event(&calendar, &input, "tx-9")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("another event"), "{err}");
 }
 
 /// A recurring create answers the series, with its master.
