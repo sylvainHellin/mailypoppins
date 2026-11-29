@@ -141,7 +141,7 @@ The table is what routes and through what:
 | `mp event show <event> [--account] [--json]` | `event.get`, then `calendar.list` for the calendar name | PERSO-200 |
 | `mp event respond <event> <accept\|tentative\|decline> [--comment] [--no-send-response] [--json]` | `event.respond` | PERSO-200 |
 | `mp event create [--account] --summary --start [--end\|--duration] [--calendar] [--all-day] [--zone] [--location] [--body\|--body-file] [--to]... [--optional]... [--room]... [--teams] [--reminder\|--no-reminder] [--transaction-id] [--json]` | `event.create` | PERSO-255 |
-| `mp event update <event> [--account] [--summary] [--start] [--end\|--duration] [--all-day] [--zone] [--location\|--clear-location] [--body\|--body-file\|--clear-body] [--to]... [--optional]... [--room]... [--teams] [--reminder\|--no-reminder] [--show-as] [--json]` | `event.update` | PERSO-255 |
+| `mp event update <event> [--account] [--summary] [--start] [--end\|--duration] [--all-day] [--zone] [--location\|--clear-location] [--body\|--body-file\|--clear-body] [--to]... [--optional]... [--room]... [--clear-attendees] [--teams] [--reminder\|--no-reminder] [--show-as] [--json]` | `event.update` | PERSO-255 |
 | `mp event cancel <event> [--account] [--comment] [--json]` | `event.cancel` | PERSO-255 |
 | `mp event delete <event> [--account] [--json]` | `event.delete` | PERSO-255 |
 | `mp invite accept\|tentative\|decline <selector> [--mailbox] [--comment] [--no-send-response]` | `message.invite`, then `event.get` and `event.respond` on its `event_id`, else on `imip:<row_id>` | P4-U14, PERSO-200 |

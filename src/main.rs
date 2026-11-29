@@ -1569,6 +1569,9 @@ struct UpdateFlags {
     /// A room mailbox of the new list (repeatable)
     #[arg(long = "room", value_name = "ADDR")]
     room: Vec<String>,
+    /// Remove every attendee, who each get a cancellation
+    #[arg(long, conflicts_with_all = ["to", "optional", "room"])]
+    clear_attendees: bool,
     /// Add a Teams meeting link (when the calendar offers Teams); a link
     /// once added stays
     #[arg(long)]
@@ -1612,8 +1615,11 @@ impl UpdateFlags {
             (Some(path), false) => Some(Some(read_text_file(path, "the description")?)),
             (None, false) => self.body.clone().map(Some),
         };
-        let attendees = (!self.to.is_empty() || !self.optional.is_empty() || !self.room.is_empty())
-            .then(|| attendee_inputs(&self.to, &self.optional, &self.room));
+        let attendees = (self.clear_attendees
+            || !self.to.is_empty()
+            || !self.optional.is_empty()
+            || !self.room.is_empty())
+        .then(|| attendee_inputs(&self.to, &self.optional, &self.room));
         let recurrence = match self.repeat.request() {
             Some(request) => {
                 let first = match (&self.start, request.needs_first_day()) {

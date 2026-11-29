@@ -1400,6 +1400,7 @@ Options:
       --to <ADDR>            A required attendee of the new list (repeatable)
       --optional <ADDR>      An optional attendee of the new list (repeatable)
       --room <ADDR>          A room mailbox of the new list (repeatable)
+      --clear-attendees      Remove every attendee, who each get a cancellation
       --teams                Add a Teams meeting link (when the calendar offers Teams); a link once added stays
       --reminder <MIN>       Minutes before the start the reminder fires
       --no-reminder          No reminder

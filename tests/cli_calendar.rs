@@ -1041,6 +1041,58 @@ fn event_create_through_the_cli() {
     );
 }
 
+/// `mp event update --clear-attendees` removes every attendee, as emptying
+/// the attendee lists of the TUI's and the desktop's form does, and is
+/// refused beside a new list (PERSO-348).
+#[test]
+fn event_update_clears_the_attendees() {
+    let slice = Slice::start();
+    slice.ok(&["calendar", "rebuild", "-A", SERVER]);
+    let start = format!("{}T14:00", day(10).date_naive());
+    let meeting = slice.json(&[
+        "event",
+        "create",
+        "-A",
+        SERVER,
+        "--summary",
+        "Planning",
+        "--start",
+        &start,
+        "--duration",
+        "1h",
+        "--to",
+        "ada@example.com",
+        "--json",
+    ]);
+    let id = meeting["event"]["id"].as_str().unwrap().to_string();
+    let cleared = slice.json(&[
+        "event",
+        "update",
+        &id,
+        "-A",
+        SERVER,
+        "--clear-attendees",
+        "--json",
+    ]);
+    assert!(
+        cleared["event"]["attendees"]
+            .as_array()
+            .is_none_or(|attendees| attendees.is_empty()),
+        "{cleared}"
+    );
+    let both = slice.err(&[
+        "event",
+        "update",
+        &id,
+        "-A",
+        SERVER,
+        "--clear-attendees",
+        "--to",
+        "ada@example.com",
+    ]);
+    assert!(both.contains("cannot be used with"), "{both}");
+}
+
 /// `mp event update` sends only the fields its flags name and prints the
 /// changed event; an attendee may change their copy's show-as and reminder
 /// and nothing else; `mp event cancel` tells the attendees and names them,
