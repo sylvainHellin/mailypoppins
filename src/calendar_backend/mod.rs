@@ -504,11 +504,10 @@ fn caldav_backend(
         )));
     };
     let transport = DavHttp::new(&account.name, login, password)?;
-    Ok(CaldavCalendarBackend::with_fetch(
-        &account.name,
-        login,
-        transport,
-    ))
+    Ok(
+        CaldavCalendarBackend::with_fetch(&account.name, login, transport)
+            .with_smtp(!account.smtp.host.trim().is_empty()),
+    )
 }
 
 /// The EWS backend of `account` over the transport, logging in as `login`

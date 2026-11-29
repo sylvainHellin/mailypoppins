@@ -586,7 +586,7 @@ fn override_index(calendar: &mut Component, original: Original, host: Tz) -> Res
 /// reads the master in ([`DateValue::zone`]): its `TZID`'s, or `host`'s for
 /// a `TZID` mp does not know and for a floating time, so the value names
 /// the occurrence the user was shown.
-fn in_form_of(master: &Component, name: &str, original: Original, host: Tz) -> Property {
+pub(super) fn in_form_of(master: &Component, name: &str, original: Original, host: Tz) -> Property {
     let form = master.prop("DTSTART");
     match original {
         Original::Date(date) => {

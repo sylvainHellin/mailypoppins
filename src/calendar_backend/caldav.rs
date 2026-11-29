@@ -17,9 +17,12 @@
 //! (`calendar-user-address-set`). Every answer's `DAV` header is read for
 //! `calendar-auto-schedule` (RFC 6638): a server that schedules sends the
 //! invitations, updates, cancellations and replies itself when the
-//! calendar changes. A server that does not would tell nobody, and mp does
-//! not send the iMIP itself over CalDAV yet, so a write that would tell
-//! somebody is refused there before it is made.
+//! calendar changes. One that does not (Radicale) tells nobody, so a write
+//! that would tell somebody owes the message the server would have sent,
+//! built from the resource mp wrote ([`itip`]), which the daemon mails from
+//! the account's SMTP once the write is on the server
+//! ([`CalendarBackend::take_owed`]); an account without an SMTP server is
+//! refused such a write before it is made.
 //!
 //! The calendars are the home's collections whose `resourcetype` is
 //! `calendar` and that hold `VEVENT`s, the default being the one the
@@ -46,13 +49,14 @@
 //! retry adopts what is there when it carries the transaction id, and one
 //! that ignores it (Zimbra answered 201, 2026-11-29) writes the same event
 //! over itself.
-//! A cancel with a comment first writes the comment into the meeting, or
-//! into the override of the occurrence, and nothing else, then removes it,
-//! so the CANCEL the server builds from the stored copy carries it (marking
-//! the meeting `STATUS:CANCELLED` instead made Zimbra drop it without
-//! telling anybody); an occurrence the series holds no override for is
-//! refused a comment, since making the override would mail an update
-//! first. A delete asks the server not to reply (`Schedule-Reply: F`),
+//! On a server that schedules, a cancel with a comment first writes the
+//! comment into the meeting, or into the override of the occurrence, and
+//! nothing else, then removes it, so the CANCEL the server builds from the
+//! stored copy carries it (marking the meeting `STATUS:CANCELLED` instead
+//! made Zimbra drop it without telling anybody); an occurrence the series
+//! holds no override for is refused a comment, since making the override
+//! would mail an update first. On one that does not, the comment goes into
+//! the cancellation mp builds. A delete asks the server not to reply (`Schedule-Reply: F`),
 //! with the `DELETE` of the resource or the `PUT` of an occurrence's
 //! `EXDATE`, which raises the `SEQUENCE` of a copy the user organizes only;
 //! on a server that schedules it refuses a meeting the user organizes, whose
@@ -72,6 +76,7 @@ pub mod dav;
 pub mod event;
 pub mod http;
 pub mod ical;
+pub mod itip;
 pub mod write;
 
 use std::collections::{BTreeMap, HashSet};
@@ -82,7 +87,9 @@ use chrono_tz::Tz;
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
 
-use super::{BackendResult, CalendarBackend, CalendarBackendError, Response, SyncResult, Written};
+use super::{
+    BackendResult, CalendarBackend, CalendarBackendError, OwedItip, Response, SyncResult, Written,
+};
 use crate::calendar_freebusy::{FreeBusyQuery, Schedule, ScheduleItem};
 use crate::calendar_model::{Calendar, CalendarFeature, CalendarWindow, EventId, ShowAs};
 use crate::calendar_write::{EventInput, EventPatch, ProposedTime};
@@ -163,6 +170,12 @@ pub struct CaldavCalendarBackend<F> {
     host: Tz,
     session: DavSession<F>,
     found: tokio::sync::Mutex<Option<Found>>,
+    /// The account has an SMTP server, which mails the iTIP of a server
+    /// that does not schedule.
+    smtp: bool,
+    /// What the writes owe and the server does not send, until the daemon
+    /// takes it ([`CalendarBackend::take_owed`]).
+    owed: std::sync::Mutex<Vec<OwedItip>>,
 }
 
 impl<F: DavFetch> CaldavCalendarBackend<F> {
@@ -177,7 +190,16 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
             host: crate::calendar_model::local_zone(),
             session: DavSession::new(fetch),
             found: tokio::sync::Mutex::new(None),
+            smtp: false,
+            owed: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// The backend of an account that has an SMTP server (`true`), which
+    /// mails the iTIP a server that does not schedule leaves to it.
+    pub fn with_smtp(mut self, smtp: bool) -> Self {
+        self.smtp = smtp;
+        self
     }
 
     /// The backend reading floating times in `host`.
@@ -340,18 +362,94 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
         })
     }
 
-    /// The refusal of a write that would tell somebody on a server that
-    /// does not schedule.
-    fn check_schedules(&self, found: &Found, tells: bool) -> BackendResult<()> {
-        if tells && !found.auto_schedule {
+    /// Whether mp mails the iTIP of a write that `tells` somebody: on a
+    /// server that does not schedule, which tells nobody, from the
+    /// account's SMTP; such a write is refused, before it is made, on an
+    /// account without one.
+    fn mails_itip(&self, found: &Found, tells: bool) -> BackendResult<bool> {
+        if !tells || found.auto_schedule {
+            return Ok(false);
+        }
+        if !self.smtp {
             return Err(anyhow!(
-                "the CalDAV server at {} does not send invitations and replies itself (it \
-                 advertises no calendar-auto-schedule), and mp does not send them over CalDAV \
-                 yet; a change that tells nobody still goes through",
-                self.url
+                "the CalDAV server at {} does not send invitations, updates, cancellations or \
+                 replies itself (it advertises no calendar-auto-schedule), and {} has no SMTP \
+                 server for mp to send them from; give it one in [accounts.smtp], or make a \
+                 change that tells nobody",
+                self.url,
+                self.account
             )
             .into());
         }
+        Ok(true)
+    }
+
+    /// Owe `messages`, which a write the server holds now leaves to mp.
+    fn owe(&self, messages: impl IntoIterator<Item = OwedItip>) {
+        self.owed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .extend(messages);
+    }
+
+    /// The cancel on a server that does not schedule: the occurrence
+    /// `original` taken out with an `EXDATE`, or the resource deleted, then
+    /// the cancellation owed to the attendees at the `SEQUENCE` after the
+    /// change, with the `comment` mp writes into it itself.
+    async fn cancel_by_mail(
+        &self,
+        found: &Found,
+        href: &str,
+        original: Option<Original>,
+        comment: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> BackendResult<()> {
+        let message = match original {
+            Some(original) => {
+                let mut message = None;
+                self.edit(href, false, |held| {
+                    let before = held.clone();
+                    write::exclude(held, original, &found.me, self.host, now);
+                    let sequence = event::parts(held).0.map_or(0, itip::sequence_of);
+                    message = itip::cancel(
+                        &before,
+                        Some(original),
+                        sequence,
+                        comment,
+                        &found.me,
+                        self.host,
+                    )?;
+                    Ok(())
+                })
+                .await?;
+                message
+            }
+            None => {
+                let Some((held, etag)) = self.get(href).await? else {
+                    return Ok(());
+                };
+                let sequence = event::parts(&held).0.map_or(0, itip::sequence_of) + 1;
+                let message = itip::cancel(&held, None, sequence, comment, &found.me, self.host)?;
+                let mut request = DavRequest::new("DELETE", self.url_of(href)?);
+                if let Some(etag) = etag {
+                    request = request.header("If-Match", etag);
+                }
+                let answer = self.send(request, "DELETE").await?;
+                if !(answer.ok() || matches!(answer.status, 404 | 410)) {
+                    return Err(anyhow!(
+                        "the CalDAV server refused to remove {href} with HTTP {}",
+                        answer.status
+                    )
+                    .into());
+                }
+                message
+            }
+        };
+        self.owe(message.map(|message| OwedItip {
+            message,
+            dropped: false,
+            once: None,
+        }));
         Ok(())
     }
 
@@ -957,26 +1055,36 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
             .into());
         }
         let found = self.found().await?;
-        self.check_schedules(&found, send_response)?;
+        let mails = self.mails_itip(&found, send_response)?;
         let (href, key) = event::split_id(event);
         let original = key.and_then(Original::of_key);
         let now = Utc::now();
         let comment = comment.as_deref().map(str::trim).filter(|c| !c.is_empty());
+        let mut reply = None;
         let done = self
             .edit(href, false, |calendar| {
-                let reply = write::Answer {
+                let answer = write::Answer {
                     response,
                     comment,
                     send: send_response,
                 };
-                Ok(write::answer(
-                    calendar, original, &found.me, reply, self.host, now,
-                )?)
+                write::answer(calendar, original, &found.me, answer, self.host, now)?;
+                reply = mails
+                    .then(|| {
+                        itip::reply(calendar, original, &found.me, self.host, response, comment)
+                    })
+                    .transpose()?;
+                Ok(())
             })
             .await?;
         if done.is_none() {
             return Err(anyhow!("the invitation is gone from the CalDAV server").into());
         }
+        self.owe(reply.map(|message| OwedItip {
+            message,
+            dropped: false,
+            once: None,
+        }));
         Ok(())
     }
 
@@ -990,7 +1098,7 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
             return Err(anyhow!("a CalDAV calendar makes no online meeting").into());
         }
         let found = self.found().await?;
-        self.check_schedules(&found, !input.attendees.is_empty())?;
+        let mails = self.mails_itip(&found, !input.attendees.is_empty())?;
         let name = write::resource_name(transaction_id);
         if name.is_empty() {
             return Err(anyhow!("the transaction id names no resource").into());
@@ -1014,6 +1122,9 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
             host,
             Utc::now(),
         )?;
+        let mut invitation = mails
+            .then(|| itip::request(&made, None, &found.me, self.host, true))
+            .flatten();
         let request = DavRequest::new("PUT", self.url_of(&href)?)
             .header("If-None-Match", "*")
             .calendar(made.to_ics());
@@ -1036,6 +1147,11 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
                     )
                     .into());
                 }
+                // Owed again as the server holds it, under the same key, so
+                // it goes out once whether or not the first try sent it.
+                invitation = mails
+                    .then(|| itip::request(&held, None, &found.me, self.host, true))
+                    .flatten();
                 href
             }
             status => {
@@ -1046,6 +1162,11 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
                 .into())
             }
         };
+        self.owe(invitation.map(|message| OwedItip {
+            message,
+            dropped: false,
+            once: Some(format!("caldav-create:{transaction_id}")),
+        }));
         self.written(&found, &calendar.id, &href, None).await
     }
 
@@ -1068,21 +1189,32 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         };
         let adds_attendees = patch.attendees.as_ref().is_some_and(|a| !a.is_empty());
         let now = Utc::now();
+        let mut owed = Vec::new();
         let written = self
             .edit(href, false, |held| {
-                self.check_schedules(&found, adds_attendees || tells_attendees(held, &found.me))?;
+                let tells = adds_attendees || tells_attendees(held, &found.me);
+                let before = self.mails_itip(&found, tells)?.then(|| held.clone());
                 match original {
                     Some(original) => {
                         write::patch_occurrence(held, original, patch, &found.me, self.host, now)?
                     }
                     None => write::patch_master(held, patch, &found.me, self.host, now)?,
                 }
+                owed = match &before {
+                    Some(before) => itip::change(before, held, original, &found.me, self.host)?,
+                    None => Vec::new(),
+                };
                 Ok(())
             })
             .await?;
         if written.is_none() {
             return Err(anyhow!("the event is gone from the CalDAV server").into());
         }
+        self.owe(owed.into_iter().map(|(message, dropped)| OwedItip {
+            message,
+            dropped,
+            once: None,
+        }));
         let calendar = if calendar.is_empty() {
             Self::calendar_of_href(href)
         } else {
@@ -1093,11 +1225,16 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
 
     async fn cancel_event(&self, event: &str, comment: Option<String>) -> BackendResult<()> {
         let found = self.found().await?;
-        self.check_schedules(&found, true)?;
+        let mails = self.mails_itip(&found, true)?;
         let (href, key) = event::split_id(event);
         let original = key.and_then(Original::of_key);
         let comment = comment.as_deref().map(str::trim).filter(|c| !c.is_empty());
         let now = Utc::now();
+        if mails {
+            return self
+                .cancel_by_mail(&found, href, original, comment, now)
+                .await;
+        }
         let mut commented = None;
         if let Some(comment) = comment {
             let Some(etag) = self
@@ -1262,6 +1399,15 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
             schedules.push(Schedule::from_items(address, items, query));
         }
         Ok(schedules)
+    }
+
+    fn take_owed(&self) -> Vec<OwedItip> {
+        std::mem::take(
+            &mut *self
+                .owed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
     }
 
     /// The event an invitation mail stands for, by the key [`invite_key`]

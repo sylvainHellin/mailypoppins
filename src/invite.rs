@@ -418,9 +418,10 @@ pub fn update_messages(
         None
     } else {
         spec.sequence = next_sequence.saturating_add(1);
-        let ics =
-            build_uninvite_ics(invite, next_sequence, &removed).map_err(|e| format!("{e:#}"))?;
-        Some(cancellation(invite.title(), &removed, ics, None, None))
+        Some(
+            uninvite_message(invite, next_sequence, None, &removed)
+                .map_err(|e| format!("{e:#}"))?,
+        )
     };
     let ics = build_invite_ics(&spec).map_err(|e| format!("{e:#}"))?;
     let body = spec
@@ -436,6 +437,31 @@ pub fn update_messages(
     }];
     messages.extend(dropped);
     Ok((spec, messages))
+}
+
+/// The cancellation of `invite` at `sequence` an update sends `dropped`, the
+/// attendees it no longer invites: of the whole event, marked as their
+/// uninvitation ([`build_uninvite_ics`]), or of the occurrence `occurrence`
+/// names when only that occurrence drops them.
+pub fn uninvite_message(
+    invite: &OrganizedInvite,
+    sequence: u32,
+    occurrence: Option<&icalendar::Property>,
+    dropped: &[String],
+) -> Result<ItipMessage> {
+    let Some(rid) = occurrence else {
+        let ics = build_uninvite_ics(invite, sequence, dropped)?;
+        return Ok(cancellation(invite.title(), dropped, ics, None, None));
+    };
+    let ics = build_cancel_ics(invite, sequence, Some(rid), dropped)?;
+    let when = crate::calendar::parse_ics(ics.as_bytes()).and_then(|p| p.recurrence_id);
+    Ok(cancellation(
+        invite.title(),
+        dropped,
+        ics,
+        when.as_deref(),
+        None,
+    ))
 }
 
 /// The cancellation of `invite` at `sequence`, told to every attendee: of

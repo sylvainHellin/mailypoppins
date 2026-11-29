@@ -1266,15 +1266,17 @@ async fn a_refused_login_is_held_with_the_way_out() {
     assert_eq!(server.sent().len(), 1);
 }
 
-/// A server that does not schedule (no `calendar-auto-schedule`) would
-/// tell nobody, and mp does not send the iMIP itself over CalDAV: a write
-/// that would invite, update or answer anybody is refused before it is
-/// made, and one that tells nobody goes through.
+/// A server that does not schedule (no `calendar-auto-schedule`) tells
+/// nobody, so mp mails the iMIP itself from the account's SMTP; an account
+/// without one is refused a write that would invite, update, cancel or
+/// answer anybody before it is made, with a sentence naming the missing
+/// SMTP, and a change that tells nobody goes through (PERSO-348).
 #[tokio::test]
-async fn a_server_that_does_not_schedule_refuses_what_would_tell_somebody() {
+async fn a_server_that_does_not_schedule_refuses_an_account_without_smtp() {
     let server = Server::default();
     server.state().no_auto_schedule = true;
     let path = server.put("i.ics", &invitation("i"));
+    let mine = server.put("m.ics", &meeting("m", ""));
     let backend = backend(&server);
     let calendar = calendar(&backend).await;
     let mut input = EventInput::new(
@@ -1288,60 +1290,36 @@ async fn a_server_that_does_not_schedule_refuses_what_would_tell_somebody() {
     else {
         panic!("an event");
     };
-    input.attendees = vec![AttendeeInput {
-        email: "info@mailypoppins.com".into(),
-        name: None,
-        role: AttendeeRole::Required,
-    }];
-    let err = backend
-        .create_event(&calendar, &input, "meeting")
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("calendar-auto-schedule"), "{err}");
-    assert!(backend
-        .respond(&path, Response::Accept, None, true, None)
-        .await
-        .is_err());
-    backend
-        .respond(&path, Response::Accept, None, false, None)
-        .await
-        .unwrap();
-    assert!(!server
-        .state()
-        .resources
-        .contains_key(&format!("{CAL}meeting.ics")));
-}
-
-/// On a server that does not schedule, a change to a meeting the user
-/// organizes and its cancel are refused before anything is written, since
-/// the attendees would not hear of them; an attendee's change to its own
-/// copy (its reminder, its show-as) tells nobody and goes through.
-#[tokio::test]
-async fn a_server_that_does_not_schedule_refuses_updates_and_cancels_of_meetings() {
-    let server = Server::default();
-    server.state().no_auto_schedule = true;
-    let mine = server.put("m.ics", &meeting("m", ""));
-    let theirs = server.put("i.ics", &invitation("i"));
-    let backend = backend(&server);
-    calendar(&backend).await;
+    input.attendees = vec![info()];
     let from = server.sent().len();
     let renamed = EventPatch {
         summary: Some("mp test renamed".into()),
         ..Default::default()
     };
-    let err = backend
-        .update_event(CAL, &mine, &renamed)
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("calendar-auto-schedule"), "{err}");
-    let err = backend
-        .cancel_event(&mine, None)
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("calendar-auto-schedule"), "{err}");
+    let refusals = [
+        backend
+            .create_event(&calendar, &input, "meeting")
+            .await
+            .unwrap_err(),
+        backend
+            .respond(&path, Response::Accept, None, true, None)
+            .await
+            .unwrap_err(),
+        backend
+            .update_event(CAL, &mine, &renamed)
+            .await
+            .unwrap_err(),
+        backend.cancel_event(&mine, None).await.unwrap_err(),
+    ];
+    for refusal in refusals {
+        assert_eq!(
+            refusal.to_string(),
+            "the CalDAV server at https://zimbra1.mail.ovh.net/ does not send invitations, \
+             updates, cancellations or replies itself (it advertises no calendar-auto-schedule), \
+             and assistant has no SMTP server for mp to send them from; give it one in \
+             [accounts.smtp], or make a change that tells nobody"
+        );
+    }
     assert!(
         server.sent()[from..]
             .iter()
@@ -1349,16 +1327,346 @@ async fn a_server_that_does_not_schedule_refuses_updates_and_cancels_of_meetings
         "{:?}",
         server.sent_since(from)
     );
+    backend
+        .respond(&path, Response::Accept, None, false, None)
+        .await
+        .unwrap();
     let own = EventPatch {
         reminder: Some(Some(30)),
         show_as: Some(ShowAs::Free),
         ..Default::default()
     };
-    let Written::Event(event) = backend.update_event(CAL, &theirs, &own).await.unwrap() else {
+    let Written::Event(event) = backend.update_event(CAL, &path, &own).await.unwrap() else {
         panic!("the invitation");
     };
     assert_eq!(event.reminder, Some(30));
     assert_eq!(event.show_as, ShowAs::Free);
+    assert!(backend.take_owed().is_empty());
+}
+
+/// info@, the one attendee of the live runs.
+fn info() -> AttendeeInput {
+    AttendeeInput {
+        email: "info@mailypoppins.com".into(),
+        name: None,
+        role: AttendeeRole::Required,
+    }
+}
+
+/// The backend of an account with an SMTP server, on a server that does
+/// not schedule.
+fn mailing(server: &Server) -> CaldavCalendarBackend<Server> {
+    server.state().no_auto_schedule = true;
+    backend(server).with_smtp(true)
+}
+
+/// The one message a write owes, its `VCALENDAR` unfolded.
+fn owed_one(backend: &CaldavCalendarBackend<Server>) -> (OwedItip, String) {
+    let mut owed = backend.take_owed();
+    assert_eq!(owed.len(), 1, "{owed:?}");
+    let owed = owed.remove(0);
+    let ics = owed.message.ics.replace("\r\n ", "");
+    (owed, ics)
+}
+
+/// On a server that does not schedule, a create with an attendee is
+/// written first and owes the invitation, the resource itself under
+/// METHOD:REQUEST with its UID and SEQUENCE and without its private parts
+/// (the alarm, mp's transaction id), keyed by the transaction id so its
+/// retry, which finds the resource the first try made, owes it under the
+/// same key and the daemon sends it once.
+#[tokio::test]
+async fn a_create_on_a_server_that_does_not_schedule_owes_the_invitation() {
+    let server = Server::default();
+    let backend = mailing(&server);
+    let calendar = calendar(&backend).await;
+    let mut input = EventInput::new(
+        "mp test invite",
+        EventTime::timed(
+            at(2026, 12, 22, 2, 0),
+            at(2026, 12, 22, 2, 30),
+            "Europe/Berlin",
+        )
+        .unwrap(),
+    );
+    input.attendees = vec![info()];
+    input.reminder = Some(Some(15));
+    backend
+        .create_event(&calendar, &input, "tx 1")
+        .await
+        .unwrap();
+    let held = server.ics(&format!("{CAL}tx_201.ics"));
+    assert!(held.contains("BEGIN:VALARM"), "{held}");
+    let (owed, ics) = owed_one(&backend);
+    assert_eq!(owed.message.to.as_deref(), Some("info@mailypoppins.com"));
+    assert_eq!(owed.message.subject, "mp test invite");
+    assert!(!owed.dropped);
+    assert_eq!(owed.once.as_deref(), Some("caldav-create:tx 1"));
+    for line in [
+        "METHOD:REQUEST\r\n",
+        "UID:tx_201\r\n",
+        "SEQUENCE:0\r\n",
+        "DTSTART;TZID=Europe/Berlin:20261222T030000\r\n",
+        "BEGIN:VTIMEZONE\r\n",
+        "ORGANIZER:mailto:assistant@mailypoppins.com\r\n",
+    ] {
+        assert!(ics.contains(line), "{line} in {ics}");
+    }
+    assert!(!ics.contains("VALARM"), "{ics}");
+    assert!(!ics.contains("X-MAILYPOPPINS-TRANSACTION"), "{ics}");
+
+    backend
+        .create_event(&calendar, &input, "tx 1")
+        .await
+        .unwrap();
+    let (again, _) = owed_one(&backend);
+    assert_eq!(again.once, owed.once);
+    assert_eq!(server.state().resources.len(), 1);
+
+    let mut solo = input.clone();
+    solo.attendees.clear();
+    backend
+        .create_event(&calendar, &solo, "tx 2")
+        .await
+        .unwrap();
+    assert!(backend.take_owed().is_empty());
+}
+
+/// An update of a meeting owes the new version at the raised SEQUENCE to
+/// the attendees it keeps and the uninvitation to the one it drops, of the
+/// whole event, the server holding the change first; an attendee's change
+/// to its own copy owes nothing.
+#[tokio::test]
+async fn an_update_owes_the_new_version_and_the_uninvitation() {
+    let server = Server::default();
+    let path = server.put(
+        "m.ics",
+        &meeting("m", "")
+            .replace(
+                "RSVP=TRUE:mailto:info",
+                "RSVP=TRUE;SCHEDULE-STATUS=1.2:mailto:info",
+            )
+            .replace(
+                "END:VEVENT",
+                "ATTENDEE;PARTSTAT=ACCEPTED;SCHEDULE-STATUS=2.0:mailto:bob@example.org\r\n\
+                 END:VEVENT",
+            ),
+    );
+    let theirs = server.put("i.ics", &invitation("i"));
+    let backend = mailing(&server);
+    calendar(&backend).await;
+    let patch = EventPatch {
+        summary: Some("mp test moved".into()),
+        attendees: Some(vec![info()]),
+        ..Default::default()
+    };
+    backend.update_event(CAL, &path, &patch).await.unwrap();
+    assert!(server.ics(&path).contains("SEQUENCE:1\r\n"));
+    let owed = backend.take_owed();
+    assert_eq!(owed.len(), 2, "{owed:?}");
+    let (update, uninvite) = (&owed[0], &owed[1]);
+    assert!(!update.dropped && uninvite.dropped);
+    assert_eq!(update.once, None);
+    assert_eq!(update.message.to.as_deref(), Some("info@mailypoppins.com"));
+    assert!(update.message.ics.contains("METHOD:REQUEST"));
+    assert!(update.message.ics.contains("SUMMARY:mp test moved"));
+    assert!(update.message.ics.contains("SEQUENCE:1\r\n"));
+    assert!(!update.message.ics.contains("SCHEDULE-STATUS"));
+    assert_eq!(uninvite.message.to.as_deref(), Some("bob@example.org"));
+    let ics = uninvite.message.ics.replace("\r\n ", "");
+    assert!(ics.contains("METHOD:CANCEL"), "{ics}");
+    assert!(ics.contains("UID:m\r\n"), "{ics}");
+    assert!(ics.contains("SEQUENCE:1\r\n"), "{ics}");
+    assert!(
+        ics.contains("ATTENDEE;ROLE=REQ-PARTICIPANT:mailto:bob@example.org"),
+        "{ics}"
+    );
+    assert!(!ics.contains("info@"), "{ics}");
+
+    let own = EventPatch {
+        reminder: Some(Some(30)),
+        ..Default::default()
+    };
+    backend.update_event(CAL, &theirs, &own).await.unwrap();
+    assert!(backend.take_owed().is_empty());
+}
+
+/// A change to one occurrence owes its override alone, named by its
+/// RECURRENCE-ID in the form of the master's DTSTART.
+#[tokio::test]
+async fn an_occurrence_update_owes_its_override_alone() {
+    let server = Server::default();
+    let path = server.put("r.ics", &zoned_series("r"));
+    let backend = mailing(&server);
+    calendar(&backend).await;
+    let patch = EventPatch {
+        summary: Some("mp test once".into()),
+        ..Default::default()
+    };
+    backend
+        .update_event(CAL, &format!("{path}#20261223T020000Z"), &patch)
+        .await
+        .unwrap();
+    let (owed, ics) = owed_one(&backend);
+    assert_eq!(owed.message.to.as_deref(), Some("info@mailypoppins.com"));
+    assert_eq!(ics.matches("BEGIN:VEVENT").count(), 1, "{ics}");
+    assert!(
+        ics.contains("RECURRENCE-ID;TZID=Europe/Berlin:20261223T030000\r\n"),
+        "{ics}"
+    );
+    assert!(ics.contains("SUMMARY:mp test once"), "{ics}");
+    assert!(!ics.contains("RRULE"), "{ics}");
+}
+
+/// A weekly series in Berlin time organized by the user, inviting info@.
+fn zoned_series(uid: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+         SUMMARY:mp test series\r\nDTSTART;TZID=Europe/Berlin:20261222T030000\r\n\
+         DTEND;TZID=Europe/Berlin:20261222T033000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nSEQUENCE:0\r\n\
+         ORGANIZER:mailto:assistant@mailypoppins.com\r\n\
+         ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:info@mailypoppins.com\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+/// The cancel of one occurrence takes it out with an EXDATE first and owes
+/// its CANCEL at the raised SEQUENCE, named by its RECURRENCE-ID in the
+/// form of the master's DTSTART, the comment in the body: mp builds the
+/// message, so a comment needs no override. The cancel of the whole series
+/// deletes it first and owes the CANCEL of the whole to every attendee of
+/// the resource, an override's own included.
+#[tokio::test]
+async fn a_cancel_owes_the_cancellation_of_the_occurrence_or_the_whole() {
+    let server = Server::default();
+    let path = server.put("r.ics", &zoned_series("r"));
+    let backend = mailing(&server);
+    calendar(&backend).await;
+    backend
+        .cancel_event(
+            &format!("{path}#20261223T020000Z"),
+            Some("Not that day".into()),
+        )
+        .await
+        .unwrap();
+    let held = server.ics(&path);
+    assert!(
+        held.contains("EXDATE;TZID=Europe/Berlin:20261223T030000\r\n"),
+        "{held}"
+    );
+    let (owed, ics) = owed_one(&backend);
+    assert_eq!(owed.message.to.as_deref(), Some("info@mailypoppins.com"));
+    assert!(
+        owed.message.body.contains("Not that day"),
+        "{}",
+        owed.message.body
+    );
+    for line in [
+        "METHOD:CANCEL\r\n",
+        "UID:r\r\n",
+        "SEQUENCE:1\r\n",
+        "RECURRENCE-ID;TZID=Europe/Berlin:20261223T030000\r\n",
+        "STATUS:CANCELLED\r\n",
+    ] {
+        assert!(ics.contains(line), "{line} in {ics}");
+    }
+
+    let overridden = format!(
+        "{}BEGIN:VEVENT\r\nUID:r\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261224T030000\r\n\
+         SUMMARY:mp test series\r\nDTSTART;TZID=Europe/Berlin:20261224T040000\r\n\
+         DTEND;TZID=Europe/Berlin:20261224T043000\r\nSEQUENCE:1\r\n\
+         ORGANIZER:mailto:assistant@mailypoppins.com\r\n\
+         ATTENDEE:mailto:info@mailypoppins.com\r\nATTENDEE:mailto:guest@example.org\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n",
+        server.ics(&path).trim_end_matches("END:VCALENDAR\r\n")
+    );
+    let path = server.put("r.ics", &overridden);
+    backend.cancel_event(&path, None).await.unwrap();
+    assert!(!server.state().resources.contains_key(&path));
+    let (owed, ics) = owed_one(&backend);
+    assert_eq!(
+        owed.message.to.as_deref(),
+        Some("info@mailypoppins.com, guest@example.org")
+    );
+    assert!(ics.contains("METHOD:CANCEL\r\n"), "{ics}");
+    assert!(ics.contains("SEQUENCE:2\r\n"), "{ics}");
+    assert!(!ics.contains("RECURRENCE-ID"), "{ics}");
+}
+
+/// An answer the user sends owes the reply to the organizer, at the
+/// organizer's SEQUENCE, with the comment in its body; an answer to one
+/// occurrence names it by its RECURRENCE-ID; one the user does not send
+/// owes nothing.
+#[tokio::test]
+async fn an_answer_owes_the_reply_to_the_organizer() {
+    let server = Server::default();
+    let path = server.put(
+        "i.ics",
+        &invitation("i").replace(
+            "SUMMARY:",
+            "SEQUENCE:4\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:",
+        ),
+    );
+    let backend = mailing(&server);
+    backend
+        .respond(&path, Response::Accept, Some("Gladly".into()), true, None)
+        .await
+        .unwrap();
+    assert!(server.ics(&path).contains("PARTSTAT=ACCEPTED"));
+    let (owed, ics) = owed_one(&backend);
+    assert_eq!(owed.message.to.as_deref(), Some("info@mailypoppins.com"));
+    assert_eq!(owed.message.subject, "Accepted: their meeting");
+    assert!(
+        owed.message.body.contains("Gladly"),
+        "{}",
+        owed.message.body
+    );
+    for line in [
+        "METHOD:REPLY\r\n",
+        "UID:i\r\n",
+        "SEQUENCE:4\r\n",
+        "ATTENDEE;PARTSTAT=ACCEPTED:mailto:assistant@mailypoppins.com\r\n",
+    ] {
+        assert!(ics.contains(line), "{line} in {ics}");
+    }
+    assert!(!ics.contains("RECURRENCE-ID"), "{ics}");
+
+    backend
+        .respond(
+            &format!("{path}#20261223T020000Z"),
+            Response::Decline,
+            None,
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+    let (_, ics) = owed_one(&backend);
+    assert!(ics.contains("RECURRENCE-ID:20261223T020000Z\r\n"), "{ics}");
+    assert!(ics.contains("PARTSTAT=DECLINED"), "{ics}");
+
+    backend
+        .respond(&path, Response::Tentative, None, false, None)
+        .await
+        .unwrap();
+    assert!(backend.take_owed().is_empty());
+}
+
+/// On a server that schedules, the server tells everybody and a write owes
+/// nothing.
+#[tokio::test]
+async fn a_server_that_schedules_owes_nothing() {
+    let server = Server::default();
+    let path = server.put("m.ics", &meeting("m", ""));
+    let backend = backend(&server).with_smtp(true);
+    calendar(&backend).await;
+    let patch = EventPatch {
+        summary: Some("mp test moved".into()),
+        ..Default::default()
+    };
+    backend.update_event(CAL, &path, &patch).await.unwrap();
+    backend.cancel_event(&path, None).await.unwrap();
+    assert!(backend.take_owed().is_empty());
 }
 
 /// The token a sync hands the engine is the backend's JSON; one it cannot
