@@ -417,6 +417,7 @@ async fn discovery_finds_the_home_and_lists_its_event_calendars() {
             visible: true,
             online_meeting_providers: Vec::new(),
             offers_free_busy: true,
+            leaves_scheduling: false,
         }]
     );
     let asked: Vec<(String, Option<&str>)> = server
@@ -1700,6 +1701,7 @@ async fn a_mailed_reply_is_applied_to_the_organizers_copy() {
     server.put("i.ics", &invitation("i"));
     let organizer = mailing(&server);
     assert!(organizer.leaves_scheduling().await.unwrap());
+    assert!(calendar(&organizer).await.leaves_scheduling);
     let info = "info@mailypoppins.com";
     let apply = |ics: String| {
         let organizer = &organizer;

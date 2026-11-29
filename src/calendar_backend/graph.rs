@@ -539,6 +539,7 @@ fn calendar_from_graph(account: &str, cal: wire::Calendar) -> Calendar {
             .filter_map(|raw| meeting_provider(Some(raw)))
             .collect(),
         offers_free_busy: true,
+        leaves_scheduling: false,
     }
 }
 

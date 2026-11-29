@@ -595,6 +595,7 @@ mod tests {
                 visible: true,
                 online_meeting_providers: Vec::new(),
                 offers_free_busy: true,
+                leaves_scheduling: false,
             }],
         )
         .unwrap();

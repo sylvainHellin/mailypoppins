@@ -17,8 +17,13 @@
 //! `SEQUENCE` is above every copy's, an organizer's update the server has not
 //! brought into the calendar (a CalDAV server that does not schedule,
 //! PERSO-348): the mail shows in place of the copies of its key, and of every
-//! copy of its `UID` for a mail about the whole series. A server that names
-//! no `SEQUENCE` (Graph, EWS) keeps its copy. Server events are never
+//! copy of its `UID` for a mail about the whole series, when every one of
+//! those copies names a `SEQUENCE` and sits in a shown calendar whose server
+//! leaves scheduling to the client ([`Copies`]), the mail is one the account
+//! received, not its own sent copy, and the invitation mails are shown. A
+//! server that schedules brings the update in itself, and one that names no
+//! `SEQUENCE` (Graph, EWS) gives nothing to compare, so either keeps its
+//! copy, as a hidden calendar keeps its key. Server events are never
 //! deduplicated against one another: each is an entry in a calendar of its
 //! own.
 
@@ -91,6 +96,35 @@ pub fn imip_row_id(event_id: &str) -> Option<i64> {
     event_id.strip_prefix(IMIP_EVENT_PREFIX)?.parse().ok()
 }
 
+/// What the cached copies of one event key say about an invitation mail of
+/// that key: the highest `SEQUENCE` they name, and whether a newer mail
+/// may stand in for them, which holds only while every copy names a
+/// `SEQUENCE` and sits in a shown calendar whose server leaves scheduling
+/// to the client ([`crate::calendar_model::Calendar::leaves_scheduling`]).
+#[derive(Debug, Clone, Copy)]
+struct Copies {
+    sequence: u32,
+    yields: bool,
+}
+
+impl Copies {
+    /// One copy at `sequence`, in a calendar that `yields` or not.
+    fn of(sequence: Option<u32>, yields: bool) -> Copies {
+        Copies {
+            sequence: sequence.unwrap_or(0),
+            yields: yields && sequence.is_some(),
+        }
+    }
+
+    /// The copies of `self` and `other` together.
+    fn join(self, other: Copies) -> Copies {
+        Copies {
+            sequence: self.sequence.max(other.sequence),
+            yields: self.yields && other.yields,
+        }
+    }
+}
+
 /// The events of `accounts` in `range`, seen from `viewer`, merged, deduped and
 /// sorted by start (all-day first on a day, then by summary and id).
 ///
@@ -105,27 +139,36 @@ pub fn view(
 ) -> Result<Vec<Sourced>> {
     let mut server: Vec<(Sourced, bool)> = Vec::new();
     let mut imip: Vec<(Sourced, bool)> = Vec::new();
-    // Each key the cached server events carry, with the highest SEQUENCE
-    // its copies name (`None` from a server that names none).
-    let mut held: HashMap<EventKey, Option<u32>> = HashMap::new();
+    // Each key the cached server events carry, with what its copies say.
+    let mut held: HashMap<EventKey, Copies> = HashMap::new();
     for account in accounts {
         let name = account.name.as_str();
         let store = open_store(name)?;
         if has_backend(account) {
-            for (key, sequence) in cache::event_versions(&store, name)? {
+            let calendars = cache::list_calendars(&store, name)?;
+            let yields = |id: &str| {
+                calendars
+                    .iter()
+                    .find(|calendar| calendar.id == id)
+                    .is_some_and(|calendar| calendar.visible && calendar.leaves_scheduling)
+            };
+            for (key, calendar, sequence) in cache::event_versions(&store, name)? {
+                let copy = Copies::of(sequence, yields(&calendar));
                 // A series invitation carries no RECURRENCE-ID, and the cache
                 // holds a series' occurrences but never its master: any
                 // occurrence of the UID takes the series' key too.
                 if key.recurrence_id.is_some() {
-                    let series = held.entry(EventKey::new(&key.uid, None)).or_default();
-                    *series = (*series).max(sequence);
+                    held.entry(EventKey::new(&key.uid, None))
+                        .and_modify(|held| *held = held.join(copy))
+                        .or_insert(copy);
                 }
-                let own = held.entry(key).or_default();
-                *own = (*own).max(sequence);
+                held.entry(key)
+                    .and_modify(|held| *held = held.join(copy))
+                    .or_insert(copy);
             }
-            let visible: Vec<(String, bool)> = cache::list_calendars(&store, name)?
-                .into_iter()
-                .map(|calendar| (calendar.id, calendar.visible))
+            let visible: Vec<(String, bool)> = calendars
+                .iter()
+                .map(|calendar| (calendar.id.clone(), calendar.visible))
                 .collect();
             for event in cache::events_in_range(&store, &[name], range, viewer, false)? {
                 let shown = visible
@@ -157,9 +200,17 @@ pub fn view(
         // An invitation with no UID cannot be matched, and keeps its row.
         if !sourced.event.uid.starts_with("row:") {
             let key = sourced.event.dedup_key();
-            if let Some(copy) = held.get(&key) {
-                if !matches!((sourced.event.sequence, copy), (Some(mail), Some(copy)) if mail > *copy)
-                {
+            if let Some(copies) = held.get(&key) {
+                // The account's own sent copy never stands in for the
+                // server's, nor does a mail of hidden invitations.
+                let newer = shown
+                    && copies.yields
+                    && !sourced.event.is_organizer
+                    && sourced
+                        .event
+                        .sequence
+                        .is_some_and(|mail| mail > copies.sequence);
+                if !newer {
                     continue;
                 }
                 superseded.insert(key.clone());
@@ -672,5 +723,20 @@ mod tests {
         assert!(range(utc(2026, 7, 20, 0), utc(2026, 7, 21, 0)).is_ok());
         assert!(range(utc(2026, 7, 20, 0), utc(2026, 7, 20, 0)).is_err());
         assert!(range(utc(2026, 7, 20, 0), utc(2028, 7, 20, 0)).is_err());
+    }
+
+    /// The copies of one key yield to a newer mail only while every one of
+    /// them does: a copy from a server that names no SEQUENCE (Graph, EWS)
+    /// or that schedules keeps the key whatever SEQUENCE another copy of it
+    /// names, and the highest SEQUENCE is the one a mail must pass.
+    #[test]
+    fn copies_yield_only_while_every_copy_does() {
+        let caldav = Copies::of(Some(3), true);
+        assert!(caldav.yields);
+        assert!(!caldav.join(Copies::of(None, true)).yields);
+        assert!(!caldav.join(Copies::of(Some(1), false)).yields);
+        let both = caldav.join(Copies::of(Some(5), true));
+        assert!(both.yields);
+        assert_eq!(both.sequence, 5);
     }
 }

@@ -466,57 +466,105 @@ async fn calendar_view_merges_dedups_and_hides() {
     assert_eq!(zone.code, -32602);
 }
 
-/// An invitation mail newer than the server's copy of its event (a higher
-/// SEQUENCE, as an organizer's update that a server that does not schedule
-/// has not brought into the calendar yet) shows in place of the stale copy;
-/// one no newer gives way to the copy, as does any mail about a copy whose
-/// server names no SEQUENCE, as Graph's (PERSO-348).
-#[tokio::test]
-async fn an_invitation_newer_than_the_server_copy_wins_the_view() {
-    let slice = Slice::start_spec(|log| {
+/// The slice whose fake holds the meeting at `sequence`, a server that
+/// leaves scheduling to mp when `leaves`.
+fn versioned_slice(sequence: Option<u32>, leaves: bool) -> Slice {
+    Slice::start_spec(move |log| {
         let mut spec: Value = serde_json::from_str(&fake_spec_with(log, false, Vec::new()))
             .expect("the fake's spec is JSON");
         for event in spec["events"].as_array_mut().unwrap() {
             if event["id"] == "ev-meeting" {
-                event["sequence"] = json!(0);
+                event["sequence"] = json!(sequence);
             }
         }
+        spec["owes_itip"] = json!(leaves);
         spec.to_string()
-    });
-    let mut conn = slice.connect().await;
-    rebuild(&mut conn, SERVER).await;
-    let of_meeting = |events: &[Value]| -> Vec<Value> {
-        events
-            .iter()
-            .filter(|event| event["uid"] == MEETING_UID)
-            .cloned()
-            .collect()
-    };
-    let shown = of_meeting(&view(&mut conn, json!({"accounts": [SERVER]})).await);
-    assert_eq!(ids(&shown), [format!("{SERVER}/ev-meeting")]);
+    })
+}
 
+/// File an invitation mail about the meeting at `sequence`, titled
+/// `summary`, in `mailbox` under the IMAP uid `uid`.
+fn file_meeting_mail(slice: &Slice, mailbox: &str, uid: i64, sequence: u32, summary: &str) {
     let mut mail = read_fixture::email(
         "Ada <ada@example.com>",
         "sylvain@example.com",
-        "Updated invitation: Project review",
+        &format!("Updated invitation: {summary}"),
         "Tue, 7 Jul 2026 10:00:00 +0200",
         "moved\n",
     );
-    mail.message_id = Some("<meeting-moved@example.com>".into());
-    let moved = String::from_utf8(support::calendar_fixture::request_ics(
+    mail.message_id = Some(format!("<meeting-{mailbox}-{uid}@example.com>"));
+    let ics = String::from_utf8(support::calendar_fixture::request_ics(
         MEETING_UID,
-        "Project review, moved",
+        summary,
         at(4, 9),
         "sylvain@example.com",
     ))
     .unwrap()
-    .replace("SEQUENCE:0", "SEQUENCE:1");
-    mail.calendar_ics = Some(moved.into_bytes());
-    read_fixture::ingest(slice.root(), SERVER, "inbox", 2, &mail);
-    let shown = of_meeting(&view(&mut conn, json!({"accounts": [SERVER]})).await);
+    .replace("SEQUENCE:0", &format!("SEQUENCE:{sequence}"));
+    mail.calendar_ics = Some(ics.into_bytes());
+    read_fixture::ingest(slice.root(), SERVER, mailbox, uid, &mail);
+}
+
+/// The view's events of the meeting.
+async fn meeting_shown(conn: &mut Connection) -> Vec<Value> {
+    view(conn, json!({"accounts": [SERVER]}))
+        .await
+        .into_iter()
+        .filter(|event| event["uid"] == MEETING_UID)
+        .collect()
+}
+
+/// On a server that leaves scheduling to mp, an invitation mail newer than
+/// the server's copy of its event (a higher SEQUENCE, as an organizer's
+/// update mp has not brought into the calendar yet) shows in place of the
+/// copy; a mail no newer gives way to the copy; a copy in a hidden
+/// calendar keeps its key, so the mail does not bring the event back; and
+/// a copy the account sent never stands in for the server's (PERSO-348,
+/// review).
+#[tokio::test]
+async fn an_invitation_newer_than_the_server_copy_wins_the_view() {
+    let slice = versioned_slice(Some(0), true);
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let server_copy = [format!("{SERVER}/ev-meeting")];
+    assert_eq!(ids(&meeting_shown(&mut conn).await), server_copy);
+
+    file_meeting_mail(&slice, "inbox", 2, 0, "Project review, again");
+    assert_eq!(ids(&meeting_shown(&mut conn).await), server_copy);
+
+    file_meeting_mail(&slice, "inbox", 3, 1, "Project review, moved");
+    let shown = meeting_shown(&mut conn).await;
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert_eq!(shown[0]["source"]["kind"], "imip", "{shown:?}");
     assert_eq!(shown[0]["summary"], "Project review, moved");
+
+    let visibility =
+        |visible: bool| json!({"account": SERVER, "calendar": "cal-main", "visible": visible});
+    call(&mut conn, "calendar.set_visibility", visibility(false)).await;
+    let shown = meeting_shown(&mut conn).await;
+    assert!(shown.is_empty(), "{shown:?}");
+    call(&mut conn, "calendar.set_visibility", visibility(true)).await;
+
+    file_meeting_mail(&slice, "sent", 4, 5, "Project review, as sent");
+    assert_eq!(ids(&meeting_shown(&mut conn).await), server_copy);
+}
+
+/// An invitation mail newer than the copy gives way to it on a server that
+/// schedules, which brings the organizer's update into the calendar itself,
+/// and on one whose copy names no SEQUENCE to compare (PERSO-348, review).
+#[tokio::test]
+async fn a_newer_invitation_gives_way_where_the_server_schedules_or_names_no_sequence() {
+    for (sequence, leaves) in [(Some(0), false), (None, true)] {
+        let slice = versioned_slice(sequence, leaves);
+        let mut conn = slice.connect().await;
+        rebuild(&mut conn, SERVER).await;
+        file_meeting_mail(&slice, "inbox", 2, 3, "Project review, moved");
+        assert_eq!(
+            ids(&meeting_shown(&mut conn).await),
+            [format!("{SERVER}/ev-meeting")],
+            "sequence {sequence:?}, leaves scheduling {leaves}"
+        );
+    }
 }
 
 /// A series invitation, which carries no RECURRENCE-ID, gives way to the

@@ -843,6 +843,7 @@ fn server() -> FakeCalendarBackend {
         visible: true,
         online_meeting_providers: vec![OnlineMeetingProvider::TeamsForBusiness],
         offers_free_busy: true,
+        leaves_scheduling: false,
     };
     let mut meeting = server_event(
         "ev-meeting",

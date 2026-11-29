@@ -503,6 +503,7 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
             visible: true,
             online_meeting_providers: Vec::new(),
             offers_free_busy: found.outbox.is_some(),
+            leaves_scheduling: !found.auto_schedule,
         })
     }
 

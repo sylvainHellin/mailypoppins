@@ -1570,6 +1570,7 @@ mod tests {
             visible: true,
             online_meeting_providers: vec![OnlineMeetingProvider::TeamsForBusiness],
             offers_free_busy: true,
+            leaves_scheduling: false,
         };
         let (_dir, path, _blobs) = account_dir();
         {

@@ -90,6 +90,7 @@ pub fn calendar(id: &str, name: &str, is_default: bool) -> Calendar {
         visible: true,
         online_meeting_providers: vec![OnlineMeetingProvider::TeamsForBusiness],
         offers_free_busy: true,
+        leaves_scheduling: false,
     }
 }
 

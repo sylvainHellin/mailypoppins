@@ -262,6 +262,7 @@ pub fn calendar_of(account: &str, folder: &Folder, default_id: Option<&str>) -> 
         visible: true,
         online_meeting_providers: Vec::new(),
         offers_free_busy: true,
+        leaves_scheduling: false,
     }
 }
 
@@ -279,6 +280,7 @@ pub fn delegate_calendar_of(account: &str, address: &str, folder: &Folder) -> Ca
         visible: true,
         online_meeting_providers: Vec::new(),
         offers_free_busy: true,
+        leaves_scheduling: false,
     }
 }
 

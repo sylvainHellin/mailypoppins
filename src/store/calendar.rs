@@ -82,6 +82,7 @@ pub fn create_sql() -> [(&'static str, String); 7] {
                     position   INTEGER NOT NULL DEFAULT 0,
                     online_meeting_providers TEXT,
                     offers_free_busy INTEGER,
+                    leaves_scheduling INTEGER,
                     PRIMARY KEY (account, id)
                 )"
             ),
@@ -200,13 +201,14 @@ pub fn create_sql() -> [(&'static str, String); 7] {
 /// (PERSO-348). A table an older build created gains them here; its event
 /// rows fill at the next baseline, its calendar rows at the next sync, which
 /// lists the calendars in full, and its removals read as single events'.
-const ADDED_COLUMNS: [(&str, &str, &str); 7] = [
+const ADDED_COLUMNS: [(&str, &str, &str); 8] = [
     (EVENTS_TABLE, "inherits", "INTEGER NOT NULL DEFAULT 0"),
     (SERIES_TABLE, "master_json", "TEXT"),
     (SERIES_TABLE, "zone", "TEXT"),
     (SERIES_TABLE, "recurrence_json", "TEXT"),
     (CALENDARS_TABLE, "online_meeting_providers", "TEXT"),
     (CALENDARS_TABLE, "offers_free_busy", "INTEGER"),
+    (CALENDARS_TABLE, "leaves_scheduling", "INTEGER"),
     (REMOVED_TABLE, "scope", "TEXT"),
 ];
 
@@ -321,14 +323,15 @@ pub fn upsert_calendars(store: &Store, account: &str, calendars: &[Calendar]) ->
             &format!(
                 "INSERT INTO {CALENDARS_TABLE}
                     (account, id, name, color, is_default, can_edit, position,
-                     online_meeting_providers, offers_free_busy)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     online_meeting_providers, offers_free_busy, leaves_scheduling)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT (account, id) DO UPDATE SET
                     name = excluded.name, color = excluded.color,
                     is_default = excluded.is_default, can_edit = excluded.can_edit,
                     position = excluded.position,
                     online_meeting_providers = excluded.online_meeting_providers,
-                    offers_free_busy = excluded.offers_free_busy"
+                    offers_free_busy = excluded.offers_free_busy,
+                    leaves_scheduling = excluded.leaves_scheduling"
             ),
             params![
                 account,
@@ -340,6 +343,7 @@ pub fn upsert_calendars(store: &Store, account: &str, calendars: &[Calendar]) ->
                 position as i64,
                 serde_json::to_string(&calendar.online_meeting_providers)?,
                 calendar.offers_free_busy,
+                calendar.leaves_scheduling,
             ],
         )?;
     }
@@ -436,7 +440,7 @@ pub fn list_calendars(store: &Store, account: &str) -> Result<Vec<Calendar>> {
     let mut stmt = store.conn().prepare(&format!(
         "SELECT c.account, c.id, c.name, c.color, c.is_default, c.can_edit,
                 COALESCE(p.visible, 1), c.online_meeting_providers,
-                COALESCE(c.offers_free_busy, 1)
+                COALESCE(c.offers_free_busy, 1), COALESCE(c.leaves_scheduling, 0)
          FROM {CALENDARS_TABLE} c
          LEFT JOIN {PREFS_TABLE} p ON p.account = c.account AND p.calendar_id = c.id
          WHERE c.account = ?1
@@ -454,6 +458,7 @@ pub fn list_calendars(store: &Store, account: &str) -> Result<Vec<Calendar>> {
                 visible: row.get(6)?,
                 online_meeting_providers: meeting_providers(row.get(7)?),
                 offers_free_busy: row.get(8)?,
+                leaves_scheduling: row.get(9)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -780,9 +785,12 @@ pub fn events_in_range(
 /// The dedup key of every cached event of `account`, whatever its window
 /// or calendar, with the `SEQUENCE` it names, if any: what an invitation
 /// mail's copy of an event is matched against.
-pub fn event_versions(store: &Store, account: &str) -> Result<Vec<(EventKey, Option<u32>)>> {
+pub fn event_versions(
+    store: &Store,
+    account: &str,
+) -> Result<Vec<(EventKey, String, Option<u32>)>> {
     let mut stmt = store.conn().prepare(&format!(
-        "SELECT uid, recurrence_id, json_extract(event_json, '$.sequence')
+        "SELECT uid, recurrence_id, calendar_id, json_extract(event_json, '$.sequence')
          FROM {EVENTS_TABLE} WHERE account = ?1"
     ))?;
     let keys = stmt
@@ -792,7 +800,8 @@ pub fn event_versions(store: &Store, account: &str) -> Result<Vec<(EventKey, Opt
                     &row.get::<_, String>(0)?,
                     row.get::<_, Option<String>>(1)?.as_deref(),
                 ),
-                row.get::<_, Option<u32>>(2)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<u32>>(3)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -1300,6 +1309,7 @@ mod tests {
             visible: true,
             online_meeting_providers: vec![OnlineMeetingProvider::TeamsForBusiness],
             offers_free_busy: true,
+            leaves_scheduling: false,
         }
     }
 
@@ -1753,6 +1763,31 @@ mod tests {
             .unwrap();
         let listed = list_calendars(&store, "evoqs").unwrap();
         assert!(listed.iter().all(|c| c.offers_free_busy));
+    }
+
+    /// Whether a calendar's server leaves scheduling to the client
+    /// survives the store (PERSO-348), and a row an older build wrote
+    /// (`NULL`) reads as one that schedules, so no invitation mail stands in
+    /// for its events before the next sync lists it again.
+    #[test]
+    fn calendars_keep_whether_their_server_leaves_scheduling() {
+        let (_dir, store) = open();
+        let mut unscheduled = calendar("b", false);
+        unscheduled.leaves_scheduling = true;
+        upsert_calendars(&store, "evoqs", &[calendar("a", true), unscheduled]).unwrap();
+        let listed = list_calendars(&store, "evoqs").unwrap();
+        assert!(!listed[0].leaves_scheduling);
+        assert!(listed[1].leaves_scheduling);
+
+        store
+            .conn()
+            .execute(
+                &format!("UPDATE {CALENDARS_TABLE} SET leaves_scheduling = NULL"),
+                [],
+            )
+            .unwrap();
+        let listed = list_calendars(&store, "evoqs").unwrap();
+        assert!(listed.iter().all(|c| !c.leaves_scheduling));
     }
 
     #[test]

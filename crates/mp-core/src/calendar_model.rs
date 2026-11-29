@@ -74,6 +74,12 @@ pub struct Calendar {
     /// features.
     #[serde(default = "default_true")]
     pub offers_free_busy: bool,
+    /// Whether its server leaves scheduling to the client, as a CalDAV one
+    /// without `calendar-auto-schedule`: the organizer's updates come by
+    /// mail only, so an invitation mail newer than the copy of its event
+    /// may stand in for that copy in the views (PERSO-348).
+    #[serde(default)]
+    pub leaves_scheduling: bool,
 }
 
 impl Calendar {

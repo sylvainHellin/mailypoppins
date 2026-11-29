@@ -465,6 +465,7 @@ impl FakeCalendarBackend {
             visible: true,
             online_meeting_providers: vec![OnlineMeetingProvider::TeamsForBusiness],
             offers_free_busy: true,
+            leaves_scheduling: false,
         };
         let base = |id: &str, calendar: &str, summary: &str, time: EventTime| Event {
             account: "evoqs".into(),
@@ -901,9 +902,19 @@ impl FakeState {
 }
 
 impl CalendarBackend for FakeCalendarBackend {
+    /// The calendars of the spec, each leaving scheduling to the client
+    /// on a fake that does not schedule.
     async fn list_calendars(&self) -> BackendResult<Vec<Calendar>> {
         self.check_scope()?;
-        Ok(self.calendars.clone())
+        Ok(self
+            .calendars
+            .iter()
+            .cloned()
+            .map(|calendar| Calendar {
+                leaves_scheduling: self.owes_itip,
+                ..calendar
+            })
+            .collect())
     }
 
     /// A baseline (no token) returns the calendar's events in the window, all
