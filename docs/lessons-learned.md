@@ -4012,3 +4012,16 @@ The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the
 - A pass that runs outside the account's turn (`mp outbox retry`, a guarded `mp sync --mailbox`) can submit a row between another pass's sweep and its submission, so a resume reads the row again once it holds the send slot and decides on that copy, never on the sweep's: the stale copy still listed a recipient who had taken the message.
 - A server out of reach is out of reach for every recipient and every queued row of the account: each dial waits out its own 30 s connect timeout inside the account's turn, so the first Unreached verdict now stands for the rest of the pass.
 - ts-rs exports no constants, so a TypeScript copy of a Rust constant (`UNREACHED_RETRY_HOURS`) needs a test that reads the Rust source.
+
+## CalDAV behaviour seen against OVH Zimbra (PERSO-257, 2026-11-29)
+
+- Zimbra drops a meeting marked `STATUS:CANCELLED` without telling anybody, so a cancel writes its comment as a plain `COMMENT` and then sends the `DELETE`; the `CANCEL` Zimbra builds from the removal carries the comment.
+- Zimbra mails the attendees a `CANCEL` for an organizer's `DELETE` even with `Schedule-Reply: F`, which RFC 6638 3.2.1.3 limits to an attendee's removal, so "a delete tells nobody" holds on a scheduling server only by refusing the delete of a meeting the user organizes.
+- Creating an override only to carry a cancel comment makes the server mail an update before the cancellation (Zimbra sent a `REQUEST` and two `CANCEL`s), so the comment goes into an override only when the series already holds one.
+- Zimbra ignores `If-None-Match: *` on a `PUT` but honours `If-Match` with a 412, so a create's retry has to name the same resource rather than rely on the header.
+- Zimbra turns a cancelled override into an `EXDATE` itself and sends no update for a change of the description alone.
+- Two changes to one series a few seconds apart produced one `CANCEL` and no `REQUEST` for the second change; leave time between live writes when counting the mails they send.
+- The `icalendar` crate (0.17) is unsafe for a round trip: it unescapes text and drops parameter quotes, so the CalDAV backend reads and writes a resource through its own lossless content-line tree (`caldav/ical.rs`).
+- A CalDAV write has to resolve a `TZID` exactly as the reader does, the host-zone fallback for an unknown name included; otherwise its `EXDATE` or `RECURRENCE-ID` misses the occurrence by the zone's offset, and the server still answers with success.
+- A 401 is a refused password only when its `WWW-Authenticate` offers the scheme the client sent (Basic); a server that takes Digest alone must not trip the login gate, which would also hold an IMAP login sharing that user and password.
+- A `--profile` daemon used for a live run stops 60 s after its last client leaves, and when its binary is rebuilt, so a live check that spans a rebuild starts the daemon again.

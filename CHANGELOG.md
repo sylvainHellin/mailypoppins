@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- CalDAV calendars: `calendar_backend = "caldav"` with an `[accounts.caldav]` table (`url`, `username`, `password_from`) brings a CalDAV server's calendars, such as OVH Zimbra's, into the CLI, the TUI and the desktop app, with recurring events expanded by mp, create, change, cancel and delete of an event, one occurrence or the whole series, answers to invitations (an invitation mail answers the occurrence it names), free/busy and local reminders; the server sends the invitations, updates and cancellations, the login shows in `mp config show` and desktop Settings, and a refused password is held as an Exchange one is (PERSO-257).
+- On a CalDAV server, mp refuses before writing what the server would turn into mail the user did not ask for: deleting a meeting you organize (cancel it instead), a comment on one occurrence's cancellation when the series holds no change of its own for that occurrence, and, on a server without `calendar-auto-schedule`, any change that would tell somebody, since mp does not send those mails over CalDAV yet (PERSO-348); a server that takes only Digest login says so instead of reporting a wrong password (PERSO-257).
 - `mp event create --show-as free|tentative|busy|oof|working-elsewhere` sets how the new event's time shows to others, as the TUI and desktop event forms and `mp event update` already could.
 - Desktop: after Open config.toml (or `sc`), coming back to the app window reloads the file when it changed, with the outcome Reload in Settings shows (the accounts changed, or the refused line), as `mp config open` and the TUI's `sc` reload once their editor closes; an unchanged file asks the daemon nothing (PERSO-325).
 - Every release carries `mailypoppins_amd64.deb`, built by cargo-deb from the static musl binary, so Debian, Ubuntu and WSL install mp with `sudo apt install ./mailypoppins_amd64.deb` (PERSO-198).
@@ -172,6 +174,7 @@ All notable changes to this project are documented in this file.
 - `mp config set-password` without `imap` or `smtp` prompts once and stores the password for both logins, a Graph account is pointed to `mp config oauth2-login`, health, the TUI and a held change or send name that command when the account uses one password, the desktop app offers Set password for both, and a set-password that fails on a full or read-only disk leaves the passwords as they were or says which one is stored (PERSO-297).
 
 ### Fixed
+- A calendar-only account, whose one server is its calendar's, no longer has every command warn that its SMTP password is missing (PERSO-318).
 - Cancelling a meeting on an Exchange (EWS) calendar with a comment now sends the comment to the attendees; the server had dropped it and mailed the event's own description instead.
 - Desktop: the recurring-event chooser (This occurrence or The whole series) keeps its three buttons inside the dialog; "Keep it" stuck out on the left, and a dialog whose buttons do not fit in one row now wraps them.
 - `mp config init` and `mp config add-account` answered through a pipe stop with "stdin closed before the setup was answered" once their answers run out, and give up at a refused probe's "Retry? [Y/n]", where they took the end of the pipe for Enter, retried the probe in a loop and filled the daemon's logs.
