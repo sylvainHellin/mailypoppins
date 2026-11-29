@@ -308,62 +308,88 @@ struct ItipSlot {
 type HandledItip = (String, ItipSlot, String, u32, String);
 
 /// The mails whose sender does not speak for their iTIP message, by account
-/// and row, which the pass logged once this run of the daemon
-/// ([`sender_mismatch`]).
+/// and row, which the pass logged once this run of the daemon.
 static LOGGED_MISMATCH: LazyLock<Mutex<HashSet<(String, i64)>>> = LazyLock::new(Mutex::default);
 
-/// Why the mail `invite` is not one its iTIP message's author sent, or
-/// `None` when it is: an organizer's update or cancellation comes from its
-/// `ORGANIZER` or from the address its `SENT-BY` names, an attendee's reply
-/// from `replier`, the attendee it answers for, and one of the addresses
-/// the mail's `From` names must be that one, whatever its case.
+/// The one address the `From` header `from` names, lower-cased, or why a
+/// mail has none that may speak for its iTIP message: the header names no
+/// address, or more than one, any of which could be somebody the message
+/// does not speak for.
 ///
-/// This is the check of the pass that writes a message into a server
-/// calendar ([`apply_mailed_itip`]) alone, never of the fold that shows an
+/// This and [`organizer_mismatch`] are the checks of what writes an iTIP
+/// message that came by mail into a server calendar, or puts it in place
+/// of the server's copy in a view, never of the fold that shows an
 /// invitation row, which a mailing list or a calendar service that
-/// rewrites `From` must not hide. The store keeps no `Sender` header, so
-/// a delegate's mail passes through its `SENT-BY` only.
-fn sender_mismatch(invite: &crate::reconcile::InviteMessage, replier: &str) -> Option<String> {
-    let senders = invite
-        .from
-        .as_deref()
+/// rewrites `From` must not hide. The store keeps no `Sender` header, so a
+/// delegate's mail passes through the `SENT-BY` of the copy alone.
+pub(crate) fn sole_sender(from: Option<&str>) -> Result<String, String> {
+    let senders = from
         .map(crate::parse::mailbox_addresses)
         .unwrap_or_default();
-    let authors: Vec<&str> = if replier.is_empty() {
-        invite
-            .parsed
-            .organizer
-            .iter()
-            .chain(&invite.parsed.organizer_sent_by)
-            .map(|address| address.trim())
-            .collect()
-    } else {
-        vec![replier]
-    };
-    let speaks = senders.iter().any(|sender| {
-        authors
-            .iter()
-            .any(|author| sender.eq_ignore_ascii_case(author))
-    });
+    match senders.as_slice() {
+        [sender] => Ok(sender.trim().to_ascii_lowercase()),
+        [] => Err("its From names no address".to_string()),
+        senders => Err(format!(
+            "its From names {} addresses, {}, where one alone may speak for it",
+            senders.len(),
+            senders.join(", ")
+        )),
+    }
+}
+
+/// Why an organizer's update or cancellation naming `organizer` as its
+/// `ORGANIZER`, mailed by `sender`, does not speak for the attendee's copy
+/// that `copy` organizes, or `None` when it does: the message names the
+/// copy's organizer, and its sender is that organizer or the address the
+/// copy's `ORGANIZER` names as its `SENT-BY`, whatever their case. A
+/// `SENT-BY` the message alone names counts for nothing, as anybody can
+/// write one.
+pub(crate) fn organizer_mismatch(
+    sender: &str,
+    organizer: Option<&str>,
+    copy: &crate::calendar_model::Person,
+) -> Option<String> {
+    let organizer = organizer.unwrap_or_default().trim();
+    if !organizer.eq_ignore_ascii_case(&copy.email) {
+        let named = if organizer.is_empty() {
+            "nobody"
+        } else {
+            organizer
+        };
+        return Some(format!(
+            "it names {named} as its organizer, where the calendar's copy names {}",
+            copy.email
+        ));
+    }
+    let speaks = sender.eq_ignore_ascii_case(&copy.email)
+        || copy
+            .sent_by
+            .as_deref()
+            .is_some_and(|sent_by| sender.eq_ignore_ascii_case(sent_by));
     if speaks {
         return None;
     }
-    let from = match senders.as_slice() {
-        [] => "no address".to_string(),
-        senders => senders.join(", "),
-    };
-    let author = if replier.is_empty() {
-        "its organizer"
-    } else {
-        "the attendee it answers for"
-    };
-    let named = match authors.as_slice() {
-        [] => "nobody".to_string(),
-        authors => authors.join(" or "),
+    let author = match copy.sent_by.as_deref() {
+        Some(sent_by) => format!("{} or {sent_by}, who sends for it", copy.email),
+        None => copy.email.clone(),
     };
     Some(format!(
-        "its mail comes from {from}, not from {author}, {named}"
+        "its mail comes from {sender}, not from its organizer, {author}"
     ))
+}
+
+/// Log once per run of the daemon that the mail `row_id` of `account`
+/// about `uid` is left out of the calendar, and why.
+fn log_mismatch(account: &str, row_id: i64, method: &str, uid: &str, mismatch: &str) {
+    let first = LOGGED_MISMATCH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert((account.to_string(), row_id));
+    if first {
+        warn!(
+            "[calendar] {account}: leaving the {method} of {uid} out of the calendar: {mismatch}"
+        );
+    }
 }
 
 /// Bring the iTIP messages that came by mail into the calendar, when
@@ -376,8 +402,14 @@ fn sender_mismatch(invite: &crate::reconcile::InviteMessage, replier: &str) -> O
 ///
 /// The account's own mail in Sent is left out, and so is the mail in the
 /// folders `skipped` names (the account's Junk and Trash) and a mail whose
-/// sender does not speak for its message ([`sender_mismatch`]), which stays
-/// an invitation row and is logged once. The winner per event and
+/// sender does not speak for its message, which stays an invitation row
+/// and is logged once: a `From` that names more than one address
+/// ([`sole_sender`]), a reply from somebody else than the attendee it
+/// answers for, an organizer's message unless the cache holds an
+/// attendee's copy of its event that names the same organizer and whose
+/// organizer, or the `SENT-BY` the copy names, sent it
+/// ([`organizer_mismatch`]). The backend checks the sender it is given
+/// again against the copy it reads before writing. The winner per event and
 /// occurrence, and per attendee for a reply or per organizer for an
 /// update or cancellation ([`ItipSlot`]), is the message of the highest
 /// `(SEQUENCE, DTSTAMP)`, and it goes to the backend only while the cache
@@ -398,7 +430,10 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
         return Ok(0);
     }
     let invites = crate::reconcile::load_invites(store, blobs, account);
-    let mut winners: HashMap<ItipSlot, &InviteMessage> = HashMap::new();
+    // The cached copies of each UID the pass reads.
+    let mut copies: HashMap<String, Vec<crate::calendar_model::Event>> = HashMap::new();
+    // The newest message of each slot, with its sender.
+    let mut winners: HashMap<ItipSlot, (&InviteMessage, String)> = HashMap::new();
     let taken = invites
         .iter()
         .filter(|invite| !invite.is_sent_copy() && !skipped.contains(&invite.mailbox));
@@ -414,17 +449,45 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
             "REQUEST" | "CANCEL" => String::new(),
             _ => continue,
         };
-        if let Some(mismatch) = sender_mismatch(invite, &replier) {
-            let first = LOGGED_MISMATCH
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert((account.to_string(), invite.row_id));
-            if first {
-                warn!(
-                    "[calendar] {account}: leaving the {} of {uid} out of the calendar: {mismatch}",
-                    invite.method()
+        let mismatch = |why: &str| log_mismatch(account, invite.row_id, &invite.method(), uid, why);
+        let sender = match sole_sender(invite.from.as_deref()) {
+            Ok(sender) => sender,
+            Err(why) => {
+                mismatch(&why);
+                continue;
+            }
+        };
+        if replier.is_empty() {
+            // Checked against the attendee's copies the cache holds; with
+            // none, the message has nothing to change.
+            if !copies.contains_key(uid) {
+                copies.insert(
+                    uid.to_string(),
+                    cache::events_with_uid(store, account, uid)?,
                 );
             }
+            let organizers: Vec<&crate::calendar_model::Person> = copies[uid]
+                .iter()
+                .filter(|event| !event.is_organizer)
+                .filter_map(|event| event.organizer.as_ref())
+                .collect();
+            let Some(first) = organizers.first() else {
+                continue;
+            };
+            let named = invite.parsed.organizer.as_deref();
+            if organizers
+                .iter()
+                .all(|copy| organizer_mismatch(&sender, named, copy).is_some())
+            {
+                if let Some(why) = organizer_mismatch(&sender, named, first) {
+                    mismatch(&why);
+                }
+                continue;
+            }
+        } else if !sender.eq_ignore_ascii_case(&replier) {
+            mismatch(&format!(
+                "its mail comes from {sender}, not from the attendee it answers for, {replier}"
+            ));
             continue;
         }
         let organizer = if replier.is_empty() {
@@ -447,13 +510,13 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
         let rank = |invite: &InviteMessage| (invite.parsed.sequence, invite.dtstamp().to_string());
         if winners
             .get(&slot)
-            .is_none_or(|held| rank(invite) > rank(held))
+            .is_none_or(|(held, _)| rank(invite) > rank(held))
         {
-            winners.insert(slot, invite);
+            winners.insert(slot, (invite, sender));
         }
     }
     let mut applied = 0;
-    for (slot, invite) in winners {
+    for (slot, (invite, sender)) in winners {
         let ItipSlot {
             uid,
             occurrence,
@@ -465,7 +528,10 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
                 event.recurrence_id.as_deref().map(occurrence_key).as_ref() == Some(key)
             })
         };
-        let cached = cache::events_with_uid(store, account, uid)?;
+        if !copies.contains_key(uid) {
+            copies.insert(uid.clone(), cache::events_with_uid(store, account, uid)?);
+        }
+        let cached = &copies[uid];
         let due = if replier.is_empty() {
             cached.iter().any(|event| {
                 !event.is_organizer
@@ -505,9 +571,9 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
             continue;
         };
         let taken = if replier.is_empty() {
-            backend.apply_organizer_change(&ics).await
+            backend.apply_organizer_change(&ics, &sender).await
         } else {
-            backend.apply_reply(&ics).await
+            backend.apply_reply(&ics, &sender).await
         };
         match taken {
             Ok(changed) => applied += usize::from(changed),
@@ -1336,12 +1402,16 @@ mod tests {
     }
 
     /// Only a message its sender speaks for is brought into the calendar
-    /// of a server that leaves scheduling to the client: an organizer's
-    /// update or cancellation from its ORGANIZER, or from the address its
-    /// SENT-BY names, a reply from the attendee who replies, compared
-    /// whatever their case. A message whose From names anybody else, and
-    /// one in the Junk or the Trash folder, writes nothing and stays an
-    /// invitation row (PERSO-348, review).
+    /// of a server that leaves scheduling to the client, by what the copy
+    /// the calendar holds says, never by what the message claims: an
+    /// organizer's update or cancellation from the copy's ORGANIZER, or
+    /// from the address the copy's ORGANIZER names as its SENT-BY, a reply
+    /// from the attendee who replies, compared whatever their case, each
+    /// from a From that names that one address alone. A message from
+    /// anybody else, one whose SENT-BY only the message names, one whose
+    /// From names a second address, and one in the Junk or the Trash
+    /// folder writes nothing and stays an invitation row (PERSO-348,
+    /// review).
     #[tokio::test]
     async fn only_a_message_from_whom_it_speaks_for_reaches_the_calendar() {
         use crate::calendar_backend::fake::RecordedWrite;
@@ -1352,7 +1422,14 @@ mod tests {
         let mut theirs = event(&canned, "ev-meeting");
         theirs.uid = "sender-theirs@x.org".into();
         theirs.sequence = Some(1);
-        canned.put_event(theirs);
+        canned.put_event(theirs.clone());
+        let mut delegated = theirs;
+        delegated.id = "ev-delegated".into();
+        delegated.uid = "sender-delegated@x.org".into();
+        if let Some(organizer) = delegated.organizer.as_mut() {
+            organizer.sent_by = Some("assistant@example.com".into());
+        }
+        canned.put_event(delegated);
         let fake = canned.not_scheduling();
         sync_account(&store, &fake, "evoqs", at(1, 8))
             .await
@@ -1361,6 +1438,11 @@ mod tests {
         let stamp = "20261102T080000Z";
         let accepted = reply("sender-mine@x.org", 0, stamp, "ada@example.com", "ACCEPTED");
         let cancel = organizers("CANCEL", "sender-theirs@x.org", 2, stamp, "Off");
+        let claimed = cancel.replace(
+            "ORGANIZER:mailto:ada@example.com",
+            "ORGANIZER;SENT-BY=\"mailto:Eve@example.com\":mailto:ada@example.com",
+        );
+        let both = "Eve <eve@example.com>, Ada Lovelace <ada@example.com>";
         let mut row = 0;
         let mut file = |mailbox: &str, from: &str, ics: &str| {
             row += 1;
@@ -1368,6 +1450,9 @@ mod tests {
         };
         file("inbox", "Eve <eve@example.com>", &accepted);
         file("inbox", "eve@example.com", &cancel);
+        file("inbox", "Eve <eve@example.com>", &claimed);
+        file("inbox", both, &accepted.replace(stamp, "20261102T083000Z"));
+        file("inbox", both, &cancel.replace(stamp, "20261102T083000Z"));
         file("junk", ADA, &accepted.replace(stamp, "20261102T090000Z"));
         file("trash", ADA, &cancel.replace(stamp, "20261102T090000Z"));
         assert_eq!(
@@ -1383,14 +1468,10 @@ mod tests {
             "ADA@Example.com",
             &accepted.replace(stamp, "20261102T070000Z"),
         );
-        let sent_by = cancel.replace(
-            "ORGANIZER:mailto:ada@example.com",
-            "ORGANIZER;SENT-BY=\"mailto:Assistant@example.com\":mailto:ada@example.com",
-        );
         file(
             "inbox",
             "Ada's assistant <assistant@example.com>",
-            &sent_by.replace(stamp, "20261102T070000Z"),
+            &organizers("CANCEL", "sender-delegated@x.org", 2, stamp, "Off"),
         );
         assert_eq!(
             apply_mailed_itip(&store, &blobs, &fake, "evoqs", &skipped)
@@ -1408,7 +1489,7 @@ mod tests {
         );
         assert!(
             taken.iter().any(|write| matches!(write,
-                RecordedWrite::ApplyOrganizerChange { event, cancel: true } if event == "ev-meeting")),
+                RecordedWrite::ApplyOrganizerChange { event, cancel: true } if event == "ev-delegated")),
             "{taken:?}"
         );
     }

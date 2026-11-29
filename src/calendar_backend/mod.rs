@@ -410,28 +410,38 @@ pub trait CalendarBackend {
     }
 
     /// Apply an attendee's iTIP reply that came by mail, the stored
-    /// invitation's `ics`, to the organizer's copy on the server: the
+    /// invitation's `ics`, which `sender`, the one address its `From`
+    /// names, mailed, to the organizer's copy on the server: the
     /// attendee's `PARTSTAT` on the event or the occurrence it names, by its
     /// `UID` and `RECURRENCE-ID`. Whether it changed the copy: not for a
     /// reply older than the copy's `SEQUENCE`, one already applied, one
-    /// from somebody the copy does not invite, or one about an event the
-    /// user does not organize.
-    fn apply_reply(&self, _ics: &[u8]) -> impl Future<Output = BackendResult<bool>> + Send {
+    /// from somebody the copy does not invite, one that the attendee it
+    /// answers for did not send, or one about an event the user does not
+    /// organize.
+    fn apply_reply(
+        &self,
+        _ics: &[u8],
+        _sender: &str,
+    ) -> impl Future<Output = BackendResult<bool>> + Send {
         async { Ok(false) }
     }
 
     /// Bring an organizer's update or cancellation that came by mail, the
-    /// stored invitation's `ics`, into the attendee's copy the calendar
-    /// holds, on a server that leaves it to the client
+    /// stored invitation's `ics`, which `sender`, the one address its
+    /// `From` names, mailed, into the attendee's copy the calendar holds,
+    /// on a server that leaves it to the client
     /// ([`CalendarBackend::leaves_scheduling`]): the copy, or the
     /// occurrence the message names, takes the new version or is marked
     /// cancelled. Whether it changed the copy: not for a message no newer
-    /// than the copy's `SEQUENCE`, one from somebody else than its
-    /// organizer, one about an event the user organizes, or one about an
-    /// event the calendar does not hold, which stays the invitation mail's.
+    /// than the copy's `SEQUENCE`, one that names another organizer than
+    /// the copy's, one that neither the copy's organizer nor the address
+    /// the copy names as its `SENT-BY` sent, one about an event the user
+    /// organizes, or one about an event the calendar does not hold, which
+    /// stays the invitation mail's.
     fn apply_organizer_change(
         &self,
         _ics: &[u8],
+        _sender: &str,
     ) -> impl Future<Output = BackendResult<bool>> + Send {
         async { Ok(false) }
     }
@@ -797,21 +807,21 @@ impl CalendarBackend for AccountBackend {
         }
     }
 
-    async fn apply_reply(&self, ics: &[u8]) -> BackendResult<bool> {
+    async fn apply_reply(&self, ics: &[u8], sender: &str) -> BackendResult<bool> {
         match self {
-            AccountBackend::Fake(b) => b.apply_reply(ics).await,
-            AccountBackend::Graph(b) => b.apply_reply(ics).await,
-            AccountBackend::Ews(b) => b.apply_reply(ics).await,
-            AccountBackend::Caldav(b) => b.apply_reply(ics).await,
+            AccountBackend::Fake(b) => b.apply_reply(ics, sender).await,
+            AccountBackend::Graph(b) => b.apply_reply(ics, sender).await,
+            AccountBackend::Ews(b) => b.apply_reply(ics, sender).await,
+            AccountBackend::Caldav(b) => b.apply_reply(ics, sender).await,
         }
     }
 
-    async fn apply_organizer_change(&self, ics: &[u8]) -> BackendResult<bool> {
+    async fn apply_organizer_change(&self, ics: &[u8], sender: &str) -> BackendResult<bool> {
         match self {
-            AccountBackend::Fake(b) => b.apply_organizer_change(ics).await,
-            AccountBackend::Graph(b) => b.apply_organizer_change(ics).await,
-            AccountBackend::Ews(b) => b.apply_organizer_change(ics).await,
-            AccountBackend::Caldav(b) => b.apply_organizer_change(ics).await,
+            AccountBackend::Fake(b) => b.apply_organizer_change(ics, sender).await,
+            AccountBackend::Graph(b) => b.apply_organizer_change(ics, sender).await,
+            AccountBackend::Ews(b) => b.apply_organizer_change(ics, sender).await,
+            AccountBackend::Caldav(b) => b.apply_organizer_change(ics, sender).await,
         }
     }
 }

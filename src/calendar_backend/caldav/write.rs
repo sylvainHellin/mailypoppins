@@ -544,13 +544,15 @@ pub struct MailedReply {
     pub attendee: String,
     pub partstat: String,
     pub sequence: u32,
+    /// The one address the mail's `From` names.
+    pub sender: String,
 }
 
 impl MailedReply {
-    /// The reply `ics` carries: its first `VEVENT` and the first attendee
-    /// of it, the one who replies (RFC 5546 3.2.3); `None` when it lacks a
-    /// `UID`, an attendee or a `PARTSTAT`.
-    pub fn of(ics: &[u8], host: Tz) -> Option<Self> {
+    /// The reply `ics` carries, which `sender` mailed: its first `VEVENT`
+    /// and the first attendee of it, the one who replies (RFC 5546 3.2.3);
+    /// `None` when it lacks a `UID`, an attendee or a `PARTSTAT`.
+    pub fn of(ics: &[u8], sender: &str, host: Tz) -> Option<Self> {
         let calendar = ical::parse(std::str::from_utf8(ics).ok()?).ok()?;
         let part = calendar.children("VEVENT").next()?;
         let uid = part.value("UID").filter(|uid| !uid.is_empty())?.to_string();
@@ -561,6 +563,7 @@ impl MailedReply {
             attendee: attendee.address()?,
             partstat: attendee.param("PARTSTAT")?.to_ascii_uppercase(),
             sequence: super::itip::sequence_of(part),
+            sender: sender.trim().to_ascii_lowercase(),
         })
     }
 }
@@ -568,11 +571,15 @@ impl MailedReply {
 /// Write `reply` into the organizer's copy `calendar`: the attendee's
 /// `PARTSTAT` on every event of the resource for a reply to the whole
 /// event, or on the override of the occurrence it answers, made from the
-/// master when there is none yet. An event the user does not organize, that
+/// master when there is none yet. A reply that the attendee it answers for
+/// did not send is left out; an event the user does not organize, that
 /// does not invite the attendee, that holds the answer already, or whose
 /// `SEQUENCE` is above the reply's, a reply to a version that no longer
 /// exists (RFC 5546 2.1.5), is left as it is. Whether anything changed.
 pub fn take_reply(calendar: &mut Component, reply: &MailedReply, me: &Me, host: Tz) -> bool {
+    if !reply.sender.eq_ignore_ascii_case(&reply.attendee) {
+        return false;
+    }
     let takes = |part: &Component| {
         let organized = part
             .prop("ORGANIZER")
@@ -630,15 +637,17 @@ pub struct MailedChange {
     pub original: Option<Original>,
     pub organizer: String,
     pub sequence: u32,
+    /// The one address the mail's `From` names.
+    pub sender: String,
     /// The message's `VCALENDAR`.
     pub calendar: Component,
 }
 
 impl MailedChange {
-    /// The change `ics` carries, by its `METHOD` and its first `VEVENT`;
-    /// `None` for any other method, or a message without a `UID` or an
-    /// `ORGANIZER`.
-    pub fn of(ics: &[u8], host: Tz) -> Option<Self> {
+    /// The change `ics` carries, which `sender` mailed, by its `METHOD`
+    /// and its first `VEVENT`; `None` for any other method, or a message
+    /// without a `UID` or an `ORGANIZER`.
+    pub fn of(ics: &[u8], sender: &str, host: Tz) -> Option<Self> {
         let calendar = ical::parse(std::str::from_utf8(ics).ok()?).ok()?;
         let cancel = match calendar.value("METHOD")?.to_ascii_uppercase().as_str() {
             "CANCEL" => true,
@@ -652,6 +661,7 @@ impl MailedChange {
             original: original_of(part, host),
             organizer: part.prop("ORGANIZER").and_then(Property::address)?,
             sequence: super::itip::sequence_of(part),
+            sender: sender.trim().to_ascii_lowercase(),
             calendar,
         })
     }
@@ -666,8 +676,11 @@ impl MailedChange {
 /// `STATUS:CANCELLED` at the message's `SEQUENCE`. Only the message's
 /// events of its first event's `UID` and `ORGANIZER` come in. An event
 /// organized by the user or by somebody else than the message's organizer,
-/// or whose `SEQUENCE` is not below the message's, is left as it is.
-/// Whether anything changed.
+/// one that neither its organizer nor the address its `ORGANIZER` names as
+/// its `SENT-BY` mailed the message for, or one whose `SEQUENCE` is not
+/// below the message's, is left as it is: who may send for the organizer
+/// is what the copy says, never what the message claims. Whether anything
+/// changed.
 pub fn take_organizer_change(
     calendar: &mut Component,
     change: &MailedChange,
@@ -675,12 +688,16 @@ pub fn take_organizer_change(
     host: Tz,
 ) -> bool {
     let theirs = |part: &Component| {
-        part.prop("ORGANIZER")
-            .and_then(Property::address)
-            .is_some_and(|organizer| {
+        part.prop("ORGANIZER").is_some_and(|held| {
+            held.address().is_some_and(|organizer| {
                 !me.is(&organizer) && organizer.eq_ignore_ascii_case(&change.organizer)
-            })
-            && super::itip::sequence_of(part) < change.sequence
+            }) && (held
+                .address()
+                .is_some_and(|organizer| organizer == change.sender)
+                || held
+                    .sent_by()
+                    .is_some_and(|sent_by| sent_by == change.sender))
+        }) && super::itip::sequence_of(part) < change.sequence
     };
     // The events the change replaces or marks, the override of its
     // occurrence made from the master when that one takes it.

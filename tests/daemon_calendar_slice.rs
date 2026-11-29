@@ -1564,6 +1564,7 @@ fn change_events() -> Vec<mailypoppins::calendar_model::Event> {
     called_off.organizer = Some(Person {
         name: None,
         email: "chair@tum.de".into(),
+        sent_by: None,
     });
     called_off.own_response = OwnResponse::Accepted;
     [vec![own, solo, called_off], series_occurrences()].concat()
@@ -2611,6 +2612,7 @@ fn proposal_slice() -> Slice {
     fixed.organizer = Some(Person {
         name: None,
         email: "chair@tum.de".into(),
+        sent_by: None,
     });
     fixed.own_response = OwnResponse::NeedsAction;
     fixed.allow_new_time_proposals = false;

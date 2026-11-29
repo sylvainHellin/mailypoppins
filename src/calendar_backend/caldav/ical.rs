@@ -87,12 +87,13 @@ impl Property {
     /// A calendar address (`mailto:a@b.org`) as the bare address, lower
     /// case; `None` for any other scheme.
     pub fn address(&self) -> Option<String> {
-        let value = self.value.trim();
-        let (scheme, rest) = value.split_once(':')?;
-        scheme
-            .eq_ignore_ascii_case("mailto")
-            .then(|| rest.trim().to_ascii_lowercase())
-            .filter(|address| !address.is_empty())
+        mailto_address(&self.value)
+    }
+
+    /// The address its `SENT-BY` parameter names, as [`Property::address`]
+    /// reads the value: who sends an organizer's messages for it.
+    pub fn sent_by(&self) -> Option<String> {
+        mailto_address(self.param("SENT-BY")?)
     }
 
     fn write(&self, out: &mut String) {
@@ -344,6 +345,16 @@ fn unquote(value: &str) -> &str {
         .strip_prefix('"')
         .and_then(|v| v.strip_suffix('"'))
         .unwrap_or(value)
+}
+
+/// A `mailto:` calendar address as the bare address, lower case; `None`
+/// for any other scheme.
+fn mailto_address(value: &str) -> Option<String> {
+    let (scheme, rest) = value.trim().split_once(':')?;
+    scheme
+        .eq_ignore_ascii_case("mailto")
+        .then(|| rest.trim().to_ascii_lowercase())
+        .filter(|address| !address.is_empty())
 }
 
 /// A parameter value as written: in quotes when it holds a colon, a

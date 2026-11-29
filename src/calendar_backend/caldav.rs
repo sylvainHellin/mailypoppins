@@ -1488,12 +1488,12 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
     /// The reply written into the copy its `UID` finds when that copy
     /// takes it ([`write::take_reply`]), over the etag a fresh read gives,
     /// and asking the server not to reply, as nothing should go out.
-    async fn apply_reply(&self, ics: &[u8]) -> BackendResult<bool> {
+    async fn apply_reply(&self, ics: &[u8], sender: &str) -> BackendResult<bool> {
         let found = self.found().await?;
         if found.auto_schedule {
             return Ok(false);
         }
-        let Some(reply) = write::MailedReply::of(ics, self.host) else {
+        let Some(reply) = write::MailedReply::of(ics, sender, self.host) else {
             return Ok(false);
         };
         let Some((href, mut held)) = self.held_by_uid(&found, &reply.uid).await? else {
@@ -1512,13 +1512,14 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
     }
 
     /// The change written into the copy its `UID` finds when that copy
-    /// takes it ([`write::take_organizer_change`]), as for a reply.
-    async fn apply_organizer_change(&self, ics: &[u8]) -> BackendResult<bool> {
+    /// takes it ([`write::take_organizer_change`]), its sender checked
+    /// against that copy, as for a reply.
+    async fn apply_organizer_change(&self, ics: &[u8], sender: &str) -> BackendResult<bool> {
         let found = self.found().await?;
         if found.auto_schedule {
             return Ok(false);
         }
-        let Some(change) = write::MailedChange::of(ics, self.host) else {
+        let Some(change) = write::MailedChange::of(ics, sender, self.host) else {
             return Ok(false);
         };
         let Some((href, mut held)) = self.held_by_uid(&found, &change.uid).await? else {

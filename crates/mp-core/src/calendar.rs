@@ -46,9 +46,6 @@ pub struct ParsedEvent {
     pub end: Option<String>,
     pub location: Option<String>,
     pub organizer: Option<String>,
-    /// The address the `ORGANIZER`'s `SENT-BY` names, who sends the
-    /// organizer's messages on its behalf (RFC 5545 3.2.18).
-    pub organizer_sent_by: Option<String>,
     pub recurrence: Option<String>,
     pub attendees: Vec<ParsedAttendee>,
     /// Whether the payload carries [`UNINVITE_PROPERTY`]: a `METHOD:CANCEL`
@@ -142,17 +139,6 @@ pub fn parse_ics(bytes: &[u8]) -> Option<ParsedEvent> {
         .property_value("ORGANIZER")
         .map(strip_mailto)
         .map(|s| s.to_string());
-    let organizer_sent_by = event
-        .properties()
-        .get("ORGANIZER")
-        .and_then(|organizer| {
-            organizer
-                .params()
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case("SENT-BY"))
-        })
-        .map(|(_, sent_by)| strip_mailto(sent_by.value().trim_matches('"')).to_string())
-        .filter(|address| !address.is_empty());
 
     let dtstart = event.get_start();
     let start_zone = dtstart.as_ref().and_then(zone_of_start);
@@ -193,7 +179,6 @@ pub fn parse_ics(bytes: &[u8]) -> Option<ParsedEvent> {
         end,
         location,
         organizer,
-        organizer_sent_by,
         recurrence,
         attendees,
         uninvite,

@@ -1746,7 +1746,18 @@ async fn a_mailed_reply_is_applied_to_the_organizers_copy() {
     let info = "info@mailypoppins.com";
     let apply = |ics: String| {
         let organizer = &organizer;
-        async move { organizer.apply_reply(ics.as_bytes()).await.unwrap() }
+        async move {
+            let sender = ics
+                .split("mailto:")
+                .last()
+                .and_then(|rest| rest.split('\r').next())
+                .unwrap_or_default()
+                .to_string();
+            organizer
+                .apply_reply(ics.as_bytes(), &sender)
+                .await
+                .unwrap()
+        }
     };
     let puts = |server: &Server| server.sent().iter().filter(|r| r.method == "PUT").count();
 
@@ -1796,7 +1807,7 @@ async fn a_mailed_reply_is_applied_to_the_organizers_copy() {
     let scheduled = backend(&scheduling).with_smtp(true);
     assert!(!scheduled.leaves_scheduling().await.unwrap());
     assert!(!scheduled
-        .apply_reply(mailed_reply("m", 0, "ACCEPTED", "", info).as_bytes())
+        .apply_reply(mailed_reply("m", 0, "ACCEPTED", "", info).as_bytes(), info)
         .await
         .unwrap());
     assert!(scheduling.ics(&path).contains("PARTSTAT=NEEDS-ACTION"));
@@ -1842,7 +1853,7 @@ async fn an_organizers_mailed_change_reaches_the_attendees_copy() {
         let backend = &backend;
         async move {
             backend
-                .apply_organizer_change(ics.as_bytes())
+                .apply_organizer_change(ics.as_bytes(), "info@mailypoppins.com")
                 .await
                 .unwrap()
         }
@@ -1935,7 +1946,7 @@ async fn a_mailed_change_brings_in_only_the_events_of_its_uid_and_organizer() {
     let mail = organizers_mail("REQUEST", "i", 2, "", "")
         .replace("END:VCALENDAR", &format!("{stowaways}END:VCALENDAR"));
     assert!(backend
-        .apply_organizer_change(mail.as_bytes())
+        .apply_organizer_change(mail.as_bytes(), "info@mailypoppins.com")
         .await
         .unwrap());
     let held = server.ics(&path);
@@ -1943,6 +1954,77 @@ async fn a_mailed_change_brings_in_only_the_events_of_its_uid_and_organizer() {
     assert!(!held.contains("another uid"), "{held}");
     assert!(!held.contains("another organizer"), "{held}");
     assert!(!held.contains("eve@example.com"), "{held}");
+}
+
+/// Who may mail an organizer's update or cancellation is what the
+/// attendee's copy on the server says, never what the message claims:
+/// the copy's ORGANIZER, or the address that copy's ORGANIZER names as
+/// its SENT-BY. A message that names a SENT-BY of its own, mailed from
+/// that address, changes nothing, nor does one from the organizer's
+/// delegate while the copy names none; once the copy names the delegate,
+/// the delegate's mail is taken, whatever its case, and a reply is taken
+/// only from the attendee it answers for (PERSO-348, review).
+#[tokio::test]
+async fn only_whom_the_copy_names_may_mail_its_organizers_changes() {
+    let server = Server::default();
+    let path = server.put(
+        "i.ics",
+        &invitation("i").replace(
+            "SUMMARY:their meeting\r\n",
+            "SUMMARY:their meeting\r\nSEQUENCE:1\r\n",
+        ),
+    );
+    let backend = mailing(&server);
+    let puts = |server: &Server| server.sent().iter().filter(|r| r.method == "PUT").count();
+    let before = puts(&server);
+    let claimed = organizers_mail("CANCEL", "i", 2, "", "").replace(
+        "ORGANIZER;CN=Info:mailto:info@mailypoppins.com",
+        "ORGANIZER;CN=Info;SENT-BY=\"mailto:eve@example.com\":mailto:info@mailypoppins.com",
+    );
+    for (mail, sender) in [
+        (claimed.as_str(), "eve@example.com"),
+        (claimed.as_str(), "assistant@example.com"),
+        (
+            &*organizers_mail("CANCEL", "i", 2, "", ""),
+            "assistant@example.com",
+        ),
+    ] {
+        assert!(!backend
+            .apply_organizer_change(mail.as_bytes(), sender)
+            .await
+            .unwrap());
+    }
+    assert_eq!(puts(&server), before);
+    assert!(!server.ics(&path).contains("STATUS:CANCELLED"));
+
+    server.put(
+        "i.ics",
+        &server.ics(&path).replace(
+            "ORGANIZER;CN=Info:mailto:info@mailypoppins.com",
+            "ORGANIZER;CN=Info;SENT-BY=\"mailto:Assistant@example.com\":mailto:info@mailypoppins.com",
+        ),
+    );
+    assert!(backend
+        .apply_organizer_change(
+            organizers_mail("CANCEL", "i", 2, "", "").as_bytes(),
+            "ASSISTANT@example.com"
+        )
+        .await
+        .unwrap());
+    assert!(server.ics(&path).contains("STATUS:CANCELLED"));
+
+    let path = server.put("m.ics", &meeting("m", ""));
+    let accepted = mailed_reply("m", 0, "ACCEPTED", "", "info@mailypoppins.com");
+    assert!(!backend
+        .apply_reply(accepted.as_bytes(), "eve@example.com")
+        .await
+        .unwrap());
+    assert!(server.ics(&path).contains("PARTSTAT=NEEDS-ACTION"));
+    assert!(backend
+        .apply_reply(accepted.as_bytes(), "Info@mailypoppins.com")
+        .await
+        .unwrap());
+    assert!(server.ics(&path).contains("PARTSTAT=ACCEPTED"));
 }
 
 /// The token a sync hands the engine is the backend's JSON; one it cannot

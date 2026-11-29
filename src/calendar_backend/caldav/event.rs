@@ -639,7 +639,8 @@ fn reminder_of(part: &Component, time: &EventTime, host: Tz) -> Option<u32> {
     })
 }
 
-/// A calendar address with its `CN` as a person; `None` for another scheme.
+/// A calendar address with its `CN` and `SENT-BY` as a person; `None` for
+/// another scheme.
 fn person_of(property: &Property) -> Option<Person> {
     Some(Person {
         email: property.address()?,
@@ -648,6 +649,7 @@ fn person_of(property: &Property) -> Option<Person> {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(str::to_string),
+        sent_by: property.sent_by(),
     })
 }
 

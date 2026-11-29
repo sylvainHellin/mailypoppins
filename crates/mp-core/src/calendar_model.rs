@@ -347,6 +347,13 @@ pub struct Person {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub email: String,
+    /// The address an organizer's `SENT-BY` names, who sends its messages
+    /// for it (RFC 5545 3.2.18), when the source names one (a CalDAV
+    /// resource): one of the two senders whose mailed update or
+    /// cancellation the attendee's copy takes (PERSO-348). The daemon's
+    /// own; the wire form leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_by: Option<String>,
 }
 
 /// An attendee's role.
@@ -1317,6 +1324,7 @@ mod tests {
             organizer: Some(Person {
                 name: Some("Ada".into()),
                 email: "ada@example.com".into(),
+                sent_by: None,
             }),
             attendees: vec![Attendee {
                 name: None,

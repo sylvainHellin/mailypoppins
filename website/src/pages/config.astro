@@ -749,8 +749,9 @@ delegate_calendars = ["room-1@tum.de"]   # optional: calendars you hold as a del
         invitations, updates, cancellations and replies; on a server that does not
         (Radicale), mp sends them as invitation mail from the account's SMTP server
         and brings into the calendar the replies and the organizers' changes that
-        come back by mail, each only from a mail sent by the attendee or the
-        organizer it speaks for and never from the Junk or the Trash folder, so
+        come back by mail, each only from a mail sent by the attendee it answers
+        for, or by the organizer your calendar's copy names or the delegate that
+        copy names as sending for it, and never from the Junk or the Trash folder, so
         such an account needs an <code>[accounts.smtp]</code> to invite anybody. Reminders come from each event's alarm and are
         dismissed and snoozed in mp. A refused password is held as an EWS one is.
       </p>

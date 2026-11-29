@@ -854,6 +854,7 @@ fn server() -> FakeCalendarBackend {
     meeting.organizer = Some(Person {
         name: Some("Ada Lovelace".into()),
         email: "ada@example.com".into(),
+        sent_by: None,
     });
     meeting.attendees = vec![Attendee {
         name: None,

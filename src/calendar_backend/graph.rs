@@ -611,6 +611,7 @@ fn person(recipient: Option<&wire::Recipient>) -> Option<Person> {
             .filter(|name| !name.is_empty() && *name != email)
             .map(str::to_string),
         email: email.to_string(),
+        sent_by: None,
     })
 }
 

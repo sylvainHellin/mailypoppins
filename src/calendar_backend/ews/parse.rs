@@ -572,6 +572,7 @@ fn mailbox_person(mailbox: &Element) -> Option<Person> {
             .filter(|name| *name != email)
             .map(str::to_string),
         email: email.to_string(),
+        sent_by: None,
     })
 }
 

@@ -479,6 +479,7 @@ pub fn imip_event(row: &AgendaEvent, account: &str, viewer: Tz) -> Option<Event>
             .map(|email| Person {
                 name: None,
                 email: email.to_string(),
+                sent_by: None,
             }),
         attendees: fm
             .attendees

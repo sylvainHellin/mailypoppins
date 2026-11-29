@@ -532,6 +532,7 @@ impl FakeCalendarBackend {
         meeting.organizer = Some(Person {
             name: Some("Ada Lovelace".into()),
             email: "ada@example.com".into(),
+            sent_by: None,
         });
         meeting.attendees = vec![Attendee {
             name: Some("Sylvain".into()),
@@ -1308,9 +1309,10 @@ impl CalendarBackend for FakeCalendarBackend {
     }
 
     /// The replying attendee's status written on each event the user
-    /// organizes with the reply's `UID` that shows them otherwise, as the
-    /// fake's events carry no `SEQUENCE` to compare.
-    async fn apply_reply(&self, ics: &[u8]) -> BackendResult<bool> {
+    /// organizes with the reply's `UID` that shows them otherwise, when
+    /// that attendee sent it, as the fake's events carry no `SEQUENCE` to
+    /// compare.
+    async fn apply_reply(&self, ics: &[u8], sender: &str) -> BackendResult<bool> {
         self.check_scope()?;
         if !self.owes_itip {
             return Ok(false);
@@ -1322,6 +1324,9 @@ impl CalendarBackend for FakeCalendarBackend {
         let (Some(uid), Some(replied)) = (parsed.uid, parsed.attendees.first()) else {
             return Ok(false);
         };
+        if !replied.address.eq_ignore_ascii_case(sender) {
+            return Ok(false);
+        }
         let Ok(status) =
             serde_json::from_value::<ResponseStatus>(serde_json::json!(replied.status))
         else {
@@ -1353,10 +1358,10 @@ impl CalendarBackend for FakeCalendarBackend {
     }
 
     /// The organizer's newer message written on the attendee's copy of
-    /// its `UID` that its `ORGANIZER` organizes: a cancellation marks it
-    /// cancelled, an update takes its summary, each at the message's
-    /// `SEQUENCE`.
-    async fn apply_organizer_change(&self, ics: &[u8]) -> BackendResult<bool> {
+    /// its `UID` that its `ORGANIZER` organizes, when that organizer or
+    /// the copy's `SENT-BY` sent it: a cancellation marks it cancelled, an
+    /// update takes its summary, each at the message's `SEQUENCE`.
+    async fn apply_organizer_change(&self, ics: &[u8], sender: &str) -> BackendResult<bool> {
         self.check_scope()?;
         if !self.owes_itip {
             return Ok(false);
@@ -1366,32 +1371,36 @@ impl CalendarBackend for FakeCalendarBackend {
             return Ok(false);
         };
         let cancel = parsed.method.as_deref() == Some("CANCEL");
-        let changed: Vec<Event> = self
-            .state()
-            .events
-            .iter()
-            .filter(|event| {
-                Some(&event.uid) == parsed.uid.as_ref()
-                    && !event.is_organizer
-                    && event.organizer.as_ref().is_some_and(|organizer| {
-                        parsed
-                            .organizer
-                            .as_deref()
-                            .is_some_and(|named| organizer.email.eq_ignore_ascii_case(named))
-                    })
-                    && event.sequence.unwrap_or(0) < parsed.sequence
-            })
-            .map(|event| {
-                let mut event = event.clone();
-                event.sequence = Some(parsed.sequence);
-                if cancel {
-                    event.cancelled = true;
-                } else if let Some(summary) = &parsed.summary {
-                    event.summary = summary.clone();
-                }
-                event
-            })
-            .collect();
+        let changed: Vec<Event> =
+            self.state()
+                .events
+                .iter()
+                .filter(|event| {
+                    Some(&event.uid) == parsed.uid.as_ref()
+                        && !event.is_organizer
+                        && event.organizer.as_ref().is_some_and(|organizer| {
+                            parsed
+                                .organizer
+                                .as_deref()
+                                .is_some_and(|named| organizer.email.eq_ignore_ascii_case(named))
+                                && (organizer.email.eq_ignore_ascii_case(sender)
+                                    || organizer.sent_by.as_deref().is_some_and(|sent_by| {
+                                        sent_by.eq_ignore_ascii_case(sender)
+                                    }))
+                        })
+                        && event.sequence.unwrap_or(0) < parsed.sequence
+                })
+                .map(|event| {
+                    let mut event = event.clone();
+                    event.sequence = Some(parsed.sequence);
+                    if cancel {
+                        event.cancelled = true;
+                    } else if let Some(summary) = &parsed.summary {
+                        event.summary = summary.clone();
+                    }
+                    event
+                })
+                .collect();
         for event in &changed {
             self.put_event(event.clone());
             self.record_write(RecordedWrite::ApplyOrganizerChange {
