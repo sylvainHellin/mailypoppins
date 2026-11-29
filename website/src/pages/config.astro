@@ -748,8 +748,10 @@ delegate_calendars = ["room-1@tum.de"]   # optional: calendars you hold as a del
         <code>calendar-auto-schedule</code>, as Zimbra does), it sends the
         invitations, updates, cancellations and replies; on a server that does not
         (Radicale), mp sends them as invitation mail from the account's SMTP server
-        and applies the replies that come back by mail, so such an account needs an
-        <code>[accounts.smtp]</code> to invite anybody. Reminders come from each event's alarm and are
+        and brings into the calendar the replies and the organizers' changes that
+        come back by mail, each only from a mail sent by the attendee or the
+        organizer it speaks for and never from the Junk or the Trash folder, so
+        such an account needs an <code>[accounts.smtp]</code> to invite anybody. Reminders come from each event's alarm and are
         dismissed and snoozed in mp. A refused password is held as an EWS one is.
       </p>
       <ConfigExample title="CalDAV calendar config" code={`[[accounts]]
