@@ -18,12 +18,17 @@
 //! brought into the calendar (a CalDAV server that does not schedule,
 //! PERSO-348): the mail shows in place of the copies of its key, and of every
 //! copy of its `UID` for a mail about the whole series, when every one of
-//! those copies names a `SEQUENCE` and sits in a shown calendar whose server
-//! leaves scheduling to the client ([`Copies`]), the mail is one the account
-//! received, not its own sent copy, and the invitation mails are shown. A
-//! server that schedules brings the update in itself, and one that names no
-//! `SEQUENCE` (Graph, EWS) gives nothing to compare, so either keeps its
-//! copy, as a hidden calendar keeps its key. Server events are never
+//! those copies names a `SEQUENCE`, sits in a shown calendar whose server
+//! leaves scheduling to the client and names the same organizer
+//! ([`Copies`]), the mail passes what the pass that would bring it into the
+//! calendar checks (one received outside the Junk and the Trash folder,
+//! whose `From` names that organizer alone, or the address the copies name
+//! as its `SENT-BY`, and whose `ORGANIZER` is theirs:
+//! `calendar_sync::mail_sender`, `calendar_sync::organizer_mismatch`), and
+//! the invitation mails are shown. A server that schedules brings the
+//! update in itself, and one that names no `SEQUENCE` (Graph, EWS) gives
+//! nothing to compare, so either keeps its copy, as a hidden calendar keeps
+//! its key. Server events are never
 //! deduplicated against one another: each is an entry in a calendar of its
 //! own.
 
@@ -97,31 +102,60 @@ pub fn imip_row_id(event_id: &str) -> Option<i64> {
 }
 
 /// What the cached copies of one event key say about an invitation mail of
-/// that key: the highest `SEQUENCE` they name, and whether a newer mail
-/// may stand in for them, which holds only while every copy names a
-/// `SEQUENCE` and sits in a shown calendar whose server leaves scheduling
-/// to the client ([`crate::calendar_model::Calendar::leaves_scheduling`]).
-#[derive(Debug, Clone, Copy)]
+/// that key: the highest `SEQUENCE` they name, their organizer, and
+/// whether a newer mail may stand in for them, which holds only while every
+/// copy names a `SEQUENCE` and an organizer, the same one, and sits in a
+/// shown calendar whose server leaves scheduling to the client
+/// ([`crate::calendar_model::Calendar::leaves_scheduling`]).
+#[derive(Debug, Clone)]
 struct Copies {
     sequence: u32,
+    organizer: Option<Person>,
     yields: bool,
 }
 
 impl Copies {
-    /// One copy at `sequence`, in a calendar that `yields` or not.
-    fn of(sequence: Option<u32>, yields: bool) -> Copies {
+    /// One copy at `sequence` organized by `organizer`, in a calendar that
+    /// `yields` or not.
+    fn of(sequence: Option<u32>, organizer: Option<Person>, yields: bool) -> Copies {
         Copies {
             sequence: sequence.unwrap_or(0),
-            yields: yields && sequence.is_some(),
+            yields: yields && sequence.is_some() && organizer.is_some(),
+            organizer,
         }
     }
 
     /// The copies of `self` and `other` together.
-    fn join(self, other: Copies) -> Copies {
+    fn join(&self, other: &Copies) -> Copies {
+        let lower = |address: Option<&str>| address.map(str::to_ascii_lowercase);
+        let same = match (&self.organizer, &other.organizer) {
+            (Some(one), Some(other)) => {
+                one.email.eq_ignore_ascii_case(&other.email)
+                    && lower(one.sent_by.as_deref()) == lower(other.sent_by.as_deref())
+            }
+            _ => false,
+        };
         Copies {
             sequence: self.sequence.max(other.sequence),
-            yields: self.yields && other.yields,
+            organizer: self.organizer.clone(),
+            yields: self.yields && other.yields && same,
         }
+    }
+
+    /// Whether the invitation mail `event`, which `sender` mailed, may
+    /// stand in for these copies: they yield, it is newer, and its sender
+    /// speaks for their organizer.
+    fn yield_to(&self, event: &Event, sender: Option<&str>) -> bool {
+        let speaks = sender
+            .zip(self.organizer.as_ref())
+            .is_some_and(|(sender, copy)| {
+                let organizer = event.organizer.as_ref().map(|p| p.email.as_str());
+                crate::calendar_sync::organizer_mismatch(sender, organizer, copy).is_none()
+            });
+        self.yields
+            && speaks
+            && !event.is_organizer
+            && event.sequence.is_some_and(|mail| mail > self.sequence)
     }
 }
 
@@ -138,7 +172,9 @@ pub fn view(
     filter: &ViewFilter,
 ) -> Result<Vec<Sourced>> {
     let mut server: Vec<(Sourced, bool)> = Vec::new();
-    let mut imip: Vec<(Sourced, bool)> = Vec::new();
+    // Each invitation mail's event, whether its calendar is shown, and the
+    // sender who may speak for it.
+    let mut imip: Vec<(Sourced, bool, Option<String>)> = Vec::new();
     // Each key the cached server events carry, with what its copies say.
     let mut held: HashMap<EventKey, Copies> = HashMap::new();
     for account in accounts {
@@ -152,18 +188,23 @@ pub fn view(
                     .find(|calendar| calendar.id == id)
                     .is_some_and(|calendar| calendar.visible && calendar.leaves_scheduling)
             };
-            for (key, calendar, sequence) in cache::event_versions(&store, name)? {
-                let copy = Copies::of(sequence, yields(&calendar));
+            for version in cache::event_versions(&store, name)? {
+                let copy = Copies::of(
+                    version.sequence,
+                    version.organizer,
+                    yields(&version.calendar),
+                );
+                let key = version.key;
                 // A series invitation carries no RECURRENCE-ID, and the cache
                 // holds a series' occurrences but never its master: any
                 // occurrence of the UID takes the series' key too.
                 if key.recurrence_id.is_some() {
                     held.entry(EventKey::new(&key.uid, None))
-                        .and_modify(|held| *held = held.join(copy))
-                        .or_insert(copy);
+                        .and_modify(|held| *held = held.join(&copy))
+                        .or_insert_with(|| copy.clone());
                 }
                 held.entry(key)
-                    .and_modify(|held| *held = held.join(copy))
+                    .and_modify(|held| *held = held.join(&copy))
                     .or_insert(copy);
             }
             let visible: Vec<(String, bool)> = calendars
@@ -185,10 +226,30 @@ pub fn view(
             }
         }
         let shown = cache::calendar_visible(&store, name, IMIP_CALENDAR_ID)?;
+        let mut skipped: Option<Vec<String>> = None;
         for sourced in imip_events(&store, account, viewer) {
-            if sourced.event.overlaps(&range, viewer) {
-                imip.push((sourced, shown));
+            if !sourced.event.overlaps(&range, viewer) {
+                continue;
             }
+            // Read for a mail that may be newer than a server copy alone.
+            let row = sourced.source.as_ref().map(|source| source.row_id);
+            let sender = match row {
+                Some(row) if !sourced.event.is_organizer && sourced.event.sequence.is_some() => {
+                    let skipped = skipped.get_or_insert_with(|| {
+                        crate::calendar_sync::skipped_folders(&store, account)
+                    });
+                    crate::store::read::find_by_id(&store, row)?.and_then(|message| {
+                        crate::calendar_sync::mail_sender(
+                            &message.mailbox,
+                            message.from.as_deref(),
+                            skipped,
+                        )?
+                        .ok()
+                    })
+                }
+                _ => None,
+            };
+            imip.push((sourced, shown, sender));
         }
     }
 
@@ -196,20 +257,14 @@ pub fn view(
     let mut taken: HashSet<EventKey> = HashSet::new();
     // The keys whose invitation mail is newer than every server copy.
     let mut superseded: HashSet<EventKey> = HashSet::new();
-    for (sourced, shown) in imip {
+    for (sourced, shown, sender) in imip {
         // An invitation with no UID cannot be matched, and keeps its row.
         if !sourced.event.uid.starts_with("row:") {
             let key = sourced.event.dedup_key();
             if let Some(copies) = held.get(&key) {
                 // The account's own sent copy never stands in for the
                 // server's, nor does a mail of hidden invitations.
-                let newer = shown
-                    && copies.yields
-                    && !sourced.event.is_organizer
-                    && sourced
-                        .event
-                        .sequence
-                        .is_some_and(|mail| mail > copies.sequence);
+                let newer = shown && copies.yield_to(&sourced.event, sender.as_deref());
                 if !newer {
                     continue;
                 }
@@ -728,15 +783,40 @@ mod tests {
 
     /// The copies of one key yield to a newer mail only while every one of
     /// them does: a copy from a server that names no SEQUENCE (Graph, EWS)
-    /// or that schedules keeps the key whatever SEQUENCE another copy of it
-    /// names, and the highest SEQUENCE is the one a mail must pass.
+    /// or that schedules, or one that names no organizer, keeps the key
+    /// whatever another copy of it says, and so do copies that name
+    /// different organizers, or the same one with different SENT-BYs; the
+    /// highest SEQUENCE is the one a mail must pass.
     #[test]
     fn copies_yield_only_while_every_copy_does() {
-        let caldav = Copies::of(Some(3), true);
+        let person = |email: &str, sent_by: Option<&str>| {
+            Some(Person {
+                name: None,
+                email: email.into(),
+                sent_by: sent_by.map(str::to_string),
+            })
+        };
+        let ada = || person("ada@example.com", None);
+        let caldav = Copies::of(Some(3), ada(), true);
         assert!(caldav.yields);
-        assert!(!caldav.join(Copies::of(None, true)).yields);
-        assert!(!caldav.join(Copies::of(Some(1), false)).yields);
-        let both = caldav.join(Copies::of(Some(5), true));
+        assert!(!Copies::of(Some(3), None, true).yields);
+        assert!(!caldav.join(&Copies::of(None, ada(), true)).yields);
+        assert!(!caldav.join(&Copies::of(Some(1), ada(), false)).yields);
+        assert!(
+            !caldav
+                .join(&Copies::of(Some(1), person("eve@example.com", None), true))
+                .yields
+        );
+        assert!(
+            !caldav
+                .join(&Copies::of(
+                    Some(1),
+                    person("ada@example.com", Some("eve@example.com")),
+                    true
+                ))
+                .yields
+        );
+        let both = caldav.join(&Copies::of(Some(5), person("ADA@example.com", None), true));
         assert!(both.yields);
         assert_eq!(both.sequence, 5);
     }

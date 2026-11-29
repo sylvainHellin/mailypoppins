@@ -74,8 +74,17 @@ impl Slice {
     /// The fixture with the fake armed from `spec`, built over the answer
     /// log at `log` in the root.
     fn start_spec(spec: impl FnOnce(&Path) -> String) -> Slice {
+        Slice::start_spec_seeded(spec, |_| ())
+    }
+
+    /// [`Slice::start_spec`] plus what `seed_more` writes.
+    fn start_spec_seeded(
+        spec: impl FnOnce(&Path) -> String,
+        seed_more: impl FnOnce(&Path),
+    ) -> Slice {
         let tmp = tempfile::tempdir().unwrap();
         seed(tmp.path());
+        seed_more(tmp.path());
         let spec = spec(&tmp.path().join("calendar.jsonl"));
         let daemon = DaemonFixture::start_with(tmp.path(), None, &[(FAKE_CALENDAR_ENV, &spec)]);
         Slice {
@@ -467,26 +476,59 @@ async fn calendar_view_merges_dedups_and_hides() {
 }
 
 /// The slice whose fake holds the meeting at `sequence`, a server that
-/// leaves scheduling to mp when `leaves`.
+/// leaves scheduling to mp when `leaves`, and whose [`SERVER`] account
+/// keeps its junk mail in `Junk`.
 fn versioned_slice(sequence: Option<u32>, leaves: bool) -> Slice {
-    Slice::start_spec(move |log| {
-        let mut spec: Value = serde_json::from_str(&fake_spec_with(log, false, Vec::new()))
-            .expect("the fake's spec is JSON");
-        for event in spec["events"].as_array_mut().unwrap() {
-            if event["id"] == "ev-meeting" {
-                event["sequence"] = json!(sequence);
+    let junk = |root: &Path| {
+        let path = root.join("config.toml");
+        let config = std::fs::read_to_string(&path).unwrap().replacen(
+            "calendar_backend = \"graph\"\n",
+            "calendar_backend = \"graph\"\n\n[[accounts.mailboxes.extra]]\nserver = \"Junk\"\n",
+            1,
+        );
+        std::fs::write(path, config).unwrap();
+    };
+    Slice::start_spec_seeded(
+        move |log| {
+            let mut spec: Value = serde_json::from_str(&fake_spec_with(log, false, Vec::new()))
+                .expect("the fake's spec is JSON");
+            for event in spec["events"].as_array_mut().unwrap() {
+                if event["id"] == "ev-meeting" {
+                    event["sequence"] = json!(sequence);
+                }
             }
-        }
-        spec["owes_itip"] = json!(leaves);
-        spec.to_string()
-    })
+            spec["owes_itip"] = json!(leaves);
+            spec.to_string()
+        },
+        junk,
+    )
 }
 
 /// File an invitation mail about the meeting at `sequence`, titled
-/// `summary`, in `mailbox` under the IMAP uid `uid`.
+/// `summary`, in `mailbox` under the IMAP uid `uid`, from its organizer,
+/// Ada, as the fake's copy names her.
 fn file_meeting_mail(slice: &Slice, mailbox: &str, uid: i64, sequence: u32, summary: &str) {
-    let mut mail = read_fixture::email(
+    file_meeting_mail_from(
+        slice,
+        (mailbox, uid),
+        sequence,
+        summary,
         "Ada <ada@example.com>",
+        "ada@example.com",
+    );
+}
+
+/// [`file_meeting_mail`] from `from`, naming `organizer` as its ORGANIZER.
+fn file_meeting_mail_from(
+    slice: &Slice,
+    (mailbox, uid): (&str, i64),
+    sequence: u32,
+    summary: &str,
+    from: &str,
+    organizer: &str,
+) {
+    let mut mail = read_fixture::email(
+        from,
         "sylvain@example.com",
         &format!("Updated invitation: {summary}"),
         "Tue, 7 Jul 2026 10:00:00 +0200",
@@ -500,7 +542,11 @@ fn file_meeting_mail(slice: &Slice, mailbox: &str, uid: i64, sequence: u32, summ
         "sylvain@example.com",
     ))
     .unwrap()
-    .replace("SEQUENCE:0", &format!("SEQUENCE:{sequence}"));
+    .replace("SEQUENCE:0", &format!("SEQUENCE:{sequence}"))
+    .replace(
+        "ORGANIZER:mailto:chair@tum.de",
+        &format!("ORGANIZER:mailto:{organizer}"),
+    );
     mail.calendar_ics = Some(ics.into_bytes());
     read_fixture::ingest(slice.root(), SERVER, mailbox, uid, &mail);
 }
@@ -547,6 +593,52 @@ async fn an_invitation_newer_than_the_server_copy_wins_the_view() {
 
     file_meeting_mail(&slice, "sent", 4, 5, "Project review, as sent");
     assert_eq!(ids(&meeting_shown(&mut conn).await), server_copy);
+}
+
+/// A newer invitation mail stands in for the server's copy only when the
+/// mail passes what the pass that brings it into the calendar checks: its
+/// From names one address alone, that of the organizer the copy names (or
+/// of the copy's SENT-BY), its ORGANIZER is the copy's, and it is not in
+/// the Junk or the Trash folder. A forged sender, a From naming a second
+/// address, another organizer and a mail in Junk leave the copy in place;
+/// the organizer's own mail then stands in for it (PERSO-348, review).
+#[tokio::test]
+async fn a_newer_invitation_stands_in_only_when_the_copys_organizer_sent_it() {
+    let slice = versioned_slice(Some(0), true);
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let server_copy = [format!("{SERVER}/ev-meeting")];
+    let ada = "ada@example.com";
+    let eve = "Eve <eve@example.com>";
+    for (at, sequence, from, organizer) in [
+        (("inbox", 2), 1, eve, ada),
+        (
+            ("inbox", 3),
+            2,
+            "Eve <eve@example.com>, Ada <ada@example.com>",
+            ada,
+        ),
+        (("inbox", 4), 3, eve, "eve@example.com"),
+        (("Junk", 5), 4, "Ada <ada@example.com>", ada),
+    ] {
+        file_meeting_mail_from(
+            &slice,
+            at,
+            sequence,
+            "Project review, moved",
+            from,
+            organizer,
+        );
+        assert_eq!(
+            ids(&meeting_shown(&mut conn).await),
+            server_copy,
+            "the mail at SEQUENCE {sequence} from {from} in {at:?}"
+        );
+    }
+    file_meeting_mail(&slice, "inbox", 6, 5, "Project review, moved");
+    let shown = meeting_shown(&mut conn).await;
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0]["source"]["kind"], "imip", "{shown:?}");
 }
 
 /// An invitation mail newer than the copy gives way to it on a server that

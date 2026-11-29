@@ -122,12 +122,7 @@ pub async fn poll_account(account: &AccountConfig, now: DateTime<Utc>) -> Polled
         let _held = lock.lock().await;
         let report = sync_account(&store, &backend, name, now).await?;
         let blobs = crate::store::BlobStore::for_account(name);
-        let catalogue = crate::catalogue::Catalogue::from_store(&store, account);
-        let skipped: Vec<String> = [FolderRole::Junk, FolderRole::Trash]
-            .into_iter()
-            .filter_map(|role| catalogue.role(role))
-            .map(|folder| folder.key.clone())
-            .collect();
+        let skipped = skipped_folders(&store, account);
         if apply_mailed_itip(&store, &blobs, &backend, name, &skipped).await? == 0 {
             return Ok(Some(report));
         }
@@ -311,17 +306,46 @@ type HandledItip = (String, ItipSlot, String, u32, String);
 /// and row, which the pass logged once this run of the daemon.
 static LOGGED_MISMATCH: LazyLock<Mutex<HashSet<(String, i64)>>> = LazyLock::new(Mutex::default);
 
+/// The store keys of `account`'s Junk and Trash folders, whose mail
+/// neither writes its iTIP message into a server calendar nor puts it in
+/// place of the server's copy ([`mail_sender`]).
+pub(crate) fn skipped_folders(store: &Store, account: &AccountConfig) -> Vec<String> {
+    let catalogue = crate::catalogue::Catalogue::from_store(store, account);
+    [FolderRole::Junk, FolderRole::Trash]
+        .into_iter()
+        .filter_map(|role| catalogue.role(role))
+        .map(|folder| folder.key.clone())
+        .collect()
+}
+
+/// Who may have sent the invitation mail filed in `mailbox` under the
+/// `From` header `from`, for what writes its iTIP message into a server
+/// calendar ([`apply_mailed_itip`]) or puts it in place of the server's
+/// copy in a view (`calendar_view::view`): `None` for a mail both leave
+/// alone without a word, the account's own sent copy or a mail in the
+/// folders `skipped` names ([`skipped_folders`]); else its one sender,
+/// or why it has none ([`sole_sender`]).
+///
+/// This, [`sole_sender`] and [`organizer_mismatch`] are never the checks
+/// of the fold that shows an invitation row, which a mailing list or a
+/// calendar service that rewrites `From` must not hide. The store keeps no
+/// `Sender` header, so a delegate's mail passes through the `SENT-BY` of
+/// the copy alone.
+pub(crate) fn mail_sender(
+    mailbox: &str,
+    from: Option<&str>,
+    skipped: &[String],
+) -> Option<Result<String, String>> {
+    if crate::reconcile::is_sent_copy(mailbox) || skipped.iter().any(|key| key == mailbox) {
+        return None;
+    }
+    Some(sole_sender(from))
+}
+
 /// The one address the `From` header `from` names, lower-cased, or why a
 /// mail has none that may speak for its iTIP message: the header names no
 /// address, or more than one, any of which could be somebody the message
 /// does not speak for.
-///
-/// This and [`organizer_mismatch`] are the checks of what writes an iTIP
-/// message that came by mail into a server calendar, or puts it in place
-/// of the server's copy in a view, never of the fold that shows an
-/// invitation row, which a mailing list or a calendar service that
-/// rewrites `From` must not hide. The store keeps no `Sender` header, so a
-/// delegate's mail passes through the `SENT-BY` of the copy alone.
 pub(crate) fn sole_sender(from: Option<&str>) -> Result<String, String> {
     let senders = from
         .map(crate::parse::mailbox_addresses)
@@ -434,11 +458,11 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
     let mut copies: HashMap<String, Vec<crate::calendar_model::Event>> = HashMap::new();
     // The newest message of each slot, with its sender.
     let mut winners: HashMap<ItipSlot, (&InviteMessage, String)> = HashMap::new();
-    let taken = invites
-        .iter()
-        .filter(|invite| !invite.is_sent_copy() && !skipped.contains(&invite.mailbox));
-    for invite in taken {
+    for invite in &invites {
         let Some(uid) = invite.uid() else {
+            continue;
+        };
+        let Some(sender) = mail_sender(&invite.mailbox, invite.from.as_deref(), skipped) else {
             continue;
         };
         let replier = match invite.method().as_str() {
@@ -450,7 +474,7 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
             _ => continue,
         };
         let mismatch = |why: &str| log_mismatch(account, invite.row_id, &invite.method(), uid, why);
-        let sender = match sole_sender(invite.from.as_deref()) {
+        let sender = match sender {
             Ok(sender) => sender,
             Err(why) => {
                 mismatch(&why);

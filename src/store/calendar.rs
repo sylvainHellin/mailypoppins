@@ -50,7 +50,7 @@ use rusqlite::{params, OptionalExtension};
 use super::Store;
 use crate::calendar_backend::{SeriesInfo, SyncResult};
 use crate::calendar_model::{
-    Calendar, CalendarWindow, Event, EventKey, EventTime, OnlineMeetingProvider,
+    Calendar, CalendarWindow, Event, EventKey, EventTime, OnlineMeetingProvider, Person,
 };
 
 pub const CALENDARS_TABLE: &str = "calendars";
@@ -782,31 +782,43 @@ pub fn events_in_range(
     Ok(events)
 }
 
-/// The dedup key of every cached event of `account`, whatever its window
-/// or calendar, with the `SEQUENCE` it names, if any: what an invitation
-/// mail's copy of an event is matched against.
-pub fn event_versions(
-    store: &Store,
-    account: &str,
-) -> Result<Vec<(EventKey, String, Option<u32>)>> {
+/// What a cached event says about an invitation mail of its key
+/// ([`event_versions`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventVersion {
+    pub key: EventKey,
+    pub calendar: String,
+    /// The `SEQUENCE` it names, if any.
+    pub sequence: Option<u32>,
+    pub organizer: Option<Person>,
+}
+
+/// Every cached event of `account`, whatever its window or calendar, as
+/// what an invitation mail's copy of an event is matched against: its
+/// dedup key, calendar, `SEQUENCE` and organizer.
+pub fn event_versions(store: &Store, account: &str) -> Result<Vec<EventVersion>> {
     let mut stmt = store.conn().prepare(&format!(
-        "SELECT uid, recurrence_id, calendar_id, json_extract(event_json, '$.sequence')
+        "SELECT uid, recurrence_id, calendar_id, json_extract(event_json, '$.sequence'),
+                json_extract(event_json, '$.organizer')
          FROM {EVENTS_TABLE} WHERE account = ?1"
     ))?;
-    let keys = stmt
+    let versions = stmt
         .query_map([account], |row| {
-            Ok((
-                EventKey::new(
+            Ok(EventVersion {
+                key: EventKey::new(
                     &row.get::<_, String>(0)?,
                     row.get::<_, Option<String>>(1)?.as_deref(),
                 ),
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<u32>>(3)?,
-            ))
+                calendar: row.get(2)?,
+                sequence: row.get(3)?,
+                organizer: row
+                    .get::<_, Option<String>>(4)?
+                    .and_then(|json| serde_json::from_str(&json).ok()),
+            })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
         .context("reading the cached event keys")?;
-    Ok(keys)
+    Ok(versions)
 }
 
 /// Every cached event of `account` with the `UID` `uid`: an event, or the
