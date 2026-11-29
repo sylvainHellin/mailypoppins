@@ -4540,6 +4540,34 @@ async fn a_create_retry_reports_its_invitation_from_the_outbox_row() {
     );
 }
 
+/// A retry of a create whose first try the cache holds, on a Graph
+/// account, which schedules, settles from the cache alone, the attendees
+/// invited by the server, without signing in to Graph to ask whether it
+/// schedules: the daemon restarted without the calendar fake has no token
+/// to sign in with (PERSO-348, review).
+#[tokio::test]
+async fn a_create_retry_on_graph_settles_from_the_cache_without_signing_in() {
+    let mut slice = Slice::start();
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let create = json!({"account": SERVER, "event": meeting_input(), "transaction_id": "tx-graph"});
+    let first = run_operation(&mut conn, "event.create", create.clone()).await;
+    let id = succeeded(&first)["event"]["id"].clone();
+    drop(conn);
+    slice.daemon.take().expect("the daemon runs").stop();
+    slice.daemon = Some(DaemonFixture::start_with(slice.root(), None, &[]));
+    let mut conn = slice.connect().await;
+
+    let retried = run_operation(&mut conn, "event.create", create).await;
+    let retried = succeeded(&retried).clone();
+    assert_eq!(retried["event"]["id"], id, "{retried}");
+    assert_eq!(
+        retried["invited"],
+        json!(["ada@example.com", "room-1@example.com"]),
+        "{retried}"
+    );
+}
+
 /// A cancel of a meeting the cache holds and the server no longer does
 /// counts as done, as a removal of an event already gone does, and on a
 /// server that does not schedule says that nobody was told, since no

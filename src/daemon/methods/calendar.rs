@@ -2336,7 +2336,15 @@ async fn create(work: CreateWork, handle: OperationHandle) {
         };
         let mut connected = None;
         if let Some((event, true)) = &made {
-            if event.attendees.is_empty() {
+            // Graph and EWS schedule, so their server invited every
+            // attendee, which the configuration tells without signing in;
+            // only a CalDAV server, or the fake standing in for one, may
+            // have left the invitation to mp.
+            let may_leave = matches!(
+                choose_backend(&account)?,
+                BackendChoice::Caldav(_) | BackendChoice::Fake(_)
+            );
+            if event.attendees.is_empty() || !may_leave {
                 return Ok::<_, CalendarBackendError>(Some((event.clone(), Mailed::default())));
             }
             let backend = connect().await?;
