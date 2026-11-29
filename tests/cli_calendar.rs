@@ -921,16 +921,26 @@ fn a_deferred_reply_waits_in_the_outbox_and_exits_zero() {
 
 /// On a CalDAV server that does not schedule, the answer is on the server
 /// whatever became of the reply mp mailed: one the organizer's server
-/// refused for good exits 0 and names the organizer with the reason
+/// refused for good exits 0 and names the organizer with the reason, in
+/// `mp event respond` and `mp invite` alike, and neither says the reply
+/// has not reached the organizer "yet", as nothing will send it again
 /// (PERSO-348, review).
 #[test]
 fn a_refused_reply_on_a_server_that_does_not_schedule_keeps_the_answer() {
     let slice = Slice::start_unscheduled(&[("ada@example.com", "550 5.1.1 no such user")]);
     slice.ok(&["calendar", "rebuild", "-A", SERVER]);
+    let refused = "ada@example.com (To): 550 5.1.1 no such user; refused for good";
     let printed = slice.ok(&["event", "respond", "ev-meeting", "accept", "-A", SERVER]);
+    assert!(printed.contains(refused), "{printed}");
     assert!(
-        printed.contains("ada@example.com (To): 550 5.1.1 no such user; refused for good"),
+        printed.contains(": the iMIP reply did not reach the organizer\n"),
         "{printed}"
+    );
+    let invited = slice.ok(&["invite", "decline", SERVER_INVITE]);
+    assert!(invited.contains(refused), "{invited}");
+    assert!(
+        invited.contains(" \u{2014} the reply to ada@example.com did not reach them\n"),
+        "{invited}"
     );
 }
 

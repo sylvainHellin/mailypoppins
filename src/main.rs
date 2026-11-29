@@ -5400,11 +5400,18 @@ async fn routed_rsvp(
     } else {
         &shown.summary
     };
+    // A reply the organizer's server refused for good will not reach them
+    // later, as the line under it says.
+    let yet = if settled.refused.is_empty() {
+        " yet"
+    } else {
+        ""
+    };
     let how = match (settled.delivered, settled.via.as_str()) {
         (true, _) => format!(" \u{2014} replied to {organizer}"),
         // The answer stands: its reply waits in the outbox, or a server
         // holds the answer whatever became of the reply.
-        (false, "imip") => format!(" \u{2014} the reply to {organizer} did not reach them yet"),
+        (false, "imip") => format!(" \u{2014} the reply to {organizer} did not reach them{yet}"),
         (false, _) => format!(", without telling {organizer}"),
     };
     println!("{} {}: {summary}{how}", "\u{2713}".green(), response.verb());
@@ -6038,6 +6045,10 @@ async fn routed_event_respond(
     }
     let how = match (settled.via.as_str(), settled.delivered) {
         ("imip", true) => "iMIP reply sent to the organizer",
+        // Refused for good, the reply will not reach the organizer later.
+        ("imip", false) if !settled.refused.is_empty() => {
+            "the iMIP reply did not reach the organizer"
+        }
         ("imip", false) => "the iMIP reply did not reach the organizer yet",
         (_, true) => "through the server, organizer told",
         (_, false) => "through the server, organizer not told",
