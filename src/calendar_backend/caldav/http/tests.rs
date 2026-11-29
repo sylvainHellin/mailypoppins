@@ -160,6 +160,27 @@ async fn a_redirect_to_another_server_is_not_followed() {
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
 
+/// The password goes over `https` to the login's host only: a redirect to
+/// plain `http` on that same host, or to `https` on another one, is not
+/// followed (the loopback tests reach `http` only through
+/// `allowing_plain_http`, so the rule is checked on the transport itself).
+#[test]
+fn a_redirect_to_plain_http_on_the_same_host_is_not_followed() {
+    let login = CaldavLogin {
+        url: "https://dav.example.org/".into(),
+        host: "dav.example.org".into(),
+        username: "plain@example.org".into(),
+        password_from: PasswordSource::Imap,
+    };
+    let http = DavHttp::new("acct", &login, "pw".into()).unwrap();
+    let url = |text: &str| reqwest::Url::parse(text).unwrap();
+    assert!(http.reaches(&url("https://dav.example.org/dav/"), false));
+    assert!(http.reaches(&url("https://DAV.example.org/dav/"), false));
+    assert!(!http.reaches(&url("http://dav.example.org/dav/"), false));
+    assert!(!http.reaches(&url("https://elsewhere.example/dav/"), false));
+    assert!(!http.reaches(&url("http://dav.example.org/dav/"), true));
+}
+
 /// A 401 is the server refusing the password: the gate records it, so the
 /// next request with the same user and password is refused without
 /// reaching the server, in the gate's words.

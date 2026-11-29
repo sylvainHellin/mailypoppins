@@ -39,6 +39,9 @@ struct State {
     /// The status a sync-collection with a token answers (the token is
     /// taken when 0).
     sync_status: u16,
+    /// How many of the next puts over an etag find the resource changed
+    /// meanwhile by someone else, who sets its LOCATION.
+    races: usize,
     /// `calendar-auto-schedule` left out of the `DAV` header.
     no_auto_schedule: bool,
     /// The status of the PROPFIND on the configured URL (207 when 0).
@@ -268,6 +271,20 @@ impl State {
                     return answer(412, "");
                 }
                 if let Some(wanted) = header("If-Match") {
+                    if self.races > 0 {
+                        self.races -= 1;
+                        let (_, ics) = self.resources[&path].clone();
+                        let changed = ics.replacen(
+                            "END:VEVENT",
+                            &format!("LOCATION:changed meanwhile {}\r\nEND:VEVENT", self.races),
+                            1,
+                        );
+                        self.ctag += 1;
+                        let etag = self.ctag;
+                        self.resources.insert(path.clone(), (etag, changed));
+                        self.changes.push((etag, path));
+                        return answer(412, "");
+                    }
                     if held.as_deref() != Some(wanted) {
                         return answer(412, "");
                     }
@@ -815,6 +832,46 @@ async fn an_update_writes_over_the_etag_it_read() {
     };
     assert_eq!(series.master.unwrap().location.as_deref(), Some("Room 2"));
     assert!(server.ics(&path).contains("SUMMARY:mp test moved"));
+}
+
+/// A put refused because someone changed the resource meanwhile (412) is
+/// made again once over a fresh read, keeping their change; a resource
+/// that changes again under the second try fails the write rather than
+/// writing over it.
+#[tokio::test]
+async fn a_write_refused_by_its_etag_reads_the_resource_again_once() {
+    let server = Server::default();
+    let path = server.put("s.ics", &single("s", "mine", 22));
+    let backend = backend(&server);
+    calendar(&backend).await;
+    server.state().races = 1;
+    let from = server.sent().len();
+    let renamed = EventPatch {
+        summary: Some("mp test renamed".into()),
+        ..Default::default()
+    };
+    backend.update_event(CAL, &path, &renamed).await.unwrap();
+    assert_eq!(
+        server.sent_since(from)[..4],
+        [
+            format!("GET {path}"),
+            format!("PUT {path}"),
+            format!("GET {path}"),
+            format!("PUT {path}")
+        ]
+    );
+    let ics = server.ics(&path);
+    assert!(ics.contains("SUMMARY:mp test renamed"), "{ics}");
+    assert!(ics.contains("LOCATION:changed meanwhile 0"), "{ics}");
+
+    server.state().races = 2;
+    let err = backend
+        .update_event(CAL, &path, &renamed)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("kept changing"), "{err}");
+    assert!(!server.ics(&path).contains("SEQUENCE:2"));
 }
 
 /// A cancel deletes the meeting, the server telling its attendees; with a
