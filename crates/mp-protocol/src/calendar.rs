@@ -541,6 +541,36 @@ pub struct EventRespondResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub proposed_time: Option<CalendarTimeSlot>,
+    /// The organizer the iMIP reply will never reach, with the reason, as
+    /// [`EventUpdateResult::refused`] names them. Absent when there is
+    /// none, and when the server told the organizer itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<crate::send::RecipientOutcome>,
+    /// The organizer the iMIP reply waits in the outbox for, as
+    /// [`EventUpdateResult::queued`] names them: no failure, since it goes
+    /// out with a later sync. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<crate::send::RecipientOutcome>,
+    /// The organizer the iMIP reply is parked in the outbox for, as
+    /// [`EventUpdateResult::parked`] names them. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parked: Vec<crate::send::RecipientOutcome>,
+}
+
+impl EventRespondResult {
+    /// Whether the answer failed: its reply was to reach the organizer, did
+    /// not and does not wait in the outbox to, and nothing else holds the
+    /// answer, as on an invitation mail's event (an [`IMIP_EVENT_PREFIX`]
+    /// id), which only its reply records. An answer a server holds (a
+    /// CalDAV one that does not schedule) says whom its reply did not
+    /// reach, refused or parked, as a create says it. Every client reads
+    /// an answer's failure by this.
+    pub fn failed(&self) -> bool {
+        self.send_response
+            && !self.delivered
+            && self.queued.is_empty()
+            && (self.event.starts_with(IMIP_EVENT_PREFIX) || self.via != "imip")
+    }
 }
 
 /// One person or room a new event invites.

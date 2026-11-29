@@ -109,6 +109,27 @@ describe("an RSVP this window started", () => {
     expect(rsvpUntold(null)).toBe(false);
   });
 
+  it("says an answer whose reply waits, is parked or was refused as a create says it, failing only one that nothing else holds", () => {
+    const r: RsvpRun = { token: 1, account: "work", event: "imip:1008", response: "accept", summary: "Steering committee", operation_id: "op" };
+    const chair = (error: string, nothing_sent = false) => ({ address: "chair@tum.de", role: "To", delivered: false, error, nothing_sent });
+    const waits = settled("accept", false, { queued: [chair("451 try again later")] });
+    expect(rsvpText(r, waits)).toBe("Replied accept to Steering committee; waits in the outbox for chair@tum.de (451 try again later), goes out with a later sync");
+    expect(rsvpUntold(waits)).toBe(false);
+    const parked = settled("accept", false, { parked: [chair("no verdict")] });
+    expect(rsvpText(r, parked)).toBe(
+      "RSVP failed: Replied accept to Steering committee; parked with no verdict for chair@tum.de (no verdict), check, then retry or discard it in the outbox",
+    );
+    expect(rsvpUntold(parked)).toBe(true);
+    // A CalDAV server that does not schedule holds the answer whatever became of the reply mp mailed.
+    const onServer = settled("accept", false, { event: "/cal/m.ics", refused: [chair("550 no such user")] });
+    expect(rsvpText({ ...r, event: "/cal/m.ics" }, onServer)).toBe("Replied accept to Steering committee; refused for good: chair@tum.de (550 no such user)");
+    expect(rsvpUntold(onServer)).toBe(false);
+
+    let s = run(withAgendaAndCard(), requested(), { type: "rsvp_started", token: 1, operation_id: "op-w" });
+    s = run(s, envelope("operation.finished", { operation_id: "op-w", state: "succeeded", result: waits }));
+    expect(last(s)).toMatchObject({ kind: "send_partial", account: "work" });
+  });
+
   it("closes the choice, awaits its id, then says so and reads the agenda and the account's cards again", () => {
     let s = run(withAgendaAndCard(), { type: "open_rsvp", dialog: { account: "work", event: "imip:1008", summary: "Steering committee", server: false, propose: false } });
     expect(s.overlay).toBe("rsvp");

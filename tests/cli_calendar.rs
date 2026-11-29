@@ -895,6 +895,45 @@ fn an_undelivered_imip_reply_fails_with_and_without_json() {
     assert!(plain_err.contains("Failed to send the RSVP"), "{plain_err}");
 }
 
+/// An answer whose reply the organizer's server deferred waits in the
+/// outbox, which is no failure: `mp invite` and `mp event respond` exit 0,
+/// print the answer with the organizer as waiting in the outbox, and
+/// `--json` names them under `queued` (PERSO-348, review).
+#[test]
+fn a_deferred_reply_waits_in_the_outbox_and_exits_zero() {
+    let slice = Slice::start_refusing(&[("chair@tum.de", "451 4.3.0 try again later")]);
+    let event = format!("imip:{}", row_of(slice.root(), IMIP));
+    let waits = "chair@tum.de (To): ";
+    let invited = slice.ok(&["-A", IMIP, "invite", "accept", IMIP_INVITE]);
+    assert!(
+        invited.contains(waits) && invited.contains("waits in the outbox"),
+        "{invited}"
+    );
+    let printed = slice.ok(&["event", "respond", &event, "tentative", "-A", IMIP]);
+    assert!(
+        printed.contains(waits) && printed.contains("waits in the outbox"),
+        "{printed}"
+    );
+    let result = slice.json(&["event", "respond", &event, "decline", "-A", IMIP, "--json"]);
+    assert_eq!(result["delivered"], false, "{result}");
+    assert_eq!(result["queued"][0]["address"], "chair@tum.de", "{result}");
+}
+
+/// On a CalDAV server that does not schedule, the answer is on the server
+/// whatever became of the reply mp mailed: one the organizer's server
+/// refused for good exits 0 and names the organizer with the reason
+/// (PERSO-348, review).
+#[test]
+fn a_refused_reply_on_a_server_that_does_not_schedule_keeps_the_answer() {
+    let slice = Slice::start_unscheduled(&[("ada@example.com", "550 5.1.1 no such user")]);
+    slice.ok(&["calendar", "rebuild", "-A", SERVER]);
+    let printed = slice.ok(&["event", "respond", "ev-meeting", "accept", "-A", SERVER]);
+    assert!(
+        printed.contains("ada@example.com (To): 550 5.1.1 no such user; refused for good"),
+        "{printed}"
+    );
+}
+
 /// On a CalDAV server that does not schedule, `mp event create` prints who
 /// took the invitation mp mailed and each attendee it did not reach, with
 /// the SMTP server's reason (PERSO-348).

@@ -4488,3 +4488,71 @@ async fn a_cancel_of_an_event_the_server_lost_tells_nobody_where_mp_mails_for_th
     assert_eq!(succeeded(&cancelled)["notified"], json!([]), "{cancelled}");
     assert_eq!(mailed(slice.wire()).len(), before, "nothing went out");
 }
+
+/// An answer whose reply waits in the outbox, the organizer's server having
+/// deferred it, is no failed answer: `event.respond` settles with the
+/// organizer under `queued` and the server's reason, on an invitation
+/// mail's event and on a CalDAV server that does not schedule, whose
+/// answer is on the server already; one the server refuses for good names
+/// the organizer under `refused`; `calendar.rsvp` names them the same way
+/// (PERSO-348, review).
+#[tokio::test]
+async fn an_answer_whose_reply_waits_or_is_refused_says_so() {
+    let deferred = "451 4.3.0 try again later";
+    let imip = Slice::start_wired(&[], |_| (), |wire| refuse(wire, "chair@tum.de", deferred));
+    let mut conn = imip.connect().await;
+    let event = format!("imip:{}", row_of(imip.root(), IMIP));
+    let status = run_operation(
+        &mut conn,
+        "event.respond",
+        json!({"account": IMIP, "event": event, "response": "accept"}),
+    )
+    .await;
+    let result = succeeded(&status).clone();
+    assert_eq!(result["delivered"], false, "{result}");
+    assert_eq!(result["queued"][0]["address"], "chair@tum.de", "{result}");
+    assert!(
+        result["queued"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("try again later"),
+        "{result}"
+    );
+    assert!(result.get("refused").is_none(), "{result}");
+
+    let shown = view(&mut conn, json!({"accounts": [IMIP]})).await;
+    let selector = shown
+        .iter()
+        .find_map(|event| event["source"]["selector"].as_str())
+        .expect("the invitation's selector")
+        .to_string();
+    let status = run_operation(
+        &mut conn,
+        "calendar.rsvp",
+        json!({"account": IMIP, "selector": selector, "response": "decline"}),
+    )
+    .await;
+    let result = succeeded(&status).clone();
+    assert_eq!(result["delivered"], false, "{result}");
+    assert_eq!(result["queued"][0]["address"], "chair@tum.de", "{result}");
+
+    let unscheduled = unscheduled_slice(|wire| {
+        refuse(wire, "ada@example.com", "550 5.1.1 no such user");
+    });
+    let mut conn = unscheduled.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let status = run_operation(
+        &mut conn,
+        "event.respond",
+        json!({"account": SERVER, "event": "ev-meeting", "response": "accept"}),
+    )
+    .await;
+    let result = succeeded(&status).clone();
+    assert_eq!(result["via"], "imip", "{result}");
+    assert_eq!(result["delivered"], false, "{result}");
+    assert_eq!(
+        result["refused"][0]["address"], "ada@example.com",
+        "{result}"
+    );
+    assert!(result.get("queued").is_none(), "{result}");
+}

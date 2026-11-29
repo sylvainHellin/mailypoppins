@@ -5382,7 +5382,17 @@ async fn routed_rsvp(
         .as_ref()
         .map(|organizer| organizer.email.clone())
         .unwrap_or_else(|| "the organizer".to_string());
-    if settled.via == "imip" && !settled.delivered {
+    // Whom the reply did not reach yet, as `mp event update` names them.
+    let unreached = mp_client::format::change_recipient_lines(
+        account,
+        &settled.refused,
+        &settled.queued,
+        &settled.parked,
+    );
+    if settled.failed() {
+        for line in &unreached {
+            eprintln!("{line}");
+        }
         return Err(anyhow!("Failed to send the RSVP to {organizer}"));
     }
     let summary = if shown.summary.is_empty() {
@@ -5390,22 +5400,16 @@ async fn routed_rsvp(
     } else {
         &shown.summary
     };
-    if settled.delivered {
-        println!(
-            "{} {}: {} \u{2014} replied to {}",
-            "\u{2713}".green(),
-            response.verb(),
-            summary,
-            organizer
-        );
-    } else {
-        println!(
-            "{} {}: {}, without telling {}",
-            "\u{2713}".green(),
-            response.verb(),
-            summary,
-            organizer
-        );
+    let how = match (settled.delivered, settled.via.as_str()) {
+        (true, _) => format!(" \u{2014} replied to {organizer}"),
+        // The answer stands: its reply waits in the outbox, or a server
+        // holds the answer whatever became of the reply.
+        (false, "imip") => format!(" \u{2014} the reply to {organizer} did not reach them yet"),
+        (false, _) => format!(", without telling {organizer}"),
+    };
+    println!("{} {}: {summary}{how}", "\u{2713}".green(), response.verb());
+    for line in unreached {
+        println!("{line}");
     }
     Ok(())
 }
@@ -6004,14 +6008,26 @@ async fn routed_event_respond(
         proposed.as_ref(),
     )
     .await?;
-    // An iMIP reply that did not leave is a failure, as `mp rsvp` reports it:
-    // no tick line before the error, and with `--json` the object still
-    // printed, so a script reads `"delivered": false` and exit status 1.
-    let undelivered = settled.via == "imip" && !settled.delivered;
+    // A failed answer ([`EventRespondResult::failed`]) is a failure, as `mp
+    // invite` reports it: no tick line before the error, and with `--json`
+    // the object still printed, so a script reads `"delivered": false` and
+    // exit status 1. A reply that waits in the outbox, or one a server's
+    // answer did not get past, is named under the answer, exit 0.
     if json {
         println!("{}", serde_json::to_string_pretty(&settled)?);
     }
-    if undelivered {
+    let unreached = mp_client::format::change_recipient_lines(
+        account,
+        &settled.refused,
+        &settled.queued,
+        &settled.parked,
+    );
+    if settled.failed() {
+        if !json {
+            for line in &unreached {
+                eprintln!("{line}");
+            }
+        }
         return Err(anyhow!(
             "Failed to send the RSVP for {} to the organizer",
             settled.event
@@ -6021,7 +6037,8 @@ async fn routed_event_respond(
         return Ok(());
     }
     let how = match (settled.via.as_str(), settled.delivered) {
-        ("imip", _) => "iMIP reply sent to the organizer",
+        ("imip", true) => "iMIP reply sent to the organizer",
+        ("imip", false) => "the iMIP reply did not reach the organizer yet",
         (_, true) => "through the server, organizer told",
         (_, false) => "through the server, organizer not told",
     };
@@ -6031,6 +6048,9 @@ async fn routed_event_respond(
         response.verb(),
         settled.event
     );
+    for line in unreached {
+        println!("{line}");
+    }
     if let Some(comment) = settled.comment.as_deref() {
         println!("  comment: {comment}");
     }

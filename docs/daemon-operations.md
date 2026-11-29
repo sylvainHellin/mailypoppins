@@ -524,6 +524,7 @@ The calendar is polled at the tick's own pace, the scheduler's `sync_interval_se
 `event.respond` is an operation in the same journal as `calendar.rsvp`: `operation.status` and `operation.finished` say where an interrupted answer stopped.
 On a server event it connects the account's backend, looks at its cancel token, sends the answer (Graph's `accept`, `tentativelyAccept` or `decline`, with the comment and `sendResponse`), then syncs the account's calendar at once under the account's calendar lock, so the answer is in the cache before the operation settles; a failure of that sync is logged and leaves the answer standing.
 On an invitation mail's event (`imip:<row_id>`) it is `calendar.rsvp`'s iMIP reply through the durable outbox, with the comment after the reply's body; `send_response: false` is refused there, because nothing but the reply mail records an iMIP answer.
+A reply the organizer's server deferred waits in the outbox and settles the answer with the organizer under `queued`, which no client reads as a failure; one parked or refused fails an invitation mail's answer, which nothing else records, and on a CalDAV server that does not schedule only names the organizer under the answer the server holds (PERSO-348).
 A sign-in without the calendar scope is refused before the operation starts, with the re-login prompt and no call to the server.
 Every answer that went through publishes `calendar.changed`.
 

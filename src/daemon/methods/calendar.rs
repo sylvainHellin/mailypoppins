@@ -2270,6 +2270,7 @@ async fn respond(work: RespondWork, handle: OperationHandle) {
                 Some(told) if send_response => ("imip", !told.is_empty()),
                 _ => ("server", send_response),
             };
+            let unreached = mailed.unreached();
             settle(
                 &handle,
                 EventRespondResult {
@@ -2281,6 +2282,9 @@ async fn respond(work: RespondWork, handle: OperationHandle) {
                     via: via.into(),
                     delivered,
                     proposed_time,
+                    refused: unreached.refused,
+                    queued: unreached.queued,
+                    parked: unreached.parked,
                 },
             );
         }
@@ -2485,16 +2489,31 @@ async fn reply(work: RsvpWork, handle: OperationHandle) {
             if let Some(contacts) = outcome.contacts {
                 handle.announce(super::contact::contact_changed(&name, contacts));
             }
+            // Whether the reply reached the organizer, waits in the outbox
+            // for them, is parked there or was refused.
+            let reached = Reached::verdicts(&outcome.send_result, outcome.outbox_state);
             match shape {
-                ReplyShape::Rsvp => handle.succeed(json!({
-                    "account": name,
-                    "selector": selector,
-                    "response": response,
-                    "subject": outcome.subject,
-                    "organizer": outcome.organizer,
-                    "message_id": outcome.message_id.unwrap_or_default(),
-                    "delivered": outcome.send_result.any_succeeded(),
-                })),
+                ReplyShape::Rsvp => {
+                    let mut settled = json!({
+                        "account": name,
+                        "selector": selector,
+                        "response": response,
+                        "subject": outcome.subject,
+                        "organizer": outcome.organizer,
+                        "message_id": outcome.message_id.unwrap_or_default(),
+                        "delivered": outcome.send_result.any_succeeded(),
+                    });
+                    for (key, unreached) in [
+                        ("refused", &reached.refused),
+                        ("queued", &reached.queued),
+                        ("parked", &reached.parked),
+                    ] {
+                        if !unreached.is_empty() {
+                            settled[key] = json!(unreached);
+                        }
+                    }
+                    handle.succeed(settled)
+                }
                 ReplyShape::Event { event } => {
                     handle.announce(calendar_changed(&name));
                     settle(
@@ -2508,6 +2527,9 @@ async fn reply(work: RsvpWork, handle: OperationHandle) {
                             via: "imip".into(),
                             delivered: outcome.send_result.any_succeeded(),
                             proposed_time: None,
+                            refused: reached.refused,
+                            queued: reached.queued,
+                            parked: reached.parked,
                         },
                     );
                 }
@@ -2843,15 +2865,25 @@ impl Reached {
     /// on its row, `queued` while it is pending and `parked` once it is
     /// failed; with no row at all, nothing will try them again.
     fn of(report: &crate::send::SendReport) -> Self {
+        Reached::verdicts(&report.send_result, report.state)
+    }
+
+    /// What a submission whose recipients came back with `result` did, its
+    /// outbox row in `state` (`None` with no row), as [`Reached::of`] reads
+    /// it.
+    fn verdicts(
+        result: &crate::send::SendResult,
+        state: Option<crate::outbox::OutboxState>,
+    ) -> Self {
         use crate::outbox::OutboxState;
         let mut reached = Reached::default();
-        for result in &report.send_result.results {
+        for result in &result.results {
             if result.success {
                 reached.told.push(result.address.clone());
                 continue;
             }
             let outcome = unreached_outcome(result);
-            match (result.verdict, report.state) {
+            match (result.verdict, state) {
                 (crate::send::RecipientVerdict::Rejected, _) | (_, None) => {
                     reached.refused.push(outcome)
                 }

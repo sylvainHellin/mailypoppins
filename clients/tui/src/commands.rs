@@ -1261,8 +1261,12 @@ fn approved_line(settled: &Value) -> String {
 /// `event.respond`'s settled outcome as the status line: the answer, and
 /// whether the organizer was told.
 ///
-/// An answer that was to be sent and reached nobody is a failure and not a
-/// green line; one the user chose not to send says so.
+/// A failed answer ([`EventRespondResult::failed`]) is an error line and not
+/// a green one; a reply that waits in the outbox, or one a server's answer
+/// did not get past, names the organizer as [`changed_line`] names an
+/// attendee; an answer the user chose not to send says so.
+///
+/// [`EventRespondResult::failed`]: mp_protocol::calendar::EventRespondResult::failed
 fn rsvp_line(settled: &Value) -> Result<String, String> {
     let outcome: mp_protocol::calendar::EventRespondResult =
         serde_json::from_value(settled.clone())
@@ -1279,7 +1283,19 @@ fn rsvp_line(settled: &Value) -> Result<String, String> {
     match (outcome.send_response, outcome.delivered) {
         (_, true) => Ok(format!("{answer}; the organizer was told")),
         (false, false) => Ok(format!("{answer}; no response sent to the organizer")),
-        (true, false) => Err(format!("{answer}, but the organizer could not be told")),
+        (true, false) => {
+            let line = changed_line(&answer, settled);
+            let line = if line == answer {
+                format!("{answer}, but the organizer could not be told")
+            } else {
+                line
+            };
+            if outcome.failed() {
+                Err(line)
+            } else {
+                Ok(line)
+            }
+        }
     }
 }
 
@@ -2290,7 +2306,7 @@ mod tests {
 
     use super::{
         attachment_files, changed_line, created_line, draft_from_message, draft_from_source,
-        eml_file, local_search, markdown_rendition, sync_status_line, MessageAddress,
+        eml_file, local_search, markdown_rendition, rsvp_line, sync_status_line, MessageAddress,
     };
     use crate::queries::Queries;
 
@@ -2645,6 +2661,34 @@ mod tests {
              outbox list, then mp outbox retry <id> or discard <id>; never reached the server for \
              bob@example.com, nothing was sent, mp outbox list, then mp outbox retry <id> or \
              discard <id>"
+        );
+    }
+
+    /// An answer whose reply waits in the outbox is no failed answer, and
+    /// one a server holds names whom its reply did not reach, as a create
+    /// does; an invitation mail's answer, which nothing but its reply
+    /// holds, fails when the reply is parked or refused (PERSO-348, review).
+    #[test]
+    fn an_rsvp_line_says_a_reply_that_waits_or_did_not_reach() {
+        let settled = |event: &str, key: &str| {
+            let mut settled = json!({"account": "work", "event": event, "response": "accept",
+                                     "comment": null, "send_response": true, "via": "imip",
+                                     "delivered": false});
+            settled[key] = json!([{"address": "chair@tum.de", "role": "To",
+                                   "delivered": false, "error": "4xx or 5xx"}]);
+            settled
+        };
+        assert_eq!(
+            rsvp_line(&settled("imip:7", "queued")),
+            Ok("Accepted; waits in the outbox for chair@tum.de, goes out with a later sync".into())
+        );
+        assert_eq!(
+            rsvp_line(&settled("imip:7", "refused")),
+            Err("Accepted; refused for good: chair@tum.de".into())
+        );
+        assert_eq!(
+            rsvp_line(&settled("/cal/m.ics", "refused")),
+            Ok("Accepted; refused for good: chair@tum.de".into())
         );
     }
 }

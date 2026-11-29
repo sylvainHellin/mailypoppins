@@ -15,6 +15,7 @@ import * as cmd from "@/lib/commands";
 import type { Action } from "@/app/reducer";
 import { pushNotice } from "@/app/pending";
 import { cursorEntry, eventTitle, IMIP_PREFIX, isImip, isOrganizer, staleCalendar } from "@/app/calendar";
+import { unreachedText } from "@/app/eventForm";
 import {
   emptyLoadable,
   markStale,
@@ -195,30 +196,35 @@ export function isRsvpOperation(s: AppState, operationId: string): boolean {
 }
 
 /**
- * Whether a settled answer should have reached the organizer and did not,
- * the TUI's `rsvp_line` error: a reply mail the organizer's server did not
- * take is retried by the outbox only after a transient refusal, and parked
- * for the user after a permanent one or a lost answer, which the result does
- * not tell apart.
+ * Whether a settled answer failed, the TUI's `rsvp_line` error and
+ * `EventRespondResult::failed`: its reply was to reach the organizer, did not
+ * and does not wait in the outbox to, and nothing else holds the answer, as
+ * on an invitation mail's event, which only its reply records. An answer a
+ * server holds says whom its reply did not reach, as a create says it.
  */
 export function rsvpUntold(settled: EventRespondResult | null): boolean {
-  return settled !== null && settled.send_response && !settled.delivered;
+  if (settled === null || !settled.send_response || settled.delivered) return false;
+  if ((settled.queued ?? []).length > 0) return false;
+  return settled.event.startsWith(IMIP_PREFIX) || settled.via !== "imip";
 }
 
 /**
  * What a settled answer says: "Replied <response> to <summary>", then
  * whether the organizer heard of it, the TUI's `rsvp_line`: an answer the
- * user chose not to send says so, and one that should have reached the
- * organizer and did not is a failure, which for a reply mail points at the
- * outbox that holds it.
+ * user chose not to send says so, a reply that waits in the outbox or did
+ * not reach the organizer names them as a create names an attendee, and a
+ * failed answer ([`rsvpUntold`]) is a failure, which for a reply mail with
+ * nothing named points at the outbox that holds it.
  */
 export function rsvpText(run: RsvpRun, settled: EventRespondResult | null): string {
   const response = settled?.response || run.response;
   const text = `Replied ${response} to ${run.summary}${settled?.proposed_time ? ", proposing a new time" : ""}`;
   if (!settled || settled.delivered) return text;
   if (!settled.send_response) return `${text}; no response sent to the organizer`;
+  const unreached = unreachedText(settled);
   const outbox = settled.via === "imip" ? "; the outbox says why" : "";
-  return `RSVP failed: ${text}, but the organizer could not be told${outbox}`;
+  const said = unreached ? `${text}${unreached}` : `${text}, but the organizer could not be told${outbox}`;
+  return rsvpUntold(settled) ? `RSVP failed: ${said}` : said;
 }
 
 /** An RSVP of this window ended: say how; the agenda and the account's cards read again. */
@@ -241,7 +247,8 @@ function rsvpEnded(s: AppState, run: RsvpRun, end: OperationEnd): AppState {
   const settled = (end.result ?? null) as EventRespondResult | null;
   // A reply mail waiting in the outbox changed its counts.
   if (settled && !settled.delivered && settled.via === "imip") next = { ...next, accounts: markStale(next.accounts) };
-  return pushNotice(next, { kind: rsvpUntold(settled) ? "send_failed" : "applied", account, text: rsvpText(run, settled) });
+  const kind = rsvpUntold(settled) ? "send_failed" : unreachedText(settled) ? "send_partial" : "applied";
+  return pushNotice(next, { kind, account, text: rsvpText(run, settled) });
 }
 
 /** An operation ended: an RSVP this window awaits settles; while one is unanswered an unknown id waits for it. */
