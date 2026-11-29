@@ -237,7 +237,7 @@ pub fn exclude(calendar: &mut Component, original: Original, host: Tz, now: Date
             .flat_map(DateValue::list_of)
             .any(|value| Original::of_value(&value, host) == original);
         if !excluded {
-            let exdate = in_form_of(master, "EXDATE", original);
+            let exdate = in_form_of(master, "EXDATE", original, host);
             master.properties.push(exdate);
         }
         bump(master, now);
@@ -366,13 +366,13 @@ fn override_index(calendar: &mut Component, original: Original, host: Tz) -> Res
     ] {
         part.remove(name);
     }
-    let start = in_form_of(master, "DTSTART", original);
+    let start = in_form_of(master, "DTSTART", original, host);
     let end = match original {
         Original::Date(date) => {
             let end = date + Duration::days(length.num_days().max(1));
-            in_form_of(master, "DTEND", Original::Date(end))
+            in_form_of(master, "DTEND", Original::Date(end), host)
         }
-        Original::At(at) => in_form_of(master, "DTEND", Original::At(at + length)),
+        Original::At(at) => in_form_of(master, "DTEND", Original::At(at + length), host),
     };
     let mut recurrence_id = start.clone();
     recurrence_id.name = "RECURRENCE-ID".into();
@@ -384,8 +384,12 @@ fn override_index(calendar: &mut Component, original: Original, host: Tz) -> Res
 }
 
 /// A `name` property naming `original` in the form of `master`'s
-/// `DTSTART`: a date, a UTC time, or a local time with its `TZID`.
-fn in_form_of(master: &Component, name: &str, original: Original) -> Property {
+/// `DTSTART`: a date, a UTC time, a local time with its `TZID`, or a
+/// floating time. A local time is the wall time in the zone the reader
+/// reads the master in ([`DateValue::zone`]): its `TZID`'s, or `host`'s for
+/// a `TZID` mp does not know and for a floating time, so the value names
+/// the occurrence the user was shown.
+fn in_form_of(master: &Component, name: &str, original: Original, host: Tz) -> Property {
     let form = master.prop("DTSTART");
     match original {
         Original::Date(date) => {
@@ -394,8 +398,8 @@ fn in_form_of(master: &Component, name: &str, original: Original) -> Property {
             property
         }
         Original::At(at) => match form.and_then(|p| Some((p, DateValue::of(p)?))) {
-            Some((property, DateValue::Zoned(_, tzid))) => {
-                let zone = ical::zone_named(&tzid).unwrap_or(chrono_tz::UTC);
+            Some((property, value @ (DateValue::Zoned(..) | DateValue::Floating(_)))) => {
+                let zone = value.zone(host).unwrap_or(host);
                 let mut written = Property::new(
                     name,
                     ical::local_value(at.with_timezone(&zone).naive_local()),
@@ -819,13 +823,18 @@ mod tests {
     }
 
     fn read(calendar: &Component) -> event::Expanded {
+        read_in(calendar, chrono_tz::UTC)
+    }
+
+    /// `calendar` read back by a host in `host`.
+    fn read_in(calendar: &Component, host: Tz) -> event::Expanded {
         let me = me();
         let ctx = Context {
             account: "assistant",
             calendar: "/c/",
             href: "/c/tx-1.ics",
             me: &me,
-            host: chrono_tz::UTC,
+            host,
         };
         let text = calendar.to_ics();
         expand(&ctx, &ical::parse(&text).unwrap(), window()).unwrap()
@@ -1170,6 +1179,58 @@ mod tests {
         );
         let (master, _) = parts(&calendar);
         assert_eq!(master.unwrap().props("EXDATE").count(), 1);
+    }
+
+    /// An occurrence of a series in a zone mp does not know, or in floating
+    /// time, is named in the master's own form and read in the host's zone,
+    /// as the reader reads the master: the EXDATE takes out the occurrence
+    /// the user saw, and an override's RECURRENCE-ID matches it.
+    #[test]
+    fn an_occurrence_of_an_unknown_zone_or_floating_series_is_named_as_read() {
+        for (dtstart, exdate, recurrence_id) in [
+            (
+                "DTSTART;TZID=\"Customized Time Zone\":20261222T030000\r\n\
+                 DTEND;TZID=\"Customized Time Zone\":20261222T033000",
+                "EXDATE;TZID=\"Customized Time Zone\":20261224T030000\r\n",
+                "RECURRENCE-ID;TZID=\"Customized Time Zone\":20261223T030000\r\n",
+            ),
+            (
+                "DTSTART:20261222T030000\r\nDTEND:20261222T033000",
+                "EXDATE:20261224T030000\r\n",
+                "RECURRENCE-ID:20261223T030000\r\n",
+            ),
+        ] {
+            let mut calendar = ical::parse(&format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:daily\r\n{dtstart}\r\n\
+                 RRULE:FREQ=DAILY;COUNT=3\r\nSEQUENCE:0\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            ))
+            .unwrap();
+            let now = at(2026, 11, 28, 22, 0);
+            // 03:00 in Berlin, the host's zone, in winter.
+            let second = Original::At(at(2026, 12, 23, 2, 0));
+            let third = Original::At(at(2026, 12, 24, 2, 0));
+            let patch = EventPatch {
+                summary: Some("moved".into()),
+                ..Default::default()
+            };
+            patch_occurrence(&mut calendar, second, &patch, None, berlin(), now).unwrap();
+            exclude(&mut calendar, third, berlin(), now);
+            let text = calendar.to_ics();
+            assert!(text.contains(exdate), "{text}");
+            assert!(text.contains(recurrence_id), "{text}");
+            let shown: Vec<(String, String)> = read_in(&calendar, berlin())
+                .events
+                .iter()
+                .map(|e| (e.id.clone(), e.summary.clone()))
+                .collect();
+            assert_eq!(
+                shown,
+                [
+                    ("/c/tx-1.ics#20261222T020000Z".into(), "daily".into()),
+                    ("/c/tx-1.ics#20261223T020000Z".into(), "moved".into()),
+                ]
+            );
+        }
     }
 
     /// A new time for a whole series drops the overrides and EXDATEs that
