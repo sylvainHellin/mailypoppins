@@ -510,6 +510,9 @@ pub struct ReplyContext {
     /// The invite's `DURATION` property, cloned verbatim (used by invites that
     /// express the span as `DTSTART` + `DURATION` instead of `DTEND`).
     pub duration: Option<Property>,
+    /// The invite's `RECURRENCE-ID`, cloned verbatim: a REQUEST about one
+    /// occurrence of a series is answered for that occurrence.
+    pub recurrence_id: Option<Property>,
 }
 
 /// Read a received invite's sidecar `.ics` bytes and pull out the fields needed
@@ -586,8 +589,9 @@ pub fn reply_context_from_ics(bytes: &[u8]) -> Result<ReplyContext> {
     let dtstart = event.properties().get("DTSTART").cloned();
     let dtend = event.properties().get("DTEND").cloned();
     let duration = event.properties().get("DURATION").cloned();
+    let recurrence_id = event.properties().get("RECURRENCE-ID").cloned();
 
-    let timezones = timezones_named(text, &[&dtstart, &dtend]);
+    let timezones = timezones_named(text, &[&dtstart, &dtend, &recurrence_id]);
 
     Ok(ReplyContext {
         uid,
@@ -600,6 +604,7 @@ pub fn reply_context_from_ics(bytes: &[u8]) -> Result<ReplyContext> {
         dtstart,
         dtend,
         duration,
+        recurrence_id,
     })
 }
 
@@ -734,8 +739,9 @@ fn cn_param(name: &str) -> Option<String> {
 /// known; the `ORGANIZER` keeps the invite's `CN`. RFC 5546 marks `DTSTART` optional in a REPLY, but
 /// Exchange/Outlook reject a REPLY without it ("Invalid ICAL element:
 /// DTSTART"); echoing the invite's value mirrors what Outlook itself sends.
-/// `RECURRENCE-ID` is intentionally absent (v1 answers the whole series only,
-/// D6). No `RSVP` parameter on a REPLY attendee (that lives on the REQUEST).
+/// The invite's `RECURRENCE-ID` is echoed too, so a REQUEST about one
+/// occurrence is answered for it; an invitation to the whole series has none
+/// and is answered for the whole series (D6). No `RSVP` parameter on a REPLY attendee (that lives on the REQUEST).
 /// Renders to `.ics` bytes routed to the `ORGANIZER`.
 pub fn build_reply_ics(
     ctx: &ReplyContext,
@@ -785,6 +791,10 @@ pub fn build_reply_ics(
                 ctx.uid
             );
         }
+    }
+
+    if let Some(recurrence_id) = ctx.recurrence_id.clone() {
+        event.append_property(recurrence_id);
     }
 
     // The single ATTENDEE line is the RSVP payload: our address + PARTSTAT.
@@ -1430,6 +1440,29 @@ END:VCALENDAR\r
             ics.contains("DTEND;TZID=Europe/Berlin:20260720T150000"),
             "ics=\n{}",
             ics
+        );
+    }
+
+    /// A REQUEST about one occurrence of a series is answered for that
+    /// occurrence: the REPLY echoes its `RECURRENCE-ID` verbatim, else the
+    /// organizer would read it as the answer to the whole series (RFC 5546
+    /// 3.2.3, PERSO-348).
+    #[test]
+    fn build_reply_ics_answers_the_occurrence_a_request_names() {
+        let occurrence = RECEIVED_REQUEST_TZID.replace(
+            "DTSTART;TZID=Europe/Berlin:20260720T140000\r\n",
+            "RECURRENCE-ID;TZID=Europe/Berlin:20260720T140000\r\n\
+             DTSTART;TZID=Europe/Berlin:20260720T160000\r\n",
+        );
+        let ctx = reply_context_from_ics(occurrence.as_bytes()).unwrap();
+        let ics = unfold(&build_reply_ics(&ctx, "me@example.com", None, Rsvp::Declined).unwrap());
+        assert!(
+            ics.contains("RECURRENCE-ID;TZID=Europe/Berlin:20260720T140000\r\n"),
+            "ics=\n{ics}"
+        );
+        assert!(
+            ics.contains("DTSTART;TZID=Europe/Berlin:20260720T160000\r\n"),
+            "ics=\n{ics}"
         );
     }
 
