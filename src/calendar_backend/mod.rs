@@ -219,13 +219,16 @@ impl CalendarBackendError {
     }
 
     /// Whether asking again cannot change the answer: the server refused
-    /// the request with a 4xx other than 401, the login the gate holds, and
-    /// 412, a change made meanwhile that a fresh read gets past.
+    /// the request with a 4xx other than 401, the login the gate holds, 412,
+    /// a change made meanwhile that a fresh read gets past, and 408 and 429,
+    /// a request that timed out or came too often, which a later tick may
+    /// get past.
     pub fn is_permanent(&self) -> bool {
         match self {
             CalendarBackendError::Other(err) => {
                 err.downcast_ref::<ServerRefusal>().is_some_and(|refusal| {
-                    (400..500).contains(&refusal.status) && !matches!(refusal.status, 401 | 412)
+                    (400..500).contains(&refusal.status)
+                        && !matches!(refusal.status, 401 | 408 | 412 | 429)
                 })
             }
             _ => false,
@@ -831,16 +834,19 @@ mod tests {
     use super::*;
     use crate::oauth2::TokenCache;
 
-    /// A server's 4xx is a refusal for good, but for the login (401) and a
-    /// change made meanwhile (412); a 5xx and an error without a status may
-    /// pass.
+    /// A server's 4xx is a refusal for good, but for the login (401), a
+    /// change made meanwhile (412), a request that timed out (408) and one
+    /// sent too often (429), which a later tick may get past; a 5xx and an
+    /// error without a status may pass.
     #[test]
-    fn a_refusal_is_permanent_for_a_4xx_but_401_and_412() {
+    fn a_refusal_is_permanent_for_a_4xx_but_401_408_412_and_429() {
         let refused = |status| CalendarBackendError::refused(status, format!("HTTP {status}"));
         assert!(refused(403).is_permanent());
         assert!(refused(404).is_permanent());
         assert!(!refused(401).is_permanent());
+        assert!(!refused(408).is_permanent());
         assert!(!refused(412).is_permanent());
+        assert!(!refused(429).is_permanent());
         assert!(!refused(500).is_permanent());
         assert!(!CalendarBackendError::from(anyhow::anyhow!("connection reset")).is_permanent());
         assert_eq!(refused(403).to_string(), "HTTP 403");
