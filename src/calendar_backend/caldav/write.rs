@@ -283,11 +283,13 @@ pub struct Answer<'a> {
 }
 
 /// Write the user's answer into `calendar`: the `PARTSTAT` of its own
-/// `ATTENDEE` on the master, or on the override of the occurrence
-/// `original`, made from the master when there is none yet, with the
-/// comment as the `COMMENT` the reply carries. An answer not sent gives the
-/// `ORGANIZER` `SCHEDULE-AGENT=CLIENT` (RFC 6638 7.1), which tells the
-/// server not to send the reply.
+/// `ATTENDEE`, with the comment as the `COMMENT` the reply carries, on the
+/// override of the occurrence `original`, made from the master when there
+/// is none yet, or, for the whole series, on every event of the resource
+/// that invites the user, its overrides included. An answer not sent gives
+/// the `ORGANIZER` of each event answered `SCHEDULE-AGENT=CLIENT` (RFC 6638
+/// 7.1), which tells the server not to send the reply, and one sent takes
+/// it off again, every `ORGANIZER` of the resource for the whole series.
 pub fn answer(
     calendar: &mut Component,
     original: Option<Original>,
@@ -301,44 +303,46 @@ pub fn answer(
         comment,
         send,
     } = reply;
-    let at = match original {
-        Some(original) => override_index(calendar, original, host)?,
-        None => master_index(calendar)?,
+    let answered: Vec<usize> = match original {
+        Some(original) => vec![override_index(calendar, original, host)?],
+        None => (0..calendar.components.len())
+            .filter(|at| calendar.components[*at].name == "VEVENT")
+            .collect(),
     };
-    let part = &mut calendar.components[at];
-    let own = part
-        .properties
-        .iter_mut()
-        .filter(|p| p.name == "ATTENDEE")
-        .find(|p| p.address().is_some_and(|address| me.is(&address)))
-        .ok_or_else(|| {
-            anyhow!(
-                "{} is not among the attendees of this event",
-                me.address().unwrap_or("the user")
-            )
-        })?;
-    own.set_param(
-        "PARTSTAT",
-        match response {
-            Response::Accept => "ACCEPTED",
-            Response::Tentative => "TENTATIVE",
-            Response::Decline => "DECLINED",
-        },
-    );
-    part.set_text("COMMENT", comment);
-    if let Some(organizer) = part.prop_mut("ORGANIZER") {
-        if send {
-            if organizer
-                .param("SCHEDULE-AGENT")
-                .is_some_and(|agent| agent.eq_ignore_ascii_case("CLIENT"))
-            {
-                organizer.remove_param("SCHEDULE-AGENT");
+    let is_own =
+        |p: &Property| p.name == "ATTENDEE" && p.address().is_some_and(|address| me.is(&address));
+    let invited = |at: &usize| calendar.components[*at].properties.iter().any(is_own);
+    if !answered.iter().any(invited) {
+        bail!(
+            "{} is not among the attendees of this event",
+            me.address().unwrap_or("the user")
+        );
+    }
+    let partstat = match response {
+        Response::Accept => "ACCEPTED",
+        Response::Tentative => "TENTATIVE",
+        Response::Decline => "DECLINED",
+    };
+    for at in answered {
+        let part = &mut calendar.components[at];
+        if let Some(own) = part.properties.iter_mut().find(|p| is_own(p)) {
+            own.set_param("PARTSTAT", partstat);
+            part.set_text("COMMENT", comment);
+            part.set(Property::new("DTSTAMP", ical::utc_value(now)));
+        }
+        if let Some(organizer) = part.prop_mut("ORGANIZER") {
+            if send {
+                if organizer
+                    .param("SCHEDULE-AGENT")
+                    .is_some_and(|agent| agent.eq_ignore_ascii_case("CLIENT"))
+                {
+                    organizer.remove_param("SCHEDULE-AGENT");
+                }
+            } else {
+                organizer.set_param("SCHEDULE-AGENT", "CLIENT");
             }
-        } else {
-            organizer.set_param("SCHEDULE-AGENT", "CLIENT");
         }
     }
-    part.set(Property::new("DTSTAMP", ical::utc_value(now)));
     Ok(())
 }
 
@@ -1373,6 +1377,75 @@ mod tests {
             now,
         )
         .is_err());
+    }
+
+    /// An answer to the whole series is the user's answer on every event of
+    /// the resource, the overrides included, and whether the organizer is
+    /// told is set on every ORGANIZER, so a later answer that is sent
+    /// leaves none at SCHEDULE-AGENT=CLIENT; an answer to one occurrence
+    /// stays on its override.
+    #[test]
+    fn a_series_answer_reaches_every_occurrence() {
+        let mut calendar = ical::parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:i1\r\nDTSTART:20261222T020000Z\r\n\
+             DTEND:20261222T023000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\n\
+             ORGANIZER;CN=Info:mailto:info@mailypoppins.com\r\n\
+             ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:assistant@mailypoppins.com\r\n\
+             END:VEVENT\r\nBEGIN:VEVENT\r\nUID:i1\r\nRECURRENCE-ID:20261223T020000Z\r\n\
+             DTSTART:20261223T030000Z\r\nDTEND:20261223T033000Z\r\n\
+             ORGANIZER;CN=Info:mailto:info@mailypoppins.com\r\n\
+             ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:assistant@mailypoppins.com\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+        .unwrap();
+        let now = at(2026, 11, 28, 22, 0);
+        let reply = |response, send| Answer {
+            response,
+            comment: Some("from the series"),
+            send,
+        };
+        answer(
+            &mut calendar,
+            None,
+            &me(),
+            reply(Response::Decline, false),
+            berlin(),
+            now,
+        )
+        .unwrap();
+        for part in calendar.children("VEVENT") {
+            let text = part.to_ics();
+            assert!(text.contains("PARTSTAT=DECLINED"), "{text}");
+            assert!(text.contains("COMMENT:from the series"), "{text}");
+            assert!(text.contains("SCHEDULE-AGENT=CLIENT"), "{text}");
+        }
+        answer(
+            &mut calendar,
+            None,
+            &me(),
+            reply(Response::Accept, true),
+            berlin(),
+            now,
+        )
+        .unwrap();
+        for part in calendar.children("VEVENT") {
+            let text = part.to_ics();
+            assert!(text.contains("PARTSTAT=ACCEPTED"), "{text}");
+            assert!(!text.contains("SCHEDULE-AGENT"), "{text}");
+        }
+        let second = Original::At(at(2026, 12, 23, 2, 0));
+        answer(
+            &mut calendar,
+            Some(second),
+            &me(),
+            reply(Response::Tentative, true),
+            berlin(),
+            now,
+        )
+        .unwrap();
+        let (master, overrides) = parts(&calendar);
+        assert!(master.unwrap().to_ics().contains("PARTSTAT=ACCEPTED"));
+        assert!(overrides[0].to_ics().contains("PARTSTAT=TENTATIVE"));
     }
 
     #[test]
