@@ -170,7 +170,9 @@ pub async fn invite_event(account: &AccountConfig, row_id: i64) -> Option<EventI
 /// What the backend of `account` looks the invitation mail `row_id` up
 /// under: the mail's Message-ID on an EWS account, whose mail comes over
 /// IMAP; the `UID` of its stored invitation on a CalDAV account, the key its
-/// server event shares (D8); and its Graph id otherwise, `None` on a row no
+/// server event shares (D8), with the occurrence its `RECURRENCE-ID` names
+/// ([`crate::calendar_backend::caldav::invite_key`]); and its Graph id
+/// otherwise, `None` on a row no
 /// listing has bound to one (an IMAP row of any other account).
 fn invite_server_key(
     store: &Store,
@@ -180,12 +182,12 @@ fn invite_server_key(
 ) -> anyhow::Result<Option<String>> {
     match account.calendar_backend() {
         crate::config::CalendarBackendKind::Ews => crate::store::read::message_id(store, row_id),
-        crate::config::CalendarBackendKind::Caldav => {
-            Ok(crate::store::read::load_invite_ics(store, blobs, row_id)
-                .and_then(|ics| crate::calendar::parse_ics(&ics))
-                .and_then(|invite| invite.uid)
-                .filter(|uid| !uid.trim().is_empty()))
-        }
+        crate::config::CalendarBackendKind::Caldav => Ok(crate::store::read::load_invite_ics(
+            store, blobs, row_id,
+        )
+        .and_then(|ics| {
+            crate::calendar_backend::caldav::invite_key(&ics, crate::calendar_model::local_zone())
+        })),
         _ => crate::store::read::graph_id(store, row_id),
     }
 }
@@ -681,6 +683,40 @@ mod tests {
         assert_eq!(
             invite_server_key(&store, &blobs, &caldav, row(2)).unwrap(),
             None
+        );
+        // A mail for one occurrence names it after the UID, by its original
+        // start in UTC, as the occurrence's event id does.
+        let occurrence = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nMETHOD:REQUEST\r\n\
+                    BEGIN:VEVENT\r\nUID:meeting-1@x.org\r\nDTSTAMP:20261201T120000Z\r\n\
+                    RECURRENCE-ID;TZID=Europe/Berlin:20261223T030000\r\n\
+                    DTSTART;TZID=Europe/Berlin:20261223T033000\r\nSUMMARY:mp test\r\n\
+                    END:VEVENT\r\nEND:VCALENDAR\r\n";
+        store
+            .conn()
+            .execute(
+                "INSERT INTO messages (account, mailbox, uid, message_id, subject)
+                 VALUES ('zimbra', 'inbox', 3, '<moved@x.org>', 'Moved')",
+                [],
+            )
+            .unwrap();
+        let hash = blobs.write(occurrence).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO message_blobs (message_row, kind, hash, filename)
+                 VALUES (?1, 'attachment', ?2, ?3)",
+                rusqlite::params![
+                    row(3),
+                    hash.to_string(),
+                    crate::parse::CALENDAR_SIDECAR_NAME
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            invite_server_key(&store, &blobs, &caldav, row(3))
+                .unwrap()
+                .as_deref(),
+            Some("meeting-1@x.org\n20261223T020000Z")
         );
     }
 }

@@ -867,6 +867,65 @@ async fn an_invitation_is_found_by_its_uid() {
     );
 }
 
+/// An invitation mail for one occurrence links to that occurrence, so an
+/// answer from its card answers it alone; one for a resource that holds
+/// only overrides (an invitation to one occurrence) links to the
+/// occurrence too, the only events the cache holds for it.
+#[tokio::test]
+async fn an_invitation_for_one_occurrence_links_to_the_occurrence() {
+    let server = Server::default();
+    let series = invitation("s@example.org").replace(
+        "END:VEVENT\r\nEND:VCALENDAR",
+        "RRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s@example.org\r\n\
+         RECURRENCE-ID:20261223T020000Z\r\nSUMMARY:moved\r\nDTSTART:20261223T030000Z\r\n\
+         DTEND:20261223T033000Z\r\nORGANIZER;CN=Info:mailto:info@mailypoppins.com\r\n\
+         ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:assistant@mailypoppins.com\r\n\
+         END:VEVENT\r\nEND:VCALENDAR",
+    );
+    let path = server.put("s.ics", &series);
+    let only = invitation("o@example.org").replace(
+        "UID:o@example.org\r\n",
+        "UID:o@example.org\r\nRECURRENCE-ID:20261222T020000Z\r\n",
+    );
+    let only_path = server.put("o.ics", &only);
+    let backend = backend(&server);
+    assert_eq!(
+        backend.event_for_message("s@example.org").await.unwrap(),
+        Some(path.clone())
+    );
+    let occurrence = format!("{path}#20261223T020000Z");
+    assert_eq!(
+        backend
+            .event_for_message("s@example.org\n20261223T020000Z")
+            .await
+            .unwrap(),
+        Some(occurrence.clone())
+    );
+    let lone = format!("{only_path}#20261222T020000Z");
+    assert_eq!(
+        backend.event_for_message("o@example.org").await.unwrap(),
+        Some(lone.clone())
+    );
+    backend
+        .respond(&occurrence, Response::Decline, None, true, None)
+        .await
+        .unwrap();
+    let held = ical::parse(&server.ics(&path)).unwrap();
+    let (master, overrides) = event::parts(&held);
+    let master = master.unwrap().to_ics();
+    let moved = overrides[0].to_ics();
+    assert!(
+        master.contains("PARTSTAT=NEEDS-ACTION"),
+        "the series is not answered: {master}"
+    );
+    assert!(moved.contains("PARTSTAT=DECLINED"), "{moved}");
+    backend
+        .respond(&lone, Response::Accept, None, true, None)
+        .await
+        .unwrap();
+    assert!(server.ics(&only_path).contains("PARTSTAT=ACCEPTED"));
+}
+
 /// A refused login stops at once, with the way out, and no later call of
 /// the backend asks the server again.
 #[tokio::test]

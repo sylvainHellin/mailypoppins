@@ -739,6 +739,51 @@ fn refusal_detail(answer: &DavResponse) -> String {
         .unwrap_or_default()
 }
 
+/// What `calendar_sync::invite_event` looks an invitation mail of a CalDAV
+/// account up under: the `UID` of its stored invitation `ics`, and, for a
+/// mail about one occurrence, a second line with that occurrence's key (its
+/// `RECURRENCE-ID` read in `host` as the backend reads it, the key of the
+/// occurrence's event id); `None` for an invitation without a `UID`.
+pub fn invite_key(ics: &[u8], host: Tz) -> Option<String> {
+    let calendar = ical::parse(std::str::from_utf8(ics).ok()?).ok()?;
+    let part = calendar.children("VEVENT").next()?;
+    let uid = part.value("UID").filter(|uid| !uid.is_empty())?;
+    Some(match event::original_of(part, host) {
+        Some(original) => format!("{uid}\n{}", original.key()),
+        None => uid.to_string(),
+    })
+}
+
+/// The event id an invitation mail links to in the resource `held` at
+/// `href`: the occurrence the mail names when the resource holds it (a
+/// series that places it, or its override), else the resource's first
+/// override when it holds no master (an invitation to some occurrences
+/// only, whose overrides are all the cache holds of it), else the resource.
+fn linked(held: &Component, href: String, occurrence: Option<Original>, host: Tz) -> EventId {
+    let (master, overrides) = event::parts(held);
+    let overridden = |original: Original| {
+        overrides
+            .iter()
+            .any(|part| event::original_of(part, host) == Some(original))
+    };
+    let named =
+        occurrence.filter(|original| master.is_some_and(event::repeats) || overridden(*original));
+    let lone = || {
+        master
+            .is_none()
+            .then(|| {
+                overrides
+                    .first()
+                    .and_then(|part| event::original_of(part, host))
+            })
+            .flatten()
+    };
+    match named.or_else(lone) {
+        Some(original) => event::occurrence_id(&href, &original.key()),
+        None => href,
+    }
+}
+
 /// Whether `calendar` invites anybody: an `ATTENDEE` on any of its events.
 fn invites(calendar: &Component) -> bool {
     calendar
@@ -1139,12 +1184,18 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         Ok(schedules)
     }
 
-    /// The event whose `UID` is `uid`, the invitation mail's: a CalDAV
-    /// account's mail comes over IMAP, so `calendar_sync::invite_event`
-    /// asks under the `UID` its stored invitation carries, and every
-    /// calendar of the home is asked for it.
-    async fn event_for_message(&self, uid: &str) -> BackendResult<Option<EventId>> {
-        let uid = uid.trim();
+    /// The event an invitation mail stands for, by the key [`invite_key`]
+    /// reads from its stored invitation: a CalDAV account's mail comes over
+    /// IMAP, so `calendar_sync::invite_event` asks under the invitation's
+    /// `UID` and, for a mail about one occurrence, its `RECURRENCE-ID`.
+    /// Every calendar of the home is asked for the `UID`, and the mail links
+    /// to the occurrence it names, or to the resource's only occurrence when
+    /// the resource holds overrides alone, as Graph and EWS link to it.
+    async fn event_for_message(&self, key: &str) -> BackendResult<Option<EventId>> {
+        let (uid, occurrence) = match key.split_once('\n') {
+            Some((uid, occurrence)) => (uid.trim(), Original::of_key(occurrence.trim())),
+            None => (key.trim(), None),
+        };
         if uid.is_empty() {
             return Ok(None);
         }
@@ -1164,7 +1215,8 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
                     .children("VEVENT")
                     .any(|part| part.value("UID") == Some(uid))
                 {
-                    return Ok(Some(dav::path_of(&entry.href)));
+                    let href = dav::path_of(&entry.href);
+                    return Ok(Some(linked(&held, href, occurrence, self.host)));
                 }
             }
         }
