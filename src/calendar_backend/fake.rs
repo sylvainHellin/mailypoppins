@@ -1353,8 +1353,9 @@ impl CalendarBackend for FakeCalendarBackend {
     }
 
     /// The organizer's newer message written on the attendee's copy of
-    /// its `UID`: a cancellation marks it cancelled, an update takes its
-    /// summary, each at the message's `SEQUENCE`.
+    /// its `UID` that its `ORGANIZER` organizes: a cancellation marks it
+    /// cancelled, an update takes its summary, each at the message's
+    /// `SEQUENCE`.
     async fn apply_organizer_change(&self, ics: &[u8]) -> BackendResult<bool> {
         self.check_scope()?;
         if !self.owes_itip {
@@ -1372,6 +1373,12 @@ impl CalendarBackend for FakeCalendarBackend {
             .filter(|event| {
                 Some(&event.uid) == parsed.uid.as_ref()
                     && !event.is_organizer
+                    && event.organizer.as_ref().is_some_and(|organizer| {
+                        parsed
+                            .organizer
+                            .as_deref()
+                            .is_some_and(|named| organizer.email.eq_ignore_ascii_case(named))
+                    })
                     && event.sequence.unwrap_or(0) < parsed.sequence
             })
             .map(|event| {

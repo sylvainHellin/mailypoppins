@@ -286,10 +286,26 @@ pub async fn sync_account<B: CalendarBackend>(
 /// whose id a rebuilt store may give another mail.
 static HANDLED_ITIP: LazyLock<Mutex<HashSet<HandledItip>>> = LazyLock::new(Mutex::default);
 
-/// What tells one iTIP message from another: its account, `UID`,
-/// occurrence, replying attendee (empty for an organizer's), `METHOD`,
-/// `SEQUENCE` and `DTSTAMP`.
-type HandledItip = (String, String, Option<String>, String, String, u32, String);
+/// What the messages that came by mail compete for, the newest of each
+/// going to the backend: an event or occurrence, by its `UID` and the
+/// occurrence's key, and who speaks, the replying attendee or, for an
+/// organizer's update or cancellation, which compete with each other, its
+/// `ORGANIZER`. A message that names another organizer than the copy's
+/// thus never takes the place of the copy organizer's own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ItipSlot {
+    uid: String,
+    occurrence: Option<String>,
+    /// The replying attendee, lower-cased; empty for an organizer's.
+    replier: String,
+    /// The organizer an organizer's message names, lower-cased; empty for
+    /// a reply.
+    organizer: String,
+}
+
+/// What tells one iTIP message from another: its account, slot,
+/// `METHOD`, `SEQUENCE` and `DTSTAMP`.
+type HandledItip = (String, ItipSlot, String, u32, String);
 
 /// The mails whose sender does not speak for their iTIP message, by account
 /// and row, which the pass logged once this run of the daemon
@@ -362,7 +378,8 @@ fn sender_mismatch(invite: &crate::reconcile::InviteMessage, replier: &str) -> O
 /// folders `skipped` names (the account's Junk and Trash) and a mail whose
 /// sender does not speak for its message ([`sender_mismatch`]), which stays
 /// an invitation row and is logged once. The winner per event and
-/// occurrence, and per attendee for a reply, is the message of the highest
+/// occurrence, and per attendee for a reply or per organizer for an
+/// update or cancellation ([`ItipSlot`]), is the message of the highest
 /// `(SEQUENCE, DTSTAMP)`, and it goes to the backend only while the cache
 /// says it would change something: a reply while the cache shows that
 /// attendee of an event the user organizes in another status, an
@@ -381,9 +398,7 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
         return Ok(0);
     }
     let invites = crate::reconcile::load_invites(store, blobs, account);
-    // Keyed by UID, occurrence and the replying attendee, empty for an
-    // organizer's message, so its update and its cancellation compete.
-    let mut winners: HashMap<(String, Option<String>, String), &InviteMessage> = HashMap::new();
+    let mut winners: HashMap<ItipSlot, &InviteMessage> = HashMap::new();
     let taken = invites
         .iter()
         .filter(|invite| !invite.is_sent_copy() && !skipped.contains(&invite.mailbox));
@@ -412,23 +427,45 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
             }
             continue;
         }
-        let key = (uid.to_string(), invite.occurrence_key(), replier);
+        let organizer = if replier.is_empty() {
+            invite
+                .parsed
+                .organizer
+                .as_deref()
+                .unwrap_or_default()
+                .trim()
+                .to_lowercase()
+        } else {
+            String::new()
+        };
+        let slot = ItipSlot {
+            uid: uid.to_string(),
+            occurrence: invite.occurrence_key(),
+            replier,
+            organizer,
+        };
         let rank = |invite: &InviteMessage| (invite.parsed.sequence, invite.dtstamp().to_string());
         if winners
-            .get(&key)
+            .get(&slot)
             .is_none_or(|held| rank(invite) > rank(held))
         {
-            winners.insert(key, invite);
+            winners.insert(slot, invite);
         }
     }
     let mut applied = 0;
-    for ((uid, occurrence, replier), invite) in winners {
+    for (slot, invite) in winners {
+        let ItipSlot {
+            uid,
+            occurrence,
+            replier,
+            ..
+        } = &slot;
         let of_it = |event: &crate::calendar_model::Event| {
             occurrence.as_ref().is_none_or(|key| {
                 event.recurrence_id.as_deref().map(occurrence_key).as_ref() == Some(key)
             })
         };
-        let cached = cache::events_with_uid(store, account, &uid)?;
+        let cached = cache::events_with_uid(store, account, uid)?;
         let due = if replier.is_empty() {
             cached.iter().any(|event| {
                 !event.is_organizer
@@ -441,7 +478,7 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
                 event.is_organizer
                     && of_it(event)
                     && event.attendees.iter().any(|known| {
-                        known.email.eq_ignore_ascii_case(&replier)
+                        known.email.eq_ignore_ascii_case(replier)
                             && serde_json::to_value(known.status)
                                 .ok()
                                 .and_then(|word| word.as_str().map(str::to_string))
@@ -452,9 +489,7 @@ pub async fn apply_mailed_itip<B: CalendarBackend>(
         };
         let handled = (
             account.to_string(),
-            uid.clone(),
-            occurrence.clone(),
-            replier.clone(),
+            slot.clone(),
             invite.method(),
             invite.parsed.sequence,
             invite.dtstamp().to_string(),
@@ -1107,6 +1142,55 @@ mod tests {
             0
         );
         assert_eq!(fake.writes().len(), 1);
+    }
+
+    /// A message from somebody else than the copy's organizer, at a higher
+    /// SEQUENCE, does not hold the organizer's own update back: each
+    /// organizer's newest message competes on its own, so the rival's,
+    /// which the backend leaves alone, no longer wins the event's place and
+    /// keeps the genuine one out for the rest of the run (PERSO-348,
+    /// review).
+    #[tokio::test]
+    async fn a_rival_organizers_message_does_not_hold_back_the_organizers() {
+        use crate::calendar_backend::fake::RecordedWrite;
+        let (dir, store) = open();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+        let canned = FakeCalendarBackend::canned();
+        let mut theirs = event(&canned, "ev-meeting");
+        theirs.sequence = Some(1);
+        canned.put_event(theirs);
+        let fake = canned.not_scheduling();
+        sync_account(&store, &fake, "evoqs", at(1, 8))
+            .await
+            .unwrap();
+        let uid = "ev-meeting@example.com";
+        let rival = organizers("REQUEST", uid, 99, "20261101T090000Z", "Eve's").replace(
+            "ORGANIZER:mailto:ada@example.com",
+            "ORGANIZER:mailto:eve@example.com",
+        );
+        store_invite(&store, &blobs, "inbox", 1, "Eve <eve@example.com>", &rival);
+        store_invite(
+            &store,
+            &blobs,
+            "inbox",
+            2,
+            ADA,
+            &organizers("REQUEST", uid, 2, "20261101T080000Z", "Moved"),
+        );
+        for _ in 0..2 {
+            apply_mailed_itip(&store, &blobs, &fake, "evoqs", &[])
+                .await
+                .unwrap();
+        }
+        let taken = fake.writes();
+        assert!(
+            matches!(taken.as_slice(), [RecordedWrite::ApplyOrganizerChange { event, cancel: false }]
+                if event == "ev-meeting"),
+            "{taken:?}"
+        );
+        let held = fake.events();
+        let meeting = held.iter().find(|event| event.id == "ev-meeting").unwrap();
+        assert_eq!(meeting.summary, "Moved");
     }
 
     /// On a server that leaves the attendees' replies to the client (a
