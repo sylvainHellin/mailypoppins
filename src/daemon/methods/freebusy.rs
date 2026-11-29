@@ -16,7 +16,9 @@
 //!
 //! The refusals, before an operation starts: an account without a calendar
 //! backend (an iMIP-only account has no server to ask), a backend whose
-//! features lack `free-busy`, a range or an address list the server would
+//! features lack `free-busy`, an account whose synced calendars all say
+//! their server answers none (a CalDAV principal without a schedule outbox,
+//! PERSO-348), a range or an address list the server would
 //! refuse ([`crate::calendar_freebusy::resolve_query`]), all `-32602`; and a
 //! sign-in without the calendar scope, the re-login prompt as `-32603`. An
 //! address the server has no free/busy for is not a refusal: its schedule
@@ -47,7 +49,7 @@ use super::super::operations::{OperationHandle, OperationRegistry};
 use super::super::runtime::account::off_thread;
 use super::super::state::ConnectionId;
 use super::calendar::backend_error;
-use super::{invalid_params, only_params};
+use super::{invalid_params, only_params, server_error};
 
 /// The family's one method, an array of its own for the reason
 /// [`super::calendar::CALENDAR_VIEW_METHOD_SPECS`] is one.
@@ -140,6 +142,19 @@ pub fn plan(
         )));
     }
     super::account::ready_account(accounts, &name)?;
+    // A server that answers none says so through its calendars once they
+    // synced (a CalDAV principal without a schedule outbox, PERSO-348).
+    let store = crate::store::Store::open(crate::config::store_path(&name))
+        .map_err(|e| server_error(&name, &e))?;
+    let calendars = crate::store::calendar::list_calendars(&store, &name)
+        .map_err(|e| server_error(&name, &e))?;
+    if !calendars.is_empty() && calendars.iter().all(|c| !c.offers_free_busy) {
+        return Err(invalid_params(format!(
+            "The calendar server of {name} answers no free/busy for it: a CalDAV server does so \
+             only through the schedule outbox its principal names (RFC 6638), and this one names \
+             none"
+        )));
+    }
     preflight_scope(&account).map_err(|e| backend_error(&name, e))?;
     let query =
         resolve_query(&request, &account.own_address(), local_zone()).map_err(invalid_params)?;

@@ -51,6 +51,8 @@ struct State {
     /// The principal names its calendar home on this other host, as
     /// iCloud names a partition's.
     home_host: Option<&'static str>,
+    /// The principal names no schedule outbox, as Radicale's does.
+    no_outbox: bool,
     sent: Vec<DavRequest>,
 }
 
@@ -160,6 +162,11 @@ impl State {
                         ),
                     ),
                 ),
+                None if self.no_outbox => {
+                    let (before, rest) = PRINCIPAL.split_once("<C:schedule-outbox-URL").unwrap();
+                    let (_, after) = rest.split_once("</C:schedule-outbox-URL>").unwrap();
+                    answer(207, format!("{before}{after}"))
+                }
                 None => answer(207, PRINCIPAL),
             },
             ("PROPFIND", "/dav/assistant%40mailypoppins.com/") => answer(207, HOME),
@@ -409,6 +416,7 @@ async fn discovery_finds_the_home_and_lists_its_event_calendars() {
             can_edit: true,
             visible: true,
             online_meeting_providers: Vec::new(),
+            offers_free_busy: true,
         }]
     );
     let asked: Vec<(String, Option<&str>)> = server
@@ -1129,6 +1137,32 @@ async fn free_busy_asks_the_schedule_outbox() {
     assert!(body.contains("BEGIN:VFREEBUSY"));
     assert!(body.contains("ATTENDEE:mailto:absent@example.org"));
     assert!(body.contains("ORGANIZER:mailto:assistant@mailypoppins.com"));
+}
+
+/// A principal that names no schedule outbox (Radicale's) has no free/busy
+/// to ask: its calendars say so, which leaves `free-busy` out of their
+/// features, and a query is refused with the reason (PERSO-348).
+#[tokio::test]
+async fn a_principal_without_an_outbox_offers_no_free_busy() {
+    let server = Server::default();
+    server.state().no_outbox = true;
+    let backend = backend(&server);
+    let calendars = backend.list_calendars().await.unwrap();
+    assert!(
+        calendars.iter().all(|c| !c.offers_free_busy),
+        "{calendars:?}"
+    );
+    let query = FreeBusyQuery {
+        addresses: vec!["info@mailypoppins.com".into()],
+        window: CalendarWindow {
+            start: at(2026, 10, 28, 0, 0),
+            end: at(2026, 11, 5, 0, 0),
+        },
+        interval: 30,
+    };
+    let err = backend.free_busy(&query).await.unwrap_err().to_string();
+    assert!(err.contains("no schedule outbox"), "{err}");
+    assert!(server.sent().iter().all(|r| r.method != "POST"));
 }
 
 /// An invitation mail is linked to its server event by its UID.

@@ -68,6 +68,12 @@ pub struct Calendar {
     /// for a meeting link without a word.
     #[serde(default)]
     pub online_meeting_providers: Vec<OnlineMeetingProvider>,
+    /// Whether the server answers free/busy for the account: false on a
+    /// CalDAV server whose principal names no schedule outbox (RFC 6638),
+    /// as Radicale's, whose calendars then leave `free-busy` out of their
+    /// features.
+    #[serde(default = "default_true")]
+    pub offers_free_busy: bool,
 }
 
 impl Calendar {

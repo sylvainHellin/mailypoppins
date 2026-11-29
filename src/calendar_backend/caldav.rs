@@ -58,7 +58,10 @@
 //! on a server that schedules it refuses a meeting the user organizes, whose
 //! removal the server sends its attendees as a cancellation whatever the
 //! request asks (RFC 6638 3.2.1.3, Zimbra 2026-11-29).
-//! Free/busy is a `VFREEBUSY` request to the schedule outbox (RFC 6638 5).
+//! Free/busy is a `VFREEBUSY` request to the schedule outbox (RFC 6638 5);
+//! a principal that names none (Radicale's) has the calendars say so
+//! ([`Calendar::offers_free_busy`]), which leaves `free-busy` out of their
+//! features.
 //!
 //! What [`FEATURES`] leaves out: an online meeting (no server link to
 //! make), proposing a new time (no CalDAV server mp was checked against
@@ -363,8 +366,9 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
         }
     }
 
-    /// The calendar `entry` of the home's listing is, when it holds events.
-    fn calendar_of(&self, entry: &Entry) -> Option<Calendar> {
+    /// The calendar `entry` of the home's listing is, when it holds events;
+    /// it answers free/busy when the principal names a schedule outbox.
+    fn calendar_of(&self, found: &Found, entry: &Entry) -> Option<Calendar> {
         if !entry.kinds("resourcetype").iter().any(|k| k == "calendar") {
             return None;
         }
@@ -400,6 +404,7 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
             can_edit,
             visible: true,
             online_meeting_providers: Vec::new(),
+            offers_free_busy: found.outbox.is_some(),
         })
     }
 
@@ -752,8 +757,10 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
         let default = entries
             .iter()
             .find_map(|entry| entry.href_in("schedule-default-calendar-URL"));
-        let mut calendars: Vec<Calendar> =
-            entries.iter().filter_map(|e| self.calendar_of(e)).collect();
+        let mut calendars: Vec<Calendar> = entries
+            .iter()
+            .filter_map(|e| self.calendar_of(found, e))
+            .collect();
         let at = default
             .and_then(|default| {
                 calendars

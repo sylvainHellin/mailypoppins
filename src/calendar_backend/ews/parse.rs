@@ -261,6 +261,7 @@ pub fn calendar_of(account: &str, folder: &Folder, default_id: Option<&str>) -> 
         can_edit: folder.can_create.unwrap_or(true),
         visible: true,
         online_meeting_providers: Vec::new(),
+        offers_free_busy: true,
     }
 }
 
@@ -277,6 +278,7 @@ pub fn delegate_calendar_of(account: &str, address: &str, folder: &Folder) -> Ca
         can_edit: folder.can_create.unwrap_or(false),
         visible: true,
         online_meeting_providers: Vec::new(),
+        offers_free_busy: true,
     }
 }
 

@@ -272,6 +272,64 @@ async fn calendar_freebusy_refuses_before_an_operation_starts() {
     );
 }
 
+/// A server that answers no free/busy for the account (a CalDAV principal
+/// that names no schedule outbox, as Radicale's) leaves `free-busy` out of
+/// its calendars' features once they synced, and `calendar.freebusy` is
+/// refused with the reason before an operation starts (PERSO-348).
+#[tokio::test]
+async fn a_server_without_free_busy_leaves_it_out_and_refuses_the_query() {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(tmp.path());
+    let mut spec: Value = serde_json::from_str(&fake_spec_free_busy(
+        &tmp.path().join("calendar.jsonl"),
+        false,
+        true,
+    ))
+    .unwrap();
+    for calendar in spec["calendars"].as_array_mut().unwrap() {
+        calendar["offers_free_busy"] = false.into();
+    }
+    let spec = spec.to_string();
+    let slice = Slice {
+        daemon: Some(DaemonFixture::start_with(
+            tmp.path(),
+            None,
+            &[(FAKE_CALENDAR_ENV, spec.as_str())],
+        )),
+        tmp,
+    };
+    let mut conn = slice.connect().await;
+    let rebuilt = call(&mut conn, "calendar.rebuild", json!({"account": SERVER})).await;
+    settled(&mut conn, &rebuilt).await;
+    let listed = call(&mut conn, "calendar.list", json!({"account": SERVER})).await;
+    let server: Vec<&Value> = listed["calendars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["backend"] != "none")
+        .collect();
+    assert!(!server.is_empty(), "{listed}");
+    for calendar in server {
+        assert!(
+            !calendar["features"]
+                .as_array()
+                .unwrap()
+                .contains(&"free-busy".into()),
+            "{calendar}"
+        );
+    }
+    let refused = call_err(&mut conn, "calendar.freebusy", day_params(&[ADA])).await;
+    assert_eq!(
+        (refused.code, refused.message.as_str()),
+        (
+            -32602,
+            "The calendar server of evoqs answers no free/busy for it: a CalDAV server does so \
+             only through the schedule outbox its principal names (RFC 6638), and this one names \
+             none"
+        )
+    );
+}
+
 /// A sign-in without the calendar scope is the re-login prompt, before an
 /// operation starts.
 #[tokio::test]

@@ -414,6 +414,7 @@ impl FakeCalendarBackend {
             can_edit: true,
             visible: true,
             online_meeting_providers: vec![OnlineMeetingProvider::TeamsForBusiness],
+            offers_free_busy: true,
         };
         let base = |id: &str, calendar: &str, summary: &str, time: EventTime| Event {
             account: "evoqs".into(),

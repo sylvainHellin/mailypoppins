@@ -399,11 +399,16 @@ pub fn features(account: &AccountConfig) -> Vec<CalendarFeature> {
 /// What `calendar` of `account` lets a client do: the backend's
 /// [`features`], less [`CalendarFeature::OnlineMeeting`] on a calendar that
 /// offers no Teams meeting ([`Calendar::offers_teams`]), since Graph drops a
-/// meeting request there without a word.
+/// meeting request there without a word, and less
+/// [`CalendarFeature::FreeBusy`] on one whose server answers none
+/// ([`Calendar::offers_free_busy`]).
 pub fn calendar_features(account: &AccountConfig, calendar: &Calendar) -> Vec<CalendarFeature> {
     let mut features = features(account);
     if !calendar.offers_teams() {
         features.retain(|feature| *feature != CalendarFeature::OnlineMeeting);
+    }
+    if !calendar.offers_free_busy {
+        features.retain(|feature| *feature != CalendarFeature::FreeBusy);
     }
     features
 }
