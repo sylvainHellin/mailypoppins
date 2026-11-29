@@ -43,7 +43,7 @@ jobs:
   create-release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Extract release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -105,7 +105,7 @@ jobs:
             features: vendored-openssl
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -160,7 +160,7 @@ jobs:
       run:
         working-directory: clients/desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -246,7 +246,7 @@ jobs:
     needs: desktop-macos
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Check the tag against the root crate's version
         # pnpm bundle stamps the app with the root Cargo.toml version, and
         # the updater compares latest.json's version with it, so a tag
@@ -315,7 +315,7 @@ jobs:
       - name: Skip when TAP_DEPLOY_KEY is not configured
         if: env.TAP_DEPLOY_KEY == ''
         run: echo "::notice::TAP_DEPLOY_KEY not set; skipping Homebrew tap update."
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: env.TAP_DEPLOY_KEY != ''
       - name: Load tap deploy key into ssh-agent
         if: env.TAP_DEPLOY_KEY != ''
