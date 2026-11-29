@@ -129,7 +129,8 @@ impl CaldavToken {
 struct Found {
     /// The calendar home's path.
     home: String,
-    /// The schedule outbox's path, when the principal names one.
+    /// The schedule outbox's path, or its URL on another host, when the
+    /// principal names one.
     outbox: Option<String>,
     me: Me,
     /// The server schedules (RFC 6638).
@@ -181,6 +182,20 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
     /// The absolute URL of `href`.
     fn url_of(&self, href: &str) -> BackendResult<String> {
         Ok(dav::resolve(&self.url, href)?)
+    }
+
+    /// The path of `href` when it names the configured URL's host, as a
+    /// path or an absolute URL; the host it names otherwise.
+    fn on_its_host(&self, href: &str) -> Result<String, String> {
+        let host = |url: &str| {
+            reqwest::Url::parse(url.trim())
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+        };
+        match (host(href), host(&self.url)) {
+            (Some(theirs), Some(ours)) if theirs != ours => Err(theirs),
+            _ => Ok(dav::path_of(href)),
+        }
     }
 
     /// Send `request` for `what`, a seam failure as the error a client shows.
@@ -264,19 +279,31 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
             let (entries, _) = Self::entries(&answer, "the principal's PROPFIND")?;
             if let Some(entry) = entries.first() {
                 home = home.or_else(|| entry.href_in("calendar-home-set"));
+                // One on another host stays a URL, which the transport
+                // refuses with that host's name when free/busy asks it.
                 outbox = entry
                     .href_in("schedule-outbox-URL")
-                    .map(|h| dav::path_of(&h));
+                    .map(|h| self.on_its_host(&h).unwrap_or(h));
                 addresses = entry.hrefs_in("calendar-user-address-set");
             }
         }
-        let home = home.map(|h| dav::path_of(&h)).ok_or_else(|| {
+        let home = home.ok_or_else(|| {
             anyhow!(
                 "the CalDAV server at {} names no calendar home for {} (calendar-home-set, \
                  found through its principal or /.well-known/caldav); set url in \
                  [accounts.caldav] to the calendar home",
                 self.url,
                 self.username
+            )
+        })?;
+        let home = self.on_its_host(&home).map_err(|host| {
+            anyhow!(
+                "the CalDAV server at {} keeps the calendars of {} on {host}, where mp sends \
+                 the password only when the configuration names that host; set \
+                 [accounts.caldav] url to {}",
+                self.url,
+                self.username,
+                home.trim()
             )
         })?;
         if !classes.contains(AUTO_SCHEDULE) {

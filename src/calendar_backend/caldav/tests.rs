@@ -45,6 +45,9 @@ struct State {
     root_status: u16,
     /// Every request a 401.
     refuse: bool,
+    /// The principal names its calendar home on this other host, as
+    /// iCloud names a partition's.
+    home_host: Option<&'static str>,
     sent: Vec<DavRequest>,
 }
 
@@ -143,9 +146,19 @@ impl State {
         match (request.method, path.as_str()) {
             ("PROPFIND", "/") if self.root_status != 0 => answer(self.root_status, ""),
             ("PROPFIND", "/" | "/.well-known/caldav") => answer(207, ROOT),
-            ("PROPFIND", "/principals/users/assistant%40mailypoppins.com/") => {
-                answer(207, PRINCIPAL)
-            }
+            ("PROPFIND", "/principals/users/assistant%40mailypoppins.com/") => match self.home_host
+            {
+                Some(host) => answer(
+                    207,
+                    PRINCIPAL.replace(
+                        "<D:href>/dav/assistant%40mailypoppins.com/</D:href>",
+                        &format!(
+                            "<D:href>https://{host}/dav/assistant%40mailypoppins.com/</D:href>"
+                        ),
+                    ),
+                ),
+                None => answer(207, PRINCIPAL),
+            },
             ("PROPFIND", "/dav/assistant%40mailypoppins.com/") => answer(207, HOME),
             ("PROPFIND", CAL) => {
                 let sync = if self.sync_collection {
@@ -413,6 +426,32 @@ async fn the_well_known_path_follows_a_url_that_names_nothing() {
     assert_eq!(
         server.sent_since(0)[..2],
         ["PROPFIND /", "PROPFIND /.well-known/caldav"]
+    );
+}
+
+/// A calendar home on another host than the configured URL's is refused
+/// with the host to configure: the password goes to the configured host
+/// only, and asking that host for the home's path would answer 404s.
+#[tokio::test]
+async fn a_calendar_home_on_another_host_is_refused_with_its_host() {
+    let server = Server::default();
+    server.state().home_host = Some("p52-caldav.icloud.com");
+    let err = backend(&server)
+        .list_calendars()
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("p52-caldav.icloud.com") && err.contains("[accounts.caldav] url"),
+        "{err}"
+    );
+    assert!(
+        server
+            .sent()
+            .iter()
+            .all(|r| !dav::same_href(&r.url, "/dav/assistant%40mailypoppins.com/")),
+        "{:?}",
+        server.sent_since(0)
     );
 }
 
