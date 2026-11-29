@@ -645,8 +645,10 @@ pub struct MailedChange {
 
 impl MailedChange {
     /// The change `ics` carries, which `sender` mailed, by its `METHOD`
-    /// and its first `VEVENT`; `None` for any other method, or a message
-    /// without a `UID` or an `ORGANIZER`.
+    /// and its series' master wherever the message lists it, a change of
+    /// the whole series, else its first `VEVENT`, a change of the
+    /// occurrence it is about alone; `None` for any other method, or a
+    /// message without a `UID` or an `ORGANIZER`.
     pub fn of(ics: &[u8], sender: &str, host: Tz) -> Option<Self> {
         let calendar = ical::parse(std::str::from_utf8(ics).ok()?).ok()?;
         let cancel = match calendar.value("METHOD")?.to_ascii_uppercase().as_str() {
@@ -654,7 +656,10 @@ impl MailedChange {
             "REQUEST" => false,
             _ => return None,
         };
-        let part = calendar.children("VEVENT").next()?;
+        let part = calendar
+            .children("VEVENT")
+            .find(|part| part.prop("RECURRENCE-ID").is_none())
+            .or_else(|| calendar.children("VEVENT").next())?;
         Some(MailedChange {
             uid: part.value("UID").filter(|uid| !uid.is_empty())?.to_string(),
             cancel,
@@ -674,7 +679,8 @@ impl MailedChange {
 /// user's alarms and adding the message's `VTIMEZONE`s; a cancellation
 /// marks every event of the copy, or the occurrence's override,
 /// `STATUS:CANCELLED` at the message's `SEQUENCE`. Only the message's
-/// events of its first event's `UID` and `ORGANIZER` come in. An event
+/// events of the `UID` and `ORGANIZER` it was read by come in, and of an
+/// occurrence's change only that occurrence's override. An event
 /// organized by the user or by somebody else than the message's organizer,
 /// one that neither its organizer nor the address its `ORGANIZER` names as
 /// its `SENT-BY` mailed the message for, or one whose `SEQUENCE` is not
@@ -748,13 +754,16 @@ pub fn take_organizer_change(
         }
     }
     // Only the events of the UID and the organizer checked against the
-    // copy, and against the mail's sender before it came here.
+    // copy, and of an occurrence's change its override alone.
     let checked = |part: &&Component| {
         part.value("UID") == Some(change.uid.as_str())
             && part
                 .prop("ORGANIZER")
                 .and_then(Property::address)
                 .is_some_and(|organizer| organizer.eq_ignore_ascii_case(&change.organizer))
+            && change
+                .original
+                .is_none_or(|original| original_of(part, host) == Some(original))
     };
     for part in change.calendar.children("VEVENT").filter(checked) {
         let mut part = part.clone();

@@ -117,11 +117,23 @@ pub fn parse_ics(bytes: &[u8]) -> Option<ParsedEvent> {
         .property_value("METHOD")
         .map(|m| m.trim().to_uppercase());
 
-    // First VEVENT in the VCALENDAR (v1: whole-series, no per-occurrence).
-    let event = calendar.components.iter().find_map(|c| match c {
-        CalendarComponent::Event(e) => Some(e),
-        _ => None,
-    })?;
+    // The series' master when the payload holds it, wherever it is listed,
+    // as the reply to it answers the whole series
+    // (`invite::reply_context_from_ics`); else its first VEVENT, an
+    // occurrence it is about alone.
+    let events: Vec<_> = calendar
+        .components
+        .iter()
+        .filter_map(|c| match c {
+            CalendarComponent::Event(e) => Some(e),
+            _ => None,
+        })
+        .collect();
+    let event = events
+        .iter()
+        .find(|e| e.properties().get("RECURRENCE-ID").is_none())
+        .or_else(|| events.first())
+        .copied()?;
 
     let uid = event.get_uid().map(|s| s.to_string());
     let recurrence_id = event
@@ -662,5 +674,29 @@ END:VCALENDAR\r
             Some("2026-07-20T14:00:00+02:00"),
             "the zoned form keeps its own offset, as DTSTART does"
         );
+    }
+
+    /// A REQUEST that lists an occurrence's override before the series'
+    /// master is about the series, as its reply answers it: the payload is
+    /// read from the master wherever it is listed; one about an occurrence
+    /// alone is still read from that occurrence (PERSO-348, review).
+    #[test]
+    fn a_request_listing_an_override_first_reads_as_its_series() {
+        let override_ = "BEGIN:VEVENT\r\nUID:series@x\r\nSEQUENCE:2\r\n\
+                         RECURRENCE-ID:20260721T120000Z\r\nDTSTART:20260721T150000Z\r\n\
+                         SUMMARY:one moved\r\nEND:VEVENT\r\n";
+        let master = "BEGIN:VEVENT\r\nUID:series@x\r\nSEQUENCE:2\r\n\
+                      DTSTART:20260720T120000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\n\
+                      SUMMARY:the series\r\nEND:VEVENT\r\n";
+        let request = |events: &str| {
+            format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\n{events}END:VCALENDAR\r\n")
+        };
+        let series = parse_ics(request(&format!("{override_}{master}")).as_bytes()).unwrap();
+        assert_eq!(series.recurrence_id, None);
+        assert_eq!(series.summary.as_deref(), Some("the series"));
+        assert!(series.recurrence.is_some());
+        let alone = parse_ics(request(override_).as_bytes()).unwrap();
+        assert_eq!(alone.recurrence_id.as_deref(), Some("2026-07-21T12:00:00Z"));
+        assert_eq!(alone.summary.as_deref(), Some("one moved"));
     }
 }

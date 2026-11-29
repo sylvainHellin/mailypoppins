@@ -2027,6 +2027,89 @@ async fn only_whom_the_copy_names_may_mail_its_organizers_changes() {
     assert!(server.ics(&path).contains("PARTSTAT=ACCEPTED"));
 }
 
+/// The override of occurrence `rid` of the event `uid` as an organizer's
+/// message lists it, at `sequence`, starting at `start`, titled `summary`.
+fn mailed_override(uid: &str, sequence: u32, rid: &str, start: &str, summary: &str) -> String {
+    format!(
+        "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261201T120000Z\r\nSEQUENCE:{sequence}\r\n\
+         RECURRENCE-ID:{rid}\r\nSUMMARY:{summary}\r\nDTSTART:{start}\r\n\
+         ORGANIZER;CN=Info:mailto:info@mailypoppins.com\r\n\
+         ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:assistant@mailypoppins.com\r\n\
+         END:VEVENT\r\n"
+    )
+}
+
+/// An organizer's update that lists an occurrence's override before the
+/// series' master is an update of the whole series, read from the master
+/// wherever the message lists it: the copy ends with one master, the
+/// message's, beside its override. A message about occurrences alone
+/// brings in the override of the occurrence it is about, and no other
+/// (PERSO-348, review).
+#[tokio::test]
+async fn a_mailed_update_is_read_from_its_master_wherever_it_lists_it() {
+    let server = Server::default();
+    let series = |uid: &str| {
+        invitation(uid).replace(
+            "SUMMARY:their meeting\r\n",
+            "SUMMARY:their meeting\r\nSEQUENCE:1\r\nRRULE:FREQ=DAILY;COUNT=3\r\n",
+        )
+    };
+    let path = server.put("i.ics", &series("i"));
+    let backend = mailing(&server);
+    let moved = mailed_override(
+        "i",
+        2,
+        "20261223T030000Z",
+        "20261223T050000Z",
+        "their meeting, one moved",
+    );
+    let mail = organizers_mail("REQUEST", "i", 2, "", "RRULE:FREQ=DAILY;COUNT=3\r\n").replacen(
+        "BEGIN:VEVENT\r\n",
+        &format!("{moved}BEGIN:VEVENT\r\n"),
+        1,
+    );
+    assert!(backend
+        .apply_organizer_change(mail.as_bytes(), "info@mailypoppins.com")
+        .await
+        .unwrap());
+    let held = server.ics(&path);
+    assert_eq!(held.matches("BEGIN:VEVENT").count(), 2, "{held}");
+    assert_eq!(held.matches("RECURRENCE-ID").count(), 1, "{held}");
+    assert!(held.contains("SUMMARY:their meeting, moved\r\n"), "{held}");
+    assert!(
+        held.contains("SUMMARY:their meeting, one moved\r\n"),
+        "{held}"
+    );
+
+    let path = server.put("j.ics", &series("j"));
+    let first = mailed_override(
+        "j",
+        2,
+        "20261223T020000Z",
+        "20261223T050000Z",
+        "the second day, moved",
+    );
+    let other = mailed_override(
+        "j",
+        2,
+        "20261224T020000Z",
+        "20261224T050000Z",
+        "the third day, moved",
+    );
+    let mail = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nMETHOD:REQUEST\r\n\
+         {first}{other}END:VCALENDAR\r\n"
+    );
+    assert!(backend
+        .apply_organizer_change(mail.as_bytes(), "info@mailypoppins.com")
+        .await
+        .unwrap());
+    let held = server.ics(&path);
+    assert_eq!(held.matches("BEGIN:VEVENT").count(), 2, "{held}");
+    assert!(held.contains("SUMMARY:the second day, moved\r\n"), "{held}");
+    assert!(!held.contains("the third day"), "{held}");
+}
+
 /// The token a sync hands the engine is the backend's JSON; one it cannot
 /// read starts a baseline.
 #[tokio::test]
