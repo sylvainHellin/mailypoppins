@@ -948,7 +948,8 @@ fn plan_update(
             "Nothing to change: name at least one field of the event",
         ));
     }
-    if !event.is_organizer && !attendee_may_change(&patch) {
+    // An attendee changes only their own copy's reminder and show-as.
+    if !event.is_organizer && !patch.only_own_copy() {
         return Err(invalid_params(ORGANIZER_ONLY_REFUSAL));
     }
     if patch.online_meeting == Some(false) {
@@ -983,18 +984,6 @@ fn plan_update(
 /// The refusal of an attendee's change to anything but their own copy's
 /// reminder and show-as.
 pub const ORGANIZER_ONLY_REFUSAL: &str = "Only the organizer can change this event";
-
-/// Whether an attendee may make `patch` on their copy of a meeting: the
-/// reminder and the show-as are the attendee's own, the rest the
-/// organizer's.
-fn attendee_may_change(patch: &EventPatch) -> bool {
-    let own = EventPatch {
-        reminder: patch.reminder,
-        show_as: patch.show_as,
-        ..Default::default()
-    };
-    &own == patch
-}
 
 /// The refusal of a Teams meeting on `calendar`, which offers none.
 fn no_teams_refusal(account: &AccountConfig, calendar: &Calendar) -> RpcError {
@@ -3666,23 +3655,6 @@ mod tests {
             assert_eq!(spec.cancel_scope, CancelScope::Durable, "{}", spec.name);
             assert_eq!(spec.since, 1, "{}", spec.name);
         }
-    }
-
-    /// An attendee may change their own copy's reminder and show-as, and
-    /// nothing else.
-    #[test]
-    fn an_attendee_changes_only_the_reminder_and_show_as() {
-        let own = EventPatch {
-            reminder: Some(None),
-            show_as: Some(crate::calendar_model::ShowAs::Free),
-            ..Default::default()
-        };
-        assert!(attendee_may_change(&own));
-        let renamed = EventPatch {
-            summary: Some("Mine now".into()),
-            ..own
-        };
-        assert!(!attendee_may_change(&renamed));
     }
 
     /// The server calendar's arrays are in method-name order, and its

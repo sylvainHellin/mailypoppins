@@ -301,6 +301,19 @@ impl EventPatch {
     pub fn is_empty(&self) -> bool {
         self == &EventPatch::default()
     }
+
+    /// Whether the patch changes only what each copy of a meeting keeps
+    /// for itself, its reminder and its show-as: an attendee may change
+    /// them on its copy, and the organizer's change of them on its own
+    /// tells nobody and makes no new version of the meeting.
+    pub fn only_own_copy(&self) -> bool {
+        let own = EventPatch {
+            reminder: self.reminder,
+            show_as: self.show_as,
+            ..Default::default()
+        };
+        &own == self
+    }
 }
 
 /// The [`EventInput`] a client's `event.create` names, or the sentence that
@@ -916,6 +929,24 @@ where
 
 #[cfg(test)]
 mod tests {
+    /// The reminder and the show-as are each copy's own, and nothing else
+    /// is.
+    #[test]
+    fn only_the_reminder_and_show_as_are_a_copys_own() {
+        let own = super::EventPatch {
+            reminder: Some(None),
+            show_as: Some(crate::calendar_model::ShowAs::Free),
+            ..Default::default()
+        };
+        assert!(own.only_own_copy());
+        assert!(super::EventPatch::default().only_own_copy());
+        let renamed = super::EventPatch {
+            summary: Some("Mine now".into()),
+            ..own
+        };
+        assert!(!renamed.only_own_copy());
+    }
+
     use super::*;
     use chrono::{TimeZone, Utc};
     use serde_json::json;

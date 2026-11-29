@@ -1492,6 +1492,47 @@ async fn an_update_owes_the_new_version_and_the_uninvitation() {
     assert!(backend.take_owed().is_empty());
 }
 
+/// The organizer's change of its own reminder or show-as on a meeting
+/// tells nobody: its SEQUENCE stays, so no attendee's earlier answer turns
+/// stale and a scheduling server sees no new version, nothing is owed on
+/// a server that does not schedule, and an account without SMTP is not
+/// refused it there (PERSO-348, review).
+#[tokio::test]
+async fn the_organizers_own_reminder_or_show_as_tells_nobody() {
+    let own_changes = [
+        EventPatch {
+            reminder: Some(Some(30)),
+            ..Default::default()
+        },
+        EventPatch {
+            show_as: Some(ShowAs::Free),
+            ..Default::default()
+        },
+    ];
+    for (no_auto_schedule, smtp) in [(false, false), (true, true), (true, false)] {
+        let server = Server::default();
+        server.state().no_auto_schedule = no_auto_schedule;
+        let path = server.put("m.ics", &meeting("m", ""));
+        let backend = backend(&server).with_smtp(smtp);
+        calendar(&backend).await;
+        for patch in &own_changes {
+            backend.update_event(CAL, &path, patch).await.unwrap();
+            let held = server.ics(&path);
+            assert!(
+                held.contains("SEQUENCE:0\r\n"),
+                "auto-schedule {}, smtp {smtp}: {held}",
+                !no_auto_schedule
+            );
+            assert!(backend.take_owed().is_empty());
+        }
+        let held = server.ics(&path);
+        assert!(
+            held.contains(":-PT30M\r\n") && held.contains("TRANSP:TRANSPARENT"),
+            "{held}"
+        );
+    }
+}
+
 /// A change to one occurrence owes its override alone, named by its
 /// RECURRENCE-ID in the form of the master's DTSTART.
 #[tokio::test]

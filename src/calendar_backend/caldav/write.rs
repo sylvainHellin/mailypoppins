@@ -879,7 +879,13 @@ fn apply(
         let time = event::time_of(part, host)?;
         part.set(Property::new("RRULE", rrule_of(rule, &time)));
     }
-    stamp(part, me, now);
+    if patch.only_own_copy() {
+        // The copy's own alarm and free/busy: no new version for anybody,
+        // so no attendee's answer turns stale.
+        part.set(Property::new("DTSTAMP", ical::utc_value(now)));
+    } else {
+        stamp(part, me, now);
+    }
     Ok(())
 }
 

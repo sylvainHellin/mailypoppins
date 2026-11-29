@@ -1222,7 +1222,10 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         let mut owed = Vec::new();
         let written = self
             .edit(href, false, |held| {
-                let tells = adds_attendees || tells_attendees(held, &found.me);
+                // The reminder and the show-as are the copy's own, whoever
+                // organizes it.
+                let tells =
+                    !patch.only_own_copy() && (adds_attendees || tells_attendees(held, &found.me));
                 let before = self.mails_itip(&found, tells)?.then(|| held.clone());
                 match original {
                     Some(original) => {
