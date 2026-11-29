@@ -96,7 +96,9 @@ fn no_address() -> anyhow::Error {
 
 /// Change the master of `calendar` as `patch` says: the single event, or
 /// the whole series. A new time for a series drops its overrides and
-/// `EXDATE`s, which named occurrences of the old times.
+/// `EXDATE`s, which named occurrences of the old times; any other change
+/// reaches each override in the fields it still shares with the master
+/// ([`following`]), so an occurrence keeps only what was changed on it.
 pub fn patch_master(
     calendar: &mut Component,
     patch: &EventPatch,
@@ -106,21 +108,95 @@ pub fn patch_master(
 ) -> Result<()> {
     let at = master_index(calendar)?;
     let mut part = calendar.components.remove(at);
+    let before = part.clone();
     let retimed = match &patch.time {
         Some(time) => event::time_of(&part, host).map_or(true, |held| held != *time),
         None => false,
     };
-    let result = apply(calendar, &mut part, patch, organizer, host, now);
+    apply(calendar, &mut part, patch, organizer, host, now)?;
     if retimed && event::repeats(&part) {
         part.remove("EXDATE");
         calendar
             .components
             .retain(|c| !(c.name == "VEVENT" && c.prop("RECURRENCE-ID").is_some()));
     }
+    for index in 0..calendar.components.len() {
+        let held = &calendar.components[index];
+        if held.name != "VEVENT" || held.prop("RECURRENCE-ID").is_none() {
+            continue;
+        }
+        let follow = following(&before, held, patch);
+        if follow.is_empty() {
+            continue;
+        }
+        let mut part = calendar.components.remove(index);
+        let result = apply(calendar, &mut part, &follow, organizer, host, now);
+        calendar.components.insert(index, part);
+        result?;
+    }
     calendar
         .components
         .insert(at.min(calendar.components.len()), part);
-    result
+    Ok(())
+}
+
+/// The part of a series change `patch` the override `held` follows: each
+/// field whose value on `held` is the one the master had before the change
+/// (`master`), its time and rule left out, which an occurrence keeps.
+fn following(master: &Component, held: &Component, patch: &EventPatch) -> EventPatch {
+    let shares = |read: &dyn Fn(&Component) -> Vec<String>| read(master) == read(held);
+    let texts = |names: &'static [&'static str]| {
+        move |part: &Component| -> Vec<String> {
+            names
+                .iter()
+                .map(|name| part.text(name).unwrap_or_default())
+                .collect()
+        }
+    };
+    let values = |names: &'static [&'static str]| {
+        move |part: &Component| -> Vec<String> {
+            names
+                .iter()
+                .map(|name| part.value(name).unwrap_or_default().to_string())
+                .collect()
+        }
+    };
+    let attendees = |part: &Component| -> Vec<String> {
+        let mut found: Vec<String> = part
+            .props("ATTENDEE")
+            .filter_map(Property::address)
+            .map(|address| address.to_ascii_lowercase())
+            .collect();
+        found.sort();
+        found
+    };
+    let alarms = |part: &Component| -> Vec<String> {
+        part.children("VALARM").map(Component::to_ics).collect()
+    };
+    EventPatch {
+        summary: patch
+            .summary
+            .clone()
+            .filter(|_| shares(&texts(&["SUMMARY"]))),
+        location: patch
+            .location
+            .clone()
+            .filter(|_| shares(&texts(&["LOCATION"]))),
+        body: patch
+            .body
+            .clone()
+            .filter(|_| shares(&texts(&["DESCRIPTION"]))),
+        attendees: patch.attendees.clone().filter(|_| shares(&attendees)),
+        reminder: patch.reminder.filter(|_| shares(&alarms)),
+        show_as: patch
+            .show_as
+            .filter(|_| shares(&values(&["TRANSP", "X-MICROSOFT-CDO-BUSYSTATUS"]))),
+        sensitivity: patch.sensitivity.filter(|_| shares(&values(&["CLASS"]))),
+        allow_new_time_proposals: patch
+            .allow_new_time_proposals
+            .filter(|_| shares(&values(&["X-MICROSOFT-DISALLOW-COUNTER"]))),
+        ..Default::default()
+    }
 }
 
 /// Change the occurrence `original` of `calendar`'s series as `patch`
@@ -147,38 +223,45 @@ pub fn patch_occurrence(
 }
 
 /// Take the occurrence `original` out of `calendar`'s series: an `EXDATE`
-/// on the master and its override gone, the master's `SEQUENCE` raised.
+/// on the master, unless one names it already (Zimbra turns a cancelled
+/// override into one), and its override gone, the master's `SEQUENCE`
+/// raised.
 pub fn exclude(calendar: &mut Component, original: Original, host: Tz, now: DateTime<Utc>) {
     calendar.components.retain(|c| {
         !(c.name == "VEVENT" && original_of(c, host).is_some_and(|held| held == original))
     });
     if let Ok(at) = master_index(calendar) {
         let master = &mut calendar.components[at];
-        let exdate = in_form_of(master, "EXDATE", original);
-        master.properties.push(exdate);
+        let excluded = master
+            .props("EXDATE")
+            .flat_map(DateValue::list_of)
+            .any(|value| Original::of_value(&value, host) == original);
+        if !excluded {
+            let exdate = in_form_of(master, "EXDATE", original);
+            master.properties.push(exdate);
+        }
         bump(master, now);
     }
 }
 
-/// Mark the event of `calendar`, or its occurrence `original` through its
-/// override, `STATUS:CANCELLED` with `comment`, its `SEQUENCE` raised: the
-/// update a scheduling server tells the attendees with the comment in it,
-/// before the event or the occurrence is taken out.
-pub fn mark_cancelled(
+/// Write `comment` as the `COMMENT` of the event of `calendar`, or of its
+/// occurrence `original` through its override, changing nothing else: the
+/// CANCEL a scheduling server sends when the event or the occurrence is
+/// then taken out is built from the stored copy and carries it (Zimbra,
+/// 2026-11-29). Neither `STATUS:CANCELLED`, which made Zimbra drop the
+/// event without telling anybody, nor a raised `SEQUENCE`, which would send
+/// an update first.
+pub fn comment_cancel(
     calendar: &mut Component,
     original: Option<Original>,
-    comment: Option<&str>,
+    comment: &str,
     host: Tz,
-    now: DateTime<Utc>,
 ) -> Result<()> {
     let at = match original {
         Some(original) => override_index(calendar, original, host)?,
         None => master_index(calendar)?,
     };
-    let part = &mut calendar.components[at];
-    part.set(Property::new("STATUS", "CANCELLED"));
-    part.set_text("COMMENT", comment);
-    bump(part, now);
+    calendar.components[at].set_text("COMMENT", Some(comment));
     Ok(())
 }
 
@@ -969,11 +1052,13 @@ mod tests {
         assert_eq!(overrides[0].value("SEQUENCE"), Some("1"));
     }
 
-    /// A cancel with a comment marks the event, or the occurrence through
-    /// its override, cancelled with the comment, as an update the
-    /// attendees' clients read by its raised SEQUENCE.
+    /// A cancel's comment is written as the `COMMENT` of the event, or of
+    /// its occurrence through the override, and nothing else changes: no
+    /// `STATUS:CANCELLED` (Zimbra drops such an event without telling
+    /// anybody) and no raised `SEQUENCE` (no update goes out), so the
+    /// CANCEL the server sends when the event is taken out carries it.
     #[test]
-    fn a_cancel_marks_the_event_or_its_occurrence_cancelled_with_the_comment() {
+    fn a_cancel_comment_is_written_without_cancelling_or_updating() {
         let now = at(2026, 11, 28, 22, 0);
         let mut single = new_calendar(
             &input(),
@@ -984,13 +1069,13 @@ mod tests {
             now,
         )
         .unwrap();
-        mark_cancelled(&mut single, None, Some("Off, sorry"), berlin(), now).unwrap();
+        comment_cancel(&mut single, None, "Off, sorry", berlin()).unwrap();
         let (master, _) = parts(&single);
         let master = master.unwrap();
-        assert_eq!(master.value("STATUS"), Some("CANCELLED"));
         assert_eq!(master.text("COMMENT").as_deref(), Some("Off, sorry"));
-        assert_eq!(master.value("SEQUENCE"), Some("1"));
-        assert!(read(&single).events[0].cancelled);
+        assert_eq!(master.value("STATUS"), None);
+        assert_eq!(master.value("SEQUENCE"), Some("0"));
+        assert!(!read(&single).events[0].cancelled);
 
         let mut input = input();
         input.recurrence = Some(Recurrence {
@@ -1015,24 +1100,76 @@ mod tests {
         )
         .unwrap();
         let second = Original::At(at(2026, 12, 23, 2, 0));
-        mark_cancelled(
-            &mut series,
-            Some(second),
-            Some("Not this one"),
-            berlin(),
-            now,
-        )
-        .unwrap();
+        comment_cancel(&mut series, Some(second), "Not this one", berlin()).unwrap();
         let (master, overrides) = parts(&series);
-        assert_eq!(master.unwrap().value("STATUS"), None);
+        assert_eq!(master.unwrap().text("COMMENT"), None);
         assert_eq!(overrides.len(), 1);
-        assert_eq!(overrides[0].value("STATUS"), Some("CANCELLED"));
         assert_eq!(
             overrides[0].text("COMMENT").as_deref(),
             Some("Not this one")
         );
-        let cancelled: Vec<bool> = read(&series).events.iter().map(|e| e.cancelled).collect();
-        assert_eq!(cancelled, [false, true, false]);
+        assert_eq!(overrides[0].value("STATUS"), None);
+        assert_eq!(overrides[0].value("SEQUENCE"), Some("0"));
+        exclude(&mut series, second, berlin(), now);
+        assert!(parts(&series).1.is_empty());
+    }
+
+    /// A change to the whole series reaches each override in every field
+    /// the override still shares with the master, and leaves the fields an
+    /// occurrence changed on its own.
+    #[test]
+    fn a_series_change_reaches_the_overrides_where_they_follow_the_master() {
+        let mut calendar = ical::parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:weekly\r\n\
+             DTSTART:20261222T020000Z\r\nDTEND:20261222T023000Z\r\n\
+             RRULE:FREQ=DAILY;COUNT=3\r\nSEQUENCE:1\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:x\r\nRECURRENCE-ID:20261223T020000Z\r\n\
+             SUMMARY:moved\r\nDTSTART:20261223T023000Z\r\nDTEND:20261223T025000Z\r\n\
+             SEQUENCE:1\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+        .unwrap();
+        let patch = EventPatch {
+            summary: Some("renamed".into()),
+            location: Some(Some("Room C".into())),
+            ..Default::default()
+        };
+        patch_master(
+            &mut calendar,
+            &patch,
+            None,
+            berlin(),
+            at(2026, 11, 29, 1, 0),
+        )
+        .unwrap();
+        let (master, overrides) = parts(&calendar);
+        assert_eq!(master.unwrap().text("SUMMARY").as_deref(), Some("renamed"));
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].text("LOCATION").as_deref(), Some("Room C"));
+        assert_eq!(overrides[0].text("SUMMARY").as_deref(), Some("moved"));
+        assert_eq!(overrides[0].value("DTSTART"), Some("20261223T023000Z"));
+        assert_eq!(overrides[0].value("SEQUENCE"), Some("2"));
+    }
+
+    /// An occurrence an EXDATE already takes out (Zimbra turns a cancelled
+    /// override into one) is not excluded twice.
+    #[test]
+    fn an_occurrence_already_excluded_gets_no_second_exdate() {
+        let mut calendar = ical::parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\n\
+             DTSTART;TZID=Europe/Berlin:20261222T030000\r\n\
+             DTEND;TZID=Europe/Berlin:20261222T033000\r\nRRULE:FREQ=DAILY;COUNT=3\r\n\
+             EXDATE;TZID=\"Europe/Berlin\":20261224T030000\r\nSEQUENCE:1\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+        .unwrap();
+        exclude(
+            &mut calendar,
+            Original::At(at(2026, 12, 24, 2, 0)),
+            berlin(),
+            at(2026, 11, 28, 22, 0),
+        );
+        let (master, _) = parts(&calendar);
+        assert_eq!(master.unwrap().props("EXDATE").count(), 1);
     }
 
     /// A new time for a whole series drops the overrides and EXDATEs that

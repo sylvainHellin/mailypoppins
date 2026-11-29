@@ -655,9 +655,10 @@ async fn an_update_writes_over_the_etag_it_read() {
 }
 
 /// A cancel deletes the meeting, the server telling its attendees; with a
-/// comment it first marks the meeting cancelled with the comment. An
-/// occurrence is taken out by an EXDATE. A meeting already gone counts as
-/// cancelled.
+/// comment it first writes the comment, unchanged otherwise, so the CANCEL
+/// the server builds from the stored copy carries it (Zimbra, 2026-11-29).
+/// An occurrence is taken out by an EXDATE. A meeting already gone counts
+/// as cancelled.
 #[tokio::test]
 async fn a_cancel_removes_the_meeting_or_its_occurrence() {
     let server = Server::default();
@@ -683,7 +684,9 @@ async fn a_cancel_removes_the_meeting_or_its_occurrence() {
     let put = &server.sent()[from + 1];
     assert_eq!(put.method, "PUT");
     let body = &put.body.as_ref().unwrap().1;
-    assert!(body.contains("STATUS:CANCELLED") && body.contains("COMMENT:Off\\, sorry"));
+    assert!(body.contains("COMMENT:Off\\, sorry"), "{body}");
+    assert!(!body.contains("STATUS:CANCELLED"), "{body}");
+    assert!(body.contains("SEQUENCE:0"), "{body}");
     assert_eq!(server.sent_since(from)[2], format!("DELETE {with_comment}"));
 
     backend

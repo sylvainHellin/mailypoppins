@@ -41,9 +41,15 @@
 //! A write reads the resource with its etag and puts it back changed with
 //! `If-Match`, read again once when someone changed it meanwhile; a create
 //! puts a new resource named by its transaction id with `If-None-Match: *`,
-//! so a retry whose first try landed finds it rather than making a second.
-//! A cancel with a comment first marks the meeting cancelled with the
-//! comment, then removes it; a delete asks the server not to reply
+//! so a retry whose first try landed writes to the same resource and never
+//! makes a second: a server that honours the header refuses it (412) and the
+//! retry adopts what is there, and one that ignores it (Zimbra answered 201,
+//! 2026-11-29) writes the same event over itself.
+//! A cancel with a comment first writes the comment into the meeting, and
+//! nothing else, then removes it, so the CANCEL the server builds from the
+//! stored copy carries it (marking the meeting `STATUS:CANCELLED` instead
+//! made Zimbra drop it without telling anybody); a delete asks the server
+//! not to reply
 //! (`Schedule-Reply: F`). Free/busy is a `VFREEBUSY` request to the schedule
 //! outbox (RFC 6638 5).
 //!
@@ -987,23 +993,17 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         let original = key.and_then(Original::of_key);
         let comment = comment.as_deref().map(str::trim).filter(|c| !c.is_empty());
         let now = Utc::now();
-        let mut marked = None;
+        let mut commented = None;
         if let Some(comment) = comment {
             let Some(etag) = self
                 .edit(href, |held| {
-                    Ok(write::mark_cancelled(
-                        held,
-                        original,
-                        Some(comment),
-                        self.host,
-                        now,
-                    )?)
+                    Ok(write::comment_cancel(held, original, comment, self.host)?)
                 })
                 .await?
             else {
                 return Ok(());
             };
-            marked = Some(etag);
+            commented = Some(etag);
         }
         match original {
             Some(original) => {
@@ -1014,7 +1014,7 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
                 .await?;
             }
             None => {
-                let etag = match marked {
+                let etag = match commented {
                     Some(etag) => etag,
                     None => match self.get(href).await? {
                         Some((_, etag)) => etag,
