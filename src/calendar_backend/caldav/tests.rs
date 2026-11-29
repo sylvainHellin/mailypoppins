@@ -33,6 +33,12 @@ struct State {
     /// and the path each write touched.
     sync_collection: bool,
     changes: Vec<(u32, String)>,
+    /// The most members one sync-collection answer names before it is cut
+    /// short with a 507 on the collection (RFC 6578 3.6).
+    sync_limit: Option<usize>,
+    /// The status a sync-collection with a token answers (the token is
+    /// taken when 0).
+    sync_status: u16,
     /// `calendar-auto-schedule` left out of the `DAV` header.
     no_auto_schedule: bool,
     /// The status of the PROPFIND on the configured URL (207 when 0).
@@ -161,22 +167,35 @@ impl State {
                 if !self.sync_collection {
                     return answer(403, REFUSED_SYNC);
                 }
+                if self.sync_status != 0 && body.contains("tok-") {
+                    return answer(self.sync_status, REFUSED_SYNC);
+                }
                 let from: u32 = body
                     .split("tok-")
                     .nth(1)
                     .and_then(|rest| rest.split('<').next())
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(0);
-                let mut touched: Vec<&String> = self
+                let mut touched: Vec<(u32, &String)> = self
                     .changes
                     .iter()
                     .filter(|(tag, _)| *tag > from)
-                    .map(|(_, path)| path)
+                    .map(|(tag, path)| (*tag, path))
                     .collect();
-                touched.dedup();
+                touched.dedup_by(|a, b| a.1 == b.1);
+                let mut token = self.ctag;
+                let mut cut = String::new();
+                if let Some(limit) = self.sync_limit.filter(|limit| touched.len() > *limit) {
+                    touched.truncate(limit);
+                    token = touched.last().map_or(from, |(tag, _)| *tag);
+                    cut = format!(
+                        "<d:response><d:href>{CAL}</d:href>\
+                         <d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>"
+                    );
+                }
                 let entries: String = touched
                     .iter()
-                    .map(|path| match self.resources.get(*path) {
+                    .map(|(_, path)| match self.resources.get(*path) {
                         Some((etag, _)) => data_entry(path, *etag, None),
                         None => format!(
                             "<d:response><d:href>{path}</d:href>\
@@ -187,8 +206,8 @@ impl State {
                 answer(
                     207,
                     multi(
-                        &entries,
-                        &format!("<d:sync-token>tok-{}</d:sync-token>", self.ctag),
+                        &format!("{entries}{cut}"),
+                        &format!("<d:sync-token>tok-{token}</d:sync-token>"),
                     ),
                 )
             }
@@ -509,6 +528,68 @@ async fn sync_collection_is_followed_where_the_server_offers_it() {
         .unwrap()
         .1
         .contains("<d:sync-token>tok-"));
+}
+
+/// A sync-collection answer the server cut short (a 507 on the collection,
+/// RFC 6578 3.6) hands over a token from part of the way, and the next
+/// sync goes on from it though the ctag has not moved since, until the
+/// server names every change.
+#[tokio::test]
+async fn a_truncated_sync_collection_goes_on_at_the_next_sync() {
+    let server = Server::default();
+    server.state().sync_collection = true;
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let first = backend
+        .sync_window(&calendar, window(), None)
+        .await
+        .unwrap();
+    let a = server.put("a.ics", &single("a", "a", 22));
+    let b = server.put("b.ics", &single("b", "b", 23));
+    server.state().sync_limit = Some(1);
+    let next = backend
+        .sync_window(&calendar, window(), first.token)
+        .await
+        .unwrap();
+    let ids: Vec<&str> = next.upserts.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, [a.as_str()]);
+    let rest = backend
+        .sync_window(&calendar, window(), next.token)
+        .await
+        .unwrap();
+    assert_eq!(rest.path.as_deref(), Some("sync-collection"));
+    let ids: Vec<&str> = rest.upserts.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, [b.as_str()]);
+    let settled = backend
+        .sync_window(&calendar, window(), rest.token)
+        .await
+        .unwrap();
+    assert_eq!(settled.path.as_deref(), Some("ctag"));
+}
+
+/// A server that no longer takes the sync token (403 with its
+/// `valid-sync-token` precondition, RFC 6578 3.2) is synced afresh: a
+/// baseline over the window.
+#[tokio::test]
+async fn a_refused_sync_token_falls_back_to_a_baseline() {
+    let server = Server::default();
+    server.state().sync_collection = true;
+    server.put("a.ics", &single("a", "a", 22));
+    let backend = backend(&server);
+    let calendar = calendar(&backend).await;
+    let first = backend
+        .sync_window(&calendar, window(), None)
+        .await
+        .unwrap();
+    server.put("b.ics", &single("b", "b", 23));
+    server.state().sync_status = 403;
+    let next = backend
+        .sync_window(&calendar, window(), first.token)
+        .await
+        .unwrap();
+    assert!(next.full_resync);
+    assert_eq!(next.path.as_deref(), Some("calendar-query"));
+    assert_eq!(next.upserts.len(), 2);
 }
 
 /// A create puts a new resource named by the transaction id, refusing to

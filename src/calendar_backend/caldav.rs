@@ -548,7 +548,8 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
     }
 
     /// What changed since `sync_token` by sync-collection (RFC 6578);
-    /// `None` when the server no longer takes the token.
+    /// `None` when the server no longer takes the token. An answer the
+    /// server cut short leaves the rest to the next sync.
     async fn by_collection(
         &self,
         found: &Found,
@@ -570,9 +571,11 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
             ..Default::default()
         };
         let mut changed = Vec::new();
+        let mut cut_short = false;
         for entry in entries {
             let href = dav::path_of(&entry.href);
             if dav::same_href(&href, calendar) {
+                cut_short |= entry.status == Some(507);
                 continue;
             }
             if entry.status == Some(404) {
@@ -585,9 +588,12 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
         // is taken as one the cache may hold.
         self.read_changed(found, calendar, changed, |_| true, window, &mut result)
             .await?;
+        // An answer cut short (RFC 6578 3.6) names the changes up to its
+        // token only: the ctag is left out, so the next sync goes on from
+        // the token rather than stopping at a ctag that has not moved.
         result.token = Some(
             CaldavToken {
-                ctag: state.ctag.clone(),
+                ctag: state.ctag.clone().filter(|_| !cut_short),
                 sync_token: next.or_else(|| state.sync_token.clone()),
                 etags: BTreeMap::new(),
             }
