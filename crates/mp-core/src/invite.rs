@@ -511,7 +511,8 @@ pub struct ReplyContext {
     /// express the span as `DTSTART` + `DURATION` instead of `DTEND`).
     pub duration: Option<Property>,
     /// The invite's `RECURRENCE-ID`, cloned verbatim: a REQUEST about one
-    /// occurrence of a series is answered for that occurrence.
+    /// occurrence of a series alone, holding no master, is answered for
+    /// that occurrence.
     pub recurrence_id: Option<Property>,
 }
 
@@ -546,13 +547,22 @@ pub fn reply_context_from_ics(bytes: &[u8]) -> Result<ReplyContext> {
         None => return Err(anyhow!("Sidecar .ics has no METHOD (not an iMIP invite)")),
     }
 
-    let event = calendar
+    // The series' master when the REQUEST holds it, wherever it is
+    // listed, which answers the whole series; else its first event, an
+    // occurrence it invites to alone, which is answered for that one.
+    let events: Vec<_> = calendar
         .components
         .iter()
-        .find_map(|c| match c {
+        .filter_map(|c| match c {
             CalendarComponent::Event(e) => Some(e),
             _ => None,
         })
+        .collect();
+    let event = events
+        .iter()
+        .find(|e| e.properties().get("RECURRENCE-ID").is_none())
+        .or_else(|| events.first())
+        .copied()
         .ok_or_else(|| anyhow!("Sidecar .ics has no VEVENT"))?;
 
     let uid = event
@@ -740,8 +750,8 @@ fn cn_param(name: &str) -> Option<String> {
 /// Exchange/Outlook reject a REPLY without it ("Invalid ICAL element:
 /// DTSTART"); echoing the invite's value mirrors what Outlook itself sends.
 /// The invite's `RECURRENCE-ID` is echoed too, so a REQUEST about one
-/// occurrence is answered for it; an invitation to the whole series has none
-/// and is answered for the whole series (D6). No `RSVP` parameter on a REPLY attendee (that lives on the REQUEST).
+/// occurrence alone is answered for it; a REQUEST that holds the series'
+/// master, wherever it lists it, is answered for the whole series (D6). No `RSVP` parameter on a REPLY attendee (that lives on the REQUEST).
 /// Renders to `.ics` bytes routed to the `ORGANIZER`.
 pub fn build_reply_ics(
     ctx: &ReplyContext,
@@ -1462,6 +1472,31 @@ END:VCALENDAR\r
         );
         assert!(
             ics.contains("DTSTART;TZID=Europe/Berlin:20260720T160000\r\n"),
+            "ics=\n{ics}"
+        );
+    }
+
+    /// A REQUEST that holds the series' master answers the series, even
+    /// when it lists an override before the master: the REPLY echoes no
+    /// `RECURRENCE-ID` and carries the master's `DTSTART` (PERSO-348,
+    /// review).
+    #[test]
+    fn build_reply_ics_answers_the_series_a_request_holds_the_master_of() {
+        let override_first = RECEIVED_REQUEST_TZID.replace(
+            "BEGIN:VEVENT\r\n",
+            "BEGIN:VEVENT\r\nUID:tzid-uid@outlook.com\r\nSEQUENCE:1\r\n\
+             RECURRENCE-ID;TZID=Europe/Berlin:20260727T140000\r\n\
+             DTSTART;TZID=Europe/Berlin:20260727T160000\r\n\
+             DTEND;TZID=Europe/Berlin:20260727T170000\r\n\
+             ORGANIZER;CN=Chair:mailto:chair@tum.de\r\n\
+             ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.com\r\n\
+             END:VEVENT\r\nBEGIN:VEVENT\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n",
+        );
+        let ctx = reply_context_from_ics(override_first.as_bytes()).unwrap();
+        let ics = unfold(&build_reply_ics(&ctx, "me@example.com", None, Rsvp::Accepted).unwrap());
+        assert!(!ics.contains("RECURRENCE-ID"), "ics=\n{ics}");
+        assert!(
+            ics.contains("DTSTART;TZID=Europe/Berlin:20260720T140000\r\n"),
             "ics=\n{ics}"
         );
     }
