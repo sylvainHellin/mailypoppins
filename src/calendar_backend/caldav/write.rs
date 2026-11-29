@@ -245,12 +245,14 @@ pub fn exclude(calendar: &mut Component, original: Original, host: Tz, now: Date
 }
 
 /// Write `comment` as the `COMMENT` of the event of `calendar`, or of its
-/// occurrence `original` through its override, changing nothing else: the
-/// CANCEL a scheduling server sends when the event or the occurrence is
-/// then taken out is built from the stored copy and carries it (Zimbra,
-/// 2026-11-29). Neither `STATUS:CANCELLED`, which made Zimbra drop the
-/// event without telling anybody, nor a raised `SEQUENCE`, which would send
-/// an update first.
+/// occurrence `original` through the override the series holds for it,
+/// changing nothing else: the CANCEL a scheduling server sends when the
+/// event or the occurrence is then taken out is built from the stored copy
+/// and carries it (Zimbra, 2026-11-29). Neither `STATUS:CANCELLED`, which
+/// made Zimbra drop the event without telling anybody, nor a raised
+/// `SEQUENCE`, which would send an update first. An occurrence without an
+/// override is refused: making one is a change the server mails the
+/// attendees as an update before the cancellation.
 pub fn comment_cancel(
     calendar: &mut Component,
     original: Option<Original>,
@@ -258,7 +260,13 @@ pub fn comment_cancel(
     host: Tz,
 ) -> Result<()> {
     let at = match original {
-        Some(original) => override_index(calendar, original, host)?,
+        Some(original) => held_override(calendar, original, host).ok_or_else(|| {
+            anyhow!(
+                "the CalDAV server cannot carry a comment on the cancellation of this one \
+                 occurrence without first mailing the attendees an update of it, so cancel it \
+                 without a comment"
+            )
+        })?,
         None => master_index(calendar)?,
     };
     calendar.components[at].set_text("COMMENT", Some(comment));
@@ -343,12 +351,17 @@ fn master_index(calendar: &Component) -> Result<usize> {
         .ok_or_else(|| anyhow!("the resource holds no master event"))
 }
 
+/// The index of the override `calendar` holds for `original`.
+fn held_override(calendar: &Component, original: Original, host: Tz) -> Option<usize> {
+    calendar.components.iter().position(|c| {
+        c.name == "VEVENT" && original_of(c, host).is_some_and(|held| held == original)
+    })
+}
+
 /// The index of the override of `original`, made from the master and
 /// appended when there is none.
 fn override_index(calendar: &mut Component, original: Original, host: Tz) -> Result<usize> {
-    if let Some(at) = calendar.components.iter().position(|c| {
-        c.name == "VEVENT" && original_of(c, host).is_some_and(|held| held == original)
-    }) {
+    if let Some(at) = held_override(calendar, original, host) {
         return Ok(at);
     }
     let (master, _) = parts(calendar);
@@ -1109,6 +1122,23 @@ mod tests {
         )
         .unwrap();
         let second = Original::At(at(2026, 12, 23, 2, 0));
+        // No override to carry it: making one would mail an update first.
+        let untouched = series.clone();
+        assert!(comment_cancel(&mut series, Some(second), "Not this one", berlin()).is_err());
+        assert_eq!(series, untouched);
+        let patch = EventPatch {
+            summary: Some("moved".into()),
+            ..Default::default()
+        };
+        patch_occurrence(
+            &mut series,
+            second,
+            &patch,
+            Some("assistant@mailypoppins.com"),
+            berlin(),
+            now,
+        )
+        .unwrap();
         comment_cancel(&mut series, Some(second), "Not this one", berlin()).unwrap();
         let (master, overrides) = parts(&series);
         assert_eq!(master.unwrap().text("COMMENT"), None);
@@ -1118,7 +1148,7 @@ mod tests {
             Some("Not this one")
         );
         assert_eq!(overrides[0].value("STATUS"), None);
-        assert_eq!(overrides[0].value("SEQUENCE"), Some("0"));
+        assert_eq!(overrides[0].value("SEQUENCE"), Some("1"));
         exclude(&mut series, second, berlin(), now);
         assert!(parts(&series).1.is_empty());
     }

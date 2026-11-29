@@ -696,6 +696,66 @@ async fn a_cancel_removes_the_meeting_or_its_occurrence() {
     assert!(server.ics(&series).contains("EXDATE:20261223T020000Z"));
 }
 
+/// A comment on the cancel of one occurrence goes only into the override
+/// the series already holds for it: making one first would mail the
+/// attendees an update of the occurrence before its cancellation (Zimbra
+/// sent a REQUEST and then the CANCELs, 2026-11-29), so without one the
+/// cancel is refused before anything is written.
+#[tokio::test]
+async fn an_occurrence_cancel_carries_a_comment_only_through_its_override() {
+    let server = Server::default();
+    let series = server.put("r.ics", &meeting("r", "RRULE:FREQ=DAILY;COUNT=3\r\n"));
+    let backend = backend(&server);
+    calendar(&backend).await;
+    let before = server.ics(&series);
+    let from = server.sent().len();
+    let err = backend
+        .cancel_event(
+            &format!("{series}#20261223T020000Z"),
+            Some("Not this one".into()),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("cancel it without a comment"), "{err}");
+    assert!(
+        server.sent()[from..]
+            .iter()
+            .all(|r| r.method != "PUT" && r.method != "DELETE"),
+        "{:?}",
+        server.sent_since(from)
+    );
+    assert_eq!(server.ics(&series), before);
+
+    let moved = format!("{series}#20261224T020000Z");
+    backend
+        .update_event(
+            CAL,
+            &moved,
+            &EventPatch {
+                summary: Some("mp test moved".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let from = server.sent().len();
+    backend
+        .cancel_event(&moved, Some("Not this one".into()))
+        .await
+        .unwrap();
+    let puts: Vec<String> = server.sent()[from..]
+        .iter()
+        .filter(|r| r.method == "PUT")
+        .map(|r| r.body.as_ref().unwrap().1.clone())
+        .collect();
+    assert_eq!(puts.len(), 2);
+    assert!(puts[0].contains("COMMENT:Not this one"), "{}", puts[0]);
+    let ics = server.ics(&series);
+    assert!(ics.contains("EXDATE:20261224T020000Z"), "{ics}");
+    assert!(!ics.contains("RECURRENCE-ID"), "{ics}");
+}
+
 /// A delete removes the resource without a reply to anybody
 /// (`Schedule-Reply: F`), an occurrence by an EXDATE; one already gone
 /// counts as deleted.

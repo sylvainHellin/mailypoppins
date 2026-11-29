@@ -45,13 +45,14 @@
 //! makes a second: a server that honours the header refuses it (412) and the
 //! retry adopts what is there, and one that ignores it (Zimbra answered 201,
 //! 2026-11-29) writes the same event over itself.
-//! A cancel with a comment first writes the comment into the meeting, and
-//! nothing else, then removes it, so the CANCEL the server builds from the
-//! stored copy carries it (marking the meeting `STATUS:CANCELLED` instead
-//! made Zimbra drop it without telling anybody); a delete asks the server
-//! not to reply
-//! (`Schedule-Reply: F`). Free/busy is a `VFREEBUSY` request to the schedule
-//! outbox (RFC 6638 5).
+//! A cancel with a comment first writes the comment into the meeting, or
+//! into the override of the occurrence, and nothing else, then removes it,
+//! so the CANCEL the server builds from the stored copy carries it (marking
+//! the meeting `STATUS:CANCELLED` instead made Zimbra drop it without
+//! telling anybody); an occurrence the series holds no override for is
+//! refused a comment, since making the override would mail an update
+//! first. A delete asks the server not to reply (`Schedule-Reply: F`).
+//! Free/busy is a `VFREEBUSY` request to the schedule outbox (RFC 6638 5).
 //!
 //! What [`FEATURES`] leaves out: an online meeting (no server link to
 //! make), proposing a new time (no CalDAV server mp was checked against
