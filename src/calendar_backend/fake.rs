@@ -182,6 +182,13 @@ pub enum RecordedWrite {
         event: String,
         until: DateTime<Utc>,
     },
+    /// An attendee's reply that came by mail, applied to the organizer's
+    /// copy ([`CalendarBackend::apply_reply`]).
+    ApplyReply {
+        event: String,
+        attendee: String,
+        status: ResponseStatus,
+    },
 }
 
 /// What [`FAKE_CALENDAR_ENV`] holds.
@@ -356,6 +363,12 @@ impl FakeCalendarBackend {
     pub fn with_message_event(mut self, message_id: &str, event: &str) -> Self {
         self.message_events
             .insert(message_id.to_string(), event.to_string());
+        self
+    }
+
+    /// A server that does not schedule, as the spec's `owes_itip` makes it.
+    pub fn not_scheduling(mut self) -> Self {
+        self.owes_itip = true;
         self
     }
 
@@ -1224,6 +1237,54 @@ impl CalendarBackend for FakeCalendarBackend {
                 },
             )
             .collect())
+    }
+
+    async fn applies_replies(&self) -> BackendResult<bool> {
+        Ok(self.owes_itip)
+    }
+
+    /// The replying attendee's status written on each event the user
+    /// organizes with the reply's `UID` that shows them otherwise, as the
+    /// fake's events carry no `SEQUENCE` to compare.
+    async fn apply_reply(&self, ics: &[u8]) -> BackendResult<bool> {
+        self.check_scope()?;
+        if !self.owes_itip {
+            return Ok(false);
+        }
+        let Some(parsed) = crate::calendar::parse_ics(ics) else {
+            return Ok(false);
+        };
+        let (Some(uid), Some(replied)) = (parsed.uid, parsed.attendees.first()) else {
+            return Ok(false);
+        };
+        let Ok(status) =
+            serde_json::from_value::<ResponseStatus>(serde_json::json!(replied.status))
+        else {
+            return Ok(false);
+        };
+        let changed: Vec<Event> = self
+            .state()
+            .events
+            .iter()
+            .filter(|event| event.uid == uid && event.is_organizer)
+            .filter_map(|event| {
+                let mut event = event.clone();
+                let attendee = event.attendees.iter_mut().find(|a| {
+                    a.email.eq_ignore_ascii_case(&replied.address) && a.status != status
+                })?;
+                attendee.status = status;
+                Some(event)
+            })
+            .collect();
+        for event in &changed {
+            self.put_event(event.clone());
+            self.record_write(RecordedWrite::ApplyReply {
+                event: event.id.clone(),
+                attendee: replied.address.clone(),
+                status,
+            })?;
+        }
+        Ok(!changed.is_empty())
     }
 
     fn take_owed(&self) -> Vec<OwedItip> {

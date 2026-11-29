@@ -350,6 +350,26 @@ pub trait CalendarBackend {
     fn take_owed(&self) -> Vec<OwedItip> {
         Vec::new()
     }
+
+    /// Whether the attendees' replies that come by mail are the client's to
+    /// apply to the organizer's copies ([`CalendarBackend::apply_reply`]):
+    /// on a server that does not schedule (a CalDAV one without
+    /// `calendar-auto-schedule`, PERSO-348), which never sees them. A server
+    /// that schedules applies them itself.
+    fn applies_replies(&self) -> impl Future<Output = BackendResult<bool>> + Send {
+        async { Ok(false) }
+    }
+
+    /// Apply an attendee's iTIP reply that came by mail, the stored
+    /// invitation's `ics`, to the organizer's copy on the server: the
+    /// attendee's `PARTSTAT` on the event or the occurrence it names, by its
+    /// `UID` and `RECURRENCE-ID`. Whether it changed the copy: not for a
+    /// reply older than the copy's `SEQUENCE`, one already applied, one
+    /// from somebody the copy does not invite, or one about an event the
+    /// user does not organize.
+    fn apply_reply(&self, _ics: &[u8]) -> impl Future<Output = BackendResult<bool>> + Send {
+        async { Ok(false) }
+    }
 }
 
 /// Which backend serves an account's calendar, decided without a network
@@ -700,6 +720,24 @@ impl CalendarBackend for AccountBackend {
             AccountBackend::Graph(b) => b.take_owed(),
             AccountBackend::Ews(b) => b.take_owed(),
             AccountBackend::Caldav(b) => b.take_owed(),
+        }
+    }
+
+    async fn applies_replies(&self) -> BackendResult<bool> {
+        match self {
+            AccountBackend::Fake(b) => b.applies_replies().await,
+            AccountBackend::Graph(b) => b.applies_replies().await,
+            AccountBackend::Ews(b) => b.applies_replies().await,
+            AccountBackend::Caldav(b) => b.applies_replies().await,
+        }
+    }
+
+    async fn apply_reply(&self, ics: &[u8]) -> BackendResult<bool> {
+        match self {
+            AccountBackend::Fake(b) => b.apply_reply(ics).await,
+            AccountBackend::Graph(b) => b.apply_reply(ics).await,
+            AccountBackend::Ews(b) => b.apply_reply(ics).await,
+            AccountBackend::Caldav(b) => b.apply_reply(ics).await,
         }
     }
 }

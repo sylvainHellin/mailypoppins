@@ -1,7 +1,8 @@
 //! The writes of the CalDAV backend as changes to a resource's `VCALENDAR`
 //! (PERSO-257): a new event built from an [`EventInput`], a patch to the
 //! master or to one occurrence's override, an occurrence taken out by an
-//! `EXDATE`, and the attendee's answer as its `PARTSTAT`.
+//! `EXDATE`, the attendee's answer as its `PARTSTAT`, and on the
+//! organizer's copy the `PARTSTAT` of an attendee whose reply came by mail.
 //!
 //! A change keeps every property and component it does not mean to touch
 //! as the server wrote them, so the copy sent back is the server's own with
@@ -530,6 +531,91 @@ pub fn answer(
         }
     }
     Ok(())
+}
+
+/// An attendee's reply that came by mail, as the organizer's copy takes it
+/// ([`take_reply`]).
+pub struct MailedReply {
+    pub uid: String,
+    /// The occurrence it answers; `None` for the whole event.
+    pub original: Option<Original>,
+    pub attendee: String,
+    pub partstat: String,
+    pub sequence: u32,
+}
+
+impl MailedReply {
+    /// The reply `ics` carries: its first `VEVENT` and the first attendee
+    /// of it, the one who replies (RFC 5546 3.2.3); `None` when it lacks a
+    /// `UID`, an attendee or a `PARTSTAT`.
+    pub fn of(ics: &[u8], host: Tz) -> Option<Self> {
+        let calendar = ical::parse(std::str::from_utf8(ics).ok()?).ok()?;
+        let part = calendar.children("VEVENT").next()?;
+        let uid = part.value("UID").filter(|uid| !uid.is_empty())?.to_string();
+        let attendee = part.prop("ATTENDEE")?;
+        Some(MailedReply {
+            uid,
+            original: original_of(part, host),
+            attendee: attendee.address()?,
+            partstat: attendee.param("PARTSTAT")?.to_ascii_uppercase(),
+            sequence: super::itip::sequence_of(part),
+        })
+    }
+}
+
+/// Write `reply` into the organizer's copy `calendar`: the attendee's
+/// `PARTSTAT` on every event of the resource for a reply to the whole
+/// event, or on the override of the occurrence it answers, made from the
+/// master when there is none yet. An event the user does not organize, that
+/// does not invite the attendee, that holds the answer already, or whose
+/// `SEQUENCE` is above the reply's, a reply to a version that no longer
+/// exists (RFC 5546 2.1.5), is left as it is. Whether anything changed.
+pub fn take_reply(calendar: &mut Component, reply: &MailedReply, me: &Me, host: Tz) -> bool {
+    let takes = |part: &Component| {
+        let organized = part
+            .prop("ORGANIZER")
+            .and_then(Property::address)
+            .is_some_and(|address| me.is(&address));
+        let stale = super::itip::sequence_of(part) > reply.sequence;
+        organized
+            && !stale
+            && part.props("ATTENDEE").any(|p| {
+                p.address()
+                    .is_some_and(|address| address.eq_ignore_ascii_case(&reply.attendee))
+                    && !p
+                        .param("PARTSTAT")
+                        .is_some_and(|held| held.eq_ignore_ascii_case(&reply.partstat))
+            })
+    };
+    let targets: Vec<usize> = match reply.original {
+        None => (0..calendar.components.len())
+            .filter(|at| {
+                let part = &calendar.components[*at];
+                part.name == "VEVENT" && takes(part)
+            })
+            .collect(),
+        Some(original) => match held_override(calendar, original, host) {
+            Some(at) if takes(&calendar.components[at]) => vec![at],
+            Some(_) => Vec::new(),
+            // A series that places the occurrence and takes the reply:
+            // the override made for it from the master.
+            None if parts(calendar).0.is_some_and(takes) => {
+                override_index(calendar, original, host).map_or_else(|_| Vec::new(), |at| vec![at])
+            }
+            None => Vec::new(),
+        },
+    };
+    for at in &targets {
+        let part = &mut calendar.components[*at];
+        if let Some(attendee) = part.properties.iter_mut().find(|p| {
+            p.name == "ATTENDEE"
+                && p.address()
+                    .is_some_and(|address| address.eq_ignore_ascii_case(&reply.attendee))
+        }) {
+            attendee.set_param("PARTSTAT", &reply.partstat);
+        }
+    }
+    !targets.is_empty()
 }
 
 /// The index of `calendar`'s master `VEVENT`.

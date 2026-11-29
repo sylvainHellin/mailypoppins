@@ -845,6 +845,35 @@ impl<F: DavFetch> CaldavCalendarBackend<F> {
         }
     }
 
+    /// The resource of the home's calendars that holds the event `uid`,
+    /// with what it holds, by a `calendar-query` of each calendar.
+    async fn held_by_uid(
+        &self,
+        found: &Found,
+        uid: &str,
+    ) -> BackendResult<Option<(String, Component)>> {
+        for calendar in self.calendars(found).await? {
+            let (entries, _) = self
+                .report(&calendar.id, dav::uid_query(uid), "calendar-query")
+                .await?;
+            for entry in entries {
+                let Some(data) = entry.text("calendar-data") else {
+                    continue;
+                };
+                let Ok(held) = ical::parse(&data) else {
+                    continue;
+                };
+                if held
+                    .children("VEVENT")
+                    .any(|part| part.value("UID") == Some(uid))
+                {
+                    return Ok(Some((dav::path_of(&entry.href), held)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// The calendars of the home, for a lookup across them.
     async fn calendars(&self, found: &Found) -> BackendResult<Vec<Calendar>> {
         let request = DavRequest::new("PROPFIND", self.url_of(&found.home)?)
@@ -1426,27 +1455,42 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
             return Ok(None);
         }
         let found = self.found().await?;
-        for calendar in self.calendars(&found).await? {
-            let (entries, _) = self
-                .report(&calendar.id, dav::uid_query(uid), "calendar-query")
-                .await?;
-            for entry in entries {
-                let Some(data) = entry.text("calendar-data") else {
-                    continue;
-                };
-                let Ok(held) = ical::parse(&data) else {
-                    continue;
-                };
-                if held
-                    .children("VEVENT")
-                    .any(|part| part.value("UID") == Some(uid))
-                {
-                    let href = dav::path_of(&entry.href);
-                    return Ok(Some(linked(&held, href, occurrence, self.host)));
-                }
-            }
+        Ok(self
+            .held_by_uid(&found, uid)
+            .await?
+            .map(|(href, held)| linked(&held, href, occurrence, self.host)))
+    }
+
+    /// A server that does not schedule never sees the replies, which come
+    /// to the organizer by mail.
+    async fn applies_replies(&self) -> BackendResult<bool> {
+        Ok(!self.found().await?.auto_schedule)
+    }
+
+    /// The reply written into the copy its `UID` finds when that copy
+    /// takes it ([`write::take_reply`]), over the etag a fresh read gives,
+    /// and asking the server not to reply, as nothing should go out.
+    async fn apply_reply(&self, ics: &[u8]) -> BackendResult<bool> {
+        let found = self.found().await?;
+        if found.auto_schedule {
+            return Ok(false);
         }
-        Ok(None)
+        let Some(reply) = write::MailedReply::of(ics, self.host) else {
+            return Ok(false);
+        };
+        let Some((href, mut held)) = self.held_by_uid(&found, &reply.uid).await? else {
+            return Ok(false);
+        };
+        if !write::take_reply(&mut held, &reply, &found.me, self.host) {
+            return Ok(false);
+        }
+        let mut taken = false;
+        self.edit(&href, true, |held| {
+            taken = write::take_reply(held, &reply, &found.me, self.host);
+            Ok(())
+        })
+        .await?;
+        Ok(taken)
     }
 }
 

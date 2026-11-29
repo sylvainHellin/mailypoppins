@@ -795,6 +795,19 @@ pub fn event_keys(store: &Store, account: &str) -> Result<HashSet<EventKey>> {
     Ok(keys)
 }
 
+/// Every cached event of `account` with the `UID` `uid`: an event, or the
+/// occurrences of a series.
+pub fn events_with_uid(store: &Store, account: &str, uid: &str) -> Result<Vec<Event>> {
+    let mut stmt = store.conn().prepare(&format!(
+        "SELECT event_json FROM {EVENTS_TABLE} WHERE account = ?1 AND uid = ?2"
+    ))?;
+    let events = stmt
+        .query_map([account, uid], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .context("reading the cached events of a UID")?;
+    Ok(events.iter().filter_map(|json| parse_event(json)).collect())
+}
+
 /// Write one event the server answered a write with into the cache (the
 /// write-through of `event.create`), before the delta sync brings the same
 /// row, which the upsert by id then leaves alone.

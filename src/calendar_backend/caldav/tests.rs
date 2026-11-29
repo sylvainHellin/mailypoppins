@@ -1669,6 +1669,96 @@ async fn a_server_that_schedules_owes_nothing() {
     assert!(backend.take_owed().is_empty());
 }
 
+/// An attendee's reply as it comes by mail: `from`'s `partstat` for the
+/// event `uid` at `sequence`, about the occurrence `rid` names when it is
+/// a `RECURRENCE-ID` line.
+fn mailed_reply(uid: &str, sequence: u32, partstat: &str, rid: &str, from: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\n\
+         UID:{uid}\r\nDTSTAMP:20261201T120000Z\r\nSEQUENCE:{sequence}\r\n{rid}\
+         DTSTART:20261222T020000Z\r\nORGANIZER:mailto:assistant@mailypoppins.com\r\n\
+         ATTENDEE;PARTSTAT={partstat}:mailto:{from}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+/// On a server that does not schedule, an attendee's reply that came by
+/// mail is the client's to apply to the organizer's copy: the attendee's
+/// PARTSTAT on every event of the resource for a reply to the whole
+/// series, on the occurrence's override, made from the master, for one
+/// that names an occurrence. A reply older than the copy's SEQUENCE, one
+/// already applied, one from somebody the copy does not invite, one about
+/// an event the user does not organize and one about no event the server
+/// holds write nothing; a server that schedules applies replies itself
+/// (PERSO-348).
+#[tokio::test]
+async fn a_mailed_reply_is_applied_to_the_organizers_copy() {
+    let server = Server::default();
+    let path = server.put(
+        "m.ics",
+        &meeting("m", "RRULE:FREQ=DAILY;COUNT=3\r\n").replace("SEQUENCE:0", "SEQUENCE:2"),
+    );
+    server.put("i.ics", &invitation("i"));
+    let organizer = mailing(&server);
+    assert!(organizer.applies_replies().await.unwrap());
+    let info = "info@mailypoppins.com";
+    let apply = |ics: String| {
+        let organizer = &organizer;
+        async move { organizer.apply_reply(ics.as_bytes()).await.unwrap() }
+    };
+    let puts = |server: &Server| server.sent().iter().filter(|r| r.method == "PUT").count();
+
+    assert!(!apply(mailed_reply("m", 1, "ACCEPTED", "", info)).await);
+    assert!(server.ics(&path).contains("PARTSTAT=NEEDS-ACTION"));
+    assert!(apply(mailed_reply("m", 2, "ACCEPTED", "", info)).await);
+    let held = server.ics(&path);
+    assert!(held.contains("PARTSTAT=ACCEPTED"), "{held}");
+    assert!(!held.contains("NEEDS-ACTION"), "{held}");
+    assert!(held.contains("SEQUENCE:2\r\n"), "{held}");
+
+    let before = puts(&server);
+    for ignored in [
+        mailed_reply("m", 2, "ACCEPTED", "", info),
+        mailed_reply("m", 2, "DECLINED", "", "eve@example.com"),
+        mailed_reply("i", 0, "DECLINED", "", info),
+        mailed_reply("nobody", 0, "DECLINED", "", info),
+    ] {
+        assert!(!apply(ignored).await);
+    }
+    assert_eq!(puts(&server), before);
+
+    assert!(
+        apply(mailed_reply(
+            "m",
+            2,
+            "DECLINED",
+            "RECURRENCE-ID:20261223T020000Z\r\n",
+            info
+        ))
+        .await
+    );
+    let held = server.ics(&path);
+    assert!(
+        held.contains("RECURRENCE-ID:20261223T020000Z\r\n"),
+        "{held}"
+    );
+    assert_eq!(held.matches("PARTSTAT=DECLINED").count(), 1, "{held}");
+    assert_eq!(held.matches("PARTSTAT=ACCEPTED").count(), 1, "{held}");
+    assert!(
+        organizer.take_owed().is_empty(),
+        "a reply applied tells nobody"
+    );
+
+    let scheduling = Server::default();
+    let path = scheduling.put("m.ics", &meeting("m", ""));
+    let scheduled = backend(&scheduling).with_smtp(true);
+    assert!(!scheduled.applies_replies().await.unwrap());
+    assert!(!scheduled
+        .apply_reply(mailed_reply("m", 0, "ACCEPTED", "", info).as_bytes())
+        .await
+        .unwrap());
+    assert!(scheduling.ics(&path).contains("PARTSTAT=NEEDS-ACTION"));
+}
+
 /// The token a sync hands the engine is the backend's JSON; one it cannot
 /// read starts a baseline.
 #[tokio::test]
