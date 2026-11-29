@@ -688,9 +688,10 @@ server = "sentitems"          # Not "Sent Items"`} />
         from, independently of its mail: <code>"graph"</code> is the default of a
         Graph account and <code>"none"</code> the default of every other account,
         whose invitations are answered by iMIP reply mails. <code>"ews"</code> reads
-        an on-premises Exchange calendar, and <code>"caldav"</code> is reserved for
-        a later release and reads as no calendar for now. Setting <code>calendar_backend = "none"</code> on a Graph
-        account keeps its sign-in to the mail permissions.
+        an on-premises Exchange calendar, and <code>"caldav"</code> the calendar of
+        any CalDAV server (Zimbra, Nextcloud, Fastmail, iCloud and the like). Setting
+        <code>calendar_backend = "none"</code> on a Graph account keeps its sign-in to
+        the mail permissions.
       </p>
       <p>
         An <code>"ews"</code> account, for an on-premises Exchange such as TUM's,
@@ -723,6 +724,38 @@ endpoint = "https://mail.tum.de/ews/exchange.asmx"
 username = "ab12cde"           # the TUM ID
 password_from = "imap"         # the password mp config set-password imap stored
 delegate_calendars = ["room-1@tum.de"]   # optional: calendars you hold as a delegate`} />
+      <p>
+        A <code>"caldav"</code> account names its CalDAV login in an
+        <code>[accounts.caldav]</code> table: <code>url</code>, an https URL where
+        mp starts looking for your calendars (the server itself, your principal or
+        your calendar home: mp follows <code>/.well-known/caldav</code> and the
+        server's own pointers from there); <code>username</code>, the login name,
+        your mail address on most servers; and <code>password_from</code>, which
+        stored password it logs in with, <code>"imap"</code> or <code>"smtp"</code>.
+        <code>mp config show</code> prints the table under the account, or the field
+        it lacks, and the desktop's Settings shows the login on the account's card.
+        An account with only a calendar needs no IMAP or SMTP server: store its
+        password with <code>mp config set-password imap -A &lt;name&gt;</code>.
+      </p>
+      <p>
+        mp lists the calendars that hold events, reads a year of them, and expands
+        repeating events itself. You can create, change, cancel and delete events
+        and see free/busy. When the server schedules (it advertises
+        <code>calendar-auto-schedule</code>, as Zimbra does), it sends the
+        invitations, updates, cancellations and replies; on a server that does not,
+        mp refuses a change that would tell somebody, and one that tells nobody
+        still goes through. Reminders come from each event's alarm and are
+        dismissed and snoozed in mp. A refused password is held as an EWS one is.
+      </p>
+      <ConfigExample title="CalDAV calendar config" code={`[[accounts]]
+name = "zimbra"
+default_from = "me@example.com"
+calendar_backend = "caldav"
+
+[accounts.caldav]
+url = "https://zimbra1.mail.ovh.net/"   # the server, your principal or your calendar home
+username = "me@example.com"
+password_from = "imap"                  # the password mp config set-password imap stored`} />
       <p>
         A Graph account signed in before the calendar arrived has a token without
         the calendar permission (<code>Calendars.ReadWrite</code>). Mail keeps
