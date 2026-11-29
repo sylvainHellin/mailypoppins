@@ -3006,6 +3006,29 @@ password_from = "imap"
         }
     }
 
+    /// A host that only looks like this machine is no loopback host: its
+    /// plain `http` URL is refused as any remote one is (PERSO-348, review).
+    #[test]
+    fn a_caldav_url_that_only_looks_local_needs_https() {
+        for url in [
+            "http://localhost.evil.com/",
+            "http://127.0.0.1.evil.com:5232/",
+            "http://localhost@evil.com/",
+            "http://[::2]:5232/",
+        ] {
+            let config: GlobalConfig = toml::from_str(&format!(
+                "[[accounts]]\nname = \"me\"\ncalendar_backend = \"caldav\"\n\
+                 [accounts.caldav]\nurl = \"{url}\"\nusername = \"me@x.org\"\n\
+                 password_from = \"imap\"\n"
+            ))
+            .unwrap();
+            let refused = CaldavLogin::of(&config.accounts[0])
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("is not an https URL"), "{url}: {refused}");
+        }
+    }
+
     /// `delegate_calendars` lists the mailboxes whose calendar the account
     /// reads as a delegate, trimmed and each once whatever its case, draws no
     /// unknown-key warning, and an entry that is no mail address is refused
