@@ -10,6 +10,10 @@
 //! have reached the server (a timeout, a reset) unanswered, which counts as
 //! a step of the hold of a password refused before and nothing for one
 //! never refused. A failure to connect reached nobody and counts nothing.
+//! A 401 whose challenges offer no Basic (a server that takes Digest only)
+//! says nothing about the password: it is a failure of its own and counts
+//! as unanswered, so it never holds the password, which an IMAP login of
+//! the same user may share; a 401 without a challenge is a refusal.
 //!
 //! Redirects are followed here, by hand, keeping the method, the headers
 //! and the body (`/.well-known/caldav` answers 301 on Zimbra, and a
@@ -118,6 +122,17 @@ impl DavHttp {
             }
         };
         let status = answer.status().as_u16();
+        let schemes = challenges(answer.headers());
+        if status == 401 && !schemes.is_empty() && !offers_basic(&schemes) {
+            // An answer about the login scheme, not about the password.
+            dial.unanswered();
+            return Err(DavFetchError::Transport(anyhow!(
+                "the CalDAV server at {} takes no HTTP Basic login, the only one mp speaks (it \
+                 offers {})",
+                self.host,
+                schemes.join(", ")
+            )));
+        }
         if status == 401 {
             warn!(
                 "[calendar] the CalDAV server at {} refused the login of {}",
@@ -149,6 +164,29 @@ impl DavHttp {
             body,
         })
     }
+}
+
+/// The schemes the `WWW-Authenticate` challenges of an answer offer, in
+/// order (`Basic`, `Digest`, ...): each challenge's first word, a header
+/// holding several challenges split at its commas, a parameter
+/// (`nonce="..."`) left out.
+fn challenges(headers: &reqwest::header::HeaderMap) -> Vec<String> {
+    headers
+        .get_all(reqwest::header::WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .filter_map(|piece| piece.split_whitespace().next())
+        .filter(|word| !word.contains('='))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether `schemes` offer HTTP Basic.
+fn offers_basic(schemes: &[String]) -> bool {
+    schemes
+        .iter()
+        .any(|scheme| scheme.eq_ignore_ascii_case("Basic"))
 }
 
 impl DavFetch for DavHttp {

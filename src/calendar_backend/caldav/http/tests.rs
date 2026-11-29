@@ -198,6 +198,49 @@ async fn a_401_is_a_refused_login_the_gate_then_holds() {
     crate::login_gate::forget(&Login::caldav("acct", &login));
 }
 
+/// A 401 from a server that takes no Basic login (it offers Digest only)
+/// says nothing about the password: it is a failure of its own, naming the
+/// schemes the server offers, and the gate holds nothing, so the next
+/// request still reaches the server; one that offers Basic among others
+/// refuses the password.
+#[tokio::test]
+async fn a_401_without_basic_is_no_refused_password() {
+    let (base, seen) = serve(vec![
+        (
+            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"x\", nonce=\"n\", \
+             qop=\"auth\"\r\nWWW-Authenticate: Negotiate"
+                .into(),
+            String::new(),
+        ),
+        ("HTTP/1.1 207 Multi-Status".into(), "<multistatus/>".into()),
+        (
+            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"x\", nonce=\"n\", \
+             Basic realm=\"x\""
+                .into(),
+            String::new(),
+        ),
+    ]);
+    let login = login("digest-caldav@example.org", &base);
+    let http = DavHttp::new("acct", &login, "pw".into())
+        .unwrap()
+        .allowing_plain_http();
+    let request = DavRequest::new("PROPFIND", format!("{base}/dav/")).depth("0");
+    let Err(DavFetchError::Transport(why)) = http.send(request.clone()).await else {
+        panic!("a Digest-only 401 is no refused login");
+    };
+    let why = why.to_string();
+    assert!(
+        why.contains("HTTP Basic") && why.contains("Digest, Negotiate"),
+        "{why}"
+    );
+    assert_eq!(http.send(request.clone()).await.unwrap().status, 207);
+    let Err(DavFetchError::LoginRefused(_)) = http.send(request).await else {
+        panic!("a 401 that offers Basic refuses the password");
+    };
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    crate::login_gate::forget(&Login::caldav("acct", &login));
+}
+
 /// No server at all is a transport failure, never a refusal.
 #[tokio::test]
 async fn no_server_is_a_transport_failure() {
