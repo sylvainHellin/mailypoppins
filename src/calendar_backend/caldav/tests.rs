@@ -1187,6 +1187,54 @@ async fn a_server_that_does_not_schedule_refuses_what_would_tell_somebody() {
         .contains_key(&format!("{CAL}meeting.ics")));
 }
 
+/// On a server that does not schedule, a change to a meeting the user
+/// organizes and its cancel are refused before anything is written, since
+/// the attendees would not hear of them; an attendee's change to its own
+/// copy (its reminder, its show-as) tells nobody and goes through.
+#[tokio::test]
+async fn a_server_that_does_not_schedule_refuses_updates_and_cancels_of_meetings() {
+    let server = Server::default();
+    server.state().no_auto_schedule = true;
+    let mine = server.put("m.ics", &meeting("m", ""));
+    let theirs = server.put("i.ics", &invitation("i"));
+    let backend = backend(&server);
+    calendar(&backend).await;
+    let from = server.sent().len();
+    let renamed = EventPatch {
+        summary: Some("mp test renamed".into()),
+        ..Default::default()
+    };
+    let err = backend
+        .update_event(CAL, &mine, &renamed)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("calendar-auto-schedule"), "{err}");
+    let err = backend
+        .cancel_event(&mine, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("calendar-auto-schedule"), "{err}");
+    assert!(
+        server.sent()[from..]
+            .iter()
+            .all(|r| r.method != "PUT" && r.method != "DELETE"),
+        "{:?}",
+        server.sent_since(from)
+    );
+    let own = EventPatch {
+        reminder: Some(Some(30)),
+        show_as: Some(ShowAs::Free),
+        ..Default::default()
+    };
+    let Written::Event(event) = backend.update_event(CAL, &theirs, &own).await.unwrap() else {
+        panic!("the invitation");
+    };
+    assert_eq!(event.reminder, Some(30));
+    assert_eq!(event.show_as, ShowAs::Free);
+}
+
 /// The token a sync hands the engine is the backend's JSON; one it cannot
 /// read starts a baseline.
 #[tokio::test]

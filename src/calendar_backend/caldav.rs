@@ -828,11 +828,19 @@ fn linked(held: &Component, href: String, occurrence: Option<Original>, host: Tz
     }
 }
 
-/// Whether `calendar` invites anybody: an `ATTENDEE` on any of its events.
-fn invites(calendar: &Component) -> bool {
-    calendar
-        .children("VEVENT")
-        .any(|part| part.prop("ATTENDEE").is_some())
+/// Whether a change to `calendar` is one the server tells somebody of: it
+/// invites anybody (an `ATTENDEE` on any of its events) and is the copy
+/// the user `me` organizes. An attendee's change to its own copy (its
+/// reminder, its show-as) tells nobody (RFC 6638 3.2.2.3 schedules an
+/// attendee's answer only).
+fn tells_of_changes(calendar: &Component, me: &Me) -> bool {
+    calendar.children("VEVENT").any(|part| {
+        part.prop("ATTENDEE").is_some()
+            && part
+                .prop("ORGANIZER")
+                .and_then(ical::Property::address)
+                .is_none_or(|organizer| me.is(&organizer))
+    })
 }
 
 /// The busy blocks of a `VFREEBUSY` answer.
@@ -1050,7 +1058,7 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
         let now = Utc::now();
         let written = self
             .edit(href, false, |held| {
-                self.check_schedules(&found, adds_attendees || invites(held))?;
+                self.check_schedules(&found, adds_attendees || tells_of_changes(held, &found.me))?;
                 match original {
                     Some(original) => {
                         write::patch_occurrence(held, original, patch, &found.me, self.host, now)?
