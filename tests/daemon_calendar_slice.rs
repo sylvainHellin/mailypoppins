@@ -4397,3 +4397,46 @@ async fn a_create_retry_reports_its_invitation_from_the_outbox_row() {
         "the invitation sent"
     );
 }
+
+/// A cancel of a meeting the cache holds and the server no longer does
+/// counts as done, as a removal of an event already gone does, and on a
+/// server that does not schedule says that nobody was told, since no
+/// cancellation went out, rather than naming every attendee (PERSO-348,
+/// review).
+#[tokio::test]
+async fn a_cancel_of_an_event_the_server_lost_tells_nobody_where_mp_mails_for_the_server() {
+    let slice = unscheduled_slice(|_| ());
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let created = run_operation(
+        &mut conn,
+        "event.create",
+        json!({"account": SERVER, "event": meeting_input()}),
+    )
+    .await;
+    let id = succeeded(&created)["event"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // A copy of it the cache holds and the server never did.
+    read_fixture::store(slice.root(), SERVER)
+        .conn()
+        .execute(
+            "INSERT INTO calendar_events SELECT account, calendar_id, 'ev-gone', 'gone@x.org', \
+             recurrence_id, start_utc, end_utc, all_day, start_date, end_date, zone, \
+             last_modified, json_set(event_json, '$.id', 'ev-gone', '$.uid', 'gone@x.org'), \
+             inherits FROM calendar_events WHERE account = ?1 AND event_id = ?2",
+            [SERVER, id.as_str()],
+        )
+        .unwrap();
+    let before = mailed(slice.wire()).len();
+
+    let cancelled = run_operation(
+        &mut conn,
+        "event.cancel",
+        json!({"account": SERVER, "event": "ev-gone"}),
+    )
+    .await;
+    assert_eq!(succeeded(&cancelled)["notified"], json!([]), "{cancelled}");
+    assert_eq!(mailed(slice.wire()).len(), before, "nothing went out");
+}
