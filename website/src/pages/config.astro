@@ -743,11 +743,13 @@ delegate_calendars = ["room-1@tum.de"]   # optional: calendars you hold as a del
       <p>
         mp lists the calendars that hold events, reads a year of them, and expands
         repeating events itself. You can create, change, cancel and delete events
-        and see free/busy. When the server schedules (it advertises
+        and see free/busy where the server answers it (through a schedule outbox,
+        which Radicale lacks). When the server schedules (it advertises
         <code>calendar-auto-schedule</code>, as Zimbra does), it sends the
-        invitations, updates, cancellations and replies; on a server that does not,
-        mp refuses a change that would tell somebody, and one that tells nobody
-        still goes through. Reminders come from each event's alarm and are
+        invitations, updates, cancellations and replies; on a server that does not
+        (Radicale), mp sends them as invitation mail from the account's SMTP server
+        and applies the replies that come back by mail, so such an account needs an
+        <code>[accounts.smtp]</code> to invite anybody. Reminders come from each event's alarm and are
         dismissed and snoozed in mp. A refused password is held as an EWS one is.
       </p>
       <ConfigExample title="CalDAV calendar config" code={`[[accounts]]
