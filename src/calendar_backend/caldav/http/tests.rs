@@ -108,8 +108,7 @@ async fn a_request_logs_in_and_follows_a_redirect_on_its_server() {
         &login("redirect@example.org", &base),
         "s3cret".into(),
     )
-    .unwrap()
-    .allowing_plain_http();
+    .unwrap();
     let answer = http
         .send(
             DavRequest::new("PROPFIND", format!("{base}/.well-known/caldav"))
@@ -145,9 +144,7 @@ async fn a_redirect_to_another_server_is_not_followed() {
         "HTTP/1.1 301 Moved Permanently\r\nLocation: https://elsewhere.example/dav/".into(),
         String::new(),
     )]);
-    let http = DavHttp::new("acct", &login("away@example.org", &base), "pw".into())
-        .unwrap()
-        .allowing_plain_http();
+    let http = DavHttp::new("acct", &login("away@example.org", &base), "pw".into()).unwrap();
     let answer = http
         .send(DavRequest::new("PROPFIND", format!("{base}/.well-known/caldav")).depth("0"))
         .await
@@ -162,8 +159,8 @@ async fn a_redirect_to_another_server_is_not_followed() {
 
 /// The password goes over `https` to the login's host only: a redirect to
 /// plain `http` on that same host, or to `https` on another one, is not
-/// followed (the loopback tests reach `http` only through
-/// `allowing_plain_http`, so the rule is checked on the transport itself).
+/// followed (the loopback tests reach `http` as a server on this machine
+/// does, so the rule is checked on the transport itself).
 #[test]
 fn a_redirect_to_plain_http_on_the_same_host_is_not_followed() {
     let login = CaldavLogin {
@@ -174,11 +171,33 @@ fn a_redirect_to_plain_http_on_the_same_host_is_not_followed() {
     };
     let http = DavHttp::new("acct", &login, "pw".into()).unwrap();
     let url = |text: &str| reqwest::Url::parse(text).unwrap();
-    assert!(http.reaches(&url("https://dav.example.org/dav/"), false));
-    assert!(http.reaches(&url("https://DAV.example.org/dav/"), false));
-    assert!(!http.reaches(&url("http://dav.example.org/dav/"), false));
-    assert!(!http.reaches(&url("https://elsewhere.example/dav/"), false));
-    assert!(!http.reaches(&url("http://dav.example.org/dav/"), true));
+    assert!(http.reaches(&url("https://dav.example.org/dav/")));
+    assert!(http.reaches(&url("https://DAV.example.org/dav/")));
+    assert!(!http.reaches(&url("http://dav.example.org/dav/")));
+    assert!(!http.reaches(&url("https://elsewhere.example/dav/")));
+}
+
+/// A server on this machine (Radicale, DavMail) is reached over plain
+/// `http`, the password never leaving it, and a redirect stays on that
+/// host: another name of the machine, or another host, is not followed.
+#[tokio::test]
+async fn a_loopback_server_is_reached_over_plain_http() {
+    let (base, seen) = serve(vec![(
+        "HTTP/1.1 207 Multi-Status\r\nDAV: 1, calendar-access".into(),
+        "<multistatus/>".into(),
+    )]);
+    let http = DavHttp::new("acct", &login("loopback@example.org", &base), "pw".into()).unwrap();
+    let answer = http
+        .send(DavRequest::new("PROPFIND", format!("{base}/")).depth("0"))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, 207);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let url = |text: &str| reqwest::Url::parse(text).unwrap();
+    assert!(http.reaches(&url("http://127.0.0.1:5232/dav/")));
+    assert!(http.reaches(&url("https://127.0.0.1/dav/")));
+    assert!(!http.reaches(&url("http://localhost:5232/dav/")));
+    assert!(!http.reaches(&url("http://elsewhere.example/dav/")));
 }
 
 /// A 401 is the server refusing the password: the gate records it, so the
@@ -194,9 +213,7 @@ async fn a_401_is_a_refused_login_the_gate_then_holds() {
         ("HTTP/1.1 207 Multi-Status".into(), "<multistatus/>".into()),
     ]);
     let login = login("refused-caldav@example.org", &base);
-    let http = DavHttp::new("acct", &login, "wrong".into())
-        .unwrap()
-        .allowing_plain_http();
+    let http = DavHttp::new("acct", &login, "wrong".into()).unwrap();
     let request = DavRequest::new("PROPFIND", format!("{base}/dav/")).depth("0");
     let Err(DavFetchError::LoginRefused(why)) = http.send(request.clone()).await else {
         panic!("a 401 is a refused login");
@@ -242,9 +259,7 @@ async fn a_401_without_basic_is_no_refused_password() {
         ),
     ]);
     let login = login("digest-caldav@example.org", &base);
-    let http = DavHttp::new("acct", &login, "pw".into())
-        .unwrap()
-        .allowing_plain_http();
+    let http = DavHttp::new("acct", &login, "pw".into()).unwrap();
     let request = DavRequest::new("PROPFIND", format!("{base}/dav/")).depth("0");
     let Err(DavFetchError::Transport(why)) = http.send(request.clone()).await else {
         panic!("a Digest-only 401 is no refused login");
@@ -268,9 +283,7 @@ async fn no_server_is_a_transport_failure() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
-    let http = DavHttp::new("acct", &login("nobody@example.org", &base), "pw".into())
-        .unwrap()
-        .allowing_plain_http();
+    let http = DavHttp::new("acct", &login("nobody@example.org", &base), "pw".into()).unwrap();
     let answer = http
         .send(DavRequest::new("PROPFIND", format!("{base}/")))
         .await;

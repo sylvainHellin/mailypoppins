@@ -15,11 +15,14 @@
 //! as unanswered, so it never holds the password, which an IMAP login of
 //! the same user may share; a 401 without a challenge is a refusal.
 //!
+//! The password goes over `https`, or over plain `http` to a server on this
+//! machine (a loopback host: Radicale, DavMail), where it never leaves it.
 //! Redirects are followed here, by hand, keeping the method, the headers
 //! and the body (`/.well-known/caldav` answers 301 on Zimbra, and a
 //! `PROPFIND` must stay one), and only on the server the login names: a
-//! redirect to another host or to plain HTTP comes back as the answer it
-//! is, so the password never goes where the configuration does not send it.
+//! redirect to another host, or to plain HTTP on a host that is not this
+//! machine, comes back as the answer it is, so the password never goes
+//! where the configuration does not send it.
 
 use std::time::Duration;
 
@@ -49,8 +52,6 @@ pub struct DavHttp {
     password: String,
     /// The host the login names, the only one a redirect is followed to.
     host: String,
-    /// Plain `http` allowed, for the tests' loopback server only.
-    allow_plain: bool,
 }
 
 impl DavHttp {
@@ -68,25 +69,18 @@ impl DavHttp {
             username: login.username.clone(),
             password,
             host: login.host.clone(),
-            allow_plain: false,
         })
     }
 
-    /// The transport also reaching `http` URLs, for a loopback server.
-    #[cfg(test)]
-    fn allowing_plain_http(mut self) -> Self {
-        self.allow_plain = true;
-        self
-    }
-
-    /// Whether `url` is one the password may go to: `https` (or `http` in
-    /// a test) on the login's host.
-    fn reaches(&self, url: &reqwest::Url, first: bool) -> bool {
-        let scheme = url.scheme() == "https" || (self.allow_plain && url.scheme() == "http");
+    /// Whether `url` is one the password may go to: the login's host, over
+    /// `https`, or over `http` when that host is this machine.
+    fn reaches(&self, url: &reqwest::Url) -> bool {
+        let scheme = url.scheme() == "https"
+            || (url.scheme() == "http" && crate::config::is_loopback_host(&self.host));
         let host = url
             .host_str()
             .is_some_and(|host| host.eq_ignore_ascii_case(&self.host));
-        scheme && (host || (first && self.allow_plain))
+        scheme && host
     }
 
     /// One request, through the gate, with no redirect followed.
@@ -195,7 +189,7 @@ impl DavFetch for DavHttp {
         let mut url = reqwest::Url::parse(&request.url).map_err(|e| {
             DavFetchError::Transport(anyhow!("{:?} is not a URL: {e}", request.url))
         })?;
-        if !self.reaches(&url, true) {
+        if !self.reaches(&url) {
             return Err(DavFetchError::Transport(anyhow!(
                 "{url} is not on the CalDAV server the account names ({})",
                 self.host
@@ -208,7 +202,7 @@ impl DavFetch for DavHttp {
                 _ => None,
             };
             match next {
-                Some(next) if next.host_str() == url.host_str() && self.reaches(&next, false) => {
+                Some(next) if self.reaches(&next) => {
                     url = next;
                 }
                 _ => return Ok(answer),

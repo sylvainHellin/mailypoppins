@@ -512,8 +512,9 @@ impl EwsLogin {
 /// one).
 #[derive(Debug, Deserialize, Default, Clone, PartialEq, Eq)]
 pub struct CaldavSettings {
-    /// The server, the principal or the calendar home, an `https` URL:
-    /// `https://zimbra1.mail.ovh.net/` for OVH Zimbra.
+    /// The server, the principal or the calendar home, an `https` URL
+    /// (`https://zimbra1.mail.ovh.net/` for OVH Zimbra), or an `http` one on
+    /// this machine (`http://127.0.0.1:5232/` for Radicale).
     #[serde(default)]
     pub url: String,
     /// The login name, the mail address on most servers.
@@ -529,7 +530,8 @@ pub struct CaldavSettings {
 /// makes, without its password.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaldavLogin {
-    /// The URL discovery starts from, an `https` URL with a host.
+    /// The URL discovery starts from, an `https` URL with a host, or an
+    /// `http` one on a loopback host ([`is_loopback_host`]).
     pub url: String,
     /// The URL's host, lowercase.
     pub host: String,
@@ -556,13 +558,20 @@ impl CaldavLogin {
                  (https://zimbra1.mail.ovh.net/ for OVH Zimbra)"
             );
         }
+        // Plain http only to this machine (Radicale, DavMail), where the
+        // password never leaves it.
         let host = reqwest::Url::parse(url)
             .ok()
-            .filter(|parsed| parsed.scheme() == "https")
-            .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
+            .and_then(|parsed| {
+                let host = parsed.host_str()?.to_ascii_lowercase();
+                let secure = parsed.scheme() == "https"
+                    || (parsed.scheme() == "http" && is_loopback_host(&host));
+                secure.then_some(host)
+            })
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "account {:?}: url {url:?} in [accounts.caldav] is not an https URL",
+                    "account {:?}: url {url:?} in [accounts.caldav] is not an https URL, nor an \
+                     http one on this machine (localhost, 127.0.0.1 or ::1)",
                     account.name
                 )
             })?;
@@ -2966,8 +2975,34 @@ password_from = "imap"
                     "[accounts.caldav]\nurl = \"{url}\"\nusername = \"me@x.org\"\n\
                      password_from = \"smtp\"\n"
                 )),
-                format!("account \"me\": url \"{url}\" in [accounts.caldav] is not an https URL")
+                format!(
+                    "account \"me\": url \"{url}\" in [accounts.caldav] is not an https URL, nor an \
+                     http one on this machine (localhost, 127.0.0.1 or ::1)"
+                )
             );
+        }
+    }
+
+    /// A CalDAV server on this machine (Radicale, DavMail) may be reached
+    /// over plain `http`, since the password then never leaves it; one
+    /// anywhere else needs `https`.
+    #[test]
+    fn a_caldav_url_on_this_machine_may_be_plain_http() {
+        let login = |url: &str| {
+            let config: GlobalConfig = toml::from_str(&format!(
+                "[[accounts]]\nname = \"me\"\ncalendar_backend = \"caldav\"\n\
+                 [accounts.caldav]\nurl = \"{url}\"\nusername = \"me@x.org\"\n\
+                 password_from = \"imap\"\n"
+            ))
+            .unwrap();
+            CaldavLogin::of(&config.accounts[0]).map(|login| login.host)
+        };
+        for (url, host) in [
+            ("http://127.0.0.1:5232/", "127.0.0.1"),
+            ("http://localhost:5232/me@x.org/", "localhost"),
+            ("http://[::1]:5232/", "[::1]"),
+        ] {
+            assert_eq!(login(url).unwrap(), host, "{url}");
         }
     }
 

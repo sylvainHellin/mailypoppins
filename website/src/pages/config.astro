@@ -729,7 +729,10 @@ delegate_calendars = ["room-1@tum.de"]   # optional: calendars you hold as a del
         <code>[accounts.caldav]</code> table: <code>url</code>, an https URL where
         mp starts looking for your calendars (the server itself, your principal or
         your calendar home: mp follows <code>/.well-known/caldav</code> and the
-        server's own pointers from there); <code>username</code>, the login name,
+        server's own pointers from there), or a plain http one on this machine
+        (<code>localhost</code>, <code>127.0.0.1</code> or <code>::1</code>, for a
+        local Radicale or DavMail), where the password never leaves it;
+        <code>username</code>, the login name,
         your mail address on most servers; and <code>password_from</code>, which
         stored password it logs in with, <code>"imap"</code> or <code>"smtp"</code>.
         <code>mp config show</code> prints the table under the account, or the field
