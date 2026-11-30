@@ -72,11 +72,12 @@ export function SearchStatusBar({
     >
       {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-link" /> : null}
       {bad ? <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" /> : null}
-      {/* A failure wraps, so the daemon's whole sentence reads (PERSO-115); progress stays one line. */}
+      {/* A failure and a settled search wrap, so the daemon's whole sentence reads (PERSO-115) and so does
+          why the store answered for the server (PERSO-214); progress stays one line. */}
       <span
         role={bad ? "alert" : "status"}
         title={describe(search)}
-        className={`min-w-0 flex-1 ${bad ? "break-words whitespace-normal text-destructive" : "truncate text-muted-foreground"}`}
+        className={`min-w-0 flex-1 ${busy ? "truncate" : "break-words whitespace-normal"} ${bad ? "text-destructive" : "text-muted-foreground"}`}
       >
         {parseError(search) !== null ? (
           <>

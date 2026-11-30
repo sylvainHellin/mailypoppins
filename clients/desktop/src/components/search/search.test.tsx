@@ -298,6 +298,8 @@ describe("server search", () => {
     await waitFor(() => expect(status()).toHaveAttribute("data-status", "done"));
     expect(status()).toHaveTextContent(`1 result on the server (local store only: ${reason})`);
     expect(status()).not.toHaveTextContent("unreachable");
+    // The settled line wraps, so the reason reads whole at the list's default width.
+    expect(within(status() as HTMLElement).getByRole("status")).not.toHaveClass("truncate");
   });
 
   it("keeps the plain count when the server answered every term", async () => {
