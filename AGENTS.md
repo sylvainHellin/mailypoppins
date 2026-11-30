@@ -38,7 +38,7 @@ Before that merge, `git pull --rebase --autostash` in the main checkout; `wt mer
 
 Website: `cd website && pnpm install && pnpm dev` (preview) or `pnpm build` (production bundle in `website/dist/`).
 
-The desktop crate (`clients/desktop/src-tauri`) builds only on the Mac; pure Rust in it can still be checked here by copying it into a scratch crate under `/var/tmp/mp-<purpose>-check` with `CARGO_TARGET_DIR` beside it, and `cargo fmt --check` runs without a build. A change made on the home server ends with the checks Sylvain has to run there: list them as a short Plane comment or task addressed to him (a line per check), never as a document section; a handoff for an agent on the other machine goes to `.agents/handoff/`, which Syncthing mirrors.
+The desktop crate (`clients/desktop/src-tauri`) builds only on the Mac; pure Rust in it can still be checked here by copying it into a scratch crate under `/var/tmp/mp-<purpose>-check` with `CARGO_TARGET_DIR` beside it, and `cargo fmt --check` runs without a build. Sylvain runs no hand checks: an agent verifies a change with the tests, the desktop browser preview and live `mp` runs on the home server, and closes the issue once it ships; what only a real window or a Mac could show counts as working until he reports a bug, which becomes a new issue. Desktop Rust that only the Mac compiles goes to an agent session on the Mac through `.agents/handoff/`, which Syncthing mirrors, and the release workflow's macOS build catches the rest.
 
 ## Further reading
 

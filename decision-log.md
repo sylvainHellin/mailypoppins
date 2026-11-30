@@ -654,3 +654,10 @@ Why: the backend is generic CalDAV (D4 of the calendar plan) and needs no provid
 Rejected: waiting for the provider choice of PERSO-254.
 Source: chat, 2026-11-28.
 Status: accepted
+
+## 2026-11-30 - Sylvain runs no hand checks; shipped work counts as working and a bug he meets becomes a new issue
+
+Why: the Mac hand checks piled up on about 55 issues that stayed open for weeks after their work shipped, tested and pushed, and the board no longer showed what was still to build.
+Rejected: keeping each issue open until Sylvain checked it in the real app.
+Source: chat, 2026-11-30.
+Status: accepted
