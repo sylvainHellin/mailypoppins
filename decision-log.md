@@ -662,3 +662,12 @@ A check an agent can run on the Mac stays, for an agent session there (an issue 
 Rejected: keeping each issue open until Sylvain checked it in the real app.
 Source: chat, 2026-11-30.
 Status: accepted
+
+## 2026-11-30 - Remote images in a mail's HTML are a config key, `[reader] remote_images`, off by default and `https:` only (PERSO-352)
+
+Why: Sylvain wants a newsletter's images in the HTML view and controls it in the config, since other mail clients load them at all times.
+The default is off because mailypoppins is public and a loaded image tells its server the time and the reader's IP address; this default is an assumption he has not vetoed.
+The daemon's renditions follow its live configuration, and a client that serves or hardens a rendition itself reads the key from `config.toml` at that call.
+Rejected: a per-message button and a per-sender list; a toggle in the desktop Settings; `http:` images; serving the key through `config.get`.
+Source: chat, 2026-11-30.
+Status: accepted

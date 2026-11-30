@@ -59,6 +59,7 @@ A file that does not load is the strict policy, with a warning in the log, and t
 Each request reads the file's text and loads it (`mp_core::config::parse_global_config`) only when the text differs from the one the last answer came from.
 A warning about the file, an unknown key or the reason it does not load, therefore reaches `mp-desktop.log` once per text of the file, and the answer always belongs to the text just read.
 Fixture mode keeps the strict policy whatever the file holds.
+A stored message opened in the browser is the file the daemon's `message.materialise_html` wrote (`attachments::html_open_on`), so the daemon's live configuration decides there: the edit applies at its next reload, and a reload the daemon refuses keeps its previous configuration.
 The key is set in `config.toml` only: Settings, the toolbar and the palette have no control for it.
 
 The response header and the served meta take the policy from that reading and never from the document.

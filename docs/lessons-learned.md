@@ -4052,3 +4052,10 @@ The daemon answers such a query from the store before asking the server (`StoreF
 The drafts mirror keys each Graph draft version by `(id, changeKey)`, and a large draft's copy is built in several requests: the create from MIME without its largest attachments, then one POST or upload session per file.
 Each attachment added gives the item a new `changeKey`, so the version the create answered with is stale by the time the copy is whole.
 Keyed with it, the next reconcile sees a version the mirror never wrote and pulls the copy back over the file as an Outlook edit (a test mutation showed `pulled: 1`); the copy is keyed with the `changeKey` read after the last upload instead (`GraphDraftsFolder::finish_copy`).
+
+## Remote images follow `[reader] remote_images` in every rendition (2026-11-30, PERSO-352, PERSO-353)
+
+- A browser enforces a `Content-Security-Policy` response header and a meta tag together, so an image loads only when both allow it. The desktop reader serves a rendition itself and therefore builds the header and the meta from one reading of the key (`reader::remote_images`), replacing the meta the daemon wrote.
+- A refused `config.reload` keeps the daemon's previous configuration, this key with it. The desktop app, and the TUI when it writes the file of a server-only search hit, read `config.toml` at the call and fall back to the strict policy when the file does not load.
+- `inject_csp_meta` strips the sender's CSP meta tags and its `<meta http-equiv="refresh">` tags. The refresh stripping ran to its fixpoint and the CSP stripping ran once after it, so a refresh tag written around a CSP tag came out whole and a CSP tag written around another left a second policy tag; the two now alternate until neither finds a tag.
+- A Vite `?raw` import of a file outside the project needs that file's directory in `server.fs.allow` (`clients/desktop/vite.config.ts`): Vite checks the id with its query, which no file entry matches.
