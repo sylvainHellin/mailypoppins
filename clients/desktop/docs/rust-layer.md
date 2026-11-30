@@ -817,7 +817,7 @@ The layer checks that `name` is one file in one directory (not empty, `.` or `..
 `attachment_open` and `html_open` hand the daemon's file to the system opener and leave the handle unreleased, since the viewer just launched holds the file (`ATT-01`, `ATT-05`).
 The opener is `mp_core::parse::open_file_with_system`, the TUI's: `open <path>` on macOS and `xdg-open <path>` elsewhere, spawned with null stdio and reaped on a thread.
 A fixture door journals the path instead, and `MP_DESKTOP_STUB_OPENER=1` logs `[open] stubbed: <path>` and opens nothing.
-The rendition carries the charset, the `Content-Security-Policy` tag and the `cid:` images as `data:` URIs, all three written by the daemon.
+The rendition carries the charset, the `Content-Security-Policy` tag and the `cid:` images as `data:` URIs, all three written by the daemon; the tag's policy follows the daemon's `[reader] remote_images`.
 A message whose sender wrote no markup is the daemon's `-32602`, which `html_open` answers as `null` and the frontend shows as "No HTML version available", the TUI's line; an unknown row reads the same, as it does in the TUI.
 
 `attachment_save` copies each of `parts`, in the order given, into `dest_dir`, then releases the part's handle (`ATT-02`).
@@ -840,12 +840,13 @@ type SavedAttachments = {
 
 A server-only search hit's markup is the hit's own `html_body`, so its browser rendition is written here rather than by the daemon.
 `hit_html_open` writes it with `mp_core::parse::ensure_utf8_charset` and `inject_csp_meta`, as the TUI's `html_temp_file` does, to `<app cache>/renditions/hit-<hash>/message.html`, one directory per markup, and opens it.
+The tag's policy is the one `reader::remote_images(door)` gives: the app's own reading of `[reader] remote_images`, and the strict policy in fixture mode ([reader.md](reader.md), "Remote images").
 The app cache is Tauri's `app_cache_dir`, `~/Library/Caches/dev.mailypoppins.desktop/` on macOS; the fixture uses `cache/` under its run directory.
 On unix `renditions/` and each `hit-<hash>/` are 0700, tightened if found wider (`mp_core::config::create_private_dir_all`), and `message.html` is 0600, as the daemon's handles and the TUI's temp files are.
 Each write first removes the renditions older than a day.
 
 A draft has no row either, and its HTML is the one its send would build: `draft.html {account, id}` answers it inline, with the signature the body carries, the configured font and the quoted original a reply keeps, already hardened (PERSO-136).
-`draft_html_open` writes it the way `hit_html_open` writes a hit, the charset and CSP tags put on again since they are idempotent, to `<app cache>/renditions/draft-<id>/message.html`, the id kept to ASCII letters, digits, `-` and `_` (anything else `_`), as the TUI's `tb` names it, so a second open of the same draft rewrites one file.
+`draft_html_open` writes it the way `hit_html_open` writes a hit, the charset and CSP tags put on again since they are idempotent and the CSP tag under the app's reading of the key, which replaces the daemon's tag when the two differ, to `<app cache>/renditions/draft-<id>/message.html`, the id kept to ASCII letters, digits, `-` and `_` (anything else `_`), as the TUI's `tb` names it, so a second open of the same draft rewrites one file.
 A draft that will not parse is `-32010`, `protocol`, and one that is gone `-32602`, `not_found`; the frontend says "Draft preview failed: <why>".
 
 A draft's attachments are the paths its `attachments:` frontmatter lists, and the daemon reads and rewrites them (#0131), so no command here writes the file:
@@ -914,13 +915,15 @@ The frontend keeps each awaited operation's last report (`progress` in the model
 A draft's preview, after `tt` (the Markdown shows first), loads `mpmsg://localhost/<account>/drafts/<id>` (`reader::draft_url`, spelled the same by the frontend's `draftReaderUrl`), which the scheme answers with `draft.html`'s `html` under the same policy and bridge as a message (PERSO-136).
 The iframe loads that URL with `sandbox="allow-popups allow-scripts"` and never `allow-same-origin`; the plan's section "Reading HTML bodies" explains both.
 The frontend side, the bridge, the refused-link notice and the guard's verification in a real webview are in [reader.md](reader.md).
-The header is built from constants and never from a policy read out of the message: a sender can hide a meta-looking policy inside the doctype, ahead of the daemon's tag, and a header may carry `report-uri`.
-A response that carries the bridge, an HTML rendition or the text one, gets `reader::message_csp(nonce)`, the daemon's policy (`reader::DAEMON_CSP`) plus `script-src 'nonce-<n>'`, with a nonce drawn for that response alone: 16 bytes from `getrandom`, standard base64.
-Every other response carries `DAEMON_CSP` alone.
+The header is built from `mp_core::parse::csp_policy`, the app's reading of `[reader] remote_images` and a nonce, never from a policy read out of the message: a sender can hide a meta-looking policy inside the doctype, ahead of the daemon's tag, or plant a copy of a tag the daemon writes, and a header may carry `report-uri`.
+A response that carries the bridge, an HTML rendition or the text one, gets `reader::message_csp(nonce, remote_images)`, which is `csp_policy(remote_images)` plus `script-src 'nonce-<n>'`, with a nonce drawn for that response alone: 16 bytes from `getrandom`, standard base64.
+For an HTML rendition `remote_images` is `reader::remote_images(door)`: `[reader] remote_images` of `config.toml`, loaded with `mp_core::config::load_global_config` at each request, and false when the file does not load or the door is the fixture's ([reader.md](reader.md), "Remote images").
+For the text rendition it is always false.
+Every other response carries the strict policy, `csp_policy(false)`, alone.
 The scheme answers:
 
-- 200 with the rendition, the daemon's meta replaced by one carrying `message_csp(nonce)` and `<script nonce="<n>">` with the bridge right after it, the same policy as a `Content-Security-Policy` header, `X-Content-Type-Options: nosniff` and `X-Mp-Rendition: html`;
-- 200 with the stored plain text, escaped, in a minimal document the handler builds with the same `message_csp(nonce)` meta and the bridge after it, the same header, and `X-Mp-Rendition: text` when the message has no markup, read through `message_text_on`;
+- 200 with the rendition, every copy of the daemon's strict or `https:`-image meta replaced by one carrying `message_csp(nonce, remote_images)` and `<script nonce="<n>">` with the bridge right after the first, the same policy as a `Content-Security-Policy` header, `X-Content-Type-Options: nosniff` and `X-Mp-Rendition: html`;
+- 200 with the stored plain text, escaped, in a minimal document the handler builds with a `message_csp(nonce, false)` meta and the bridge after it, the same policy as a header, and `X-Mp-Rendition: text` when the message has no markup, read through `message_text_on`;
 - 404 for an unknown account, row or draft, 400 for a malformed URL, 503 while no daemon answers, 504 on a timeout, and 502 for a draft that will not parse.
 
 A rendition over 8 MiB goes through `message.materialise_html`, and the handle is released as soon as the file is read; a draft's has no such route, and over 8 MiB it is the 502 page.
@@ -1110,6 +1113,7 @@ Row 1021 has no `Subject:` and no `Date:`, so `message_html_meta` answers `null`
 `message.list_conversations` answers the collected `ConversationListing` in one call, and `message.thread` its `prefer_mailbox` and `include_drafts` (#0142, `src/fixture/conversations.rs`): every message is its own conversation but one canned thread, `work`'s offsite question (row 1007, inbox), the agenda and the reply in Sent (rows 1010 and 1000) and the draft `offsite-note`, listed in the inbox as one row of three with the draft marker and four members on expansion.
 Row 1006 is the hostile one: a policy with `report-uri` hidden inside the doctype, a script, a meta refresh, a `target=_blank` link, remote images, a form, an iframe and a lax CSP meta of its own.
 Its meta refresh is kept on purpose, where the daemon would strip it, so the reader's own defences are what the fixture tests.
+The reader and the browser renditions keep the strict policy in fixture mode, whatever `[reader] remote_images` says in the user's `config.toml`.
 `fixture_simulate` drives `disconnect`, `reconnect`, `restart`, `resync`, `new_mail` and `shutdown` through the same pump a daemon feeds, and `rollback`, `hold`, `editor_save`, `editor_invalid`, `send_fail`, `send_partial`, `send_pending_append`, `send_hold:<secs>`, `invite_update`, `invite_cancel`, `rsvp_fail`, `rebuild_refused`, `signature_changed`, `config_invalid`, `config_absent`, `oauth_approve`, `oauth_deny` and `reminder` below; `send_fail` also fails the next invitation.
 
 The five mutations change the fixture rows in memory: archive moves the row to `archive`, delete removes it, move puts it in the destination, and the flag and read commands set the row's flag.

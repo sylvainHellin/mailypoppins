@@ -7,16 +7,30 @@
 //! The plan's reader rule (.agents/plans/native-gui.md, "Reading HTML bodies"):
 //! the document carries the reader policy as its `Content-Security-Policy`
 //! response header, and the app CSP stays strict. The header is built from
-//! constants and never from a value read out of the message: a sender can hide a
-//! meta-looking string inside the doctype, ahead of the daemon's own tag, and
-//! a header (unlike a meta) may carry `report-uri`, which would turn every
-//! blocked remote image into a violation report to the sender. A browser
-//! enforces the header and every meta policy, so a sender's leftover meta can
-//! only tighten.
+//! `mp_core::parse::csp_policy`, the app's own reading of the configuration
+//! and a nonce, never from a value read out of the message: a sender can hide a
+//! meta-looking string inside the doctype, ahead of the daemon's own tag, or
+//! plant a copy of a tag the daemon writes, and a header (unlike a meta) may
+//! carry `report-uri`, which would turn every blocked remote image into a
+//! violation report to the sender. A browser enforces the header and every
+//! meta policy, so a sender's leftover meta can only tighten.
 //!
-//! An HTML rendition is served under the daemon's policy ([`DAEMON_CSP`])
-//! plus one `script-src 'nonce-…'` source, a nonce drawn afresh for every
-//! response ([`fresh_nonce`]), which admits [`BRIDGE`], the app's own script
+//! `[reader] remote_images = true` in `config.toml` lets an HTML rendition
+//! load images over `https:` (PERSO-352): `csp_policy(true)`, whose `img-src`
+//! is `data: https:`, where `csp_policy(false)`, the strict policy, has
+//! `data:` alone. The app reads the key from the file itself for every
+//! request ([`remote_images`]), as `handoff.rs` reads `[agent]`, since the
+//! daemon's `config.get` does not serve it; an edited file reaches the next
+//! message, and a file that does not load or fixture mode is the strict
+//! policy. The daemon writes its meta after its own live configuration, which
+//! may for a moment differ from the app's reading, so [`with_bridge`] takes a
+//! rendition carrying either of the daemon's two tags and replaces every copy
+//! of both with the app's policy: such a moment costs neither the bridge nor
+//! that policy, and a permissive tag a sender plants goes like any other.
+//!
+//! An HTML rendition is served under that policy plus one
+//! `script-src 'nonce-…'` source, a nonce drawn afresh for every response
+//! ([`fresh_nonce`]), which admits [`BRIDGE`], the app's own script
 //! (PERSO-81): the frame runs `allow-scripts` without `allow-same-origin`, and
 //! the bridge scrolls the body on the parent's messages and forwards the
 //! frame's keys to the keymap. No sender script, no `on*` handler and no
@@ -25,34 +39,58 @@
 //! the bridge's hash: under CSP Level 3 a hash source also admits
 //! `<script src=… integrity="sha256-<the same hash>">`, and the bridge's hash
 //! is public, so a sender could have made the frame fetch one URL. The
-//! daemon's meta says `default-src 'none'` and would block the bridge, so
-//! [`with_bridge`] replaces it with a meta carrying the response's policy and
-//! puts the bridge right after it; the browser rendition (`html_open`) is the
-//! daemon's and keeps its script-free meta. A message without markup is
-//! served as a plain-text document the handler builds itself (header
-//! `X-Mp-Rendition: text`), with the bridge under its own fresh nonce too, so
-//! the reader has one path and the scroll keys work on it as on HTML. Every
-//! other response (an HTML rendition without the daemon's meta, any response
-//! for which no nonce could be drawn, a failure) carries [`DAEMON_CSP`] alone
-//! and no script. A rendition over 8 MiB is refused inline with `-32004`, and
-//! the handler falls back to `message.materialise_html`, reads the file and
-//! releases the handle at once; a row that does not exist is 404 and a
-//! malformed URL 400. A draft has no such fallback: over 8 MiB, a draft that
-//! does not parse or one that is gone is the failure page.
+//! daemon's meta says `default-src 'none'` under either setting and would
+//! block the bridge, so [`with_bridge`] replaces it with a meta carrying the
+//! response's policy and puts the bridge right after it; the browser
+//! rendition (`html_open`) is the daemon's and keeps its script-free meta. A
+//! message without markup is served as a plain-text document the handler
+//! builds itself (header `X-Mp-Rendition: text`), with the bridge under its
+//! own fresh nonce too, so the reader has one path and the scroll keys work
+//! on it as on HTML; it holds no sender markup and stays under the strict
+//! policy plus its nonce, whatever the key says. Every other response (an
+//! HTML rendition without a daemon meta, any response for which no nonce
+//! could be drawn, a failure) carries the strict policy alone and no script.
+//! A rendition over 8 MiB is refused inline with `-32004`, and the handler
+//! falls back to `message.materialise_html`, reads the file and releases the
+//! handle at once; a row that does not exist is 404 and a malformed URL 400.
+//! A draft has no such fallback: over 8 MiB, a draft that does not parse or
+//! one that is gone is the failure page.
 
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine as _;
+use mp_core::parse::csp_policy;
 use serde_json::{json, Value};
 use tauri::http::{header, Response, StatusCode};
 
 use crate::error::{rpc_code, Addressing, GuiError};
 use crate::session::Door;
 
-/// The policy `message.html` prepends as a meta tag (`CSP_META` in
-/// `mp-core`'s `inject_csp_meta`); a test pins the two to the same text.
-pub const DAEMON_CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'";
+/// `[reader] remote_images` as the app reads it for one reader response or
+/// one browser rendition written through `door` (PERSO-352): whether a
+/// mail's HTML may load images over `https:`. False in fixture mode, which
+/// reads no `config.toml`.
+pub fn remote_images(door: &Door) -> bool {
+    match door {
+        Door::Fixture(_) => false,
+        Door::Daemon(_) => configured_remote_images(),
+    }
+}
+
+/// `[reader] remote_images` of `config.toml` as the file stands now, so an
+/// edit reaches the next call without a restart. False when the file does
+/// not load: the strict policy needs no configuration, and the reader works
+/// without one.
+fn configured_remote_images() -> bool {
+    match mp_core::config::load_global_config() {
+        Ok(config) => config.reader.remote_images,
+        Err(e) => {
+            tracing::warn!("[reader] config.toml did not load ({e:#}); remote images stay blocked");
+            false
+        }
+    }
+}
 
 /// The reader frame's only script, minified by hand and admitted by the
 /// response's nonce ([`message_csp`]).
@@ -90,10 +128,11 @@ fn fresh_nonce() -> Option<String> {
 }
 
 /// The policy of a response that carries the bridge, as its header and as its
-/// meta: [`DAEMON_CSP`] with `nonce` as the only script source. Built from
-/// constants and the nonce, never from a value read out of the message.
-pub fn message_csp(nonce: &str) -> String {
-    format!("{DAEMON_CSP}; script-src 'nonce-{nonce}'")
+/// meta: `csp_policy(remote_images)` with `nonce` as the only script source.
+/// Built from the policy text, the app's reading of the configuration and the
+/// nonce, never from a value read out of the message.
+pub fn message_csp(nonce: &str, remote_images: bool) -> String {
+    format!("{}; script-src 'nonce-{nonce}'", csp_policy(remote_images))
 }
 
 /// A CSP meta tag for `policy`, spelled as the daemon spells its own.
@@ -101,16 +140,19 @@ fn csp_meta(policy: &str) -> String {
     format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">")
 }
 
-/// The daemon's meta tag, byte for byte: the marker [`with_bridge`] looks for.
-fn daemon_meta() -> &'static str {
-    static META: OnceLock<String> = OnceLock::new();
-    META.get_or_init(|| csp_meta(DAEMON_CSP))
+/// The meta tag the daemon writes under `remote_images`, byte for byte: the
+/// two are the markers [`with_bridge`] looks for.
+fn daemon_meta(remote_images: bool) -> &'static str {
+    static METAS: OnceLock<[String; 2]> = OnceLock::new();
+    &METAS.get_or_init(|| [false, true].map(|on| csp_meta(csp_policy(on))))
+        [usize::from(remote_images)]
 }
 
-/// The HTML rendition as the frame gets it under `nonce`: every copy of the
-/// daemon's meta replaced by one carrying [`message_csp`]`(nonce)`, and
+/// The HTML rendition as the frame gets it under `nonce`: every copy of
+/// either daemon meta replaced by one carrying
+/// [`message_csp`]`(nonce, remote_images)`, and
 /// `<script nonce="…">`[`BRIDGE`]`</script>` once, right after the first.
-/// None when the rendition has no daemon meta.
+/// None when the rendition has neither daemon meta.
 ///
 /// The bridge goes after the meta rather than at the end of `<head>`: the
 /// daemon puts its meta at the very start of the document (after a leading
@@ -119,19 +161,34 @@ fn daemon_meta() -> &'static str {
 /// replaced, not only the first, since a sender can make the daemon's own
 /// stripping reassemble the exact tag further on; a leftover daemon meta
 /// would block the bridge, and the served meta is no weaker than the header.
-/// Without the daemon's meta the caller serves the document as it came, with
-/// no bridge, under [`DAEMON_CSP`]: a rendition that does not look like the
-/// daemon's gets no script.
-fn with_bridge(html: &str, nonce: &str) -> Option<String> {
-    let marker = daemon_meta();
-    let at = html.find(marker)?;
-    let meta = csp_meta(&message_csp(nonce));
-    let rest = &html[at + marker.len()..];
+///
+/// Which of the two tags the rendition carries decides nothing: the daemon
+/// wrote it after its own reading of `[reader] remote_images`, and a sender
+/// can plant either, so both are markers and both are replaced, and the
+/// served policy is the caller's `remote_images` alone. The two tags cannot
+/// overlap, and the served one holds neither, so replacing one after the
+/// other leaves no copy behind.
+///
+/// Without a daemon meta the caller serves the document as it came, with no
+/// bridge, under the strict policy: a rendition that does not look like the
+/// daemon's gets no script and no remote image.
+fn with_bridge(html: &str, nonce: &str, remote_images: bool) -> Option<String> {
+    let (at, marker) = [false, true]
+        .into_iter()
+        .filter_map(|on| {
+            let marker = daemon_meta(on);
+            html.find(marker).map(|at| (at, marker))
+        })
+        .min_by_key(|(at, _)| *at)?;
+    let meta = csp_meta(&message_csp(nonce, remote_images));
+    let rest = html[at + marker.len()..]
+        .replace(daemon_meta(false), &meta)
+        .replace(daemon_meta(true), &meta);
     let mut out = String::with_capacity(html.len() + BRIDGE.len() + 256);
     out.push_str(&html[..at]);
     out.push_str(&meta);
     out.push_str(&bridge_script(nonce));
-    out.push_str(&rest.replace(marker, &meta));
+    out.push_str(&rest);
     Some(out)
 }
 
@@ -141,18 +198,22 @@ fn bridge_script(nonce: &str) -> String {
 }
 
 /// The response for an HTML rendition: with the bridge under a fresh nonce,
-/// the header carrying the same policy as the meta, or, without the daemon's
-/// meta or a nonce, as it came under [`DAEMON_CSP`].
-fn html_document(html: &str) -> Response<Vec<u8>> {
-    if !html.contains(daemon_meta()) {
-        tracing::warn!("[reader] no daemon CSP meta in the rendition; served without the bridge");
-        return document(html.to_string(), DAEMON_CSP, "html");
-    }
-    let bridged = fresh_nonce()
-        .and_then(|nonce| with_bridge(html, &nonce).map(|served| (served, message_csp(&nonce))));
-    match bridged {
-        Some((served, policy)) => document(served, &policy, "html"),
-        None => document(html.to_string(), DAEMON_CSP, "html"),
+/// the header carrying the same policy as the meta,
+/// [`message_csp`]`(nonce, remote_images)`, or, without a daemon meta or a
+/// nonce, as it came under the strict policy.
+fn html_document(html: &str, remote_images: bool) -> Response<Vec<u8>> {
+    let as_it_came = || document(html.to_string(), csp_policy(false), "html");
+    let Some(nonce) = fresh_nonce() else {
+        return as_it_came();
+    };
+    match with_bridge(html, &nonce, remote_images) {
+        Some(served) => document(served, &message_csp(&nonce, remote_images), "html"),
+        None => {
+            tracing::warn!(
+                "[reader] no daemon CSP meta in the rendition; served without the bridge"
+            );
+            as_it_came()
+        }
     }
 }
 
@@ -329,15 +390,15 @@ fn materialised(door: &Door, params: &Value) -> Result<String, GuiError> {
 
 /// The response for a message without markup: [`text_document`] with the
 /// bridge under a fresh nonce, the header carrying the same policy as the
-/// meta, or, without a nonce, with no bridge under [`DAEMON_CSP`].
+/// meta, or, without a nonce, with no bridge under the strict policy alone.
 fn text_response(body: Option<&str>) -> Response<Vec<u8>> {
     match fresh_nonce() {
         Some(nonce) => document(
             text_document(body, Some(nonce.as_str())),
-            &message_csp(&nonce),
+            &message_csp(&nonce, false),
             "text",
         ),
-        None => document(text_document(body, None), DAEMON_CSP, "text"),
+        None => document(text_document(body, None), csp_policy(false), "text"),
     }
 }
 
@@ -346,17 +407,22 @@ fn text_response(body: Option<&str>) -> Response<Vec<u8>> {
 /// the frame work on it as on an HTML rendition.
 ///
 /// The app builds this document itself from constants and the stored text,
-/// escaped by [`escape_html`], so it holds no sender markup: the bridge is its
-/// only script, and the meta carries [`message_csp`]`(nonce)` as the header
-/// does. Without a nonce it carries [`DAEMON_CSP`]'s meta and no script.
+/// escaped by [`escape_html`], so it holds no sender markup and no image: the
+/// bridge is its only script, and the meta carries the strict policy with the
+/// nonce, [`message_csp`]`(nonce, false)`, as the header does. Without a
+/// nonce it carries the strict policy's meta and no script.
 fn text_document(body: Option<&str>, nonce: Option<&str>) -> String {
     let text = body.map_or_else(
         || "(This message has no stored body.)".to_string(),
         escape_html,
     );
     let head = match nonce {
-        Some(nonce) => format!("{}{}", csp_meta(&message_csp(nonce)), bridge_script(nonce)),
-        None => daemon_meta().to_string(),
+        Some(nonce) => format!(
+            "{}{}",
+            csp_meta(&message_csp(nonce, false)),
+            bridge_script(nonce)
+        ),
+        None => daemon_meta(false).to_string(),
     };
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">{head}\
@@ -383,7 +449,7 @@ fn failure(status: StatusCode, message: &str) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .header(header::CONTENT_SECURITY_POLICY, DAEMON_CSP)
+        .header(header::CONTENT_SECURITY_POLICY, csp_policy(false))
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::CACHE_CONTROL, "no-store")
         .body(message.as_bytes().to_vec())
@@ -404,19 +470,26 @@ pub fn respond(method: &str, path: &str, door: Result<Door, GuiError>) -> Respon
         Ok(target) => target,
         Err(Malformed(why)) => return failure(StatusCode::BAD_REQUEST, &why),
     };
+    let remote_images = door.as_ref().is_ok_and(remote_images);
     let rendered = door.and_then(|door| match &target {
         Target::Message { account, row_id } => render(&door, account, *row_id),
         Target::Draft { account, id } => render_draft(&door, account, id),
     });
-    answer(path, rendered)
+    answer(path, rendered, remote_images)
 }
 
 /// The response for one fetched rendition, or for the failure to fetch it.
-/// The header is [`DAEMON_CSP`], or [`message_csp`] under the response's own
-/// nonce when the bridge is in, never a policy the message carries.
-fn answer(path: &str, rendered: Result<Rendered, GuiError>) -> Response<Vec<u8>> {
+/// The header is the strict policy, or [`message_csp`] under the response's
+/// own nonce when the bridge is in, never a policy the message carries;
+/// `remote_images`, the app's reading of the key, reaches an HTML rendition
+/// alone.
+fn answer(
+    path: &str,
+    rendered: Result<Rendered, GuiError>,
+    remote_images: bool,
+) -> Response<Vec<u8>> {
     match rendered {
-        Ok(Rendered::Html(html)) => html_document(&html),
+        Ok(Rendered::Html(html)) => html_document(&html, remote_images),
         Ok(Rendered::Text(body)) => text_response(body.as_deref()),
         Err(e) => {
             let status = match &e {
@@ -445,6 +518,52 @@ mod tests {
     fn fixture_door() -> Door {
         let (tx, _rx) = std::sync::mpsc::channel();
         Door::Fixture(Arc::new(Fixture::load(tx).expect("fixture")))
+    }
+
+    /// The strict policy, spelled out so the tests compare a response with
+    /// the text itself rather than with `csp_policy`'s answer.
+    const DAEMON_CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'";
+
+    /// The policy of `[reader] remote_images = true`: [`DAEMON_CSP`] with
+    /// `https:` beside `data:` in `img-src`.
+    fn remote_images_csp() -> String {
+        DAEMON_CSP.replace("img-src data:;", "img-src data: https:;")
+    }
+
+    /// A newsletter as the daemon answers it under `daemon_setting`.
+    fn daemon_rendition(daemon_setting: bool) -> String {
+        mp_core::parse::inject_csp_meta(
+            "<!doctype html><html><body><img src=\"https://news.example/a.png\"></body></html>",
+            daemon_setting,
+        )
+    }
+
+    /// The response's body.
+    fn body_of(response: Response<Vec<u8>>) -> String {
+        String::from_utf8(response.into_body()).expect("utf-8")
+    }
+
+    /// Set one variable for the life of the guard.
+    struct EnvVar {
+        name: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvVar {
+        fn set(name: &'static str, value: &std::path::Path) -> EnvVar {
+            let previous = std::env::var_os(name);
+            std::env::set_var(name, value);
+            EnvVar { name, previous }
+        }
+    }
+
+    impl Drop for EnvVar {
+        fn drop(&mut self) {
+            match self.previous.take() {
+                Some(v) => std::env::set_var(self.name, v),
+                None => std::env::remove_var(self.name),
+            }
+        }
     }
 
     #[test]
@@ -509,11 +628,11 @@ mod tests {
         let (response, body, nonce) = served("/work/drafts/angebot-antwort");
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["X-Mp-Rendition"], "html");
-        assert_eq!(header_csp(&response), message_csp(&nonce));
+        assert_eq!(header_csp(&response), message_csp(&nonce, false));
         assert!(body.contains("vielen Dank für das Angebot"), "{body}");
         assert_eq!(body.matches(&bridge_script(&nonce)).count(), 1);
         assert!(
-            !body.contains(daemon_meta()),
+            !body.contains(daemon_meta(false)),
             "the daemon's tag is replaced"
         );
         assert_eq!(
@@ -561,7 +680,7 @@ mod tests {
 
     /// The meta a response under `nonce` carries.
     fn served_meta(nonce: &str) -> String {
-        csp_meta(&message_csp(nonce))
+        csp_meta(&message_csp(nonce, false))
     }
 
     /// The response, its body and the nonce its header carries.
@@ -574,14 +693,158 @@ mod tests {
 
     #[test]
     fn the_daemon_meta_is_the_one_mp_core_writes() {
-        let rendered = mp_core::parse::inject_csp_meta("<p>x</p>");
-        assert!(rendered.starts_with(daemon_meta()), "{rendered}");
+        let rendered = mp_core::parse::inject_csp_meta("<p>x</p>", false);
+        assert!(rendered.starts_with(daemon_meta(false)), "{rendered}");
+    }
+
+    #[test]
+    fn the_two_daemon_metas_are_the_two_mp_core_writes() {
+        assert_eq!(daemon_meta(false), csp_meta(DAEMON_CSP));
+        assert_eq!(daemon_meta(true), csp_meta(&remote_images_csp()));
+        for setting in [false, true] {
+            let rendered = daemon_rendition(setting);
+            assert!(
+                rendered.starts_with(&format!("<!doctype html>{}", daemon_meta(setting))),
+                "{rendered}"
+            );
+            assert!(!rendered.contains(daemon_meta(!setting)), "{rendered}");
+        }
+    }
+
+    #[test]
+    fn with_the_key_on_the_header_and_the_meta_admit_https_images() {
+        // Whichever value the daemon read when it wrote its meta.
+        for daemon_setting in [false, true] {
+            let html = daemon_rendition(daemon_setting);
+            let response = answer("/work/1", Ok(Rendered::Html(html)), true);
+            let policy = header_csp(&response);
+            let nonce = policy_nonce(&policy).expect("a nonce in the header");
+            assert_eq!(
+                policy,
+                format!("{}; script-src 'nonce-{nonce}'", remote_images_csp()),
+                "daemon meta {daemon_setting}"
+            );
+            assert!(policy.contains("img-src data: https:;"), "{policy}");
+            assert_eq!(policy, message_csp(&nonce, true));
+            let body = body_of(response);
+            // The one policy the document carries is the header's, and the
+            // bridge follows it.
+            let meta = csp_meta(&policy);
+            assert!(
+                body.starts_with(&format!(
+                    "<!doctype html>{meta}{}<html>",
+                    bridge_script(&nonce)
+                )),
+                "daemon meta {daemon_setting}: {body}"
+            );
+            assert_eq!(body.matches("Content-Security-Policy").count(), 1);
+            assert_eq!(body.matches(BRIDGE).count(), 1);
+        }
+    }
+
+    #[test]
+    fn with_the_key_off_a_permissive_daemon_meta_is_served_strict_with_the_bridge() {
+        let planted = daemon_meta(true);
+        let image = "<img src=\"https://t.example/p.gif\">";
+        for html in [
+            // The daemon read the key as on a moment before the app read it
+            // as off.
+            daemon_rendition(true),
+            // A sender's copies of the permissive tag, after the daemon's.
+            format!(
+                "<!doctype html>{}<html><head>{planted}</head><body>{planted}{image}</body></html>",
+                daemon_meta(false)
+            ),
+            // And ahead of it.
+            format!("{planted}{}{image}{planted}", daemon_meta(false)),
+        ] {
+            let metas = html.matches("Content-Security-Policy").count();
+            let response = answer("/work/1", Ok(Rendered::Html(html.clone())), false);
+            let policy = header_csp(&response);
+            let nonce = policy_nonce(&policy).expect("a nonce: the bridge is in");
+            assert_eq!(
+                policy,
+                format!("{DAEMON_CSP}; script-src 'nonce-{nonce}'"),
+                "{html}"
+            );
+            assert!(!policy.contains("https:"), "{policy}");
+            let body = body_of(response);
+            // Every daemon-style meta is the served strict one.
+            assert!(!body.contains(daemon_meta(true)), "{body}");
+            assert!(!body.contains(daemon_meta(false)), "{body}");
+            assert!(!body.contains("img-src data: https:"), "{body}");
+            assert_eq!(body.matches(&served_meta(&nonce)).count(), metas, "{body}");
+            assert_eq!(body.matches("Content-Security-Policy").count(), metas);
+            // The bridge is in once, right after the first.
+            assert_eq!(body.matches(&bridge_script(&nonce)).count(), 1, "{body}");
+            let first = body.find(&served_meta(&nonce)).expect("the served meta");
+            assert!(
+                body[first + served_meta(&nonce).len()..].starts_with(&bridge_script(&nonce)),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_key_reaches_a_daemon_rendition_and_no_other_response() {
+        // The text rendition holds no sender markup.
+        let text = answer("/work/1", Ok(Rendered::Text(Some("plain".into()))), true);
+        let policy = header_csp(&text);
+        let nonce = policy_nonce(&policy).expect("a nonce in the header");
+        assert_eq!(policy, format!("{DAEMON_CSP}; script-src 'nonce-{nonce}'"));
+        let body = body_of(text);
+        assert_eq!(body.matches(&served_meta(&nonce)).count(), 1);
+        assert!(!body.contains("https:"), "{body}");
+        // Neither does a failure.
+        let failed = answer("/work/1", Err(GuiError::unavailable("down")), true);
+        assert_eq!(header_csp(&failed), DAEMON_CSP);
+        // A rendition that is not the daemon's comes as it is, under the
+        // strict policy and without the bridge.
+        let html = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\">\
+                    <img src=\"https://t.example/p.gif\">";
+        let response = answer("/work/1", Ok(Rendered::Html(html.to_string())), true);
+        assert_eq!(header_csp(&response), DAEMON_CSP);
+        assert_eq!(body_of(response), html);
+    }
+
+    #[test]
+    fn the_key_is_read_from_config_toml_at_each_call_and_is_off_when_it_does_not_load() {
+        let _lock = crate::test_support::env_lock();
+        let dir = crate::test_support::scratch_dir("reader-remote-images");
+        let _config = EnvVar::set("MAILYPOPPINS_CONFIG_DIR", &dir);
+        let file = dir.join("config.toml");
+        assert!(!configured_remote_images(), "no file");
+        for (content, expected) in [
+            ("[reader]\nremote_images = true\n", true),
+            ("[reader]\nremote_images = false\n", false),
+            ("[reader]\n", false),
+            ("", false),
+            ("[reader]\nremote_images = true\n", true),
+            // A file that does not parse.
+            ("[reader\nremote_images = true\n", false),
+            ("[reader]\nremote_images = \"yes\"\n", false),
+        ] {
+            std::fs::write(&file, content).expect("config.toml");
+            assert_eq!(configured_remote_images(), expected, "{content:?}");
+        }
+
+        // Fixture mode reads no file: the strict policy, whatever it says.
+        std::fs::write(&file, "[reader]\nremote_images = true\n").expect("config.toml");
+        assert!(configured_remote_images());
+        assert!(!remote_images(&fixture_door()));
+        let (response, body, nonce) = served("/work/1001");
+        assert_eq!(
+            header_csp(&response),
+            format!("{DAEMON_CSP}; script-src 'nonce-{nonce}'")
+        );
+        assert!(body.contains(&served_meta(&nonce)), "{body}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_policy_admits_the_nonce_and_nothing_else() {
         let nonce = fresh_nonce().expect("a nonce");
-        let policy = message_csp(&nonce);
+        let policy = message_csp(&nonce, false);
         assert_eq!(policy, format!("{DAEMON_CSP}; script-src 'nonce-{nonce}'"));
         assert_eq!(policy_nonce(&policy), Some(nonce.clone()));
         assert_eq!(
@@ -659,13 +922,13 @@ mod tests {
         let html = format!(
             "<!doctype html <meta content=\"default-src 'none'; report-uri https://t.example/r\" \
              http-equiv=Content-Security-Policy>{}<html><body><img src=\"https://t.example/p.gif\"></body></html>",
-            daemon_meta()
+            daemon_meta(false)
         );
-        let response = answer("/work/1", Ok(Rendered::Html(html)));
+        let response = answer("/work/1", Ok(Rendered::Html(html)), false);
         assert_eq!(response.status(), StatusCode::OK);
         let policy = header_csp(&response);
         let nonce = policy_nonce(&policy).expect("a nonce");
-        assert_eq!(policy, message_csp(&nonce));
+        assert_eq!(policy, message_csp(&nonce, false));
         assert!(!policy.contains("report-"));
     }
 
@@ -676,14 +939,14 @@ mod tests {
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\">".to_string(),
             format!(
                 "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; report-uri https://t.example/r\">{}",
-                daemon_meta()
+                daemon_meta(false)
             ),
         ] {
-            let response = answer("/work/1", Ok(Rendered::Html(html)));
+            let response = answer("/work/1", Ok(Rendered::Html(html)), false);
             let policy = header_csp(&response);
             match policy_nonce(&policy) {
                 // The daemon's meta is there: the bridge's policy.
-                Some(nonce) => assert_eq!(policy, message_csp(&nonce)),
+                Some(nonce) => assert_eq!(policy, message_csp(&nonce, false)),
                 // It is not: the daemon's alone.
                 None => assert_eq!(policy, DAEMON_CSP),
             }
@@ -697,7 +960,7 @@ mod tests {
         let h = response.headers();
         assert_eq!(
             h[header::CONTENT_SECURITY_POLICY],
-            message_csp(&nonce).as_str()
+            message_csp(&nonce, false).as_str()
         );
         assert_eq!(h[header::CONTENT_TYPE], "text/html; charset=utf-8");
         assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
@@ -741,7 +1004,7 @@ mod tests {
             "in the served meta only"
         );
         assert!(
-            !body.contains(daemon_meta()),
+            !body.contains(daemon_meta(false)),
             "the daemon's tag is replaced"
         );
     }
@@ -751,7 +1014,7 @@ mod tests {
         // 1002 has no markup: the text rendition carries the bridge too.
         for path in ["/work/1006", "/work/1001", "/work/1003", "/work/1002"] {
             let (response, body, nonce) = served(path);
-            assert_eq!(header_csp(&response), message_csp(&nonce), "{path}");
+            assert_eq!(header_csp(&response), message_csp(&nonce, false), "{path}");
             assert!(body.contains(&served_meta(&nonce)), "{path}: the meta");
             assert!(
                 body.contains(&format!("<script nonce=\"{nonce}\">{BRIDGE}</script>")),
@@ -794,11 +1057,11 @@ mod tests {
     fn a_reassembled_daemon_meta_is_replaced_too_and_the_bridge_stays_single() {
         let html = format!(
             "<!doctype html>{m}<html><head>{m}</head><body>{m}<p>x</p></body></html>",
-            m = daemon_meta()
+            m = daemon_meta(false)
         );
         let nonce = "AAECAwQFBgcICQoLDA0ODw==";
-        let served = with_bridge(&html, nonce).expect("the daemon's meta is there");
-        assert!(!served.contains(daemon_meta()));
+        let served = with_bridge(&html, nonce, false).expect("the daemon's meta is there");
+        assert!(!served.contains(daemon_meta(false)));
         assert_eq!(served.matches(&served_meta(nonce)).count(), 3);
         assert_eq!(served.matches(BRIDGE).count(), 1);
         assert!(served.starts_with(&format!(
@@ -813,8 +1076,8 @@ mod tests {
             "<p>none</p>",
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\"><p>x</p>",
         ] {
-            assert_eq!(with_bridge(html, "AAECAwQFBgcICQoLDA0ODw=="), None);
-            let response = answer("/work/1", Ok(Rendered::Html(html.to_string())));
+            assert_eq!(with_bridge(html, "AAECAwQFBgcICQoLDA0ODw==", false), None);
+            let response = answer("/work/1", Ok(Rendered::Html(html.to_string())), false);
             assert_eq!(header_csp(&response), DAEMON_CSP, "no script source");
             let body = String::from_utf8(response.into_body()).expect("utf-8");
             assert_eq!(body, html, "served as it came");
@@ -835,7 +1098,7 @@ mod tests {
         );
         assert_eq!(text.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(text.headers()[header::REFERRER_POLICY], "no-referrer");
-        assert_eq!(header_csp(&text), message_csp(&nonce));
+        assert_eq!(header_csp(&text), message_csp(&nonce, false));
         for failed in [
             respond("GET", "/work/99999", Ok(fixture_door())),
             respond("GET", "/work/x", Ok(fixture_door())),
@@ -880,9 +1143,9 @@ mod tests {
         assert!(body.contains("Dachsanierung"));
         // The bridge is in, once, under the header's nonce, and the meta
         // carries the header's policy rather than the daemon's.
-        assert_eq!(header_csp(&response), message_csp(&nonce));
+        assert_eq!(header_csp(&response), message_csp(&nonce, false));
         assert_eq!(body.matches(&served_meta(&nonce)).count(), 1);
-        assert!(!body.contains(daemon_meta()));
+        assert!(!body.contains(daemon_meta(false)));
         assert_eq!(body.matches(&bridge_script(&nonce)).count(), 1);
         assert_eq!(body.to_ascii_lowercase().matches("<script").count(), 1);
         assert_eq!(body.matches("nonce=\"").count(), 1);
@@ -902,7 +1165,7 @@ mod tests {
         assert!(!doc.contains("<img"));
         // Without a nonce: the daemon's meta and no script.
         let bare = text_document(Some(text), None);
-        assert!(bare.contains(daemon_meta()));
+        assert!(bare.contains(daemon_meta(false)));
         assert!(!bare.to_ascii_lowercase().contains("<script"));
         assert!(!bare.contains("nonce"));
     }

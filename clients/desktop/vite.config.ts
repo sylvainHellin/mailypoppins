@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from "vite";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
@@ -51,6 +51,13 @@ export default defineConfig(({ command, mode }) => {
       watch: {
         // 3. tell Vite to ignore watching `src-tauri`
         ignored: ["**/src-tauri/**"],
+      },
+      // 4. beside the project, the one directory outside it that a module
+      //    reads: src/fixture/preview.ts takes the reader policy from
+      //    mp-core's parse.rs (a directory, since Vite checks a `?raw` id
+      //    with its query, which no file entry matches)
+      fs: {
+        allow: [searchForWorkspaceRoot(import.meta.dirname), path.resolve(import.meta.dirname, "../../crates/mp-core/src")],
       },
     },
 

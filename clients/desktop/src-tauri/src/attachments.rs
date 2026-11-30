@@ -516,11 +516,16 @@ fn sweep_renditions(cache_dir: &Path, now: SystemTime) {
 
 /// Open a server-only hit's markup in the browser (the TUI's search `b` on
 /// an unresolved hit): the charset and CSP tags added, as the TUI's
-/// `html_temp_file` does, written under `cache_dir`.
+/// `html_temp_file` does, written under `cache_dir`. The tag's policy
+/// follows `[reader] remote_images` as the app reads it
+/// ([`crate::reader::remote_images`]).
 pub fn hit_html_open_on(door: &Door, cache_dir: &Path, html: &str) -> Result<OpenedFile, GuiError> {
     sweep_renditions(cache_dir, SystemTime::now());
     let path = rendition_path(cache_dir, html);
-    let page = mp_core::parse::inject_csp_meta(&mp_core::parse::ensure_utf8_charset(html));
+    let page = mp_core::parse::inject_csp_meta(
+        &mp_core::parse::ensure_utf8_charset(html),
+        crate::reader::remote_images(door),
+    );
     write_private(cache_dir, &path, page.as_bytes())?;
     open_file(door, &path)?;
     Ok(opened(&path))
@@ -552,7 +557,9 @@ pub fn draft_rendition_path(cache_dir: &Path, id: &str) -> PathBuf {
 /// draft, the TUI's `tb` on a Drafts row): `draft.html` answers the HTML part
 /// with the signature the body carries and the quoted original, already
 /// hardened; the charset and CSP tags go on again, as for a hit, since they
-/// are idempotent and the browser has no header to lean on.
+/// are idempotent and the browser has no header to lean on, the CSP tag under
+/// the app's own reading of `[reader] remote_images`, which replaces the
+/// daemon's when the two differ.
 pub fn draft_html_open_on(
     door: &Door,
     cache_dir: &Path,
@@ -571,7 +578,10 @@ pub fn draft_html_open_on(
         .ok_or_else(|| GuiError::protocol("draft.html answered no `html`"))?;
     sweep_renditions(cache_dir, SystemTime::now());
     let path = draft_rendition_path(cache_dir, id);
-    let page = mp_core::parse::inject_csp_meta(&mp_core::parse::ensure_utf8_charset(html));
+    let page = mp_core::parse::inject_csp_meta(
+        &mp_core::parse::ensure_utf8_charset(html),
+        crate::reader::remote_images(door),
+    );
     write_private(cache_dir, &path, page.as_bytes())?;
     open_file(door, &path)?;
     Ok(opened(&path))
@@ -1189,6 +1199,22 @@ mod tests {
         assert!(page.to_lowercase().contains("charset=\"utf-8\""), "{page}");
         assert!(page.contains("Grüße"));
         assert_eq!(fixture.opened(), vec![file.path]);
+    }
+
+    #[test]
+    fn a_browser_rendition_in_fixture_mode_carries_the_strict_policy() {
+        // Fixture mode reads no `config.toml` (`reader::remote_images`), so a
+        // hit's file and a draft's block remote images.
+        let (door, _fixture) = fixture_door();
+        let cache = scratch("strict-csp");
+        let strict = format!("content=\"{}\"", mp_core::parse::csp_policy(false));
+        let hit = hit_html_open_on(&door, &cache, "<img src=\"https://t.example/p.gif\">").unwrap();
+        let draft = draft_html_open_on(&door, &cache, "work", "angebot-antwort").unwrap();
+        for file in [hit, draft] {
+            let page = fs::read_to_string(&file.path).unwrap();
+            assert!(page.contains(&strict), "{page}");
+            assert!(!page.contains("img-src data: https:"), "{page}");
+        }
     }
 
     #[test]

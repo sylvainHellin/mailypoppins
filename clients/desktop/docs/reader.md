@@ -18,7 +18,7 @@ The rendering rule and its reasons are in the plan, `.agents/plans/native-gui.md
 - A skeleton covers the frame until its `load` event; the frame is keyed on the URL, so every message starts with the skeleton.
 - The frame draws on `--reader-canvas` (white) in both palettes, because mail is authored for a white page and a message that sets no background would put default black text on the dark palette's Prussian.
 - A message without markup comes back on the same URL as a plain-text document (`X-Mp-Rendition: text`) carrying the bridge too, so in html mode React has one path, fetches no `message_text`, and the scroll keys work on it as on HTML.
-- Remote content stays blocked by the reader CSP; M1 has no "load remote images" toggle.
+- Remote content stays blocked by the reader CSP, except images over `https:` when `[reader] remote_images = true` is in `config.toml` (see Remote images).
 - The body scrolls inside the frame; the header block above it is unchanged, and the reader's scroll keys reach the body through the bridge.
 
 ## The bridge
@@ -26,13 +26,13 @@ The rendering rule and its reasons are in the plan, `.agents/plans/native-gui.md
 The frame is an opaque origin, so the app can neither scroll its document nor hear its keys; the bridge is the one script that does both (PERSO-81).
 Its source is the constant `BRIDGE` in `src-tauri/src/reader.rs`, minified by hand, with no dependency.
 
-- For every HTML or text response the handler draws a fresh nonce, 16 bytes from the operating system's generator in base64 (`fresh_nonce`), and serves the policy `message_csp(nonce)`: the daemon's plus `script-src 'nonce-<n>'`.
+- For every HTML or text response the handler draws a fresh nonce, 16 bytes from the operating system's generator in base64 (`fresh_nonce`), and serves the policy `message_csp(nonce, remote_images)`: the reader policy, `mp_core::parse::csp_policy(remote_images)`, plus `script-src 'nonce-<n>'`.
 - It puts `<script nonce="<n>">BRIDGE</script>` once into the HTML rendition, right after the CSP meta at the start of the document, ahead of any sender markup; it searches for no `<head>`, which a sender can spoof, for the same reason the daemon does not.
-- It replaces every copy of the daemon's meta (`default-src 'none'`, which would block the bridge) with one carrying the same policy as the header, nonce included.
+- It replaces every copy of the two metas the daemon writes, the strict one and the one admitting `https:` images (both `default-src 'none'`, which would block the bridge), with one carrying the same policy as the header, nonce included.
 - No sender `<script>`, `on*` handler or `javascript:` URL carries a nonce the sender could know when writing the message, so the message runs nothing, and a pasted copy of the bridge does not run either.
 - A nonce rather than the bridge's hash: under CSP Level 3 a hash source also admits `<script src=… integrity="sha256-<the same hash>">`, and the bridge's hash is public, so a sender could have made the frame fetch one URL.
-- The text rendition, the plain-text document the handler builds for a message without markup, gets the bridge the same way, under its own fresh nonce, with `message_csp(nonce)` in the header and in its meta; it holds no sender markup, since the app writes it from constants and the escaped stored text.
-- A rendition without the daemon's meta is served as it came, with no bridge and under the daemon's policy alone, and so is any response for which no nonce could be drawn.
+- The text rendition, the plain-text document the handler builds for a message without markup, gets the bridge the same way, under its own fresh nonce, with the strict policy and the nonce, `message_csp(nonce, false)`, in the header and in its meta; it holds no sender markup, since the app writes it from constants and the escaped stored text.
+- A rendition with neither daemon meta is served as it came, with no bridge and under the strict policy alone, and so is any response for which no nonce could be drawn.
 - The browser rendition (`tb`, `html_open`, `draft_html_open`) is a file the browser opens on its own and keeps its script-free meta.
 
 The parent posts `{type: "scroll", dy}` and `{type: "scrollTo", y: "top" | "bottom"}` to the frame's window with target `"*"`, the only target an opaque origin matches (`scrollReaderFrame`, `scrollReaderFrameTo` in `ReaderBody.tsx`).
@@ -44,6 +44,30 @@ It prevents the key's default unless Ctrl or Cmd is held, so Space, the arrows a
 One listener in `useKeymap.ts` takes a key message only when its `source` is the reader frame's window and the frame holds the focus, the only way a real key reaches it (`forwardedKey`), and ignores every other message.
 It records the reader as the focused pane, then dispatches the key again as a `keydown` on the frame element, so the keymap runs it through the same handler as a key pressed outside the frame: `Escape`, `:`, `J`, a `g` prefix and the rest behave alike inside and outside the message.
 `bridge.test.ts` runs the bridge out of the Rust source in a jsdom frame; jsdom enforces neither the sandbox nor the CSP, which only the manual run below checks.
+
+## Remote images
+
+`[reader] remote_images = true` in `config.toml` lets a mail's HTML load images over `https:` (PERSO-352).
+Without the key, or with `false`, every remote image stays blocked.
+The key moves one directive of the reader policy: `img-src data:` becomes `img-src data: https:`, and `mp_core::parse::csp_policy` holds both texts.
+Scripts, remote stylesheets, fonts, frames, forms and `http:` images stay blocked in both settings.
+Each image fetched tells its sender the time and the reader's IP address.
+
+The app reads the key from `config.toml` itself at every reader request (`reader::remote_images`), as it reads `[agent]`, since the daemon's `config.get` does not serve it.
+An edited file reaches the next message opened, without a restart.
+A file that does not load is the strict policy, with a warning in the log, and the reader still shows the message.
+Fixture mode keeps the strict policy whatever the file holds.
+The key is set in `config.toml` only: Settings, the toolbar and the palette have no control for it.
+
+The response header and the served meta take the policy from that reading and never from the document.
+The daemon writes its own meta after its live configuration, which may for a moment differ from the app's reading, so the handler accepts a rendition carrying either of the daemon's two metas and replaces every copy of both.
+A browser enforces the header and every meta together.
+With the key on, a strict meta left in the document would block the images.
+With the key off, a meta admitting `https:` could not loosen the header, and a sender who plants a byte-exact copy of the daemon's gets it replaced by the strict one like any other copy.
+The text rendition, a failure response and a rendition with neither daemon meta keep the strict policy.
+
+The browser renditions follow the key too.
+The daemon writes `html_open`'s file under its own configuration, and `hit_html_open` and `draft_html_open` write theirs under the app's reading.
 
 ## Text mode
 
@@ -138,6 +162,7 @@ On a server-only hit Export calls `message_export` with the hit as its source, w
 ## The browser rendition
 
 `tb`, the toolbar's Open in browser, or the palette's "Open HTML in browser" hands the message to the default browser through `html_open`: the daemon's rendition, with the charset, the CSP tag and the `cid:` images inlined.
+The CSP tag admits `https:` images when `[reader] remote_images` is on (see Remote images).
 The status line says "Opened in browser", or "No HTML version available" for a message whose sender wrote no markup.
 On a server-only hit, `tb` writes the hit's own markup into the app cache through `hit_html_open`, and a hit without markup gets the same line.
 On a draft in Drafts, `tb` opens the HTML the send would build, `draft.html` written into the app cache through `draft_html_open`, the TUI's `tb` on a Drafts row (PERSO-136); a draft that does not parse says to fix it in the editor first, and a refusal says "Draft preview failed: <why>".
@@ -219,7 +244,7 @@ Also observed in the same run:
 ## Manual verification
 
 Cases (a), (b) and (c) of the table above need a real click, which the agent cannot post (see the run above); the owner ran these steps on 2026-09-30 and all three held, including step 6, whose stub line replaces the browser.
-Steps 7 to 10 cover the bridge (PERSO-81) and step 11 a draft's frame (PERSO-136); none has been run yet.
+Steps 7 to 10 cover the bridge (PERSO-81), step 11 a draft's frame (PERSO-136) and step 12 remote images (PERSO-352); none has been run yet.
 Repeat them after any change to the scheme handler, the bridge, the navigation hooks or the frame's `sandbox`.
 
 1. In a herdr tab: `cd clients/desktop && MP_DESKTOP_STUB_OPENER=1 MP_DESKTOP_FIXTURE=1 pnpm tauri dev`, and keep its output in view (it also goes to `<data>/logs/mp-desktop.log`).
@@ -246,5 +271,7 @@ Repeat them after any change to the scheme handler, the bridge, the navigation h
     Expected: the plain text scrolls in its frame as in steps 8 and 9, and the keys after the click reach the app; in the Web Inspector the `mpmsg` response carries `X-Mp-Rendition: text` and a `script-src 'nonce-<n>'` matching the meta and the one `<script>`.
 11. Case (j), a draft (PERSO-136): in html mode press `2` for Drafts and select "Re: Angebot Dachsanierung"; press `tt`, then `gr`, `j` and `G`, then `tt`; press `tt`, click the next draft in the list and then this one again; press `tb`; press `1` and open a message.
     Expected: the draft opens on its Markdown body; `tt` shows a white frame with the draft's paragraphs, which `j` and `G` scroll, and `tt` again the Markdown; after the next draft and back the draft is on its Markdown again; the message opens in its HTML frame and Settings still shows HTML pressed under "Reader"; `tb` logs `[open] stubbed: <cache>/renditions/draft-angebot-antwort/message.html` and says "Opened in browser"; in the Web Inspector the `mpmsg://localhost/work/drafts/angebot-antwort` response carries `X-Mp-Rendition: html` and the nonce policy.
+12. Case (k), remote images (PERSO-352): fixture mode keeps the strict policy, so quit it and run `pnpm tauri dev` against a real daemon and an account holding a newsletter with `https:` images; open the newsletter, add `[reader]` with `remote_images = true` through `mp config open`, which reloads the daemon's configuration on a changed file, open another message and the newsletter again, then set the key to `false` the same way and open the newsletter once more.
+    Expected: the images are empty boxes at first, load after the key is on, and are empty boxes again after it is off, with no app restart; in the Web Inspector the `mpmsg` response's `Content-Security-Policy` header and the meta at the top of the document both say `img-src data: https:` while the key is on and `img-src data:` otherwise, with the same `script-src 'nonce-<n>'`, and `j` still scrolls the body; `tb` opens a file whose meta says the same.
 
 The verdict of each step goes into the table above, with the date of the run.

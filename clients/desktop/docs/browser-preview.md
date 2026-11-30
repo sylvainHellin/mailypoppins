@@ -21,7 +21,8 @@ A reload starts from the fixtures again, with the preferences the page kept in i
 `src/fixture/backend.ts` is the fixture backend: plain TypeScript that answers every command from `fixtures/*.json` the way `src-tauri/src/fixture.rs` does, holds the event Channel, and keeps its state in `mock`.
 `src/test/tauri-mock.ts` is the vitest face of it, the entry points wrapped in `vi.fn`.
 `src/fixture/preview.ts` is the preview's face: vite.config.ts aliases `@/lib/tauri` to it in the `browser` mode only.
-The reader frame loads a blob of what the backend serves for the `mpmsg` URL, under the reader CSP and with the bridge, both read from `src-tauri/src/reader.rs`.
+The reader frame loads a blob of what the backend serves for the `mpmsg` URL, under the strict reader CSP, read from `csp_policy` in `crates/mp-core/src/parse.rs`, and with the bridge, read from `src-tauri/src/reader.rs`.
+`server.fs.allow` in vite.config.ts names `crates/mp-core/src` for that one import, since the file lies outside the project.
 
 Three guards keep the backend out of the app:
 

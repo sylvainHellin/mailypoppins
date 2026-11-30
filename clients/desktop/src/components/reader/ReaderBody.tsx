@@ -11,7 +11,9 @@
 // origin that cannot reach this document. The bridge scrolls the body on
 // this window's messages and posts back the keys pressed inside the frame,
 // which the keymap runs as its own (docs/reader.md, "The bridge").
-// Remote content is blocked by the reader CSP the scheme sends as a header.
+// Remote content is blocked by the reader CSP the scheme sends as a header,
+// except `https:` images under `[reader] remote_images` (docs/reader.md,
+// "Remote images").
 // A message without markup comes back as a plain-text document on the same
 // URL (`X-Mp-Rendition: text`), so there is one path here.
 //

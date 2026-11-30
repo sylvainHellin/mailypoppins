@@ -182,8 +182,6 @@ use mp_protocol::send::{
 use mp_protocol::state::Bootstrap;
 use mp_protocol::EventEnvelope;
 
-use crate::reader::DAEMON_CSP;
-
 const BOOTSTRAP: &str = include_str!("../../fixtures/bootstrap.json");
 const ACCOUNTS: &str = include_str!("../../fixtures/accounts.json");
 const MESSAGES: &str = include_str!("../../fixtures/messages.json");
@@ -3324,7 +3322,8 @@ impl State {
                 // Markdown renderer, which lives in the engine; the fixture
                 // writes each line as a paragraph in the configured font,
                 // and appends the companion `.html` quote a reply keeps,
-                // then hardens it as the daemon does.
+                // then hardens it as the daemon does, under the strict
+                // policy fixture mode keeps.
                 let id = param_str(method, params, "id")?;
                 let entry = self.parseable(method, &account, id)?;
                 let path = PathBuf::from(&entry.path);
@@ -3341,8 +3340,10 @@ impl State {
                     body.push_str(&quote);
                 }
                 body.push_str("</div>\n</body>\n</html>\n");
-                let html =
-                    mp_core::parse::inject_csp_meta(&mp_core::parse::ensure_utf8_charset(&body));
+                let html = mp_core::parse::inject_csp_meta(
+                    &mp_core::parse::ensure_utf8_charset(&body),
+                    false,
+                );
                 let answer = DraftHtml {
                     account: account.clone(),
                     id: entry.id.clone(),
@@ -7758,9 +7759,6 @@ fn server_only_hit(account: &str, query: &str) -> Value {
     })
 }
 
-/// A body as the daemon's rendition shapes it: the CSP meta tag first, after
-/// a leading doctype, which ends at its first `>` (`parse.rs`'s
-/// `insert_at_document_start`).
 /// Text as HTML character data.
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -7769,8 +7767,15 @@ fn escape_html(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// A body as the daemon's rendition shapes it: the CSP meta tag first, after
+/// a leading doctype, which ends at its first `>` (`parse.rs`'s
+/// `insert_at_document_start`). The tag carries the strict policy, the one
+/// fixture mode keeps whatever `[reader] remote_images` says.
 fn rendition(body: &str) -> String {
-    let tag = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{DAEMON_CSP}\">\n");
+    let tag = format!(
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"{}\">\n",
+        mp_core::parse::csp_policy(false)
+    );
     let lead = body.len() - body.trim_start().len();
     let rest = &body[lead..];
     let doctype = rest
