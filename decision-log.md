@@ -658,6 +658,7 @@ Status: accepted
 ## 2026-11-30 - Sylvain runs no hand checks; shipped work counts as working and a bug he meets becomes a new issue
 
 Why: the Mac hand checks piled up on about 55 issues that stayed open for weeks after their work shipped, tested and pushed, and the board no longer showed what was still to build.
+A check an agent can run on the Mac stays, for an agent session there (an issue labelled `mac`); what needs Sylvain's eyes is shown to him as screenshots on an agent page rather than handed to him.
 Rejected: keeping each issue open until Sylvain checked it in the real app.
 Source: chat, 2026-11-30.
 Status: accepted
