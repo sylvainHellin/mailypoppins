@@ -19,17 +19,37 @@ import { useAppState, useDispatch } from "@/app/store";
 import { listWidthFor, useWidth } from "@/app/layout";
 import { LIST_WIDTH_MIN, type Pane } from "@/app/state";
 
-/** Move DOM focus to the focused pane's roving item when the model asks. */
+/**
+ * Move DOM focus to the focused pane's roving item when the model asks. A
+ * pane whose rows are still loading, such as the Inbox a new-mail
+ * notification opens (PERSO-305), has none yet: the focus waits on the
+ * pane's first control and moves to the roving item once it renders, unless
+ * the focus went elsewhere in the meantime.
+ */
 function useFocusFollow(focus: Pane, seq: number): void {
   useEffect(() => {
     if (seq === 0) return;
     const pane = document.querySelector<HTMLElement>(`[data-pane="${focus}"]`);
     if (!pane) return;
-    const target =
-      pane.querySelector<HTMLElement>('[data-roving="active"]') ??
-      pane.querySelector<HTMLElement>('[tabindex="0"], button:not([disabled])');
-    if (target && document.activeElement !== target) target.focus({ preventScroll: false });
-    target?.scrollIntoView?.({ block: "nearest" });
+    const show = (target: HTMLElement) => {
+      if (document.activeElement !== target) target.focus({ preventScroll: false });
+      target.scrollIntoView?.({ block: "nearest" });
+    };
+    const roving = () => pane.querySelector<HTMLElement>('[data-roving="active"]');
+    const found = roving();
+    if (found) return show(found);
+    const fallback = pane.querySelector<HTMLElement>('[tabindex="0"], button:not([disabled])');
+    if (fallback) show(fallback);
+    const observer = new MutationObserver(() => {
+      const waiting = document.activeElement === fallback || document.activeElement === document.body;
+      if (!waiting) return observer.disconnect();
+      const item = roving();
+      if (!item) return;
+      observer.disconnect();
+      show(item);
+    });
+    observer.observe(pane, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-roving"] });
+    return () => observer.disconnect();
   }, [focus, seq]);
 }
 

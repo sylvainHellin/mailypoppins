@@ -130,5 +130,8 @@ describe("a new-mail notification click (PERSO-305)", () => {
     await waitFor(() => expect(document.querySelector('[data-view="calendar"]')).toBeNull());
     await waitFor(() => expect(current()).toBe("home/inbox"));
     expect(document.querySelector('[data-pane="list"]')).toHaveAttribute("data-focused", "true");
+    // The DOM focus lands on the Inbox's selected row once its rows arrive, not on a header button.
+    await waitFor(() => expect(document.activeElement).toHaveAttribute("data-roving", "active"));
+    expect(document.activeElement?.closest('[data-pane="list"]')).not.toBeNull();
   });
 });
