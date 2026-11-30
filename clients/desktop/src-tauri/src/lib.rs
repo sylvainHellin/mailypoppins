@@ -458,6 +458,34 @@ pub(crate) mod test_support {
         }
     }
 
+    /// One variable of the process environment, set or cleared for the life
+    /// of the guard, which puts back what was there; a test holds
+    /// [`env_lock`] around it.
+    pub struct EnvVar {
+        name: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvVar {
+        pub fn set(name: &'static str, value: Option<&str>) -> EnvVar {
+            let previous = std::env::var_os(name);
+            match value {
+                Some(v) => std::env::set_var(name, v),
+                None => std::env::remove_var(name),
+            }
+            EnvVar { name, previous }
+        }
+    }
+
+    impl Drop for EnvVar {
+        fn drop(&mut self) {
+            match self.previous.take() {
+                Some(v) => std::env::set_var(self.name, v),
+                None => std::env::remove_var(self.name),
+            }
+        }
+    }
+
     /// A fresh directory under the temp dir, unique to this process and call.
     pub fn scratch_dir(tag: &str) -> PathBuf {
         let n = SCRATCH.fetch_add(1, Ordering::SeqCst);

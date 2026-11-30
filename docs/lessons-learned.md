@@ -2335,7 +2335,8 @@ The desktop client reads the code back off the trailing parenthesis (`error::rpc
 `inject_csp_meta` (`crates/mp-core/src/parse.rs`) inserts its tag after the doctype's first `>`, and its stripping regex matches only `http-equiv` before `content`.
 A sender who writes `<!doctype html <meta content="default-src 'none'; report-uri https://t.example/r" http-equiv=Content-Security-Policy>` keeps that string, and it lands ahead of the daemon's tag; the browser reads it as part of the doctype, so the document itself is safe.
 A reader that copies "the first CSP meta" into a response header is not: a header may carry `report-uri`, a meta may not, and every blocked remote image becomes a violation report to the sender.
-The desktop reader (`clients/desktop/src-tauri/src/reader.rs`) therefore sends its own policy (`DAEMON_CSP`, or `message_csp(nonce)` when the bridge is in, built from constants and a fresh nonce) as the header and never a value taken from the message; fixture row 1006 carries the trick.
+The desktop reader (`clients/desktop/src-tauri/src/reader.rs`) therefore sends its own policy as the header and never a value taken from the message: `mp_core::parse::csp_policy(false)`, the strict text, or `message_csp(nonce, remote_images)` when the bridge is in, which is `csp_policy` under the app's own reading of `[reader] remote_images` plus a fresh nonce as the only script source.
+Fixture row 1006 carries the trick.
 
 ## TypeScript 6 no longer loads `@types/node` on its own
 

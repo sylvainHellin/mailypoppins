@@ -87,33 +87,7 @@ impl Paths {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::env_lock;
-
-    /// Set or clear one variable for the life of the guard.
-    struct EnvVar {
-        name: &'static str,
-        previous: Option<std::ffi::OsString>,
-    }
-
-    impl EnvVar {
-        fn set(name: &'static str, value: Option<&str>) -> EnvVar {
-            let previous = std::env::var_os(name);
-            match value {
-                Some(v) => std::env::set_var(name, v),
-                None => std::env::remove_var(name),
-            }
-            EnvVar { name, previous }
-        }
-    }
-
-    impl Drop for EnvVar {
-        fn drop(&mut self) {
-            match self.previous.take() {
-                Some(v) => std::env::set_var(self.name, v),
-                None => std::env::remove_var(self.name),
-            }
-        }
-    }
+    use crate::test_support::{env_lock, EnvVar};
 
     #[test]
     fn the_data_dir_override_moves_every_derived_path() {

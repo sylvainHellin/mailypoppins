@@ -1735,8 +1735,22 @@ pub fn load_global_config_with_warnings() -> Result<(GlobalConfig, Vec<String>)>
     }
     let content = fs::read_to_string(&path)
         .with_context(|| format!("Failed to read config file: {}", path.display()))?;
-    reject_legacy_keys(&content, &path)?;
-    let config: GlobalConfig = toml::from_str(&content)
+    let (config, warnings) = parse_global_config(&content, &path)?;
+    for warning in &warnings {
+        log::warn!("{}: {warning}", path.display());
+    }
+    debug!("Loaded global config from {}", path.display());
+    Ok((config, warnings))
+}
+
+/// The configuration the document `content` holds and its
+/// [`config_warnings`], checked as [`load_global_config`] checks the file;
+/// `path` only names the file in a refusal. Nothing is read from disk and
+/// nothing is logged, so a caller that holds the file's text and loads it
+/// often decides from that very text, and says each warning once.
+pub fn parse_global_config(content: &str, path: &Path) -> Result<(GlobalConfig, Vec<String>)> {
+    reject_legacy_keys(content, path)?;
+    let config: GlobalConfig = toml::from_str(content)
         .with_context(|| format!("Failed to parse config file: {}", path.display()))?;
     validate_retention(&config)
         .with_context(|| format!("Invalid config file: {}", path.display()))?;
@@ -1744,12 +1758,7 @@ pub fn load_global_config_with_warnings() -> Result<(GlobalConfig, Vec<String>)>
         .with_context(|| format!("Invalid config file: {}", path.display()))?;
     validate_hooks(&config).with_context(|| format!("Invalid config file: {}", path.display()))?;
     validate_notes(&config).with_context(|| format!("Invalid config file: {}", path.display()))?;
-    let warnings = config_warnings(&content);
-    for warning in &warnings {
-        log::warn!("{}: {warning}", path.display());
-    }
-    debug!("Loaded global config from {}", path.display());
-    Ok((config, warnings))
+    Ok((config, config_warnings(content)))
 }
 
 /// Non-fatal findings about a config document, one line each: every key the

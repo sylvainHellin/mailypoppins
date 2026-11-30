@@ -9,11 +9,11 @@
 //! response header, and the app CSP stays strict. The header is built from
 //! `mp_core::parse::csp_policy`, the app's own reading of the configuration
 //! and a nonce, never from a value read out of the message: a sender can hide a
-//! meta-looking string inside the doctype, ahead of the daemon's own tag, or
-//! plant a copy of a tag the daemon writes, and a header (unlike a meta) may
-//! carry `report-uri`, which would turn every blocked remote image into a
-//! violation report to the sender. A browser enforces the header and every
-//! meta policy, so a sender's leftover meta can only tighten.
+//! meta-looking string inside the doctype, ahead of the daemon's own tag, and
+//! a header (unlike a meta) may carry `report-uri`, which would turn every
+//! blocked remote image into a violation report to the sender. A browser
+//! enforces the header and every meta policy, so a sender's leftover meta can
+//! only tighten.
 //!
 //! `[reader] remote_images = true` in `config.toml` lets an HTML rendition
 //! load images over `https:` (PERSO-352): `csp_policy(true)`, whose `img-src`
@@ -22,11 +22,14 @@
 //! request ([`remote_images`]), as `handoff.rs` reads `[agent]`, since the
 //! daemon's `config.get` does not serve it; an edited file reaches the next
 //! message, and a file that does not load or fixture mode is the strict
-//! policy. The daemon writes its meta after its own live configuration, which
+//! policy. It reads the file's text each time and loads it only when the
+//! text has changed, so a warning about the file is logged once per text.
+//! The daemon writes its meta after its own live configuration, which
 //! may for a moment differ from the app's reading, so [`with_bridge`] takes a
 //! rendition carrying either of the daemon's two tags and replaces every copy
 //! of both with the app's policy: such a moment costs neither the bridge nor
-//! that policy, and a permissive tag a sender plants goes like any other.
+//! that policy, and a copy of either tag that the daemon's stripping let
+//! through would go the same way.
 //!
 //! An HTML rendition is served under that policy plus one
 //! `script-src 'nonce-…'` source, a nonce drawn afresh for every response
@@ -56,7 +59,7 @@
 //! A draft has no such fallback: over 8 MiB, a draft that does not parse or
 //! one that is gone is the failure page.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -78,18 +81,54 @@ pub fn remote_images(door: &Door) -> bool {
     }
 }
 
+/// How many texts of `config.toml` [`configured_remote_images`] has loaded.
+#[cfg(test)]
+static CONFIG_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// `[reader] remote_images` of `config.toml` as the file stands now, so an
 /// edit reaches the next call without a restart. False when the file does
 /// not load: the strict policy needs no configuration, and the reader works
 /// without one.
+///
+/// The file's text is read at every call and loaded
+/// (`mp_core::config::parse_global_config`) only when it differs from the
+/// text the last answer came from, so the warnings about a file, its unknown
+/// keys or the reason it does not load, reach the log once per text and not
+/// at every opened message. The answer always belongs to the text just read:
+/// nothing but the text is compared, so no modification time or length can
+/// keep a key the file no longer holds.
 fn configured_remote_images() -> bool {
-    match mp_core::config::load_global_config() {
-        Ok(config) => config.reader.remote_images,
+    /// The text the last answer came from, None for a file that could not be
+    /// read, and that answer.
+    static LAST: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
+    let path = mp_core::config::config_path();
+    let text = std::fs::read_to_string(&path);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((from, key)) = last.as_ref() {
+        if from.as_deref() == text.as_deref().ok() {
+            return *key;
+        }
+    }
+    #[cfg(test)]
+    CONFIG_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let loaded = match &text {
+        Ok(content) => mp_core::config::parse_global_config(content, &path),
+        Err(e) => Err(anyhow::anyhow!("reading {}: {e}", path.display())),
+    };
+    let key = match loaded {
+        Ok((config, warnings)) => {
+            for warning in warnings {
+                tracing::warn!("{}: {warning}", path.display());
+            }
+            config.reader.remote_images
+        }
         Err(e) => {
             tracing::warn!("[reader] config.toml did not load ({e:#}); remote images stay blocked");
             false
         }
-    }
+    };
+    *last = Some((text.ok(), key));
+    key
 }
 
 /// The reader frame's only script, minified by hand and admitted by the
@@ -158,13 +197,17 @@ fn daemon_meta(remote_images: bool) -> &'static str {
 /// daemon puts its meta at the very start of the document (after a leading
 /// doctype) precisely because a searched-for `<head>` is spoofable, and the
 /// bridge rides on the same anchor, ahead of any sender markup. Every copy is
-/// replaced, not only the first, since a sender can make the daemon's own
-/// stripping reassemble the exact tag further on; a leftover daemon meta
-/// would block the bridge, and the served meta is no weaker than the header.
+/// replaced, not only the first. `inject_csp_meta` strips every tag of this
+/// form before it writes its own, a copy the sender wrote and one a removal
+/// puts together included, so a rendition it wrote holds one; this function
+/// does not lean on that, since a rendition may come from a daemon that
+/// strips less or from the fixture, which strips nothing, and a leftover
+/// daemon meta would block the bridge. The served meta is no weaker than the
+/// header.
 ///
 /// Which of the two tags the rendition carries decides nothing: the daemon
-/// wrote it after its own reading of `[reader] remote_images`, and a sender
-/// can plant either, so both are markers and both are replaced, and the
+/// wrote it after its own reading of `[reader] remote_images`, which may
+/// differ from the caller's, so both are markers and both are replaced, and the
 /// served policy is the caller's `remote_images` alone. The two tags cannot
 /// overlap, and the served one holds neither, so replacing one after the
 /// other leaves no copy behind.
@@ -513,6 +556,7 @@ fn answer(
 mod tests {
     use super::*;
     use crate::fixture::Fixture;
+    use crate::test_support::EnvVar;
     use std::sync::Arc;
 
     fn fixture_door() -> Door {
@@ -543,27 +587,13 @@ mod tests {
         String::from_utf8(response.into_body()).expect("utf-8")
     }
 
-    /// Set one variable for the life of the guard.
-    struct EnvVar {
-        name: &'static str,
-        previous: Option<std::ffi::OsString>,
-    }
-
-    impl EnvVar {
-        fn set(name: &'static str, value: &std::path::Path) -> EnvVar {
-            let previous = std::env::var_os(name);
-            std::env::set_var(name, value);
-            EnvVar { name, previous }
-        }
-    }
-
-    impl Drop for EnvVar {
-        fn drop(&mut self) {
-            match self.previous.take() {
-                Some(v) => std::env::set_var(self.name, v),
-                None => std::env::remove_var(self.name),
-            }
-        }
+    /// A fresh directory that is the configuration directory for the life of
+    /// the guard, and the `config.toml` in it, not written yet. The caller
+    /// holds `env_lock`.
+    fn config_of_its_own(tag: &str) -> (EnvVar, std::path::PathBuf) {
+        let dir = crate::test_support::scratch_dir(tag);
+        let guard = EnvVar::set("MAILYPOPPINS_CONFIG_DIR", dir.to_str());
+        (guard, dir.join("config.toml"))
     }
 
     #[test]
@@ -810,9 +840,7 @@ mod tests {
     #[test]
     fn the_key_is_read_from_config_toml_at_each_call_and_is_off_when_it_does_not_load() {
         let _lock = crate::test_support::env_lock();
-        let dir = crate::test_support::scratch_dir("reader-remote-images");
-        let _config = EnvVar::set("MAILYPOPPINS_CONFIG_DIR", &dir);
-        let file = dir.join("config.toml");
+        let (_config, file) = config_of_its_own("reader-remote-images");
         assert!(!configured_remote_images(), "no file");
         for (content, expected) in [
             ("[reader]\nremote_images = true\n", true),
@@ -838,7 +866,66 @@ mod tests {
             format!("{DAEMON_CSP}; script-src 'nonce-{nonce}'")
         );
         assert!(body.contains(&served_meta(&nonce)), "{body}");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(file.parent().expect("the scratch directory"));
+    }
+
+    #[test]
+    fn the_config_is_loaded_once_per_text_of_the_file_and_again_when_the_text_changes() {
+        let _lock = crate::test_support::env_lock();
+        let (_config, file) = config_of_its_own("reader-config-cache");
+        let loads = || CONFIG_LOADS.load(std::sync::atomic::Ordering::SeqCst);
+        // Each text is asked for three times, as three opened messages, and
+        // loaded for the first alone. The unknown key is a warning every
+        // load of the file says again.
+        let expect = |content: Option<&str>, key: bool| {
+            match content {
+                Some(content) => std::fs::write(&file, content).expect("config.toml"),
+                None => std::fs::remove_file(&file).expect("config.toml removed"),
+            }
+            let before = loads();
+            for _ in 0..3 {
+                assert_eq!(configured_remote_images(), key, "{content:?}");
+            }
+            assert_eq!(loads() - before, 1, "{content:?}: one load for three calls");
+        };
+        let on = "[reader]\nremote_images = true \nremote_imagez = 1\n";
+        // As long as `on`, and written within the same moment: a file whose
+        // size and time say nothing of the change.
+        let off = "[reader]\nremote_images = false\nremote_imagez = 1\n";
+        assert_eq!(on.len(), off.len());
+        expect(Some(on), true);
+        expect(Some(off), false);
+        expect(Some(on), true);
+        // The file stops loading: it no longer parses, then it is gone.
+        expect(Some("[reader\nremote_images = true\n"), false);
+        expect(Some(on), true);
+        expect(None, false);
+        expect(Some(on), true);
+        let _ = std::fs::remove_dir_all(file.parent().expect("the scratch directory"));
+    }
+
+    #[test]
+    fn a_daemon_rendition_holds_one_daemon_meta_whatever_the_sender_wrote() {
+        // `inject_csp_meta` strips every tag of its own form, a copy of
+        // either daemon meta included, and one a removal puts together.
+        for setting in [false, true] {
+            for planted in [daemon_meta(false), daemon_meta(true)] {
+                let around = planted.replacen("<meta", "ta", 1);
+                let html = format!(
+                    "<!doctype html><html><head>{planted}</head><body>{planted}<me{planted}{around}<p>x</p></body></html>"
+                );
+                let rendered = mp_core::parse::inject_csp_meta(&html, setting);
+                assert!(
+                    rendered.starts_with(&format!("<!doctype html>{}", daemon_meta(setting))),
+                    "{rendered}"
+                );
+                assert_eq!(
+                    rendered.matches("Content-Security-Policy").count(),
+                    1,
+                    "{rendered}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -56,6 +56,8 @@ Each image fetched tells its sender the time and the reader's IP address.
 The app reads the key from `config.toml` itself at every reader request (`reader::remote_images`), as it reads `[agent]`, since the daemon's `config.get` does not serve it.
 An edited file reaches the next message opened, without a restart.
 A file that does not load is the strict policy, with a warning in the log, and the reader still shows the message.
+Each request reads the file's text and loads it (`mp_core::config::parse_global_config`) only when the text differs from the one the last answer came from.
+A warning about the file, an unknown key or the reason it does not load, therefore reaches `mp-desktop.log` once per text of the file, and the answer always belongs to the text just read.
 Fixture mode keeps the strict policy whatever the file holds.
 The key is set in `config.toml` only: Settings, the toolbar and the palette have no control for it.
 
@@ -63,7 +65,8 @@ The response header and the served meta take the policy from that reading and ne
 The daemon writes its own meta after its live configuration, which may for a moment differ from the app's reading, so the handler accepts a rendition carrying either of the daemon's two metas and replaces every copy of both.
 A browser enforces the header and every meta together.
 With the key on, a strict meta left in the document would block the images.
-With the key off, a meta admitting `https:` could not loosen the header, and a sender who plants a byte-exact copy of the daemon's gets it replaced by the strict one like any other copy.
+With the key off, a meta admitting `https:` could not loosen the header.
+The daemon strips a copy of either of its tags that a sender wrote, and a copy that reached the handler all the same would be replaced by the served meta like the daemon's own.
 The text rendition, a failure response and a rendition with neither daemon meta keep the strict policy.
 
 The browser renditions follow the key too.

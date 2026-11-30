@@ -1885,10 +1885,14 @@ Content-Transfer-Encoding: base64\r\nContent-Disposition: inline; filename=\"log
 
     /// The server-search hit that resolved to no local row: its markup is the
     /// bytes the overlay is already holding, written out so the browser sees a
-    /// file either way.
+    /// file either way. The key its policy follows is read from a
+    /// configuration directory of the test's own, which holds no file.
     #[test]
     fn an_unresolved_search_hits_markup_is_served_from_the_fetch() {
         let _fx = Fixture::new();
+        let home = tempfile::tempdir().unwrap();
+        let env = crate::config::test_env::ConfigDirOverride::new(home.path());
+        env.set_config_dir(home.path());
         let mut app = App::default_for_tests();
         app.account_config.name = "alice".to_string();
         let fetched = fixture_email("Never synced");
