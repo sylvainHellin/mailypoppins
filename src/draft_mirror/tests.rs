@@ -3450,13 +3450,9 @@ fn an_outlook_save_seen_before_a_graph_removal_is_never_removed() {
     );
 }
 
-/// A Graph copy too large for one request is refused before any request:
-/// the push is parked `failed` on its first drain with a reason that says
-/// so, is not queued again for the same bytes after the cool-down, and the
-/// draft stays local and passes the send guard. An edit queues it again.
-#[test]
-fn a_graph_copy_too_large_for_one_request_is_refused_once_and_not_retried() {
-    let fx = graph_fixture();
+/// A Graph draft with a 3 MB attachment, `d1`, linked to its copy's
+/// `Message-ID`: above the one request a copy is created with.
+fn large_graph_draft(fx: &Fixture) -> PathBuf {
     let big = crate::config::drafts_dir("tum").join("plan.bin");
     let bytes: Vec<u8> = (0..3_000_000u32)
         .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
@@ -3468,6 +3464,105 @@ fn a_graph_copy_too_large_for_one_request_is_refused_once_and_not_retried() {
         &format!("attachments:\n  - {}\n", big.display()),
         "Anbei der Plan",
     );
+    link_new_draft(&fx.account, &path).unwrap();
+    path
+}
+
+/// A draft above one Graph request reaches Drafts as a copy created without
+/// its attachment, the attachment added on its own (PERSO-326). The row
+/// names the version the upload left, so the next reconcile reads the copy
+/// as the file's own and the send claims it.
+#[test]
+fn a_graph_draft_above_one_request_reaches_drafts_with_its_attachment_added() {
+    let fx = graph_fixture();
+    large_graph_draft(&fx);
+    let mut graph = FakeGraph::default();
+    block_on(push::push(
+        &fx.mirror(1000),
+        &mut on_graph(&fx.store, &mut graph),
+        "d1",
+    ))
+    .unwrap();
+    assert_eq!(graph.log, ["create", "attach plan.bin"]);
+    assert_eq!(graph.drafts().len(), 1);
+    assert_eq!(graph.drafts()[0].attachments, ["plan.bin"]);
+    assert!(fx.row("d1").is_some());
+    assert!(crate::store::graph_draft_versions::builds(&fx.store, "tum")
+        .unwrap()
+        .is_empty());
+
+    assert_eq!(
+        graph_reconciled(&fx, &mut graph),
+        ReconcileReport::default()
+    );
+    assert_eq!(graph.drafts().len(), 1, "the copy is the file's own");
+    graph_guard(&fx.store, &fx.account, &mut graph, "d1").expect("the send claims the copy");
+}
+
+/// An upload that fails removes the half-built copy and fails the push for
+/// the drain to retry. A half-built copy whose removal failed too, as after a
+/// crash, is removed by the next reconcile, never imported as a draft, and
+/// the next push builds the copy whole.
+#[test]
+fn a_half_built_graph_copy_is_removed_and_never_read_as_the_draft() {
+    let fx = graph_fixture();
+    large_graph_draft(&fx);
+    let mut graph = FakeGraph::default();
+    graph.fail_next_attachment = true;
+    let failed = block_on(push::push(
+        &fx.mirror(1000),
+        &mut on_graph(&fx.store, &mut graph),
+        "d1",
+    ))
+    .unwrap_err();
+    assert!(!pending_ops::Unretryable::is_in(&failed), "{failed:#}");
+    assert_eq!(
+        graph.log,
+        ["create", "attach plan.bin failed", "remove AAMk-1"]
+    );
+    assert!(graph.drafts().is_empty());
+
+    graph.log.clear();
+    graph.fail_next_attachment = true;
+    graph.fail_next_remove = true;
+    block_on(push::push(
+        &fx.mirror(1100),
+        &mut on_graph(&fx.store, &mut graph),
+        "d1",
+    ))
+    .unwrap_err();
+    assert_eq!(
+        graph.drafts().len(),
+        1,
+        "the removal failed, the copy stays"
+    );
+    assert_eq!(fx.row("d1"), None);
+
+    let report = graph_reconciled(&fx, &mut graph);
+    assert_eq!(report.imported, 0, "{report:?}");
+    assert!(graph.drafts().is_empty(), "{:?}", graph.log);
+    assert!(crate::store::graph_draft_versions::builds(&fx.store, "tum")
+        .unwrap()
+        .is_empty());
+
+    block_on(push::push(
+        &fx.mirror(1200),
+        &mut on_graph(&fx.store, &mut graph),
+        "d1",
+    ))
+    .unwrap();
+    assert_eq!(graph.drafts().len(), 1);
+    assert_eq!(graph.drafts()[0].attachments, ["plan.bin"]);
+}
+
+/// A draft whose text alone is above one Graph request is refused before
+/// anything is posted, as an op the drain does not retry for the same bytes:
+/// it stays local and can still be sent, and an edit pushes it again.
+#[test]
+fn a_graph_draft_whose_text_is_above_one_request_is_refused_once_and_not_retried() {
+    let fx = graph_fixture();
+    let long = "Eine Zeile des langen Plans.\n".repeat(70_000);
+    let path = fx.write("gross", "d1", "", &format!("Anbei der Plan\n\n{long}"));
     link_new_draft(&fx.account, &path).unwrap();
     push::enqueue_owed(&fx.store, &fx.account).unwrap();
     let blobs = BlobStore::for_account("tum");
@@ -3610,66 +3705,6 @@ fn a_graph_copy_this_machine_created_before_its_row_does_not_refuse_the_send() {
 
     graph_guard(&fx.store, &fx.account, &mut graph, "d1").expect("both copies are this machine's");
     assert!(graph.drafts().is_empty(), "{:?}", graph.log);
-}
-
-/// What decides an oversized copy's size is its attachments as much as its
-/// file: replacing an attachment with a smaller file of the same name, the
-/// draft file untouched, queues the push again and it lands. Unchanged, the
-/// draft is not retried, however many scans or restarts pass.
-#[test]
-fn a_smaller_attachment_pushes_an_oversized_graph_copy_again() {
-    let fx = graph_fixture();
-    let big = crate::config::drafts_dir("tum").join("plan.bin");
-    let bytes: Vec<u8> = (0..3_000_000u32)
-        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
-        .collect();
-    std::fs::write(&big, bytes).unwrap();
-    let path = fx.write(
-        "gross",
-        "d1",
-        &format!("attachments:\n  - {}\n", big.display()),
-        "Anbei der Plan",
-    );
-    link_new_draft(&fx.account, &path).unwrap();
-    push::enqueue_owed(&fx.store, &fx.account).unwrap();
-    let blobs = BlobStore::for_account("tum");
-    let mut graph = FakeGraph::default();
-    let now = crate::outbox::unix_now();
-    let mut exec = GraphExecutor {
-        graph: &mut graph,
-        account: fx.account.clone(),
-    };
-    let result = block_on(pending_ops::drain(&fx.store, &blobs, "tum", &mut exec, now)).unwrap();
-    assert_eq!(result.failed, 1);
-    fx.store
-        .conn()
-        .execute(
-            "UPDATE pending_ops SET updated = updated - ?1 WHERE state = 'failed'",
-            [pending_ops::PUSH_RETRY_COOL_DOWN_SECS + 1],
-        )
-        .unwrap();
-    for _ in 0..2 {
-        assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 0);
-    }
-
-    std::fs::write(&big, vec![7u8; 1000]).unwrap();
-    assert_eq!(
-        push::enqueue_owed(&fx.store, &fx.account).unwrap(),
-        1,
-        "the smaller attachment queues the push again"
-    );
-    let mut exec = GraphExecutor {
-        graph: &mut graph,
-        account: fx.account.clone(),
-    };
-    // A time read after the push was queued, so the row is due.
-    let later = crate::outbox::unix_now();
-    let result = block_on(pending_ops::drain(
-        &fx.store, &blobs, "tum", &mut exec, later,
-    ))
-    .unwrap();
-    assert_eq!(result.completed, 1);
-    assert_eq!(graph.drafts().len(), 1);
 }
 
 /// A push whose removal of the old copy failed leaves that copy beside the

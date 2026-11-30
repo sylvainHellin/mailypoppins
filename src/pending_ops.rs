@@ -746,28 +746,22 @@ pub const PUSH_RETRY_COOL_DOWN_SECS: i64 = crate::outbox::BACKOFF_MAX_SECS;
 
 /// Whether a push of the draft `draft_id` for the bytes hashing to `hash` was
 /// parked `failed` less than [`PUSH_RETRY_COOL_DOWN_SECS`] before `now`
-/// (#0143), or parked as [`Unretryable`] for the draft as `sized` describes
-/// it at any time: the owed-push scan does not queue it again until then, so
-/// a server out of reach is not hammered at every drain. Past the cool-down
-/// the scan queues one fresh push, never for a push the server can never
-/// take, and the next edit, a new hash, queues one at once.
+/// (#0143), or parked as [`Unretryable`] for these bytes at any time: the
+/// owed-push scan does not queue it again until then, so a server out of
+/// reach is not hammered at every drain. Past the cool-down the scan queues
+/// one fresh push, never for a push the server can never take, and the next
+/// edit, a new hash, queues one at once.
 ///
-/// An [`Unretryable`] push records the key of what decided its refusal rather
-/// than the file's hash ([`crate::draft_mirror::sized_push_key`], PERSO-182):
-/// a copy too large for Graph is as large as its attachments, so a smaller
-/// file under the same attachment name pushes it again while the draft file
-/// stays as it was. `sized` computes that key, and only for a draft that has
-/// such a row.
+/// What makes a Graph copy too large for good is the draft's text alone,
+/// since its attachments are added one request each (PERSO-326), so the
+/// file's hash is the whole key of a refusal.
 pub fn push_failed_for(
     store: &Store,
     account: &str,
     draft_id: &str,
     hash: &str,
-    sized: impl FnOnce() -> String,
     now: i64,
 ) -> Result<bool> {
-    let mut sized = Some(sized);
-    let mut sized_key: Option<String> = None;
     for row in failed_ops(store, account)? {
         let ServerOp::PushDraft {
             draft_id: id,
@@ -779,13 +773,8 @@ pub fn push_failed_for(
         if id != draft_id {
             continue;
         }
-        if Unretryable::marks(row.last_error.as_deref()) {
-            let key =
-                sized_key.get_or_insert_with(|| sized.take().map(|f| f()).unwrap_or_default());
-            if h == key {
-                return Ok(true);
-            }
-        } else if row.updated + PUSH_RETRY_COOL_DOWN_SECS > now && h == hash {
+        let parked_for_good = Unretryable::marks(row.last_error.as_deref());
+        if h == hash && (parked_for_good || row.updated + PUSH_RETRY_COOL_DOWN_SECS > now) {
             return Ok(true);
         }
     }

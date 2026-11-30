@@ -4044,3 +4044,9 @@ The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the
 Bridge accepts `SEARCH CHARSET UTF-8` and answers `OK`, but `SUBJECT für` finds nothing where `SUBJECT Neuigkeiten` finds "Neuigkeiten für Sie", whose Subject is RFC 2047 encoded: no refusal reaches mp to fall back on.
 Bridge listens on `127.0.0.1`, so no host name tells it apart; its greeting does (`* OK [CAPABILITY ...] Proton Mail Bridge 03.27.01 - gluon session ID 12339`), which `ImapStream` in `src/imap_client/mod.rs` now keeps, read before STARTTLS or recorded from the first line on an implicit-TLS port.
 The daemon answers such a query from the store before asking the server (`StoreFallback::store_first` in `src/server_search.rs`).
+
+## A Graph item's changeKey moves with every attachment added (2026-11-30, PERSO-326)
+
+The drafts mirror keys each Graph draft version by `(id, changeKey)`, and a large draft's copy is built in several requests: the create from MIME without its largest attachments, then one POST or upload session per file.
+Each attachment added gives the item a new `changeKey`, so the version the create answered with is stale by the time the copy is whole.
+Keyed with it, the next reconcile sees a version the mirror never wrote and pulls the copy back over the file as an Outlook edit (a test mutation showed `pulled: 1`); the copy is keyed with the `changeKey` read after the last upload instead (`GraphDraftsFolder::finish_copy`).

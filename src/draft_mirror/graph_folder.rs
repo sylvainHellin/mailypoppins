@@ -17,6 +17,14 @@
 //!   carries the draft file in `X-Mailypoppins-Draft-Source` headers, which
 //!   Graph sets only when it creates an item, so a `PATCH` would leave a
 //!   patched copy carrying the previous file.
+//!   A copy above what one request takes is created without its largest
+//!   attachments, which are then added one request each, as a staged send
+//!   adds them (PERSO-326). Until the last one is in, the copy is recorded
+//!   as being built ([`graph_draft_versions::begin_build`]) and is keyed
+//!   only with the `changeKey` it ends with; a build a crash or a failed
+//!   upload left behind is removed by the next listing or lookup, which run
+//!   under the account's turn as every push does, so no build is in flight
+//!   then.
 //! - A removal removes exactly the version it names, as `UID EXPUNGE` does
 //!   one UID: it reads the draft's `changeKey` first and leaves a draft
 //!   Outlook saved over since, then sends `permanentDelete` with
@@ -43,7 +51,7 @@ use log::{info, warn};
 use super::folder::{bare_message_id, header_value, Claim, DraftsFolder, FolderInfo, ServerHead};
 use crate::config::GraphConfig;
 use crate::graph::drafts::{DraftRemoval, GraphDraftHead};
-use crate::graph::GraphClient;
+use crate::graph::{GraphClient, OutgoingAttachment};
 use crate::store::{graph_draft_versions, Store};
 
 /// The UIDVALIDITY of a Graph Drafts folder: the keys of
@@ -65,6 +73,14 @@ pub trait GraphDraftsApi {
 
     /// Create a draft in Drafts from the MIME message `raw`.
     fn create(&mut self, raw: &[u8]) -> impl Future<Output = Result<GraphDraftHead>>;
+
+    /// Add one file to the draft `id`: a POST when it is small, an upload
+    /// session when it is large.
+    fn add_attachment(
+        &mut self,
+        id: &str,
+        attachment: &OutgoingAttachment,
+    ) -> impl Future<Output = Result<()>>;
 
     /// The MIME content of the draft `id`, `None` when it is gone.
     fn mime(&mut self, id: &str) -> impl Future<Output = Result<Option<Vec<u8>>>>;
@@ -113,6 +129,10 @@ impl GraphDraftsApi for LiveGraphDrafts {
 
     async fn create(&mut self, raw: &[u8]) -> Result<GraphDraftHead> {
         self.client().await?.create_draft_copy(raw).await
+    }
+
+    async fn add_attachment(&mut self, id: &str, attachment: &OutgoingAttachment) -> Result<()> {
+        self.client().await?.add_attachment(id, attachment).await
     }
 
     async fn mime(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
@@ -226,6 +246,98 @@ impl<'s, A: GraphDraftsApi> GraphDraftsFolder<'s, A> {
         Ok(removal)
     }
 
+    /// Add `attachments` to the copy `created` and answer it as it ends,
+    /// with the `changeKey` the last upload left. A failed upload removes the
+    /// copy and fails the push, which the drain retries.
+    async fn finish_copy(
+        &mut self,
+        created: GraphDraftHead,
+        attachments: &[OutgoingAttachment],
+    ) -> Result<GraphDraftHead> {
+        graph_draft_versions::begin_build(self.store, &self.account, &created.id)?;
+        let mut uploaded = Ok(());
+        for attachment in attachments {
+            uploaded = self.api.add_attachment(&created.id, attachment).await;
+            if uploaded.is_err() {
+                break;
+            }
+        }
+        let version = match uploaded {
+            Ok(()) => self.api.change_key(&created.id).await,
+            Err(e) => Err(e),
+        };
+        match version {
+            Ok(Some(change_key)) => {
+                graph_draft_versions::end_build(self.store, &self.account, &created.id)?;
+                info!(
+                    "[drafts] {}: created the Graph copy {} with {} attachment(s) added one \
+                     request each",
+                    self.account,
+                    created.id,
+                    attachments.len()
+                );
+                Ok(GraphDraftHead {
+                    change_key,
+                    ..created
+                })
+            }
+            Ok(None) => {
+                graph_draft_versions::end_build(self.store, &self.account, &created.id)?;
+                Err(anyhow!(
+                    "the Graph copy {} went from Drafts while its attachments were added",
+                    created.id
+                ))
+            }
+            Err(e) => {
+                self.discard_build(&created.id).await;
+                Err(e.context("adding the attachments to the Graph draft copy"))
+            }
+        }
+    }
+
+    /// Remove the copy `id` a build left unfinished, and forget the build
+    /// once it is gone; a removal that fails leaves both for the next try.
+    async fn discard_build(&mut self, id: &str) {
+        let removal = match self.api.change_key(id).await {
+            Ok(None) => Ok(DraftRemoval::Gone),
+            Ok(Some(change_key)) => self.api.remove(id, &change_key).await,
+            Err(e) => Err(e),
+        };
+        let forgotten = match removal {
+            Ok(DraftRemoval::OtherVersion) => {
+                warn!(
+                    "[drafts] {}: the unfinished Graph copy {id} changed while it was removed; \
+                     trying again at the next listing",
+                    self.account
+                );
+                return;
+            }
+            Ok(_) => graph_draft_versions::end_build(self.store, &self.account, id),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = forgotten {
+            warn!(
+                "[drafts] {}: could not remove the unfinished Graph copy {id}: {e:#}",
+                self.account
+            );
+        }
+    }
+
+    /// Remove every copy a build left unfinished. Called under the
+    /// account's turn, where no push is in flight, so every build recorded
+    /// is one a crash or a failed removal left; its copy carries the file's
+    /// mark without all of its files and must not be read as the file's own.
+    async fn clear_builds(&mut self) -> Result<()> {
+        for id in graph_draft_versions::builds(self.store, &self.account)? {
+            info!(
+                "[drafts] {}: removing the Graph copy {id}, whose attachments were not all added",
+                self.account
+            );
+            self.discard_build(&id).await;
+        }
+        Ok(())
+    }
+
     /// Whether `message_id` is a message a Graph send of this account has
     /// queued, whose staged draft sits in Drafts until `/send` moves it.
     fn staged_send(&self, message_id: &str) -> Result<bool> {
@@ -308,7 +420,14 @@ impl<A: GraphDraftsApi> DraftsFolder for GraphDraftsFolder<'_, A> {
     /// it gave one of its own could never be found again, so it is removed
     /// and the push fails.
     async fn append(&mut self, raw: &[u8]) -> Result<Option<u32>> {
-        let created = self.api.create(raw).await?;
+        let (body, attachments) = match crate::graph::drafts::copy_too_large(raw) {
+            None => (raw.to_vec(), Vec::new()),
+            Some(refused) => match crate::send::graph_submit::strip_attachments(raw)? {
+                Some(split) => split,
+                None => return Err(refused),
+            },
+        };
+        let created = self.api.create(&body).await?;
         let wanted = header_value(raw, "Message-ID").unwrap_or_default();
         let kept = created
             .internet_message_id
@@ -327,10 +446,16 @@ impl<A: GraphDraftsApi> DraftsFolder for GraphDraftsFolder<'_, A> {
                 created.internet_message_id.as_deref().unwrap_or("(none)")
             ));
         }
+        let created = if attachments.is_empty() {
+            created
+        } else {
+            self.finish_copy(created, &attachments).await?
+        };
         Ok(Some(self.key(&created)?))
     }
 
     async fn uids_of(&mut self, message_id: &str) -> Result<Vec<u32>> {
+        self.clear_builds().await?;
         let folder = self.folder()?;
         let wanted = bare_message_id(message_id).to_string();
         let found = self.api.find(&folder, message_id).await?;
@@ -377,8 +502,10 @@ impl<A: GraphDraftsApi> DraftsFolder for GraphDraftsFolder<'_, A> {
 
     /// Every draft of the folder, keyed, by the headers a listing carries;
     /// then every version no longer listed is forgotten. A staged send's
-    /// draft is left out.
+    /// draft is left out, and a copy a build left unfinished is removed
+    /// first.
     async fn heads(&mut self) -> Result<Vec<ServerHead>> {
+        self.clear_builds().await?;
         let folder = self.folder()?;
         let listed = self.api.list(&folder).await?;
         let keyed = self.keys(listed)?;
@@ -438,6 +565,8 @@ pub mod fake {
         /// Bumped by every edit.
         pub version: u32,
         pub raw: Vec<u8>,
+        /// The names of the files added to it one request each.
+        pub attachments: Vec<String>,
         pub is_draft: bool,
         /// When it was last modified, on the fake's clock.
         pub modified: u32,
@@ -474,6 +603,9 @@ pub mod fake {
         /// The next removal removes the item and then fails, as an answer
         /// lost on its way back does.
         pub lose_next_remove_answer: bool,
+        /// The next upload of an attachment fails, as a dropped upload
+        /// session does.
+        pub fail_next_attachment: bool,
     }
 
     impl FakeGraph {
@@ -506,6 +638,7 @@ pub mod fake {
                 id: id.clone(),
                 version: 1,
                 raw: raw.to_vec(),
+                attachments: Vec::new(),
                 is_draft: true,
                 modified,
             });
@@ -578,6 +711,14 @@ pub mod fake {
             (**self).create(raw).await
         }
 
+        async fn add_attachment(
+            &mut self,
+            id: &str,
+            attachment: &OutgoingAttachment,
+        ) -> Result<()> {
+            (**self).add_attachment(id, attachment).await
+        }
+
         async fn mime(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
             (**self).mime(id).await
         }
@@ -633,6 +774,30 @@ pub mod fake {
             let id = self.put(&raw);
             let item = self.items.iter().find(|item| item.id == id).unwrap();
             Ok(Self::head(item))
+        }
+
+        /// Each file added is a new version of the item, as in Graph.
+        async fn add_attachment(
+            &mut self,
+            id: &str,
+            attachment: &OutgoingAttachment,
+        ) -> Result<()> {
+            self.check()?;
+            if std::mem::take(&mut self.fail_next_attachment) {
+                self.log.push(format!("attach {} failed", attachment.name));
+                return Err(anyhow!("Uploading {} failed (HTTP 503)", attachment.name));
+            }
+            self.log.push(format!("attach {}", attachment.name));
+            let modified = self.tick();
+            let item = self
+                .items
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or_else(|| anyhow!("no draft {id} to attach to (HTTP 404)"))?;
+            item.attachments.push(attachment.name.clone());
+            item.version += 1;
+            item.modified = modified;
+            Ok(())
         }
 
         async fn mime(&mut self, id: &str) -> Result<Option<Vec<u8>>> {

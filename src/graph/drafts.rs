@@ -149,9 +149,12 @@ fn find_url(folder: &str, message_id: &str) -> Result<reqwest::Url> {
 /// The refusal of a draft copy whose base64 MIME is above what one Graph
 /// request takes ([`super::fits_mime_send`]): every attempt would fail the
 /// same way, so it is [`crate::pending_ops::Unretryable`], parked at once and
-/// not tried again until the draft changes. The draft stays local and can
-/// still be sent, which a staged send does with its attachments added one
-/// request each. `None` for a copy that fits.
+/// not tried again until the draft changes. `None` for a copy that fits.
+///
+/// The drafts mirror creates a larger copy without its largest attachments
+/// and adds them one request each (PERSO-326), so the refusal reaches the
+/// user only for a draft whose text alone is above the cap. Such a draft
+/// stays local and can still be sent, as JSON.
 pub fn copy_too_large(mime: &[u8]) -> Option<anyhow::Error> {
     let base64_len = mime.len().div_ceil(3) * 4;
     if super::fits_mime_send(base64_len) {
@@ -161,8 +164,9 @@ pub fn copy_too_large(mime: &[u8]) -> Option<anyhow::Error> {
     Some(
         crate::pending_ops::Unretryable(format!(
             "this draft is too large for its copy in Outlook's Drafts: {:.1} MB as a message, \
-             above the {:.1} MB one Graph request takes; it stays local and can still be sent, \
-             and an edit of the draft or a smaller attachment pushes it again",
+             and its text is above the {:.1} MB one Graph request takes even with its \
+             attachments added one by one; it stays local and can still be sent, and an edit \
+             of the draft pushes it again",
             mb(mime.len()),
             mb(super::MIME_SEND_MAX_BASE64_BYTES / 4 * 3),
         ))

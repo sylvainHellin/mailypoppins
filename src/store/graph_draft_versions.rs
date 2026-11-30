@@ -166,6 +166,66 @@ pub fn prune(store: &Store, account: &str, keep: &[u32]) -> Result<usize> {
     Ok(pruned)
 }
 
+/// The table of the copies a push created and has not finished: a large
+/// draft's copy is created without its largest attachments, which are then
+/// added one request each (PERSO-326), so between the create and the last
+/// upload Drafts holds a copy that carries the file's mark without all of its
+/// files. A copy named here after the push that built it is gone (a crash, an
+/// upload that failed and a removal that failed after it) is removed by the
+/// next listing rather than read as the file's own.
+pub const BUILDS_TABLE: &str = "graph_draft_builds";
+
+/// Its `CREATE` statement, run by
+/// [`ensure_additive_tables`](super::schema::ensure_additive_tables).
+pub fn builds_create_sql() -> String {
+    format!(
+        "CREATE TABLE IF NOT EXISTS {BUILDS_TABLE} (
+            account  TEXT NOT NULL,
+            graph_id TEXT NOT NULL,
+            PRIMARY KEY (account, graph_id)
+        )"
+    )
+}
+
+/// Record that the copy `graph_id` is being built.
+pub fn begin_build(store: &Store, account: &str, graph_id: &str) -> Result<()> {
+    store
+        .conn()
+        .execute(
+            &format!("INSERT OR IGNORE INTO {BUILDS_TABLE} (account, graph_id) VALUES (?1, ?2)"),
+            [account, graph_id],
+        )
+        .context("recording a Graph draft copy being built")?;
+    Ok(())
+}
+
+/// Forget the build of the copy `graph_id`: it is finished, or removed.
+pub fn end_build(store: &Store, account: &str, graph_id: &str) -> Result<()> {
+    store
+        .conn()
+        .execute(
+            &format!("DELETE FROM {BUILDS_TABLE} WHERE account = ?1 AND graph_id = ?2"),
+            [account, graph_id],
+        )
+        .context("forgetting a Graph draft copy being built")?;
+    Ok(())
+}
+
+/// The copies of `account` being built, by id.
+pub fn builds(store: &Store, account: &str) -> Result<Vec<String>> {
+    let conn = store.conn();
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT graph_id FROM {BUILDS_TABLE} WHERE account = ?1 ORDER BY graph_id"
+        ))
+        .context("reading the Graph draft copies being built")?;
+    let ids = stmt
+        .query_map([account], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .context("reading the Graph draft copies being built")?;
+    Ok(ids)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

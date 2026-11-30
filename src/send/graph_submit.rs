@@ -213,35 +213,7 @@ pub fn plan(built: &BuiltMessage) -> Result<GraphPlan> {
         return Ok(GraphPlan::Mime(whole));
     }
 
-    let parsed = mailparse::parse_mail(&mime).context("parsing the built message")?;
-    let parts = attachment_parts(&mime, &parsed)?;
-
-    // The largest attachments leave first, so as many as possible stay inside
-    // the MIME and the draft needs as few extra requests as possible.
-    let mut order: Vec<usize> = (0..parts.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(parts[i].range.len()));
-    let mut moved = vec![false; parts.len()];
-    let mut remaining = mime.len();
-    for i in order {
-        if fits_mime_send(base64_len(remaining)) {
-            break;
-        }
-        moved[i] = true;
-        remaining -= parts[i].range.len();
-    }
-
-    if fits_mime_send(base64_len(remaining)) {
-        let mut stripped = Vec::with_capacity(remaining);
-        let mut at = 0;
-        let mut attachments = Vec::new();
-        for (part, moved) in parts.into_iter().zip(moved) {
-            if moved {
-                stripped.extend_from_slice(&mime[at..part.range.start]);
-                at = part.range.end;
-                attachments.push(part.attachment);
-            }
-        }
-        stripped.extend_from_slice(&mime[at..]);
+    if let Some((stripped, attachments)) = strip_attachments(&mime)? {
         info!(
             "[send] {} is {} bytes of base64 MIME, over Graph's request limit of {}; \
              sending it as a draft with {} attachment(s) added separately",
@@ -256,6 +228,8 @@ pub fn plan(built: &BuiltMessage) -> Result<GraphPlan> {
         });
     }
 
+    let parsed = mailparse::parse_mail(&mime).context("parsing the built message")?;
+    let parts = attachment_parts(&mime, &parsed)?;
     // The body alone does not fit a MIME request. The JSON resource carries
     // the HTML part once instead of the plain and HTML alternatives in base64,
     // at the price of the threading headers.
@@ -279,6 +253,46 @@ pub fn plan(built: &BuiltMessage) -> Result<GraphPlan> {
         body: DraftBody::Json(message),
         attachments: parts.into_iter().map(|p| p.attachment).collect(),
     })
+}
+
+/// `mime`, a message too large for one Graph request, with its largest
+/// attachments taken out until its base64 fits one: the message left and the
+/// attachments taken out, each to be added to the draft created from it in a
+/// request of its own. `None` when the message does not fit even without
+/// every attachment.
+///
+/// The largest attachments leave first, so as many as possible stay inside
+/// the MIME and the draft needs as few extra requests as possible. Shared by
+/// the staged send and the drafts mirror's copy of a large draft (PERSO-326).
+pub(crate) fn strip_attachments(mime: &[u8]) -> Result<Option<(Vec<u8>, Vec<OutgoingAttachment>)>> {
+    let parsed = mailparse::parse_mail(mime).context("parsing the message")?;
+    let parts = attachment_parts(mime, &parsed)?;
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(parts[i].range.len()));
+    let mut moved = vec![false; parts.len()];
+    let mut remaining = mime.len();
+    for i in order {
+        if fits_mime_send(base64_len(remaining)) {
+            break;
+        }
+        moved[i] = true;
+        remaining -= parts[i].range.len();
+    }
+    if !fits_mime_send(base64_len(remaining)) {
+        return Ok(None);
+    }
+    let mut stripped = Vec::with_capacity(remaining);
+    let mut at = 0;
+    let mut attachments = Vec::new();
+    for (part, moved) in parts.into_iter().zip(moved) {
+        if moved {
+            stripped.extend_from_slice(&mime[at..part.range.start]);
+            at = part.range.end;
+            attachments.push(part.attachment);
+        }
+    }
+    stripped.extend_from_slice(&mime[at..]);
+    Ok(Some((stripped, attachments)))
 }
 
 /// The top-level attachment parts of a `multipart/mixed` message, in order.

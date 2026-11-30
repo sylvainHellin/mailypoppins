@@ -659,7 +659,9 @@ pub const DELETED_ADDRESSES_TRIGGER: &str = "messages_keep_deleted_addresses";
 /// beside it holds what the last reconcile found missing; losing it delays a
 /// retirement by one reconcile. `graph_draft_versions` is the key each version
 /// of a Graph draft is known by in `draft_sync` ([`super::graph_draft_versions`],
-/// PERSO-182) and goes with it.
+/// PERSO-182) and goes with it, as does `graph_draft_builds`, the copies a push
+/// has not finished (PERSO-326): losing it leaves such a copy to the reconcile,
+/// which reads it as the file's own.
 ///
 /// The calendar tables ([`super::calendar`], PERSO-200) are a disposable cache
 /// of the server calendar; losing them costs one baseline sync, and a hidden
@@ -714,6 +716,10 @@ fn additive_tables() -> Vec<(&'static str, String)> {
         (
             super::graph_draft_versions::TABLE,
             super::graph_draft_versions::create_sql(),
+        ),
+        (
+            super::graph_draft_versions::BUILDS_TABLE,
+            super::graph_draft_versions::builds_create_sql(),
         ),
     ];
     tables.extend(super::calendar::create_sql());
