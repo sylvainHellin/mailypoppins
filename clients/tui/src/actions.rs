@@ -301,16 +301,32 @@ pub fn search_hit_attachment_files(app: &mut App) -> Option<crate::app::Attachme
 /// attachments use. `stem` keys the directory: the row id for a stored
 /// message, the hit's position for one that is not stored.
 ///
-/// `remote_images` is `[reader] remote_images` (PERSO-352), which lets the
-/// file's policy load `https:` images.
-fn html_temp_file(html: &str, stem: &str, remote_images: bool) -> Result<PathBuf> {
-    let path = render_temp_file(stem, "message.html")?;
+/// `[reader] remote_images` (PERSO-352), which lets the file's policy load
+/// `https:` images, is read from `config.toml` at this call, strict when the
+/// file does not load: the TUI's own copy of the configuration is as old as
+/// its start or its last `sc`, and a policy must not outlive an edit that
+/// took the key back.
+fn html_temp_file(html: &str, stem: &str) -> Result<PathBuf> {
+    let remote_images = match mp_core::config::load_global_config() {
+        Ok(config) => config.reader.remote_images,
+        Err(e) => {
+            log::warn!("[actions] config.toml does not load; remote images stay blocked: {e:#}");
+            false
+        }
+    };
     // The browser reads the file with no HTTP headers to lean on: without a
     // charset it guesses latin-1 and breaks umlauts, and without a CSP a
     // hostile email runs scripts and loads tracking pixels (both pre-#0037
     // fixes, lost with the legacy save path in the store rebuild).
     let html =
         mp_core::parse::inject_csp_meta(&mp_core::parse::ensure_utf8_charset(html), remote_images);
+    write_rendition(&html, stem)
+}
+
+/// Write a browser rendition as it is to the `message.html` of `stem`'s
+/// render directory.
+fn write_rendition(html: &str, stem: &str) -> Result<PathBuf> {
+    let path = render_temp_file(stem, "message.html")?;
     std::fs::write(&path, html).with_context(|| format!("writing {}", path.display()))?;
     Ok(path)
 }
@@ -368,27 +384,30 @@ pub fn html_rendition_for_row(app: &mut App, row_id: i64) -> Option<PathBuf> {
 ///
 /// The Markdown file has no markup of its own, but the send renders one, and
 /// `draft.html` answers exactly that: the signature the body carries, the
-/// configured font, and the quoted original of a reply or a forward. It is
-/// written where a server-search hit's markup goes, keyed by the draft id, so
-/// a second `tb` on the same draft overwrites the first preview.
+/// configured font, and the quoted original of a reply or a forward. The file
+/// holds the answer as it came: the daemon hardened it, under the policy its
+/// live `[reader] remote_images` chose (PERSO-352), and a tag written here
+/// would replace that reading with the TUI's own. It is written where a
+/// server-search hit's markup goes, keyed by the draft id, so a second `tb`
+/// on the same draft overwrites the first preview.
 pub fn html_rendition_for_draft(app: &mut App, id: &str) -> Option<PathBuf> {
     let account = app.account_config.name.clone();
-    match commands::draft_html(&daemon_door(app), &account, id) {
-        Ok(html) => {
-            // A hand-written `id:` is any string, and this one names a
-            // directory.
-            let stem: String = id
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            html_rendition(app, &html, &format!("draft-{stem}"))
-        }
+    // A hand-written `id:` is any string, and this one names a directory.
+    let stem: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let written = commands::draft_html(&daemon_door(app), &account, id).and_then(|html| {
+        write_rendition(&html, &format!("draft-{stem}")).map_err(|e| format!("{e:#}"))
+    });
+    match written {
+        Ok(path) => Some(path),
         Err(e) => {
             log::warn!("[actions] no browser rendition for draft {id}: {e}");
             app.set_status_level(format!("Draft preview failed: {e}"), StatusLevel::Error);
@@ -398,9 +417,10 @@ pub fn html_rendition_for_draft(app: &mut App, id: &str) -> Option<PathBuf> {
 }
 
 /// [`html_rendition_for_row`] over markup already in hand, which is the
-/// server-search hit that resolved to no row.
+/// server-search hit that resolved to no row, hardened here since no daemon
+/// rendition exists for it ([`html_temp_file`]).
 pub fn html_rendition(app: &mut App, html: &str, stem: &str) -> Option<PathBuf> {
-    match html_temp_file(html, stem, app.global_config.reader.remote_images) {
+    match html_temp_file(html, stem) {
         Ok(path) => Some(path),
         Err(e) => {
             app.set_visible_status(format!("Open failed: {e:#}"), StatusLevel::Error);

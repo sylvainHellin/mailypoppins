@@ -60,9 +60,12 @@ pub struct GlobalConfig {
 /// `[reader]`: how the HTML rendition of a mail is shown (PERSO-352).
 ///
 /// `remote_images` lets the rendition load images over `https:`, which a
-/// newsletter needs to show anything but empty boxes; each image fetched
-/// tells its sender the time and the reader's IP address, so it is off unless
-/// the file turns it on. It chooses the policy
+/// newsletter needs to show anything but empty boxes. Any `https:` host the
+/// mail names may be asked, each request tells that host the time, the
+/// reader's IP address and the User-Agent, and the mail's own CSS decides
+/// when an image is fetched, so it can report the window size, the colour
+/// scheme and a hover too; hence off unless the file turns it on. It chooses
+/// the policy
 /// [`crate::parse::inject_csp_meta`] writes into every rendition: a
 /// message's, a draft's and a server-only search hit's. Scripts, remote
 /// stylesheets, fonts, frames, forms and `http:` images stay blocked.

@@ -38,7 +38,8 @@ import Footer from '../components/Footer.astro';
       <p>
         mailypoppins sends no telemetry, analytics or crash reports.
         HTML messages are displayed with remote content blocked, so opening a message does not tell its sender that you read it.
-        If you turn on remote images in the configuration, a message's images are loaded from its sender's server, which then learns the time and your IP address.
+        If you turn on remote images in the configuration, a message's images are loaded over https from whichever servers the message names, and each of them learns the time, your IP address and the name of your browser or of the app.
+        The message's styling decides when an image is fetched, so those servers can also learn the size of the window, a light or dark colour scheme and where the pointer rests.
       </p>
     </section>
 

@@ -155,9 +155,12 @@ pub fn csp_policy(remote_images: bool) -> &'static str {
 ///   survives (oversized part, Graph row with no RFC822) is unloadable in a
 ///   browser regardless of policy. With `remote_images` it is
 ///   `img-src data: https:`: the reader chose to see a newsletter's images,
-///   and each one fetched tells its sender the time and the reader's IP
-///   address. A CSS `background: url(...)` is governed by `img-src` too, so
-///   it loads over `https:` as an `<img>` does.
+///   from any `https:` host the mail names, and each request tells that host
+///   the time, the reader's IP address and the User-Agent. A CSS
+///   `background: url(...)` is governed by `img-src` too, so it loads over
+///   `https:` as an `<img>` does, and inline CSS decides when: a media query
+///   or a `:hover` rule reports the window size, the colour scheme or the
+///   pointer by which image it fetches.
 /// - `style-src 'unsafe-inline'`: the inline `<style>`/`style=` markup almost
 ///   every HTML email is laid out with; a remote stylesheet stays blocked.
 /// - `font-src data:`: embedded fonts only.

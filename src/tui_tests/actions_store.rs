@@ -1841,6 +1841,48 @@ Content-Transfer-Encoding: base64\r\nContent-Disposition: inline; filename=\"log
         assert!(status.starts_with("Draft preview failed: "), "{status}");
     }
 
+    /// The file `tb` opens for a draft is `draft.html`'s answer as it came
+    /// (PERSO-352): the daemon chose its policy from the live configuration,
+    /// and the TUI's own copy of the configuration, which an edit made
+    /// elsewhere leaves stale, decides nothing.
+    #[test]
+    fn tb_on_a_draft_writes_the_daemons_rendition_whatever_the_tuis_config_says() {
+        let fx = Fixture::new();
+        let dir = crate::config::drafts_dir("alice");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("plain.md"),
+            "---\nid: pl0000000000001\nto: bob@example.com\nsubject: Plain\nstatus: draft\n---\n\nBody\n",
+        )
+        .unwrap();
+        let (mut app, _log) = app_on_drafts_row(&fx, "plain.md", "pl0000000000001");
+        // The TUI was started with the key on; the daemon's configuration,
+        // reloaded since, has it off.
+        app.global_config.reader.remote_images = true;
+
+        press(&mut app, "tb");
+
+        let path = match app.pending_actions.back() {
+            Some(crate::tui::app::Action::OpenHtmlInBrowser(path)) => path.clone(),
+            other => panic!("tb queued no browser open: {other:?}"),
+        };
+        let written = std::fs::read_to_string(&path).unwrap();
+        let answered = crate::tui::commands::draft_html(
+            &TestDaemon::new(&["alice"]),
+            "alice",
+            "pl0000000000001",
+        )
+        .unwrap();
+        assert!(
+            answered.contains(&format!(
+                r#"content="{}">"#,
+                mp_core::parse::csp_policy(false)
+            )),
+            "the daemon answers the strict policy: {answered}"
+        );
+        assert_eq!(written, answered);
+    }
+
     /// The server-search hit that resolved to no local row: its markup is the
     /// bytes the overlay is already holding, written out so the browser sees a
     /// file either way.
@@ -1858,31 +1900,51 @@ Content-Transfer-Encoding: base64\r\nContent-Disposition: inline; filename=\"log
     }
 
     /// `[reader] remote_images` chooses the policy of the file the TUI writes
-    /// itself, a server-only hit's markup: every remote image blocked by
-    /// default, `https:` images let through when the key is on (PERSO-352).
+    /// itself, a server-only hit's markup, and is read from `config.toml` at
+    /// that call (PERSO-352): the TUI's own copy of the configuration is as
+    /// old as its start or its last `sc`, so an edit made elsewhere would
+    /// leave it deciding with a value the file no longer holds. Every remote
+    /// image is blocked when the file says so, has no such key, is missing or
+    /// does not load.
     #[test]
-    fn the_reader_setting_chooses_the_policy_of_a_search_hits_rendition() {
+    fn the_reader_setting_of_a_search_hits_rendition_is_read_from_the_file() {
         let _fx = Fixture::new();
+        let home = tempfile::tempdir().unwrap();
+        let env = crate::config::test_env::ConfigDirOverride::new(home.path());
+        env.set_config_dir(home.path());
+        let config = home.path().join("config.toml");
         let mut app = App::default_for_tests();
         app.account_config.name = "alice".to_string();
         let html = fixture_email("Newsletter").html_body.unwrap();
-
-        let page = html_rendition(&mut app, &html, "search-8").unwrap();
-        let strict = std::fs::read_to_string(&page).unwrap();
-        assert!(
-            strict.starts_with(&format!(
+        let tag = |remote_images: bool| {
+            format!(
                 r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
-                mp_core::parse::csp_policy(false)
-            )),
-            "{strict}"
-        );
+                mp_core::parse::csp_policy(remote_images)
+            )
+        };
+        let written = |app: &mut App| {
+            let page = html_rendition(app, &html, "search-8").unwrap();
+            std::fs::read_to_string(&page).unwrap()
+        };
 
+        // The TUI was started with the key on; the file has since lost it.
         app.global_config.reader.remote_images = true;
-        let page = html_rendition(&mut app, &html, "search-8").unwrap();
-        let permissive = std::fs::read_to_string(&page).unwrap();
+        let no_file = written(&mut app);
+        assert!(no_file.starts_with(&tag(false)), "{no_file}");
+        std::fs::write(&config, "[reader]\nremote_images = false\n").unwrap();
+        assert_eq!(written(&mut app), no_file, "the file says off");
+        std::fs::write(&config, "theme = \"terminal\"\n").unwrap();
+        assert_eq!(written(&mut app), no_file, "the file has no [reader]");
+        std::fs::write(&config, "[reader\nremote_images = true\n").unwrap();
+        assert_eq!(written(&mut app), no_file, "the file does not load");
+
+        // And the other way round: started with it off, turned on since.
+        app.global_config.reader.remote_images = false;
+        std::fs::write(&config, "[reader]\nremote_images = true\n").unwrap();
         assert_eq!(
-            permissive,
-            strict.replace("img-src data:;", "img-src data: https:;")
+            written(&mut app),
+            no_file.replace(&tag(false), &tag(true)),
+            "the file says on"
         );
     }
 
