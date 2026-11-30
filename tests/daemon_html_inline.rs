@@ -426,3 +426,74 @@ async fn a_rendition_over_the_inline_limit_falls_back_to_the_file_path() {
     )
     .await;
 }
+
+/// The meta tag of a rendition when `[reader] remote_images` is off or absent.
+const STRICT_META: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">"#;
+
+/// The meta tag when it is on: `https:` beside `data:` in `img-src`, and
+/// nothing else changed.
+const REMOTE_IMAGES_META: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">"#;
+
+/// `[reader] remote_images` chooses the policy a rendition carries
+/// (PERSO-352): absent, every remote image is blocked; on, `https:` images
+/// load. The string and the file answer alike, and a `config.reload` reaches
+/// the next rendition with no restart.
+#[tokio::test]
+async fn the_reader_setting_lets_https_images_load_from_the_next_reload() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    let row_id = slice.row_id("inbox", CID_UID);
+    let address = json!({"account": fixture::ACCOUNT, "row_id": row_id});
+
+    let strict: MessageHtml =
+        serde_json::from_value(call(&mut conn, METHOD, address.clone()).await)
+            .expect("the answer is a MessageHtml");
+    assert!(
+        strict.html.starts_with(STRICT_META),
+        "no [reader] table is the strict policy, got {:?}",
+        strict.html.chars().take(200).collect::<String>()
+    );
+
+    let config = slice.root().join("config.toml");
+    fs::write(
+        &config,
+        format!("{}\n[reader]\nremote_images = true\n", fixture::CONFIG),
+    )
+    .unwrap_or_else(|e| panic!("write {}: {e}", config.display()));
+    call(&mut conn, "config.reload", json!({})).await;
+
+    let permissive: MessageHtml =
+        serde_json::from_value(call(&mut conn, METHOD, address.clone()).await)
+            .expect("the answer is a MessageHtml");
+    assert!(
+        permissive.html.starts_with(REMOTE_IMAGES_META),
+        "remote_images = true is the https: policy, got {:?}",
+        permissive.html.chars().take(200).collect::<String>()
+    );
+    assert_eq!(
+        permissive.html.matches("Content-Security-Policy").count(),
+        1,
+        "one policy tag, got {}",
+        permissive.html
+    );
+    assert_eq!(
+        permissive.html[REMOTE_IMAGES_META.len()..],
+        strict.html[STRICT_META.len()..],
+        "the setting changes the policy tag and nothing after it"
+    );
+
+    let handle = call(&mut conn, "message.materialise_html", address).await;
+    let path = Path::new(handle["path"].as_str().expect("path is a string"));
+    let written = fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    assert_eq!(
+        permissive.html.as_bytes(),
+        written.as_slice(),
+        "the file carries the policy the string does"
+    );
+    call(
+        &mut conn,
+        "message.release_handle",
+        json!({"handle": handle["handle"]}),
+    )
+    .await;
+}

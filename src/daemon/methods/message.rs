@@ -167,7 +167,8 @@ impl Method for MessageReadMethod {
             // read from the server's copy, and a row whose body the retention
             // sweep evicted gets it back from there when no blob of its own
             // holds it (PERSO-205).
-            let secrets = self.config.snapshot().config.secrets_backend;
+            let config = self.config.snapshot().config;
+            let secrets = config.secrets_backend;
             let server = super::message_eml::ServerLeg {
                 secrets,
                 copies: &self.copies,
@@ -191,7 +192,9 @@ impl Method for MessageReadMethod {
                 }
                 "message.list" => list_off_thread(&params, &accounts).await,
                 "message.thread" => thread(&params, &accounts),
-                mp_protocol::rendition::METHOD_MESSAGE_HTML => html(&params, &accounts),
+                mp_protocol::rendition::METHOD_MESSAGE_HTML => {
+                    html(&params, &accounts, config.reader.remote_images)
+                }
                 _ => search(&params, &accounts),
             };
             result.map(Outcome::query).map_err(DomainError::from)
@@ -2471,6 +2474,9 @@ impl Method for MessageHandleMethod {
             // one, so an expired handle is unreleasable and its scratch is gone
             // without a periodic tick to be late.
             reap(&self.handles, Utc::now());
+            // Read per call, so a `config.reload` reaches the next rendition
+            // (PERSO-352).
+            let remote_images = self.config.snapshot().config.reader.remote_images;
             let result = match self.spec.name {
                 // A server-search hit with no row: its parts and its view come
                 // from the server's copy (`super::message_eml`).
@@ -2500,18 +2506,21 @@ impl Method for MessageHandleMethod {
                     &self.config.accounts(),
                     &self.handles,
                     HandleKind::Attachment,
+                    remote_images,
                 ),
                 "message.materialise_html" => materialise(
                     &params,
                     &self.config.accounts(),
                     &self.handles,
                     HandleKind::Html,
+                    remote_images,
                 ),
                 "message.materialise_markdown" => materialise(
                     &params,
                     &self.config.accounts(),
                     &self.handles,
                     HandleKind::Markdown,
+                    remote_images,
                 ),
                 _ => release_handle(&params, &self.handles),
             };
@@ -2549,11 +2558,16 @@ pub fn register_handles(
 /// `"<mailbox>/<uid>"` out of a `ShownMessage` and re-listing the mailbox to
 /// find the uid would be a second query to answer a question the daemon already
 /// answers.
+///
+/// `remote_images` is `[reader] remote_images` of the live configuration,
+/// which chooses the policy of the HTML rendition ([`html_rendition`]); the
+/// other kinds carry no policy and ignore it.
 pub(super) fn materialise(
     params: &Value,
     accounts: &[AccountConfig],
     handles: &HandleTable,
     kind: HandleKind,
+    remote_images: bool,
 ) -> Result<Value, RpcError> {
     let name = string_param(params, "account")?;
     super::account::ready_account(accounts, &name)?;
@@ -2568,7 +2582,7 @@ pub(super) fn materialise(
 
     let (filename, bytes, pinned) = match kind {
         HandleKind::Attachment => attachment_file(params, &store, &blobs, row.id)?,
-        HandleKind::Html => html_file(&store, &blobs, row.id)?,
+        HandleKind::Html => html_file(&store, &blobs, row.id, remote_images)?,
         HandleKind::Markdown => markdown_file(&store, &blobs, &row),
         // `message.materialise_eml` has a server leg and its own method
         // (`super::message_eml`); no instance of this one is registered for it.
@@ -2715,8 +2729,9 @@ fn html_file(
     store: &Store,
     blobs: &BlobStore,
     row: i64,
+    remote_images: bool,
 ) -> Result<(String, Vec<u8>, Vec<String>), RpcError> {
-    let (rendition, pinned) = html_rendition(store, blobs, row)?;
+    let (rendition, pinned) = html_rendition(store, blobs, row, remote_images)?;
     Ok(("message.html".to_string(), rendition.into_bytes(), pinned))
 }
 
@@ -2730,12 +2745,17 @@ fn html_file(
 /// the file of `message.materialise_html` and the string of `message.html`, are
 /// built here and nowhere else.
 ///
+/// `remote_images` is `[reader] remote_images` of the configuration live at
+/// the call (PERSO-352): on, the CSP tag lets `https:` images load, and a
+/// `config.reload` reaches the next rendition, since none is cached.
+///
 /// The pinned hashes matter only to a caller that holds the rendition past the
 /// call, which is the file path's handle; the inline path drops them.
 fn html_rendition(
     store: &Store,
     blobs: &BlobStore,
     row: i64,
+    remote_images: bool,
 ) -> Result<(String, Vec<String>), RpcError> {
     let markup = read::load_html(store, blobs, row)
         .ok_or_else(|| invalid_params("this message carries no HTML to render"))?;
@@ -2785,7 +2805,8 @@ fn html_rendition(
     } else {
         markup
     };
-    let rendition = crate::parse::inject_csp_meta(&crate::parse::ensure_utf8_charset(&markup));
+    let rendition =
+        crate::parse::inject_csp_meta(&crate::parse::ensure_utf8_charset(&markup), remote_images);
     Ok((rendition, pinned))
 }
 
@@ -2796,7 +2817,11 @@ fn html_rendition(
 /// markup is `-32602`, the refusal `message.materialise_html` answers for the
 /// same row. The rendition's blobs are not pinned: nothing outlives the call,
 /// so there is nothing for a retention sweep to pull out from under.
-pub fn html(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcError> {
+pub fn html(
+    params: &Value,
+    accounts: &[AccountConfig],
+    remote_images: bool,
+) -> Result<Value, RpcError> {
     let name = string_param(params, "account")?;
     super::account::ready_account(accounts, &name)?;
 
@@ -2804,7 +2829,7 @@ pub fn html(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let blobs = BlobStore::new(crate::config::blobs_dir(&name));
     let row = address(params, &store, &name)?;
-    let (rendition, _pinned) = html_rendition(&store, &blobs, row.id)?;
+    let (rendition, _pinned) = html_rendition(&store, &blobs, row.id, remote_images)?;
     inline_html(&name, row.id, rendition)
 }
 

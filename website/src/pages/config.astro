@@ -59,6 +59,9 @@ font_size = "16px"                             # HTML email font size
 include_signature = true                       # Append signature to outgoing mail
 send_hold_secs = 20                            # Undo-send window before hand-off (0 = send now)
 
+[reader]
+remote_images = false       # Load https: images in an HTML mail (see the [reader] section)
+
 [smtp]
 host = "postout.lrz.de"
 port = 587
@@ -175,6 +178,21 @@ font_family = "Helvetica, Arial, sans-serif"
 font_size = "16px"
 include_signature = true
 send_hold_secs = 20`} />
+
+      <!-- [reader] -->
+      <h3 id="reader-section">[reader]</h3>
+      <p>
+        Controls how the HTML of a mail is displayed, for a message, a draft and a search result
+        alike. Every remote image is blocked by default, so a newsletter whose pictures sit on its
+        sender's server shows empty boxes. <code>remote_images = true</code> lets images load over
+        <code>https:</code>. Each image that loads tells its sender the time you opened the mail and
+        your IP address. Scripts, remote stylesheets, fonts, frames, forms and plain
+        <code>http:</code> images stay blocked in both settings. Like <code>[email]</code>, the
+        table is top-level, not under <code>[[accounts]]</code>, and a reload applies it to the next
+        mail you open.
+      </p>
+      <ConfigExample code={`[reader]
+remote_images = true`} />
 
       <!-- [smtp] -->
       <h3 id="smtp-section">[smtp]</h3>

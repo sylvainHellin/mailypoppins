@@ -1857,6 +1857,35 @@ Content-Transfer-Encoding: base64\r\nContent-Disposition: inline; filename=\"log
         assert!(page_html.contains("Content-Security-Policy"), "{page_html}");
     }
 
+    /// `[reader] remote_images` chooses the policy of the file the TUI writes
+    /// itself, a server-only hit's markup: every remote image blocked by
+    /// default, `https:` images let through when the key is on (PERSO-352).
+    #[test]
+    fn the_reader_setting_chooses_the_policy_of_a_search_hits_rendition() {
+        let _fx = Fixture::new();
+        let mut app = App::default_for_tests();
+        app.account_config.name = "alice".to_string();
+        let html = fixture_email("Newsletter").html_body.unwrap();
+
+        let page = html_rendition(&mut app, &html, "search-8").unwrap();
+        let strict = std::fs::read_to_string(&page).unwrap();
+        assert!(
+            strict.starts_with(&format!(
+                r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
+                mp_core::parse::csp_policy(false)
+            )),
+            "{strict}"
+        );
+
+        app.global_config.reader.remote_images = true;
+        let page = html_rendition(&mut app, &html, "search-8").unwrap();
+        let permissive = std::fs::read_to_string(&page).unwrap();
+        assert_eq!(
+            permissive,
+            strict.replace("img-src data:;", "img-src data: https:;")
+        );
+    }
+
     /// `o`, `O`, `e` and `y` on a server-only hit ask the daemon with the
     /// hit's address, as `te` does, where they used to decline or write the
     /// attachments of the streamed hit, which carries none: the daemon answers

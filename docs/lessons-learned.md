@@ -108,7 +108,7 @@ Lettre's `Mailbox::from_str` is a strict RFC 5322 parser: a display name must be
 
 ## The HTML rendition's CSP names what it allows, and `<meta http-equiv=refresh>` is outside CSP
 
-The browser rendition of a message gets a `<meta http-equiv="Content-Security-Policy">` tag (`inject_csp_meta` in `crates/mp-core/src/parse.rs`) so that opening it from disk cannot run scripts or load remote tracking pixels. The policy is `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'`: `embed_inline_images` rewrites every `cid:` reference to a `data:` URI before the file is written, so no `file:` source is needed, and `form-action` and `base-uri` do not fall back to `default-src`, so they have to be named. A `<meta http-equiv="refresh">` would navigate the tab to a remote URL whatever the CSP says, so `strip_meta_refresh` removes every such tag first, looping until none reassembles from a nested one. The rendition is then handed to `open` on macOS and `xdg-open` elsewhere, spawned with null stdio and never waited on, because the TUI calls it from its draw loop and anything the opener prints would land on a raw-mode screen.
+The browser rendition of a message gets a `<meta http-equiv="Content-Security-Policy">` tag (`inject_csp_meta` in `crates/mp-core/src/parse.rs`) so that opening it from disk cannot run scripts or load remote tracking pixels. The policy (`csp_policy` beside it) is `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'`: `embed_inline_images` rewrites every `cid:` reference to a `data:` URI before the file is written, so no `file:` source is needed, and `form-action` and `base-uri` do not fall back to `default-src`, so they have to be named. With `[reader] remote_images = true` in `config.toml` (PERSO-352) `img-src` is `data: https:` and every other directive is the same, so `https:` images load and tell their sender the time and the reader's IP address, while `http:` images stay blocked. A `<meta http-equiv="refresh">` would navigate the tab to a remote URL whatever the CSP says, so `strip_meta_refresh` removes every such tag first, looping until none reassembles from a nested one. The rendition is then handed to `open` on macOS and `xdg-open` elsewhere, spawned with null stdio and never waited on, because the TUI calls it from its draw loop and anything the opener prints would land on a raw-mode screen.
 
 ## Never find an HTML injection point by searching for `<head>` in attacker-controlled HTML
 
@@ -1154,8 +1154,9 @@ injection described above went down with the same deletion and were restored
 into `html_temp_file` a commit later. The restored CSP says `img-src data:`
 rather than the old `data: cid: file:`: nothing rewrites to `file://` paths
 anymore, and a surviving `cid:` URL is unloadable in a browser regardless of
-policy. Remote images stay blocked by design, so a newsletter with
-http(s)-hosted images shows placeholders in the browser rendition; that is
+policy. Remote images stay blocked by default, so a newsletter with
+http(s)-hosted images shows placeholders in the browser rendition unless
+`[reader] remote_images` lets its `https:` images load (PERSO-352); that is
 the tracking-pixel stance, not a regression.
 
 ## HTML comment sentinels pass straight through pulldown-cmark (2026-08-30)

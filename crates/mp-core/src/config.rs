@@ -52,6 +52,24 @@ pub struct GlobalConfig {
     /// [`AgentConfig`].
     #[serde(default)]
     pub agent: AgentConfig,
+    /// How a mail's HTML is shown (PERSO-352). See [`ReaderConfig`].
+    #[serde(default)]
+    pub reader: ReaderConfig,
+}
+
+/// `[reader]`: how the HTML rendition of a mail is shown (PERSO-352).
+///
+/// `remote_images` lets the rendition load images over `https:`, which a
+/// newsletter needs to show anything but empty boxes; each image fetched
+/// tells its sender the time and the reader's IP address, so it is off unless
+/// the file turns it on. It chooses the policy
+/// [`crate::parse::inject_csp_meta`] writes into every rendition: a
+/// message's, a draft's and a server-only search hit's. Scripts, remote
+/// stylesheets, fonts, frames, forms and `http:` images stay blocked.
+#[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ReaderConfig {
+    #[serde(default)]
+    pub remote_images: bool,
 }
 
 /// `[notes]`: the presets a note prompt offers (PERSO-315).
@@ -2747,6 +2765,21 @@ mirror = false
 
         let off: GlobalConfig = toml::from_str("[voice_snapshots]\naccounts = []\n").unwrap();
         assert!(!off.voice_snapshots.covers("tum"));
+    }
+
+    /// `[reader] remote_images` is off when the table or the key is absent
+    /// and on only when the file says so. A known key: no warning (PERSO-352).
+    #[test]
+    fn remote_images_stay_blocked_unless_the_reader_table_allows_them() {
+        let absent: GlobalConfig = toml::from_str("[[accounts]]\nname = \"tum\"\n").unwrap();
+        assert!(!absent.reader.remote_images);
+        let empty: GlobalConfig = toml::from_str("[reader]\n").unwrap();
+        assert!(!empty.reader.remote_images);
+
+        let on = "[reader]\nremote_images = true\n";
+        let config: GlobalConfig = toml::from_str(on).unwrap();
+        assert!(config.reader.remote_images);
+        assert!(config_warnings(on).is_empty());
     }
 
     /// `[notes] presets` is the built-in seven, Reply first, when the table

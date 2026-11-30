@@ -233,7 +233,12 @@ impl Method for DraftMethod {
                     Ok(false) => from_source(&params, accounts, email, false, None),
                     Err(e) => Err(e),
                 },
-                "draft.html" => html(&params, accounts, email),
+                "draft.html" => html(
+                    &params,
+                    accounts,
+                    email,
+                    snapshot.config.reader.remote_images,
+                ),
                 "draft.list" => list(&params, accounts, &self.watch),
                 "draft.path" => path(&params, accounts),
                 "draft.preview" => preview(&params, accounts, email),
@@ -576,13 +581,16 @@ fn preview(
 ///
 /// The hardening is `message.html`'s: a UTF-8 charset and the CSP meta tag,
 /// since the quote is a sender's markup and a browser opens the file with no
-/// headers. The status is not checked, so an unapproved draft previews too;
+/// headers; `remote_images`, `[reader] remote_images` of the live
+/// configuration, chooses its policy as it does a message's (PERSO-352).
+/// The status is not checked, so an unapproved draft previews too;
 /// a file that will not parse is the family's `-32010`, and one over the
 /// 8 MiB inline limit is `-32004 frame_too_large` with `{limit, seen}`.
 fn html(
     params: &Value,
     accounts: &[AccountConfig],
     email: &EmailSettings,
+    remote_images: bool,
 ) -> Result<Value, RpcError> {
     use mp_protocol::rendition::MAX_INLINE_HTML_BYTES;
 
@@ -591,7 +599,8 @@ fn html(
     let draft = crate::draft::parse_email_draft(&row.path)
         .map_err(|_| refuse_unparseable(&account.name, &row.id, &row.path))?;
     let body = crate::send::draft_html_body(&draft, email, None);
-    let rendition = crate::parse::inject_csp_meta(&crate::parse::ensure_utf8_charset(&body));
+    let rendition =
+        crate::parse::inject_csp_meta(&crate::parse::ensure_utf8_charset(&body), remote_images);
 
     let bytes = rendition.len();
     if bytes > MAX_INLINE_HTML_BYTES {

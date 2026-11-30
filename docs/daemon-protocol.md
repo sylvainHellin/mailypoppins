@@ -706,6 +706,9 @@ Those last three are one answer on purpose: all of them mean "you are not holdin
 | `message.html` | query | `{account, row_id\|id\|selector, mailbox?}` | `{account, row_id, html, bytes}` |
 
 `html` is the browser rendition `message.materialise_html` writes to its file, byte for byte: the sender's markup with its charset forced to UTF-8, the `Content-Security-Policy` meta tag prepended, `<meta http-equiv="refresh">` stripped, and every `cid:` image the raw message resolves inlined as a `data:` URI.
+The tag's policy is `mp_core::parse::csp_policy`'s: `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'`, and with `[reader] remote_images = true` in the configuration the same text with `img-src data: https:` (PERSO-352), so `https:` images load and `http:` ones stay blocked.
+The daemon reads the key from its live configuration at each call, for `message.html`, `message.materialise_html` and `draft.html` alike, so a `config.reload` reaches the next rendition; `config.get` does not serve it.
+A client that shows `html` under a policy of its own, a response header for one, has to allow what the tag allows, since a browser enforces both.
 The refresh stripping is a defence in depth, not a guarantee: CSP has no directive that governs navigation, so a client that displays `html` must still refuse any top-level navigation away from it itself.
 The daemon builds both answers with one function, and `tests/daemon_html_inline.rs` compares them on a message with a `cid:` image.
 `bytes` is the UTF-8 length of `html`, which is the `bytes` the file path reports for the same row; `row_id` is the row the address resolved to, so a caller that sent a selector learns which row it rendered.

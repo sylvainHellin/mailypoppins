@@ -481,7 +481,10 @@ pub(super) async fn materialise_hit(
                 accounts,
                 handles,
                 kind,
-            )
+                // A hit is materialised as an attachment or as its Markdown
+                // view, never as the HTML rendition this setting is for.
+                false,
+            );
         }
         HitMessage::Server { mailbox, email } => (mailbox, email),
     };

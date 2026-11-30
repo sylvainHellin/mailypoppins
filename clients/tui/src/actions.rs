@@ -300,13 +300,17 @@ pub fn search_hit_attachment_files(app: &mut App) -> Option<crate::app::Attachme
 /// raw message, so it is materialised on demand into the same temp area the
 /// attachments use. `stem` keys the directory: the row id for a stored
 /// message, the hit's position for one that is not stored.
-fn html_temp_file(html: &str, stem: &str) -> Result<PathBuf> {
+///
+/// `remote_images` is `[reader] remote_images` (PERSO-352), which lets the
+/// file's policy load `https:` images.
+fn html_temp_file(html: &str, stem: &str, remote_images: bool) -> Result<PathBuf> {
     let path = render_temp_file(stem, "message.html")?;
     // The browser reads the file with no HTTP headers to lean on: without a
     // charset it guesses latin-1 and breaks umlauts, and without a CSP a
     // hostile email runs scripts and loads tracking pixels (both pre-#0037
     // fixes, lost with the legacy save path in the store rebuild).
-    let html = mp_core::parse::inject_csp_meta(&mp_core::parse::ensure_utf8_charset(html));
+    let html =
+        mp_core::parse::inject_csp_meta(&mp_core::parse::ensure_utf8_charset(html), remote_images);
     std::fs::write(&path, html).with_context(|| format!("writing {}", path.display()))?;
     Ok(path)
 }
@@ -396,7 +400,7 @@ pub fn html_rendition_for_draft(app: &mut App, id: &str) -> Option<PathBuf> {
 /// [`html_rendition_for_row`] over markup already in hand, which is the
 /// server-search hit that resolved to no row.
 pub fn html_rendition(app: &mut App, html: &str, stem: &str) -> Option<PathBuf> {
-    match html_temp_file(html, stem) {
+    match html_temp_file(html, stem, app.global_config.reader.remote_images) {
         Ok(path) => Some(path),
         Err(e) => {
             app.set_visible_status(format!("Open failed: {e:#}"), StatusLevel::Error);

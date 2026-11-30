@@ -123,11 +123,28 @@ pub fn ensure_utf8_charset(html: &str) -> String {
     }
 }
 
+/// The Content-Security-Policy a browser rendition is shown under, as the
+/// text of the policy: [`inject_csp_meta`] wraps it in a `<meta>` tag, and a
+/// client that serves a rendition itself sends the same text as a header.
+///
+/// `remote_images` is `[reader] remote_images` of the configuration
+/// ([`crate::config::ReaderConfig`], PERSO-352). It adds `https:` to
+/// `img-src` and moves no other directive, so a newsletter's images load and
+/// everything else stays blocked; a plaintext `http:` image is blocked in
+/// both settings.
+pub fn csp_policy(remote_images: bool) -> &'static str {
+    if remote_images {
+        "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"
+    } else {
+        "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"
+    }
+}
+
 /// Inject a restrictive Content-Security-Policy `<meta>` tag into the browser
 /// rendition so that opening it via `file://` cannot execute scripts, phone
-/// home, or load remote tracking pixels.
+/// home, or, unless `remote_images` allows them, load remote tracking pixels.
 ///
-/// Policy rationale:
+/// Policy rationale ([`csp_policy`] holds the text):
 /// - `default-src 'none'`: everything not named below is blocked, so remote
 ///   stylesheets, fonts, iframes, media, scripts and fetches cannot load or
 ///   phone home (a CSS `background: url(...)` is as good a tracking pixel as
@@ -136,7 +153,11 @@ pub fn ensure_utf8_charset(html: &str) -> String {
 ///   are blocked. `data:` is what [`embed_inline_images`] rewrites every
 ///   `cid:` reference to before the file is written; a `cid:` URL that
 ///   survives (oversized part, Graph row with no RFC822) is unloadable in a
-///   browser regardless of policy.
+///   browser regardless of policy. With `remote_images` it is
+///   `img-src data: https:`: the reader chose to see a newsletter's images,
+///   and each one fetched tells its sender the time and the reader's IP
+///   address. A CSS `background: url(...)` is governed by `img-src` too, so
+///   it loads over `https:` as an `<img>` does.
 /// - `style-src 'unsafe-inline'`: the inline `<style>`/`style=` markup almost
 ///   every HTML email is laid out with; a remote stylesheet stays blocked.
 /// - `font-src data:`: embedded fonts only.
@@ -149,12 +170,15 @@ pub fn ensure_utf8_charset(html: &str) -> String {
 /// Any pre-existing CSP meta tag (e.g. supplied by the sender) is removed and
 /// replaced with ours, so our policy always wins. (Even if a sender CSP
 /// survived stripping, meta CSPs only intersect -- it could not weaken ours.)
-/// Idempotent: re-rendering already-tagged HTML does not duplicate the tag.
-pub fn inject_csp_meta(html: &str) -> String {
+/// Idempotent: re-rendering already-tagged HTML does not duplicate the tag,
+/// and under the other setting it replaces it.
+pub fn inject_csp_meta(html: &str, remote_images: bool) -> String {
     use regex::Regex;
 
-    const CSP_META: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">"#;
-
+    let meta = format!(
+        r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
+        csp_policy(remote_images)
+    );
     let html = strip_meta_refresh(html);
 
     // Strip any existing CSP meta tags (ours from a previous render, or
@@ -177,7 +201,7 @@ pub fn inject_csp_meta(html: &str) -> String {
     // always the first child of the real head and is always honored -- before
     // any attacker-controlled content is parsed. This also avoids computing
     // byte offsets on a lowercased copy (see `find_ascii_ci`).
-    insert_at_document_start(&html, CSP_META)
+    insert_at_document_start(&html, &meta)
 }
 
 /// Remove every `<meta http-equiv="refresh" ...>` tag, case-insensitively and
@@ -4636,14 +4660,14 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         ];
         for tag in cases {
             let html = format!("<html><head>{tag}<title>t</title></head><body>hi</body></html>");
-            let result = inject_csp_meta(&html);
+            let result = inject_csp_meta(&html, false);
             assert!(!result.to_lowercase().contains("refresh"), "{result}");
             assert!(!result.contains("evil.tld"), "{result}");
             assert!(result.contains("<title>t</title>"), "{result}");
         }
         // Reassembly after one pass is caught by the fixpoint loop.
         let nested = r#"<me<meta http-equiv=refresh>ta http-equiv=refresh content="0;url=https://evil.tld/">"#;
-        assert!(!inject_csp_meta(nested).contains("evil.tld"));
+        assert!(!inject_csp_meta(nested, false).contains("evil.tld"));
         // A browser decodes character references before comparing the value.
         let encoded = [
             r#"<meta http-equiv="&#114;efresh" content="0;url=https://evil.tld/">"#,
@@ -4653,17 +4677,17 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
             r#"<meta http-equiv="&Tab;r&#101;fresh&NewLine;" content="0;url=https://evil.tld/">"#,
         ];
         for tag in encoded {
-            assert!(!inject_csp_meta(tag).contains("evil.tld"), "{tag}");
+            assert!(!inject_csp_meta(tag, false).contains("evil.tld"), "{tag}");
         }
         // Other meta tags, and the word in body text, are left alone.
         let benign = r#"<meta charset="utf-8"><meta name="x" content="refresh"><p>refresh me</p>"#;
-        assert!(inject_csp_meta(benign).ends_with(benign));
+        assert!(inject_csp_meta(benign, false).ends_with(benign));
     }
 
     /// Assert `tag`, embedded in a document, leaves no trace of its refresh.
     fn assert_refresh_stripped(tag: &str) {
         let html = format!("<html><head>{tag}<title>t</title></head><body>hi</body></html>");
-        let result = inject_csp_meta(&html);
+        let result = inject_csp_meta(&html, false);
         assert!(!result.contains("evil.example"), "{tag} -> {result}");
         assert!(
             !result.to_lowercase().contains("refresh"),
@@ -4707,7 +4731,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     #[test]
     fn test_strip_meta_refresh_unclosed_at_end_of_document() {
         let html = "<p>hi</p><meta http-equiv=refresh content=0;url=https://evil.example/";
-        let result = inject_csp_meta(html);
+        let result = inject_csp_meta(html, false);
         assert!(result.ends_with("<p>hi</p>"), "{result}");
     }
 
@@ -4717,7 +4741,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         // even though a naive tag scan from the commented `<meta` swallows it.
         let comment = r#"<!-- <meta name="x --> <meta http-equiv=refresh content=0;url=https://evil.example/> " -->"#;
         assert!(
-            !inject_csp_meta(comment).contains("evil.example"),
+            !inject_csp_meta(comment, false).contains("evil.example"),
             "{comment}"
         );
         for wrapped in [
@@ -4726,7 +4750,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
             r#"<div title="<meta a='"> <meta http-equiv=refresh content=0;url=https://evil.example/>"#,
         ] {
             assert!(
-                !inject_csp_meta(wrapped).contains("evil.example"),
+                !inject_csp_meta(wrapped, false).contains("evil.example"),
                 "{wrapped}"
             );
         }
@@ -4743,7 +4767,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
             r#"<meta http-equiv=&quot;refresh&quot;>"#,
         ] {
             let html = format!("<head>{tag}</head>");
-            assert!(inject_csp_meta(&html).ends_with(&html), "{tag}");
+            assert!(inject_csp_meta(&html, false).ends_with(&html), "{tag}");
         }
     }
 
@@ -4764,7 +4788,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     #[test]
     fn test_inject_csp_meta_normal_html() {
         let html = "<html><head><title>Test</title></head><body>hi</body></html>";
-        let result = inject_csp_meta(html);
+        let result = inject_csp_meta(html, false);
         // Prepended before everything: the parser hoists it into <head> and
         // no earlier attacker-controlled bytes can hide it.
         assert!(result.starts_with(CSP_META), "{result}");
@@ -4774,7 +4798,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     #[test]
     fn test_inject_csp_meta_after_doctype() {
         let html = "<!DOCTYPE html><html><head></head><body>hi</body></html>";
-        let result = inject_csp_meta(html);
+        let result = inject_csp_meta(html, false);
         // After the doctype (so standards mode is preserved), before all else.
         assert!(
             result.starts_with(&format!("<!DOCTYPE html>{CSP_META}<html>")),
@@ -4788,7 +4812,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         // (where the browser would never see it).
         let html =
             "<html><!--<head>--><head><script>alert(1)</script></head><body>hi</body></html>";
-        let result = inject_csp_meta(html);
+        let result = inject_csp_meta(html, false);
         assert!(
             result.find(CSP_META).unwrap() < result.find("<!--").unwrap(),
             "{result}"
@@ -4800,7 +4824,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         // A <head> hidden in an attribute value must not attract the tag into
         // the attribute (where it would be inert text).
         let html = r#"<html data-x="<head>"><head><script>alert(1)</script></head></html>"#;
-        let result = inject_csp_meta(html);
+        let result = inject_csp_meta(html, false);
         assert!(
             result.find(CSP_META).unwrap() < result.find("data-x").unwrap(),
             "{result}"
@@ -4813,7 +4837,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         // offsets computed on a lowercased copy misalign in the original --
         // an implementation slicing there panics on a non-char-boundary.
         let html = "<html title=\"İİİİİİİİ\"><head></head><body>hi</body></html>";
-        let result = inject_csp_meta(html);
+        let result = inject_csp_meta(html, false);
         assert!(result.starts_with(CSP_META), "{result}");
         assert!(result.ends_with(html), "{result}");
     }
@@ -4821,10 +4845,56 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     #[test]
     fn test_inject_csp_meta_idempotent() {
         let html = "<html><head><title>t</title></head><body>hi</body></html>";
-        let once = inject_csp_meta(html);
-        let twice = inject_csp_meta(&once);
+        let once = inject_csp_meta(html, false);
+        let twice = inject_csp_meta(&once, false);
         assert_eq!(once, twice);
         assert_eq!(twice.matches("Content-Security-Policy").count(), 1);
+    }
+
+    /// The tag `[reader] remote_images = true` gets: `https:` beside `data:`
+    /// in `img-src`, and nothing else changed.
+    const CSP_META_REMOTE_IMAGES: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">"#;
+
+    #[test]
+    fn test_inject_csp_meta_remote_images() {
+        let html = r#"<html><head><title>t</title></head><body><img src="https://example.com/a.png"></body></html>"#;
+        // Off: the tag as it was before the setting existed, byte for byte.
+        let strict = inject_csp_meta(html, false);
+        assert_eq!(strict, format!("{CSP_META}{html}"));
+        // On: `img-src` gains `https:` and no other directive moves. `http:`
+        // stays out, so a plaintext image is blocked in both settings.
+        let permissive = inject_csp_meta(html, true);
+        assert_eq!(permissive, format!("{CSP_META_REMOTE_IMAGES}{html}"));
+        assert_eq!(
+            CSP_META_REMOTE_IMAGES,
+            CSP_META.replace("img-src data:;", "img-src data: https:;")
+        );
+        assert!(!CSP_META_REMOTE_IMAGES.contains("http:"));
+        // A rendition tagged under one setting and re-rendered under the
+        // other carries the new tag alone.
+        assert_eq!(inject_csp_meta(&strict, true), permissive);
+        assert_eq!(inject_csp_meta(&permissive, false), strict);
+    }
+
+    #[test]
+    fn test_csp_policy_is_the_content_of_the_injected_tag() {
+        assert_eq!(
+            csp_policy(false),
+            "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"
+        );
+        assert_eq!(
+            csp_policy(true),
+            "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"
+        );
+        for (remote_images, tag) in [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)] {
+            assert_eq!(
+                tag,
+                format!(
+                    r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
+                    csp_policy(remote_images)
+                )
+            );
+        }
     }
 
     #[test]
@@ -4832,7 +4902,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         // A sender-supplied (permissive) CSP must be replaced by ours, even
         // with case variations and single quotes.
         let html = r#"<html><head><META HTTP-EQUIV='content-security-policy' CONTENT='default-src *'></head><body>hi</body></html>"#;
-        let result = inject_csp_meta(html);
+        let result = inject_csp_meta(html, false);
         assert!(!result.contains("default-src *"), "{result}");
         assert!(result.contains(CSP_META), "{result}");
         assert_eq!(

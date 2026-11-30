@@ -198,7 +198,10 @@ async fn a_reply_renders_its_signature_and_its_quoted_original_as_the_send_would
     );
     assert_eq!(
         shown.html,
-        mailypoppins::parse::inject_csp_meta(&mailypoppins::parse::ensure_utf8_charset(&sent))
+        mailypoppins::parse::inject_csp_meta(
+            &mailypoppins::parse::ensure_utf8_charset(&sent),
+            false
+        )
     );
 
     // A selector addresses the same draft.
@@ -267,5 +270,60 @@ async fn a_missing_draft_and_an_unknown_account_are_refused() {
     assert_eq!(
         refused.code, -32602,
         "a draft is addressed by id or selector"
+    );
+}
+
+/// The meta tag of a rendition when `[reader] remote_images` is off or absent.
+const STRICT_META: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">"#;
+
+/// The meta tag when it is on: `https:` beside `data:` in `img-src`, and
+/// nothing else changed.
+const REMOTE_IMAGES_META: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">"#;
+
+/// `[reader] remote_images` chooses the policy a draft's rendition carries, as
+/// it does a message's (PERSO-352): a quoted newsletter shows its `https:`
+/// images when the configuration the daemon started with turns the key on,
+/// and none when the table is absent.
+#[tokio::test]
+async fn the_reader_setting_chooses_the_policy_of_a_draft_s_rendition() {
+    let address = json!({"account": fixture::ACCOUNT, "id": fixture::VALID});
+
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    let strict = rendition(&mut conn, address.clone()).await;
+    assert!(
+        strict
+            .html
+            .starts_with(&format!("<!DOCTYPE html>{STRICT_META}")),
+        "no [reader] table is the strict policy, got {}",
+        strict.html
+    );
+
+    let tmp = TempDir::new().expect("a temporary root");
+    fixture::seed(tmp.path());
+    let config = tmp.path().join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "{}\n[reader]\nremote_images = true\n",
+            support::read_fixture::CONFIG
+        ),
+    )
+    .unwrap_or_else(|e| panic!("write {}: {e}", config.display()));
+    let daemon = DaemonFixture::start(tmp.path());
+    let slice = Slice { daemon, tmp };
+    let mut conn = slice.connect().await;
+    let permissive = rendition(&mut conn, address).await;
+    assert!(
+        permissive
+            .html
+            .starts_with(&format!("<!DOCTYPE html>{REMOTE_IMAGES_META}")),
+        "remote_images = true is the https: policy, got {}",
+        permissive.html
+    );
+    assert_eq!(
+        permissive.html.replace(REMOTE_IMAGES_META, STRICT_META),
+        strict.html,
+        "the setting changes the policy tag and nothing else"
     );
 }
