@@ -92,6 +92,23 @@ impl Query {
         self.clauses.is_empty() && self.message_id.is_none()
     }
 
+    /// True when a term an IMAP server matches against the headers
+    /// (`from:`, `to:`, `cc:`, `subject:` and free text, which `TEXT`
+    /// matches in the headers too) holds non-ASCII text: what Proton Mail
+    /// Bridge misses in an RFC 2047-encoded header (PERSO-324).
+    pub fn has_non_ascii_header_term(&self) -> bool {
+        let header = |term: &Term| match term {
+            Term::From(v) | Term::To(v) | Term::Cc(v) | Term::Subject(v) | Term::Text(v) => {
+                !v.is_ascii()
+            }
+            _ => false,
+        };
+        self.clauses.iter().any(|c| match c {
+            Clause::Single(t) => header(t),
+            Clause::Or(terms) => terms.iter().any(header),
+        })
+    }
+
     /// True when any clause carries a `has:attachment` term.
     pub fn wants_attachment(&self) -> bool {
         self.clauses.iter().any(|c| match c {

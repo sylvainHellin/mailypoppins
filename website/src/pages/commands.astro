@@ -786,6 +786,11 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
         <code>Fetched Emails (1 result, local store only: the server cannot search for
         non-ASCII text, only in US-ASCII (BADCHARSET))</code>, and <code>--json</code>
         lists them in <code>local_mailboxes</code> with the reason.
+        Proton Mail Bridge takes such a search but misses a non-ASCII word in a
+        mail's encoded headers, so on a Proton account a non-ASCII word in
+        <code>from:</code>, <code>to:</code>, <code>cc:</code>, <code>subject:</code>
+        or free text is answered from the local store the same way, with the reason
+        <code>Proton Mail Bridge misses non-ASCII words in encoded headers</code>.
       </p>
 
       <h3 id="local-search-syntax">Local full-text search (<code>--local</code>)</h3>

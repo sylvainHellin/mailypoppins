@@ -293,6 +293,8 @@ struct Shared {
     hangups: Mutex<std::collections::HashSet<String>>,
     /// The folder and the command line of every `SEARCH` the server ran.
     searches: Mutex<Vec<(String, String)>>,
+    /// The plaintext greeting's text after `* OK [CAPABILITY ...] `.
+    greeting: Mutex<String>,
 }
 
 /// What wakes a session in IDLE.
@@ -364,6 +366,7 @@ impl RejectingImapServer {
             body_fetches: AtomicUsize::new(0),
             login_delay_ms: AtomicU64::new(0),
             refuse_utf8_search: AtomicBool::new(false),
+            greeting: Mutex::new("fake IMAP ready".into()),
             refusals: Mutex::new(HashMap::new()),
             uidplus: AtomicBool::new(true),
             append_hangups: AtomicUsize::new(0),
@@ -531,6 +534,12 @@ impl RejectingImapServer {
         self.shared
             .refuse_utf8_search
             .store(refuse, Ordering::SeqCst);
+    }
+
+    /// Greet each later connection with `text` after the capabilities, as
+    /// Proton Mail Bridge names itself there (PERSO-324).
+    pub fn set_greeting(&self, text: &str) {
+        *self.shared.greeting.lock().expect("the greeting") = text.into();
     }
 
     /// Answer every later `SEARCH` with `answer`, the tagged status and text
@@ -966,8 +975,9 @@ async fn serve(
     acceptor: async_native_tls::TlsAcceptor,
     shared: Arc<Shared>,
 ) -> std::io::Result<()> {
+    let greeting = shared.greeting.lock().expect("the greeting").clone();
     plain
-        .write_all(b"* OK [CAPABILITY IMAP4rev1 STARTTLS] fake IMAP ready\r\n")
+        .write_all(format!("* OK [CAPABILITY IMAP4rev1 STARTTLS] {greeting}\r\n").as_bytes())
         .await?;
     // Byte by byte, so nothing of the TLS handshake that follows is read into
     // a buffer the acceptor never sees.

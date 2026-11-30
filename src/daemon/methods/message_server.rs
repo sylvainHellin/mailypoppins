@@ -1058,6 +1058,10 @@ fn target_label(request: &SearchRequest, index: usize) -> &str {
     }
 }
 
+/// Why a Proton Mail Bridge mailbox was searched in the local store, the
+/// sentence the settle's `local_mailboxes` carries (PERSO-324).
+const PROTON_HEADERS: &str = "Proton Mail Bridge misses non-ASCII words in encoded headers";
+
 /// The plain-IMAP leg: one session, both passes on it.
 async fn search_imap(
     request: &SearchRequest,
@@ -1084,6 +1088,12 @@ async fn search_imap(
     );
 
     let mut session = crate::imap_client::open_imap_session(&imap).await?;
+    // Proton Mail Bridge takes a non-ASCII search and misses the word in an
+    // RFC 2047-encoded header, so such a query is the store's to answer
+    // (PERSO-324).
+    let store_first = (session.get_ref().is_proton_bridge()
+        && request.parsed.has_non_ascii_header_term())
+    .then(|| PROTON_HEADERS.to_string());
     // A mailbox the server cannot search for its charset is searched in the
     // store instead (PERSO-214).
     let mut backend = StoreFallback {
@@ -1096,6 +1106,7 @@ async fn search_imap(
         account_dir: crate::config::account_dir(&request.account.name),
         query: &request.parsed,
         mailboxes: store_keys(&request.targets),
+        store_first,
     };
     let cut = two_phase(
         &mut backend,

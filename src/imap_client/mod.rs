@@ -66,11 +66,15 @@ pub type ImapSession = async_imap::Session<ImapStream>;
 // Stream wrapper for STARTTLS support
 // ---------------------------------------------------------------------------
 
-/// A wrapper around a TLS stream that optionally injects a fake IMAP greeting.
+/// A wrapper around a TLS stream that optionally injects a fake IMAP greeting,
+/// and keeps the server's own.
 pub struct ImapStream {
     prefix: Vec<u8>,
     prefix_pos: usize,
     inner: async_native_tls::TlsStream<async_std::net::TcpStream>,
+    /// The server's greeting line, read before STARTTLS or recorded from the
+    /// first line the TLS stream yields; complete once it ends in a newline.
+    greeting: Vec<u8>,
 }
 
 impl ImapStream {
@@ -79,15 +83,34 @@ impl ImapStream {
             prefix: Vec::new(),
             prefix_pos: 0,
             inner,
+            greeting: Vec::new(),
         }
     }
 
-    fn with_greeting(inner: async_native_tls::TlsStream<async_std::net::TcpStream>) -> Self {
+    /// The stream after STARTTLS: the client library reads a greeting
+    /// first, so it gets one, and `greeting` is the server's real one.
+    fn with_greeting(
+        inner: async_native_tls::TlsStream<async_std::net::TcpStream>,
+        greeting: &str,
+    ) -> Self {
         Self {
             prefix: b"* OK STARTTLS ready\r\n".to_vec(),
             prefix_pos: 0,
             inner,
+            // Complete as it is, so nothing read after the upgrade joins it.
+            greeting: format!("{}\n", greeting.trim_end()).into_bytes(),
         }
+    }
+
+    /// Whether the server is Proton Mail Bridge, which names itself in its
+    /// greeting (`* OK [...] Proton Mail Bridge 03.27.01 - gluon session ID
+    /// 12`; `ProtonMail Bridge` before version 3) and listens on a loopback
+    /// address no host name tells apart (PERSO-324).
+    pub fn is_proton_bridge(&self) -> bool {
+        String::from_utf8_lossy(&self.greeting)
+            .to_ascii_lowercase()
+            .replace(' ', "")
+            .contains("protonmailbridge")
     }
 }
 
@@ -104,7 +127,17 @@ impl AsyncRead for ImapStream {
             self.prefix_pos += n;
             return Poll::Ready(Ok(n));
         }
-        Pin::new(&mut self.inner).poll_read(cx, buf)
+        let read = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if let Poll::Ready(Ok(n)) = read {
+            if !self.greeting.ends_with(b"\n") {
+                let line = buf[..n]
+                    .iter()
+                    .position(|b| *b == b'\n')
+                    .map_or(n, |end| end + 1);
+                self.greeting.extend_from_slice(&buf[..line]);
+            }
+        }
+        read
     }
 }
 
@@ -402,7 +435,7 @@ async fn dial_imap_session_within(
                     .map_err(|e| anyhow!("Failed to read IMAP greeting: {}", e))
             })
             .await?;
-        let greeting = String::from_utf8_lossy(&buf[..n]);
+        let greeting = String::from_utf8_lossy(&buf[..n]).into_owned();
         if !greeting.starts_with("* ") {
             return Err(anyhow!("Unexpected IMAP greeting: {}", greeting.trim()));
         }
@@ -441,7 +474,7 @@ async fn dial_imap_session_within(
             .await?;
         span.mark("tls_handshake");
 
-        let client = async_imap::Client::new(ImapStream::with_greeting(tls_stream));
+        let client = async_imap::Client::new(ImapStream::with_greeting(tls_stream, &greeting));
         let session = by
             .login(authenticate_client(client, imap_config), login_sent)
             .await?;

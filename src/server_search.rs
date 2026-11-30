@@ -372,6 +372,10 @@ pub enum FallbackKey<K> {
 ///
 /// Any other failure is the server's and passes through, and so does the
 /// refusal when the account has no store to stand in.
+///
+/// With [`StoreFallback::store_first`] the store answers before the server
+/// is asked, for a server known to miss what the query asks for (PERSO-324);
+/// a mailbox the store cannot answer is asked on the server.
 pub struct StoreFallback<'a, B> {
     pub inner: B,
     /// The account the store is searched for.
@@ -383,6 +387,11 @@ pub struct StoreFallback<'a, B> {
     /// The store key of each mailbox, by the server name its scope carries;
     /// a name it lacks is its own key.
     pub mailboxes: HashMap<String, String>,
+    /// Why the store answers every mailbox before the server is asked: a
+    /// server known to miss what the query asks for, as Proton Mail Bridge
+    /// misses a non-ASCII word in an encoded header (PERSO-324). A mailbox
+    /// with no store to stand in is asked on the server all the same.
+    pub store_first: Option<String>,
 }
 
 impl<B> SearchBackend for StoreFallback<'_, B>
@@ -397,6 +406,22 @@ where
         limit: usize,
         order: SearchOrder,
     ) -> Result<MailboxStubs<Self::Key>> {
+        if let Some(reason) = &self.store_first {
+            match self.stored_stubs(scope, limit, order) {
+                Some(Ok(mut found)) => {
+                    log::info!(
+                        "[server_search] {scope:?} searched in the local store, {} match(es): {reason}",
+                        found.stubs.len()
+                    );
+                    found.local = Some(reason.clone());
+                    return Ok(found);
+                }
+                Some(Err(e)) => log::warn!(
+                    "[server_search] {scope:?}: the local store could not search it ({e:#}), so the server does: {reason}"
+                ),
+                None => {}
+            }
+        }
         let error = match self.inner.stubs(scope, limit, order).await {
             Ok(found) => {
                 return Ok(MailboxStubs {
@@ -1065,6 +1090,7 @@ mod tests {
                 ("INBOX".to_string(), "inbox".to_string()),
                 ("Sent Items".to_string(), "sent".to_string()),
             ]),
+            store_first: None,
         };
         let mut sink = Collect::default();
 

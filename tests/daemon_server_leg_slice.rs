@@ -967,6 +967,75 @@ fn a_search_the_server_cannot_run_for_its_charset_is_answered_from_the_store() {
     );
 }
 
+/// Proton Mail Bridge takes a search under `CHARSET UTF-8` and answers it,
+/// but misses a non-ASCII word in an RFC 2047-encoded header: `subject:für`
+/// found nothing while `subject:Neuigkeiten` found "Neuigkeiten für Sie"
+/// (PERSO-324). On a server whose greeting names Bridge, a non-ASCII word in
+/// a term matched against the headers is answered from the local store
+/// without asking the server, with the same note a `BADCHARSET` gets.
+#[test]
+fn proton_bridge_answers_non_ascii_header_words_from_the_store() {
+    use support::fake_imap::{LoginPolicy, RejectingImapServer};
+
+    let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+    server.set_greeting("Proton Mail Bridge 03.27.01 - gluon session ID 1");
+    let Some((_tmp, daemon)) = alpha_on(&server) else {
+        return;
+    };
+
+    let out = daemon.mp(&[
+        "search",
+        "-A",
+        "alpha",
+        "--mailbox",
+        "Inbox",
+        "--json",
+        "subject:über",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: Value = serde_json::from_slice(&out.stdout).expect("--json is one JSON object");
+    assert_eq!(json["coverage"], json!("local"), "{json}");
+    assert_eq!(
+        json["local_mailboxes"],
+        json!([{
+            "mailbox": "Inbox",
+            "reason": "Proton Mail Bridge misses non-ASCII words in encoded headers",
+        }]),
+        "{json}"
+    );
+    assert_eq!(
+        json["messages"][0]["subject"],
+        json!("Bericht über Anträge"),
+        "{json}"
+    );
+    assert!(
+        server.searches().is_empty(),
+        "the server was not asked: {:?}",
+        server.searches()
+    );
+
+    // An ASCII word, and a non-ASCII one only in the body, still go to the
+    // server.
+    for query in ["subject:Bericht", "body:über"] {
+        let out = daemon.mp(&[
+            "search",
+            "-A",
+            "alpha",
+            "--mailbox",
+            "Inbox",
+            "--json",
+            query,
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{query}: {}", text(&out.stderr));
+        let json: Value = serde_json::from_slice(&out.stdout).expect("--json is one JSON object");
+        assert!(
+            json["local_mailboxes"].as_array().is_none_or(Vec::is_empty),
+            "{query}: {json}"
+        );
+    }
+    assert_eq!(server.searches().len(), 2, "{:?}", server.searches());
+}
+
 /// A search every mailbox refused, and the store answered none of, has no
 /// answer to give: "No results found" with exit 0 read as "no such mail"
 /// (PERSO-214). The operation fails instead, naming each mailbox and why, and

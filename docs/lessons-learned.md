@@ -4038,3 +4038,9 @@ The TUI has no clock seam (`CalendarView::default`, `App::load_calendar` and the
 - Radicale's `calendar-user-address-set` holds only the principal href and no `mailto:`, so mp recognises the user there through the CalDAV username alone; it also names no schedule outbox, and it reorders a resource's properties on `PUT`, so a check compares the property set of a resource another client wrote, not its bytes.
 - On a server that does not schedule, mp's own iTIP mails land in Sent and the agenda reads them as invitations the user organized; the server copy hides them only while its `SEQUENCE` is at least the mail's, so a `REQUEST` goes out at the resource's own `SEQUENCE`, never one above.
 - A live check can forge an iTIP mail without writing from another account: attach a hand-written `.ics` to a draft the account mails to itself, since mp reads an attachment named `*.ics` as an iMIP payload.
+
+## Proton Mail Bridge misses non-ASCII words in encoded headers and names itself only in its greeting (2026-11-30, PERSO-324)
+
+Bridge accepts `SEARCH CHARSET UTF-8` and answers `OK`, but `SUBJECT für` finds nothing where `SUBJECT Neuigkeiten` finds "Neuigkeiten für Sie", whose Subject is RFC 2047 encoded: no refusal reaches mp to fall back on.
+Bridge listens on `127.0.0.1`, so no host name tells it apart; its greeting does (`* OK [CAPABILITY ...] Proton Mail Bridge 03.27.01 - gluon session ID 12339`), which `ImapStream` in `src/imap_client/mod.rs` now keeps, read before STARTTLS or recorded from the first line on an implicit-TLS port.
+The daemon answers such a query from the store before asking the server (`StoreFallback::store_first` in `src/server_search.rs`).
