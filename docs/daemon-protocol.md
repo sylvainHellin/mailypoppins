@@ -1290,7 +1290,7 @@ A conversation's expansion is `message.thread` with `prefer_mailbox` and `includ
 ### The server calendar
 
 PERSO-200 gives every account a calendar view over two sources: the server calendar of an account whose `calendar_backend` is `graph`, `ews` or `caldav`, cached by the daemon over a rolling window of one month back and twelve months ahead, and the iMIP invitation mails every account holds.
-The wire types are `mp_protocol::calendar`; an event is `CalendarEvent`, the neutral model `mp_core::calendar_model::Event` key for key plus an optional `source`.
+The wire types are `mp_protocol::calendar`; an event is `CalendarEvent`, the neutral model `mp_core::calendar_model::Event` key for key plus an optional `source` and, on an invitation mail's series, `cancelled_instances`, the `RECURRENCE-ID`s its organizer cancelled one by one, the agenda row's own list (PERSO-346).
 
 `calendar.list` `{account?}` -> `{calendars: [CalendarInfo]}` is a query.
 A row is `{account, id, name, color, is_default, can_edit, visible, backend, features}`, `color` `null` when the server names none and `backend` the account's `calendar_backend` as the configuration spells it.

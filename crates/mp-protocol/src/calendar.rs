@@ -359,6 +359,12 @@ pub struct CalendarEvent {
     pub show_as: String,
     #[serde(default)]
     pub cancelled: bool,
+    /// The `RECURRENCE-ID`s of an invitation mail's series that its
+    /// organizer cancelled one by one, the agenda row's
+    /// [`EventFrontmatter::cancelled_instances`] (PERSO-346); empty for a
+    /// server event, whose cancelled occurrences are simply gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cancelled_instances: Vec<String>,
     #[serde(default)]
     pub is_organizer: bool,
     /// RFC 3339, when the server reports it.

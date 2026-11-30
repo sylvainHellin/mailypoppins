@@ -2087,6 +2087,7 @@ async fn change(work: ChangeWork, handle: OperationHandle) {
             match (Sourced {
                 event: updated,
                 source: None,
+                cancelled_instances: Vec::new(),
             })
             .to_wire()
             {
@@ -2427,6 +2428,7 @@ async fn create(work: CreateWork, handle: OperationHandle) {
             let wired = Sourced {
                 event,
                 source: None,
+                cancelled_instances: Vec::new(),
             }
             .to_wire();
             match wired {

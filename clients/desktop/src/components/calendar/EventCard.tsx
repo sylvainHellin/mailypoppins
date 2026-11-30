@@ -241,12 +241,17 @@ export function CalendarEventCard({ event, calendars, id, onOpenMail, onJoin, on
   const online = onlineMeetingLabel(event);
   if (online) rows.push(["Online", online]);
   const url = event.online_meeting_url;
+  const cancelledInstances = event.cancelled_instances ?? [];
   return (
     <section id={id} tabIndex={-1} aria-label="Event" data-slot="event-card" className="flex flex-col gap-2 text-sm outline-none">
       <h3 className={`text-base font-semibold ${event.cancelled ? "text-muted-foreground line-through" : ""}`}>{eventTitle(event)}</h3>
       {event.cancelled ? (
         <p data-slot="event-state" className="font-medium text-destructive">
           Cancelled by the organizer.
+        </p>
+      ) : cancelledInstances.length > 0 ? (
+        <p data-slot="event-cancelled-instances" className="text-warning">
+          {cancelledInstancesLine(cancelledInstances)}
         </p>
       ) : null}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1">

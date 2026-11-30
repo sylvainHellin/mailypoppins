@@ -23,8 +23,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 use mp_client::format::{
-    calendar_names, calendar_tag, online_meeting_line, response_mark, series_line, time_span,
-    CalendarNames,
+    calendar_names, calendar_tag, cancelled_instances_line, online_meeting_line, response_mark,
+    series_line, time_span, CalendarNames,
 };
 
 use super::super::app::{
@@ -1154,6 +1154,15 @@ pub(super) fn event_lines(
     }
     if let Some(series) = series_line(event) {
         field(&mut lines, "Recurrence", series, value);
+    }
+    if !event.cancelled && !event.cancelled_instances.is_empty() {
+        let warning = Style::default().fg(theme.warning);
+        field(
+            &mut lines,
+            "",
+            cancelled_instances_line(&event.cancelled_instances),
+            warning,
+        );
     }
     if let Some(online) = online_meeting_line(event) {
         field(&mut lines, "Online", online, value);

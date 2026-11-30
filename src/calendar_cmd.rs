@@ -214,7 +214,7 @@ pub fn view_params(
 // ---------------------------------------------------------------------------
 
 pub use mp_client::format::{calendar_names, calendar_tag, response_mark, CalendarNames};
-use mp_client::format::{online_meeting_line, series_line, time_span};
+use mp_client::format::{cancelled_instances_line, online_meeting_line, series_line, time_span};
 
 fn instant(raw: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(raw)
@@ -492,6 +492,9 @@ pub fn render_event(event: &CalendarEvent, zone: Tz, names: &CalendarNames) -> S
     }
     if let Some(series) = series_line(event) {
         field("recurrence", &series);
+    }
+    if !event.cancelled && !event.cancelled_instances.is_empty() {
+        field("", &cancelled_instances_line(&event.cancelled_instances));
     }
     if let Some(online) = online_meeting_line(event) {
         field("online", &online);
@@ -828,6 +831,7 @@ mod tests {
             sensitivity: "normal".into(),
             show_as: "busy".into(),
             cancelled: false,
+            cancelled_instances: Vec::new(),
             is_organizer: false,
             last_modified: None,
             web_link: None,

@@ -391,6 +391,7 @@ pub fn calendar_event(
         sensitivity: "normal".into(),
         show_as: "busy".into(),
         cancelled: false,
+        cancelled_instances: Vec::new(),
         is_organizer: false,
         last_modified: None,
         web_link: None,

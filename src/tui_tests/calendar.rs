@@ -133,6 +133,26 @@ fn golden_calendar_event_card() {
     assert_snapshot!("event_card_imip", frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
+/// The card of a mailed series names the occurrences its organizer
+/// cancelled on their own, as the invitation mail's card does (PERSO-346).
+#[test]
+fn golden_calendar_event_card_with_cancelled_occurrences() {
+    let mut app = fixture_in(CalendarLayout::Agenda, "2026-08-03", 2);
+    let colloquium = app
+        .calendar_view
+        .events
+        .iter_mut()
+        .find(|event| event.id == "imip:3")
+        .unwrap();
+    colloquium.recurrence = Some("Weekly on Tuesday".into());
+    colloquium.cancelled_instances = vec![
+        "2026-08-11T10:30:00+02:00".into(),
+        "2026-08-18T10:30:00+02:00".into(),
+    ];
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
+}
+
 /// The respond overlay on a server event, with a comment typed and the
 /// response not to be sent; and on an invitation mail's event, which has no
 /// toggle.
@@ -1256,6 +1276,7 @@ fn the_event_form_creates_through_event_create_and_retries_with_its_transaction_
                 event: server_event("ev-new", "cal-main", "Planning",
                     EventTime::timed(at(0, 9), at(0, 10), "UTC").unwrap()),
                 source: None,
+                cancelled_instances: Vec::new(),
             }.to_wire().unwrap()).unwrap(),
         }}),
     );

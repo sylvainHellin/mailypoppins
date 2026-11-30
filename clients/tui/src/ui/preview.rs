@@ -4,6 +4,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
+use mp_client::format::cancelled_instances_line;
 use mp_core::types::EventFrontmatter;
 
 use super::super::app::{App, Focus, MailboxKind};
@@ -276,29 +277,6 @@ fn render_event_card(lines: Vec<Line<'static>>, frame: &mut Frame, area: Rect) {
         .block(block)
         .wrap(Wrap { trim: false });
     frame.render_widget(card, area);
-}
-
-/// The "some occurrences were cancelled" line of a recurring event's card
-/// (#0031): a count plus the first few `RECURRENCE-ID`s, so a long series does
-/// not push the rest of the card off the pane.
-fn cancelled_instances_line(instances: &[String]) -> String {
-    const SHOWN: usize = 3;
-    let head = instances
-        .iter()
-        .take(SHOWN)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let rest = instances.len().saturating_sub(SHOWN);
-    let suffix = if rest > 0 {
-        format!(", +{rest} more")
-    } else {
-        String::new()
-    };
-    format!(
-        "{} occurrence(s) cancelled: {head}{suffix}",
-        instances.len()
-    )
 }
 
 /// Build the event summary card content (unit-testable): title, time range,

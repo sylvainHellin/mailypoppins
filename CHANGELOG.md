@@ -185,6 +185,7 @@ All notable changes to this project are documented in this file.
 - `mp config set-password` without `imap` or `smtp` prompts once and stores the password for both logins, a Graph account is pointed to `mp config oauth2-login`, health, the TUI and a held change or send name that command when the account uses one password, the desktop app offers Set password for both, and a set-password that fails on a full or read-only disk leaves the passwords as they were or says which one is stored (PERSO-297).
 
 ### Fixed
+- `mp event show`, the TUI's Calendar card and the desktop's Calendar card name the occurrences of an invitation mail's series that its organizer cancelled on their own, as the invitation mail's card already did; `calendar.view` and `event.get` carry them as `cancelled_instances` (PERSO-346).
 - A calendar-only account, whose one server is its calendar's, no longer has every command warn that its SMTP password is missing (PERSO-318).
 - Cancelling a meeting on an Exchange (EWS) calendar with a comment now sends the comment to the attendees; the server had dropped it and mailed the event's own description instead.
 - Desktop: the recurring-event chooser (This occurrence or The whole series) keeps its three buttons inside the dialog; "Keep it" stuck out on the left, and a dialog whose buttons do not fit in one row now wraps them.

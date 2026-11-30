@@ -1131,6 +1131,29 @@ where
     }
 }
 
+/// The "some occurrences were cancelled" line of a mailed series' card
+/// (#0031, PERSO-346): a count plus the first few `RECURRENCE-ID`s, so a long
+/// series does not push the rest of the card off the pane.
+pub fn cancelled_instances_line(instances: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let head = instances
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rest = instances.len().saturating_sub(SHOWN);
+    let suffix = if rest > 0 {
+        format!(", +{rest} more")
+    } else {
+        String::new()
+    };
+    format!(
+        "{} occurrence(s) cancelled: {head}{suffix}",
+        instances.len()
+    )
+}
+
 /// How an event card says where an event sits in its series: the rule in
 /// words, or that it is one occurrence when the rule is unknown, with a
 /// changed occurrence (`exception`) saying so; `None` for an event in no

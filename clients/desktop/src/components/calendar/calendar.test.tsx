@@ -99,6 +99,16 @@ describe("the Calendar view", () => {
     expect(cursorEvent()).toBe("AAMkAD-design");
   });
 
+  it("an invitation mail's series names the occurrences its organizer cancelled on their own (PERSO-346)", async () => {
+    const { user } = await openCalendar(() => {
+      const invitation = mock.events.find((e) => e.id === `imip:${INVITE_ROW}`)!;
+      invitation.cancelled_instances = ["2099-10-21T10:00:00+02:00", "2099-10-28T10:00:00+01:00"];
+    });
+    await user.keyboard("j");
+    expect(cursorEvent()).toBe(`imip:${INVITE_ROW}`);
+    expect(card()).toHaveTextContent("2 occurrences cancelled: 2099-10-21 10:00 +02:00, 2099-10-28 10:00 +01:00");
+  });
+
   it("the week grid shows Monday to Sunday, the all-day band on top and overlapping events side by side", async () => {
     const { user } = await openCalendar();
     await user.keyboard("w");

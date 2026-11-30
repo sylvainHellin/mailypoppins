@@ -668,6 +668,78 @@ fn event_show_and_respond_through_the_cli() {
     assert!(unknown.contains("nope"), "{unknown}");
 }
 
+/// `mp event show` on a mailed series names the occurrence its organizer
+/// cancelled on its own, as the TUI's and the desktop's invitation cards do,
+/// and `--json` carries it as `cancelled_instances` (PERSO-346).
+#[test]
+fn event_show_names_an_occurrence_cancelled_on_its_own() {
+    let mail = |message_id: &str, subject: &str, ics: &str| {
+        let mut mail = read_fixture::email(
+            "Chair <chair@tum.de>",
+            "perso@example.com",
+            subject,
+            "Mon, 6 Jul 2026 10:00:00 +0200",
+            "\n",
+        );
+        mail.message_id = Some(format!("<{message_id}>"));
+        mail.calendar_ics = Some(ics.as_bytes().to_vec());
+        mail
+    };
+    let vevent = |method: &str, sequence: u32, lines: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:{method}\r\nBEGIN:VEVENT\r\n\
+             UID:jour-fixe@tum.de\r\nSEQUENCE:{sequence}\r\nDTSTAMP:20260701T090000Z\r\n\
+             SUMMARY:Jour fixe\r\n{lines}ORGANIZER:mailto:chair@tum.de\r\n\
+             ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:perso@example.com\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let series = vevent(
+        "REQUEST",
+        0,
+        "DTSTART:20270104T090000Z\r\nDTEND:20270104T100000Z\r\nRRULE:FREQ=WEEKLY\r\n",
+    );
+    let cancel = vevent(
+        "CANCEL",
+        1,
+        "RECURRENCE-ID:20270111T090000Z\r\nDTSTART:20270111T090000Z\r\n",
+    );
+    let slice = Slice::start_with(&[], |root| {
+        seed_outlook(root);
+        read_fixture::ingest(
+            root,
+            IMIP,
+            "inbox",
+            2,
+            &mail("series@tum.de", "Jour fixe", &series),
+        );
+        read_fixture::ingest(
+            root,
+            IMIP,
+            "inbox",
+            3,
+            &mail("cancel@tum.de", "Cancelled: Jour fixe", &cancel),
+        );
+    });
+    let event = sent_row(slice.root(), "series@tum.de");
+
+    let card = slice.ok(&["event", "show", &event, "-A", IMIP]);
+    assert!(
+        card.contains("1 occurrence(s) cancelled: 2027-01-11T09:00"),
+        "{card}"
+    );
+    let raw = slice.json(&["event", "show", &event, "-A", IMIP, "--json"]);
+    let cancelled = raw["event"]["cancelled_instances"].as_array().unwrap();
+    assert_eq!(cancelled.len(), 1, "{raw}");
+    assert!(
+        cancelled[0]
+            .as_str()
+            .unwrap()
+            .starts_with("2027-01-11T09:00"),
+        "{raw}"
+    );
+}
+
 /// `mp event respond --propose` proposes a new time with a tentative or a
 /// decline, keeping the meeting's length, and prints it; the daemon's
 /// refusals reach stderr with exit 1. The organizer's `mp event show` lists

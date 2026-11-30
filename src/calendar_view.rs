@@ -62,17 +62,30 @@ pub const IMIP_SOURCE_KIND: &str = "imip";
 pub struct Sourced {
     pub event: Event,
     pub source: Option<CalendarEventSource>,
+    /// The occurrences of an invitation mail's series cancelled one by one,
+    /// which the agenda folds from the account's other mails (PERSO-346).
+    pub cancelled_instances: Vec<String>,
 }
 
 impl Sourced {
-    /// The wire form: the model's own serialisation, plus the source.
+    /// The wire form: the model's own serialisation, plus the source and
+    /// the cancelled occurrences.
     pub fn to_wire(&self) -> Result<CalendarEvent> {
         let mut value = serde_json::to_value(&self.event).context("serialising an event")?;
-        if let (Some(source), Some(object)) = (&self.source, value.as_object_mut()) {
-            object.insert(
-                "source".into(),
-                serde_json::to_value(source).context("serialising an event source")?,
-            );
+        if let Some(object) = value.as_object_mut() {
+            if let Some(source) = &self.source {
+                object.insert(
+                    "source".into(),
+                    serde_json::to_value(source).context("serialising an event source")?,
+                );
+            }
+            if !self.cancelled_instances.is_empty() {
+                object.insert(
+                    "cancelled_instances".into(),
+                    serde_json::to_value(&self.cancelled_instances)
+                        .context("serialising the cancelled occurrences")?,
+                );
+            }
         }
         serde_json::from_value(value).context("an event in its wire form")
     }
@@ -220,6 +233,7 @@ pub fn view(
                     Sourced {
                         event,
                         source: None,
+                        cancelled_instances: Vec::new(),
                     },
                     shown,
                 ));
@@ -325,6 +339,7 @@ pub fn get(account: &AccountConfig, id: &str, viewer: Tz) -> Result<Option<Sourc
     Ok(event.map(|event| Sourced {
         event,
         source: None,
+        cancelled_instances: Vec::new(),
     }))
 }
 
@@ -404,6 +419,7 @@ pub fn imip_events(store: &Store, account: &AccountConfig, viewer: Tz) -> Vec<So
                     selector,
                     subject: row.subject.clone(),
                 }),
+                cancelled_instances: row.event.cancelled_instances.clone(),
             })
         })
         .collect()
@@ -438,6 +454,7 @@ pub fn organised_from_ics(
             selector: String::new(),
             subject: subject.to_string(),
         }),
+        cancelled_instances: Vec::new(),
     })
 }
 
@@ -768,6 +785,7 @@ mod tests {
                 selector: "mp://alpha/inbox/x@example.com".into(),
                 subject: "Invitation".into(),
             }),
+            cancelled_instances: Vec::new(),
         };
         let wire = sourced.to_wire().unwrap();
         assert_eq!(wire.own_response, "tentative");

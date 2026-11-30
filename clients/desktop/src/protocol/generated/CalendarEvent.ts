@@ -74,7 +74,14 @@ sensitivity: string,
 /**
  * `free`, `tentative`, `busy`, `oof`, `working-elsewhere` or `unknown`.
  */
-show_as: string, cancelled: boolean, is_organizer: boolean,
+show_as: string, cancelled: boolean,
+/**
+ * The `RECURRENCE-ID`s of an invitation mail's series that its
+ * organizer cancelled one by one, the agenda row's
+ * [`EventFrontmatter::cancelled_instances`] (PERSO-346); empty for a
+ * server event, whose cancelled occurrences are simply gone.
+ */
+cancelled_instances?: Array<string>, is_organizer: boolean,
 /**
  * RFC 3339, when the server reports it.
  */
