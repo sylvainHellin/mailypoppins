@@ -168,7 +168,9 @@ pub fn csp_policy(remote_images: bool) -> &'static str {
 ///   `default-src`, so they are named: no form posts, no `<base>` rebasing.
 ///
 /// `<meta http-equiv="refresh">` is outside CSP entirely (it would navigate
-/// the tab to a remote URL), so every such tag is stripped as well.
+/// the tab to a remote URL), so every such tag is stripped as well, together
+/// with the CSP tags below until neither is left: a refresh tag split around
+/// a CSP tag is whole only once that tag is gone.
 ///
 /// Any pre-existing CSP meta tag (e.g. supplied by the sender) is removed and
 /// replaced with ours, so our policy always wins. (Even if a sender CSP
@@ -182,15 +184,25 @@ pub fn inject_csp_meta(html: &str, remote_images: bool) -> String {
         r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
         csp_policy(remote_images)
     );
-    let html = strip_meta_refresh(html);
-
     // Strip any existing CSP meta tags (ours from a previous render, or
     // sender-supplied ones), handling case variations and single/double quotes.
     let re_csp = Regex::new(
         r#"(?i)<meta\s+http-equiv\s*=\s*["']Content-Security-Policy["']\s+content\s*=\s*(?:"[^"]*"|'[^']*')\s*/?>"#,
     )
     .unwrap();
-    let html = re_csp.replace_all(&html, "").into_owned();
+    // The two strippings alternate until neither finds a tag (PERSO-353):
+    // removing a CSP tag joins the text around it, which can be the two
+    // halves of a refresh tag (`<me<meta CSP>ta http-equiv=refresh ...>`) or
+    // of another CSP tag, and removing a refresh tag does the same. Each
+    // round removes at least one CSP tag, so the loop ends.
+    let mut html = strip_meta_refresh(html);
+    loop {
+        let without_csp = match re_csp.replace_all(&html, "") {
+            std::borrow::Cow::Borrowed(_) => break,
+            std::borrow::Cow::Owned(stripped) => stripped,
+        };
+        html = strip_meta_refresh(&without_csp);
+    }
 
     // Insertion strategy: PREPEND at the very start of the document (after a
     // leading doctype), never search for `<head>`/`<html>`. Searching is
@@ -4897,6 +4909,69 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
                     csp_policy(remote_images)
                 )
             );
+        }
+    }
+
+    /// A refresh tag written around a CSP tag is whole only once the CSP tag
+    /// between its halves is stripped, after the refresh stripping has
+    /// already looked (PERSO-353).
+    #[test]
+    fn test_inject_csp_meta_strips_a_refresh_split_around_a_csp_tag() {
+        let split = r#"<p>a</p><me<meta http-equiv="Content-Security-Policy" content="x">ta http-equiv="refresh" content="0;url=https://evil.tld/"><p>b</p>"#;
+        for (remote_images, tag) in [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)] {
+            let result = inject_csp_meta(split, remote_images);
+            assert!(!result.contains("evil.tld"), "{result}");
+            assert!(!result.to_lowercase().contains("refresh"), "{result}");
+            assert_eq!(result, format!("{tag}<p>a</p><p>b</p>"));
+        }
+    }
+
+    /// The mirror: a sender's CSP tag written around a refresh tag, and one
+    /// written around another CSP tag, leave no second policy tag behind
+    /// ours (PERSO-353).
+    #[test]
+    fn test_inject_csp_meta_strips_a_csp_tag_split_around_another_tag() {
+        let around_refresh = r#"<p>a</p><me<meta http-equiv="refresh" content="0;url=https://evil.tld/">ta http-equiv="Content-Security-Policy" content="default-src *"><p>b</p>"#;
+        let around_csp = r#"<p>a</p><me<meta http-equiv="Content-Security-Policy" content="x">ta http-equiv="Content-Security-Policy" content="default-src *"><p>b</p>"#;
+        for split in [around_refresh, around_csp] {
+            for (remote_images, tag) in [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)] {
+                assert_eq!(
+                    inject_csp_meta(split, remote_images),
+                    format!("{tag}<p>a</p><p>b</p>"),
+                    "{split}"
+                );
+            }
+        }
+    }
+
+    /// Whatever the order the two kinds of tag are nested in, five deep,
+    /// nothing of them is left: each removal joins the halves around it into
+    /// the next tag, of either kind (PERSO-353).
+    #[test]
+    fn test_inject_csp_meta_strips_every_nesting_of_refresh_and_csp_tags() {
+        let tail = |csp: bool| {
+            if csp {
+                r#" http-equiv="Content-Security-Policy" content="default-src *">"#
+            } else {
+                r#" http-equiv="refresh" content="0;url=https://evil.tld/">"#
+            }
+        };
+        for depth in 1..=5u32 {
+            // Bit 0 is the innermost tag, written whole; each further bit
+            // wraps what is there as `<me` ... `ta ...>`.
+            for kinds in 0..1u32 << depth {
+                let mut nested = format!("<meta{}", tail(kinds & 1 == 1));
+                for level in 1..depth {
+                    nested = format!("<me{nested}ta{}", tail(kinds >> level & 1 == 1));
+                }
+                for (remote_images, tag) in [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)] {
+                    assert_eq!(
+                        inject_csp_meta(&format!("<p>a</p>{nested}<p>b</p>"), remote_images),
+                        format!("{tag}<p>a</p><p>b</p>"),
+                        "{nested}"
+                    );
+                }
+            }
         }
     }
 
