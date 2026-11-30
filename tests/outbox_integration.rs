@@ -2328,7 +2328,8 @@ fn local_sent_copies(store: &Store, message_id: &str) -> Vec<i64> {
 
 /// How many agenda rows the account's invitation makes.
 fn agenda_rows(store: &Store, blobs: &BlobStore) -> usize {
-    mailypoppins::agenda::load_events_for_account(store, blobs, ACCOUNT, "alice@example.com").len()
+    mailypoppins::agenda::load_events_for_account(store, blobs, ACCOUNT, "alice@example.com", &[])
+        .len()
 }
 
 /// Whether `mp outbox list` and the outbox badge show nothing.

@@ -386,7 +386,8 @@ fn open_store(account: &str) -> Result<Store> {
 pub fn imip_events(store: &Store, account: &AccountConfig, viewer: Tz) -> Vec<Sourced> {
     let blobs = BlobStore::for_account(&account.name);
     let self_address = crate::parse::extract_email_address(&account.default_from);
-    crate::agenda::load_events_for_account(store, &blobs, &account.name, &self_address)
+    let binned = crate::calendar_sync::skipped_folders(store, account);
+    crate::agenda::load_events_for_account(store, &blobs, &account.name, &self_address, &binned)
         .iter()
         .filter_map(|row| {
             let event = imip_event(row, &account.name, viewer)?;

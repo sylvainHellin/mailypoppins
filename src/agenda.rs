@@ -74,6 +74,11 @@ impl Candidate {
 ///
 /// `self_address` is the account's own address, used to resolve our own RSVP
 /// out of the REPLY we sent (see [`crate::reconcile::own_rsvp`]).
+/// `binned` holds the store keys of the account's Trash and Junk folders
+/// ([`crate::calendar_sync::skipped_folders`]): an invitation mail there is
+/// one the user threw away, so it is no agenda row (PERSO-347), and a copy of
+/// it in another folder keeps the event on the agenda. Its CANCEL and REPLY
+/// mails still count wherever they sit: a binned cancellation still cancels.
 ///
 /// Semantics, unchanged from the walk-based build:
 /// - only `METHOD:REQUEST` messages are agenda rows (a `REPLY` is an attendee
@@ -102,6 +107,7 @@ pub fn load_events_for_account(
     blobs: &BlobStore,
     account: &str,
     self_address: &str,
+    binned: &[String],
 ) -> Vec<AgendaEvent> {
     let invites = reconcile::load_invites(store, blobs, account);
     let replies = reconcile::fold_replies(&invites);
@@ -122,7 +128,7 @@ pub fn load_events_for_account(
         });
         // REPLY (an attendee's response), CANCEL (folded into `status`) and
         // anything unrecognised are not agenda rows.
-        if invite.method() != "REQUEST" {
+        if invite.method() != "REQUEST" || binned.contains(&invite.mailbox) {
             continue;
         }
 
@@ -344,7 +350,7 @@ mod tests {
 
     /// The agenda of the fixture account, with no own address to resolve.
     fn agenda(fx: &Fixture) -> Vec<AgendaEvent> {
-        load_events_for_account(&fx.store, &fx.blobs, "alice", "")
+        load_events_for_account(&fx.store, &fx.blobs, "alice", "", &[])
     }
 
     /// Ingest one REQUEST and return the agenda it produces.
@@ -389,6 +395,47 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].event.summary.as_deref(), Some("Standup"));
         assert_eq!(events[1].event.summary.as_deref(), Some("Retro"));
+    }
+
+    /// An invitation in the bin or in Junk is no agenda row (PERSO-347), and
+    /// a binned copy never takes the row from a kept one: `trash` sorts after
+    /// `inbox`, so a filter applied after the dedup would drop the kept event.
+    /// A cancellation the user binned still cancels.
+    #[test]
+    fn binned_invitations_leave_the_agenda_but_a_kept_copy_stays() {
+        let fx = fixture();
+        let request = |uid: &str, summary: &str| {
+            event_ics("REQUEST", Some(uid), 0, summary, Some(":20260801T090000Z"))
+        };
+        fx.ingest_invite("trash", 1, "Binned", &request("uid-binned", "Binned"));
+        fx.ingest_invite("junk", 1, "Spam", &request("uid-spam", "Spam"));
+        let kept = fx.ingest_invite("inbox", 1, "Kept", &request("uid-kept", "Kept"));
+        fx.ingest_invite("trash", 2, "Kept", &request("uid-kept", "Kept"));
+        fx.ingest_invite("inbox", 2, "Called off", &request("uid-off", "Called off"));
+        fx.ingest_invite(
+            "trash",
+            3,
+            "Cancelled: Called off",
+            &event_ics(
+                "CANCEL",
+                Some("uid-off"),
+                0,
+                "Called off",
+                Some(":20260801T090000Z"),
+            ),
+        );
+        let binned = ["trash".to_string(), "junk".to_string()];
+
+        let events = load_events_for_account(&fx.store, &fx.blobs, "alice", "", &binned);
+
+        assert_eq!(subjects(&events), ["Kept", "Called off"]);
+        assert_eq!(events[0].row_id, kept, "the binned copy took the row");
+        assert!(events[1].cancelled, "a binned CANCEL stopped cancelling");
+        assert_eq!(
+            agenda(&fx).len(),
+            4,
+            "with nothing binned every event is a row"
+        );
     }
 
     /// A message with no iMIP payload is not an invite row at all, so it never
@@ -1252,7 +1299,7 @@ mod tests {
              END:VEVENT\r\nEND:VCALENDAR\r\n",
         );
         let me = "me@example.com";
-        let before = load_events_for_account(&fx.store, &fx.blobs, "alice", me);
+        let before = load_events_for_account(&fx.store, &fx.blobs, "alice", me, &[]);
         assert_eq!(before[0].event.rsvp, "needs-action");
         assert_eq!(before[0].row_id, request);
 
@@ -1278,7 +1325,7 @@ mod tests {
 
         // And the agenda derives our answer from it, with the invite row
         // untouched: still one agenda row, still the REQUEST's.
-        let after = load_events_for_account(&fx.store, &fx.blobs, "alice", me);
+        let after = load_events_for_account(&fx.store, &fx.blobs, "alice", me, &[]);
         assert_eq!(after.len(), 1, "the REPLY is not a second agenda row");
         assert_eq!(after[0].row_id, request);
         assert_eq!(after[0].event.rsvp, "declined");

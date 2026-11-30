@@ -687,6 +687,7 @@ fn an_all_day_update_replaces_the_timed_original_on_the_agenda() {
         &ms.blobs,
         "acct",
         "me@example.com",
+        &[],
     );
     assert_eq!(agenda.len(), 1, "one event, not two: {agenda:#?}");
     let row = &agenda[0];
@@ -935,7 +936,7 @@ fn review() -> mailypoppins::invite::InviteSpec {
 
 /// The attendee `address`'s agenda over `store`.
 fn agenda_of(store: &Mailstore, address: &str) -> Vec<mp_protocol::calendar::AgendaEvent> {
-    mailypoppins::agenda::load_events_for_account(&store.store, &store.blobs, "acct", address)
+    mailypoppins::agenda::load_events_for_account(&store.store, &store.blobs, "acct", address, &[])
 }
 
 #[test]

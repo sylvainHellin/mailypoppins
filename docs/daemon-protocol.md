@@ -1300,6 +1300,7 @@ This build serves `write` (`event.create`, `event.update`, `event.cancel` and `e
 A mailbox without a Teams licence answers that list empty and Graph drops a request for a meeting link there without a word, so its calendars list no `online-meeting` and a client hides or disables its Teams toggle on them.
 An account with a backend lists its server calendars in the server's order, as the last sync stored them, so an account that never synced lists none.
 Every account holding an invitation mail lists one more, the virtual invitation calendar `{id: "imip", name: "Invitations", backend: "none"}`, so its events can be hidden like a server calendar's.
+Its events are the invitations mailed to the account, one per event, from every folder but the account's Trash and Junk (PERSO-347): an invitation thrown away is off the calendar unless a copy of it sits in another folder, while a cancellation or a reply in the bin still counts.
 Without `account` it answers every account with a store, in configuration order; a named account is refused as `message.list` refuses one.
 An account whose store the daemon is still opening is left out of an answer without `account`, as `calendar.view` and `calendar.reminders` without `accounts` leave it out, rather than failing the read of the others (PERSO-109): a client reads the calendar again at the account's `account.state_changed` to `ready`, and `mp calendar list`, `view` and `reminders` without `-A` wait first until `account.list` reports no account `opening`.
 
