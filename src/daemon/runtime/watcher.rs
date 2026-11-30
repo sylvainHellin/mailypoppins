@@ -51,6 +51,7 @@
 //! watching the same mailbox.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -78,11 +79,11 @@ const IDLE_ROUND_SECS: u64 = 300;
 /// without the mailbox changing.
 const IDLE_TIMED_OUT: i32 = 2;
 
-/// How long the Graph poller waits between enumerations.
+/// How long the Graph poller waits between rounds.
 ///
-/// Still an enumeration of the whole folder every minute, exactly as the TUI's
-/// poller did it; #0042's delta query is what removes it, and it is a daemon
-/// item now.
+/// A round is one `/messages/delta` walk from the previous round's resume
+/// point, an empty page when nothing changed (PERSO-223); only a tenant that
+/// refuses delta tokens still has the whole inbox listed every minute.
 const GRAPH_POLL: Duration = Duration::from_secs(60);
 
 /// First gap after a failed round, doubling to [`MAX_BACKOFF`].
@@ -108,7 +109,7 @@ pub fn spawn(
     let source = if cfg.auth_method == AuthMethod::Graph {
         Source::Graph {
             client: None,
-            known: None,
+            watch: GraphWatch::default(),
         }
     } else {
         Source::Imap { since: None }
@@ -134,14 +135,12 @@ enum Source {
         /// heard too.
         since: Option<crate::sync::MailboxState>,
     },
-    /// One Graph enumeration of the inbox.
+    /// One Graph round on the inbox ([`GraphWatch`]).
     Graph {
         /// Built on the first round, and again after a failed one: the token
         /// is the likeliest thing to have gone stale and it lives here.
         client: Option<crate::graph::GraphClient>,
-        /// The *set* of ids, because one arrival plus one archive inside the
-        /// same interval leaves the count untouched.
-        known: Option<HashSet<String>>,
+        watch: GraphWatch,
     },
     /// A round that never ends, which is what an IDLE round looks like from
     /// outside for its first five minutes.
@@ -163,7 +162,7 @@ impl Source {
     async fn round(&mut self, cfg: &AccountConfig) -> anyhow::Result<bool> {
         match self {
             Source::Imap { since } => idle_imap(cfg, since).await,
-            Source::Graph { client, known } => poll_graph(cfg, client, known).await,
+            Source::Graph { client, watch } => poll_graph(cfg, client, watch).await,
             #[cfg(test)]
             Source::Never => std::future::pending().await,
         }
@@ -287,15 +286,12 @@ async fn idle_imap(
     Ok(code != IDLE_TIMED_OUT)
 }
 
-/// One Graph enumeration: `true` when the inbox's id set differs from the
-/// previous round's.
-///
-/// The first round only records, because a watcher that reported a change on
-/// its first look would sync every account once per daemon start for no reason.
+/// One Graph round on the inbox: `true` when it changed since the previous
+/// round ([`GraphWatch::round`]).
 async fn poll_graph(
     cfg: &AccountConfig,
     client: &mut Option<crate::graph::GraphClient>,
-    known: &mut Option<HashSet<String>>,
+    watch: &mut GraphWatch,
 ) -> anyhow::Result<bool> {
     match client.as_mut() {
         Some(existing) => {
@@ -307,15 +303,106 @@ async fn poll_graph(
             *client = Some(crate::graph::GraphClient::new_async(&graph).await?);
         }
     }
-    let folder = client
-        .as_ref()
-        .expect("the client was built above")
-        .enumerate_folder("inbox")
-        .await?;
-    let ids: HashSet<String> = folder.entries.into_keys().collect();
-    let changed = known.as_ref().is_some_and(|previous| *previous != ids);
-    *known = Some(ids);
-    Ok(changed)
+    let client = client.as_ref().expect("the client was built above");
+    watch.round(client).await
+}
+
+/// What a Graph round asks of the inbox: [`crate::graph::GraphClient`] in the
+/// daemon, a fake in the tests.
+trait InboxProbe {
+    /// A resume point describing the inbox now, `None` when Graph gave none.
+    fn mint(&self) -> impl Future<Output = Option<String>>;
+    /// What changed since the resume point `link`, with the next one.
+    fn walk(
+        &self,
+        link: &str,
+    ) -> impl Future<Output = Result<crate::graph::FolderDelta, crate::graph::DeltaDiscard>>;
+    /// The `internetMessageId` of every message in the inbox.
+    fn ids(&self) -> impl Future<Output = anyhow::Result<HashSet<String>>>;
+}
+
+impl InboxProbe for crate::graph::GraphClient {
+    async fn mint(&self) -> Option<String> {
+        self.mint_delta_token(WATCHED_GRAPH_FOLDER).await
+    }
+
+    async fn walk(
+        &self,
+        link: &str,
+    ) -> Result<crate::graph::FolderDelta, crate::graph::DeltaDiscard> {
+        self.walk_delta(link).await
+    }
+
+    async fn ids(&self) -> anyhow::Result<HashSet<String>> {
+        let folder = self.enumerate_folder(WATCHED_GRAPH_FOLDER).await?;
+        Ok(folder.entries.into_keys().collect())
+    }
+}
+
+/// The Graph folder a watcher hears.
+const WATCHED_GRAPH_FOLDER: &str = "inbox";
+
+/// What the Graph rounds of one watcher carry from one to the next
+/// (PERSO-223).
+///
+/// A round walks `/messages/delta` from the resume point the previous one
+/// left, which answers what changed since, arrivals, removals and read state
+/// alike, in one request when nothing did, where it used to list the whole
+/// inbox every minute. Without a resume point, on the first round and after a
+/// walk Graph refused (an expired token, a failed request), the round mints
+/// one describing the inbox now (`$deltatoken=latest`) and lists nothing.
+/// Only when Graph gives no token at all does the round list the inbox and
+/// compare the *set* of ids, because one arrival plus one archive inside the
+/// same interval leaves the count untouched.
+///
+/// The first look only records, because a watcher that reported a change on
+/// it would sync every account once per daemon start for no reason; a later
+/// round that has to start over reports one, since what changed while it had
+/// no resume point is unknown and one sync settles it.
+#[derive(Debug, Default)]
+struct GraphWatch {
+    /// The resume point of the next walk.
+    token: Option<String>,
+    /// The inbox's ids, for a tenant that gives no delta token.
+    known: Option<HashSet<String>>,
+    /// Whether a round has looked at the inbox yet.
+    looked: bool,
+}
+
+impl GraphWatch {
+    /// `true` when the inbox changed since the previous round.
+    async fn round<P: InboxProbe>(&mut self, probe: &P) -> anyhow::Result<bool> {
+        if let Some(link) = self.token.take() {
+            match probe.walk(&link).await {
+                Ok(delta) => {
+                    self.token = Some(delta.delta_link);
+                    return Ok(!delta.changed.is_empty() || delta.removed > 0);
+                }
+                Err(why) => {
+                    debug!("[watcher] the inbox's delta was given up ({why:?}); starting over")
+                }
+            }
+        }
+        let started_over = std::mem::replace(&mut self.looked, true);
+        if let Some(link) = probe.mint().await {
+            self.token = Some(link);
+            self.known = None;
+            return Ok(started_over);
+        }
+        let ids = match probe.ids().await {
+            Ok(ids) => ids,
+            Err(e) => {
+                self.looked = started_over;
+                return Err(e);
+            }
+        };
+        let changed = match &self.known {
+            Some(previous) => *previous != ids,
+            None => started_over,
+        };
+        self.known = Some(ids);
+        Ok(changed)
+    }
 }
 
 #[cfg(test)]
@@ -334,6 +421,140 @@ mod tests {
             assert!(pair[1] >= pair[0], "the curve narrowed: {widening:?}");
         }
         assert_eq!(backoff(10), MAX_BACKOFF);
+    }
+
+    /// An inbox that hands out resume points: each names the ids the inbox
+    /// held when it was minted, and a walk answers what differs since.
+    #[derive(Default)]
+    struct FakeInbox {
+        ids: std::cell::RefCell<HashSet<String>>,
+        minted: std::cell::RefCell<Vec<HashSet<String>>>,
+        /// Graph gives this tenant no delta token.
+        no_tokens: bool,
+        /// The next walk is answered 410.
+        expire_next: std::cell::Cell<bool>,
+        /// `mint`, `walk`, `list`, in order.
+        log: std::cell::RefCell<Vec<&'static str>>,
+    }
+
+    impl FakeInbox {
+        fn holding(ids: &[&str]) -> FakeInbox {
+            let inbox = FakeInbox::default();
+            inbox.set(ids);
+            inbox
+        }
+
+        fn set(&self, ids: &[&str]) {
+            *self.ids.borrow_mut() = ids.iter().map(|id| id.to_string()).collect();
+        }
+
+        fn token(&self) -> String {
+            let mut minted = self.minted.borrow_mut();
+            minted.push(self.ids.borrow().clone());
+            format!("delta:{}", minted.len() - 1)
+        }
+
+        fn took(&self) -> Vec<&'static str> {
+            std::mem::take(&mut *self.log.borrow_mut())
+        }
+    }
+
+    impl InboxProbe for FakeInbox {
+        async fn mint(&self) -> Option<String> {
+            self.log.borrow_mut().push("mint");
+            (!self.no_tokens).then(|| self.token())
+        }
+
+        async fn walk(
+            &self,
+            link: &str,
+        ) -> Result<crate::graph::FolderDelta, crate::graph::DeltaDiscard> {
+            self.log.borrow_mut().push("walk");
+            if self.expire_next.take() {
+                return Err(crate::graph::DeltaDiscard::Expired);
+            }
+            let index: usize = link.trim_start_matches("delta:").parse().unwrap();
+            let then = self.minted.borrow()[index].clone();
+            let now = self.ids.borrow().clone();
+            let changed = now
+                .difference(&then)
+                .map(|id| {
+                    let entry = crate::graph::FolderEntry {
+                        graph_id: format!("AAMk-{id}"),
+                        is_read: false,
+                        last_verb: None,
+                        received: None,
+                    };
+                    (id.clone(), entry)
+                })
+                .collect();
+            Ok(crate::graph::FolderDelta {
+                changed,
+                removed: then.difference(&now).count(),
+                delta_link: self.token(),
+                pages: 1,
+            })
+        }
+
+        async fn ids(&self) -> anyhow::Result<HashSet<String>> {
+            self.log.borrow_mut().push("list");
+            Ok(self.ids.borrow().clone())
+        }
+    }
+
+    /// A Graph round walks the delta from the previous round's resume point
+    /// and lists nothing (PERSO-223): the first look only records, a round
+    /// with nothing new is quiet, and one arrival plus one archive, which
+    /// leave the count as it was, is a change.
+    #[tokio::test]
+    async fn a_graph_round_walks_the_delta_and_never_lists_the_inbox() {
+        let inbox = FakeInbox::holding(&["<a@x>", "<b@x>"]);
+        let mut watch = GraphWatch::default();
+        assert!(
+            !watch.round(&inbox).await.unwrap(),
+            "the first look records"
+        );
+        assert!(!watch.round(&inbox).await.unwrap());
+        inbox.set(&["<a@x>", "<c@x>"]);
+        assert!(watch.round(&inbox).await.unwrap());
+        assert!(!watch.round(&inbox).await.unwrap());
+        assert_eq!(inbox.took(), ["mint", "walk", "walk", "walk"]);
+    }
+
+    /// A walk Graph refuses starts over from a new resume point without a
+    /// listing, and that round reports a change, since what moved while the
+    /// token was dead is unknown; the round after is quiet again.
+    #[tokio::test]
+    async fn an_expired_delta_starts_over_and_reports_a_change_once() {
+        let inbox = FakeInbox::holding(&["<a@x>"]);
+        let mut watch = GraphWatch::default();
+        watch.round(&inbox).await.unwrap();
+        inbox.expire_next.set(true);
+        assert!(watch.round(&inbox).await.unwrap());
+        assert!(!watch.round(&inbox).await.unwrap());
+        assert_eq!(inbox.took(), ["mint", "walk", "mint", "walk"]);
+    }
+
+    /// A tenant that gives no delta token has its inbox listed each round,
+    /// compared as a set of ids, as before.
+    #[tokio::test]
+    async fn without_delta_tokens_a_graph_round_compares_the_listed_ids() {
+        let inbox = FakeInbox {
+            no_tokens: true,
+            ..FakeInbox::holding(&["<a@x>", "<b@x>"])
+        };
+        let mut watch = GraphWatch::default();
+        assert!(
+            !watch.round(&inbox).await.unwrap(),
+            "the first look records"
+        );
+        assert!(!watch.round(&inbox).await.unwrap());
+        inbox.set(&["<a@x>", "<c@x>"]);
+        assert!(watch.round(&inbox).await.unwrap());
+        assert_eq!(
+            inbox.took(),
+            ["mint", "list", "mint", "list", "mint", "list"]
+        );
     }
 
     fn runtime(dir: &std::path::Path) -> Arc<AccountRuntime> {

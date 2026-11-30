@@ -2074,7 +2074,7 @@ impl GraphClient {
     ///
     /// A tenant that rejects `$deltatoken=latest` gets `None` and keeps the
     /// pre-#0042 behaviour for good; no token is ever guessed.
-    async fn mint_delta_token(&self, folder: &str) -> Option<String> {
+    pub(crate) async fn mint_delta_token(&self, folder: &str) -> Option<String> {
         let folder_path = match self.folder_path(folder).await {
             Ok(p) => p,
             Err(e) => {
@@ -2119,7 +2119,7 @@ impl GraphClient {
     /// `Ok(Ok(delta))` is a complete chain ending in a fresh resume point;
     /// `Ok(Err(discard))` is every doubt there is, and every one of them means
     /// the same thing to the caller: drop the token, enumerate the folder.
-    async fn walk_delta(&self, link: &str) -> Result<FolderDelta, DeltaDiscard> {
+    pub(crate) async fn walk_delta(&self, link: &str) -> Result<FolderDelta, DeltaDiscard> {
         let mut changed = HashMap::new();
         let mut removed = 0usize;
         let mut pages = 0usize;

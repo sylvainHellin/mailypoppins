@@ -404,7 +404,7 @@ The first `mp sync` creates the store through the guarded path, and the runtime 
 ### The watcher
 
 A ready runtime watches its account's server, which is what the TUI used to do per client (`src/daemon/runtime/watcher.rs`, P5-U8).
-An IMAP account holds a 300-second IDLE round on INBOX and renews it; a Graph account enumerates the inbox every 60 seconds and compares the *set* of ids, because one arrival plus one archive inside a minute leaves the count unchanged.
+An IMAP account holds a 300-second IDLE round on INBOX and renews it; a Graph account walks the inbox's `/messages/delta` every 60 seconds from the resume point the previous round left, one empty page when nothing changed, and only a tenant that gives no delta token has its inbox listed and compared as a *set* of ids, because one arrival plus one archive inside a minute leaves the count unchanged (PERSO-223).
 A round that sees the mailbox move runs one quick tick, which publishes `sync.completed` with the arrivals it ingested and one count change per mailbox whose totals moved; a round that fails backs off from 30 seconds to 5 minutes and says so in the log.
 A blocked runtime does not watch: the engine holding the lock is watching the same mailbox.
 A watcher belongs to the runtime it was spawned for, never to the account's name, and stops the moment that runtime is retired or dropped, mid-round included, so after a swap that changes an account only the replacement's watcher triggers ticks.

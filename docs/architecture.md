@@ -895,7 +895,7 @@ The watermark is `mp_client::StateTracker`; `EventState` wraps it with what is t
 ### The watchers are the daemon's
 
 `imap_watch`, the Graph poller, `watcher_loop` and `WatchEvent` are gone from the TUI; `src/daemon/runtime/watcher.rs` is where they went.
-One IDLE round of 300 s per IMAP account and one 60 s enumeration per Graph account, the same numbers and the same backoff curve the TUI's threads used, and a round that sees the mailbox move runs one quick tick and publishes the counts that moved with it.
+One IDLE round of 300 s per IMAP account and one 60 s round per Graph account, the same numbers and the same backoff curve the TUI's threads used, and a round that sees the mailbox move runs one quick tick and publishes the counts that moved with it. A Graph round walks the inbox's `/messages/delta` from the previous round's resume point rather than listing the inbox (PERSO-223); it starts over from a new `$deltatoken=latest` after a walk Graph refused, reporting one change since what moved meanwhile is unknown, and lists the inbox only on a tenant that gives no token.
 The TUI keeps no watcher flag: a lost daemon session is a warning line in the activity log and a reconnect another, as the desktop's reconnecting banner says it.
 
 ### No sessionless fallback, and the oracle that replaced it
