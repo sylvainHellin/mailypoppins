@@ -2572,7 +2572,8 @@ mod tests {
                     Ok(fetch(vec![(101, raw("one"))])),
                     of_three(vec![failing, message(103, "three")]),
                     of_three(vec![message(102, "late")]),
-                    of_three(Vec::new()),
+                    // Handed over again: written and announced already.
+                    of_three(vec![message(102, "late")]),
                 ],
             );
 
