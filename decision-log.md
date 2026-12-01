@@ -680,3 +680,11 @@ The price is that a mail nested eight or more deep shows its own meta tags as te
 Rejected: a single-pass stripping that never needs a second pass (no proof found that it removes what the two recognisers find after a removal joins text); a size or time limit that leaves the rest of the mail unstripped (fails open); the two tags after the doctype (the declaration falls outside the 1024 bytes once the mail writes more than 828 bytes of leading whitespace and doctype).
 Source: PERSO-354 and its three reviews, two by Claude subagents and one by GPT-6.2 Astra.
 Status: accepted
+
+## 2026-12-01 - `ingest_failures.was_arrival` is an additive column, with no `SCHEMA_VERSION` bump (PERSO-335)
+
+Why: Sylvain asked for an additive column if one is correct, since a bump rebuilds every user's store.
+It is correct: a row written before the column reads `NULL` and is not announced, which is what every late-written message was before, and a rebuild drops `ingest_failures` together with every cursor and every message, after which a first sync announces nothing, so a bump would keep no value the additive form loses.
+Rejected: bumping `SCHEMA_VERSION` from 8 to 9 (every store rebuilt and synced again for a column whose old rows have no answer under either form); carrying `ingest_failures` across a rebuild (an answer carried without its mailbox's cursor would announce backlog); judging the message again at the pass that writes it (the mailbox's top or the account's newest date has moved past it by then).
+Source: the handoff of 2026-12-01 (item 3, "check whether an additive column does it without a rebuild") and Sylvain's answer in that session's plan; `src/store/rebuild.rs` and the test `a_rebuild_drops_the_ingest_failures_with_the_cursors_and_the_messages`.
+Status: accepted
