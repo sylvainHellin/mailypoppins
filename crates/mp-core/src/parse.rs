@@ -335,8 +335,8 @@ fn is_html_whitespace(c: u8) -> bool {
 ///   its start, which `attrs` holds. It holds no whitespace or `/`, and `=`
 ///   as its first character alone, so a scan that starts inside it starts
 ///   right after a quote that closed a value, and a name has at most three
-///   of those: the first of each kind, and the next of the kind that
-///   follows a leading `=`;
+///   of those: the first of each kind, and the next of the kind the name
+///   starts with or that follows its leading `=`;
 /// - a quoted value runs from its quote to the next of that kind, so two of
 ///   a kind share no text;
 /// - an unquoted value is the one case where the values of many tags end at
@@ -5226,10 +5226,10 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     /// in a mail of such tags and no whitespace each value reaches the end of
     /// the mail: walking and decoding every one of them whole took 1.1 s for
     /// 168 kB in an optimised build. When whitespace does follow the tags,
-    /// every value ends where it starts, and each scan walking that run to
-    /// the attribute after it took 8.8 s for 512 kB (PERSO-354). None of
-    /// these tags is a refresh or a CSP tag, so the mail comes out as it went
-    /// in.
+    /// every value ends where that run starts, and the run goes on to the end
+    /// of the mail with no attribute after it: each scan walking it whole
+    /// took 8.8 s for 512 kB (PERSO-354). None of these tags is a refresh or
+    /// a CSP tag, so the mail comes out as it went in.
     #[test]
     fn test_inject_csp_meta_stays_linear_on_overlapping_meta_tags() {
         let shapes: [MetaShape; 9] = [
