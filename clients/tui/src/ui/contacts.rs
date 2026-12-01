@@ -267,3 +267,42 @@ fn cursor_row_style() -> Style {
 fn short_date(ts: &str) -> String {
     ts.split('T').next().unwrap_or(ts).to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::golden_frames::{self as gf, render_buffer, text_rows};
+
+    /// Each field of the detail pane sets its value apart from its label,
+    /// and the values start in one column: the longest label, `Interactions`,
+    /// ran into its value when the column was narrower than it.
+    #[test]
+    fn the_detail_fields_set_their_values_apart_in_one_column() {
+        let mut app = gf::contacts_fixture();
+        let rows = text_rows(&render_buffer(&mut app, gf::WIDTH, gf::HEIGHT));
+        let fields = [
+            ("Email", "planung@example.org"),
+            ("Interactions", "sent-to 12, cc 3, received 20"),
+            ("First seen", "2026-01-04"),
+            ("Last seen", "2026-07-28"),
+        ];
+        let mut columns = Vec::new();
+        for (label, value) in fields {
+            let row = rows
+                .lines()
+                .find(|row| row.contains(&format!("│{label}")))
+                .unwrap_or_else(|| panic!("no {label} field in\n{rows}"));
+            let (before, after) = row
+                .split_once(label)
+                .map(|(before, after)| (before, after.trim_end_matches(['│', ' '])))
+                .unwrap();
+            let gap = after.len() - after.trim_start().len();
+            assert!(gap >= 1, "{label} runs into its value: {row}");
+            assert_eq!(after.trim_start(), value, "{row}");
+            columns.push(before.chars().count() + label.len() + gap);
+        }
+        assert!(
+            columns.iter().all(|column| *column == columns[0]),
+            "the values start in one column: {columns:?}"
+        );
+    }
+}
