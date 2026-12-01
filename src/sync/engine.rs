@@ -627,6 +627,14 @@ async fn run_pass<B: SyncBackend>(
         // UID under the top is older mail a wider pass reached, and a
         // renumbered mailbox is a refetch whose UIDs say nothing about age.
         let announce_above = prior_tops[index].filter(|_| !uidvalidity_reset);
+        // Whether a message of this mailbox is new mail by the backend's
+        // rule, asked when it is written and when its write first fails
+        // (PERSO-335). `None` is a message the rule cannot judge: one dated
+        // by a header the pass does not hold, unparsable or refused.
+        let is_new_mail = |uid: i64, date: Option<&str>| match new_mail {
+            NewMail::AboveTop => Some(announce_above.is_some_and(|top| uid > top)),
+            NewMail::NewerThanHeld => date.map(|date| ingest::arrived_after(newest_held, date)),
+        };
         if uidvalidity_reset {
             result.uidvalidity_resets += 1;
             // The retry counters are keyed by UID, and the server has just
@@ -711,9 +719,13 @@ async fn run_pass<B: SyncBackend>(
         // while its move is still owed, so it says nothing about convergence.
         let mut withheld = false;
         // A refused body is counted as a failed write is (PERSO-333), and
-        // only its give-up warning differs.
-        let mut note_failure = |uid: i64, failure: Failure<'_>| {
+        // only its give-up warning differs. Whether the message was new mail
+        // is noted before the count, at its first failure only, for the pass
+        // that writes it to announce (PERSO-335): `date` is its `Date:`
+        // header, where the pass holds one.
+        let mut note_failure = |uid: i64, date: Option<&str>, failure: Failure<'_>| {
             let (role, location) = (target.role.as_str(), target.server_name.as_str());
+            ingest::remember_failed_arrival(store, account, role, uid, is_new_mail(uid, date));
             let owed = match failure {
                 Failure::Unwritable(error) => {
                     ingest::note_ingest_failure(store, account, role, location, uid, error)
@@ -808,6 +820,7 @@ async fn run_pass<B: SyncBackend>(
                             );
                             note_failure(
                                 message.uid,
+                                None,
                                 Failure::Unwritable("the message did not parse"),
                             );
                             continue;
@@ -827,7 +840,7 @@ async fn run_pass<B: SyncBackend>(
                             "Skipping UID {} in '{}': the server refused to send it: {words}",
                             message.uid, target.server_name
                         );
-                        note_failure(message.uid, Failure::Refused(words));
+                        note_failure(message.uid, None, Failure::Refused(words));
                         continue;
                     }
                 };
@@ -870,7 +883,10 @@ async fn run_pass<B: SyncBackend>(
                         // Whatever row now holds this UID is off limits to the rest
                         // of the pass: see the gate's comment above.
                         server_uids.insert(message.uid);
-                        ingest::clear_ingest_failure(
+                        // New mail an earlier pass could not write is new
+                        // mail still, though the rule reads it as old by now
+                        // (PERSO-335).
+                        let was_arrival = ingest::clear_ingest_failure(
                             store,
                             account,
                             target.role.as_str(),
@@ -885,14 +901,8 @@ async fn run_pass<B: SyncBackend>(
                         if outcome.uid_rebound {
                             result.uid_rebound += 1;
                         }
-                        let announced = match new_mail {
-                            NewMail::AboveTop => {
-                                announce_above.is_some_and(|top| message.uid > top)
-                            }
-                            NewMail::NewerThanHeld => {
-                                ingest::arrived_after(newest_held, &email.date)
-                            }
-                        };
+                        let announced = was_arrival
+                            || is_new_mail(message.uid, Some(&email.date)) == Some(true);
                         if outcome.inserted && target.role.is_inbox() && announced {
                             result
                                 .new_inbox_mail
@@ -927,7 +937,7 @@ async fn run_pass<B: SyncBackend>(
                             "Failed to ingest UID {} from '{}': {error}",
                             message.uid, target.server_name
                         );
-                        note_failure(message.uid, Failure::Unwritable(&error));
+                        note_failure(message.uid, Some(&email.date), Failure::Unwritable(&error));
                     }
                 }
             }
@@ -2750,6 +2760,58 @@ mod tests {
         let written = fx.run(&mut backend, &targets);
         assert_eq!(written.saved, 1);
         assert!(announced(&written).is_empty());
+    }
+
+    /// PERSO-335: a backend that tells new mail by its date cannot judge a
+    /// message whose pass held no `Date:` header, one the server refused or
+    /// one that did not parse. Its failure row holds no answer, and once a
+    /// newer message has landed beside it, the pass that writes it announces
+    /// nothing: the quiet side, since nobody knows what it was.
+    #[test]
+    fn a_failure_no_date_could_judge_holds_no_answer_and_is_not_announced() {
+        let held = "Thu, 7 Aug 2025 10:00:00 +0000";
+        let late = "Fri, 8 Aug 2025 10:00:00 +0000";
+        let newer = "Sat, 9 Aug 2025 10:00:00 +0000";
+        for refused in [false, true] {
+            let fx = Fixture::new();
+            let failing = if refused {
+                FetchedMessage::refused(6, "the server answered NO".to_string())
+            } else {
+                FetchedMessage::raw(6, unparsable(), MessageFlags::default())
+            };
+            let newer = FetchedMessage::raw(7, raw_dated("newer", newer), MessageFlags::default());
+            let of_three = |messages: Vec<FetchedMessage>| {
+                let mut fetch = fetch(Vec::new());
+                fetch.messages = messages;
+                fetch.listed = vec![5, 6, 7];
+                Ok(fetch)
+            };
+            let mut backend = FakeBackend {
+                new_mail: Some(NewMail::NewerThanHeld),
+                ..FakeBackend::default()
+            };
+            backend.script(
+                "Inbox",
+                vec![
+                    Ok(fetch(vec![(5, raw_dated("held", held))])),
+                    of_three(vec![failing, newer]),
+                    of_three(vec![FetchedMessage::raw(
+                        6,
+                        raw_dated("late", late),
+                        MessageFlags::default(),
+                    )]),
+                ],
+            );
+
+            fx.run(&mut backend, &inbox_only());
+            let failed = fx.run(&mut backend, &inbox_only());
+            assert_eq!(announced(&failed), vec!["newer"], "refused: {refused}");
+            assert_eq!(was_arrival(&fx, 6), Some(None), "refused: {refused}");
+
+            let written = fx.run(&mut backend, &inbox_only());
+            assert_eq!(written.saved, 1);
+            assert!(announced(&written).is_empty(), "refused: {refused}");
+        }
     }
 
     /// #0115: a UIDVALIDITY reset renumbered the mailbox, so the fingerprint

@@ -564,14 +564,15 @@ pub fn ensure_additive_indexes(conn: &Connection) -> Result<()> {
 /// `ingest_failures.was_arrival` is whether the message was new mail, by the
 /// rule of the pass that first failed to bring it in
 /// ([`crate::sync::NewMail`]): `1` when it was, `0` when it was backlog
-/// (PERSO-335). Written once,
+/// (PERSO-335, [`crate::ingest::remember_failed_arrival`]). Written once,
 /// with the row, and never again, since by a later pass the mailbox's top or
 /// the account's newest date has moved past the message and the rule would
 /// answer that it is old. `NULL` is a row a build before the column wrote,
 /// or a message the rule could not judge, and is announced by nobody, which
 /// is what every late-written message was before. No bump: the fact is lost
-/// with its row in a rebuild, which also drops every cursor, and a mailbox
-/// without a cursor announces nothing.
+/// with its row in a rebuild, which also drops every cursor and every
+/// message, and neither a mailbox without a cursor nor an account that holds
+/// no mail announces anything.
 const ADDITIVE_COLUMNS: [(&str, &str, &str); 9] = [
     ("drafts", "in_reply_to", "TEXT"),
     ("drafts", "forwarded_from", "TEXT"),

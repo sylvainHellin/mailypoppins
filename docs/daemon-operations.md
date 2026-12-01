@@ -564,6 +564,7 @@ The table survives `calendar.rebuild`, and a store rebuilt for a new schema vers
 
 Each ready account with a server runs an arrival runner beside its blocked-senders runner and its hook runner (PERSO-186, `src/daemon/runtime/arrival_runner.rs`).
 A tick queues on the runtime the inbox messages its pass inserted above the mailbox's previous top (IMAP) or above the newest message the account held (Graph), so a first sync, a backlog drain and a renumbered mailbox queue nothing.
+A message that was such an arrival at the pass that first failed to write it, refused by the server or unwritable, is queued by the pass that writes it, once, although the top or the newest date has moved past it by then (PERSO-335, `ingest_failures.was_arrival`); one that was backlog when it first failed, and one whose failure a build before the column recorded, stays unannounced.
 The runner waits until the blocked senders and, for an account with hooks, the mail hooks report that tick done, since either may move a message to Junk, then reads each queued row again and keeps the ones still unread in the Inbox and from neither a blocked sender nor the account's `default_from` address (`src/daemon/arrivals.rs`).
 What survives is one `mail.arrived` to every client with the presenter of that moment, elected as a reminder's is, and an info line `[arrivals] <account>: N new message(s) (presenter ...)` in the log; a tick whose mail was all filtered out logs at debug level only.
 A hook that runs long holds its tick's notification back for as long, its `timeout_secs` at most.

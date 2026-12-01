@@ -2017,7 +2017,48 @@ pub fn local_minute(at: i64) -> String {
         .unwrap_or_else(|| at.to_string())
 }
 
-/// Forget the failure history of `uid`, because a pass has now written it.
+/// Note, at the first pass that fails to bring `uid` in, whether the message
+/// was new mail by that pass's rule ([`crate::sync::NewMail`]), in
+/// `ingest_failures.was_arrival` (PERSO-335). `None` is a message the rule
+/// could not judge and is stored as no answer.
+///
+/// The pass that finally writes the message cannot ask the rule again: the
+/// failed pass recorded its top above the message, or wrote newer mail beside
+/// it, so by then the message reads as old and was announced by nobody.
+/// [`clear_ingest_failure`] hands this answer to that pass instead.
+///
+/// Called before the failure is counted, on every failure, and writes only
+/// when the message has no row yet: the first answer stands however often the
+/// message fails again, and a row a build before the column wrote keeps its
+/// `NULL`, since nobody knows what the message was when it first failed. The
+/// row it makes holds no attempt until [`record_ingest_failure`] counts this
+/// one. A store that cannot write it leaves no answer, the quiet side.
+pub fn remember_failed_arrival(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+    uid: i64,
+    was_arrival: Option<bool>,
+) {
+    if let Err(e) = store.conn().execute(
+        "INSERT INTO ingest_failures (account, mailbox, uid, was_arrival)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (account, mailbox, uid) DO NOTHING",
+        rusqlite::params![account, mailbox, uid, was_arrival],
+    ) {
+        warn!("Failed to note whether UID {uid} in '{mailbox}' was new mail: {e}");
+    }
+}
+
+/// Forget the failure history of `uid`, because a pass has now written it,
+/// and answer whether the message was new mail at the pass that first failed
+/// to ([`remember_failed_arrival`]): the pass that wrote it announces it then
+/// (PERSO-335). `false` for a message that never failed, one that was backlog,
+/// and a row with no answer.
+///
+/// The answer goes with the row, in one statement, so it is given once: the
+/// pass that takes it holds the only copy, in the new mail it reports, as it
+/// holds every other arrival it announces.
 ///
 /// Called on every successful ingest rather than only after a known failure:
 /// the row is keyed by UID, and a rebind can hand the same UID to a different
@@ -2026,12 +2067,22 @@ pub fn local_minute(at: i64) -> String {
 /// renumbers every UID at once and a success is not enough there: a UID nobody
 /// re-lists, or one whose new message *also* fails, would otherwise keep a
 /// stale count.
-pub fn clear_ingest_failure(store: &Store, account: &str, mailbox: &str, uid: i64) {
-    if let Err(e) = store.conn().execute(
-        "DELETE FROM ingest_failures WHERE account = ?1 AND mailbox = ?2 AND uid = ?3",
-        rusqlite::params![account, mailbox, uid],
-    ) {
-        warn!("Failed to clear the ingest failure of UID {uid} in '{mailbox}': {e}");
+pub fn clear_ingest_failure(store: &Store, account: &str, mailbox: &str, uid: i64) -> bool {
+    let cleared = store
+        .conn()
+        .query_row(
+            "DELETE FROM ingest_failures WHERE account = ?1 AND mailbox = ?2 AND uid = ?3
+             RETURNING was_arrival",
+            rusqlite::params![account, mailbox, uid],
+            |row| row.get::<_, Option<bool>>(0),
+        )
+        .optional();
+    match cleared {
+        Ok(was_arrival) => was_arrival.flatten().unwrap_or(false),
+        Err(e) => {
+            warn!("Failed to clear the ingest failure of UID {uid} in '{mailbox}': {e}");
+            false
+        }
     }
 }
 
@@ -3408,6 +3459,52 @@ mod tests {
             )
             .unwrap();
         assert_eq!(row, (2, "refused".to_string(), 1_700_000_000, None));
+    }
+
+    /// PERSO-335: whether a message was new mail is noted at its first
+    /// failure and stands: a later answer does not replace it, the failure
+    /// counted beside it is the first, and the write that clears the row is
+    /// handed the answer, once. A message that was backlog, one with no
+    /// answer and one that never failed are no late arrival.
+    #[test]
+    fn the_first_failures_answer_stands_and_is_handed_over_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let fail = |uid: i64, was_arrival: Option<bool>| {
+            remember_failed_arrival(&store, "acct", "inbox", uid, was_arrival);
+            record_ingest_failure(&store, "acct", "inbox", uid, "refused")
+        };
+
+        assert!(fail(7, Some(true)));
+        assert_eq!(ingest_failure_attempts(&store, "acct", "inbox", 7), 1);
+        assert!(fail(7, Some(false)), "a later pass sees it under the top");
+        assert!(clear_ingest_failure(&store, "acct", "inbox", 7));
+        assert!(
+            !clear_ingest_failure(&store, "acct", "inbox", 7),
+            "the answer went with the row"
+        );
+
+        assert!(fail(8, Some(false)));
+        assert!(fail(8, Some(true)));
+        assert!(!clear_ingest_failure(&store, "acct", "inbox", 8), "backlog");
+
+        assert!(fail(9, None));
+        assert!(fail(9, Some(true)));
+        assert!(
+            !clear_ingest_failure(&store, "acct", "inbox", 9),
+            "no answer"
+        );
+
+        assert!(
+            !clear_ingest_failure(&store, "acct", "inbox", 10),
+            "never failed"
+        );
+        assert!(fail(7, Some(true)));
+        assert!(
+            !clear_ingest_failure(&store, "acct", "archive", 7),
+            "another mailbox's UID 7"
+        );
+        assert!(clear_ingest_failure(&store, "acct", "inbox", 7));
     }
 
     /// PERSO-333 review: the give-up of a refusal says the server refused
