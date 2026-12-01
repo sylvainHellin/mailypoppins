@@ -9,7 +9,8 @@ use super::{
     ComposeSuggestion, ComposeWizard, ConfirmAction, ConfirmDialog, DirPicker, DirPickerMode,
     EmailEntry, EntryKey, EventFormRow, Focus, MailboxKind, MailboxPicker, Message, MessageRef,
     Overlay, PickerPurpose, RsvpChoice, RsvpOverlay, RsvpRow, SearchField, SearchOverlayFocus,
-    SearchScope, SignaturesMode, SignaturesOverlay, StatusLevel, ThreadEntry, ThreadOverlay,
+    SearchScope, SignaturesMode, SignaturesOverlay, StatusLevel, TextInput, ThreadEntry,
+    ThreadOverlay,
 };
 
 impl App {
@@ -50,35 +51,19 @@ impl App {
             Overlay::None => {}
         }
 
-        if self.focus == Focus::Search {
-            return self.handle_search_key(key);
-        }
-
-        // Jump-to-date input (#0017): armed by `g d`, it owns the keyboard
-        // until Enter or Esc, the same hand-dispatched shape as the two
-        // free-text inputs above.
-        if self.jump_date_input.is_some() {
-            return self.handle_jump_date_key(key);
-        }
-
-        // Attach-file input (#0098): armed by `t a` on a Drafts row, it owns
-        // the keyboard until Enter or Esc, the same hand-dispatched shape as
-        // the jump-to-date prompt above.
-        if self.attach_file_input.is_some() {
-            return self.handle_attach_file_key(key);
-        }
-
-        // The note prompt (`n`, PERSO-315): it owns the keyboard until it
-        // saves, clears or is cancelled, like the two prompts above.
-        if self.note_prompt.is_some() {
-            self.handle_note_prompt_key(key);
-            return None;
-        }
-
-        // Contacts view fuzzy-search input (#0033): free-text, hand-dispatched
-        // like the metadata-search input, once armed by `/`.
-        if self.view == super::View::Contacts && self.contacts_view.searching {
-            return self.handle_contacts_search_key(key);
+        // A text input owns the keyboard until it is committed or abandoned:
+        // free text, hand-dispatched. The hint bar reads the same answer, so
+        // it names no key that the input would take as a character.
+        match self.text_input() {
+            Some(TextInput::MailFilter) => return self.handle_search_key(key),
+            Some(TextInput::JumpDate) => return self.handle_jump_date_key(key),
+            Some(TextInput::AttachFile) => return self.handle_attach_file_key(key),
+            Some(TextInput::Note) => {
+                self.handle_note_prompt_key(key);
+                return None;
+            }
+            Some(TextInput::ContactsSearch) => return self.handle_contacts_search_key(key),
+            None => {}
         }
 
         // Normal-mode surface (#0032, (B)-lite): resolve the pressed key through
@@ -144,6 +129,29 @@ impl App {
                 self.runs_in_view(ctx, action) || agnostic_leader
             })
         })
+    }
+
+    /// The text input that holds the keyboard, if one does: `handle_key`
+    /// sends it every key ahead of the panes' bindings, and the hint bar
+    /// names no key while it is armed. None while an overlay is open, which
+    /// takes the keys before any input. One input is armed at a time; the
+    /// order is the one the keys were always routed in.
+    pub fn text_input(&self) -> Option<TextInput> {
+        if !matches!(self.overlay, Overlay::None) {
+            None
+        } else if self.focus == Focus::Search {
+            Some(TextInput::MailFilter)
+        } else if self.jump_date_input.is_some() {
+            Some(TextInput::JumpDate)
+        } else if self.attach_file_input.is_some() {
+            Some(TextInput::AttachFile)
+        } else if self.note_prompt.is_some() {
+            Some(TextInput::Note)
+        } else if self.view == super::View::Contacts && self.contacts_view.searching {
+            Some(TextInput::ContactsSearch)
+        } else {
+            None
+        }
     }
 
     /// The contexts a key of the no-overlay surface is resolved in, in the

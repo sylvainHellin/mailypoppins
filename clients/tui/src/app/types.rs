@@ -1740,6 +1740,35 @@ pub enum Focus {
     ComposeWizard,
 }
 
+/// A text input that holds the keyboard on the surface without an overlay
+/// ([`App::text_input`]): every key goes to it, a character, Space included,
+/// into its text, until Enter or Esc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextInput {
+    /// The Mail list's metadata filter (`fm`).
+    MailFilter,
+    /// The jump-to-date prompt of the Mail list and of the Calendar view
+    /// (`gt`, #0017).
+    JumpDate,
+    /// The attach-file prompt on a Drafts row (`ta`, #0098).
+    AttachFile,
+    /// The note prompt over the Mail list (`n`, PERSO-315).
+    Note,
+    /// The Contacts view's fuzzy search (`/`, #0033).
+    ContactsSearch,
+}
+
+impl TextInput {
+    /// Every text input, in the order `App::text_input` asks for them.
+    pub const ALL: [TextInput; 5] = [
+        TextInput::MailFilter,
+        TextInput::JumpDate,
+        TextInput::AttachFile,
+        TextInput::Note,
+        TextInput::ContactsSearch,
+    ];
+}
+
 /// The active top-level view (#0033). `Mail` is the full email client (the
 /// original TUI); `Contacts` (#0033) and `Calendar` (#0034) are the two
 /// content panes. Each owns its state (`MailView` / `ContactsView` /

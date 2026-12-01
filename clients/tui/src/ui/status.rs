@@ -171,11 +171,14 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     let total = usize::from(inner.width);
 
     // The view keys close the line where Space changes the view: in a pane,
-    // with no leader pending. The hints give way to them, and a line too
-    // short for them beside the badge shows none, where a clipped one would
-    // name half a view.
+    // with no leader pending and no text input armed, which takes Space as a
+    // character. The hints give way to them, and a line too short for them
+    // beside the badge shows none, where a clipped one would name half a
+    // view.
     let view = view_hint(app)
-        .filter(|_| pending.is_none() && matches!(app.overlay, Overlay::None))
+        .filter(|_| {
+            pending.is_none() && matches!(app.overlay, Overlay::None) && app.text_input().is_none()
+        })
         .map(|(keys, label)| {
             let width = display_width(&keys) + 1 + display_width(&label);
             (keys, label, width)
@@ -294,7 +297,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent};
 
     use super::super::golden_frames::{self as gf, render_buffer};
-    use crate::app::{App, KeyCtx, Overlay, View};
+    use crate::app::{App, KeyCtx, Overlay, TextInput, View};
 
     /// The hint bar at the golden width.
     fn hint_row(app: &mut App) -> String {
@@ -515,16 +518,52 @@ mod tests {
     /// overlay, armed: the mail filter, the jump-to-date prompt of the Mail
     /// and the Calendar view, the attach-file prompt, the note prompt on its
     /// presets and on its text, and the contacts search.
-    fn text_inputs() -> Vec<(&'static str, App)> {
+    fn text_inputs() -> Vec<(&'static str, TextInput, App)> {
+        use TextInput as T;
+        let (mail, contacts, calendar) =
+            (gf::mail_fixture, gf::contacts_fixture, gf::calendar_fixture);
+        let note = gf::mail_view_note_prompt_app;
         vec![
-            ("mail filter", typed(gf::mail_fixture(), "fm")),
-            ("jump to date", gf::mail_view_jump_date_prompt_app()),
-            ("calendar jump to date", typed(gf::calendar_fixture(), "gt")),
-            ("attach file", gf::drafts_view_attach_prompt_app()),
-            ("note presets", gf::mail_view_note_prompt_app()),
-            ("note text", typed(gf::mail_view_note_prompt_app(), " ")),
-            ("contacts search", typed(gf::contacts_fixture(), "/")),
+            ("mail filter", T::MailFilter, typed(mail(), "fm")),
+            (
+                "jump to date",
+                T::JumpDate,
+                gf::mail_view_jump_date_prompt_app(),
+            ),
+            (
+                "calendar jump to date",
+                T::JumpDate,
+                typed(calendar(), "gt"),
+            ),
+            (
+                "attach file",
+                T::AttachFile,
+                gf::drafts_view_attach_prompt_app(),
+            ),
+            ("note presets", T::Note, note()),
+            ("note text", T::Note, typed(note(), " ")),
+            ("contacts search", T::ContactsSearch, typed(contacts(), "/")),
         ]
+    }
+
+    /// The fixtures of [`text_inputs`] arm every input there is, and an
+    /// overlay opened over one takes the keyboard from it.
+    #[test]
+    fn the_text_input_fixtures_arm_every_text_input() {
+        let mut armed = Vec::new();
+        for (name, input, mut app) in text_inputs() {
+            assert_eq!(app.text_input(), Some(input), "{name}");
+            armed.push(input);
+            app.overlay = Overlay::Help;
+            assert_eq!(app.text_input(), None, "{name} under the help");
+        }
+        for input in TextInput::ALL {
+            assert!(armed.contains(&input), "no fixture arms {input:?}");
+        }
+        for mut app in [gf::mail_fixture(), gf::contacts_fixture()] {
+            assert_eq!(app.text_input(), None, "a pane has the keyboard");
+            assert!(hint_row(&mut app).contains("Space"), "and names the views");
+        }
     }
 
     /// While a text input holds the keyboard, Space is a character of the
@@ -532,7 +571,7 @@ mod tests {
     #[test]
     fn a_text_input_that_holds_the_keyboard_shows_no_view_key() {
         let mut wrong = Vec::new();
-        for (name, mut app) in text_inputs() {
+        for (name, _, mut app) in text_inputs() {
             let view = app.view;
             let row = hint_row(&mut app);
             if row.contains("Space") {
