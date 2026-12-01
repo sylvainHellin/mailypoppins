@@ -274,6 +274,55 @@ mod tests {
         (0..gf::WIDTH).map(|x| buffer[(x, y)].symbol()).collect()
     }
 
+    /// The hint bar's content row on a terminal of `width` columns.
+    fn hint_row_at(app: &mut App, width: u16) -> String {
+        let buffer = render_buffer(app, width, gf::HEIGHT);
+        let y = gf::HEIGHT - 3;
+        (0..width).map(|x| buffer[(x, y)].symbol()).collect()
+    }
+
+    /// A pending leader's hints are the continuations the which-key popup
+    /// lists, in its order: a `KEYMAP` row with no keys to show (the second
+    /// `g` of `gg`) is no hint, and `ga` is left out with one account, where
+    /// it runs nothing.
+    #[test]
+    fn a_pending_leader_hints_the_continuations_the_popup_lists() {
+        type Fixture = fn() -> App;
+        let fixtures: [(&str, Fixture); 3] = [
+            ("mail", gf::mail_fixture),
+            ("contacts", gf::contacts_fixture),
+            ("calendar", gf::calendar_fixture),
+        ];
+        for (view, fixture) in fixtures {
+            let mut app = fixture();
+            app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+            assert_eq!(app.pending_prefix(), Some('g'), "{view}: g is pending");
+            let popup = app.prefix_popup_rows();
+            assert!(!popup.is_empty(), "{view}: the popup lists the g family");
+            // Wide enough that no hint is cut.
+            let row = hint_row_at(&mut app, 300);
+            let hints = row
+                .split_once(" G ")
+                .unwrap_or_else(|| panic!("{view}: no G badge: {row}"))
+                .1;
+            assert!(
+                hints.starts_with(&format!("  {} ", popup[0].0)),
+                "{view}: the first hint follows the badge: {row}"
+            );
+            let mut rest = hints;
+            for (keys, _) in &popup {
+                let at = rest
+                    .find(&format!("  {keys} "))
+                    .unwrap_or_else(|| panic!("{view}: {keys:?} missing or out of order: {row}"));
+                rest = &rest[at + 2 + keys.len()..];
+            }
+            assert!(
+                !hints.contains("  ga "),
+                "{view}: ga runs nothing with one account: {row}"
+            );
+        }
+    }
+
     /// The Calendar view with the event card open on the cursor's event.
     fn card_app(cursor: usize, edit: impl FnOnce(&mut App)) -> App {
         let mut app = gf::calendar_fixture();
