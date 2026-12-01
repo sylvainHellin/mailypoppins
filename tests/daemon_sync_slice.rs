@@ -3178,6 +3178,51 @@ mod wire {
         );
     }
 
+    /// How many messages the daemon says it has told its clients about as
+    /// new mail, summed over the arrival runner's log lines.
+    fn announced_new(wire: &WireRoot) -> usize {
+        let prefix = format!("[arrivals] {ACCOUNT}: ");
+        std::fs::read_dir(wire.root().join("logs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|file| std::fs::read_to_string(file.path()).ok())
+            .flat_map(|log| {
+                log.lines()
+                    .filter_map(|line| {
+                        let (_, said) = line.split_once(&prefix)?;
+                        let (count, _) = said.split_once(" new message(s)")?;
+                        count.parse::<usize>().ok()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .sum()
+    }
+
+    /// PERSO-335: a message that arrives above the INBOX's top and that the
+    /// server refuses to send is new mail still when a later pass brings it
+    /// in, below the top by then: the daemon announces it then, as it
+    /// announced the message that arrived beside it, and no pass announces
+    /// either again.
+    #[test]
+    fn an_arrival_the_server_refused_is_announced_once_it_is_sent() {
+        let wire = refusing_an_arrival();
+        wire.sync();
+        wait_for("the new mail of UID 4", || announced_new(&wire) == 1);
+        assert_eq!(attempts(&wire, 3), 1);
+
+        wire.imap.refuse_fetch_of(3, None);
+        wire.sync();
+        assert!(wire
+            .local("inbox")
+            .contains(&(3, "<third@example.org>".to_string())));
+        wait_for("the new mail of UID 3", || announced_new(&wire) == 2);
+
+        wire.sync();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(announced_new(&wire), 2, "each once");
+    }
+
     /// Two hooks that fire for every message, one on the INBOX and one on
     /// `Projects`, each leaving the JSON it was handed under `runs`.
     fn hooks_on_inbox_and_projects(runs: &std::path::Path) -> String {
