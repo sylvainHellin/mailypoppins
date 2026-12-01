@@ -189,19 +189,18 @@ fn record(
         keeps_role_keys(&before, &resolved, rename)
     })?;
     let mut unreferenced = crate::store::Unreferenced::default();
-    if !recorded.renames.is_empty() {
-        let after = Catalogue::resolve(account, &listing::load_from(&tx, &account.name)?);
-        for rename in &recorded.renames {
-            unreferenced.absorb(follow_rename(
-                &tx,
-                blobs,
-                &account.name,
-                &before,
-                &after,
-                rename,
-            )?);
-        }
+    let after = Catalogue::resolve(account, &listing::load_from(&tx, &account.name)?);
+    for rename in &recorded.renames {
+        unreferenced.absorb(follow_rename(
+            &tx,
+            blobs,
+            &account.name,
+            &before,
+            &after,
+            rename,
+        )?);
     }
+    unreferenced.absorb(follow_rekeys(&tx, blobs, &account.name, &after)?);
     tx.commit().context("committing the folder list")?;
     unreferenced.remove();
     // A folder out of the account's policy, or gone from the stored listing,
@@ -294,6 +293,56 @@ fn follow_rename(
         rename.from,
         rename.to
     );
+    Ok(unreferenced)
+}
+
+/// Move the rows a config edit left under a folder's old key to the key it
+/// has now (PERSO-292).
+///
+/// A folder's store key is its server name until config gives it a role:
+/// `[accounts.mailboxes.archive] server = "Archive1"` keys `Archive1` as
+/// `archive` from the next read of the catalogue on, and the rows synced
+/// under `Archive1` before it belonged to no folder any more, so nothing
+/// synced, pruned or showed them. A key no folder carries that names a listed
+/// folder keyed otherwise is that folder's former key, and its rows follow
+/// the folder as a rename's do ([`rekey`]), a copy the new key holds already
+/// dropped. A folder whose new key would shadow a role it does not hold is
+/// left as it is, as [`follow_rename`] leaves it.
+fn follow_rekeys(
+    tx: &rusqlite::Transaction<'_>,
+    blobs: &crate::store::BlobStore,
+    account: &str,
+    catalogue: &Catalogue,
+) -> Result<crate::store::Unreferenced> {
+    let stored: Vec<String> = {
+        let mut stmt = tx.prepare("SELECT DISTINCT mailbox FROM messages WHERE account = ?1")?;
+        let keys = stmt
+            .query_map([account], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        keys
+    };
+    let mut unreferenced = crate::store::Unreferenced::default();
+    for old in stored {
+        if catalogue.folders.iter().any(|f| f.key == old) {
+            continue;
+        }
+        let Some(folder) = catalogue
+            .folders
+            .iter()
+            .find(|f| !f.missing && f.listed_as.as_deref() == Some(old.as_str()))
+        else {
+            continue;
+        };
+        if !folder.keyed_by_role() && super::shadows_reserved_key(&folder.key) {
+            continue;
+        }
+        let (moved, dropped) = rekey(tx, blobs, account, &old, &folder.key)?;
+        log::info!(
+            "[catalogue] {account}: '{old}' is keyed '{}' now; {moved} row(s) follow it",
+            folder.key
+        );
+        unreferenced.absorb(dropped);
+    }
     Ok(unreferenced)
 }
 
@@ -523,6 +572,59 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mailbox_of(&store, "one"), vec!["Projekte"]);
+    }
+
+    /// PERSO-292: a config edit that gives a folder a role moves the rows
+    /// synced under its server name to the role's key, a copy the role
+    /// already holds dropped rather than duplicated, and a folder that keeps
+    /// its key keeps its rows.
+    #[test]
+    fn a_folder_config_gives_a_role_takes_its_old_rows_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+        let ingest = |mailbox: &str, id: &str, uid: i64| {
+            crate::ingest::ingest_message(
+                &store,
+                &blobs,
+                &crate::ingest::IngestInput {
+                    account: "tum",
+                    mailbox,
+                    uid,
+                    email: &email(id),
+                    raw: None,
+                },
+            )
+            .unwrap();
+        };
+        let listed = [
+            ListedFolder::named("INBOX"),
+            ListedFolder::named("Archive1"),
+            ListedFolder::named("Spesen"),
+        ];
+        let plain = AccountConfig {
+            name: "tum".to_string(),
+            ..Default::default()
+        };
+        record(&store, &blobs, &plain, &listed, &[]).unwrap();
+        ingest("Archive1", "one", 1);
+        ingest("Archive1", "two", 2);
+        ingest("Spesen", "three", 3);
+        ingest("archive", "two", 2);
+
+        let pinned = AccountConfig {
+            mailboxes: crate::config::MailboxesConfig {
+                archive: Some(crate::config::MailboxMapping {
+                    server: "Archive1".to_string(),
+                }),
+                ..Default::default()
+            },
+            ..plain.clone()
+        };
+        record(&store, &blobs, &pinned, &listed, &[]).unwrap();
+        assert_eq!(mailbox_of(&store, "one"), vec!["archive"]);
+        assert_eq!(mailbox_of(&store, "two"), vec!["archive"], "no duplicate");
+        assert_eq!(mailbox_of(&store, "three"), vec!["Spesen"]);
     }
 
     /// PERSO-185: a Graph rename that fails while its rows move leaves

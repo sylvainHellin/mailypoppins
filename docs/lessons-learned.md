@@ -4059,3 +4059,9 @@ Keyed with it, the next reconcile sees a version the mirror never wrote and pull
 - A refused `config.reload` keeps the daemon's previous configuration, this key with it. The desktop app, and the TUI when it writes the file of a server-only search hit, read `config.toml` at the call and fall back to the strict policy when the file does not load.
 - `inject_csp_meta` strips the sender's CSP meta tags and its `<meta http-equiv="refresh">` tags. The refresh stripping ran to its fixpoint and the CSP stripping ran once after it, so a refresh tag written around a CSP tag came out whole and a CSP tag written around another left a second policy tag; the two now alternate until neither finds a tag.
 - A Vite `?raw` import of a file outside the project needs that file's directory in `server.fs.allow` (`clients/desktop/vite.config.ts`): Vite checks the id with its query, which no file entry matches.
+
+## A config edit changes a folder's store key, and nothing moved its rows (2026-12-01, PERSO-292)
+
+A folder's store key is its server name until config gives it a role, and the catalogue derives keys at read time, so `[accounts.mailboxes.archive] server = "Archive1"` turned the key `Archive1` into `archive` with no listing change and no rename for `follow_rename` to see.
+The 84 rows synced under `Archive1` before then sat under a key no folder carried: never synced, pruned or shown, and duplicates of the role's own rows.
+Each listing now moves the rows of a key no folder carries to the listed folder whose server name it is (`catalogue::discover::follow_rekeys`, over the same `rekey` a rename uses).
