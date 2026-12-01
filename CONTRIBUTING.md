@@ -17,7 +17,7 @@ By default, mailypoppins stores SMTP/IMAP passwords and Graph tokens in a machin
 There is no Keychain prompt during `cargo install` and no codesign setup required.
 See [docs/secrets.md](docs/secrets.md) for the threat model, key derivation, and recovery procedure (`mp config reset-secrets`).
 
-The OS keyring backend (macOS Keychain, Linux Secret Service) is supported as an opt-in via `secrets_backend = "keyring"` in `~/.config/mailypoppins/config.toml`.
+The OS keyring backend (the macOS Keychain, or the kernel keyring on Linux and WSL) is supported as an opt-in via `secrets_backend = "keyring"` in `~/.config/mailypoppins/config.toml`.
 On macOS, the keyring backend will re-prompt every time the binary is rebuilt with a different code-signing identity (which `cargo install` produces by default).
 For a smoother experience, stick with the default `encrypted-file` backend until signed releases are available.
 
