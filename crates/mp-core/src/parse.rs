@@ -5009,15 +5009,59 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         )
     }
 
+    /// A document for the timing tests, built from a number of repeats.
+    type MetaShape = (&'static str, fn(usize) -> String);
+
+    /// Hold `inject_csp_meta` to time in proportion to the size of the mail:
+    /// each shape is built with `repeats` repeats and with sixteen times as
+    /// many, and the larger may take 64 times as long, where a quadratic
+    /// stripping takes 256 times as long. An optimised build has a ceiling of
+    /// one second for the larger besides; a debug build is held to the ratio
+    /// alone. `check` gets each document and its result.
+    fn assert_inject_csp_meta_is_linear(
+        shapes: &[MetaShape],
+        repeats: usize,
+        check: impl Fn(&str, &str),
+    ) {
+        use std::time::{Duration, Instant};
+        // The fastest of a few runs, so a busy machine does not decide.
+        let fastest = |html: &str, runs: usize| {
+            (0..runs)
+                .map(|_| {
+                    let started = Instant::now();
+                    let result = inject_csp_meta(html, false);
+                    let took = started.elapsed();
+                    check(html, &result);
+                    took
+                })
+                .min()
+                .unwrap()
+        };
+        let mut slow = Vec::new();
+        for (name, shape) in shapes {
+            let (small, large) = (shape(repeats), shape(16 * repeats));
+            let (took_small, took_large) = (fastest(&small, 5), fastest(&large, 3));
+            let measured = format!(
+                "{name}: {} bytes in {took_small:?}, {} bytes in {took_large:?}, {:.0} times as long",
+                small.len(),
+                large.len(),
+                took_large.as_secs_f64() / took_small.as_secs_f64()
+            );
+            println!("{measured}");
+            let over_ceiling = cfg!(not(debug_assertions)) && took_large > Duration::from_secs(1);
+            if took_large > took_small * 64 || over_ceiling {
+                slow.push(measured);
+            }
+        }
+        assert!(slow.is_empty(), "{slow:#?}");
+    }
+
     /// A mail that nests the tags thousands deep costs time in proportion to
-    /// its size: sixteen times the layers take about sixteen times as long,
-    /// where a stripping that peels one layer a pass takes 256 times as long
-    /// (3.3 s for 100 kB in a debug build, PERSO-354).
+    /// its size, where a stripping that peels one layer a pass, with no limit
+    /// on the passes, takes 3.3 s for 100 kB in a debug build (PERSO-354).
     #[test]
     fn test_inject_csp_meta_stays_linear_on_nested_meta_tags() {
-        use std::time::{Duration, Instant};
-        type Shape = (&'static str, fn(usize) -> String);
-        let shapes: [Shape; 6] = [
+        let shapes: [MetaShape; 6] = [
             ("refresh in refresh", |n| nested_meta_tags(n, 3, |_| false)),
             ("CSP in CSP", |n| nested_meta_tags(n, 3, |_| true)),
             ("refresh split around CSP", |n| {
@@ -5034,39 +5078,40 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
                 csp_tags_nested_in_an_attribute_name,
             ),
         ];
-        // The fastest of a few runs, so a busy machine does not decide.
-        let fastest = |html: &str, runs: usize| {
-            (0..runs)
-                .map(|_| {
-                    let started = Instant::now();
-                    let result = inject_csp_meta(html, false);
-                    let took = started.elapsed();
-                    assert!(result.starts_with(CSP_META));
-                    assert!(!result[CSP_META.len()..].to_lowercase().contains("<meta"));
-                    took
-                })
-                .min()
-                .unwrap()
-        };
-        let mut slow = Vec::new();
-        for (name, shape) in shapes {
-            let (small, large) = (shape(1_000), shape(16_000));
-            let (took_small, took_large) = (fastest(&small, 5), fastest(&large, 3));
-            let measured = format!(
-                "{name}: {} bytes in {took_small:?}, {} bytes in {took_large:?}, {:.0} times as long",
-                small.len(),
-                large.len(),
-                took_large.as_secs_f64() / took_small.as_secs_f64()
-            );
-            println!("{measured}");
-            // An optimised build has a ceiling of its own; a debug build is
-            // held to the ratio alone.
-            let over_ceiling = cfg!(not(debug_assertions)) && took_large > Duration::from_secs(1);
-            if took_large > took_small * 64 || over_ceiling {
-                slow.push(measured);
-            }
-        }
-        assert!(slow.is_empty(), "{slow:#?}");
+        assert_inject_csp_meta_is_linear(&shapes, 1_000, |_, result| {
+            assert!(result.starts_with(CSP_META));
+            assert!(!result[CSP_META.len()..].to_lowercase().contains("<meta"));
+        });
+    }
+
+    /// One pass costs time in proportion to the size too, whatever the tags
+    /// overlap in. An unquoted value runs to the next whitespace or `>`,
+    /// through every `<meta` after it, so in a mail of such tags and no
+    /// whitespace each value reaches the end of the mail: walking and decoding
+    /// every one of them whole took 1.1 s for 168 kB in an optimised build
+    /// (PERSO-354). None of these tags is a refresh or a CSP tag, so the mail
+    /// comes out as it went in.
+    #[test]
+    fn test_inject_csp_meta_stays_linear_on_overlapping_meta_tags() {
+        let shapes: [MetaShape; 6] = [
+            ("unquoted values", |n| "<meta/x=".repeat(n)),
+            ("unquoted http-equiv values", |n| {
+                "<meta/http-equiv=".repeat(n)
+            }),
+            ("unquoted http-equiv values of whitespace", |n| {
+                "<meta/http-equiv=&#9;".repeat(n)
+            }),
+            ("unquoted values in quoted ones", |n| {
+                r#"<meta a="<meta b='<meta/http-equiv=&#9;"#.repeat(n)
+            }),
+            ("unclosed quoted values", |n| "<meta a=\"".repeat(n)),
+            ("unclosed CSP tags", |n| {
+                r#"<meta http-equiv="Content-Security-Policy" content='"#.repeat(n)
+            }),
+        ];
+        assert_inject_csp_meta_is_linear(&shapes, 2_000, |html, result| {
+            assert_eq!(result.strip_prefix(CSP_META), Some(html));
+        });
     }
 
     #[test]
