@@ -113,56 +113,7 @@ impl App {
             return None;
         }
 
-        let pending = self.pending_prefix;
-        let guard_ok = |g: super::Guard| self.guard_satisfied(g);
-
-        // The focused pane's context. Mail consults its focused pane; the
-        // Contacts view (#0033) and the Calendar view (#0034) each have a
-        // single list context.
-        let pane_ctx = match self.view {
-            super::View::Mail => self.pane_ctx(),
-            super::View::Contacts => Some(super::KeyCtx::Contacts),
-            super::View::Calendar => Some(super::KeyCtx::Calendar),
-        };
-
-        // Global context first.
-        if let Some(action) = super::resolve(super::KeyCtx::Global, key, pending, &guard_ok) {
-            // In non-Mail views only the view-agnostic Global surface (view
-            // switch / quit / help / activity) is live; a mail-specific Global
-            // key resolves but is swallowed so it cannot fire (#0033) -- UNLESS
-            // the active view's pane context rebinds that key (e.g. Contacts
-            // rebinds `/` to fuzzy search), in which case the pane binding wins.
-            // A family leader stays live iff its family carries a view-agnostic
-            // continuation (today `s`: config/log/activity, #0092 review fix),
-            // so those utilities remain reachable from Contacts and Calendar.
-            let agnostic_leader = matches!(action, super::KeyAction::ArmPrefix)
-                && matches!(key.code, KeyCode::Char(l) if super::leader_is_view_agnostic(l));
-            if self.view != super::View::Mail && !action.is_view_agnostic() && !agnostic_leader {
-                let pane_rebinds = pane_ctx
-                    .and_then(|ctx| super::resolve(ctx, key, pending, &guard_ok))
-                    .is_some();
-                if !pane_rebinds {
-                    self.pending_prefix = None;
-                    return None;
-                }
-            } else {
-                return self.execute(action, key);
-            }
-        }
-        // Then the pane context.
-        if let Some(ctx) = pane_ctx {
-            if let Some(action) = super::resolve(ctx, key, pending, &guard_ok) {
-                return self.execute(action, key);
-            }
-        }
-        // Then the shared MESSAGE context (#0092): a message action resolves
-        // identically in the List, Headers and Body panes, so acting on what
-        // you are reading never needs a focus hop. Tried after the focused
-        // pane so a pane keeps its own scroll keys (`j`/`k`).
-        if let Some(action) = self
-            .message_ctx()
-            .and_then(|ctx| super::resolve(ctx, key, pending, &guard_ok))
-        {
+        if let Some(action) = self.resolve_normal_mode(key) {
             return self.execute(action, key);
         }
         // No live binding matched: clear any pending leader (an unrecognised
@@ -171,6 +122,58 @@ impl App {
         // firing a flat binding (which-key semantics).
         self.pending_prefix = None;
         None
+    }
+
+    /// The action `key` runs on the no-overlay surface, with the pending
+    /// leader: the first binding that matches in [`Self::dispatch_contexts`]
+    /// and runs in the view the user is in ([`Self::runs_in_view`]). A
+    /// mail-specific Global key off Mail is passed over, so the view's pane
+    /// context takes it when it rebinds it (Contacts rebinds `/` to fuzzy
+    /// search) and it fires nothing otherwise (#0033).
+    fn resolve_normal_mode(&self, key: KeyEvent) -> Option<super::KeyAction> {
+        let pending = self.pending_prefix;
+        let guard_ok = |g: super::Guard| self.guard_satisfied(g);
+        self.dispatch_contexts().find_map(|ctx| {
+            super::resolve(ctx, key, pending, &guard_ok).filter(|&action| {
+                // A family leader stays live iff its family carries a
+                // view-agnostic continuation (today `s`: config/log/activity,
+                // #0092 review fix), so those utilities remain reachable from
+                // Contacts and Calendar.
+                let agnostic_leader = matches!(action, super::KeyAction::ArmPrefix)
+                    && matches!(key.code, KeyCode::Char(l) if super::leader_is_view_agnostic(l));
+                self.runs_in_view(ctx, action) || agnostic_leader
+            })
+        })
+    }
+
+    /// The contexts a key of the no-overlay surface is resolved in, in the
+    /// order of their precedence: Global, then the focused pane's (Mail
+    /// consults its focused pane; the Contacts view, #0033, and the Calendar
+    /// view, #0034, each have a single list context), then the shared MESSAGE
+    /// context (#0092), in which a message action resolves identically in the
+    /// List, Headers and Body panes, tried after the pane so a pane keeps its
+    /// own scroll keys (`j`/`k`).
+    ///
+    /// The dispatcher and the list of a pending leader's continuations
+    /// ([`Self::pending_continuations`]) both read it.
+    pub(super) fn dispatch_contexts(&self) -> impl Iterator<Item = super::KeyCtx> {
+        let pane_ctx = match self.view {
+            super::View::Mail => self.pane_ctx(),
+            super::View::Contacts => Some(super::KeyCtx::Contacts),
+            super::View::Calendar => Some(super::KeyCtx::Calendar),
+        };
+        [Some(super::KeyCtx::Global), pane_ctx, self.message_ctx()]
+            .into_iter()
+            .flatten()
+    }
+
+    /// Whether an action bound in `ctx` runs in the view the user is in. In
+    /// non-Mail views only the view-agnostic Global surface (view switch /
+    /// quit / help / activity) is live (#0033); a pane's own bindings always
+    /// run. The dispatcher fires nothing else, and the list of a pending
+    /// leader's continuations shows nothing else.
+    pub(super) fn runs_in_view(&self, ctx: super::KeyCtx, action: super::KeyAction) -> bool {
+        ctx != super::KeyCtx::Global || self.view == super::View::Mail || action.is_view_agnostic()
     }
 
     /// The KEYMAP context for the currently focused pane (no overlay active).
@@ -6063,6 +6066,51 @@ mod tests {
         assert_eq!(app.pending_prefix, None, "the swallowed key ends the chord");
         type_text(&mut app, "sl");
         assert!(matches!(app.overlay, Overlay::Activity), "sl runs off Mail");
+    }
+
+    /// The list and the dispatcher agree in every view and pane, for every
+    /// leader: a listed continuation resolves to its own row's action, and
+    /// a `KEYMAP` continuation with keys to show that the dispatcher runs
+    /// is listed.
+    #[test]
+    fn every_listed_continuation_is_the_one_the_dispatcher_runs() {
+        use crate::app::{Chord, KEYMAP};
+        use crate::ui::golden_frames as gf;
+        type Fixture = fn() -> App;
+        let focused = |focus| {
+            let mut app = gf::mail_fixture();
+            app.focus = focus;
+            app
+        };
+        let apps: [(&str, App); 6] = [
+            ("mail list", gf::mail_fixture()),
+            ("mail sidebar", focused(Focus::Sidebar)),
+            ("mail headers", focused(Focus::Headers)),
+            ("mail body", focused(Focus::Preview)),
+            ("contacts", (gf::contacts_fixture as Fixture)()),
+            ("calendar", gf::calendar_fixture()),
+        ];
+        let mut listed_rows = 0;
+        for (name, mut app) in apps {
+            for leader in [' ', 'f', 'c', 'g', 't', 's'] {
+                app.pending_prefix = Some(leader);
+                let listed = app.pending_continuations();
+                listed_rows += listed.len();
+                for kb in KEYMAP.iter().filter(|kb| kb.prefix == Some(leader)) {
+                    let Chord::Char(c) = kb.chord else {
+                        panic!("{:?}: a continuation is one character", kb.keys);
+                    };
+                    let runs = app.resolve_normal_mode(KeyEvent::from(KeyCode::Char(c)));
+                    let is_listed = listed.iter().any(|row| std::ptr::eq(*row, kb));
+                    if is_listed {
+                        assert_eq!(runs, Some(kb.action), "{name}: {:?} is listed", kb.keys);
+                    } else if !kb.keys.is_empty() && !listed.iter().any(|row| row.keys == kb.keys) {
+                        assert_ne!(runs, Some(kb.action), "{name}: {:?} runs", kb.keys);
+                    }
+                }
+            }
+        }
+        assert!(listed_rows > 50, "the fixtures list {listed_rows} rows");
     }
 
     /// `g` arms only where continuations exist. Both content views own

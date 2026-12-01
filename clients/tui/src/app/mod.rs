@@ -946,34 +946,27 @@ impl App {
     }
 
     /// The continuations of the pending prefix that the which-key popup and
-    /// the hint bar show, gathered from the Global, focused-pane and shared
-    /// Message contexts and deduped by their display key, in table order.
-    /// Empty when no prefix is pending. A row with no keys to show is left
-    /// out, and so is a row guarded to several accounts (`ga`) with one
-    /// account, since the resolver would not run it; the other guards stay
-    /// advisory here.
+    /// the hint bar show, gathered from the contexts the dispatcher resolves
+    /// a key in ([`Self::dispatch_contexts`]) and deduped by their display
+    /// key, in table order. Empty when no prefix is pending. A row with no
+    /// keys to show is left out, and so is one the dispatcher would not run:
+    /// a mail-specific Global row off Mail ([`Self::runs_in_view`]), and a
+    /// row guarded to several accounts (`ga`) with one account; the other
+    /// guards stay advisory here.
     pub fn pending_continuations(&self) -> Vec<&'static KeyBinding> {
         let Some(p) = self.pending_prefix else {
             return Vec::new();
         };
-        let mut ctxs = vec![KeyCtx::Global];
-        if let Some(ctx) = self.key_context() {
-            if ctx != KeyCtx::Global {
-                ctxs.push(ctx);
-            }
-        }
-        if self.view == View::Mail
-            && matches!(self.focus, Focus::List | Focus::Headers | Focus::Preview)
-        {
-            ctxs.push(KeyCtx::Message);
-        }
         let mut rows: Vec<&'static KeyBinding> = Vec::new();
-        for ctx in ctxs {
+        for ctx in self.dispatch_contexts() {
             for kb in prefix_continuations(ctx, p) {
                 if kb.keys.is_empty() || rows.iter().any(|row| row.keys == kb.keys) {
                     continue;
                 }
                 if kb.guard == Guard::MultiAccount && self.accounts.len() < 2 {
+                    continue;
+                }
+                if !self.runs_in_view(ctx, kb.action) {
                     continue;
                 }
                 rows.push(kb);
