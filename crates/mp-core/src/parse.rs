@@ -170,7 +170,8 @@ pub fn csp_policy(remote_images: bool) -> &'static str {
 /// `<meta http-equiv="refresh">` is outside CSP entirely (it would navigate
 /// the tab to a remote URL), so every such tag is stripped as well, together
 /// with the CSP tags below until neither is left: a refresh tag split around
-/// a CSP tag is whole only once that tag is gone.
+/// a CSP tag is whole only once that tag is gone
+/// ([`strip_refresh_and_csp_meta`]).
 ///
 /// Any pre-existing CSP meta tag (e.g. supplied by the sender) is removed and
 /// replaced with ours, so our policy always wins. (Even if a sender CSP
@@ -178,31 +179,11 @@ pub fn csp_policy(remote_images: bool) -> &'static str {
 /// Idempotent: re-rendering already-tagged HTML does not duplicate the tag,
 /// and under the other setting it replaces it.
 pub fn inject_csp_meta(html: &str, remote_images: bool) -> String {
-    use regex::Regex;
-
     let meta = format!(
         r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
         csp_policy(remote_images)
     );
-    // Strip any existing CSP meta tags (ours from a previous render, or
-    // sender-supplied ones), handling case variations and single/double quotes.
-    let re_csp = Regex::new(
-        r#"(?i)<meta\s+http-equiv\s*=\s*["']Content-Security-Policy["']\s+content\s*=\s*(?:"[^"]*"|'[^']*')\s*/?>"#,
-    )
-    .unwrap();
-    // The two strippings alternate until neither finds a tag (PERSO-353):
-    // removing a CSP tag joins the text around it, which can be the two
-    // halves of a refresh tag (`<me<meta CSP>ta http-equiv=refresh ...>`) or
-    // of another CSP tag, and removing a refresh tag does the same. Each
-    // round removes at least one CSP tag, so the loop ends.
-    let mut html = strip_meta_refresh(html);
-    loop {
-        let without_csp = match re_csp.replace_all(&html, "") {
-            std::borrow::Cow::Borrowed(_) => break,
-            std::borrow::Cow::Owned(stripped) => stripped,
-        };
-        html = strip_meta_refresh(&without_csp);
-    }
+    let html = strip_refresh_and_csp_meta(html);
 
     // Insertion strategy: PREPEND at the very start of the document (after a
     // leading doctype), never search for `<head>`/`<html>`. Searching is
@@ -219,8 +200,72 @@ pub fn inject_csp_meta(html: &str, remote_images: bool) -> String {
     insert_at_document_start(&html, &meta)
 }
 
+/// The passes of [`strip_refresh_and_csp_meta`] that may each remove a tag.
+/// A mail takes one pass for all its refresh tags and one for all its CSP
+/// tags, and a rendition rendered again takes one; a further pass is needed
+/// only for a tag written around another, one pass a layer, which no mail
+/// program writes.
+const META_STRIP_PASSES: usize = 8;
+
+/// A CSP meta tag as [`inject_csp_meta`] writes it, and as a sender may have
+/// written one: whatever the case, with single or double quotes.
+fn csp_meta_regex() -> &'static regex::Regex {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?i)<meta\s+http-equiv\s*=\s*["']Content-Security-Policy["']\s+content\s*=\s*(?:"[^"]*"|'[^']*')\s*/?>"#,
+        )
+        .expect("static CSP meta regex")
+    })
+}
+
+/// `html` with no `<meta http-equiv="refresh">` tag ([`strip_meta_refresh`])
+/// and no CSP meta tag ([`csp_meta_regex`]) left in it: ours from a previous
+/// render, or the sender's.
+///
+/// The two strippings alternate until neither finds a tag (PERSO-353):
+/// removing a tag joins the text around it, which can be the two halves of
+/// another tag of either kind (`<me<meta CSP>ta http-equiv=refresh ...>`).
+/// The refresh stripping repeats until a pass removes nothing, then the CSP
+/// stripping takes one pass, and a pass of it that removes nothing ends the
+/// work.
+///
+/// Each pass peels one layer of such a nesting, so a mail that nests the tags
+/// thousands deep would cost a pass a layer, time quadratic in its size
+/// (PERSO-354). The passes are therefore counted: a document that still
+/// sheds a tag in pass [`META_STRIP_PASSES`] is hostile, and gets the `<` of
+/// every `<meta` left in it written as `&lt;` instead. That leaves no meta
+/// tag of any kind, so none of the two that matter, and it cannot put one
+/// together: no `<` is added, and each `<` that stays was not followed by
+/// `meta` and is not now, since the text after it is unchanged up to the
+/// next `&lt;`. What was a tag shows as text, the charset declaration
+/// included; the policy [`inject_csp_meta`] prepends is not touched.
+fn strip_refresh_and_csp_meta(html: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    use std::sync::OnceLock;
+    static META: OnceLock<regex::Regex> = OnceLock::new();
+
+    let mut html = Cow::Borrowed(html);
+    for _ in 0..META_STRIP_PASSES {
+        let stripped = match strip_meta_refresh(&html) {
+            Cow::Owned(stripped) => stripped,
+            Cow::Borrowed(_) => match csp_meta_regex().replace_all(&html, "") {
+                Cow::Owned(stripped) => stripped,
+                Cow::Borrowed(_) => return html,
+            },
+        };
+        html = Cow::Owned(stripped);
+    }
+    // The same case folding as `csp_meta_regex`, which holds every spelling
+    // `strip_meta_refresh` looks for.
+    let meta = META.get_or_init(|| regex::Regex::new("(?i)<(meta)").expect("static meta regex"));
+    Cow::Owned(meta.replace_all(&html, "&lt;$1").into_owned())
+}
+
 /// Remove every `<meta http-equiv="refresh" ...>` tag, case-insensitively and
-/// whatever the attribute order or quoting.
+/// whatever the attribute order or quoting, in one pass: `html` itself when
+/// it holds none.
 ///
 /// Each tag is consumed the way the HTML tokenizer does (see
 /// [`scan_meta_attrs`]), never with a regex: a pattern that treats every quote
@@ -236,39 +281,86 @@ pub fn inject_csp_meta(html: &str, remote_images: bool) -> String {
 /// refresh tag the browser would not have honoured is harmless.
 ///
 /// The `http-equiv` value is compared after decoding character references, as
-/// a browser does, so `&#114;efresh` or `&#x52;efresh` is caught too. Applied
-/// until nothing changes, so a tag split around another one
-/// (`<me<meta http-equiv=refresh>ta ...>`) cannot reassemble after a pass.
-fn strip_meta_refresh(html: &str) -> String {
-    let mut out = html.to_string();
-    loop {
-        let b = out.as_bytes();
-        // Scan results per attribute-start position (see `scan_meta_attrs`):
-        // overlapping scans converge, so each pass stays linear.
-        let mut memo = std::collections::HashMap::new();
-        let mut next = String::with_capacity(out.len());
-        let (mut copied, mut i) = (0, 0);
-        while let Some(off) = find_ascii_ci(&out[i..], "<meta") {
-            let start = i + off;
-            i = start + "<meta".len();
-            // The tag name must end here, or this is `<metafoo>`.
-            if !matches!(
-                b.get(i),
-                None | Some(b'\t' | b'\n' | b'\x0c' | b'\r' | b' ' | b'/' | b'>')
-            ) {
-                continue;
-            }
-            let (end, refresh) = scan_meta_attrs(&out, i, &mut memo);
-            if refresh {
-                next.push_str(&out[copied..start]);
-                (copied, i) = (end, end);
+/// a browser does, so `&#114;efresh` or `&#x52;efresh` is caught too.
+///
+/// Removing a tag joins the text around it, which can make a tag split
+/// around it whole (`<me<meta http-equiv=refresh>ta ...>`), so the caller
+/// repeats the pass until one removes nothing
+/// ([`strip_refresh_and_csp_meta`]).
+fn strip_meta_refresh(html: &str) -> std::borrow::Cow<'_, str> {
+    let b = html.as_bytes();
+    // Overlapping scans share what they find, so the pass stays linear.
+    let mut memo = MetaScanMemo::default();
+    let mut out = String::new();
+    let (mut copied, mut i) = (0, 0);
+    while let Some(off) = find_ascii_ci(&html[i..], "<meta") {
+        let start = i + off;
+        i = start + "<meta".len();
+        // The tag name must end here, or this is `<metafoo>`.
+        if !matches!(b.get(i), None | Some(b'/' | b'>'))
+            && !b.get(i).copied().is_some_and(is_html_whitespace)
+        {
+            continue;
+        }
+        let (end, refresh) = scan_meta_attrs(html, i, &mut memo);
+        if refresh {
+            out.push_str(&html[copied..start]);
+            (copied, i) = (end, end);
+        }
+    }
+    if copied == 0 {
+        return std::borrow::Cow::Borrowed(html);
+    }
+    out.push_str(&html[copied..]);
+    std::borrow::Cow::Owned(out)
+}
+
+/// The whitespace of the HTML tokenizer.
+fn is_html_whitespace(c: u8) -> bool {
+    matches!(c, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
+}
+
+/// What one pass of [`strip_meta_refresh`] has found so far. Tags overlap: a
+/// `<meta` inside an attribute value of another is examined too, and the two
+/// scans cover the same text, so each keeps what the next can use.
+#[derive(Default)]
+struct MetaScanMemo {
+    /// An attribute-start position, to the end of the tag from there and
+    /// whether an `http-equiv` attribute from there on reads `refresh`. From
+    /// that position a scan is the same whichever tag it started in, so a
+    /// document of many overlapping unclosed `<meta a="` scans in linear
+    /// time.
+    attrs: std::collections::HashMap<usize, (usize, bool)>,
+    /// The start of each unquoted value walked so far, to its end. Such a
+    /// value ends at the next whitespace or `>` whatever is in it, a later
+    /// `<meta` included, whose own unquoted value then ends at the same
+    /// place.
+    unquoted: std::collections::BTreeMap<usize, usize>,
+}
+
+impl MetaScanMemo {
+    /// Where the unquoted value that starts at `i` ends: at the first
+    /// whitespace or `>` from there, or at the end of input. No byte is
+    /// walked twice in a pass: a value that starts inside a walked one ends
+    /// where it does, and a walk that reaches the start of a walked one
+    /// takes its end.
+    fn unquoted_end(&mut self, b: &[u8], i: usize) -> usize {
+        if let Some((_, &end)) = self.unquoted.range(..=i).next_back() {
+            if i < end {
+                return end;
             }
         }
-        if copied == 0 {
-            return out;
-        }
-        next.push_str(&out[copied..]);
-        out = next;
+        let (walked_from, walked_to) = self
+            .unquoted
+            .range(i..)
+            .next()
+            .map_or((b.len(), b.len()), |(&start, &end)| (start, end));
+        let end = b[i..walked_from]
+            .iter()
+            .position(|&c| is_html_whitespace(c) || c == b'>')
+            .map_or(walked_to, |p| i + p);
+        self.unquoted.insert(i, end);
+        end
     }
 }
 
@@ -284,17 +376,10 @@ fn strip_meta_refresh(html: &str) -> String {
 /// outside a quoted value. Duplicate attributes all count (a browser keeps
 /// the first), which only ever removes more.
 ///
-/// `memo` maps an attribute-start position to the (end, refresh-from-here)
-/// result of an earlier scan through it: from that position on, the scan is
-/// identical, so a document of many overlapping unclosed `<meta a="` scans
-/// in linear time rather than quadratic.
-fn scan_meta_attrs(
-    html: &str,
-    mut i: usize,
-    memo: &mut std::collections::HashMap<usize, (usize, bool)>,
-) -> (usize, bool) {
+/// `memo` holds what the earlier scans of this pass found ([`MetaScanMemo`]).
+fn scan_meta_attrs(html: &str, mut i: usize, memo: &mut MetaScanMemo) -> (usize, bool) {
     let b = html.as_bytes();
-    let ws = |c: u8| matches!(c, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ');
+    let ws = is_html_whitespace;
     let skip_ws = |mut i: usize| {
         while i < b.len() && ws(b[i]) {
             i += 1;
@@ -310,7 +395,7 @@ fn scan_meta_attrs(
         while i < b.len() && (ws(b[i]) || b[i] == b'/') {
             i += 1;
         }
-        if let Some(&hit) = memo.get(&i) {
+        if let Some(&hit) = memo.attrs.get(&i) {
             break hit;
         }
         match b.get(i) {
@@ -343,22 +428,16 @@ fn scan_meta_attrs(
             _ => {
                 // Unquoted (empty if `>` or the end comes first).
                 let start = i;
-                while i < b.len() && !ws(b[i]) && b[i] != b'>' {
-                    i += 1;
-                }
+                i = memo.unquoted_end(b, i);
                 &html[start..i]
             }
         };
-        if name.eq_ignore_ascii_case("http-equiv")
-            && decode_char_refs(value)
-                .trim()
-                .eq_ignore_ascii_case("refresh")
-        {
+        if name.eq_ignore_ascii_case("http-equiv") && is_refresh(value) {
             last_refresh = Some(path.len() - 1);
         }
     };
     for (idx, &pos) in path.iter().enumerate() {
-        memo.insert(
+        memo.attrs.insert(
             pos,
             (end, tail_refresh || last_refresh.is_some_and(|r| r >= idx)),
         );
@@ -366,31 +445,41 @@ fn scan_meta_attrs(
     (end, tail_refresh || last_refresh.is_some())
 }
 
-/// Decode the character references an HTML attribute value may carry: numeric
-/// ones (`&#114;`, `&#x72;`, with or without the closing `;`, as a browser
-/// accepts in an attribute) and the named ones that matter for a keyword
-/// compare (the XML five plus the whitespace names). An unknown or malformed
-/// reference is kept verbatim.
-fn decode_char_refs(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        rest = &rest[amp..];
-        let (decoded, used) = decode_one_ref(rest);
-        match decoded {
-            Some(c) => {
-                out.push(c);
+/// Whether an `http-equiv` value is the keyword `refresh` as a browser reads
+/// it: character references decoded, whitespace around it dropped, whatever
+/// the case.
+///
+/// The value is read no further than its first character that settles the
+/// answer. An unquoted value can run through every later tag of the document,
+/// and each of those tags has an unquoted value of its own that ends at the
+/// same place, so decoding each of them whole costs the square of the size.
+fn is_refresh(value: &str) -> bool {
+    let mut chars = decoded_chars(value).skip_while(|c| c.is_whitespace());
+    "refresh".chars().all(|keyword| {
+        chars
+            .next()
+            .is_some_and(|c| c.eq_ignore_ascii_case(&keyword))
+    }) && chars.all(char::is_whitespace)
+}
+
+/// The characters of an HTML attribute value, with the character references
+/// it may carry decoded: numeric ones (`&#114;`, `&#x72;`, with or without
+/// the closing `;`, as a browser accepts in an attribute) and the named ones
+/// that matter for a keyword compare (the XML five plus the whitespace
+/// names). An unknown or malformed reference is kept verbatim.
+fn decoded_chars(value: &str) -> impl Iterator<Item = char> + '_ {
+    let mut rest = value;
+    std::iter::from_fn(move || {
+        if rest.starts_with('&') {
+            if let (Some(c), used) = decode_one_ref(rest) {
                 rest = &rest[used..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
+                return Some(c);
             }
         }
-    }
-    out.push_str(rest);
-    out
+        let c = rest.chars().next()?;
+        rest = &rest[c.len_utf8()..];
+        Some(c)
+    })
 }
 
 /// Decode the reference `s` starts with (`s[0] == '&'`), returning the char
