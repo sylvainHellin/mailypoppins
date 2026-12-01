@@ -297,8 +297,8 @@ fn strip_meta_refresh(html: &str) -> std::borrow::Cow<'_, str> {
         let start = i + off;
         i = start + "<meta".len();
         // The tag name must end here, or this is `<metafoo>`.
-        if !matches!(b.get(i), None | Some(b'/' | b'>'))
-            && !b.get(i).copied().is_some_and(is_html_whitespace)
+        if b.get(i)
+            .is_some_and(|&c| !is_html_whitespace(c) && !matches!(c, b'/' | b'>'))
         {
             continue;
         }
