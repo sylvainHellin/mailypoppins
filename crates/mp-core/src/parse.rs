@@ -5203,6 +5203,235 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         });
     }
 
+    /// The stripping with no limit on its passes, as it ran before they were
+    /// counted (PERSO-353): the text it leaves and the passes that removed a
+    /// tag.
+    fn strip_with_no_pass_limit(html: &str) -> (String, usize) {
+        use std::borrow::Cow;
+        let (mut html, mut passes) = (html.to_string(), 0);
+        loop {
+            let stripped = match strip_meta_refresh(&html) {
+                Cow::Owned(stripped) => stripped,
+                Cow::Borrowed(_) => match csp_meta_regex().replace_all(&html, "") {
+                    Cow::Owned(stripped) => stripped,
+                    Cow::Borrowed(_) => return (html, passes),
+                },
+            };
+            html = stripped;
+            passes += 1;
+        }
+    }
+
+    /// Seven layers are the deepest nesting stripped as before the passes
+    /// were counted: seven passes each remove a tag and the eighth finds
+    /// none, so the mail's other meta tags stay.
+    #[test]
+    fn test_inject_csp_meta_strips_seven_layers_and_keeps_other_meta_tags() {
+        for split in 1..=5 {
+            for kinds in [0u32, !0, 0b0101010, 0b1010101] {
+                let nested = nested_meta_tags(7, split, |level| kinds >> level & 1 == 1);
+                let html = format!(r#"<meta charset="utf-8"><p>a</p>{nested}<p>b</p>"#);
+                for (remote_images, tag) in [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)] {
+                    assert_eq!(
+                        inject_csp_meta(&html, remote_images),
+                        format!(r#"{tag}<meta charset="utf-8"><p>a</p><p>b</p>"#),
+                        "{nested}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A mail that still sheds a tag in the eighth pass has every `<meta`
+    /// left in it written as text: the two layers that ten leave, the mail's
+    /// own charset tag, and that tag alone when the eighth pass removed the
+    /// last of eight layers (PERSO-354).
+    #[test]
+    fn test_inject_csp_meta_writes_meta_tags_nested_past_the_pass_limit_as_text() {
+        const REFRESH: &str = " http-equiv=refresh>";
+        const CSP: &str = r#" http-equiv="Content-Security-Policy" content="">"#;
+        type Kind = fn(usize) -> bool;
+        // The kind of each layer, and what the ninth and the tenth layer
+        // (levels 8 and 9) are left as.
+        let cases: [(Kind, String); 4] = [
+            (|_| false, format!("<me&lt;meta{REFRESH}ta{REFRESH}")),
+            (|_| true, format!("<me&lt;meta{CSP}ta{CSP}")),
+            (
+                |level| level % 2 == 0,
+                format!("<me&lt;meta{CSP}ta{REFRESH}"),
+            ),
+            (
+                |level| level % 2 == 1,
+                format!("<me&lt;meta{REFRESH}ta{CSP}"),
+            ),
+        ];
+        for (kind, left) in cases {
+            for (remote_images, tag) in [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)] {
+                let eight = nested_meta_tags(8, 3, kind);
+                assert_eq!(
+                    inject_csp_meta(
+                        &format!(r#"<META charset="utf-8"><p>a</p>{eight}<p>b</p>"#),
+                        remote_images
+                    ),
+                    format!(r#"{tag}&lt;META charset="utf-8"><p>a</p><p>b</p>"#),
+                    "{eight}"
+                );
+                let ten = nested_meta_tags(10, 3, kind);
+                assert_eq!(
+                    inject_csp_meta(
+                        &format!(r#"<meta charset="utf-8"><p>a</p>{ten}<p>b</p>"#),
+                        remote_images
+                    ),
+                    format!(r#"{tag}&lt;meta charset="utf-8"><p>a</p>{left}<p>b</p>"#),
+                    "{ten}"
+                );
+            }
+        }
+    }
+
+    /// Whatever a mail is made of, the two strippings find nothing in what
+    /// `inject_csp_meta` leaves after its own tag, in either setting, and a
+    /// second rendering changes nothing. A mail the unlimited stripping
+    /// clears in fewer passes than the limit comes out as that stripping
+    /// leaves it; any other comes out without a `<meta` (PERSO-354).
+    #[test]
+    fn test_inject_csp_meta_leaves_nothing_the_strippings_recognise() {
+        use rand::{Rng, SeedableRng};
+        const SOUP: [&str; 22] = [
+            "<p>a</p>",
+            "<me",
+            "ta",
+            "<meta",
+            "<META",
+            " http-equiv=refresh",
+            " http-equiv=&#114;efresh",
+            r#" http-equiv="Content-Security-Policy" content="x""#,
+            " HTTP-EQUIV='content-security-policy' CONTENT='x'",
+            " content=0;url=https://evil.tld/",
+            r#"<meta charset="utf-8">"#,
+            ">",
+            "/>",
+            "\"",
+            "'",
+            " ",
+            "=",
+            "x=",
+            "/",
+            "&lt;",
+            "<!--",
+            "-->",
+        ];
+        let mut rng = rand::rngs::StdRng::seed_from_u64(354);
+        let (mut within_the_limit, mut past_the_limit) = (0, 0);
+        for _ in 0..5_000 {
+            let mut html = String::new();
+            for _ in 0..rng.gen_range(1..=4) {
+                if rng.gen_bool(0.5) {
+                    let kinds: u32 = rng.gen();
+                    html.push_str(&nested_meta_tags(
+                        rng.gen_range(1..=12),
+                        rng.gen_range(1..=5),
+                        |level| kinds >> level & 1 == 1,
+                    ));
+                } else {
+                    for _ in 0..rng.gen_range(0..=8) {
+                        html.push_str(SOUP[rng.gen_range(0..SOUP.len())]);
+                    }
+                }
+            }
+            let (unlimited, passes) = strip_with_no_pass_limit(&html);
+            let tags = [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)];
+            for (remote_images, tag) in tags {
+                let result = inject_csp_meta(&html, remote_images);
+                let body = result.strip_prefix(tag).expect(&result);
+                assert_eq!(
+                    strip_with_no_pass_limit(body),
+                    (body.to_string(), 0),
+                    "{html}"
+                );
+                if passes < META_STRIP_PASSES {
+                    assert_eq!(body, unlimited, "{html}");
+                } else {
+                    assert!(!body.to_ascii_lowercase().contains("<meta"), "{html}");
+                }
+                assert_eq!(inject_csp_meta(&result, remote_images), result, "{html}");
+                for (other_setting, other_tag) in tags {
+                    assert_eq!(
+                        inject_csp_meta(&result, other_setting),
+                        format!("{other_tag}{body}"),
+                        "{html}"
+                    );
+                }
+            }
+            if passes < META_STRIP_PASSES {
+                within_the_limit += 1;
+            } else {
+                past_the_limit += 1;
+            }
+        }
+        assert!(within_the_limit > 1_000 && past_the_limit > 1_000);
+    }
+
+    /// `is_refresh` stops at the first character that settles the answer and
+    /// gives the answer the whole decoded and trimmed value gives.
+    #[test]
+    fn test_is_refresh_answers_as_the_whole_decoded_value_does() {
+        for (value, expected) in [
+            ("refresh", true),
+            ("REFRESH", true),
+            (" Refresh\n", true),
+            ("&#114;efresh", true),
+            ("&#x52;efres&#72", true),
+            ("&Tab;r&#101;fresh&NewLine;", true),
+            ("&nbsp;refresh&nbsp;", true),
+            ("", false),
+            (" ", false),
+            ("refres", false),
+            ("refreshh", false),
+            ("refresh x", false),
+            ("re fresh", false),
+            ("refresh&", false),
+            ("&refresh", false),
+            ("&quot;refresh&quot;", false),
+            ("refresh<meta/http-equiv=refresh", false),
+        ] {
+            assert_eq!(is_refresh(value), expected, "{value:?}");
+            let whole: String = decoded_chars(value).collect();
+            assert_eq!(
+                whole.trim().eq_ignore_ascii_case("refresh"),
+                expected,
+                "{value:?}"
+            );
+        }
+    }
+
+    /// The end of an unquoted value is the first whitespace or `>` from its
+    /// start, whichever values were walked before and in whatever order.
+    #[test]
+    fn test_unquoted_end_is_the_same_whatever_was_walked_before() {
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(354);
+        for _ in 0..2_000 {
+            let text: Vec<u8> = (0..rng.gen_range(0..40))
+                .map(|_| b"aaaa<= >\t"[rng.gen_range(0..9)])
+                .collect();
+            let mut memo = MetaScanMemo::default();
+            for _ in 0..60 {
+                let start = rng.gen_range(0..=text.len());
+                let expected = text[start..]
+                    .iter()
+                    .position(|&c| is_html_whitespace(c) || c == b'>')
+                    .map_or(text.len(), |p| start + p);
+                assert_eq!(
+                    memo.unquoted_end(&text, start),
+                    expected,
+                    "{:?} from {start}",
+                    String::from_utf8_lossy(&text)
+                );
+            }
+        }
+    }
+
     #[test]
     fn test_inject_csp_meta_replaces_existing_csp() {
         // A sender-supplied (permissive) CSP must be replaced by ours, even
