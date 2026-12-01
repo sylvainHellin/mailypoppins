@@ -117,6 +117,7 @@ All notable changes to this project are documented in this file.
 - New-mail notifications in the desktop app (PERSO-186): the daemon announces each sync's new inbox mail once the blocked senders and mail hooks ran, leaving out a first sync's backlog, mail moved to Junk, mail already read and the account's own messages, and one client shows it, the desktop app when open, else the TUI with `notifications = true`.
 
 ### Changed
+- The website's TUI screenshot shows the rounded outer frame of the default theme and made-up mail; `scripts/tui-screenshot.sh` regenerates it from the TUI's own view code (PERSO-187).
 - The daemon's watcher on a Graph account asks the inbox what changed since its previous look (`/messages/delta`), one short request a minute, where it listed the whole inbox every minute; a change of read state in Outlook now syncs as soon as an arrival does (PERSO-223).
 - An answer to an invitation whose reply waits in the outbox, was parked or was refused says so in the CLI, the TUI and the desktop as a create or a change does, and `mp invite` and `mp event respond` exit 0 when the answer is recorded and only the reply waits, where all three reported a failure (PERSO-348).
 - A reply to an invitation for one occurrence of a series names that occurrence (RECURRENCE-ID), on every account, so the organizer reads it as the answer to that occurrence; an invitation that holds the series' master is answered, and applied, for the whole series wherever it lists the master (PERSO-348).

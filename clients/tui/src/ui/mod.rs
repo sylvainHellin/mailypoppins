@@ -20,6 +20,8 @@ mod sidebar;
 mod status;
 mod util;
 mod views;
+#[cfg(test)]
+mod website_screenshot;
 mod widgets;
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};

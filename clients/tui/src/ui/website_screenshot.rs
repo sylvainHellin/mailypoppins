@@ -1,0 +1,277 @@
+//! The website's TUI screenshot (PERSO-187), drawn by the real view code on
+//! the frozen fixture of [`super::golden_frames`], so no real mail is in it.
+//!
+//! `scripts/tui-screenshot.sh` runs [`website_screenshot_html`], which writes
+//! the frame as an HTML page of coloured cells in the fonts the website and
+//! the desktop terminal ship, and captures the page with headless Chromium.
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use ratatui::buffer::Buffer;
+use ratatui::style::{Color, Modifier};
+
+use super::golden_frames::{email, mailbox, render_buffer};
+use crate::app::{App, MailboxKind};
+
+const WIDTH: u16 = 190;
+const HEIGHT: u16 = 50;
+
+const BODY: &str = "Dear Mary,
+
+the Q3 household ledger is attached. Everything is within budget except
+the nursery, which ran over again:
+
+  Line                Budget    Actual
+  Household            4 200     3 980
+  Nursery              1 500     1 870
+  Kites and string       120        95
+
+Most of the nursery line is the new medicine cabinet and a rather large
+order of sugar. Could we go through it on Thursday at ten, before I leave
+for the bank? Jane and Michael would like to be there for the kite item.
+
+The figures are also on the shared ledger page.
+
+Best regards,
+George
+
+--
+George Banks
+Dawes, Tomes, Mousley, Grubbs Fidelity Fiduciary Bank
+17 Cherry Tree Lane, London
+";
+
+/// The frame: an account with a few mailboxes, a busy inbox, the cursor on an
+/// unread letter whose body shows on the right.
+fn demo_app() -> App {
+    let mut app = App::default_for_tests();
+    app.account_config.name = "poppins".to_string();
+    app.mailboxes = vec![
+        mailbox("Inbox", "\u{f0172}", MailboxKind::Inbox),
+        mailbox("Drafts", "\u{f03eb}", MailboxKind::Drafts),
+        mailbox("Sent", "\u{f046b}", MailboxKind::Sent),
+        mailbox("Archive", "\u{f013c}", MailboxKind::Archive),
+    ];
+    app.mailbox_counts = vec![12, 2, 366, 1284];
+    let rows: [(&str, &str, &str, bool, bool); 12] = [
+        (
+            "George Banks <george@banks.example>",
+            "Q3 household ledger",
+            "2026-11-30",
+            false,
+            true,
+        ),
+        (
+            "Bert <bert@cherrytree.example>",
+            "Chalk pictures for Saturday's fair",
+            "2026-11-30",
+            false,
+            false,
+        ),
+        (
+            "Admiral Boom <boom@cherrytree.example>",
+            "The cannon fires at eight sharp, as always",
+            "2026-11-29",
+            true,
+            false,
+        ),
+        (
+            "Jane Banks <jane@banks.example>",
+            "Re: The kite needs a new tail",
+            "2026-11-29",
+            false,
+            false,
+        ),
+        (
+            "Uncle Albert <albert@laughing.example>",
+            "Tea on the ceiling, Sunday?",
+            "2026-11-28",
+            true,
+            false,
+        ),
+        (
+            "Ellen <ellen@cherrytree.example>",
+            "Re: Sugar order for the nursery",
+            "2026-11-27",
+            true,
+            true,
+        ),
+        (
+            "Bank of England <noreply@boe.example>",
+            "Your statement for November",
+            "2026-11-26",
+            true,
+            true,
+        ),
+        (
+            "Mrs Brill <brill@cherrytree.example>",
+            "Kitchen inventory and the missing spoons",
+            "2026-11-25",
+            true,
+            false,
+        ),
+        (
+            "Winifred Banks <winifred@votes.example>",
+            "Votes for Women: meeting minutes",
+            "2026-11-24",
+            true,
+            true,
+        ),
+        (
+            "Michael Banks <michael@banks.example>",
+            "Tuppence a bag",
+            "2026-11-22",
+            true,
+            false,
+        ),
+        (
+            "Constable Jones <jones@police.example>",
+            "Lost umbrella handed in at the station",
+            "2026-11-20",
+            true,
+            false,
+        ),
+        (
+            "Penguin Waiters <hello@penguins.example>",
+            "Reservation confirmed: tea for four",
+            "2026-11-18",
+            true,
+            false,
+        ),
+    ];
+    let emails = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (from, subject, date, read, attached))| {
+            email(i as i64 + 1, from, subject, date, *read, *attached, false)
+        })
+        .collect();
+    app.emails = Arc::new(emails);
+    app.email_cache = vec![Some(Arc::clone(&app.emails)), None, None, None];
+    app.rebuild_visible();
+    app.list_index = 0;
+    app.prime_preview_body(BODY);
+    app.set_status("Synced poppins: 2 new".to_string());
+    app
+}
+
+/// A colour as CSS, `None` for the terminal's own.
+fn css(color: Color) -> Option<String> {
+    let named = |hex: &str| Some(hex.to_string());
+    match color {
+        Color::Reset => None,
+        Color::Rgb(r, g, b) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
+        Color::Black => named("#1e1e2e"),
+        Color::Red => named("#f38ba8"),
+        Color::Green => named("#a6e3a1"),
+        Color::Yellow => named("#f9e2af"),
+        Color::Blue => named("#89b4fa"),
+        Color::Magenta => named("#cba6f7"),
+        Color::Cyan => named("#94e2d5"),
+        Color::Gray => named("#bac2de"),
+        Color::DarkGray => named("#6c7086"),
+        Color::LightRed => named("#f38ba8"),
+        Color::LightGreen => named("#a6e3a1"),
+        Color::LightYellow => named("#f9e2af"),
+        Color::LightBlue => named("#89b4fa"),
+        Color::LightMagenta => named("#f5c2e7"),
+        Color::LightCyan => named("#94e2d5"),
+        Color::White => named("#cdd6f4"),
+        Color::Indexed(i) => Some(format!("var(--c{i}, #cdd6f4)")),
+    }
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// `buffer` as one HTML page, each run of equally styled cells a span.
+fn html(buffer: &Buffer, fonts: &str) -> String {
+    let area = buffer.area;
+    let mut rows = String::new();
+    for y in 0..area.height {
+        let mut line = String::new();
+        let mut run = String::new();
+        let mut style = String::new();
+        let mut skip = 0;
+        for x in 0..area.width {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            let cell = &buffer[(x, y)];
+            let symbol = cell.symbol();
+            skip = unicode_width::UnicodeWidthStr::width(symbol).saturating_sub(1);
+            let (mut fg, mut bg) = (cell.fg, cell.bg);
+            if cell.modifier.contains(Modifier::REVERSED) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            let mut css_style = String::new();
+            if let Some(fg) = css(fg) {
+                let _ = write!(css_style, "color:{fg};");
+            }
+            if let Some(bg) = css(bg) {
+                let _ = write!(css_style, "background:{bg};");
+            }
+            if cell.modifier.contains(Modifier::BOLD) {
+                css_style.push_str("font-weight:700;");
+            }
+            if cell.modifier.contains(Modifier::ITALIC) {
+                css_style.push_str("font-style:italic;");
+            }
+            if cell.modifier.contains(Modifier::DIM) {
+                css_style.push_str("opacity:.6;");
+            }
+            if cell.modifier.contains(Modifier::UNDERLINED) {
+                css_style.push_str("text-decoration:underline;");
+            }
+            // Every cell is its own fixed-width box, so a glyph a fallback
+            // font draws wider or narrower never moves the cells after it.
+            let glyph = if skip > 0 {
+                format!("<i style=\"width:{}ch\">{}</i>", skip + 1, escape(symbol))
+            } else {
+                format!("<i>{}</i>", escape(symbol))
+            };
+            if css_style != style {
+                if !run.is_empty() {
+                    let _ = write!(line, "<span style=\"{style}\">{run}</span>");
+                    run.clear();
+                }
+                style = css_style;
+            }
+            run.push_str(&glyph);
+        }
+        if !run.is_empty() {
+            let _ = write!(line, "<span style=\"{style}\">{run}</span>");
+        }
+        let _ = write!(rows, "<div>{line}</div>");
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><style>
+@font-face{{font-family:'JetBrains Mono';font-weight:100 800;src:url('{fonts}/JetBrainsMono-Variable.woff2')}}
+@font-face{{font-family:'Symbols Nerd Font Mono';src:url('{fonts}/SymbolsNerdFontMono-Regular.woff2')}}
+html,body{{margin:0;background:#000}}
+#term{{display:inline-block;padding:10px;background:#1e1e2e;color:#cdd6f4;
+font:13px/16px 'JetBrains Mono','Symbols Nerd Font Mono',monospace;white-space:pre;
+font-variant-ligatures:none}}
+#term div{{height:16px}}
+#term span{{display:inline-block;height:16px;vertical-align:top}}
+#term i{{display:inline-block;width:1ch;font-style:normal;overflow:visible;vertical-align:top;position:relative;z-index:1}}
+</style></head><body><div id=\"term\">{rows}</div></body></html>"
+    )
+}
+
+/// Write the page to `$MP_TUI_SCREENSHOT_HTML`, with the fonts read from
+/// `$MP_TUI_SCREENSHOT_FONTS`. Ignored: `scripts/tui-screenshot.sh` runs it.
+#[test]
+#[ignore = "run by scripts/tui-screenshot.sh"]
+fn website_screenshot_html() {
+    let out = std::env::var("MP_TUI_SCREENSHOT_HTML").expect("MP_TUI_SCREENSHOT_HTML");
+    let fonts = std::env::var("MP_TUI_SCREENSHOT_FONTS").expect("MP_TUI_SCREENSHOT_FONTS");
+    let mut app = demo_app();
+    let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
+    std::fs::write(&out, html(&buffer, &fonts)).expect("the page is written");
+}

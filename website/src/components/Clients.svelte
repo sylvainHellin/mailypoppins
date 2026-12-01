@@ -87,8 +87,8 @@
             <img
               src="/tui-screenshot.png"
               alt="The terminal app: mailboxes, message list and reading pane"
-              width="2496"
-              height="1356"
+              width="3100"
+              height="1640"
               loading="lazy"
             />
           {:else if c.id === 'cli'}
