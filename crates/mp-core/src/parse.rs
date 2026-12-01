@@ -5348,6 +5348,82 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         }
     }
 
+    /// The declaration `ensure_utf8_charset` writes, spelled out.
+    const UTF8_DECLARATION: &str = r#"<meta charset="UTF-8">"#;
+
+    /// A rendition is a file a browser opens with no header to tell it the
+    /// encoding, so every caller declares UTF-8 before it hardens the mail:
+    /// `inject_csp_meta(&ensure_utf8_charset(html), ..)`. A mail past the
+    /// pass limit has that declaration written as text with its other meta
+    /// tags, and still comes out with one a browser reads: whole within the
+    /// first 1024 bytes, which is as far as a browser looks for one, whatever
+    /// the mail starts with, right after the policy tag and nowhere else
+    /// (PERSO-354).
+    #[test]
+    fn test_a_rendition_past_the_pass_limit_declares_utf8_within_1024_bytes() {
+        const TEXT: &str = "<p>Grüße aus München, 東京</p>";
+        type Mail = fn(&str) -> String;
+        let mails: [Mail; 6] = [
+            |nested| format!("{TEXT}{nested}"),
+            |nested| {
+                format!("<!DOCTYPE html><html><head><title>t</title></head><body>{TEXT}{nested}</body></html>")
+            },
+            |nested| {
+                format!(
+                    r#"<html><head><meta charset="iso-8859-1"></head><body>{TEXT}{nested}</body></html>"#
+                )
+            },
+            |nested| {
+                format!(
+                    r#"<!DOCTYPE html PUBLIC "{}"><html><head></head><body>{TEXT}{nested}</body></html>"#,
+                    "x".repeat(2_000)
+                )
+            },
+            |nested| format!("{}<!doctype html>{TEXT}{nested}", " ".repeat(2_000)),
+            |nested| format!("<!-- {} --><head></head>{TEXT}{nested}", "x".repeat(2_000)),
+        ];
+        type Kind = fn(usize) -> bool;
+        let kinds: [Kind; 4] = [
+            |_| false,
+            |_| true,
+            |level| level % 2 == 0,
+            |level| level % 2 == 1,
+        ];
+        let tags = [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)];
+        for mail in mails {
+            for kind in kinds {
+                for layers in [8, 10] {
+                    let html = mail(&nested_meta_tags(layers, 3, kind));
+                    for (remote_images, tag) in tags {
+                        let result = inject_csp_meta(&ensure_utf8_charset(&html), remote_images);
+                        assert_eq!(
+                            result.to_ascii_lowercase().matches("<meta charset").count(),
+                            1,
+                            "{layers} layers: {result}"
+                        );
+                        let at = result.find(UTF8_DECLARATION).expect(&result);
+                        assert!(at + UTF8_DECLARATION.len() <= 1024, "at {at}: {result}");
+                        assert!(
+                            result.starts_with(&format!("{tag}{UTF8_DECLARATION}")),
+                            "{result}"
+                        );
+                        assert!(result.contains(TEXT), "{result}");
+                        // Rendered again, by the same pipeline, it does not
+                        // grow, and under the other setting the policy tag
+                        // alone differs.
+                        for (other_setting, other_tag) in tags {
+                            assert_eq!(
+                                inject_csp_meta(&ensure_utf8_charset(&result), other_setting),
+                                format!("{other_tag}{}", &result[tag.len()..]),
+                                "{result}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Whatever a mail is made of, the two strippings find nothing in what
     /// `inject_csp_meta` leaves after its own tag, in either setting, and a
     /// second rendering changes nothing. A mail the unlimited stripping
