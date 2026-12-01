@@ -129,14 +129,15 @@ fn golden_reminders_overlay() {
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
-/// The Calendar view's hint bar on a 100-column terminal: with a reminder
-/// waiting, the compact badge takes the place of `a/d/w Layout`, so
+/// The Calendar view's hint bar on a 122-column terminal, the narrowest
+/// that holds every hint ahead of the keys to the other views: with a
+/// reminder waiting, the compact badge takes the place of `a/d/w Layout`, so
 /// `c Calendars` and `n New` stay in full either way, with no ellipsis.
 #[test]
-fn the_calendar_hint_bar_fits_100_columns_with_a_reminder() {
+fn the_calendar_hint_bar_fits_122_columns_with_a_reminder() {
     let bar = |waiting: Vec<Value>| {
         let (mut app, _) = app_with(waiting);
-        let rows = text_rows(&render_buffer(&mut app, 100, 30));
+        let rows = text_rows(&render_buffer(&mut app, 122, 30));
         rows.lines()
             .find(|row| row.contains(" CALENDAR "))
             .unwrap_or_else(|| panic!("no hint bar in\n{rows}"))
@@ -153,6 +154,7 @@ fn the_calendar_hint_bar_fits_100_columns_with_a_reminder() {
     for row in [&idle, &waiting] {
         assert!(row.contains("c Calendars  n New"), "{row}");
         assert!(!row.contains('\u{2026}'), "{row}");
+        assert!(row.ends_with("  Space m/c Mail/Contacts \u{2502}"), "{row}");
     }
     assert!(idle.contains("a/d/w Layout"), "{idle}");
     assert!(!idle.contains('\u{25f7}'), "{idle}");

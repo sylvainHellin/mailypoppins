@@ -250,7 +250,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent};
 
     use super::super::golden_frames::{self as gf, render_buffer};
-    use crate::app::{App, KeyCtx, Overlay};
+    use crate::app::{App, KeyCtx, Overlay, View};
 
     /// The hint bar at the golden width.
     fn hint_row(app: &mut App) -> String {
@@ -304,6 +304,153 @@ mod tests {
                 !hints.contains("  ga "),
                 "{view}: ga runs nothing with one account: {row}"
             );
+        }
+    }
+
+    type Fixture = fn() -> App;
+
+    /// Each view with what its hint bar ends on, the keys to the other two
+    /// views, and where each of those keys leads.
+    const VIEW_KEYS: [(Fixture, &str, [(char, View); 2]); 3] = [
+        (
+            gf::mail_fixture,
+            "Space c/a Contacts/Calendar",
+            [('c', View::Contacts), ('a', View::Calendar)],
+        ),
+        (
+            gf::contacts_fixture,
+            "Space m/a Mail/Calendar",
+            [('m', View::Mail), ('a', View::Calendar)],
+        ),
+        (
+            gf::calendar_fixture,
+            "Space m/c Mail/Contacts",
+            [('m', View::Mail), ('c', View::Contacts)],
+        ),
+    ];
+
+    /// The hint bar ends on the keys that change the view (PERSO-361), the
+    /// only place the other views are named: one hint for the two views the
+    /// user is not in, at the right end of the line, at every width that has
+    /// room for it, the zoom included.
+    #[test]
+    fn the_hint_bar_ends_on_the_keys_to_the_other_views() {
+        for (fixture, keys, _) in VIEW_KEYS {
+            for width in [300, gf::WIDTH, 100, 80] {
+                let row = hint_row_at(&mut fixture(), width);
+                assert!(row.ends_with(&format!("  {keys} │")), "{width}: {row}");
+            }
+        }
+        let row = hint_row(&mut gf::mail_view_zoomed_preview_app());
+        assert!(row.contains(" BODY ZOOM "), "{row}");
+        assert!(row.ends_with("  Space c/a Contacts/Calendar │"), "{row}");
+    }
+
+    /// The keys the bar names lead where it says.
+    #[test]
+    fn the_view_keys_of_the_hint_bar_switch_the_view() {
+        for (fixture, keys, targets) in VIEW_KEYS {
+            for (key, target) in targets {
+                let mut app = fixture();
+                app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+                app.handle_key(KeyEvent::from(KeyCode::Char(key)));
+                assert_eq!(app.view, target, "Space {key} of {keys:?}");
+            }
+        }
+    }
+
+    /// The hint bar without the frame, the pad and the view keys it ends on.
+    fn before_the_view_keys(row: &str, keys: &str) -> String {
+        row.strip_suffix(&format!("{keys} │"))
+            .unwrap_or_else(|| panic!("{keys:?} is not at the end: {row}"))
+            .trim_end()
+            .to_string()
+    }
+
+    /// The context's hints give way to the view keys: where the line is too
+    /// short for both, whole hints are dropped from its end and marked with
+    /// `…`, and the view keys stay.
+    #[test]
+    fn the_hints_are_cut_before_the_view_keys() {
+        for (fixture, keys, _) in VIEW_KEYS {
+            let whole = before_the_view_keys(&hint_row_at(&mut fixture(), 300), keys);
+            assert!(!whole.contains('…'), "300 columns hold every hint: {whole}");
+            for width in [gf::WIDTH, 100, 80] {
+                let row = hint_row_at(&mut fixture(), width);
+                let shown = before_the_view_keys(&row, keys);
+                let Some(kept) = shown.strip_suffix(" …") else {
+                    assert_eq!(shown, whole, "{width}: nothing is cut");
+                    continue;
+                };
+                assert!(
+                    whole
+                        .strip_prefix(kept)
+                        .is_some_and(|rest| rest.starts_with("  ")),
+                    "{width}: cut between two hints: {row}"
+                );
+            }
+            let narrow = hint_row_at(&mut fixture(), 80);
+            assert!(
+                before_the_view_keys(&narrow, keys).ends_with(" …"),
+                "80 columns cut the hints: {narrow}"
+            );
+        }
+    }
+
+    /// The profile and the waiting reminders stand ahead of the hints and
+    /// the view keys still close the line at 80 columns.
+    #[test]
+    fn the_view_keys_stay_beside_the_profile_and_the_reminders() {
+        let mut app = gf::mail_fixture();
+        app.profile = Some("demo".to_string());
+        let reminder: mp_protocol::reminder::CalendarReminder =
+            serde_json::from_value(serde_json::json!({
+                "account": "poppins", "event": "e1", "summary": "Tea",
+                "start": "2026-11-30T10:00:00Z", "minutes_before": 15,
+            }))
+            .expect("a reminder");
+        app.reminders = vec![reminder.clone(), reminder];
+        let row = hint_row_at(&mut app, 80);
+        assert!(
+            row.starts_with("│  MAIL   profile demo  \u{25f7} 2 (R)  j/k Navigate …  "),
+            "{row}"
+        );
+        assert!(row.ends_with("  Space c/a Contacts/Calendar │"), "{row}");
+    }
+
+    /// A line too short for the view keys beside the badge shows none of
+    /// them, where a clipped one would name half a view.
+    #[test]
+    fn a_line_too_short_for_the_view_keys_shows_none_of_them() {
+        let row = hint_row_at(&mut gf::mail_fixture(), 30);
+        assert!(row.starts_with("│  MAIL   j/k Navigate …"), "{row}");
+        assert!(!row.contains("Space") && !row.contains("Contacts"), "{row}");
+    }
+
+    /// The view keys show where Space changes the view. A pending leader's
+    /// continuations take the line, the Space leader's being the three views
+    /// under their short names, and an overlay that has the keyboard shows
+    /// its own keys alone.
+    #[test]
+    fn the_view_keys_show_only_where_space_changes_the_view() {
+        let mut app = gf::mail_fixture();
+        app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+        let row = hint_row(&mut app);
+        assert!(
+            row.starts_with("│  SPACE   Space m Mail  Space c Contacts  Space a Calendar  "),
+            "{row}"
+        );
+        assert!(!row.contains("c/a"), "{row}");
+
+        let mut app = gf::mail_fixture();
+        app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+        let row = hint_row(&mut app);
+        assert!(row.contains(" G   gm "), "{row}");
+        assert!(!row.contains("Space"), "{row}");
+
+        for mut app in [gf::help_overlay_app(), card_app(0, |_| {})] {
+            let row = hint_row(&mut app);
+            assert!(!row.contains("Space"), "{row}");
         }
     }
 
