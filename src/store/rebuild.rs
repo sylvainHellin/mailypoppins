@@ -1552,6 +1552,49 @@ mod tests {
         );
     }
 
+    /// PERSO-335: a rebuild carries no failure row, as it carries no cursor
+    /// and no message. A row's `was_arrival` announces its message when a
+    /// pass writes it, and the first sync of a rebuilt store announces
+    /// nothing, so a row carried without the mailbox's cursor would announce
+    /// backlog.
+    #[test]
+    fn a_rebuild_drops_the_ingest_failures_with_the_cursors_and_the_messages() {
+        let (_dir, path, _blobs) = account_dir();
+        {
+            let store = Store::open(&path).unwrap();
+            store
+                .conn()
+                .execute_batch(
+                    "INSERT INTO messages (account, mailbox, uid, message_id)
+                     VALUES ('alice', 'inbox', 6, '<held@example.com>');
+                     INSERT INTO sync_cursors (account, mailbox, last_uid)
+                     VALUES ('alice', 'inbox', 8);
+                     INSERT INTO ingest_failures (account, mailbox, uid, attempts, was_arrival)
+                     VALUES ('alice', 'inbox', 7, 1, 1);",
+                )
+                .unwrap();
+        }
+        stamp_a_wrong_version(&path);
+
+        let store = Store::open(&path).unwrap();
+        let count = |table: &str| -> i64 {
+            store
+                .conn()
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            (
+                count("ingest_failures"),
+                count("sync_cursors"),
+                count("messages")
+            ),
+            (0, 0, 0)
+        );
+    }
+
     /// A calendar the user hid stays hidden across a schema-version rebuild:
     /// the calendar list refills from the server, the choice is carried
     /// (PERSO-200).
