@@ -6,6 +6,11 @@
 #
 # Usage: scripts/tui-screenshot.sh [output.png]
 # Needs Playwright's Chromium (~/.cache/ms-playwright) or $CHROME.
+#
+# For a picture of a change to the TUI's look, written to another file:
+# MP_TUI_SCREENSHOT_COLS sets the width in columns (the website's is 190),
+# MP_TUI_SCREENSHOT_FRAME another frame than the mail view (contacts,
+# calendar, or leader for the mail view with the g leader pending).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 out="${1:-website/public/tui-screenshot.png}"

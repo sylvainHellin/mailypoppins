@@ -264,14 +264,37 @@ font-variant-ligatures:none}}
     )
 }
 
+/// The frame `$MP_TUI_SCREENSHOT_FRAME` names, the website's when unset: a
+/// picture of another view or state, to show a change of the TUI's look.
+fn frame_app() -> App {
+    let frame = std::env::var("MP_TUI_SCREENSHOT_FRAME").unwrap_or_default();
+    match frame.as_str() {
+        "" | "mail" => demo_app(),
+        "contacts" => super::golden_frames::contacts_fixture(),
+        "calendar" => super::golden_frames::calendar_fixture(),
+        // The mail view with the `g` leader pending.
+        "leader" => {
+            let mut app = demo_app();
+            app.handle_key(crossterm::event::KeyCode::Char('g').into());
+            app
+        }
+        other => panic!("MP_TUI_SCREENSHOT_FRAME: no frame {other:?}"),
+    }
+}
+
 /// Write the page to `$MP_TUI_SCREENSHOT_HTML`, with the fonts read from
 /// `$MP_TUI_SCREENSHOT_FONTS`. Ignored: `scripts/tui-screenshot.sh` runs it.
+/// `$MP_TUI_SCREENSHOT_COLS` sets another width than the website's.
 #[test]
 #[ignore = "run by scripts/tui-screenshot.sh"]
 fn website_screenshot_html() {
     let out = std::env::var("MP_TUI_SCREENSHOT_HTML").expect("MP_TUI_SCREENSHOT_HTML");
     let fonts = std::env::var("MP_TUI_SCREENSHOT_FONTS").expect("MP_TUI_SCREENSHOT_FONTS");
-    let mut app = demo_app();
-    let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
+    let width = std::env::var("MP_TUI_SCREENSHOT_COLS").map_or(WIDTH, |cols| {
+        cols.parse()
+            .expect("MP_TUI_SCREENSHOT_COLS is a column count")
+    });
+    let mut app = frame_app();
+    let buffer = render_buffer(&mut app, width, HEIGHT);
     std::fs::write(&out, html(&buffer, &fonts)).expect("the page is written");
 }
