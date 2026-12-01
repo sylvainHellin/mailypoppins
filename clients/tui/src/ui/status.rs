@@ -312,7 +312,7 @@ mod tests {
     /// A pending leader's hints are the continuations the which-key popup
     /// lists, in its order: a `KEYMAP` row with no keys to show (the second
     /// `g` of `gg`) is no hint, and `ga` is left out with one account, where
-    /// it runs nothing.
+    /// it runs nothing. A leader with nothing to list shows its badge alone.
     #[test]
     fn a_pending_leader_hints_the_continuations_the_popup_lists() {
         type Fixture = fn() -> App;
@@ -326,15 +326,18 @@ mod tests {
             app.handle_key(KeyEvent::from(KeyCode::Char('g')));
             assert_eq!(app.pending_prefix(), Some('g'), "{view}: g is pending");
             let popup = app.prefix_popup_rows();
-            assert!(!popup.is_empty(), "{view}: the popup lists the g family");
             // Wide enough that no hint is cut.
             let row = hint_row_at(&mut app, 300);
             let hints = row
                 .split_once(" G ")
                 .unwrap_or_else(|| panic!("{view}: no G badge: {row}"))
                 .1;
+            let Some((first, _)) = popup.first() else {
+                assert_eq!(hints.trim(), "│", "{view}: the badge alone: {row}");
+                continue;
+            };
             assert!(
-                hints.starts_with(&format!("  {} ", popup[0].0)),
+                hints.starts_with(&format!("  {first} ")),
                 "{view}: the first hint follows the badge: {row}"
             );
             let mut rest = hints;

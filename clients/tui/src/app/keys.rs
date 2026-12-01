@@ -6007,6 +6007,64 @@ mod tests {
         );
     }
 
+    /// A pending leader's list, the which-key popup's and the hint bar's,
+    /// holds only the continuations that run in the view the user is in
+    /// (PERSO-361): off Mail the dispatcher swallows the mail jumps of `g`
+    /// and the sync keys of `s`, so they are not listed there, and what is
+    /// listed runs.
+    #[test]
+    fn a_pending_leader_lists_only_what_runs_in_the_view() {
+        use crate::ui::golden_frames as gf;
+        type Fixture = fn() -> App;
+        let system = ["sl", "sc", "sf", "sb"];
+        let views = ["Space m", "Space c", "Space a"];
+        let cases: [(&str, Fixture, char, &[&str]); 9] = [
+            (
+                "mail",
+                gf::mail_fixture,
+                'g',
+                &["gm", "gl", "gr", "gf", "gt", "gj / gk"],
+            ),
+            (
+                "mail",
+                gf::mail_fixture,
+                's',
+                &["ss", "sS", "sx", "sl", "sc", "sf", "sb"],
+            ),
+            ("mail", gf::mail_fixture, ' ', &views),
+            // `gg`, the one `g` key of Contacts, has no row of its own to
+            // show: `gg / G` stands in the help under `G`.
+            ("contacts", gf::contacts_fixture, 'g', &[]),
+            ("contacts", gf::contacts_fixture, 's', &system),
+            ("contacts", gf::contacts_fixture, ' ', &views),
+            ("calendar", gf::calendar_fixture, 'g', &["gt"]),
+            ("calendar", gf::calendar_fixture, 's', &system),
+            ("calendar", gf::calendar_fixture, ' ', &views),
+        ];
+        for (view, fixture, leader, expected) in cases {
+            let mut app = fixture();
+            press(&mut app, leader);
+            assert_eq!(app.pending_prefix, Some(leader), "{view}: {leader:?} arms");
+            let listed: Vec<&str> = app
+                .prefix_popup_rows()
+                .iter()
+                .map(|(keys, _)| *keys)
+                .collect();
+            assert_eq!(listed, expected, "{view} with {leader:?} pending");
+        }
+
+        // What the dispatcher does with a key the list leaves out, and with
+        // one it keeps.
+        let mut app = gf::contacts_fixture();
+        let focus = app.focus;
+        type_text(&mut app, "gm");
+        assert_eq!(app.view, View::Contacts, "gm goes nowhere off Mail");
+        assert_eq!(app.focus, focus, "gm moves no focus off Mail");
+        assert_eq!(app.pending_prefix, None, "the swallowed key ends the chord");
+        type_text(&mut app, "sl");
+        assert!(matches!(app.overlay, Overlay::Activity), "sl runs off Mail");
+    }
+
     /// `g` arms only where continuations exist. Both content views own
     /// `gg`/`G` jumps, so `g` arms in each (Calendar gained them in #0034 --
     /// this test previously asserted the opposite, when Calendar was a
