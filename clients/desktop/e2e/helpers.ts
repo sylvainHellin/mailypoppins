@@ -3,22 +3,33 @@
 // hooks, the ones the vitest suites read too.
 
 import { $, browser, expect } from "@wdio/globals";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** A lazily found element, as `$` answers. */
 type Found = ReturnType<typeof $>;
 
+/** Call a command of the app's Rust layer, as the frontend's `invoke` does. */
+export async function invoke<T>(cmd: string, args: object): Promise<T> {
+  const answer = await browser.execute(
+    (c: string, a: object) =>
+      (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke(c, a),
+    cmd,
+    args,
+  );
+  return answer as T;
+}
+
 /** Drive the fixture daemon (src-tauri/src/fixture.rs, `fixture_simulate`). */
 export async function simulate(what: string): Promise<void> {
-  await browser.execute(
-    (w: string) =>
-      (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke(
-        "fixture_simulate",
-        { what: w },
-      ),
-    what,
-  );
+  await invoke("fixture_simulate", { what });
+}
+
+/** Save the window's page as `<name>.png` under the run's scratch directory (E2E_SCRATCH/shots). */
+export async function shot(name: string): Promise<void> {
+  const dir = join(process.env.E2E_SCRATCH ?? "", "shots");
+  mkdirSync(dir, { recursive: true });
+  await browser.saveScreenshot(join(dir, `${name}.png`));
 }
 
 /** Press keys one after the other, as a chord of the app's keymap is typed. */
@@ -45,15 +56,18 @@ export function dialog(): Found {
 
 /**
  * The draft file holding `text`, among those the fixture keeps under the
- * run's temp dir (E2E_SCRATCH/tmp): its name without `.md`, and its text.
+ * run's temp dir (E2E_SCRATCH/tmp): its name without `.md`, its path and its
+ * text.
  */
-export function draftFile(account: string, text: string): { stem: string; text: string } {
+export function draftFile(account: string, text: string): { stem: string; path: string; text: string } {
   const tmp = join(process.env.E2E_SCRATCH ?? "", "tmp");
   const run = readdirSync(tmp).find((d) => d.startsWith("mp-desktop-fixture-"));
   if (!run) throw new Error(`no fixture run directory under ${tmp}`);
   const dir = join(tmp, run, "drafts", account);
   const files = readdirSync(dir).filter((f) => f.endsWith(".md"));
-  const hits = files.map((f) => ({ stem: f.slice(0, -3), text: readFileSync(join(dir, f), "utf8") })).filter((d) => d.text.includes(text));
+  const hits = files
+    .map((f) => ({ stem: f.slice(0, -3), path: join(dir, f), text: readFileSync(join(dir, f), "utf8") }))
+    .filter((d) => d.text.includes(text));
   if (hits.length !== 1) throw new Error(`${hits.length} draft files of ${account} hold "${text}": ${files.join(", ")}`);
   return hits[0];
 }

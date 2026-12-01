@@ -96,13 +96,13 @@ pnpm test:e2e -- --spec e2e/specs/02-reader.e2e.ts          # anything after `--
 
 [scripts/e2e.ts](scripts/e2e.ts) builds a debug app with the `e2e` cargo feature (`tauri build --debug --no-bundle --features e2e`, the frontend through `pnpm build`) into `<target dir>/debug/mp-desktop`, then runs the WebdriverIO specs in [e2e/specs/](e2e/specs/) against it with `@wdio/tauri-service`.
 The feature embeds `tauri-plugin-wdio-webdriver`, a WebDriver server on 127.0.0.1:4445 that drives the real WKWebView, and is only in effect on the fixtures, so even a test build never opens a real mailbox to it.
-The specs take about 15 s; the build before them adds under a minute after a change and several minutes from cold.
-Each run gets a scratch directory `/var/tmp/mp-e2e-run-*`, which the app sees as its home, temp, data and config directories (the fixture's draft files included), and WebdriverIO's logs go to its `logs/`.
+The specs take about 20 s; the build before them adds under a minute after a change and several minutes from cold.
+Each run gets a scratch directory `/var/tmp/mp-e2e-run-*`, which the app sees as its home, temp, data and config directories (the fixture's draft files included), and WebdriverIO's logs go to its `logs/`, the screenshots a spec takes (`shot` in [e2e/helpers.ts](e2e/helpers.ts)) to its `shots/`.
 
 The app stays out of the way of whoever works on the Mac ([src-tauri/src/e2e.rs](src-tauri/src/e2e.rs)): it runs as an accessory with no Dock icon or menu bar and is never activated, so it never takes the focus or comes to the front.
 Its window is on screen, since WebKit pauses the page of a hidden or off-screen window, but fully transparent, click-through, behind every other window and left out of Mission Control.
 
-The specs cover the start on the fixtures, the reader, the draft flows `fixture_simulate` drives (editor save, invalid frontmatter, held, failed, partly delivered and copy-owed sends), and the PERSO-83 compose checks a webview reaches (`cf` with the Signature select, `cn` with an inline Body, `ta` with a typed path).
+The specs cover the start on the fixtures, the reader, the draft flows `fixture_simulate` drives (editor save, invalid frontmatter, held, failed, partly delivered and copy-owed sends), the PERSO-83 compose checks a webview reaches (`cf` with the Signature select, `cn` with an inline Body, `ta` with a typed path), the order of the Drafts list and of a conversation's draft after an editor save and an approval (PERSO-314), and the row and the refused approval of a draft whose frontmatter writes a key twice (PERSO-343).
 What they cannot see:
 
 - The reader's HTML frame: it is sandboxed without `allow-same-origin` ([docs/reader.md](docs/reader.md)), so WebDriver, whose scripts run in the app's page, sees only that it loaded; the body is read in Text mode.
