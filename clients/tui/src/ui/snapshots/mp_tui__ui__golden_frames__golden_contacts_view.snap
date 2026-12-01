@@ -7,10 +7,10 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 01 |│╭ Contacts (3) ─────────────────────────╮╭ Details ──────────────────────────────────────────────────────────────────╮│
 02 |││/ type / to search                     ││Planung Müller                                                             ││
 03 |││Planung Müller <planung@example.org>   ││                                                                           ││
-04 |││Anna Weber <anna.weber@example.com>    ││Email      planung@example.org                                             ││
-05 |││Buchhaltung <buchhaltung@example.org>  ││Interactionssent-to 12, cc 3, received 20                                  ││
-06 |││                                       ││First seen 2026-01-04                                                      ││
-07 |││                                       ││Last seen  2026-07-28                                                      ││
+04 |││Anna Weber <anna.weber@example.com>    ││Email        planung@example.org                                           ││
+05 |││Buchhaltung <buchhaltung@example.org>  ││Interactions sent-to 12, cc 3, received 20                                 ││
+06 |││                                       ││First seen   2026-01-04                                                    ││
+07 |││                                       ││Last seen    2026-07-28                                                    ││
 08 |││                                       ││                                                                           ││
 09 |││                                       ││Enter compose · v vCard · r refresh                                        ││
 10 |││                                       ││                                                                           ││

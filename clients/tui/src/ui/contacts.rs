@@ -213,12 +213,26 @@ fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
     } else {
         contact.display_name.clone()
     };
-    let field = |label: &str, value: String| -> Line<'static> {
-        Line::from(vec![
-            Span::styled(format!("{label:<11}"), label_style),
-            Span::styled(value, value_style),
-        ])
-    };
+    let fields = [
+        ("Email", contact.address.clone()),
+        (
+            "Interactions",
+            format!(
+                "sent-to {}, cc {}, received {}",
+                contact.sent_to, contact.sent_cc, contact.received
+            ),
+        ),
+        ("First seen", short_date(&contact.first_seen)),
+        ("Last seen", short_date(&contact.last_seen)),
+    ];
+    // The values start in one column, a cell past the longest label, so no
+    // label runs into its value.
+    let label_width = fields
+        .iter()
+        .map(|(label, _)| label.len())
+        .max()
+        .unwrap_or(0)
+        + 1;
 
     let mut lines: Vec<Line> = vec![
         Line::from(Span::styled(
@@ -228,22 +242,18 @@ fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        field("Email", contact.address.clone()),
-        field(
-            "Interactions",
-            format!(
-                "sent-to {}, cc {}, received {}",
-                contact.sent_to, contact.sent_cc, contact.received
-            ),
-        ),
-        field("First seen", short_date(&contact.first_seen)),
-        field("Last seen", short_date(&contact.last_seen)),
-        Line::from(""),
-        Line::from(Span::styled(
-            "Enter compose · v vCard · r refresh",
-            Style::default().fg(theme::active().text_muted),
-        )),
     ];
+    lines.extend(fields.into_iter().map(|(label, value)| {
+        Line::from(vec![
+            Span::styled(format!("{label:<label_width$}"), label_style),
+            Span::styled(value, value_style),
+        ])
+    }));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Enter compose · v vCard · r refresh",
+        Style::default().fg(theme::active().text_muted),
+    )));
     // Clamp to the pane height.
     lines.truncate(inner.height as usize);
     frame.render_widget(
