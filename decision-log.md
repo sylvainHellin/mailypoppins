@@ -688,3 +688,11 @@ It is correct: a row written before the column reads `NULL` and is not announced
 Rejected: bumping `SCHEMA_VERSION` from 8 to 9 (every store rebuilt and synced again for a column whose old rows have no answer under either form); carrying `ingest_failures` across a rebuild (an answer carried without its mailbox's cursor would announce backlog); judging the message again at the pass that writes it (the mailbox's top or the account's newest date has moved past it by then).
 Source: the handoff of 2026-12-01 (item 3, "check whether an additive column does it without a rebuild") and Sylvain's answer in that session's plan; `src/store/rebuild.rs` and the test `a_rebuild_drops_the_ingest_failures_with_the_cursors_and_the_messages`.
 Status: accepted
+
+## 2026-12-01 - The desktop release build unwinds on a panic, and the `mpmsg` scheme answers on the main thread (PERSO-367)
+
+Why: under `panic = "abort"`, wry's `objc2::exception::catch` cannot catch the exception WebKit throws at a stopped request, and an `mpmsg` answer sent off the main thread raced WebKit's stop of it (tauri-apps/wry#1822), which killed the app on 2026-12-01 after an editor save. Unwinding covers every wry call, Tauri's own `ipc:` answers included; the main-thread answer removes the race in the app's own handler.
+Cost: the release binary grows by 5.5 MB (+38.7%, 14.2 to 19.7 MB).
+Rejected: keeping `panic = "abort"` with only the main-thread answer (Tauri's `ipc:` answers stay exposed); patching wry with the unreleased fix of PR #1856 (a vendored dependency to carry until Tauri ships it).
+Source: chat, PERSO-367.
+Status: accepted

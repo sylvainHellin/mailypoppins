@@ -193,7 +193,16 @@ pub fn run() {
             let path = request.uri().path().to_string();
             tauri::async_runtime::spawn_blocking(move || {
                 let door = app.state::<SessionHandle>().door(READER_CONNECT_WAIT);
-                responder.respond(reader::respond(&method, &path, door));
+                let response = reader::respond(&method, &path, door);
+                // WebKit stops a request on the main thread (its frame went
+                // away or reloaded), and wry checks the request, then calls
+                // into it, on the thread that responds: off the main thread a
+                // stop can land between the two and WebKit throws
+                // (PERSO-367, tauri-apps/wry#1822). On the main thread the
+                // answer runs before or after a stop, never inside the gap.
+                if let Err(e) = app.run_on_main_thread(move || responder.respond(response)) {
+                    tracing::warn!("[reader] the answer to {path} was dropped: {e}");
+                }
             });
         })
         .setup(move |app| {

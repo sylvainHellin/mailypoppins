@@ -1,7 +1,7 @@
 //! Tracing to stderr and to `<data>/logs/mp-desktop.log`, beside the daemon's
 //! own log. `MP_DESKTOP_LOG` sets the level (`error` to `trace`, default
 //! `info`); `mp-client`'s `log` records are bridged in by the subscriber. A
-//! panic is logged too, since the release build aborts on it.
+//! panic is logged too, since the app's stderr is usually nowhere.
 
 use std::fs::File;
 use std::sync::{Arc, Once};
@@ -58,10 +58,11 @@ pub fn init(paths: &Paths) {
 }
 
 /// Log every panic, with its thread, place and message, before the default
-/// hook prints it. The release build aborts on a panic and an app started
-/// from the Finder has its stderr on /dev/null, so without this line the
-/// macOS crash report is all that is left, unsymbolicated since the binary is
-/// stripped. Installed once however often it is called.
+/// hook prints it. An app started from the Finder has its stderr on
+/// /dev/null, so without this line a panic the app survives leaves no trace,
+/// and one that ends it (a panic in a frame that cannot unwind aborts) leaves
+/// only a macOS crash report, unsymbolicated since the binary is stripped.
+/// Installed once however often it is called.
 fn log_panics() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {

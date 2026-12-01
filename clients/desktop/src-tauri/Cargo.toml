@@ -85,9 +85,12 @@ mp-protocol = { path = "../../../crates/mp-protocol", features = ["ts"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# The size guideline's `panic = "abort"` is left out: wry wraps its calls into
+# WebKit in `objc2::exception::catch`, which cannot catch an Objective-C
+# exception when Rust aborts on a panic, so a request WebKit had stopped
+# killed the app (PERSO-367).
 [profile.release]
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
 strip = true
