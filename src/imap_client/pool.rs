@@ -80,6 +80,9 @@ const CONNECT_BACKOFF: [Duration; 2] = [Duration::from_millis(250), Duration::fr
 // ---------------------------------------------------------------------------
 
 /// The post-LOGIN capabilities this client acts on, read once per connection.
+/// Gmail's `X-GM-EXT-1` is read off the same answer and kept on the session
+/// itself ([`super::ImapStream::offers_gmail`], PERSO-211), since the functions
+/// that act on it are handed a session and no capability set.
 ///
 /// Read *post*-LOGIN deliberately: several servers advertise a poorer set
 /// before authentication, and Gmail's CONDSTORE only appears afterwards.
@@ -310,6 +313,26 @@ pub(crate) fn age_idle_for_test(config: &ImapConfig, by: Duration) {
     }
 }
 
+/// Whether the last connection the pool logged in for each server and user
+/// offered Gmail's extensions, by [`key_of`].
+///
+/// Kept beside the pool and not on [`ServerCaps`], which travels with one
+/// connection: this is what a session opened outside the pool goes by
+/// ([`super::open_imap_session`]), having read no capabilities of its own,
+/// and what the server search renders its query by ([`super::is_gmail`]). Only a
+/// `CAPABILITY` the server answered writes it, so a failed read leaves the
+/// last answer standing.
+fn gmail_offers() -> &'static Mutex<HashMap<String, bool>> {
+    static OFFERS: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    OFFERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Whether `config`'s server offered [`super::GMAIL_EXTENSION`] to the last
+/// connection the pool logged in for it, `None` when none has reported yet.
+pub(super) fn offers_gmail(config: &ImapConfig) -> Option<bool> {
+    gmail_offers().lock().ok()?.get(&key_of(config)).copied()
+}
+
 fn take_idle(key: &str) -> Option<Idle> {
     let mut pool = pool().lock().ok()?;
     pool.get_mut(key)?.pop()
@@ -338,21 +361,41 @@ async fn connect_with_backoff(config: &ImapConfig) -> Result<(ImapSession, Serve
             Ok(mut session) => {
                 // Post-LOGIN CAPABILITY: several servers, Gmail among them,
                 // advertise less before authentication.
-                let caps = match super::checked::Checked::capabilities_checked(&mut session).await {
-                    Ok(names) => ServerCaps::from_names(names.iter().map(String::as_str)),
-                    Err(e) => {
-                        // Not fatal, and not a reason to poison the session
-                        // either: an unknown capability set is the same as an
-                        // empty one, which is the fully defensive path.
-                        warn!("IMAP: CAPABILITY failed for {}: {e}", config.host);
-                        ServerCaps::default()
-                    }
-                };
+                let (caps, gmail) =
+                    match super::checked::Checked::capabilities_checked(&mut session).await {
+                        Ok(names) => {
+                            let gmail = names
+                                .iter()
+                                .any(|name| name.eq_ignore_ascii_case(super::GMAIL_EXTENSION));
+                            if let Ok(mut offers) = gmail_offers().lock() {
+                                offers.insert(key_of(config), gmail);
+                            }
+                            (
+                                ServerCaps::from_names(names.iter().map(String::as_str)),
+                                gmail,
+                            )
+                        }
+                        Err(e) => {
+                            // Not fatal, and not a reason to poison the session
+                            // either: an unknown capability set is the same as an
+                            // empty one, which is the fully defensive path.
+                            warn!("IMAP: CAPABILITY failed for {}: {e}", config.host);
+                            (ServerCaps::default(), false)
+                        }
+                    };
+                // This connection's own answer, whatever its account's last
+                // one was (PERSO-211).
+                session.get_mut().set_gmail(gmail);
                 info!(
-                    "IMAP: new session to {}:{} advertises {}",
+                    "IMAP: new session to {}:{} advertises {}{}",
                     config.host,
                     config.port,
-                    caps.summary()
+                    caps.summary(),
+                    if gmail {
+                        ", and Gmail's X-GM-EXT-1"
+                    } else {
+                        ""
+                    }
                 );
                 return Ok((session, caps));
             }
@@ -886,6 +929,53 @@ mod tests {
                 "the next checkout asked again, and got in ({answer})"
             );
         }
+    }
+
+    /// Whether a server is Gmail is written only by a `CAPABILITY` the server
+    /// answered (PERSO-211). A connection whose `CAPABILITY` fails knows
+    /// nothing of its own and is sent no Gmail item, and the record the
+    /// connection before it wrote stands: the server search and the
+    /// re-thread's first gate go on reading Gmail. Written `false` by the
+    /// failure, one refused `CAPABILITY` made the account an ordinary IMAP
+    /// server until a later connection read it again.
+    #[test]
+    fn a_capability_read_that_fails_leaves_the_last_gmail_answer_standing() {
+        use super::super::fake_imap::{LoginPolicy, RejectingImapServer};
+
+        let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+        server.set_gmail(true);
+        let config = ImapConfig {
+            password: "right".into(),
+            accept_invalid_certs: true,
+            ..config(server.port())
+        };
+        futures::executor::block_on(async {
+            // Held, so the next checkout opens a connection of its own.
+            let mut answered = checkout(&config).await.unwrap();
+            assert!(answered.session().get_ref().offers_gmail());
+            assert_eq!(offers_gmail(&config), Some(true));
+
+            server.refuse("CAPABILITY", Some("NO [UNAVAILABLE] Temporary failure"));
+            let mut unanswered = checkout(&config).await.unwrap();
+            assert_eq!(
+                server.commands(),
+                ["CAPABILITY", "CAPABILITY"],
+                "the second connection asked too, and was refused"
+            );
+            assert!(
+                !unanswered.session().get_ref().offers_gmail(),
+                "a connection that read no capabilities is sent no Gmail item"
+            );
+            assert_eq!(
+                offers_gmail(&config),
+                Some(true),
+                "the failed read wrote nothing over the last answer"
+            );
+            assert!(
+                super::super::is_gmail(&config),
+                "so the server is still searched as Gmail"
+            );
+        });
     }
 
     /// Two sessions are interchangeable when they are the same user on the same

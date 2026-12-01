@@ -1219,6 +1219,127 @@ mod wire {
         }
     }
 
+    /// PERSO-211: the server search asks a server in Gmail's own search
+    /// language (`X-GM-RAW`) when the server offered `X-GM-EXT-1` to the
+    /// account's pooled connection, the answer a fetched message's thread id
+    /// goes by, and in plain IMAP keys when it did not; either way it finds
+    /// the hit in the store and the one only the server holds.
+    #[tokio::test]
+    async fn a_server_search_speaks_gmail_to_a_server_that_offered_its_extensions() {
+        for gmail in [true, false] {
+            let mut wire = WireRoot::new();
+            wire.imap.set_gmail(gmail);
+            wire.imap.set_mail(
+                INBOX,
+                11,
+                vec![(
+                    1,
+                    mail("known", "ada@example.org", "Known ledger", "in both"),
+                )],
+            );
+            wire.start(&[]);
+            // The pass's pooled login is what reads the capabilities.
+            wire.sync();
+            wire.imap.set_mail(
+                ARCHIVE,
+                14,
+                vec![(
+                    7,
+                    mail(
+                        "lonely",
+                        "bob@example.org",
+                        "Lonely ledger",
+                        "on the server",
+                    ),
+                )],
+            );
+
+            let mut conn = connect(&wire).await;
+            let started = call(
+                &mut conn,
+                "message.search_server",
+                json!({"account": ACCOUNT, "query": "subject:ledger"}),
+            )
+            .await;
+            let status = settle(&mut conn, &operation_id(&started)).await;
+            let result = succeeded(&status);
+            assert_eq!(result["hits"], 2, "Gmail: {gmail}: {result}");
+            assert_eq!(result["unreachable"], json!([]), "Gmail: {gmail}");
+
+            let searches: Vec<String> = wire
+                .imap
+                .searches()
+                .into_iter()
+                .map(|(_, line)| line)
+                .filter(|line| line.contains("ledger"))
+                .collect();
+            assert!(!searches.is_empty(), "the server was searched");
+            for line in &searches {
+                assert_eq!(
+                    line.contains("X-GM-RAW \"subject:ledger\""),
+                    gmail,
+                    "Gmail: {gmail}: {line}"
+                );
+            }
+        }
+    }
+
+    /// PERSO-211: a hit fetched into the store from a Gmail server is asked
+    /// its thread id with its bytes, so it joins the conversation of the
+    /// stored message Gmail files it with, though no header links the two.
+    #[tokio::test]
+    async fn a_gmail_hit_fetched_into_the_store_joins_its_conversation() {
+        let mut wire = WireRoot::new();
+        wire.imap.set_gmail(true);
+        wire.imap.set_thread_id("<known@example.org>", 77);
+        wire.imap.set_thread_id("<lonely@example.org>", 77);
+        wire.imap.set_mail(
+            INBOX,
+            11,
+            vec![(
+                1,
+                mail("known", "ada@example.org", "Known ledger", "in both"),
+            )],
+        );
+        wire.start(&[]);
+        wire.sync();
+        wire.imap.set_mail(
+            ARCHIVE,
+            14,
+            vec![(
+                7,
+                mail(
+                    "lonely",
+                    "bob@example.org",
+                    "Lonely ledger",
+                    "on the server",
+                ),
+            )],
+        );
+
+        let mut conn = connect(&wire).await;
+        let fetch =
+            json!({"account": ACCOUNT, "mailbox": "archive", "message_id": "<lonely@example.org>"});
+        let started = call(&mut conn, "message.fetch", fetch).await;
+        let status = settle(&mut conn, &operation_id(&started)).await;
+        assert_eq!(succeeded(&status)["already_present"], false, "{status}");
+
+        let row: (String, Option<String>) = wire
+            .store()
+            .conn()
+            .query_row(
+                "SELECT thread_id, conversation_id FROM messages
+                 WHERE mailbox = 'archive' AND message_id = '<lonely@example.org>'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("the fetched row");
+        assert_eq!(
+            row,
+            ("<known@example.org>".to_string(), Some("77".to_string()))
+        );
+    }
+
     /// `message.fetch`, the overlay's `f`: the server-only hit comes into the
     /// store under the server's UID and becomes a row with a selector, and a
     /// second fetch answers with that row, already present, and opens no

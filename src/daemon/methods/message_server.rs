@@ -418,9 +418,17 @@ async fn restore(
         .await
         .map_err(|e| super::server_error(&name, &e))?;
         match found {
-            crate::imap_client::ResolvedCopy::Found { uid, raw, email } => {
-                (i64::from(uid), Some(raw), *email, None)
-            }
+            crate::imap_client::ResolvedCopy::Found {
+                uid,
+                raw,
+                email,
+                conversation_id,
+            } => (
+                i64::from(uid),
+                Some(raw),
+                *email,
+                crate::ingest::ThreadHints::conversation(conversation_id.as_deref()),
+            ),
             crate::imap_client::ResolvedCopy::Gone => return Ok(Restored::NotOnServer),
             crate::imap_client::ResolvedCopy::Unsettled => return Ok(Restored::Unsettled),
         }
@@ -565,13 +573,14 @@ struct Fetched {
     /// The RFC822 bytes, which IMAP has and Graph does not.
     raw: Option<Vec<u8>>,
     email: FetchedEmail,
-    /// The threading signals of a backend without raw bytes (PERSO-147): the
-    /// Graph hit's `In-Reply-To`, `References` and `conversationId`.
+    /// The threading signals the raw bytes do not carry: the Graph hit's
+    /// `In-Reply-To`, `References` and `conversationId` (PERSO-147), a Gmail
+    /// message's thread id (PERSO-211).
     threading: Option<crate::ingest::ThreadHints>,
 }
 
 /// The uid, the raw bytes and the parsed message one IMAP server holds under
-/// `message_id`.
+/// `message_id`, and the thread id a Gmail server files it under.
 async fn imap_fetch(request: &FetchRequest) -> anyhow::Result<Fetched> {
     let server_name = request.server_name.clone();
     let imap = crate::config::ImapConfig::load(&request.account)?;
@@ -583,13 +592,13 @@ async fn imap_fetch(request: &FetchRequest) -> anyhow::Result<Fetched> {
     )
     .await;
     session.logout().await.ok();
-    let (uid, raw, email) =
+    let (uid, raw, email, conversation_id) =
         found?.ok_or_else(|| anyhow::anyhow!("the server no longer has that message"))?;
     Ok(Fetched {
         uid: uid as i64,
         raw: Some(raw),
         email,
-        threading: None,
+        threading: crate::ingest::ThreadHints::conversation(conversation_id.as_deref()),
     })
 }
 
@@ -1074,10 +1083,7 @@ async fn search_imap(
     // post-filtered against the store, and the settle names it in
     // `local_terms` (PERSO-131) as `mp search --json` does (PERSO-122).
     let imap = crate::config::ImapConfig::load(&request.account)?;
-    let host = imap.host.to_ascii_lowercase();
-    let gmail = host == "imap.gmail.com"
-        || host.ends_with(".gmail.com")
-        || host.ends_with("googlemail.com");
+    let gmail = crate::imap_client::is_gmail(&imap);
     let (imap_search, attachment_postfilter, local_terms) = imap_lowering(&request.parsed, gmail)?;
     let mut stream = Stream::new(
         request,

@@ -394,7 +394,8 @@ On top of that, and not repeated per entry: every daemon-served capability gains
 - Status: routed (#0142 steps 2 and 3); TUI and GUI shipped (#0142 steps 4 to 6), on by default for every account the client's stored list does not name
 - Note: `LST-10` stays the `T` overlay of one conversation; this row is the listing that groups a whole mailbox, and the Drafts mailbox stays the flat `draft.list` in both clients.
   The choice is presentation and stays in each client, `tui.json` beside config.toml for the TUI and localStorage for the desktop, so the two may disagree for one account as their themes may.
-  Graph rows and replies sent before PERSO-137 root their own conversations until #0142's step 7 threads them by the server's ids.
+  The conversations are the threads ingest assigns, by `In-Reply-To` and `References` first and by the server's conversation id second: Graph's `conversationId` (PERSO-147) and, on an IMAP server that offers `X-GM-EXT-1`, Gmail's `X-GM-THRID` (PERSO-211); rows stored before either are re-threaded by their account's sync: a Graph row once, a Gmail row by the next pass over its mailbox, and once more, after its message is downloaded again, if that pass asked by a UID that no longer named the message (architecture.md, "Threading").
+  On an IMAP server that is not Gmail, a reply sent before PERSO-137 and a parent stored after its reply root their own conversations.
 
 ### LST-11 Legacy server fetch with inline filters
 

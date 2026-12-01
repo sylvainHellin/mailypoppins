@@ -55,6 +55,27 @@
 //! ([`RejectingImapServer::garble_idlers`]), or answer the next `SELECT` of a
 //! folder so ([`RejectingImapServer::garble_next_select`]).
 //!
+//! A test can make the server Gmail ([`RejectingImapServer::set_gmail`],
+//! PERSO-211): `CAPABILITY` then offers `X-GM-EXT-1` and a `FETCH` asked for
+//! `X-GM-THRID` answers the thread id a test gave the message
+//! ([`RejectingImapServer::set_thread_id`], or
+//! [`RejectingImapServer::set_thread_id_of`] for one copy of it). For a
+//! message a test gave none it answers without the attribute, which Google's
+//! documentation never shows Gmail doing: the case a client handles
+//! defensively. A server that is not Gmail answers a `FETCH` naming
+//! an `X-GM-` item `BAD`, as a server answers an item it does not know, and
+//! [`RejectingImapServer::commands`] reads back every command line the
+//! logged-in sessions sent. A Gmail server also answers a `SEARCH` by
+//! `X-GM-RAW`, for a query of `subject:`, `from:`, `to:` and `cc:` terms and
+//! bare words, which is as much of Gmail's search language as it speaks. A
+//! test can also make every `FETCH` carry an
+//! untagged flag-only `FETCH` of messages of its choosing
+//! ([`RejectingImapServer::report_flags_of`]), as a server tells a client of
+//! a flag another client changed in the middle of whatever it was asked
+//! (RFC 3501 7.4.2), which Gmail does on a `UID FETCH (X-GM-THRID)`, and
+//! refuse a `FETCH` of thread ids alone that names a UID of its choosing
+//! ([`RejectingImapServer::refuse_thread_ids_of`]).
+//!
 //! A test can make the server refuse any command with a tagged answer of its
 //! own ([`RejectingImapServer::refuse`]), and answer a `SEARCH` the way TUM's
 //! Exchange does (PERSO-214): one under `CHARSET UTF-8` with
@@ -295,6 +316,22 @@ struct Shared {
     searches: Mutex<Vec<(String, String)>>,
     /// The plaintext greeting's text after `* OK [CAPABILITY ...] `.
     greeting: Mutex<String>,
+    /// Whether CAPABILITY offers `X-GM-EXT-1`, Gmail's extensions.
+    gmail: AtomicBool,
+    /// The `X-GM-THRID` of each message that has one, by Message-ID: Gmail
+    /// gives every listing of a message, in whichever folder, the same one.
+    thread_ids: Mutex<HashMap<String, u64>>,
+    /// The `X-GM-THRID` of single copies, by folder and UID, which wins over
+    /// the one their Message-ID was given.
+    copy_thread_ids: Mutex<HashMap<(String, u32), u64>>,
+    /// Every command line a logged-in session sent, its tag left out.
+    commands: Mutex<Vec<String>>,
+    /// The UIDs whose flags every FETCH reports unasked, and whether it
+    /// reports them before the command's own answers instead of after.
+    reported_flags: Mutex<(Vec<u32>, bool)>,
+    /// The UID a FETCH that asks for `X-GM-THRID` and no bytes is refused
+    /// for naming, and the tagged answer it then gets with no data.
+    thread_id_refusal: Mutex<Option<(u32, String)>>,
 }
 
 /// What wakes a session in IDLE.
@@ -378,6 +415,12 @@ impl RejectingImapServer {
             chunk_refusal: Mutex::new(None),
             hangups: Mutex::new(std::collections::HashSet::new()),
             searches: Mutex::new(Vec::new()),
+            gmail: AtomicBool::new(false),
+            thread_ids: Mutex::new(HashMap::new()),
+            copy_thread_ids: Mutex::new(HashMap::new()),
+            commands: Mutex::new(Vec::new()),
+            reported_flags: Mutex::new((Vec::new(), false)),
+            thread_id_refusal: Mutex::new(None),
         });
         let served = Arc::clone(&shared);
         let acceptor = acceptor();
@@ -580,6 +623,62 @@ impl RejectingImapServer {
     /// default is to offer it, as every server mp has met does.
     pub fn set_uidplus(&self, offered: bool) {
         self.shared.uidplus.store(offered, Ordering::SeqCst);
+    }
+
+    /// Be Gmail or not, from the next CAPABILITY on (PERSO-211): offer
+    /// `X-GM-EXT-1` and answer `X-GM-THRID` in a FETCH that asks for it.
+    pub fn set_gmail(&self, gmail: bool) {
+        self.shared.gmail.store(gmail, Ordering::SeqCst);
+    }
+
+    /// Give the message `message_id` (brackets included) the Gmail thread
+    /// id `thread`, in every folder that lists it.
+    pub fn set_thread_id(&self, message_id: &str, thread: u64) {
+        self.shared
+            .thread_ids
+            .lock()
+            .expect("the thread ids")
+            .insert(message_id.to_string(), thread);
+    }
+
+    /// Give the copy on `uid` of `folder` the Gmail thread id `thread`,
+    /// whatever its Message-ID was given: two copies of one Message-ID that
+    /// Gmail files in two threads.
+    pub fn set_thread_id_of(&self, folder: &str, uid: u32, thread: u64) {
+        self.shared
+            .copy_thread_ids
+            .lock()
+            .expect("the copies' thread ids")
+            .insert((folder.to_string(), uid), thread);
+    }
+
+    /// From the next FETCH on, add to every FETCH of a selected folder an
+    /// untagged `* n FETCH (UID u FLAGS (...))` for each of `uids` the
+    /// folder holds, whether the command named the message or not: the
+    /// unsolicited flag update of RFC 3501 7.4.2. They come after the
+    /// command's own answers, as Gmail sent them, or before when `first`.
+    pub fn report_flags_of(&self, uids: &[u32], first: bool) {
+        *self
+            .shared
+            .reported_flags
+            .lock()
+            .expect("the reported flags") = (uids.to_vec(), first);
+    }
+
+    /// Answer every later FETCH that asks for `X-GM-THRID` and no bytes and
+    /// names `uid` with `answer`, the tagged status and text after the tag,
+    /// and no data; or every FETCH as before with `None`. A FETCH that asks
+    /// for the bytes too, and one of thread ids that does not name `uid`,
+    /// are answered as before: the refusal of one command among several.
+    pub fn refuse_thread_ids_of(&self, refusal: Option<(u32, &str)>) {
+        *self.shared.thread_id_refusal.lock().expect("the refusal") =
+            refusal.map(|(uid, answer)| (uid, answer.to_string()));
+    }
+
+    /// Every command line the logged-in sessions sent so far, in the order
+    /// the server read them, each without its tag and its line ending.
+    pub fn commands(&self) -> Vec<String> {
+        self.shared.commands.lock().expect("the commands").clone()
     }
 
     /// File the message of each of the next `count` APPENDs and then close
@@ -922,12 +1021,39 @@ fn matches(message: &HeldMessage, keys: &[Token], max: u32) -> Result<bool, Stri
     Ok(all)
 }
 
+/// The search keys an `X-GM-RAW` query stands for, as far as this server
+/// speaks Gmail's search language: `subject:`, `from:`, `to:` and `cc:`
+/// terms and bare words, every one of which must match.
+fn gmail_raw_keys(query: &str) -> Result<Vec<Token>, String> {
+    let mut keys = Vec::new();
+    for term in query.split_whitespace() {
+        let (key, value) = match term.split_once(':') {
+            Some((field @ ("subject" | "from" | "to" | "cc"), value)) => {
+                (field.to_ascii_uppercase(), value)
+            }
+            Some((operator, _)) => {
+                return Err(format!("the fake does not speak Gmail's {operator}:"))
+            }
+            None => ("TEXT".to_string(), term),
+        };
+        keys.push(Token::Atom(key));
+        keys.push(Token::Str(value.trim_matches('"').as_bytes().to_vec()));
+    }
+    Ok(keys)
+}
+
 /// The fetch items of a FETCH line, rendered for one message, `UID` first:
 /// a `UID FETCH` answers the UID whether it was asked or not (RFC 3501
 /// 6.4.8).
-fn fetch_items(message: &HeldMessage, items: &str) -> Vec<u8> {
+///
+/// `thread` is the message's Gmail thread id, answered when `X-GM-THRID` was
+/// asked and the message has one.
+fn fetch_items(message: &HeldMessage, items: &str, thread: Option<u64>) -> Vec<u8> {
     let upper = items.to_ascii_uppercase();
     let mut out = format!("UID {}", message.uid).into_bytes();
+    if let Some(thread) = thread.filter(|_| upper.contains("X-GM-THRID")) {
+        out.extend_from_slice(format!(" X-GM-THRID {thread}").as_bytes());
+    }
     if upper.contains("FLAGS") {
         out.extend_from_slice(format!(" FLAGS ({})", message.flags.join(" ")).as_bytes());
     }
@@ -1031,6 +1157,14 @@ async fn serve(
         } else {
             verb.clone()
         };
+        if logged_in {
+            let sent = line.trim_end().split_once(' ').map_or("", |(_, rest)| rest);
+            shared
+                .commands
+                .lock()
+                .expect("the commands")
+                .push(sent.to_string());
+        }
         // A command refused before its literal is answered at once, and the
         // client sends no literal (RFC 3501 7.5).
         let early = if !logged_in || command == "LOGIN" {
@@ -1106,8 +1240,15 @@ async fn serve(
                 } else {
                     ""
                 };
-                format!("* CAPABILITY IMAP4rev1 IDLE{uidplus}\r\n{tag} OK CAPABILITY completed\r\n")
-                    .into_bytes()
+                let gmail = if shared.gmail.load(Ordering::SeqCst) {
+                    " X-GM-EXT-1"
+                } else {
+                    ""
+                };
+                format!(
+                    "* CAPABILITY IMAP4rev1 IDLE{uidplus}{gmail}\r\n{tag} OK CAPABILITY completed\r\n"
+                )
+                .into_bytes()
             }
             "LOGOUT" => format!("* BYE\r\n{tag} OK LOGOUT completed\r\n").into_bytes(),
             _ if !logged_in => format!("{tag} BAD not logged in\r\n").into_bytes(),
@@ -1378,6 +1519,58 @@ fn on_selected(shared: &Shared, cmd: &Command<'_>, name: &str, read_only: bool) 
             let mut out = Vec::new();
             let refusals = shared.fetch_refusals.lock().expect("the refusals").clone();
             let upper = line.to_ascii_uppercase();
+            if upper.contains("X-GM-") && !shared.gmail.load(Ordering::SeqCst) {
+                // An item only Gmail knows, as any other server answers it.
+                return format!("{tag} BAD Could not parse command\r\n").into_bytes();
+            }
+            let thread_id_refusal = shared
+                .thread_id_refusal
+                .lock()
+                .expect("the refusal")
+                .clone();
+            if let Some((refused, answer)) = thread_id_refusal {
+                let asked = upper.contains("X-GM-THRID")
+                    && !upper.contains("BODY.PEEK[]")
+                    && !upper.contains("BODY[]");
+                let names = mailbox.messages.iter().enumerate().any(|(index, message)| {
+                    message.uid == refused && named(&set, index + 1, message)
+                });
+                if asked && names {
+                    return format!("{tag} {answer}\r\n").into_bytes();
+                }
+            }
+            let thread_ids = shared.thread_ids.lock().expect("the thread ids").clone();
+            let copy_thread_ids = shared
+                .copy_thread_ids
+                .lock()
+                .expect("the copies' thread ids")
+                .clone();
+            let (reported, reported_first) = shared
+                .reported_flags
+                .lock()
+                .expect("the reported flags")
+                .clone();
+            // The flag updates nobody asked for, each a FETCH of its own.
+            let unsolicited = || {
+                let mut lines = Vec::new();
+                for (index, message) in mailbox.messages.iter().enumerate() {
+                    if reported.contains(&message.uid) {
+                        lines.extend_from_slice(
+                            format!(
+                                "* {} FETCH (UID {} FLAGS ({}))\r\n",
+                                index + 1,
+                                message.uid,
+                                message.flags.join(" ")
+                            )
+                            .as_bytes(),
+                        );
+                    }
+                }
+                lines
+            };
+            if reported_first {
+                out.extend_from_slice(&unsolicited());
+            }
             let bodies = upper.contains("BODY.PEEK[]") || upper.contains("BODY[]");
             let chunk_refusal = shared.chunk_refusal.lock().expect("the refusal").clone();
             if let Some(answer) = chunk_refusal.filter(|_| bodies) {
@@ -1407,8 +1600,18 @@ fn on_selected(shared: &Shared, cmd: &Command<'_>, name: &str, read_only: bool) 
                     continue;
                 }
                 out.extend_from_slice(format!("* {} FETCH (", index + 1).as_bytes());
-                out.extend_from_slice(&fetch_items(message, line));
+                out.extend_from_slice(&fetch_items(
+                    message,
+                    line,
+                    copy_thread_ids
+                        .get(&(name.to_string(), message.uid))
+                        .or_else(|| thread_ids.get(&message.message_id))
+                        .copied(),
+                ));
                 out.extend_from_slice(b")\r\n");
+            }
+            if !reported_first {
+                out.extend_from_slice(&unsolicited());
             }
             match refused {
                 Some(answer) => out.extend_from_slice(format!("{tag} {answer}\r\n").as_bytes()),
@@ -1423,6 +1626,23 @@ fn on_selected(shared: &Shared, cmd: &Command<'_>, name: &str, read_only: bool) 
                 .is_some_and(|k| k.text().eq_ignore_ascii_case("CHARSET"))
             {
                 keys = keys.get(2..).unwrap_or_default();
+            }
+            // Gmail's own search language, on a server that is Gmail; any
+            // other answers the key as one it does not know, below.
+            let gmail_keys;
+            if shared.gmail.load(Ordering::SeqCst)
+                && keys
+                    .first()
+                    .is_some_and(|k| k.text().eq_ignore_ascii_case("X-GM-RAW"))
+            {
+                let query = keys.get(1).map(Token::text).unwrap_or_default();
+                match gmail_raw_keys(&query) {
+                    Ok(translated) => {
+                        gmail_keys = translated;
+                        keys = &gmail_keys;
+                    }
+                    Err(why) => return format!("{tag} BAD [CLIENTBUG] {why}\r\n").into_bytes(),
+                }
             }
             let mut hits = String::new();
             for (index, message) in mailbox.messages.iter().enumerate() {

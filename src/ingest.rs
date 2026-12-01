@@ -101,13 +101,15 @@ pub struct IngestInput<'a> {
     pub raw: Option<&'a [u8]>,
 }
 
-/// The threading signals a backend without RFC822 bytes hands ingest itself
-/// (PERSO-147).
+/// The threading signals the raw bytes do not carry, which a backend hands
+/// ingest itself (PERSO-147, PERSO-211).
 ///
 /// An IMAP message carries `In-Reply-To` and `References` in its raw bytes and
 /// ingest reads them from there; Graph returns no raw message, so its download
 /// asks for the two headers (as the MAPI properties behind them) and for the
-/// message's `conversationId`, and passes them here. The headers stay the
+/// message's `conversationId`, and passes them here. A Gmail message has its
+/// bytes and, beside them, the id of the Gmail thread it is in, which is all
+/// its hints hold ([`ThreadHints::conversation`]). The headers stay the
 /// primary signal, so a Graph row and an IMAP row of one conversation thread
 /// alike; `conversation_id` is the fallback for a message whose headers name
 /// no stored row.
@@ -115,9 +117,21 @@ pub struct IngestInput<'a> {
 pub struct ThreadHints {
     pub in_reply_to: Option<String>,
     pub references: Option<String>,
-    /// Graph's `conversationId`, the empty string when the server was asked
+    /// The server's conversation id, Graph's `conversationId` or Gmail's
+    /// `X-GM-THRID` in decimal, the empty string when the server was asked
     /// and named none (see `messages.conversation_id` in the schema).
     pub conversation_id: Option<String>,
+}
+
+impl ThreadHints {
+    /// The hints of a message whose bytes carry its headers and whose server
+    /// answered `conversation_id` beside them; `None` when nobody asked.
+    pub fn conversation(conversation_id: Option<&str>) -> Option<ThreadHints> {
+        conversation_id.map(|conversation| ThreadHints {
+            conversation_id: Some(conversation.to_string()),
+            ..ThreadHints::default()
+        })
+    }
 }
 
 /// What ingest did with one message.
@@ -293,8 +307,9 @@ pub fn ingest_message_with_policy(
     ingest_message_threaded(store, blobs, input, rebind, None)
 }
 
-/// [`ingest_message_with_policy`], with the threading signals of a backend
-/// that has no raw message to read them from (PERSO-147).
+/// [`ingest_message_with_policy`], with the threading signals the raw bytes
+/// do not carry: all of them on a backend that has no raw message
+/// (PERSO-147), the server's conversation id on one that has (PERSO-211).
 ///
 /// The raw bytes win when there are any: `hints` supplies `In-Reply-To` and
 /// `References` only to a message ingested without them, and its
@@ -353,9 +368,10 @@ impl std::error::Error for Departed {}
 /// copy that really is another one is ingested by the first pass whose
 /// listing postdates the departure.
 ///
-/// Both sync paths ingest through it: the engine's (IMAP), with no `hints`,
-/// and the Graph pass's (PERSO-245), with the threading signals its download
-/// hands over ([`ingest_message_threaded`]).
+/// Both sync paths ingest through it: the engine's (IMAP), with no `hints`
+/// but a Gmail message's thread id (PERSO-211), and the Graph pass's
+/// (PERSO-245), with the threading signals its download hands over
+/// ([`ingest_message_threaded`]).
 pub fn ingest_listed(
     store: &Store,
     blobs: &BlobStore,
@@ -572,6 +588,9 @@ struct Threading<'a> {
     in_reply_to: &'a Option<String>,
     references: &'a Option<String>,
     /// `None` leaves the column as it is on an update and `NULL` on an insert.
+    /// An update handed the raw bytes, of a row that keeps its thread, does
+    /// not write it either: it leaves a `NULL` as it is, and turns an empty
+    /// string into `NULL` when this is an id ([`ingest_in_tx`], step 2).
     conversation_id: Option<&'a str>,
 }
 
@@ -678,6 +697,28 @@ fn ingest_in_tx(
         None => resolve_thread_id(tx, input.account, in_reply_to, references, conversation_id)?
             .unwrap_or_else(|| message_id.to_string()),
     };
+    // A row that keeps its thread was not threaded by the conversation id
+    // this ingest brings. An ingest handed the raw bytes beside a
+    // conversation id is a download from Gmail, and it leaves such a row
+    // owed to the Gmail re-thread, which finds its rows by a `NULL`
+    // conversation ([`rethread_candidates_by_uid`]) and runs in the same
+    // pass once the mailbox is closed (PERSO-211). A `NULL` the row holds
+    // stays: a row an older build stored, bound again by a renumbered
+    // mailbox's download. An empty string becomes `NULL` when the download
+    // brings an id: the re-thread settled the row by a UID that did not
+    // name its message, one the old numbering had given it, and the server
+    // has now named its thread.
+    //
+    // The test is on what this ingest was handed, not on what the row
+    // holds. Every ingest that brings a Graph conversation id is handed no
+    // bytes, Graph's downloads having none, so it writes the id as it did
+    // before Gmail rows carried one (PERSO-147); the one ingest of a Graph
+    // account that has bytes, the outbox's Sent copy, brings no id, and
+    // changes neither a `NULL` nor an empty string.
+    let leaves_unasked = input.raw.is_some()
+        && existing
+            .as_ref()
+            .is_some_and(|(_, thread)| thread.is_some());
 
     let date_sort = date_sort_for(&email.date);
     let snippet = snippet_for(&email.body_text);
@@ -706,7 +747,13 @@ fn ingest_in_tx(
                     date_sort = ?8, date_display = ?9, flags = ?10, in_reply_to = ?11,
                     references_ = ?12, thread_id = ?13, snippet = ?14, has_attachments = ?15,
                     body_blob = ?16, raw_blob = ?17, size = ?18, reply_to = ?19, bcc = ?20,
-                    conversation_id = COALESCE(?21, conversation_id)
+                    conversation_id = CASE
+                        WHEN ?22 AND (
+                            conversation_id IS NULL
+                            OR (conversation_id = '' AND ?21 <> '')
+                        ) THEN NULL
+                        ELSE COALESCE(?21, conversation_id)
+                    END
                  WHERE id = ?1",
                 rusqlite::params![
                     id,
@@ -730,6 +777,7 @@ fn ingest_in_tx(
                     email.reply_to,
                     email.bcc,
                     conversation_id,
+                    leaves_unasked,
                 ],
             )
             .context("updating the message row")?;
@@ -891,16 +939,18 @@ fn load_blob_refs(tx: &Transaction<'_>, row_id: i64) -> Result<Vec<BlobHash>> {
 
 /// The thread a new message joins: its parent's thread when `In-Reply-To` or
 /// a `References` entry (nearest ancestor first) resolves to a row in this
-/// account, else the thread of a row that shares its Graph `conversationId`,
-/// else `None`, which [`ingest_in_tx`] answers with a new thread rooted at
-/// the message's own Message-ID.
+/// account, else the thread of a row that shares its server conversation id
+/// (Graph's `conversationId`, Gmail's thread id), else `None`, which
+/// [`ingest_in_tx`] answers with a new thread rooted at the message's own
+/// Message-ID.
 ///
 /// The headers come first so that one conversation threads the same whatever
 /// backend brought each of its messages: a Graph row, an IMAP row and the
-/// outbox's own Sent row all agree on `Message-ID`s, and only Graph rows carry
-/// a `conversationId` (PERSO-147). The conversation is what threads a Graph
-/// parent that arrives after its reply: the parent's headers name nothing
-/// stored, the reply already sits in a thread, and they share a conversation.
+/// outbox's own Sent row all agree on `Message-ID`s, and only the rows of a
+/// Graph or a Gmail account carry a conversation id (PERSO-147, PERSO-211).
+/// The conversation is what threads a parent that arrives after its reply:
+/// the parent's headers name nothing stored, the reply already sits in a
+/// thread, and they share a conversation.
 fn resolve_thread_id(
     tx: &Transaction<'_>,
     account: &str,
@@ -971,7 +1021,7 @@ fn thread_from_conversation(
         |row| row.get(0),
     )
     .optional()
-    .context("resolving a Graph conversation for threading")
+    .context("resolving a server conversation for threading")
 }
 
 /// Split a `References` / `In-Reply-To` header value into bracketed ids.
@@ -2922,8 +2972,9 @@ pub fn mark_inline_only_rows(store: &Store, blobs: &BlobStore, account: &str) ->
     Ok(owed.len())
 }
 
-/// A Graph row an older build ingested without its threading signals
-/// (PERSO-147): `id`, `Message-ID` and the thread ingest gave it.
+/// A row an older build ingested without the server's threading signals, a
+/// Graph row (PERSO-147) or a Gmail one (PERSO-211): its `id` and its
+/// `Message-ID`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RethreadCandidate {
     pub row_id: i64,
@@ -2956,6 +3007,50 @@ pub fn rethread_candidates(
             row_id: row.get(0)?,
             message_id: row.get(1)?,
         })
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .context("reading the re-thread candidates")
+}
+
+/// The rows of `(account, mailbox)` the Gmail re-thread owes a look, oldest
+/// first, each with the UID the server is asked about it by (PERSO-211).
+///
+/// A `NULL` `conversation_id` on a Gmail account's row says no build has
+/// threaded it by its Gmail thread yet: every whole-message fetch from a
+/// Gmail server writes the column of the row it inserts since PERSO-211, and
+/// the re-thread writes it of every row it is handed, the empty string for
+/// one it got no thread id for, so the re-thread itself only shrinks the
+/// set. A download is what adds to it: an ingest that updates a row leaves
+/// its `NULL` standing, and makes a row settled with the empty string `NULL`
+/// again when it brings an id ([`ingest_in_tx`]), so a row an older build
+/// stored is owed until a re-thread has asked about it by a UID that names
+/// its message. Only a row on a UID a server issues is one: a row parked on
+/// the `-id` move sentinel or filed under [`graph_uid`] has no UID to be
+/// asked about by, and is owed from the pass that binds it to one. A UID in
+/// that range need not be one the server's current numbering holds: a pass
+/// over a renumbered mailbox that downloads a window leaves the rows below
+/// it on their old UIDs, which the server answers nothing for. The caller is
+/// what knows the account is Gmail; on any other IMAP account every row
+/// would be a candidate.
+pub fn rethread_candidates_by_uid(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+) -> Result<Vec<(u32, RethreadCandidate)>> {
+    let mut stmt = store.conn().prepare(
+        "SELECT uid, id, message_id FROM messages
+         WHERE account = ?1 AND mailbox = ?2 AND conversation_id IS NULL
+           AND uid BETWEEN 1 AND ?3
+         ORDER BY date_sort, id",
+    )?;
+    let rows = stmt.query_map((account, mailbox, i64::from(u32::MAX)), |row| {
+        Ok((
+            row.get(0)?,
+            RethreadCandidate {
+                row_id: row.get(1)?,
+                message_id: row.get(2)?,
+            },
+        ))
     })?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .context("reading the re-thread candidates")
@@ -2998,13 +3093,52 @@ pub fn rethread_rows(
     hints: &std::collections::HashMap<String, ThreadHints>,
     listing_complete: bool,
 ) -> Result<RethreadTally> {
+    rethread_with(
+        store,
+        account,
+        candidates,
+        |candidate| hints.get(candidate.message_id.trim()),
+        listing_complete,
+    )
+}
+
+/// [`rethread_rows`], with `hints` keyed by the candidate's row id
+/// (PERSO-211): what a server that was asked about each row's own copy
+/// answered, Gmail by UID. Two copies of one `Message-ID` in a mailbox are
+/// two rows and may sit in two Gmail threads, so the `Message-ID` Graph's
+/// listing is keyed by would hand both the id of one.
+pub fn rethread_rows_by_id(
+    store: &Store,
+    account: &str,
+    candidates: &[RethreadCandidate],
+    hints: &std::collections::HashMap<i64, ThreadHints>,
+    listing_complete: bool,
+) -> Result<RethreadTally> {
+    rethread_with(
+        store,
+        account,
+        candidates,
+        |candidate| hints.get(&candidate.row_id),
+        listing_complete,
+    )
+}
+
+/// The re-thread both entry points above share, `hint_of` answering the
+/// signals the server gave for one candidate.
+fn rethread_with<'h>(
+    store: &Store,
+    account: &str,
+    candidates: &[RethreadCandidate],
+    hint_of: impl Fn(&RethreadCandidate) -> Option<&'h ThreadHints>,
+    listing_complete: bool,
+) -> Result<RethreadTally> {
     let mut tally = RethreadTally::default();
     let tx = store
         .conn()
         .unchecked_transaction()
         .context("opening the re-thread transaction")?;
     for candidate in candidates {
-        let Some(hint) = hints.get(candidate.message_id.trim()) else {
+        let Some(hint) = hint_of(candidate) else {
             if listing_complete {
                 tx.execute(
                     "UPDATE messages SET conversation_id = '' WHERE id = ?1
@@ -4882,6 +5016,129 @@ Content-Transfer-Encoding: base64\r\n\r\n{pdf}\r\n\
                 )
                 .unwrap();
             assert!(indexed);
+        }
+
+        /// An ingest of `mid` on `uid` of the inbox that was handed the raw
+        /// bytes, as a download is, and the conversation id its server
+        /// answered beside them; the row's id.
+        fn download(fx: &Fixture, uid: i64, mid: &str, conversation: Option<&str>) -> i64 {
+            let mut e = email(mid);
+            e.message_id = Some(mid.into());
+            let raw = format!("Message-ID: {mid}\r\n\r\nbody\r\n");
+            ingest_message_threaded(
+                &fx.store,
+                &fx.blobs,
+                &IngestInput {
+                    account: "acct",
+                    mailbox: "inbox",
+                    uid,
+                    email: &e,
+                    raw: Some(raw.as_bytes()),
+                },
+                &RebindPolicy::Always,
+                ThreadHints::conversation(conversation).as_ref(),
+            )
+            .unwrap()
+            .row_id
+        }
+
+        /// PERSO-211 left one rule to an ingest handed no raw bytes, which is
+        /// every ingest that brings a Graph conversation id: a row that has
+        /// its thread and a `NULL` conversation takes the id the update
+        /// brings, as it did before a Gmail download left such a row owed to
+        /// its re-thread, and so does a row holding the empty string.
+        #[test]
+        fn an_update_handed_no_raw_bytes_writes_the_conversation_it_brings() {
+            let fx = fixture();
+            let update = |mid: &str, conversation: &str| {
+                let mut e = email(mid);
+                e.message_id = Some(mid.into());
+                ingest_message_threaded(
+                    &fx.store,
+                    &fx.blobs,
+                    &IngestInput {
+                        account: "acct",
+                        mailbox: "inbox",
+                        uid: graph_uid(mid),
+                        email: &e,
+                        raw: None,
+                    },
+                    &RebindPolicy::Always,
+                    Some(&hint(None, conversation)),
+                )
+                .unwrap()
+            };
+            let row = old_graph_row(&fx, "inbox", "<g@x>", "Mon, 01 Jan 2024 12:00:00 +0000");
+            let thread = thread_of(&fx, row);
+            assert_eq!(conversation_of(&fx, row), None);
+
+            let outcome = update("<g@x>", "C");
+            assert_eq!((outcome.row_id, outcome.inserted), (row, false));
+            assert_eq!(conversation_of(&fx, row).as_deref(), Some("C"));
+            assert_eq!(
+                thread_of(&fx, row),
+                thread,
+                "an existing row keeps its thread"
+            );
+
+            let asked = old_graph_row(&fx, "inbox", "<h@x>", "Mon, 01 Jan 2024 12:00:00 +0000");
+            update("<h@x>", "");
+            assert_eq!(conversation_of(&fx, asked).as_deref(), Some(""));
+            update("<h@x>", "D");
+            assert_eq!(conversation_of(&fx, asked).as_deref(), Some("D"));
+        }
+
+        /// What a download leaves owed to the Gmail re-thread is bounded by
+        /// what the download brings (PERSO-211). A row the re-thread settled
+        /// with the empty string stays settled when its message is downloaded
+        /// again with no thread id, or from a server nobody asked, so a
+        /// message Gmail names no thread for is not asked about after every
+        /// download; only an id makes it owed again, and a row never asked
+        /// about stays owed whatever the download brings.
+        #[test]
+        fn a_download_makes_a_settled_row_owed_again_only_when_it_brings_an_id() {
+            let fx = fixture();
+            let owed = |fx: &Fixture| -> Vec<i64> {
+                rethread_candidates_by_uid(&fx.store, "acct", "inbox")
+                    .unwrap()
+                    .into_iter()
+                    .map(|(_, candidate)| candidate.row_id)
+                    .collect()
+            };
+            let row = download(&fx, 1, "<m@x>", None);
+            assert_eq!(owed(&fx), vec![row], "stored without a thread id");
+            assert_eq!(download(&fx, 1, "<m@x>", Some("7")), row);
+            assert_eq!(
+                conversation_of(&fx, row),
+                None,
+                "kept its thread: still owed"
+            );
+
+            // The re-thread asks, and the server answers nothing for the row.
+            let candidates: Vec<RethreadCandidate> =
+                rethread_candidates_by_uid(&fx.store, "acct", "inbox")
+                    .unwrap()
+                    .into_iter()
+                    .map(|(_, candidate)| candidate)
+                    .collect();
+            let tally =
+                rethread_rows_by_id(&fx.store, "acct", &candidates, &HashMap::new(), true).unwrap();
+            assert_eq!(tally.settled, 1);
+            assert_eq!(conversation_of(&fx, row).as_deref(), Some(""));
+
+            download(&fx, 1, "<m@x>", Some(""));
+            assert_eq!(conversation_of(&fx, row).as_deref(), Some(""));
+            download(&fx, 1, "<m@x>", None);
+            assert_eq!(conversation_of(&fx, row).as_deref(), Some(""));
+            assert!(owed(&fx).is_empty(), "nothing to ask again");
+
+            download(&fx, 1, "<m@x>", Some("7"));
+            assert_eq!(conversation_of(&fx, row), None);
+            assert_eq!(
+                owed(&fx),
+                vec![row],
+                "the server named a thread: owed again"
+            );
         }
     }
 

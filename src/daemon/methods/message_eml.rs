@@ -558,7 +558,7 @@ async fn fetch_raw(
     let found =
         crate::imap_client::fetch_raw_by_message_id(&mut session, &server_name, message_id).await;
     session.logout().await.ok();
-    let (_uid, raw, _email) = found?
+    let (_uid, raw, _email, _conversation) = found?
         .ok_or_else(|| anyhow::anyhow!("the server no longer has {message_id} in {server_name}"))?;
     Ok(raw)
 }

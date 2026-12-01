@@ -319,6 +319,12 @@ pub struct FetchedMessage {
     pub body: FetchedBody,
     /// What the server says has happened to it: read, answered, forwarded.
     pub flags: MessageFlags,
+    /// The server's conversation id of a message handed over as its bytes,
+    /// which carry none: Gmail's thread id, as ingest stores it
+    /// (`messages.conversation_id`), the empty string when Gmail was asked
+    /// and named none, and `None` from a server nobody asked (PERSO-211). A
+    /// parsed message carries its own in [`ParsedMessage::threading`].
+    pub conversation_id: Option<String>,
     /// The unit tests' count of the bodies alive at once (PERSO-300).
     #[cfg(test)]
     _held: held_bodies::Held,
@@ -329,7 +335,8 @@ pub struct FetchedMessage {
 pub enum FetchedBody {
     /// The RFC 822 bytes the server stores (IMAP): the engine parses them, and
     /// ingest keeps them as the row's raw blob and reads the threading headers
-    /// from them.
+    /// from them. A conversation id the server answered beside them is the
+    /// message's [`FetchedMessage::conversation_id`].
     Raw(Vec<u8>),
     /// A message the server only hands over parsed (Graph, which never returns
     /// the original MIME).
@@ -359,9 +366,17 @@ impl FetchedMessage {
             uid,
             body: FetchedBody::Raw(raw),
             flags,
+            conversation_id: None,
             #[cfg(test)]
             _held: held_bodies::Held::new(),
         }
+    }
+
+    /// The message with the conversation id its server answered beside its
+    /// bytes ([`FetchedMessage::conversation_id`]).
+    pub fn with_conversation(mut self, conversation_id: Option<String>) -> FetchedMessage {
+        self.conversation_id = conversation_id;
+        self
     }
 
     /// A message the server refused to send, `words` its answer as a user
@@ -371,6 +386,7 @@ impl FetchedMessage {
             uid,
             body: FetchedBody::Refused(words),
             flags: MessageFlags::default(),
+            conversation_id: None,
             #[cfg(test)]
             _held: held_bodies::Held::new(),
         }
@@ -382,6 +398,7 @@ impl FetchedMessage {
             uid,
             flags: message.email.flags,
             body: FetchedBody::Parsed(Box::new(message)),
+            conversation_id: None,
             #[cfg(test)]
             _held: held_bodies::Held::new(),
         }

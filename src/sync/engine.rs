@@ -808,9 +808,10 @@ async fn run_pass<B: SyncBackend>(
             for message in &batch {
                 // The email, the raw bytes ingest keeps, the threading signals
                 // and the server's handle on the copy: a raw message carries
-                // the first three in its bytes, a parsed one beside its email
-                // (PERSO-213).
+                // the first two and its threading headers in its bytes, a
+                // parsed one beside its email (PERSO-213).
                 let from_raw;
+                let raw_hints;
                 let (email, raw, hints, item) = match &message.body {
                     FetchedBody::Raw(raw) => {
                         let Some(mut email) = parse_rfc822_to_fetched_email(raw) else {
@@ -827,7 +828,11 @@ async fn run_pass<B: SyncBackend>(
                         };
                         email.flags = message.flags;
                         from_raw = email;
-                        (&from_raw, Some(raw.as_slice()), None, None)
+                        // The headers are in the bytes; the conversation id
+                        // the server answered beside them is not (PERSO-211).
+                        raw_hints =
+                            ingest::ThreadHints::conversation(message.conversation_id.as_deref());
+                        (&from_raw, Some(raw.as_slice()), raw_hints.as_ref(), None)
                     }
                     FetchedBody::Parsed(parsed) => (
                         &parsed.email,

@@ -12,6 +12,8 @@ mod scripted;
 pub mod search;
 mod sent;
 mod store_sync;
+#[cfg(test)]
+mod thread_id_tests;
 mod uidplus;
 mod watch;
 #[cfg(test)]
@@ -75,6 +77,9 @@ pub struct ImapStream {
     /// The server's greeting line, read before STARTTLS or recorded from the
     /// first line the TLS stream yields; complete once it ends in a newline.
     greeting: Vec<u8>,
+    /// Whether the server offered Gmail's extensions
+    /// ([`ImapStream::offers_gmail`]).
+    gmail: bool,
 }
 
 impl ImapStream {
@@ -84,6 +89,7 @@ impl ImapStream {
             prefix_pos: 0,
             inner,
             greeting: Vec::new(),
+            gmail: false,
         }
     }
 
@@ -99,6 +105,7 @@ impl ImapStream {
             inner,
             // Complete as it is, so nothing read after the upgrade joins it.
             greeting: format!("{}\n", greeting.trim_end()).into_bytes(),
+            gmail: false,
         }
     }
 
@@ -112,6 +119,51 @@ impl ImapStream {
             .replace(' ', "")
             .contains("protonmailbridge")
     }
+
+    /// Whether the server offered [`GMAIL_EXTENSION`], which is what the
+    /// commands only Gmail answers are sent on (PERSO-211): `X-GM-THRID`
+    /// among the items of a whole-message fetch, and the re-thread of the
+    /// rows stored without it.
+    ///
+    /// A pooled session holds what its own post-LOGIN `CAPABILITY` said
+    /// ([`pool`]). Any other session reads no capabilities and holds what the
+    /// pool last read for its server and user, as it stood when the session
+    /// logged in: `false` until a pooled connection has reported, so no
+    /// server is sent a Gmail fetch item before it has offered the extension.
+    pub fn offers_gmail(&self) -> bool {
+        self.gmail
+    }
+
+    fn set_gmail(&mut self, gmail: bool) {
+        self.gmail = gmail;
+    }
+}
+
+/// The capability a server offers Gmail's IMAP extensions under: the
+/// `X-GM-THRID`, `X-GM-MSGID` and `X-GM-LABELS` fetch items and the
+/// `X-GM-RAW` search key.
+pub(crate) const GMAIL_EXTENSION: &str = "X-GM-EXT-1";
+
+/// Whether `config`'s server is Gmail, for the server search's `X-GM-RAW`
+/// rendering (PERSO-211).
+///
+/// It is what the server said: whether the last connection the session pool
+/// logged in for this server and user offered [`GMAIL_EXTENSION`] after its
+/// LOGIN, the same reading the thread id of a fetched message goes by
+/// ([`ImapStream::offers_gmail`]). The pool is the one place capabilities are
+/// read, and every sync pass goes through it, so the answer is there from an
+/// account's first pass on. Until a pooled connection has reported, the host
+/// name stands in for the search alone, the rule it went by before:
+/// `imap.gmail.com`, a subdomain of `gmail.com`, or a `googlemail.com` name.
+/// The fallback keeps a search in the first seconds after a daemon start,
+/// before any pooled connection exists, rendered as it was before PERSO-211:
+/// a host named like Gmail got `X-GM-RAW` then, and Gmail offers the
+/// extension on every connection.
+pub fn is_gmail(config: &ImapConfig) -> bool {
+    pool::offers_gmail(config).unwrap_or_else(|| {
+        let host = config.host.to_ascii_lowercase();
+        host == "imap.gmail.com" || host.ends_with(".gmail.com") || host.ends_with("googlemail.com")
+    })
 }
 
 impl AsyncRead for ImapStream {
@@ -285,8 +337,13 @@ pub(crate) async fn open_imap_session_within(
         reported: false,
     };
     match dial_imap_session_within(imap_config, deadline, &attempt.login_sent).await {
-        Ok(session) => {
+        Ok(mut session) => {
             attempt.accepted();
+            // No `CAPABILITY` is sent for it: the pool reads its sessions'
+            // own, and any other session goes by what the pool last read.
+            session
+                .get_mut()
+                .set_gmail(pool::offers_gmail(imap_config) == Some(true));
             Ok(session)
         }
         Err(e) => match login_rejected(&e) {

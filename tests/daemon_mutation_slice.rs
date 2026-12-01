@@ -2170,6 +2170,48 @@ mod wire {
         );
     }
 
+    /// PERSO-211: on a Gmail server the row a refused delete brings back is
+    /// asked its thread id like any other whole message, so it lands in the
+    /// conversation it was deleted from, which only the id put it in: its
+    /// headers link it to nothing.
+    #[test]
+    fn a_row_a_refused_delete_restores_from_gmail_rejoins_its_conversation() {
+        let thread_of = |wire: &WireRoot, id: &str| -> (String, Option<String>) {
+            wire.store()
+                .conn()
+                .query_row(
+                    "SELECT thread_id, conversation_id FROM messages
+                     WHERE mailbox = 'inbox' AND message_id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap_or_else(|e| panic!("the row of {id}: {e}"))
+        };
+        let mut wire = WireRoot::new();
+        wire.imap.set_gmail(true);
+        wire.imap.set_mail(
+            INBOX,
+            11,
+            vec![
+                (1, mail("first", "ada@example.org", "First", "one")),
+                (2, mail("second", "bob@example.org", "Second", "two")),
+            ],
+        );
+        wire.imap.set_thread_id("<first@example.org>", 77);
+        wire.imap.set_thread_id("<second@example.org>", 77);
+        wire.start(&[]);
+        wire.sync();
+        let conversation = ("<first@example.org>".to_string(), Some("77".to_string()));
+        assert_eq!(thread_of(&wire, "<second@example.org>"), conversation);
+
+        wire.imap
+            .refuse("STORE", Some("NO [CANNOT] Mailbox is locked"));
+        let out = wire.mp(&["delete", SECOND]);
+        assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+        assert_eq!(wire.local("inbox").len(), 2, "the row is back");
+        assert_eq!(thread_of(&wire, "<second@example.org>"), conversation);
+    }
+
     /// A refused delete of a message older than the quick sync's window, the
     /// newest 100 UIDs, still comes back: the refusal fetches that message
     /// into the store by its Message-ID rather than leaving it to a quick

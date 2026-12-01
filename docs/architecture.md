@@ -221,7 +221,7 @@ The same message in two mailboxes is two rows.
 Its `flags` column holds the IMAP flag string, which is where the second status axis lives (#TKT-0051): `\Seen`, `\Answered` and the `$Forwarded` keyword, parsed into `types::MessageFlags`.
 Three independent bits rather than one state, and no schema change, because the column was already there and every sync pass restates it for the whole window.
 The `messages_message_id` index is deliberately non-unique: it serves threading, idempotent re-ingest, cross-mailbox copy detection and selector resolution.
-`thread_id` and the additive `conversation_id` column are the conversation key and Graph's second threading signal ([Threading](#threading)).
+`thread_id` and the additive `conversation_id` column are the conversation key and the second threading signal, the server's own conversation id on a Graph or a Gmail account ([Threading](#threading)).
 - `blobs` is the refcount index for the content-addressed blob store, and `message_blobs` is the per-message list of `body`, `html`, `raw` and `attachment` references.
 Refcounts live in the database so a reference can be taken in the same transaction as the row that carries the hash.
 An `attachment` reference also carries the additive `content_id` and `is_inline` columns ([Inline images](#inline-images)).
@@ -296,14 +296,41 @@ A message with no `Message-ID` header gets a deterministic `sha256-<hex16>@local
 Ingest gives a new row its `thread_id` once (`resolve_thread_id` in `src/ingest.rs`), and an existing row keeps the one it has.
 The headers are the primary signal: the thread of the nearest ancestor that `In-Reply-To` and then `References` (last entry first) name and the account holds.
 An IMAP row reads them from its raw bytes; a Graph row has none, so its download asks for the two MAPI properties behind them and for the message's `conversationId`, and hands them to ingest as `ingest::ThreadHints` (PERSO-147).
-The headers come first so one conversation threads the same whatever backend brought each message: a Graph inbox copy, an IMAP copy of the same mail elsewhere and the outbox's own Sent row agree on `Message-ID`s, and only Graph rows carry a `conversationId`.
-The secondary signal is `messages.conversation_id`: when the headers name nothing stored, the row joins the thread of the oldest row sharing its conversation, which is what threads a Graph parent stored after its reply.
+The headers come first so one conversation threads the same whatever backend brought each message: a Graph inbox copy, an IMAP copy of the same mail elsewhere and the outbox's own Sent row agree on `Message-ID`s, and only the rows of a Graph or a Gmail account carry a server conversation id.
+The secondary signal is `messages.conversation_id`: when the headers name nothing stored, the row joins the thread of the oldest row of its account sharing its conversation, which is what threads a parent stored after its reply.
 With neither, the row roots a thread at its own `Message-ID`.
-An IMAP parent that arrives after its reply still roots its own thread, since nothing scans stored replies for a newly arrived parent.
+On an IMAP server that is not Gmail a parent that arrives after its reply still roots its own thread, since nothing scans stored replies for a newly arrived parent.
 
-`conversation_id` is an additive column: `NULL` means nobody asked the server (an IMAP row, an outbox row, or a Graph row an older build stored), the empty string means Graph was asked and named none.
+An IMAP server that offers `X-GM-EXT-1` is Gmail, and its rows carry Gmail's thread id as their conversation (PERSO-211).
+Every fetch that brings a whole message into `messages` asks such a server for `X-GM-THRID` beside `BODY.PEEK[]` (`whole_message_items` in `src/imap_client/fetch.rs`): the sync download, the fetch by Message-ID behind `message.fetch` and the fetch that restores the row of a refused delete.
+Two fetches that ingest nothing share the command and drop the id: the server search's second pass, whose hit is ingested only by `message.fetch`, and the fetch of the server's copy for a `.eml` export or a forward as attachment (`fetch_raw` in `src/daemon/methods/message_eml.rs`, through `fetch_raw_by_message_id`), whose bytes go into a file or a draft.
+The draft mirror's fetch of a draft's bytes (`src/draft_mirror/folder.rs`) asks for none: a draft is a file and no row of `messages`.
+The id is read off the `FETCH` that carries the bytes, so a flag update the server puts in the same answer unasked (RFC 3501 7.4.2) is neither the message nor a statement about its thread.
+`async-imap`'s `Fetch` has no accessor for the attribute, so it is read where the repository reads its own FETCH answers, `FetchResponse::gmail_thread` in `src/imap_client/checked.rs`, from `imap-proto`'s `AttributeValue::GmailThrId`.
+The id travels beside the bytes as `FetchedMessage::conversation_id` and reaches ingest as a `ThreadHints` holding nothing else, the headers still coming from the bytes.
+A server that does not offer the extension is sent the commands it was sent before and its rows keep a `NULL` conversation.
+Gmail lists one message in several folders, All Mail beside the Inbox or Sent, and each listing is a row of its own with the same thread id.
+The listings of a message whose headers name no stored row, or name a parent of its own Gmail thread, land in one thread whichever folder a pass reaches first.
+A message whose headers name a parent Gmail files in another thread is not covered: a listing stored before that parent follows the id and one stored after it follows the headers, so its listings can sit in two threads, depending on the order the folders are synced in.
+
+Whether a server is Gmail is what its own post-LOGIN `CAPABILITY` said.
+The session pool reads it once per connection, keeps it on the session (`ImapStream::offers_gmail`) and records the last answer per server and user; a session opened outside the pool sends no `CAPABILITY` and takes that record, which is `false` until a pooled connection has reported, so no server is sent a Gmail fetch item before it has offered the extension.
+A row fetched in that gap, a `message.fetch` before the account's first pass of a daemon run, keeps a `NULL` conversation and the re-thread of the next pass over its mailbox gives it one.
+The server search renders `X-GM-RAW` by the same record (`imap_client::is_gmail`), with the host name (`imap.gmail.com`, a subdomain of `gmail.com`, a `googlemail.com` name) standing in until a pooled connection has reported.
+
+`conversation_id` is an additive column: `NULL` means nobody asked the server (a row of an IMAP server that is not Gmail, an outbox row, or a Graph or Gmail row an older build stored), the empty string means the server was asked and named none.
+For Gmail that is the defensive case, since Google's documentation shows a thread id on every message: a whole message answered without the attribute, or a UID the re-thread got no thread id for.
+Graph's `conversationId` is stored as Graph spells it and Gmail's thread id in decimal; the lookup is within one account, so the two never meet.
 The Graph sync re-threads the `NULL` rows that have no raw message once (`GraphClient::rethread_stored`, then `ingest::rethread_rows`): it walks the folder listing with the two properties and `conversationId`, about 500 bytes per message and no body, writes the signals, resolves each row as ingest would, and moves the row's whole old thread into the new one, so a reply re-threaded before its parent lands where a parent re-threaded first would have put it.
 A row the complete listing does not name gets the empty string, so the candidates only shrink.
+The IMAP sync does the same for a Gmail mailbox once its pass has closed it (`ImapBackend::finish_target`, `rethread_stored` in `src/imap_client/store_sync.rs`): the `NULL` rows on a server UID (`ingest::rethread_candidates_by_uid`) are asked with `UID FETCH <their UIDs> (UID X-GM-THRID)`, 1,000 rows a command and no header or body, under the UIDVALIDITY the pass listed, on a connection that offered the extension itself, and go through the same re-thread, their ids keyed by row (`ingest::rethread_rows_by_id`) since two copies of one `Message-ID` in a mailbox may sit in two Gmail threads.
+Only a `FETCH` that carries the attribute is an answer: Gmail puts flag updates nobody asked for into the answer to this command.
+A row no `FETCH` gave a thread id for is settled with the empty string, so it is not asked about on every pass: its UID is one the server holds no more, one it holds and names no thread for, or one the mailbox's current numbering never gave the row's message, which is what a pass over a renumbered mailbox leaves below the window it downloads.
+A pass the user stopped asks nothing and leaves the rows to the next one.
+A download does not thread a row that keeps its thread, so it leaves the row to the re-thread of its own pass: an ingest handed the raw bytes beside a thread id, of a row that has a thread, leaves a `NULL` conversation standing and turns an empty string back into `NULL` when the id it brings is not empty.
+A row an older build stored therefore still reaches a re-thread that asks about it by a UID naming its message, after a renumbered mailbox's download, after the binding of a row parked on the move sentinel or filed under a placeholder UID (which is left out of the candidates until it sits on a server UID), and after a settle on a stale UID, once its message is downloaded.
+A download that brings an empty id or none leaves an empty string as it is, so each further question costs one download of the row's message first and a row is not asked about pass after pass.
+The rule is on what the ingest was handed, not on the row: every ingest that brings a Graph `conversationId` is handed no raw bytes and writes the id as before, and the one ingest of a Graph account that has bytes, the outbox's Sent copy, brings no id.
 
 ### Inline images
 

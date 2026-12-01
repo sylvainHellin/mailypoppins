@@ -41,6 +41,78 @@ pub(super) fn flags_of(msg: &super::checked::FetchResponse) -> MessageFlags {
     out
 }
 
+/// The items a `UID FETCH` of a whole message asks for, `UID` named among
+/// them or left to the server, which answers it either way (RFC 3501 6.4.8).
+///
+/// A server that offered Gmail's extensions (`gmail`,
+/// [`super::ImapStream::offers_gmail`]) is asked for `X-GM-THRID` too, the
+/// id of the Gmail thread the message is in (PERSO-211); any other server is
+/// sent the items it always was, since it answers an item it does not know
+/// `BAD` and the whole fetch with it.
+pub(super) fn whole_message_items(gmail: bool, uid: bool) -> &'static str {
+    match (gmail, uid) {
+        (false, true) => "(UID BODY.PEEK[] FLAGS)",
+        (false, false) => "(BODY.PEEK[] FLAGS)",
+        (true, true) => "(UID BODY.PEEK[] FLAGS X-GM-THRID)",
+        (true, false) => "(BODY.PEEK[] FLAGS X-GM-THRID)",
+    }
+}
+
+/// The conversation id ingest stores for a message fetched whole
+/// (`messages.conversation_id`): Gmail's thread id in decimal, `None` from a
+/// server that was not asked, and the empty string for a message a Gmail
+/// server answered without the attribute, which Google's documentation never
+/// shows and is handled defensively.
+pub(super) fn conversation_of(gmail: bool, msg: &super::checked::FetchResponse) -> Option<String> {
+    gmail.then(|| {
+        msg.gmail_thread
+            .map(|thread| thread.to_string())
+            .unwrap_or_default()
+    })
+}
+
+/// The Gmail thread id of each of `uids` the selected mailbox holds and
+/// Gmail names a thread for: what the re-thread of the rows stored without
+/// one asks (PERSO-211). No header and no body travels, about 40 bytes a
+/// message.
+///
+/// Only a `FETCH` that carries the attribute is an answer. A server may put
+/// an untagged `FETCH` nobody asked for inside any answer, to report a flag
+/// another client changed (RFC 3501 7.4.2), and Gmail does on this very
+/// command, about the messages it names and about others: such a `FETCH`
+/// states a UID and no thread, and says nothing about one.
+pub(super) async fn fetch_thread_ids_on_session(
+    session: &mut ImapSession,
+    uids: &[u32],
+) -> Result<Vec<(u32, u64)>> {
+    let fetched = session
+        .uid_fetch_checked(&compress_uid_set(uids), "(UID X-GM-THRID)")
+        .await
+        .map_err(|e| {
+            anyhow!(
+                "Failed to fetch the Gmail thread ids: {}",
+                crate::imap_client::words::server_words(&e)
+            )
+        })?;
+    let answered = fetched.len();
+    let threads: Vec<(u32, u64)> = fetched
+        .into_iter()
+        .filter_map(|msg| Some((msg.uid?, msg.gmail_thread?)))
+        .collect();
+    if threads.len() < answered {
+        // Either kind: an update about any message that the server sent
+        // unasked, or a message the command named answered without the
+        // attribute. Neither gives the row a thread id.
+        info!(
+            "[sync] a Gmail re-thread command was answered with {} FETCH response(s) that carry \
+             no thread id and were left out: updates the server sent unasked, or messages it \
+             named no thread for",
+            answered - threads.len()
+        );
+    }
+    Ok(threads)
+}
+
 /// The first pass of a server search (PERSO-175): the newest `limit` UIDs
 /// `mailbox` matches for a rendered `SEARCH`, or the oldest under
 /// `SearchOrder::Oldest` (PERSO-273), each with only its `Date` and
@@ -220,11 +292,16 @@ pub async fn fetch_uids_on_session(
 /// server's `HEADER "Message-ID"` match is a substring match, so the hits are
 /// filtered to an exact one, the same guarantee [`search_stubs_on_session`]
 /// gives.
+///
+/// The fourth member is the message's conversation id as ingest stores it
+/// ([`conversation_of`]): a Gmail server is asked for the thread id with the
+/// bytes (PERSO-211).
 pub async fn fetch_raw_by_message_id(
     session: &mut ImapSession,
     mailbox: &str,
     message_id: &str,
-) -> Result<Option<(u32, Vec<u8>, FetchedEmail)>> {
+) -> Result<Option<(u32, Vec<u8>, FetchedEmail, Option<String>)>> {
+    let gmail = session.get_ref().offers_gmail();
     session.select(mailbox).await.map_err(|e| {
         anyhow!(
             "Failed to select mailbox '{}': {}",
@@ -253,7 +330,7 @@ pub async fn fetch_raw_by_message_id(
         // One UID per command, so a `NO` is about this message; the others
         // the search found may still be the one.
         let partial = session
-            .uid_fetch_partial(&uid.to_string(), "(BODY.PEEK[] FLAGS)")
+            .uid_fetch_partial(&uid.to_string(), whole_message_items(gmail, false))
             .await
             .map_err(|e| {
                 anyhow!(
@@ -277,7 +354,12 @@ pub async fn fetch_raw_by_message_id(
                 continue;
             }
             email.flags = flags_of(msg);
-            return Ok(Some((uid, body_raw.to_vec(), email)));
+            return Ok(Some((
+                uid,
+                body_raw.to_vec(),
+                email,
+                conversation_of(gmail, msg),
+            )));
         }
     }
     // A copy the server would not send may be the one: that is its answer,
@@ -1108,7 +1190,8 @@ pub(crate) struct BodyChunk {
 }
 
 /// One chunk of a body pass: the bodies and flags of `uids`, in one
-/// `UID FETCH`, on a session that has `SELECT`ed their mailbox (PERSO-300).
+/// `UID FETCH`, on a session that has `SELECT`ed their mailbox (PERSO-300),
+/// and from a Gmail server each message's thread id ([`whole_message_items`]).
 ///
 /// Each response is turned into a [`FetchedMessage`] as it is read, so the chunk
 /// is held once and not twice, and a UID the answer does not carry is simply
@@ -1180,8 +1263,9 @@ struct SentBodies {
 }
 
 async fn fetch_bodies(session: &mut ImapSession, uids: &[u32]) -> Result<SentBodies> {
+    let gmail = session.get_ref().offers_gmail();
     let partial = session
-        .uid_fetch_partial(&compress_uid_set(uids), "(UID BODY.PEEK[] FLAGS)")
+        .uid_fetch_partial(&compress_uid_set(uids), whole_message_items(gmail, true))
         .await
         .map_err(|e| {
             anyhow!(
@@ -1194,11 +1278,11 @@ async fn fetch_bodies(session: &mut ImapSession, uids: &[u32]) -> Result<SentBod
         .into_iter()
         .filter_map(|mut msg| {
             let flags = flags_of(&msg);
-            Some(FetchedMessage::raw(
-                i64::from(msg.uid?),
-                msg.body.take()?,
-                flags,
-            ))
+            let conversation = conversation_of(gmail, &msg);
+            Some(
+                FetchedMessage::raw(i64::from(msg.uid?), msg.body.take()?, flags)
+                    .with_conversation(conversation),
+            )
         })
         .collect();
     Ok(SentBodies {

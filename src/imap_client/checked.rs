@@ -47,6 +47,10 @@ pub(crate) struct FetchResponse {
     pub header: Option<Vec<u8>>,
     /// `BODY[]`, when asked.
     pub body: Option<Vec<u8>>,
+    /// `X-GM-THRID`, the id of the Gmail thread the message is in, when
+    /// asked of a Gmail server that names one (PERSO-211). `async-imap`'s
+    /// `Fetch` has no accessor for it; `imap-proto` parses it.
+    pub gmail_thread: Option<u64>,
 }
 
 impl FetchResponse {
@@ -72,6 +76,7 @@ impl FetchResponse {
             match attribute {
                 AttributeValue::Uid(uid) => out.uid = Some(*uid),
                 AttributeValue::ModSeq(modseq) => out.modseq = Some(*modseq),
+                AttributeValue::GmailThrId(thread) => out.gmail_thread = Some(*thread),
                 AttributeValue::Flags(flags) => {
                     out.flags = flags.iter().map(|flag| flag.to_string()).collect();
                 }

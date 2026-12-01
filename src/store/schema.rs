@@ -417,11 +417,12 @@ pub const THREAD_INDEX: &str = "messages_thread";
 /// them (#0142).
 pub const THREAD_MAILBOX_INDEX: &str = "messages_thread_mailbox";
 
-/// Name of the index that finds the rows of one Graph conversation.
+/// Name of the index that finds the rows of one server conversation.
 ///
-/// Ingest asks it for the thread of a Graph message whose `In-Reply-To` and
-/// `References` resolve to no stored row (PERSO-147): the rows that share its
-/// `conversationId` already have one. It covers
+/// Ingest asks it for the thread of a Graph or Gmail message whose
+/// `In-Reply-To` and `References` resolve to no stored row (PERSO-147,
+/// PERSO-211): the rows that share its `conversationId` or its Gmail thread
+/// id already have one. It covers
 /// `messages.conversation_id`, an additive column, so it is created after
 /// [`ensure_additive_columns`] has run.
 pub const CONVERSATION_INDEX: &str = "messages_conversation";
@@ -512,14 +513,29 @@ pub fn ensure_additive_indexes(conn: &Connection) -> Result<()> {
 /// migrate, and a version bump, which makes an existing store unusable until
 /// it is rebuilt from the server, would buy nothing.
 ///
-/// `messages.conversation_id` is Graph's `conversationId` (PERSO-147), the
-/// second threading signal after `In-Reply-To` and `References`. `NULL` means
-/// nobody asked the server: an IMAP row, a row the outbox wrote, or a Graph
-/// row an older build ingested. The empty string means the server was asked
-/// and named no conversation. The Graph re-thread
-/// ([`crate::ingest::rethread_candidates`]) reads that distinction, so a Graph
-/// row an older build wrote is re-threaded once and never again; a bump would
-/// instead have dropped every store and re-downloaded every body.
+/// `messages.conversation_id` is the server's own id of the conversation a
+/// message is in, the second threading signal after `In-Reply-To` and
+/// `References`: Graph's `conversationId` as Graph spells it (PERSO-147), and
+/// on an IMAP server that offers `X-GM-EXT-1` Gmail's `X-GM-THRID`, an
+/// unsigned 64-bit number, in decimal (PERSO-211), the form Gmail's IMAP
+/// answers it in and the one `X-GM-THRID` takes as a search key. It is
+/// compared within one account only, so the two spellings never meet. `NULL`
+/// means nobody asked the server: a row of an IMAP server that is not Gmail,
+/// a row the outbox wrote, or a Graph or Gmail row an older build ingested.
+/// The empty string means the server was asked and named no conversation. For
+/// Gmail that is a defensive case, Google's documentation showing a thread
+/// id on every message: a whole message answered without the attribute, and
+/// a row the re-thread asked about whose UID no answer gave a thread id for.
+/// That UID is one the server held no more, or one the mailbox's current
+/// numbering never gave the row's message (a row left on its old UID by a
+/// pass over a renumbered mailbox), so on a Gmail row the empty string is no
+/// last word: a later download of the message that brings an id makes the
+/// row `NULL` again ([`crate::ingest::rethread_candidates_by_uid`]). The
+/// re-threads ([`crate::ingest::rethread_candidates`] for Graph,
+/// [`crate::ingest::rethread_candidates_by_uid`] for Gmail) read that
+/// distinction, so a row an older build wrote is asked about until it has
+/// been re-threaded or settled and not on every pass; a bump would instead
+/// have dropped every store and re-downloaded every body.
 ///
 /// `message_blobs.content_id` and `message_blobs.is_inline` describe an
 /// `attachment` reference (PERSO-165): the part's `Content-ID`, normalised

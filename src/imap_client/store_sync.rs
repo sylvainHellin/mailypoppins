@@ -23,7 +23,8 @@ use anyhow::{anyhow, Result};
 use log::{info, warn};
 
 use super::fetch::{
-    fetch_body_chunk_on_session, list_mailbox_on_session, stop_before_chunk, BodyPlan,
+    fetch_body_chunk_on_session, fetch_thread_ids_on_session, list_mailbox_on_session,
+    stop_before_chunk, BodyPlan,
 };
 use super::pool::{self, PooledSession};
 use crate::config::ImapConfig;
@@ -31,7 +32,7 @@ use crate::ingest::KnownUids;
 use crate::store::{BlobStore, Store};
 use crate::sync::engine::{run_sync_guarded, SyncRun};
 use crate::sync::{
-    BodyBatch, MailboxListing, ObservationSink, Stop, SyncBackend, SyncResult, SyncTarget,
+    BodyBatch, Finish, MailboxListing, ObservationSink, Stop, SyncBackend, SyncResult, SyncTarget,
 };
 use crate::timing::TimingSpan;
 
@@ -242,6 +243,137 @@ impl SyncBackend for ImapBackend<'_> {
             }
         }
     }
+
+    /// Give the rows of a Gmail mailbox stored without a thread id theirs,
+    /// and re-thread them (PERSO-211); nothing on any other server, and
+    /// nothing once the pass stops here.
+    async fn finish_target(&mut self, index: usize, finish: &Finish<'_>) {
+        if finish.stopped {
+            return;
+        }
+        if let Some(pass) = self.passes.get(index).and_then(Option::as_ref) {
+            rethread_stored(self.config, &pass.plan, finish).await;
+        }
+    }
+}
+
+/// How many rows one command of the Gmail re-thread asks about, each named
+/// by its UID: what bounds the command's length and the answer held in
+/// memory on a mailbox of any size.
+const RETHREAD_CHUNK: usize = 1_000;
+
+/// Give the rows of the mailbox `plan` listed that were stored without a
+/// Gmail thread id the one the server holds, and re-thread them as the Graph
+/// pass re-threads its own ([`crate::ingest::rethread_rows_by_id`], PERSO-211).
+///
+/// A no-op on a server that did not offer Gmail's extensions, which is asked
+/// nothing, and on a mailbox with no row owed: a whole-message fetch writes
+/// the id of every row it inserts, so the candidates are the rows stored
+/// before the fix ([`crate::ingest::rethread_candidates_by_uid`]). The first
+/// pass over a mailbox asks about all of them and leaves none, each given
+/// its id or settled. A later pass asks again only about a row a download
+/// has since made owed: one bound to a new UID while still unasked, or one
+/// settled by a UID that did not name its message and downloaded since with
+/// a thread id. That is one small command in the pass that downloaded the
+/// message, and none in a pass that downloaded nothing of the kind. A
+/// failure is logged and leaves the candidates for the next pass.
+async fn rethread_stored(config: &ImapConfig, plan: &BodyPlan, finish: &Finish<'_>) {
+    if pool::offers_gmail(config) != Some(true) {
+        return;
+    }
+    let (store, account) = (finish.store, finish.account);
+    let mailbox = finish.target.role.as_str();
+    let owed = match crate::ingest::rethread_candidates_by_uid(store, account, mailbox) {
+        Ok(owed) if owed.is_empty() => return,
+        Ok(owed) => owed,
+        Err(e) => {
+            warn!("Could not list the rows of '{mailbox}' owed a re-thread: {e:#}");
+            return;
+        }
+    };
+    let mut uids: Vec<u32> = owed.iter().map(|(uid, _)| *uid).collect();
+    uids.sort_unstable();
+    let threads = match fetch_thread_ids(config, plan, &uids).await {
+        Ok(threads) => threads,
+        Err(e) => {
+            warn!(
+                "Gmail re-thread of '{mailbox}' skipped this pass, {} row(s) still owed: {e:#}",
+                owed.len()
+            );
+            return;
+        }
+    };
+    // By row: each was asked about by its own UID, and two copies of one
+    // Message-ID may sit in two Gmail threads.
+    let mut hints = std::collections::HashMap::new();
+    let mut candidates = Vec::with_capacity(owed.len());
+    for (uid, candidate) in owed {
+        if let Some(thread) = threads.get(&uid) {
+            hints.insert(
+                candidate.row_id,
+                crate::ingest::ThreadHints {
+                    conversation_id: Some(thread.to_string()),
+                    ..crate::ingest::ThreadHints::default()
+                },
+            );
+        }
+        candidates.push(candidate);
+    }
+    // Every command answered, so a UID none of them gave a thread id is one
+    // the server no longer holds, holds and names no thread for, or never
+    // gave this row's message under its current numbering. The row is
+    // settled either way, and a later download of its message unsettles it.
+    match crate::ingest::rethread_rows_by_id(store, account, &candidates, &hints, true) {
+        Ok(tally) => info!(
+            "Gmail re-thread of '{mailbox}': {} of {} row(s) given their thread id, {} moved \
+             to another conversation, {} the server gave no thread id for",
+            tally.updated,
+            candidates.len(),
+            tally.merged,
+            tally.settled,
+        ),
+        Err(e) => warn!("Gmail re-thread of '{mailbox}' failed: {e:#}"),
+    }
+}
+
+/// The Gmail thread id of each of `uids` (ascending) the mailbox of `plan`
+/// still holds and Gmail names a thread for, asked [`RETHREAD_CHUNK`] rows
+/// at a time on a pooled session.
+///
+/// An error when the session did not offer Gmail's extensions itself, or the
+/// mailbox was renumbered since the listing: its UIDs would name other
+/// messages.
+async fn fetch_thread_ids(
+    config: &ImapConfig,
+    plan: &BodyPlan,
+    uids: &[u32],
+) -> Result<std::collections::HashMap<u32, u64>> {
+    let mut pooled = pool::checkout(config).await?;
+    if !pooled.session().get_ref().offers_gmail() {
+        return Err(anyhow!("the server no longer offers Gmail's extensions"));
+    }
+    let selected = pooled.session().select(&plan.mailbox).await.map_err(|e| {
+        anyhow!(
+            "Failed to select mailbox '{}': {}",
+            plan.mailbox,
+            crate::imap_client::words::server_words(&e)
+        )
+    });
+    let selected = pooled.check(selected)?;
+    if selected.uid_validity != plan.uid_validity {
+        return Err(anyhow!(
+            "'{}' changed its UIDVALIDITY from {:?} to {:?} since it was listed",
+            plan.mailbox,
+            plan.uid_validity,
+            selected.uid_validity
+        ));
+    }
+    let mut threads = std::collections::HashMap::new();
+    for chunk in uids.chunks(RETHREAD_CHUNK) {
+        let fetched = fetch_thread_ids_on_session(pooled.session(), chunk).await;
+        threads.extend(pooled.check(fetched)?);
+    }
+    Ok(threads)
 }
 
 /// Borrow and `SELECT` the pass's session if it has none yet, then download

@@ -415,6 +415,9 @@ pub enum ResolvedCopy {
         uid: u32,
         raw: Vec<u8>,
         email: Box<crate::parse::FetchedEmail>,
+        /// The copy's conversation id as ingest stores it, Gmail's thread
+        /// id ([`super::fetch::conversation_of`], PERSO-211).
+        conversation_id: Option<String>,
     },
     /// The folder holds no copy under the `Message-ID`.
     Gone,
@@ -455,13 +458,21 @@ async fn fetch_resolved_on_session(
         Resolved::Gone => return Ok(ResolvedCopy::Gone),
         Resolved::Missed { .. } => return Ok(ResolvedCopy::Unsettled),
     };
+    let gmail = session.get_ref().offers_gmail();
     let fetched = session
-        .uid_fetch_checked(&uid.to_string(), "(UID BODY.PEEK[] FLAGS)")
+        .uid_fetch_checked(
+            &uid.to_string(),
+            super::fetch::whole_message_items(gmail, true),
+        )
         .await
         .map_err(|e| anyhow!("Failed to fetch email: {}", super::words::server_words(&e)))?;
     let wanted = super::search::normalize_message_id(message_id).to_string();
     for msg in fetched.iter().filter(|msg| msg.uid == Some(uid)) {
-        let raw = msg.body().unwrap_or_default();
+        // A `FETCH` of this UID without the bytes is a flag update the
+        // server sent unasked (RFC 3501 7.4.2), not the copy.
+        let Some(raw) = msg.body() else {
+            continue;
+        };
         let Some(mut email) = crate::parse::parse_rfc822_to_fetched_email(raw) else {
             continue;
         };
@@ -479,6 +490,7 @@ async fn fetch_resolved_on_session(
             uid,
             raw: raw.to_vec(),
             email: Box::new(email),
+            conversation_id: super::fetch::conversation_of(gmail, msg),
         });
     }
     Ok(ResolvedCopy::Gone)
