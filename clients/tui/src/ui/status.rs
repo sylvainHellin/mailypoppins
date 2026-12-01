@@ -503,6 +503,55 @@ mod tests {
         }
     }
 
+    /// The app after `keys`, each a bare character.
+    fn typed(mut app: App, keys: &str) -> App {
+        for c in keys.chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app
+    }
+
+    /// Every input that takes the keys ahead of the panes without being an
+    /// overlay, armed: the mail filter, the jump-to-date prompt of the Mail
+    /// and the Calendar view, the attach-file prompt, the note prompt on its
+    /// presets and on its text, and the contacts search.
+    fn text_inputs() -> Vec<(&'static str, App)> {
+        vec![
+            ("mail filter", typed(gf::mail_fixture(), "fm")),
+            ("jump to date", gf::mail_view_jump_date_prompt_app()),
+            ("calendar jump to date", typed(gf::calendar_fixture(), "gt")),
+            ("attach file", gf::drafts_view_attach_prompt_app()),
+            ("note presets", gf::mail_view_note_prompt_app()),
+            ("note text", typed(gf::mail_view_note_prompt_app(), " ")),
+            ("contacts search", typed(gf::contacts_fixture(), "/")),
+        ]
+    }
+
+    /// While a text input holds the keyboard, Space is a character of the
+    /// text and changes no view, so the hint bar names no view key.
+    #[test]
+    fn a_text_input_that_holds_the_keyboard_shows_no_view_key() {
+        let mut wrong = Vec::new();
+        for (name, mut app) in text_inputs() {
+            let view = app.view;
+            let row = hint_row(&mut app);
+            if row.contains("Space") {
+                wrong.push(format!("{name}: {}", row.trim_end()));
+            }
+            // What Space does there: it arms no leader and leaves the view.
+            for key in [' ', 'c'] {
+                app.handle_key(KeyEvent::from(KeyCode::Char(key)));
+                assert_eq!(app.pending_prefix(), None, "{name}: {key:?} arms a leader");
+                assert_eq!(app.view, view, "{name}: {key:?} changes the view");
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "view keys beside an input that takes Space:\n{}",
+            wrong.join("\n")
+        );
+    }
+
     /// The Calendar view with the event card open on the cursor's event.
     fn card_app(cursor: usize, edit: impl FnOnce(&mut App)) -> App {
         let mut app = gf::calendar_fixture();
