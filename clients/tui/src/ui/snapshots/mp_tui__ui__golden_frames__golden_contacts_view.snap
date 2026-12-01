@@ -41,9 +41,9 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 35 |││                                       ││                                                                           ││
 36 |││                                       ││                                                                           ││
 37 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-38 |│  CONTACTS   j/k Navigate contacts  / Fuzzy search  Enter / n Compose  v Send vCard  c Copy email  r Refresh          │
+38 |│  CONTACTS   j/k Navigate contacts  / Fuzzy search  Enter / n Compose  v Send vCard …         Space m/a Mail/Calendar │
 39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 02 |bold@43..57
 03 |bg:surface+fg:selection+bold@2..41
-38 |bold@2..12 bold@14..17 bold@37..38 bold@53..62 bold@72..73 bold@86..87 bold@100..101
+38 |bold@2..12 bold@14..17 bold@37..38 bold@53..62 bold@72..73 bold@95..104

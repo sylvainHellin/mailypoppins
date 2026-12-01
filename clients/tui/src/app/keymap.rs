@@ -941,37 +941,47 @@ pub static KEYMAP: &[KeyBinding] = &[
         false,
     ),
     // View switcher leader (#0033): Space opens the leader, then m/c/a picks a
-    // view. Manual (view-agnostic) so it works from every pane and view.
+    // view. Manual (view-agnostic) so it works from every pane and view. The
+    // short labels are the names the hint bar gives the views (PERSO-361).
     leader(' ', KeyCtx::Global, KeyAction::Manual),
-    row(
-        "Space m",
-        Chord::Char('m'),
-        Some(' '),
-        KeyCtx::Global,
-        Guard::None,
-        KeyAction::SwitchView,
-        "Switch to Mail view",
-        true,
+    short(
+        row(
+            "Space m",
+            Chord::Char('m'),
+            Some(' '),
+            KeyCtx::Global,
+            Guard::None,
+            KeyAction::SwitchView,
+            "Switch to Mail view",
+            true,
+        ),
+        "Mail",
     ),
-    row(
-        "Space c",
-        Chord::Char('c'),
-        Some(' '),
-        KeyCtx::Global,
-        Guard::None,
-        KeyAction::SwitchView,
-        "Switch to Contacts view",
-        true,
+    short(
+        row(
+            "Space c",
+            Chord::Char('c'),
+            Some(' '),
+            KeyCtx::Global,
+            Guard::None,
+            KeyAction::SwitchView,
+            "Switch to Contacts view",
+            true,
+        ),
+        "Contacts",
     ),
-    row(
-        "Space a",
-        Chord::Char('a'),
-        Some(' '),
-        KeyCtx::Global,
-        Guard::None,
-        KeyAction::SwitchView,
-        "Switch to Calendar view",
-        true,
+    short(
+        row(
+            "Space a",
+            Chord::Char('a'),
+            Some(' '),
+            KeyCtx::Global,
+            Guard::None,
+            KeyAction::SwitchView,
+            "Switch to Calendar view",
+            true,
+        ),
+        "Calendar",
     ),
     // -- MESSAGE (list, headers, body) ------------------------------------
     // Actions on the current message, live in all three reading panes so
@@ -2140,6 +2150,14 @@ pub fn hint_bindings(ctx: KeyCtx) -> impl Iterator<Item = &'static KeyBinding> {
     })
 }
 
+/// The rows that change the view (`Space m/c/a`), in table order: the keys
+/// the hint bar ends on.
+pub fn view_switch_bindings() -> impl Iterator<Item = &'static KeyBinding> {
+    KEYMAP
+        .iter()
+        .filter(|kb| kb.action == KeyAction::SwitchView)
+}
+
 /// Continuations of leader `prefix` live in `ctx` (for the pending-prefix hint
 /// bar), in table order.
 pub fn prefix_continuations(
@@ -2333,8 +2351,10 @@ mod tests {
         }
     }
 
-    /// No line of hints can exceed the golden 120-column width, which is what
-    /// used to make ratatui clip the last binding mid-word (#0078).
+    /// No context's own hints exceed the golden 120-column width behind the
+    /// widest badge, which is what used to make ratatui clip the last binding
+    /// mid-word (#0078). The view keys the bar ends on come on top, and the
+    /// renderer drops whole hints for them.
     #[test]
     fn every_contexts_hint_row_fits_the_golden_width_after_the_short_labels() {
         for ctx in [
@@ -2359,7 +2379,7 @@ mod tests {
                 width += usize::from(i > 0) * 2 + kb.keys.len() + 1 + kb.hint_label().len();
             }
             // `List` is still over budget at 120 and is truncated cleanly by
-            // the renderer; every other context now fits outright.
+            // the renderer; every other context fits.
             if ctx != KeyCtx::List {
                 assert!(width <= 120, "{ctx:?} hint row is {width} columns");
             }
@@ -2543,6 +2563,23 @@ mod tests {
                     .any(|kb| matches!(kb.chord, Chord::PrefixLeader(p) if p == leader)),
                 "the bare {leader:?} leader must be a first-class chord row"
             );
+        }
+    }
+
+    /// The hint bar merges the view rows behind the leader word they share
+    /// and tells the view the user is in by its chord, so each view has one
+    /// row, `Space` and its switch key, with a short name.
+    #[test]
+    fn each_view_has_one_space_row_with_a_short_name() {
+        let rows: Vec<_> = view_switch_bindings().collect();
+        assert_eq!(rows.len(), crate::app::View::ALL.len());
+        for (kb, view) in rows.iter().zip(crate::app::View::ALL) {
+            let key = view.switch_key();
+            assert_eq!(kb.chord, Chord::Char(key), "{:?}", kb.keys);
+            assert_eq!(kb.prefix, Some(' '), "{:?}", kb.keys);
+            assert_eq!(kb.keys, format!("Space {key}"));
+            assert!(!kb.short.is_empty(), "{:?} has no short name", kb.keys);
+            assert!(kb.desc.contains(kb.short), "{:?}: {:?}", kb.keys, kb.short);
         }
     }
 

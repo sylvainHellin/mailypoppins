@@ -6,7 +6,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use super::super::app::{hint_bindings, App, KeyAction, KeyCtx, Overlay, View};
+use super::super::app::{
+    hint_bindings, view_switch_bindings, App, Chord, KeyAction, KeyCtx, Overlay, View,
+};
 use super::super::theme;
 use super::util::display_width;
 
@@ -22,11 +24,12 @@ type Hint = (&'static str, Cow<'static, str>);
 /// badge plus the next valid keystrokes for the current context, all derived
 /// from `KEYMAP`. When a leader prefix is pending it shows that prefix's
 /// continuations instead, making the previously-invisible leader
-/// discoverable (Space -> the `m/c/a` view switch; `g` -> `gm`, `gt`). The event
-/// card's keys depend on its event, so they come from the card rather than
-/// `KEYMAP` (PERSO-270). Overlay contexts with their own inline chips
+/// discoverable (Space -> the `m/c/a` view switch; `g` -> `gm`, `gt`). The
+/// event card's keys depend on its event, so they come from the card rather
+/// than `KEYMAP` (PERSO-270). Overlay contexts with their own inline chips
 /// (confirm, pickers, compose, ...) render no hint bar (`key_context()`
-/// returns `None`).
+/// returns `None`). The line ends on the keys that change the view
+/// ([`view_hint`]), the only place the other views are named.
 pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     let bg = theme::active().bg;
     // The panes' background, so the bottom of the screen does not read as a
@@ -109,8 +112,9 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         // Calendar. Pane contexts (Contacts list) are unaffected.
         let off_mail = app.view != View::Mail;
         // The reminder badge takes the room of the Calendar view's `a/d/w
-        // Layout` pair, so `c Calendars` and `n New` still fit a 100-column
-        // terminal; the help overlay keeps the layout keys.
+        // Layout` pair, so `c Calendars` and `n New` fit the terminal that
+        // holds every hint without a reminder; the help overlay keeps the
+        // layout keys.
         let crowded = ctx == KeyCtx::Calendar && !app.reminders.is_empty();
         let mut hs: Vec<(&str, Cow<str>)> = hint_bindings(ctx)
             .filter(|kb| !(off_mail && ctx == KeyCtx::Global && !kb.action.is_view_agnostic()))
@@ -159,18 +163,42 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         spans.push(Span::styled(" ", Style::default().bg(bg)));
     }
 
+    let key_style = Style::default()
+        .fg(theme::active().accent)
+        .bg(bg)
+        .add_modifier(Modifier::BOLD);
+    let label_style = Style::default().fg(theme::active().text_muted).bg(bg);
+    let total = usize::from(inner.width);
+
+    // The view keys close the line where Space changes the view: in a pane,
+    // with no leader pending. The hints give way to them, and a line too
+    // short for them beside the badge shows none, where a clipped one would
+    // name half a view.
+    let view = view_hint(app)
+        .filter(|_| pending.is_none() && matches!(app.overlay, Overlay::None))
+        .map(|(keys, label)| {
+            let width = display_width(&keys) + 1 + display_width(&label);
+            (keys, label, width)
+        })
+        .filter(|(_, _, width)| used + width <= total);
+    // The room of the hints: the line, less the view keys and the two cells
+    // that set them apart.
+    let room = match &view {
+        Some((_, _, width)) => total.saturating_sub(width + 2),
+        None => total,
+    };
+
     // Drop whole `keys` + label pairs that do not fit and mark the cut with an
     // ellipsis, rather than letting ratatui clip the last one mid-word
     // (#0078). The help overlay (`?`) still lists every binding in full, so
     // nothing dropped here is unreachable.
-    let total = usize::from(inner.width);
     let mut truncated = false;
     for (i, (keys, label)) in hints.iter().enumerate() {
         let sep = usize::from(i > 0) * 2;
         let width = sep + display_width(keys) + 1 + display_width(label);
         // The ellipsis needs a cell of its own unless this is the last pair.
         let reserve = if i + 1 == hints.len() { 0 } else { 2 };
-        if used + width + reserve > total {
+        if used + width + reserve > room {
             truncated = true;
             break;
         }
@@ -178,28 +206,44 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         if i > 0 {
             spans.push(Span::styled("  ", Style::default().bg(bg)));
         }
-        spans.push(Span::styled(
-            *keys,
-            Style::default()
-                .fg(theme::active().accent)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ));
+        spans.push(Span::styled(*keys, key_style));
         spans.push(Span::styled(" ", Style::default().bg(bg)));
-        spans.push(Span::styled(
-            label.clone(),
-            Style::default().fg(theme::active().text_muted).bg(bg),
-        ));
+        spans.push(Span::styled(label.clone(), label_style));
     }
-    if truncated {
-        spans.push(Span::styled(
-            " …",
-            Style::default().fg(theme::active().text_muted).bg(bg),
-        ));
+    // No hint before it reserved the ellipsis its cells when the first one
+    // is the one cut.
+    if truncated && used + 2 <= room {
+        used += 2;
+        spans.push(Span::styled(" …", label_style));
+    }
+    if let Some((keys, label, width)) = view {
+        let gap = total.saturating_sub(used + width);
+        spans.push(Span::styled(" ".repeat(gap), Style::default().bg(bg)));
+        spans.push(Span::styled(keys, key_style));
+        spans.push(Span::styled(" ", Style::default().bg(bg)));
+        spans.push(Span::styled(label, label_style));
     }
 
     let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
     frame.render_widget(bar, inner);
+}
+
+/// The keys that change the view, as the one hint the bar ends on: the
+/// `KEYMAP` rows of the views the user is not in, merged behind the leader
+/// they share as `h/l Day/week` merges two keys (`Space c/a
+/// Contacts/Calendar` in the Mail view).
+fn view_hint(app: &App) -> Option<(String, String)> {
+    let current = Chord::Char(app.view.switch_key());
+    let rows: Vec<_> = view_switch_bindings()
+        .filter(|kb| kb.chord != current)
+        .collect();
+    let (leader, _) = rows.first()?.keys.rsplit_once(' ')?;
+    let keys: Vec<&str> = rows
+        .iter()
+        .map(|kb| kb.keys.rsplit_once(' ').map_or(kb.keys, |(_, key)| key))
+        .collect();
+    let labels: Vec<&str> = rows.iter().map(|kb| kb.hint_label()).collect();
+    Some((format!("{leader} {}", keys.join("/")), labels.join("/")))
 }
 
 /// `label` with its first letter in upper case.
@@ -309,9 +353,11 @@ mod tests {
 
     type Fixture = fn() -> App;
 
-    /// Each view with what its hint bar ends on, the keys to the other two
+    /// A view with what its hint bar ends on, the keys to the other two
     /// views, and where each of those keys leads.
-    const VIEW_KEYS: [(Fixture, &str, [(char, View); 2]); 3] = [
+    type ViewKeys = (Fixture, &'static str, [(char, View); 2]);
+
+    const VIEW_KEYS: [ViewKeys; 3] = [
         (
             gf::mail_fixture,
             "Space c/a Contacts/Calendar",

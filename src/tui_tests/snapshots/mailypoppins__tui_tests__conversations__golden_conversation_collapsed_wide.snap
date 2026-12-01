@@ -41,8 +41,8 @@ expression: wide
 35 |││                                                                                                                    ││
 36 |││                                                                                                                    ││
 37 |│╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
-38 |│  MAIL ZOOM   j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back   │
+38 |│  MAIL ZOOM   j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …    Space c/a Contacts/Calendar │
 39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 03 |bg:surface+fg:selection+bold@2..118
-38 |bold@2..13 bold@15..18 bold@29..30 bold@39..44 bold@56..61 bold@68..69 bold@78..79 bold@87..88 bold@98..99 bold@108..111
+38 |bold@2..13 bold@15..18 bold@29..30 bold@39..44 bold@56..61 bold@68..69 bold@78..79 bold@91..100
