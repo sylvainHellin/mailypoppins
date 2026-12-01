@@ -1,0 +1,494 @@
+# Mails below the pass limit of the meta stripping, each with the rendition
+# `inject_csp_meta` made of it at commit 307d2565, before PERSO-354.
+# `in  ` is the mail and `out ` the rendition, which that commit gave both
+# settings of remote_images alike but for the policy tag, written `{policy}`.
+# `\n`, `\t` and `\s` stand for a line feed, a tab and a space.
+# No `out ` line is edited by hand or written by a later commit:
+# test_inject_csp_meta_gives_what_main_gave_below_the_pass_limit in
+# src/parse.rs says how they are produced.
+
+# A refresh tag: case, quotes, attribute order, whitespace
+in  <html><head><meta http-equiv="refresh" content="0;url=https://evil.tld/"><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><META CONTENT='0; URL=https://evil.tld/' HTTP-EQUIV='Refresh'><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><meta content="1;url=https://evil.tld/?a>b" http-equiv=refresh /><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><meta/http-equiv = " refresh " content="0"><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><MeTa HtTp-EqUiV=ReFrEsH CoNtEnT=0><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><meta http-equiv \t=\n refresh content = "0;url=https://evil.example/"><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><meta\nhttp-equiv=refresh\ncontent=0;url=https://evil.example/\n><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><meta http-equiv='refresh'content='0'><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><meta http-equiv="refresh"/><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><meta http-equiv=x http-equiv=refresh><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><meta http-equiv=refresh http-equiv=x><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <html><head><meta name=a http-equiv=refresh content=0 name=b><title>t</title></head><body>hi</body></html>
+out {policy}<html><head><title>t</title></head><body>hi</body></html>
+in  <p>hi</p><meta http-equiv=refresh content=0;url=https://evil.example/
+out {policy}<p>hi</p>
+in  <p>hi</p><meta http-equiv=refresh
+out {policy}<p>hi</p>
+in  <p>hi</p><meta http-equiv="refresh
+out {policy}<p>hi</p>
+in  <meta http-equiv=refresh><meta http-equiv=refresh><p>a</p><META HTTP-EQUIV=REFRESH>
+out {policy}<p>a</p>
+
+# A stray quote in an unquoted value or in a name
+in  <head><meta content=0;url=https://evil.example/?a"b http-equiv=refresh></head><p>hi</p>
+out {policy}<head></head><p>hi</p>
+in  <head><meta content=0;url=https://evil.example/?a'b http-equiv=refresh></head><p>hi</p>
+out {policy}<head></head><p>hi</p>
+in  <head><meta a"b http-equiv=refresh content=0;url=https://evil.example/></head><p>hi</p>
+out {policy}<head></head><p>hi</p>
+in  <head><meta a'b=c"d http-equiv=refresh></head><p>hi</p>
+out {policy}<head></head><p>hi</p>
+in  <head><meta content=a"b c="d http-equiv=refresh"></head><p>hi</p>
+out {policy}<head><meta content=a"b c="d http-equiv=refresh"></head><p>hi</p>
+in  <head><meta http-equiv=refresh" content=0></head><p>hi</p>
+out {policy}<head><meta http-equiv=refresh" content=0></head><p>hi</p>
+in  <head><meta http-equiv="refresh"x content=0></head><p>hi</p>
+out {policy}<head></head><p>hi</p>
+
+# The http-equiv value written with character references
+in  <meta http-equiv="&#114;efresh" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv='&#x52;efresh' content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv=&#82;efresh content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv="&#0000114efresh" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv="&Tab;r&#101;fresh&NewLine;" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv=&#x72;&#x65;&#x66;&#x72;&#x65;&#x73;&#x68; content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv=&#X52;EFRESH content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv=refres&#104 content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv="&#9;refresh&#10;" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv="&nbsp;refresh&nbsp;" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv=&quot;refresh&quot; content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv=&quot;refresh&quot; content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="&amp;#114;efresh" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="&amp;#114;efresh" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="&#0;refresh" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="&#0;refresh" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="&#xD800;refresh" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="&#xD800;refresh" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="&#99999999999;refresh" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="&#99999999999;refresh" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="&bogus;refresh" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="&bogus;refresh" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="&refresh" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="&refresh" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="refresh&" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="refresh&" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="refresh&#" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="refresh&#" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="refresh&#x" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="refresh&#x" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="&lt;refresh&gt;" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="&lt;refresh&gt;" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="re&#32;fresh" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<meta http-equiv="re&#32;fresh" content="0;url=https://evil.tld/"><p>a</p>
+in  <meta http-equiv="refresh&#32;" content="0;url=https://evil.tld/"><p>a</p>
+out {policy}<p>a</p>
+
+# Meta tags that are no refresh tag
+in  <head><meta name="viewport" content="width=device-width"></head>
+out {policy}<head><meta name="viewport" content="width=device-width"></head>
+in  <head><meta http-equiv="content-type" content="text/html; charset=utf-8"></head>
+out {policy}<head><meta http-equiv="content-type" content="text/html; charset=utf-8"></head>
+in  <head><meta charset="utf-8"><meta name="x" content="refresh"><p>refresh me</p></head>
+out {policy}<head><meta charset="utf-8"><meta name="x" content="refresh"><p>refresh me</p></head>
+in  <head><metadata http-equiv=refresh></head>
+out {policy}<head><metadata http-equiv=refresh></head>
+in  <head><metahttp-equiv=refresh></head>
+out {policy}<head><metahttp-equiv=refresh></head>
+in  <head><meta http-equiv/=refresh></head>
+out {policy}<head><meta http-equiv/=refresh></head>
+in  <head>< meta http-equiv=refresh></head>
+out {policy}<head>< meta http-equiv=refresh></head>
+in  <head><meta http-equiv=refreshx></head>
+out {policy}<head><meta http-equiv=refreshx></head>
+in  <head><meta http-equiv=xrefresh></head>
+out {policy}<head><meta http-equiv=xrefresh></head>
+in  <head><meta http-equiv="re fresh"></head>
+out {policy}<head><meta http-equiv="re fresh"></head>
+in  <head><meta http-equiv=>refresh></head>
+out {policy}<head><meta http-equiv=>refresh></head>
+in  <head><meta http-equiv refresh></head>
+out {policy}<head><meta http-equiv refresh></head>
+in  <head><meta http-equiv></head>
+out {policy}<head><meta http-equiv></head>
+in  <head><meta></head>
+out {policy}<head><meta></head>
+in  <head><meta/></head>
+out {policy}<head><meta/></head>
+in  <head><meta</head>
+out {policy}<head><meta</head>
+in  <head><meta </head>
+out {policy}<head><meta </head>
+in  <head><META</head>
+out {policy}<head><META</head>
+in  <head><meta data-http-equiv="refresh"></head>
+out {policy}<head><meta data-http-equiv="refresh"></head>
+in  <head><meta http-equiv="Refresh-Policy"></head>
+out {policy}<head><meta http-equiv="Refresh-Policy"></head>
+in  <head></meta http-equiv=refresh></head>
+out {policy}<head></meta http-equiv=refresh></head>
+
+# A CSP tag: case, quotes, whitespace, and the spellings that are none
+in  <html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><META HTTP-EQUIV='content-security-policy' CONTENT='default-src *'></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy" content="default-src *"/></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy" content="default-src *" /></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><meta\thttp-equiv =\n'Content-Security-Policy'\n content = "default-src *"\n></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><meta  http-equiv="Content-Security-Policy'  content='a"b'></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy" content="a>b<c"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy" content=""></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><Meta Http-Equiv="CONTENT-SECURITY-POLICY" Content='x'></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <html><head><meta http-equiv=Content-Security-Policy content="x"></head><body>hi</body></html>
+out {policy}<html><head><meta http-equiv=Content-Security-Policy content="x"></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy" content=x></head><body>hi</body></html>
+out {policy}<html><head><meta http-equiv="Content-Security-Policy" content=x></head><body>hi</body></html>
+in  <html><head><meta content="x" http-equiv="Content-Security-Policy"></head><body>hi</body></html>
+out {policy}<html><head><meta content="x" http-equiv="Content-Security-Policy"></head><body>hi</body></html>
+in  <html><head><meta/http-equiv="Content-Security-Policy" content="x"></head><body>hi</body></html>
+out {policy}<html><head><meta/http-equiv="Content-Security-Policy" content="x"></head><body>hi</body></html>
+in  <html><head><meta name="a" http-equiv="Content-Security-Policy" content="x"></head><body>hi</body></html>
+out {policy}<html><head><meta name="a" http-equiv="Content-Security-Policy" content="x"></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy" content="x" name="a"></head><body>hi</body></html>
+out {policy}<html><head><meta http-equiv="Content-Security-Policy" content="x" name="a"></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy"content="x"></head><body>hi</body></html>
+out {policy}<html><head><meta http-equiv="Content-Security-Policy"content="x"></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy-Report-Only" content="x"></head><body>hi</body></html>
+out {policy}<html><head><meta http-equiv="Content-Security-Policy-Report-Only" content="x"></head><body>hi</body></html>
+in  <html><head><meta http-equiv=" Content-Security-Policy" content="x"></head><body>hi</body></html>
+out {policy}<html><head><meta http-equiv=" Content-Security-Policy" content="x"></head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy" content="x</head><body>hi</body></html>
+out {policy}<html><head><meta http-equiv="Content-Security-Policy" content="x</head><body>hi</body></html>
+in  <html><head><meta http-equiv="Content-Security-Policy" content="x><p>a</p>"y"></head><body>hi</body></html>
+out {policy}<html><head><meta http-equiv="Content-Security-Policy" content="x><p>a</p>"y"></head><body>hi</body></html>
+in  <html><head><meta http-equiv='Content-Security-Policy' content='x">'></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
+in  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><p>a</p><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><p>b</p><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">
+out {policy}<p>a</p><p>b</p>
+in  <meta http-equiv=refresh><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><meta http-equiv=refresh><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><p>a</p>
+out {policy}<p>a</p>
+
+# Tags inside a comment, raw text, a template or an attribute value
+in  <!-- <meta name="x --> <meta http-equiv=refresh content=0;url=https://evil.example/> " -->
+out {policy}<!-- <meta name="x -->  " -->
+in  <!-- <meta http-equiv=refresh> --><p>a</p>
+out {policy}<!--  --><p>a</p>
+in  <!-- <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"> --><p>a</p>
+out {policy}<!--  --><p>a</p>
+in  <!--<head>--><head><meta http-equiv=refresh><script>alert(1)</script></head><body>hi</body>
+out {policy}<!--<head>--><head><script>alert(1)</script></head><body>hi</body>
+in  <noscript><meta http-equiv=refresh content=0;url=https://evil.example/></noscript><p>a</p>
+out {policy}<noscript></noscript><p>a</p>
+in  <template><meta http-equiv=refresh content=0;url=https://evil.example/></template><p>a</p>
+out {policy}<template></template><p>a</p>
+in  <textarea><meta http-equiv=refresh content=0;url=https://evil.example/></textarea><p>a</p>
+out {policy}<textarea></textarea><p>a</p>
+in  <title><meta http-equiv=refresh content=0;url=https://evil.example/></title><p>a</p>
+out {policy}<title></title><p>a</p>
+in  <style><meta http-equiv=refresh content=0;url=https://evil.example/></style><p>a</p>
+out {policy}<style></style><p>a</p>
+in  <script><meta http-equiv=refresh content=0;url=https://evil.example/></script><p>a</p>
+out {policy}<script></script><p>a</p>
+in  <xmp><meta http-equiv=refresh content=0;url=https://evil.example/></xmp><p>a</p>
+out {policy}<xmp></xmp><p>a</p>
+in  <svg><meta http-equiv=refresh content=0;url=https://evil.example/></svg><p>a</p>
+out {policy}<svg></svg><p>a</p>
+in  <noscript><meta http-equiv='Content-Security-Policy' content='default-src *'></noscript><p>a</p>
+out {policy}<noscript></noscript><p>a</p>
+in  <div title="<meta a='"> <meta http-equiv=refresh content=0;url=https://evil.example/>
+out {policy}<div title="<meta a='">\s
+in  <div title="<meta http-equiv=refresh>">a</div>
+out {policy}<div title="">a</div>
+in  <div title='<meta http-equiv="Content-Security-Policy" content="x">'>a</div>
+out {policy}<div title=''>a</div>
+in  <html data-x="<head>"><head><meta http-equiv=refresh></head></html>
+out {policy}<html data-x="<head>"><head></head></html>
+in  <a href="?<meta http-equiv=refresh>">a</a><img alt=<meta/http-equiv=refresh>
+out {policy}<a href="?">a</a><img alt=
+
+# A doctype, which the policy follows
+in  <!DOCTYPE html><html><head><meta http-equiv=refresh></head><body>hi</body></html>
+out <!DOCTYPE html>{policy}<html><head></head><body>hi</body></html>
+in  <!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><html><head></head><body>hi</body></html>
+out <!doctype html>{policy}<html><head></head><body>hi</body></html>
+in  <!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"></head><body>hi</body></html>
+out <!doctype html>{policy}<html><head></head><body>hi</body></html>
+in  \n \t<!DOCTYPE html>\n<html><meta http-equiv=refresh><body>hi</body></html>
+out \n \t<!DOCTYPE html>{policy}\n<html><body>hi</body></html>
+in  <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><head><meta http-equiv="Content-Security-Policy" content="default-src *" /></head></html>
+out <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">{policy}<html xmlns="http://www.w3.org/1999/xhtml"><head></head></html>
+in  <!DOCTYPE html
+out {policy}<!DOCTYPE html
+in  <!DOCTYPE html <meta http-equiv=refresh
+out {policy}<!DOCTYPE html\s
+in  <!doctype <meta http-equiv=refresh> html><p>a</p>
+out <!doctype  html>{policy}<p>a</p>
+in  <!doctype html <me<meta http-equiv=refresh>ta content=x><p>a</p>
+out <!doctype html <meta content=x>{policy}<p>a</p>
+in  <!doctype html><!doctype html><meta http-equiv=refresh>
+out <!doctype html>{policy}<!doctype html>
+in  <!-- a --><!DOCTYPE html><meta http-equiv=refresh><p>a</p>
+out {policy}<!-- a --><!DOCTYPE html><p>a</p>
+in  <p>a</p><!DOCTYPE html><meta http-equiv=refresh>
+out {policy}<p>a</p><!DOCTYPE html>
+in  <!DOCTYPEhtml><meta http-equiv=refresh><p>a</p>
+out <!DOCTYPEhtml>{policy}<p>a</p>
+in  <?xml version="1.0"?><!DOCTYPE html><meta http-equiv=refresh><p>a</p>
+out {policy}<?xml version="1.0"?><!DOCTYPE html><p>a</p>
+
+# Tags nested one in the next, `<me` before and `ta ...>` after, two to seven layers
+in  <p>a</p><me<meta http-equiv=refresh>ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<meta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<meta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<meta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<meta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<meta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<meta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<meta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<me<meta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<me<meta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<me<me<meta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh>ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><me<me<me<me<me<me<meta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+
+# Seven layers split after each other length of `<meta`
+in  <p>a</p><<<<<<<meta http-equiv=refresh>meta http-equiv=refresh>meta http-equiv=refresh>meta http-equiv=refresh>meta http-equiv=refresh>meta http-equiv=refresh>meta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><<<<<<<meta http-equiv="Content-Security-Policy" content="">meta http-equiv=refresh>meta http-equiv="Content-Security-Policy" content="">meta http-equiv=refresh>meta http-equiv="Content-Security-Policy" content="">meta http-equiv=refresh>meta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><<<<<<<meta http-equiv=refresh>meta http-equiv="Content-Security-Policy" content="">meta http-equiv=refresh>meta http-equiv="Content-Security-Policy" content="">meta http-equiv=refresh>meta http-equiv="Content-Security-Policy" content="">meta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><m<m<m<m<m<m<meta http-equiv=refresh>eta http-equiv=refresh>eta http-equiv=refresh>eta http-equiv=refresh>eta http-equiv=refresh>eta http-equiv=refresh>eta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><m<m<m<m<m<m<meta http-equiv="Content-Security-Policy" content="">eta http-equiv=refresh>eta http-equiv="Content-Security-Policy" content="">eta http-equiv=refresh>eta http-equiv="Content-Security-Policy" content="">eta http-equiv=refresh>eta http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><m<m<m<m<m<m<meta http-equiv=refresh>eta http-equiv="Content-Security-Policy" content="">eta http-equiv=refresh>eta http-equiv="Content-Security-Policy" content="">eta http-equiv=refresh>eta http-equiv="Content-Security-Policy" content="">eta http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><met<met<met<met<met<met<meta http-equiv=refresh>a http-equiv=refresh>a http-equiv=refresh>a http-equiv=refresh>a http-equiv=refresh>a http-equiv=refresh>a http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><met<met<met<met<met<met<meta http-equiv="Content-Security-Policy" content="">a http-equiv=refresh>a http-equiv="Content-Security-Policy" content="">a http-equiv=refresh>a http-equiv="Content-Security-Policy" content="">a http-equiv=refresh>a http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><met<met<met<met<met<met<meta http-equiv=refresh>a http-equiv="Content-Security-Policy" content="">a http-equiv=refresh>a http-equiv="Content-Security-Policy" content="">a http-equiv=refresh>a http-equiv="Content-Security-Policy" content="">a http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><meta<meta<meta<meta<meta<meta<meta http-equiv=refresh> http-equiv=refresh> http-equiv=refresh> http-equiv=refresh> http-equiv=refresh> http-equiv=refresh> http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><meta<meta<meta<meta<meta<meta<meta http-equiv="Content-Security-Policy" content=""> http-equiv=refresh> http-equiv="Content-Security-Policy" content=""> http-equiv=refresh> http-equiv="Content-Security-Policy" content=""> http-equiv=refresh> http-equiv="Content-Security-Policy" content=""><p>b</p>
+out {policy}<p>a</p><p>b</p>
+in  <p>a</p><meta<meta<meta<meta<meta<meta<meta http-equiv=refresh> http-equiv="Content-Security-Policy" content=""> http-equiv=refresh> http-equiv="Content-Security-Policy" content=""> http-equiv=refresh> http-equiv="Content-Security-Policy" content=""> http-equiv=refresh><p>b</p>
+out {policy}<p>a</p><p>b</p>
+
+# Nested tags in other spellings, and beside meta tags that stay
+in  <me<meta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>ta http-equiv="refresh" content="0;url=https://evil.tld/">
+out {policy}
+in  <me<meta http-equiv="refresh" content="0;url=https://evil.tld/">ta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>
+out {policy}
+in  <me<me<meta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>ta http-equiv="refresh" content="0;url=https://evil.tld/">ta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>
+out {policy}
+in  <me<me<meta http-equiv="refresh" content="0;url=https://evil.tld/">ta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>ta http-equiv="refresh" content="0;url=https://evil.tld/">
+out {policy}
+in  <me<me<me<me<meta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>ta http-equiv="refresh" content="0;url=https://evil.tld/">ta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>ta http-equiv="refresh" content="0;url=https://evil.tld/">ta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>
+out {policy}
+in  <me<me<me<me<meta http-equiv="refresh" content="0;url=https://evil.tld/">ta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>ta http-equiv="refresh" content="0;url=https://evil.tld/">ta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>ta http-equiv="refresh" content="0;url=https://evil.tld/">
+out {policy}
+in  <M<M<M<META http-equiv="Content-Security-Policy" content="">ETA http-equiv=refresh>ETA http-equiv="Content-Security-Policy" content="">ETA http-equiv=refresh>
+out {policy}
+in  <Me<Me<Me<MeTa HTTP-EQUIV=&#82;EFRESH>Ta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>Ta HTTP-EQUIV=&#82;EFRESH>Ta HTTP-EQUIV='content-security-policy' CONTENT='default-src *'>
+out {policy}
+in  <meta charset="utf-8"><p>a</p><me<me<me<me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content="">ta http-equiv=refresh>ta http-equiv="Content-Security-Policy" content=""><meta name="viewport" content="width=device-width"><p>b</p>
+out {policy}<meta charset="utf-8"><p>a</p><meta name="viewport" content="width=device-width"><p>b</p>
+in  <!DOCTYPE html><html><head><met<met<met<met<met<met<meta http-equiv=refresh>a http-equiv="Content-Security-Policy" content="">a http-equiv=refresh>a http-equiv="Content-Security-Policy" content="">a http-equiv=refresh>a http-equiv="Content-Security-Policy" content="">a http-equiv=refresh><title>t</title></head><body><<<meta http-equiv="Content-Security-Policy" content="">meta http-equiv="Content-Security-Policy" content="">meta http-equiv="Content-Security-Policy" content=""></body></html>
+out <!DOCTYPE html>{policy}<html><head><title>t</title></head><body></body></html>
+in  <me<meta http-equiv=refresh>ta http-equiv=refresh><p>a</p><me<me<me<meta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content="">ta http-equiv="Content-Security-Policy" content=""><p>b</p><meta<meta http-equiv="Content-Security-Policy" content=""> http-equiv=refresh>
+out {policy}<p>a</p><p>b</p>
+in  <!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"></head><body><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><me<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">ta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><p>x</p></body></html>
+out <!doctype html>{policy}<html><head></head><body><p>x</p></body></html>
+in  <!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"></head><body><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><me<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">ta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><p>x</p></body></html>
+out <!doctype html>{policy}<html><head></head><body><p>x</p></body></html>
+
+# A tag cut elsewhere than in `<meta`: in an attribute name, in the keyword, in a value
+in  <meta http-eq<meta http-equiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">
+out {policy}
+in  <meta http-eq<meta http-eq<meta http-eq<meta http-equiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">
+out {policy}
+in  <meta http-eq<meta http-eq<meta http-eq<meta http-eq<meta http-eq<meta http-eq<meta http-equiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">
+out {policy}
+in  <meta http-equiv=ref<meta http-equiv=refresh>resh><p>a</p>
+out {policy}resh><p>a</p>
+in  <meta http-equiv=re<meta http-equiv="Content-Security-Policy" content="">fresh content=0><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv="Content-Security-<meta http-equiv=refresh>Policy" content="x"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv="Content-Security-Policy" content="<meta http-equiv=refresh>"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv="Content-Security-Policy" con<meta http-equiv="Content-Security-Policy" content="">tent="x"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-<meta http-equiv=refresh>equiv=refresh content=0><p>a</p>
+out {policy}equiv=refresh content=0><p>a</p>
+in  <meta http-equiv<meta http-equiv=refresh>=refresh content=0><p>a</p>
+out {policy}=refresh content=0><p>a</p>
+in  <meta http-equiv=<meta http-equiv=refresh>refresh content=0><p>a</p>
+out {policy}refresh content=0><p>a</p>
+in  <meta http-equiv=refresh<meta http-equiv=refresh>><p>a</p>
+out {policy}><p>a</p>
+in  <me<meta http-equiv=refresh>tadata http-equiv=refresh><p>a</p>
+out {policy}<metadata http-equiv=refresh><p>a</p>
+in  <<meta http-equiv=refresh>meta http-equiv=refresh content=0;url=https://evil.tld/><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv=refresh <meta http-equiv=refresh>><p>a</p>
+out {policy}><p>a</p>
+in  <me<meta http-equiv="Content-Security-Policy" content="x">ta http-equiv="refresh" content="0;url=https://evil.tld/"><p>b</p>
+out {policy}<p>b</p>
+
+# Tags that overlap: one starts inside a name or a value of another
+in  <meta a=b <meta c=d e=f><p>a</p>
+out {policy}<meta a=b <meta c=d e=f><p>a</p>
+in  <meta a=b <meta c=d http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta a=b<meta c=d http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta a="b<meta c=d http-equiv=refresh><p>a</p>
+out {policy}<meta a="b<p>a</p>
+in  <meta a="<meta http-equiv=refresh>"><p>x</p>
+out {policy}<meta a=""><p>x</p>
+in  <meta a='<meta b="'><meta http-equiv=refresh>"<p>x</p>
+out {policy}<meta a='<meta b="'>"<p>x</p>
+in  <meta a="<meta http-equiv=refresh>
+out {policy}<meta a="
+in  <meta a="<meta b='<meta/http-equiv=&#9;
+out {policy}<meta a="<meta b='<meta/http-equiv=&#9;
+in  <meta a="<meta b='<meta/http-equiv=&#9; http-equiv=refresh>'">
+out {policy}<meta a="<meta b=''">
+in  <meta/x=<meta/x=<meta/x= http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta/x=<meta/x= ><meta http-equiv=refresh><p>a</p>
+out {policy}<meta/x=<meta/x= ><p>a</p>
+in  <meta/x=<meta/x=<meta/x=   ///  <meta http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta/x=<meta/x=<meta/x=   ///  y=z><meta x=y><p>a</p>
+out {policy}<meta/x=<meta/x=<meta/x=   ///  y=z><meta x=y><p>a</p>
+in  <meta/x= /// <meta/x= /// <meta/y= /// http-equiv=&#114;efresh>a
+out {policy}a
+in  <meta a= <meta http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta =<meta http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta =a<meta =b http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta x<meta =" http-equiv=refresh "><p>a</p>
+out {policy}<meta x<p>a</p>
+in  <meta x<meta\t= ' http-equiv=refresh '><p>a</p>
+out {policy}<meta x<p>a</p>
+in  <meta x<meta = http-equiv=refresh><p>a</p>
+out {policy}<meta x<p>a</p>
+in  <meta a=b c<meta =" http-equiv=&#114;efresh ">x
+out {policy}<meta a=b cx
+in  <meta http-equiv<meta ="x" http-equiv=refresh>y
+out {policy}y
+in  <meta http-equiv<meta =refresh "><p>a</p>
+out {policy}<meta http-equiv<meta =refresh "><p>a</p>
+in  <meta w='<meta y=z'q= "b"c'd http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta w='<meta y=z'q= "b"c'd><meta http-equiv=refresh>
+out {policy}<meta w='<meta y=z'q= "b"c'd>
+in  <meta a="1"b="2"<meta c="3"http-equiv=refresh>d
+out {policy}d
+in  <meta a<meta b<meta c<meta http-equiv=refresh d>e
+out {policy}e
+in  <meta a<meta b<meta c<meta d>e<meta http-equiv=refresh>
+out {policy}<meta a<meta b<meta c<meta d>e
+in  <meta <meta <meta <meta ><meta/http-equiv=refresh/>
+out {policy}<meta <meta <meta <meta ><meta/http-equiv=refresh/>
+in  <meta/<meta/<meta/http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv=refresh<meta http-equiv=x><p>a</p>
+out {policy}<meta http-equiv=refresh<meta http-equiv=x><p>a</p>
+in  <meta http-equiv=x<meta http-equiv=refresh><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv=x <meta http-equiv=y <meta http-equiv=refresh >z
+out {policy}z
+in  <meta a="<meta http-equiv='Content-Security-Policy' content='x'>" http-equiv=refresh>
+out {policy}
+in  <meta http-equiv="Content-Security-Policy" content="<meta http-equiv='Content-Security-Policy' content='x'>"><p>a</p>
+out {policy}<p>a</p>
+in  <meta http-equiv="Content-Security-Policy" content='<meta http-equiv="Content-Security-Policy" content="x">'><p>a</p>
+out {policy}<p>a</p>
+
+# Whole mails
+in  <html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="5; url=https://news.example/latest"><title>Refresh your wardrobe</title><style>p{margin:0}</style></head><body><p>Grüße aus München, 東京: refresh the page</p><img src="https://news.example/a.png"></body></html>
+out {policy}<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Refresh your wardrobe</title><style>p{margin:0}</style></head><body><p>Grüße aus München, 東京: refresh the page</p><img src="https://news.example/a.png"></body></html>
+in  <!DOCTYPE html>\n<html lang="de">\n<head>\n\t<meta charset="UTF-8">\n\t<META HTTP-EQUIV="Content-Security-Policy" CONTENT="default-src * 'unsafe-inline'">\n\t<title>t</title>\n</head>\n<body>\n<p>hi</p>\n</body>\n</html>\n
+out <!DOCTYPE html>{policy}\n<html lang="de">\n<head>\n\t<meta charset="UTF-8">\n\t\n\t<title>t</title>\n</head>\n<body>\n<p>hi</p>\n</body>\n</html>\n
+in  <html title="İİİİİİİİ"><head><meta http-equiv=refresh></head><body>hi</body></html>
+out {policy}<html title="İİİİİİİİ"><head></head><body>hi</body></html>
+in  <div>hello</div>
+out {policy}<div>hello</div>
+in  plain text with < and > and &lt;meta http-equiv=refresh&gt;
+out {policy}plain text with < and > and &lt;meta http-equiv=refresh&gt;
+in    leading and trailing spaces <meta http-equiv=refresh>\s
+out {policy}  leading and trailing spaces \s

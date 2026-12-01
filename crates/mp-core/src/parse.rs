@@ -5669,6 +5669,102 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         );
     }
 
+    /// Mails below the pass limit, each with the rendition `inject_csp_meta`
+    /// made of it at commit 307d2565, the last before the passes were counted
+    /// and the scanner's memo was extended (PERSO-354). The file's first
+    /// lines give its format.
+    const RENDITIONS_AT_307D2565: &str =
+        include_str!("../tests/fixtures/inject_csp_meta_at_307d2565.txt");
+
+    /// A mail or a rendition as a line of the table.
+    fn table_line(text: &str) -> String {
+        assert!(!text.contains(['\\', '\r']), "{text:?}");
+        let mut line = text.replace('\n', "\\n").replace('\t', "\\t");
+        if line.ends_with(' ') {
+            line.replace_range(line.len() - 1.., "\\s");
+        }
+        line
+    }
+
+    /// The mail or the rendition a line of the table stands for.
+    fn table_text(line: &str) -> String {
+        line.replace("\\n", "\n")
+            .replace("\\t", "\t")
+            .replace("\\s", " ")
+    }
+
+    /// Below the pass limit this code gives each mail the rendition that
+    /// commit gave it, byte for byte and in both settings. The other tests of
+    /// the stripping compare this code with itself or with what its author
+    /// expected; this one compares it with code that does not change.
+    ///
+    /// To produce the outputs again, never from a later commit, which would
+    /// compare its code with itself: in a copy of that commit
+    /// (`git archive 307d2565 | tar -x -C <dir>`), put the table at the same
+    /// path, paste this test, the constant and the two functions above it
+    /// into the tests module of `crates/mp-core/src/parse.rs`, and run the
+    /// test with `MP_INJECT_CSP_META_TABLE=<file>` set. It then writes the
+    /// table to `<file>`, each `in  ` line followed by the `out ` line it
+    /// computes, where it compares otherwise.
+    #[test]
+    fn test_inject_csp_meta_gives_what_main_gave_below_the_pass_limit() {
+        let write_to = std::env::var_os("MP_INJECT_CSP_META_TABLE");
+        let mut table = String::new();
+        let mut mails = 0;
+        let mut lines = RENDITIONS_AT_307D2565.lines().peekable();
+        while let Some(line) = lines.next() {
+            let Some(mail) = line.strip_prefix("in  ") else {
+                assert!(line.is_empty() || line.starts_with('#'), "{line}");
+                table.push_str(line);
+                table.push('\n');
+                continue;
+            };
+            let [rendition, with_remote_images] =
+                [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)].map(|(remote_images, tag)| {
+                    let rendition = inject_csp_meta(&table_text(mail), remote_images);
+                    assert_eq!(rendition.matches(tag).count(), 1, "{line}");
+                    table_line(&rendition.replacen(tag, "{policy}", 1))
+                });
+            assert_eq!(rendition, with_remote_images, "{line}");
+            let expected = lines.next_if(|next| next.starts_with("out "));
+            if write_to.is_none() {
+                assert_eq!(
+                    Some(format!("out {rendition}").as_str()),
+                    expected,
+                    "{line}"
+                );
+            }
+            table.push_str(&format!("{line}\nout {rendition}\n"));
+            mails += 1;
+        }
+        assert!(mails >= 200, "{mails} mails");
+        match write_to {
+            Some(file) => std::fs::write(file, table).expect("the table is written"),
+            None => assert_eq!(table, RENDITIONS_AT_307D2565),
+        }
+    }
+
+    /// Every mail of that table is below the pass limit, where the two must
+    /// agree, and some need every pass the limit leaves.
+    #[test]
+    fn test_the_mails_of_the_table_of_main_s_renditions_are_below_the_pass_limit() {
+        let passes: Vec<(usize, &str)> = RENDITIONS_AT_307D2565
+            .lines()
+            .filter_map(|line| line.strip_prefix("in  "))
+            .map(|mail| (strip_with_no_pass_limit(&table_text(mail)).1, mail))
+            .collect();
+        let past_the_limit: Vec<_> = passes
+            .iter()
+            .filter(|(passes, _)| *passes >= META_STRIP_PASSES)
+            .collect();
+        assert!(past_the_limit.is_empty(), "{past_the_limit:#?}");
+        let at_its_edge = passes
+            .iter()
+            .filter(|(passes, _)| *passes == META_STRIP_PASSES - 1)
+            .count();
+        assert!(at_its_edge >= 10, "{at_its_edge} mails");
+    }
+
     #[test]
     fn test_inject_csp_meta_replaces_existing_csp() {
         // A sender-supplied (permissive) CSP must be replaced by ours, even
