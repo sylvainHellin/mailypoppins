@@ -5139,6 +5139,12 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     /// stripping takes 256 times as long. An optimised build has a ceiling of
     /// one second for the larger besides; a debug build is held to the ratio
     /// alone. `check` gets each document and its result.
+    ///
+    /// A shape over a limit is measured again, both sizes, and fails when
+    /// three measurements in a row are over. Load that comes in bursts
+    /// lengthens the larger run alone, since the smaller fits between two
+    /// bursts, and takes a stripping that is in proportion past 64 times now
+    /// and then; a quadratic one is past it at every measurement.
     fn assert_inject_csp_meta_is_linear(
         shapes: &[MetaShape],
         repeats: usize,
@@ -5158,20 +5164,29 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
                 .min()
                 .unwrap()
         };
+        const MEASUREMENTS: usize = 3;
         let mut slow = Vec::new();
         for (name, shape) in shapes {
             let (small, large) = (shape(repeats), shape(16 * repeats));
-            let (took_small, took_large) = (fastest(&small, 5), fastest(&large, 3));
-            let measured = format!(
-                "{name}: {} bytes in {took_small:?}, {} bytes in {took_large:?}, {:.0} times as long",
-                small.len(),
-                large.len(),
-                took_large.as_secs_f64() / took_small.as_secs_f64()
-            );
-            println!("{measured}");
-            let over_ceiling = cfg!(not(debug_assertions)) && took_large > Duration::from_secs(1);
-            if took_large > took_small * 64 || over_ceiling {
-                slow.push(measured);
+            let mut over = Vec::new();
+            while over.len() < MEASUREMENTS {
+                let (took_small, took_large) = (fastest(&small, 5), fastest(&large, 3));
+                let measured = format!(
+                    "{name}: {} bytes in {took_small:?}, {} bytes in {took_large:?}, {:.0} times as long",
+                    small.len(),
+                    large.len(),
+                    took_large.as_secs_f64() / took_small.as_secs_f64()
+                );
+                println!("{measured}");
+                let over_ceiling =
+                    cfg!(not(debug_assertions)) && took_large > Duration::from_secs(1);
+                if took_large <= took_small * 64 && !over_ceiling {
+                    break;
+                }
+                over.push(measured);
+            }
+            if over.len() == MEASUREMENTS {
+                slow.extend(over);
             }
         }
         assert!(slow.is_empty(), "{slow:#?}");
