@@ -5441,6 +5441,62 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         }
     }
 
+    /// The scan of a tag answers the same, the end of the tag and whether it
+    /// is a refresh tag, whether it starts from nothing or from what the
+    /// scans of the tags before it in the document found.
+    #[test]
+    fn test_scan_meta_attrs_answers_the_same_whatever_was_scanned_before() {
+        use rand::{Rng, SeedableRng};
+        const SOUP: [&str; 20] = [
+            "<meta",
+            "<meta/",
+            "<meta ",
+            "<meta/x=",
+            " ",
+            "\t\n",
+            "/",
+            "/ /",
+            "x",
+            "=",
+            "x=",
+            " http-equiv=refresh ",
+            "/http-equiv=refresh",
+            "http-equiv=",
+            "http-equiv",
+            "refresh",
+            "&#9;",
+            "\"",
+            "'",
+            ">",
+        ];
+        let mut rng = rand::rngs::StdRng::seed_from_u64(354);
+        let (mut refresh_tags, mut other_tags) = (0, 0);
+        for _ in 0..20_000 {
+            let html: String = (0..rng.gen_range(1..=24))
+                .map(|_| SOUP[rng.gen_range(0..SOUP.len())])
+                .collect();
+            let mut shared = MetaScanMemo::default();
+            for (tag, _) in html.match_indices("<meta") {
+                let from = tag + "<meta".len();
+                let alone = scan_meta_attrs(&html, from, &mut MetaScanMemo::default());
+                assert_eq!(
+                    scan_meta_attrs(&html, from, &mut shared),
+                    alone,
+                    "{html:?} from {from}"
+                );
+                if alone.1 {
+                    refresh_tags += 1;
+                } else {
+                    other_tags += 1;
+                }
+            }
+        }
+        assert!(
+            refresh_tags > 3_000 && other_tags > 3_000,
+            "{refresh_tags} refresh tags, {other_tags} others"
+        );
+    }
+
     #[test]
     fn test_inject_csp_meta_replaces_existing_csp() {
         // A sender-supplied (permissive) CSP must be replaced by ours, even
