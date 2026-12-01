@@ -857,7 +857,8 @@ impl App {
 
     /// The keymap context the next keystroke will be dispatched in, used by the
     /// mode/hint bar to show the live continuations from `KEYMAP`. Overlays
-    /// take precedence over pane focus (mirroring `handle_key`'s dispatcher).
+    /// take precedence over a text input, and a text input over pane focus
+    /// (mirroring `handle_key`'s dispatcher).
     pub fn key_context(&self) -> Option<KeyCtx> {
         match &self.overlay {
             Overlay::Search => Some(KeyCtx::ServerSearch),
@@ -889,15 +890,11 @@ impl App {
             | Overlay::Thread(_)
             | Overlay::Palette(_)
             | Overlay::Error(_) => None,
-            // Contacts view (#0033): the list pane owns the hint bar (unless the
-            // fuzzy-search input is armed, which is free-text — no hint row).
-            Overlay::None if self.view == View::Contacts => {
-                if self.contacts_view.searching {
-                    None
-                } else {
-                    Some(KeyCtx::Contacts)
-                }
-            }
+            // A text input has the keyboard ([`Self::text_input`]): every key
+            // is a character of its text, so there is no hint row.
+            Overlay::None if self.text_input().is_some() => None,
+            // Contacts view (#0033): the list pane owns the hint bar.
+            Overlay::None if self.view == View::Contacts => Some(KeyCtx::Contacts),
             // Calendar view (#0034): the agenda list owns the hint bar.
             Overlay::None if self.view == View::Calendar => Some(KeyCtx::Calendar),
             // Any other non-Mail view has no pane; only the view-agnostic Global
@@ -909,7 +906,8 @@ impl App {
                 Focus::List => Some(KeyCtx::List),
                 Focus::Headers => Some(KeyCtx::Headers),
                 Focus::Preview => Some(KeyCtx::Preview),
-                // Metadata search input / compose field editing: no hint row.
+                // The metadata filter is a text input, answered above;
+                // compose field editing has no hint row either.
                 Focus::Search | Focus::ComposeWizard => None,
             },
         }

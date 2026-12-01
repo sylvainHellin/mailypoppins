@@ -28,8 +28,10 @@ type Hint = (&'static str, Cow<'static, str>);
 /// event card's keys depend on its event, so they come from the card rather
 /// than `KEYMAP` (PERSO-270). Overlay contexts with their own inline chips
 /// (confirm, pickers, compose, ...) render no hint bar (`key_context()`
-/// returns `None`). The line ends on the keys that change the view
-/// ([`view_hint`]), the only place the other views are named.
+/// returns `None`), and neither does a text input that holds the keyboard
+/// (the mail filter, a prompt of the list, the contacts search). The line
+/// ends on the keys that change the view ([`view_hint`]), the only place the
+/// other views are named.
 pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     let bg = theme::active().bg;
     // The panes' background, so the bottom of the screen does not read as a
@@ -171,14 +173,12 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     let total = usize::from(inner.width);
 
     // The view keys close the line where Space changes the view: in a pane,
-    // with no leader pending and no text input armed, which takes Space as a
-    // character. The hints give way to them, and a line too short for them
-    // beside the badge shows none, where a clipped one would name half a
-    // view.
+    // with no leader pending. A text input, which takes Space as a character,
+    // has no hint row at all (`key_context`). The hints give way to the view
+    // keys, and a line too short for them beside the badge shows none, where
+    // a clipped one would name half a view.
     let view = view_hint(app)
-        .filter(|_| {
-            pending.is_none() && matches!(app.overlay, Overlay::None) && app.text_input().is_none()
-        })
+        .filter(|_| pending.is_none() && matches!(app.overlay, Overlay::None))
         .map(|(keys, label)| {
             let width = display_width(&keys) + 1 + display_width(&label);
             (keys, label, width)
