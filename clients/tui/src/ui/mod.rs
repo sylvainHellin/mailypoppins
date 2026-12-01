@@ -505,11 +505,99 @@ mod tests {
         let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
         assert_framed(&buffer, "mail view");
         // The panes moved inside: the sidebar's own corner and title now sit
-        // one cell in, and the hint bar closes one row above the frame.
+        // one cell in, and the last panes close one row above the hint bar.
         assert_eq!(buffer[(1, 1)].symbol(), "╭");
         assert!(row_text(&buffer, 1).contains(" Mail "));
-        assert_eq!(buffer[(1, gf::HEIGHT - 2)].symbol(), "╰");
-        assert_eq!(buffer[(gf::WIDTH - 2, gf::HEIGHT - 2)].symbol(), "╯");
+        assert_eq!(buffer[(1, gf::HEIGHT - 3)].symbol(), "╰");
+        assert_eq!(buffer[(gf::WIDTH - 2, gf::HEIGHT - 3)].symbol(), "╯");
+    }
+
+    type Fixture = fn() -> App;
+
+    /// Every view, the zoom included, with the badge its hint bar starts on.
+    const VIEWS: [(&str, Fixture, &str); 4] = [
+        ("mail", gf::mail_fixture, " MAIL "),
+        ("zoom", gf::mail_view_zoomed_preview_app, " BODY ZOOM "),
+        ("contacts", gf::contacts_fixture, " CONTACTS "),
+        ("calendar", gf::calendar_fixture, " CALENDAR "),
+    ];
+
+    /// The golden size and one terminal of each width tier.
+    const SIZES: [(u16, u16); 4] = [(gf::WIDTH, gf::HEIGHT), (80, 24), (79, 24), (39, 16)];
+
+    /// The hint bar is one line without a box, the last row inside the outer
+    /// frame, in every view and width tier (PERSO-361); a pane closes on the
+    /// row above it.
+    #[test]
+    fn the_hint_bar_is_one_unboxed_line_at_the_bottom_of_the_frame() {
+        for (width, height) in SIZES {
+            for (name, fixture, badge) in VIEWS {
+                let what = format!("{name} at {width}x{height}");
+                let mut app = fixture();
+                let buffer = render_buffer(&mut app, width, height);
+                let bar = row_text(&buffer, height - 2);
+                assert!(bar.contains(badge), "{what}: the badge: {bar}");
+                let inside: String = bar.chars().skip(1).take(usize::from(width) - 2).collect();
+                assert!(
+                    !inside.contains(['│', '─', '╭', '╮', '╰', '╯']),
+                    "{what}: a box around the hints: {bar}"
+                );
+                assert_eq!(
+                    buffer[(1, height - 3)].symbol(),
+                    "╰",
+                    "{what}: a pane closes right above the hint bar"
+                );
+            }
+        }
+    }
+
+    /// No view draws a View box (PERSO-361): the hint bar's badge names the
+    /// view the user is in.
+    #[test]
+    fn no_view_draws_a_view_box() {
+        for (width, height) in SIZES {
+            for (name, fixture, _) in VIEWS {
+                let mut app = fixture();
+                let buffer = render_buffer(&mut app, width, height);
+                for y in 0..height {
+                    let row = row_text(&buffer, y);
+                    assert!(!row.contains("╭ View"), "{name} at {width}x{height}: {row}");
+                }
+            }
+        }
+    }
+
+    /// The rows the View box and the hint bar's box held are the message
+    /// list's: with the activity log closed, the list pane runs from under
+    /// the sidebar down to the hint bar.
+    #[test]
+    fn the_message_list_runs_down_to_the_hint_bar() {
+        let mut app = gf::mail_fixture();
+        app.show_activity_log = false;
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let top = (0..gf::HEIGHT)
+            .find(|&y| row_text(&buffer, y).starts_with("│╭ Inbox "))
+            .expect("the list pane's title row");
+        for y in top + 1..gf::HEIGHT - 3 {
+            assert_eq!(buffer[(1, y)].symbol(), "│", "row {y} is the list's");
+        }
+        assert_eq!(buffer[(1, gf::HEIGHT - 3)].symbol(), "╰");
+    }
+
+    /// The week grid's one-line Event strip, which stood beside the View
+    /// box, spans the frame under the grid.
+    #[test]
+    fn the_week_grids_event_strip_spans_the_frame() {
+        let mut app = gf::calendar_fixture();
+        app.calendar_view.layout = crate::app::CalendarLayout::Week;
+        app.recompute_calendar_entries(None);
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let top = row_text(&buffer, gf::HEIGHT - 5);
+        assert!(top.starts_with("│╭ Event "), "the strip's title: {top}");
+        assert_eq!(buffer[(gf::WIDTH - 2, gf::HEIGHT - 5)].symbol(), "╮");
+        let line = row_text(&buffer, gf::HEIGHT - 4);
+        assert!(line.contains("Enter for the card"), "{line}");
+        assert_eq!(buffer[(1, gf::HEIGHT - 6)].symbol(), "╰", "the grid closes");
     }
 
     #[test]

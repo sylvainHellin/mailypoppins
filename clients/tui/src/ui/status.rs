@@ -252,18 +252,16 @@ mod tests {
     use super::super::golden_frames::{self as gf, render_buffer};
     use crate::app::{App, KeyCtx, Overlay};
 
-    /// The hint bar's content row: one above its bottom border, which sits
-    /// one above the outer frame.
+    /// The hint bar at the golden width.
     fn hint_row(app: &mut App) -> String {
-        let buffer = render_buffer(app, gf::WIDTH, gf::HEIGHT);
-        let y = gf::HEIGHT - 3;
-        (0..gf::WIDTH).map(|x| buffer[(x, y)].symbol()).collect()
+        hint_row_at(app, gf::WIDTH)
     }
 
-    /// The hint bar's content row on a terminal of `width` columns.
+    /// The hint bar on a terminal of `width` columns: the last row inside
+    /// the outer frame.
     fn hint_row_at(app: &mut App, width: u16) -> String {
         let buffer = render_buffer(app, width, gf::HEIGHT);
-        let y = gf::HEIGHT - 3;
+        let y = gf::HEIGHT - 2;
         (0..width).map(|x| buffer[(x, y)].symbol()).collect()
     }
 
