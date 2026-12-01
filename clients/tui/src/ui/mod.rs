@@ -19,7 +19,6 @@ mod search;
 mod sidebar;
 mod status;
 mod util;
-mod views;
 #[cfg(test)]
 mod website_screenshot;
 mod widgets;
@@ -72,8 +71,6 @@ struct LeftColumn {
     middle: ratatui::layout::Rect,
     /// Activity-log panel, present only when toggled on in the Mail view.
     activity: Option<ratatui::layout::Rect>,
-    /// Bottom-left view switcher (#0033), always present.
-    switcher: ratatui::layout::Rect,
 }
 
 /// Mailbox rows a capped sidebar still shows, whatever the terminal height.
@@ -94,37 +91,24 @@ fn sidebar_height(app: &App, available: u16, spare: u16) -> u16 {
     wanted.min(cap)
 }
 
-/// Split the left column into sidebar / middle / optional activity-log /
-/// bottom-left view switcher. The activity-log slot is preserved from the
-/// pre-#0033 layout (toggled by `!`) and only shown in the Mail view; the
-/// switcher is pinned to the very bottom in every view.
+/// Split the Mail view's left column into sidebar / message list / optional
+/// activity log (toggled by `!`). The list takes every row the other two
+/// leave.
 fn split_left_column(app: &App, area: ratatui::layout::Rect, sidebar_height: u16) -> LeftColumn {
-    let show_activity = app.show_activity_log && app.view == View::Mail;
     let mut constraints = vec![Constraint::Length(sidebar_height), Constraint::Min(0)];
-    if show_activity {
+    if app.show_activity_log {
         constraints.push(Constraint::Length(6));
     }
-    constraints.push(Constraint::Length(views::SWITCHER_HEIGHT));
 
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints(constraints)
         .split(area);
 
-    if show_activity {
-        LeftColumn {
-            sidebar: rows[0],
-            middle: rows[1],
-            activity: Some(rows[2]),
-            switcher: rows[3],
-        }
-    } else {
-        LeftColumn {
-            sidebar: rows[0],
-            middle: rows[1],
-            activity: None,
-            switcher: rows[2],
-        }
+    LeftColumn {
+        sidebar: rows[0],
+        middle: rows[1],
+        activity: rows.get(2).copied(),
     }
 }
 
@@ -148,11 +132,11 @@ pub fn view(app: &mut App, frame: &mut Frame) {
     app.refresh_preview_note();
     app.refresh_preview_invite();
 
-    // Bottom row: the herdr-style mode/hint bar (#0032), drawn as a bordered
-    // pane like every other pane. The former status bar is gone: its outbox
-    // and sync badges were sticky by construction (a `failed` outbox row only
-    // leaves on an explicit retry/discard) and the activity log already
-    // carries the same events as they happen.
+    // Bottom row: the herdr-style mode/hint bar (#0032), one line without a
+    // box, so every row above it is a pane's. The former status bar is gone:
+    // its outbox and sync badges were sticky by construction (a `failed`
+    // outbox row only leaves on an explicit retry/discard) and the activity
+    // log already carries the same events as they happen.
     let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -164,9 +148,9 @@ pub fn view(app: &mut App, frame: &mut Frame) {
     let main_area = outer[0];
     let hint_area = outer[1];
 
-    // Pane zoom (#TKT-0044): one pane owns the whole content area, the view
-    // switcher and the other panes step aside, and the hint bar stays put --
-    // a zoom must not cost the user the row that says how to leave it. Every
+    // Pane zoom (#TKT-0044): one pane owns the whole content area, the other
+    // panes step aside, and the hint bar stays put: a zoom must not cost the
+    // user the row that says how to leave it. Every
     // width tier collapses to the same single pane, so the narrow tier gets
     // zoom for free.
     if let Some(pane) = app.zoomed_pane() {
@@ -202,7 +186,6 @@ pub fn view(app: &mut App, frame: &mut Frame) {
             if let Some(activity) = left.activity {
                 sidebar::render_activity_log(app, frame, activity);
             }
-            views::render_view_switcher(app, frame, left.switcher);
 
             let right_panels = Layout::default()
                 .direction(Direction::Vertical)
@@ -215,20 +198,12 @@ pub fn view(app: &mut App, frame: &mut Frame) {
             // and it used to sit above a blank left-middle slot (#TKT-0048).
             // Give the whole left column to the view's list and the right
             // column to its detail pane, mirroring the Mail list + preview
-            // split, with only the view switcher pinned below.
-            let left_rows = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Min(0),
-                    Constraint::Length(views::SWITCHER_HEIGHT),
-                ])
-                .split(left_col);
+            // split.
             if app.view == View::Contacts {
-                contacts::render_contacts_split(app, frame, left_rows[0], right_col);
+                contacts::render_contacts_split(app, frame, left_col, right_col);
             } else {
-                calendar::render_calendar_split(app, frame, left_rows[0], right_col);
+                calendar::render_calendar_split(app, frame, left_col, right_col);
             }
-            views::render_view_switcher(app, frame, left_rows[1]);
         }
     } else if show_sidebar && app.view == View::Mail {
         let sidebar_height = sidebar_height(app, main_area.height, 0);
@@ -239,28 +214,17 @@ pub fn view(app: &mut App, frame: &mut Frame) {
         if let Some(activity) = left.activity {
             sidebar::render_activity_log(app, frame, activity);
         }
-        views::render_view_switcher(app, frame, left.switcher);
     } else if app.view == View::Mail {
         list::render_email_list(app, frame, main_area);
-    } else {
+    } else if app.view == View::Contacts {
         // Non-Mail without a right column (medium and narrow tiers): the mailbox
         // sidebar is Mail-only chrome, so the active view's content fills the
-        // frame with the switcher pinned below (#TKT-0048). `render_contacts` /
-        // `render_calendar` split themselves into list + detail when the single
-        // area is wide enough, and show the list alone otherwise.
-        let rows = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Min(0),
-                Constraint::Length(views::SWITCHER_HEIGHT),
-            ])
-            .split(main_area);
-        if app.view == View::Contacts {
-            contacts::render_contacts(app, frame, rows[0]);
-        } else {
-            calendar::render_calendar(app, frame, rows[0]);
-        }
-        views::render_view_switcher(app, frame, rows[1]);
+        // frame (#TKT-0048). `render_contacts` / `render_calendar` split
+        // themselves into list + detail when the single area is wide enough,
+        // and show the list alone otherwise.
+        contacts::render_contacts(app, frame, main_area);
+    } else {
+        calendar::render_calendar(app, frame, main_area);
     }
 
     status::render_hint_bar(app, frame, hint_area);

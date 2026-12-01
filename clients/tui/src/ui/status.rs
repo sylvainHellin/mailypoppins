@@ -3,16 +3,16 @@ use std::borrow::Cow;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 use super::super::app::{hint_bindings, App, KeyAction, KeyCtx, Overlay, View};
 use super::super::theme;
 use super::util::display_width;
 
-/// Rows the hint bar occupies: one content row inside a top and bottom
-/// border, so it reads as a pane like every other one.
-pub(super) const HINT_BAR_HEIGHT: u16 = 3;
+/// Rows the hint bar occupies: one line without a box, so the rows above
+/// it are the panes'.
+pub(super) const HINT_BAR_HEIGHT: u16 = 1;
 
 /// A `keys` + label pair of the hint bar; a label is owned when it is not a
 /// `KEYMAP` row's own (the event card's, PERSO-270).
@@ -20,25 +20,25 @@ type Hint = (&'static str, Cow<'static, str>);
 
 /// herdr-style mode/hint bar (#0032): a single line showing an accent-bg mode
 /// badge plus the next valid keystrokes for the current context, all derived
-/// from `KEYMAP`. When a leader prefix (today `g`) is pending it shows that
-/// prefix's continuations instead, making the previously-invisible leader
-/// discoverable (Space -> the `m/c/a` view switch; `g` -> `gg`/`G`). The event
+/// from `KEYMAP`. When a leader prefix is pending it shows that prefix's
+/// continuations instead, making the previously-invisible leader
+/// discoverable (Space -> the `m/c/a` view switch; `g` -> `gm`, `gt`). The event
 /// card's keys depend on its event, so they come from the card rather than
 /// `KEYMAP` (PERSO-270). Overlay contexts with their own inline chips
 /// (confirm, pickers, compose, ...) render no hint bar (`key_context()`
 /// returns `None`).
 pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     let bg = theme::active().bg;
-    // The pane shell: same rounded border and background as the sidebar, list
-    // and preview panes, so the bottom of the screen stops reading as a
+    // The panes' background, so the bottom of the screen does not read as a
     // foreign slab of colour.
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().border))
-        .style(Style::default().bg(bg));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    frame.render_widget(Block::default().style(Style::default().bg(bg)), area);
+    // The line starts where a pane's text does, one cell inside the column
+    // the pane borders stand in, and ends as far from the other side.
+    let inner = Rect {
+        x: area.x.saturating_add(1),
+        width: area.width.saturating_sub(2),
+        ..area
+    };
     if inner.width == 0 || inner.height == 0 {
         return;
     }
@@ -61,8 +61,8 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         (spans, width)
     });
 
-    // Only the profile, or an empty frame, when there is nothing contextual
-    // to show, so the pane height stays stable.
+    // Only the profile, or an empty line, when there is nothing contextual
+    // to show, so the panes above keep their height.
     let Some(ctx) = app.key_context() else {
         if let Some((spans, _)) = profile {
             let bar = Paragraph::new(Line::from(spans.to_vec())).style(Style::default().bg(bg));

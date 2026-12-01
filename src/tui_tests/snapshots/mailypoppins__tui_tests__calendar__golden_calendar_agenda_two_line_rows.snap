@@ -25,13 +25,13 @@ expression: "frame_snapshot(&mut app, 100, 30)"
 19 |││  10:00-11:00 ? Jour fixe       ││                                                              ││
 20 |││                [evoqs/Calendar]││                                                              ││
 21 |││                                ││                                                              ││
-22 |│╰────────────────────────────────╯│                                                              ││
-23 |│╭ View ──────────────────────────╮│                                                              ││
-24 |││ mail  |  contacts  |  calendar ││                                                              ││
-25 |│╰────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯│
-26 |│╭────────────────────────────────────────────────────────────────────────────────────────────────╮│
-27 |││ CALENDAR   j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New   ││
-28 |│╰────────────────────────────────────────────────────────────────────────────────────────────────╯│
+22 |││Fri 2026-08-07                  ││                                                              ││
+23 |││  14:00-15:00 ✓ Abgesagter Term…││                                                              ││
+24 |││                [evoqs/Calendar]││                                                              ││
+25 |││                                ││                                                              ││
+26 |││                                ││                                                              ││
+27 |│╰────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯│
+28 |│  CALENDAR   j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New    │
 29 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 02 |bold@2..16 bold@36..45
@@ -40,5 +40,7 @@ expression: "frame_snapshot(&mut app, 100, 30)"
 08 |bg:surface+fg:selection+bold@2..34
 12 |bold@2..16
 16 |bold@2..16
-24 |bold@24..34
-27 |bold@2..12 bold@14..17 bold@26..29 bold@40..45 bold@54..59 bold@66..67 bold@77..78 bold@90..91
+22 |bold@2..16
+23 |strike@2..34
+24 |strike@2..18
+28 |bold@2..12 bold@14..17 bold@26..29 bold@40..45 bold@54..59 bold@66..67 bold@77..78 bold@90..91

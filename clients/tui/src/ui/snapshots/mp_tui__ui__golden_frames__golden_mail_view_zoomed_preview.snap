@@ -38,10 +38,10 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 32 |││                                                                                                                    ││
 33 |││                                                                                                                    ││
 34 |││                                                                                                                    ││
-35 |│╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
-36 |│╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
-37 |││ BODY ZOOM   j/k Scroll line by line  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back ││
-38 |│╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+35 |││                                                                                                                    ││
+36 |││                                                                                                                    ││
+37 |│╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+38 |│  BODY ZOOM   j/k Scroll line by line  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back  │
 39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 02 |bold@2..21
@@ -49,4 +49,4 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 04 |bold@2..9
 05 |bold@2..13
 06 |bold@2..13
-37 |bold@2..13 bold@15..18 bold@40..45 bold@57..62 bold@69..70 bold@79..80 bold@88..89 bold@99..100 bold@109..112
+38 |bold@2..13 bold@15..18 bold@40..45 bold@57..62 bold@69..70 bold@79..80 bold@88..89 bold@99..100 bold@109..112

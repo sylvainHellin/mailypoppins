@@ -94,7 +94,7 @@ fn golden_calendar_day_all_day_band_and_stacked() {
 /// The week grid on calcure's model: seven columns with the day numbers,
 /// today's highlighted, the all-day band, the two occurrences of the
 /// recurring jour fixe, the cancelled meeting struck through, and the event
-/// under the cursor in the strip on the right.
+/// under the cursor in the strip below the grid.
 #[test]
 fn golden_calendar_week() {
     let mut app = fixture_in(CalendarLayout::Week, "2026-08-05", 2);

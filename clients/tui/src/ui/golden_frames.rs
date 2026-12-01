@@ -4,7 +4,7 @@
 //! layer rewrite: after the nuke there is no byte-identical `.md` write left
 //! to diff against, so the rendered frame becomes the contract. They are
 //! deliberately few. A frame is snapshotted only where it carries meaning:
-//! the mail view (sidebar + list + headers + preview + status line), the same
+//! the mail view (sidebar + list + headers + preview + hint bar), the same
 //! view under a multi-row selection, the calendar agenda, and the help
 //! overlay. There is no size sweep and no per-widget cosmetic capture.
 //!
@@ -683,7 +683,7 @@ pub fn drafts_fixture() -> App {
 // ---------------------------------------------------------------------------
 
 /// The default mail view: sidebar, list, headers, preview (with the invite
-/// event card), hint and status lines.
+/// event card), activity log and hint bar.
 #[test]
 pub fn golden_mail_view() {
     let mut app = mail_fixture();
@@ -901,8 +901,8 @@ pub fn golden_mail_view_jump_date_prompt() {
 ///
 /// What the frame pins is that a zoom is a *layout* change and nothing else:
 /// the pane keeps its own renderer, its own border and its own title, the
-/// sidebar, list, headers and view switcher are gone, and the hint and status
-/// bars stay -- the row that says how to leave a zoom must survive it. The
+/// sidebar, list and headers are gone, and the hint bar stays: the row that
+/// says how to leave a zoom must survive it. The
 /// badge reads `BODY ZOOM`, which is the only chrome left that can say the
 /// other panes are hidden rather than empty.
 pub fn mail_view_zoomed_preview_app() -> App {

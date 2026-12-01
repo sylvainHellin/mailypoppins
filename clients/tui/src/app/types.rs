@@ -1753,19 +1753,10 @@ pub enum View {
 }
 
 impl View {
-    /// The three views in switcher / cycle order.
+    /// The three views, in the order of their `KEYMAP` rows.
     pub const ALL: &'static [View] = &[View::Mail, View::Contacts, View::Calendar];
 
-    /// Short chip label for the bottom-left view switcher.
-    pub fn label(self) -> &'static str {
-        match self {
-            View::Mail => "mail",
-            View::Contacts => "contacts",
-            View::Calendar => "calendar",
-        }
-    }
-
-    /// The leader continuation key that switches to this view (`g <key>`).
+    /// The leader continuation key that switches to this view (`Space <key>`).
     pub fn switch_key(self) -> char {
         match self {
             View::Mail => 'm',

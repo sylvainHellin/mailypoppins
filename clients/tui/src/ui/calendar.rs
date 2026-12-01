@@ -77,10 +77,12 @@ pub(super) fn render_calendar(app: &App, frame: &mut Frame, area: Rect) {
     }
 }
 
+/// Rows of the strip under a grid on the wide tier: one line in a border.
+const SELECTED_STRIP_HEIGHT: u16 = 3;
+
 /// Wide-tier entry point: the agenda owns the left column and the event
 /// card the right one, the way the Mail list and preview do; a grid spans
-/// both, with the event under the cursor in the strip the view switcher
-/// leaves free on the right.
+/// both, with the event under the cursor in a strip below it.
 pub(super) fn render_calendar_split(
     app: &App,
     frame: &mut Frame,
@@ -92,24 +94,19 @@ pub(super) fn render_calendar_split(
         render_detail(app, frame, detail_area);
         return;
     }
-    let grid = Rect {
-        x: list_area.x,
-        y: list_area.y,
-        width: detail_area.right().saturating_sub(list_area.x),
-        height: list_area.height,
-    };
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(0),
+            Constraint::Length(SELECTED_STRIP_HEIGHT),
+        ])
+        .split(list_area.union(detail_area));
     if app.calendar_view.layout == CalendarLayout::Day {
-        render_day(app, frame, grid, None);
+        render_day(app, frame, rows[0], None);
     } else {
-        render_week(app, frame, grid);
+        render_week(app, frame, rows[0]);
     }
-    let strip = Rect {
-        x: detail_area.x,
-        y: grid.bottom(),
-        width: detail_area.width,
-        height: detail_area.bottom().saturating_sub(grid.bottom()),
-    };
-    render_selected_strip(app, frame, strip);
+    render_selected_strip(app, frame, rows[1]);
 }
 
 fn split(area: Rect, left_percent: u16) -> std::rc::Rc<[Rect]> {
@@ -897,8 +894,8 @@ fn part_clock(app: &App, entry: usize, day: NaiveDate) -> String {
         .unwrap_or_default()
 }
 
-/// The week grid's strip under the right column on the wide tier: the event
-/// under the cursor in one line.
+/// The strip under a grid on the wide tier: the event under the cursor in
+/// one line.
 fn render_selected_strip(app: &App, frame: &mut Frame, area: Rect) {
     if area.height == 0 || area.width < 4 {
         return;
