@@ -2503,6 +2503,255 @@ mod tests {
         );
     }
 
+    /// The subjects a pass announced as new mail, in the order it wrote them.
+    fn announced(result: &SyncResult) -> Vec<&str> {
+        result
+            .new_inbox_mail
+            .iter()
+            .map(|mail| mail.subject.as_str())
+            .collect()
+    }
+
+    /// `ingest_failures.was_arrival` of `uid` in the inbox; `None` when the
+    /// message has no failure row.
+    fn was_arrival(fx: &Fixture, uid: i64) -> Option<Option<bool>> {
+        use rusqlite::OptionalExtension as _;
+        fx.store
+            .conn()
+            .query_row(
+                "SELECT was_arrival FROM ingest_failures
+                 WHERE account = 'acct' AND mailbox = 'inbox' AND uid = ?1",
+                [uid],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap()
+    }
+
+    /// A pass over an INBOX that lists 101, 102 and 103 and hands `messages`
+    /// over.
+    fn of_three(messages: Vec<FetchedMessage>) -> Result<MailboxFetch> {
+        let mut fetch = fetch(Vec::new());
+        fetch.messages = messages;
+        fetch.listed = vec![101, 102, 103];
+        Ok(fetch)
+    }
+
+    fn message(uid: i64, name: &str) -> FetchedMessage {
+        FetchedMessage::raw(uid, raw(name), MessageFlags::default())
+    }
+
+    /// PERSO-335: an inbox message above the mailbox's top that its pass
+    /// could not write, unwritable or refused by the server, is announced by
+    /// the pass that writes it, although the top has moved past it by then:
+    /// once, naming the row it wrote, and by no pass after that.
+    #[test]
+    fn an_arrival_written_on_a_later_pass_is_announced_once() {
+        for refused in [false, true] {
+            let fx = Fixture::new();
+            let targets = vec![SyncTarget::new(MailboxRole::Inbox, "INBOX")];
+            let failing = if refused {
+                FetchedMessage::refused(102, "the server answered NO".to_string())
+            } else {
+                FetchedMessage::raw(102, unparsable(), MessageFlags::default())
+            };
+            let mut backend = FakeBackend::default();
+            backend.script(
+                "INBOX",
+                vec![
+                    Ok(fetch(vec![(101, raw("one"))])),
+                    of_three(vec![failing, message(103, "three")]),
+                    of_three(vec![message(102, "late")]),
+                    of_three(Vec::new()),
+                ],
+            );
+
+            assert!(announced(&fx.run(&mut backend, &targets)).is_empty());
+            let failed = fx.run(&mut backend, &targets);
+            assert_eq!(announced(&failed), vec!["three"], "refused: {refused}");
+            assert_eq!(
+                ingest::ingest_failure_attempts(&fx.store, "acct", "inbox", 102),
+                1
+            );
+
+            let written = fx.run(&mut backend, &targets);
+            assert_eq!(written.saved, 1);
+            let row_of_102 = fx.rows_for("inbox", "<late@example.com>")[0].0;
+            let named: Vec<(&str, i64)> = written
+                .new_inbox_mail
+                .iter()
+                .map(|mail| (mail.subject.as_str(), mail.row_id))
+                .collect();
+            assert_eq!(named, vec![("late", row_of_102)], "refused: {refused}");
+            assert_eq!(was_arrival(&fx, 102), None, "its failure row is gone");
+
+            assert!(announced(&fx.run(&mut backend, &targets)).is_empty());
+        }
+    }
+
+    /// PERSO-335: the answer is the first failure's. An arrival that fails on
+    /// pass after pass, until it is given up on, while newer mail keeps
+    /// landing above it, is still announced by the pass that writes it.
+    #[test]
+    fn an_arrival_that_fails_on_several_passes_keeps_its_first_answer() {
+        let fx = Fixture::new();
+        let targets = vec![SyncTarget::new(MailboxRole::Inbox, "INBOX")];
+        let poisoned = || FetchedMessage::raw(102, unparsable(), MessageFlags::default());
+        let mut backend = FakeBackend::default();
+        backend.script(
+            "INBOX",
+            vec![
+                Ok(fetch(vec![(101, raw("one"))])),
+                of_three(vec![poisoned()]),
+                of_three(vec![poisoned(), message(103, "three")]),
+                of_three(vec![poisoned()]),
+                of_three(vec![message(102, "late")]),
+            ],
+        );
+
+        fx.run(&mut backend, &targets);
+        for pass in 1..=ingest::MAX_INGEST_ATTEMPTS {
+            // Passes an hour apart, so each counts (PERSO-333 review).
+            ingest::space_ingest_failures(&fx.store);
+            fx.run(&mut backend, &targets);
+            assert_eq!(was_arrival(&fx, 102), Some(Some(true)), "pass {pass}");
+        }
+        assert_eq!(
+            ingest::ingest_failure_attempts(&fx.store, "acct", "inbox", 102),
+            ingest::MAX_INGEST_ATTEMPTS,
+            "given up on"
+        );
+
+        assert_eq!(announced(&fx.run(&mut backend, &targets)), vec!["late"]);
+    }
+
+    /// PERSO-335: a message that was no new mail at the pass that first
+    /// failed to write it is not announced when a later pass writes it: older
+    /// mail under the top that a wider pass reached, the backlog of a first
+    /// sync, the refetch of a renumbered mailbox, and an arrival in another
+    /// mailbox than the inbox.
+    #[test]
+    fn mail_that_was_no_arrival_when_it_first_failed_is_not_announced_late() {
+        let inbox = || vec![SyncTarget::new(MailboxRole::Inbox, "INBOX")];
+        let mut renumbered = fetch(vec![(1, raw("r1")), (2, unparsable())]);
+        renumbered.uidvalidity_reset = true;
+        renumbered.state.uid_validity = Some(8);
+        let mut refetched = fetch(vec![(2, raw("late"))]);
+        refetched.state.uid_validity = Some(8);
+        refetched.listed = vec![1, 2];
+        let mut wider = fetch(vec![(90, unparsable())]);
+        wider.listed = vec![90, 101];
+        let mut reached = fetch(vec![(90, raw("late"))]);
+        reached.listed = vec![90, 101];
+        let mut second = fetch(vec![(102, raw("late"))]);
+        second.listed = vec![101, 102];
+        let cases: [(&str, i64, Vec<Result<MailboxFetch>>); 3] = [
+            (
+                "under the top",
+                90,
+                vec![Ok(fetch(vec![(101, raw("one"))])), Ok(wider), Ok(reached)],
+            ),
+            (
+                "a first sync",
+                102,
+                vec![
+                    Ok(fetch(vec![(101, raw("one")), (102, unparsable())])),
+                    Ok(second),
+                ],
+            ),
+            (
+                "a renumbered mailbox",
+                2,
+                vec![
+                    Ok(fetch(vec![(101, raw("one"))])),
+                    Ok(renumbered),
+                    Ok(refetched),
+                ],
+            ),
+        ];
+        for (case, uid, passes) in cases {
+            let fx = Fixture::new();
+            let count = passes.len();
+            let mut backend = FakeBackend::default();
+            backend.script("INBOX", passes);
+            for _ in 1..count {
+                assert!(
+                    announced(&fx.run(&mut backend, &inbox())).is_empty(),
+                    "{case}"
+                );
+            }
+            assert_eq!(was_arrival(&fx, uid), Some(Some(false)), "{case}");
+            let written = fx.run(&mut backend, &inbox());
+            assert_eq!(written.saved, 1, "{case}: the late pass writes it");
+            assert!(announced(&written).is_empty(), "{case}");
+        }
+
+        // An arrival above the archive's top is new mail there and announced
+        // by nobody, late or not: only the inbox announces.
+        let fx = Fixture::new();
+        let mut backend = FakeBackend::default();
+        backend.script(
+            "INBOX",
+            vec![
+                Ok(fetch(vec![(101, raw("one"))])),
+                Ok(fetch(vec![])),
+                Ok(fetch(vec![])),
+            ],
+        );
+        let mut failing = fetch(vec![(56, unparsable())]);
+        failing.listed = vec![55, 56];
+        let mut filed = fetch(vec![(56, raw("late"))]);
+        filed.listed = vec![55, 56];
+        backend.script(
+            "Archive",
+            vec![Ok(fetch(vec![(55, raw("old"))])), Ok(failing), Ok(filed)],
+        );
+        fx.run(&mut backend, &targets());
+        fx.run(&mut backend, &targets());
+        let written = fx.run(&mut backend, &targets());
+        assert_eq!(fx.rows("archive"), vec![55, 56]);
+        assert!(announced(&written).is_empty(), "an archive arrival");
+    }
+
+    /// PERSO-335: a failure row a build before `was_arrival` wrote holds no
+    /// answer, and keeps none however often the message fails again: the pass
+    /// that writes it announces nothing, as every pass did before the column.
+    #[test]
+    fn a_failure_row_from_before_the_arrival_column_is_not_announced() {
+        let fx = Fixture::new();
+        let targets = vec![SyncTarget::new(MailboxRole::Inbox, "INBOX")];
+        let poisoned = || FetchedMessage::raw(102, unparsable(), MessageFlags::default());
+        let mut backend = FakeBackend::default();
+        backend.script(
+            "INBOX",
+            vec![
+                Ok(fetch(vec![(101, raw("one"))])),
+                of_three(vec![poisoned(), message(103, "three")]),
+                of_three(vec![poisoned()]),
+                of_three(vec![message(102, "late")]),
+            ],
+        );
+        fx.run(&mut backend, &targets);
+        fx.run(&mut backend, &targets);
+        // The row as the earlier build left it.
+        fx.store
+            .conn()
+            .execute("UPDATE ingest_failures SET was_arrival = NULL", [])
+            .unwrap();
+
+        ingest::space_ingest_failures(&fx.store);
+        fx.run(&mut backend, &targets);
+        assert_eq!(
+            ingest::ingest_failure_attempts(&fx.store, "acct", "inbox", 102),
+            2
+        );
+        assert_eq!(was_arrival(&fx, 102), Some(None), "still no answer");
+
+        let written = fx.run(&mut backend, &targets);
+        assert_eq!(written.saved, 1);
+        assert!(announced(&written).is_empty());
+    }
+
     /// #0115: a UIDVALIDITY reset renumbered the mailbox, so the fingerprint
     /// the marker holds describes UIDs that no longer mean anything.
     #[test]

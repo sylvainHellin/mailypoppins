@@ -5761,6 +5761,70 @@ mod tests {
         assert!(announced(&result).is_empty());
     }
 
+    /// PERSO-335: a message newer than everything the account held, which
+    /// the store would not write while a newer one beside it landed, is
+    /// announced by the pass that writes it, although the account's newest
+    /// date has moved past it by then; once, and by no pass after that. A
+    /// message already older than the store when its write first failed is
+    /// backlog, and is written late without a word.
+    #[test]
+    fn an_arrival_the_store_would_not_write_is_announced_by_the_pass_that_writes_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(tmp.path().join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(tmp.path().join("blobs"));
+        let inbox = sync_target(MailboxRole::Inbox, "Inbox");
+        let announced = |result: &SyncResult| -> Vec<String> {
+            result
+                .new_inbox_mail
+                .iter()
+                .map(|m| m.subject.clone())
+                .collect()
+        };
+        let attempts = |mid: &str| {
+            crate::ingest::ingest_failure_attempts(
+                &store,
+                "acct",
+                "inbox",
+                crate::ingest::graph_uid(mid),
+            )
+        };
+        let late = || received("<late@x>", "2026-08-06T12:00:00Z");
+        let backlog = || received("<backlog@x>", "2026-08-06T09:00:00Z");
+
+        let first = vec![received("<held@x>", "2026-08-06T10:00:00Z")];
+        assert!(announced(&sync_window(&store, &blobs, &inbox, first)).is_empty());
+
+        // The store refuses two rows for one pass, while a newer one lands.
+        store
+            .conn()
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse_rows BEFORE INSERT ON messages
+                 WHEN NEW.message_id IN ('<late@x>', '<backlog@x>')
+                 BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END;",
+            )
+            .unwrap();
+        let window = vec![
+            received("<newer@x>", "2026-08-06T12:00:01Z"),
+            late(),
+            backlog(),
+        ];
+        let result = sync_window(&store, &blobs, &inbox, window);
+        assert_eq!(announced(&result), vec!["<newer@x>".to_string()]);
+        assert_eq!((attempts("<late@x>"), attempts("<backlog@x>")), (1, 1));
+
+        store
+            .conn()
+            .execute_batch("DROP TRIGGER refuse_rows;")
+            .unwrap();
+        let result = sync_window(&store, &blobs, &inbox, vec![late(), backlog()]);
+        assert_eq!(result.saved, 2);
+        assert_eq!(announced(&result), vec!["<late@x>".to_string()]);
+        assert_eq!((attempts("<late@x>"), attempts("<backlog@x>")), (0, 0));
+
+        let result = sync_window(&store, &blobs, &inbox, Vec::new());
+        assert!(announced(&result).is_empty());
+    }
+
     /// PERSO-234: only a row the window inserted feeds the contacts hook, one
     /// observation per row, each numbered apart. The same window again updates
     /// rows the index already counted, and a rebuild counts each row once.
