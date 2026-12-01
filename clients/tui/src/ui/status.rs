@@ -6,9 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
-use super::super::app::{
-    hint_bindings, prefix_continuations, App, KeyAction, KeyCtx, Overlay, View,
-};
+use super::super::app::{hint_bindings, App, KeyAction, KeyCtx, Overlay, View};
 use super::super::theme;
 use super::util::display_width;
 
@@ -79,26 +77,14 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     let msg_pane = matches!(ctx, KeyCtx::List | KeyCtx::Headers | KeyCtx::Preview);
     let pending = app.pending_prefix();
     let (badge, hints): (String, Vec<Hint>) = if let Some(p) = pending {
-        // Leader pending: show its continuations (Space -> `m/c/a`; `g` ->
-        // `gg`, `G`). Global leader continuations (the Space `m/c/a` view
-        // switch, #0033) resolve before the pane context, so surface them
-        // alongside the pane's own continuations whenever we are not already
-        // in Global.
-        let mut conts: Vec<(&str, Cow<str>)> = prefix_continuations(ctx, p)
+        // Leader pending: its continuations (Space -> the `m/c/a` view
+        // switch; `g` -> `gm`, `gt`, ...), the ones the which-key popup
+        // lists, in its order.
+        let conts: Vec<Hint> = app
+            .pending_continuations()
+            .into_iter()
             .map(|kb| (kb.keys, kb.hint_label().into()))
             .collect();
-        if ctx != KeyCtx::Global {
-            for kb in prefix_continuations(KeyCtx::Global, p) {
-                conts.push((kb.keys, kb.hint_label().into()));
-            }
-        }
-        if msg_pane {
-            for kb in prefix_continuations(KeyCtx::Message, p) {
-                if !conts.iter().any(|(k, _)| *k == kb.keys) {
-                    conts.push((kb.keys, kb.hint_label().into()));
-                }
-            }
-        }
         // The leader badge: a printable name for Space, otherwise the
         // uppercased key (e.g. `g` -> `G`).
         let badge = if p == ' ' {

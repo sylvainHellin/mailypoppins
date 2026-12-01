@@ -936,13 +936,23 @@ impl App {
         }
     }
 
-    /// The continuations to show in the which-key popup for the pending prefix,
-    /// gathered from the Global, focused-pane and shared Message contexts and
-    /// deduped by their display key, in table order (#0092). Empty when no
-    /// prefix is pending. A row guarded to several accounts (`ga`) is left
-    /// out with one account, since the resolver would not run it; the other
-    /// guards stay advisory here.
+    /// The continuations to show in the which-key popup for the pending
+    /// prefix, each with its description (#0092).
     pub fn prefix_popup_rows(&self) -> Vec<(&'static str, &'static str)> {
+        self.pending_continuations()
+            .into_iter()
+            .map(|kb| (kb.keys, kb.desc))
+            .collect()
+    }
+
+    /// The continuations of the pending prefix that the which-key popup and
+    /// the hint bar show, gathered from the Global, focused-pane and shared
+    /// Message contexts and deduped by their display key, in table order.
+    /// Empty when no prefix is pending. A row with no keys to show is left
+    /// out, and so is a row guarded to several accounts (`ga`) with one
+    /// account, since the resolver would not run it; the other guards stay
+    /// advisory here.
+    pub fn pending_continuations(&self) -> Vec<&'static KeyBinding> {
         let Some(p) = self.pending_prefix else {
             return Vec::new();
         };
@@ -957,16 +967,16 @@ impl App {
         {
             ctxs.push(KeyCtx::Message);
         }
-        let mut rows: Vec<(&'static str, &'static str)> = Vec::new();
+        let mut rows: Vec<&'static KeyBinding> = Vec::new();
         for ctx in ctxs {
             for kb in prefix_continuations(ctx, p) {
-                if kb.keys.is_empty() || rows.iter().any(|(k, _)| *k == kb.keys) {
+                if kb.keys.is_empty() || rows.iter().any(|row| row.keys == kb.keys) {
                     continue;
                 }
                 if kb.guard == Guard::MultiAccount && self.accounts.len() < 2 {
                     continue;
                 }
-                rows.push((kb.keys, kb.desc));
+                rows.push(kb);
             }
         }
         rows
