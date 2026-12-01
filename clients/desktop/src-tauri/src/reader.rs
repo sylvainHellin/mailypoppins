@@ -195,8 +195,9 @@ fn daemon_meta(remote_images: bool) -> &'static str {
 ///
 /// The bridge goes after the meta rather than at the end of `<head>`: the
 /// daemon puts its meta at the very start of the document (after a leading
-/// doctype) precisely because a searched-for `<head>` is spoofable, and the
-/// bridge rides on the same anchor, ahead of any sender markup. Every copy is
+/// doctype, or ahead of it for a mail past the stripping's pass limit)
+/// precisely because a searched-for `<head>` is spoofable, and the bridge
+/// rides on the same anchor, ahead of any sender markup. Every copy is
 /// replaced, not only the first. `inject_csp_meta` strips every tag of this
 /// form before it writes its own, a copy the sender wrote and one a removal
 /// puts together included, so a rendition it wrote holds one; this function

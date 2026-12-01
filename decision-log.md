@@ -671,3 +671,12 @@ The daemon's renditions follow its live configuration, and a client that serves 
 Rejected: a per-message button and a per-sender list; a toggle in the desktop Settings; `http:` images; serving the key through `config.get`.
 Source: chat, 2026-11-30.
 Status: accepted
+
+## 2026-12-01 - Stripping a mail's refresh and CSP meta tags stops after eight passes, then writes every remaining `<meta` as text and puts the policy and a UTF-8 declaration ahead of the whole mail (PERSO-354)
+
+Why: a mail that nests the tags costs one pass a layer, so stripping to a fixpoint is quadratic in its size (16 s for 864 kB); no mail program nests them, a real mail needs two passes, and past the limit `&lt;meta` leaves no meta tag and can assemble none.
+The declaration each caller writes turns to text with the rest, so `inject_csp_meta` writes its own after the policy, and both go ahead of a doctype because a browser reads only the first 1024 bytes for a declaration and the sender chooses how long the doctype is.
+The price is that a mail nested eight or more deep shows its own meta tags as text and is laid out in quirks mode.
+Rejected: a single-pass stripping that never needs a second pass (no proof found that it removes what the two recognisers find after a removal joins text); a size or time limit that leaves the rest of the mail unstripped (fails open); the two tags after the doctype (the declaration falls outside the 1024 bytes once the mail writes more than 828 bytes of leading whitespace and doctype).
+Source: PERSO-354 and its three reviews, two by Claude subagents and one by GPT-6.2 Astra.
+Status: accepted
