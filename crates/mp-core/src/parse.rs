@@ -289,7 +289,8 @@ fn strip_refresh_and_csp_meta(html: &str) -> std::borrow::Cow<'_, str> {
 /// ([`strip_refresh_and_csp_meta`]).
 fn strip_meta_refresh(html: &str) -> std::borrow::Cow<'_, str> {
     let b = html.as_bytes();
-    // Overlapping scans share what they find, so the pass stays linear.
+    // Overlapping scans share what they find, so the pass walks no stretch
+    // of the document once per tag (see `MetaScanMemo`).
     let mut memo = MetaScanMemo::default();
     let mut out = String::new();
     let (mut copied, mut i) = (0, 0);
@@ -323,13 +324,33 @@ fn is_html_whitespace(c: u8) -> bool {
 /// What one pass of [`strip_meta_refresh`] has found so far. Tags overlap: a
 /// `<meta` inside an attribute value of another is examined too, and the two
 /// scans cover the same text, so each keeps what the next can use.
+///
+/// With the two maps a pass costs time in proportion to the size of the
+/// document, a logarithm for the lookups aside, because no stretch is walked
+/// once per tag:
+/// - the whitespace and `/` between attributes are walked from each place a
+///   scan gets to them, the end of a name or of a value, and `attrs` holds
+///   that place from then on, as it holds the name that follows;
+/// - a name, with the whitespace after it and after its `=`, is walked from
+///   its start, which `attrs` holds. It holds no whitespace or `/`, and `=`
+///   as its first character alone, so a scan that starts inside it starts
+///   right after a quote that closed a value, and a name has at most three
+///   of those: the first of each kind, and the next of the kind that
+///   follows a leading `=`;
+/// - a quoted value runs from its quote to the next of that kind, so two of
+///   a kind share no text;
+/// - an unquoted value is the one case where the values of many tags end at
+///   the same place, and `unquoted` holds that place;
+/// - [`is_refresh`] reads a value no further than settles its answer.
 #[derive(Default)]
 struct MetaScanMemo {
-    /// An attribute-start position, to the end of the tag from there and
-    /// whether an `http-equiv` attribute from there on reads `refresh`. From
-    /// that position a scan is the same whichever tag it started in, so a
-    /// document of many overlapping unclosed `<meta a="` scans in linear
-    /// time.
+    /// A position between two attributes, either where the whitespace and
+    /// `/` before a name start or where the name starts, to the end of the
+    /// tag from there and whether an `http-equiv` attribute from there on
+    /// reads `refresh`. From that position a scan is the same whichever tag
+    /// it started in, so a document of many overlapping unclosed `<meta a="`
+    /// scans in linear time, and so does one whose unquoted values all end
+    /// where a long run of whitespace starts.
     attrs: std::collections::HashMap<usize, (usize, bool)>,
     /// The start of each unquoted value walked so far, to its end. Such a
     /// value ends at the next whitespace or `>` whatever is in it, a later
@@ -386,17 +407,28 @@ fn scan_meta_attrs(html: &str, mut i: usize, memo: &mut MetaScanMemo) -> (usize,
         }
         i
     };
-    // Attribute-start positions on this path, and the index in `path` of the
-    // last attribute that read `refresh`.
+    // The positions between attributes on this path, in the order met: where
+    // the whitespace and `/` before a name start, when there are any, and
+    // then where the name starts. `last_refresh` is the index in `path` of
+    // the start of the last attribute that read `refresh`.
     let mut path = Vec::new();
     let mut last_refresh = None;
     let (end, tail_refresh) = loop {
-        // Before attribute name: whitespace and `/` separate attributes.
+        // Before attribute name: whitespace and `/` separate attributes. The
+        // unquoted values of many tags end at the same place, so a run of
+        // separators is looked up before it is walked, and walked once.
+        if let Some(&hit) = memo.attrs.get(&i) {
+            break hit;
+        }
+        let before = i;
         while i < b.len() && (ws(b[i]) || b[i] == b'/') {
             i += 1;
         }
-        if let Some(&hit) = memo.attrs.get(&i) {
-            break hit;
+        if i > before {
+            path.push(before);
+            if let Some(&hit) = memo.attrs.get(&i) {
+                break hit;
+            }
         }
         match b.get(i) {
             None => break (b.len(), false),
@@ -5173,13 +5205,16 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         });
     }
 
-    /// One pass costs time in proportion to the size too, whatever the tags
-    /// overlap in. An unquoted value runs to the next whitespace or `>`,
-    /// through every `<meta` after it, so in a mail of such tags and no
-    /// whitespace each value reaches the end of the mail: walking and decoding
-    /// every one of them whole took 1.1 s for 168 kB in an optimised build
-    /// (PERSO-354). None of these tags is a refresh or a CSP tag, so the mail
-    /// comes out as it went in.
+    /// One pass costs time in proportion to the size too, in each way found
+    /// of making the scans of many tags cover the same text. An unquoted value
+    /// runs to the next whitespace or `>`, through every `<meta` after it, so
+    /// in a mail of such tags and no whitespace each value reaches the end of
+    /// the mail: walking and decoding every one of them whole took 1.1 s for
+    /// 168 kB in an optimised build. When whitespace does follow the tags,
+    /// every value ends where it starts, and each scan walking that run to
+    /// the attribute after it took 8.8 s for 512 kB (PERSO-354). None of
+    /// these tags is a refresh or a CSP tag, so the mail comes out as it went
+    /// in.
     #[test]
     fn test_inject_csp_meta_stays_linear_on_overlapping_meta_tags() {
         let shapes: [MetaShape; 9] = [
