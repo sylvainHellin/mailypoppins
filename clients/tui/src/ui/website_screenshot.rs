@@ -278,6 +278,12 @@ fn frame_app() -> App {
             app.handle_key(crossterm::event::KeyCode::Char('g').into());
             app
         }
+        // The contacts view with the `g` leader pending.
+        "contacts-leader" => {
+            let mut app = super::golden_frames::contacts_fixture();
+            app.handle_key(crossterm::event::KeyCode::Char('g').into());
+            app
+        }
         other => panic!("MP_TUI_SCREENSHOT_FRAME: no frame {other:?}"),
     }
 }
