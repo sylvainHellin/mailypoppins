@@ -591,6 +591,31 @@ mod tests {
         );
     }
 
+    /// A text input takes every key as its own, `j` and `Enter` as much as
+    /// Space, so the hint bar names no key while one is armed, as it names
+    /// none beside a dialog: the line is empty but for the profile.
+    #[test]
+    fn a_text_input_that_holds_the_keyboard_takes_the_hints_off_the_bar() {
+        let inside = |row: String| row.trim_matches('│').trim().to_string();
+        let mut wrong = Vec::new();
+        for (name, _, mut app) in text_inputs() {
+            let row = inside(hint_row(&mut app));
+            if !row.is_empty() {
+                wrong.push(format!("{name}: {row}"));
+            }
+            app.profile = Some("demo".to_string());
+            let row = inside(hint_row(&mut app));
+            if row != "profile demo" {
+                wrong.push(format!("{name} on a profile: {row}"));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "hints beside an input that takes their keys:\n{}",
+            wrong.join("\n")
+        );
+    }
+
     /// The Calendar view with the event card open on the cursor's event.
     fn card_app(cursor: usize, edit: impl FnOnce(&mut App)) -> App {
         let mut app = gf::calendar_fixture();
