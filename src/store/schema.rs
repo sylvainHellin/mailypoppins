@@ -204,7 +204,10 @@ pub const REQUIRED_COLUMNS: &[(&str, &str)] = &[];
 ///   gate. An IMAP pass leaves a UID given up on out of its body download
 ///   until [`crate::ingest::GIVEN_UP_RETRY_SECS`] after `updated`, the last
 ///   attempt. Losing the table in a rebuild only costs the message its retries again,
-///   which is the conservative direction.
+///   which is the conservative direction. The additive `was_arrival` beside
+///   the count is whether the message was new mail at the pass that first
+///   failed, which is what announces it once a later pass writes it
+///   (PERSO-335).
 /// - `pending_ops` is the durable mutation queue #0039 will drain; only its
 ///   shape lives here so far. `updated` is the last-attempt timestamp the
 ///   backoff is a function of (`updated + backoff_secs(attempts) > now`, the
@@ -557,7 +560,19 @@ pub fn ensure_additive_indexes(conn: &Connection) -> Result<()> {
 /// those builds recorded a modseq only off a pass that saw the whole mailbox,
 /// so it reads as UID 1; a bump would have dropped every store for a claim the
 /// old rows already make.
-const ADDITIVE_COLUMNS: [(&str, &str, &str); 8] = [
+///
+/// `ingest_failures.was_arrival` is whether the message was new mail, by the
+/// rule of the pass that first failed to bring it in
+/// ([`crate::sync::NewMail`]): `1` when it was, `0` when it was backlog
+/// (PERSO-335). Written once,
+/// with the row, and never again, since by a later pass the mailbox's top or
+/// the account's newest date has moved past the message and the rule would
+/// answer that it is old. `NULL` is a row a build before the column wrote,
+/// or a message the rule could not judge, and is announced by nobody, which
+/// is what every late-written message was before. No bump: the fact is lost
+/// with its row in a rebuild, which also drops every cursor, and a mailbox
+/// without a cursor announces nothing.
+const ADDITIVE_COLUMNS: [(&str, &str, &str); 9] = [
     ("drafts", "in_reply_to", "TEXT"),
     ("drafts", "forwarded_from", "TEXT"),
     ("messages", "conversation_id", "TEXT"),
@@ -566,6 +581,7 @@ const ADDITIVE_COLUMNS: [(&str, &str, &str); 8] = [
     ("message_blobs", "content_id", "TEXT"),
     ("message_blobs", "is_inline", "INTEGER"),
     ("sync_cursors", "modseq_from_uid", "INTEGER"),
+    ("ingest_failures", "was_arrival", "INTEGER"),
 ];
 
 /// Add the columns created after [`SCHEMA_VERSION`] was last bumped, beside

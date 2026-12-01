@@ -3370,6 +3370,46 @@ mod tests {
         );
     }
 
+    /// PERSO-335: a store written before `ingest_failures.was_arrival` gains
+    /// the column on its next open, with no rebuild: a failure row it held
+    /// keeps its count and its error, and holds no answer.
+    #[test]
+    fn an_older_store_gains_the_arrival_column_and_keeps_its_failure_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.sqlite3");
+        {
+            let store = Store::open(&path).unwrap();
+            store
+                .conn()
+                .execute_batch(
+                    "ALTER TABLE ingest_failures DROP COLUMN was_arrival;
+                     INSERT INTO ingest_failures (account, mailbox, uid, attempts, last_error, updated)
+                     VALUES ('acct', 'inbox', 7, 2, 'refused', 1700000000);",
+                )
+                .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let kind: String = store
+            .conn()
+            .query_row(
+                "SELECT type FROM pragma_table_info('ingest_failures') WHERE name = 'was_arrival'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kind, "INTEGER");
+        let row: (i64, String, i64, Option<i64>) = store
+            .conn()
+            .query_row(
+                "SELECT attempts, last_error, updated, was_arrival FROM ingest_failures
+                 WHERE account = 'acct' AND mailbox = 'inbox' AND uid = 7",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (2, "refused".to_string(), 1_700_000_000, None));
+    }
+
     /// PERSO-333 review: the give-up of a refusal says the server refused
     /// the message, in its words, and when mp asks again; not that the store
     /// failed to write it.
