@@ -73,6 +73,11 @@ fn insert_at_document_start(html: &str, tag: &str) -> String {
     format!("{}{}", tag, html)
 }
 
+/// The UTF-8 declaration of a rendition: the one [`ensure_utf8_charset`]
+/// writes into a mail, and the one [`inject_csp_meta`] writes beside its
+/// policy for a mail whose own meta tags it had to write as text.
+const UTF8_META: &str = r#"<meta charset="UTF-8">"#;
+
 /// Ensure an HTML string declares UTF-8 charset.
 ///
 /// `mailparse` already decodes bodies to UTF-8, but the original HTML may
@@ -83,7 +88,7 @@ fn insert_at_document_start(html: &str, tag: &str) -> String {
 pub fn ensure_utf8_charset(html: &str) -> String {
     use regex::Regex;
 
-    let meta = r#"<meta charset="UTF-8">"#;
+    let meta = UTF8_META;
 
     // Replace <meta charset="..."> (HTML5 form)
     let re_meta = Regex::new(r#"(?i)<meta\s+charset\s*=\s*"[^"]*"\s*/?>"#).unwrap();
@@ -178,12 +183,32 @@ pub fn csp_policy(remote_images: bool) -> &'static str {
 /// survived stripping, meta CSPs only intersect -- it could not weaken ours.)
 /// Idempotent: re-rendering already-tagged HTML does not duplicate the tag,
 /// and under the other setting it replaces it.
+///
+/// A mail that nests those tags past the limit of the stripping has every
+/// `<meta` left in it written as text ([`strip_refresh_and_csp_meta`]), and
+/// gets a UTF-8 declaration after the policy, both ahead of everything the
+/// mail holds.
 pub fn inject_csp_meta(html: &str, remote_images: bool) -> String {
     let meta = format!(
         r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
         csp_policy(remote_images)
     );
-    let html = strip_refresh_and_csp_meta(html);
+    let html = match strip_refresh_and_csp_meta(html) {
+        MetaStripped::TagsGone(html) => html,
+        // Every `<meta` of this mail is text now, and with them the UTF-8
+        // declaration each caller puts into it first (`ensure_utf8_charset`),
+        // which a browser needs: it opens the file with no header to tell it
+        // the encoding. A `&str` is UTF-8 whatever the caller did, so the
+        // declaration is written here, after the policy and with it at the
+        // very start, ahead of a doctype too. A browser looks for one in the
+        // first 1024 bytes alone: the policy takes 174 of them at most, and
+        // what the mail starts with, however long, comes after both. Its
+        // doctype counts for nothing there, so such a mail is laid out as one
+        // without a doctype is (quirks mode). Rendered again, the policy is
+        // stripped and prepended and the declaration stays where it is, as a
+        // mail's own does.
+        MetaStripped::NoMetaTagLeft(html) => return format!("{meta}{UTF8_META}{html}"),
+    };
 
     // Insertion strategy: PREPEND at the very start of the document (after a
     // leading doctype), never search for `<head>`/`<html>`. Searching is
@@ -220,6 +245,14 @@ fn csp_meta_regex() -> &'static regex::Regex {
     })
 }
 
+/// What [`strip_refresh_and_csp_meta`] made of a document.
+enum MetaStripped<'a> {
+    /// Neither stripping finds a tag in it, and nothing else was changed.
+    TagsGone(std::borrow::Cow<'a, str>),
+    /// The passes ran out: every `<meta` in it is text, whatever tag it was.
+    NoMetaTagLeft(String),
+}
+
 /// `html` with no `<meta http-equiv="refresh">` tag ([`strip_meta_refresh`])
 /// and no CSP meta tag ([`csp_meta_regex`]) left in it: ours from a previous
 /// render, or the sender's.
@@ -239,9 +272,10 @@ fn csp_meta_regex() -> &'static regex::Regex {
 /// tag of any kind, so none of the two that matter, and it cannot put one
 /// together: no `<` is added, and each `<` that stays was not followed by
 /// `meta` and is not now, since the text after it is unchanged up to the
-/// next `&lt;`. What was a tag shows as text, the charset declaration
-/// included; the policy [`inject_csp_meta`] prepends is not touched.
-fn strip_refresh_and_csp_meta(html: &str) -> std::borrow::Cow<'_, str> {
+/// next `&lt;`. What was a tag shows as text, the UTF-8 declaration the
+/// caller wrote into the mail included, which is why [`inject_csp_meta`]
+/// writes one of its own beside its policy for such a document.
+fn strip_refresh_and_csp_meta(html: &str) -> MetaStripped<'_> {
     use std::borrow::Cow;
     use std::sync::OnceLock;
     static META: OnceLock<regex::Regex> = OnceLock::new();
@@ -252,7 +286,7 @@ fn strip_refresh_and_csp_meta(html: &str) -> std::borrow::Cow<'_, str> {
             Cow::Owned(stripped) => stripped,
             Cow::Borrowed(_) => match csp_meta_regex().replace_all(&html, "") {
                 Cow::Owned(stripped) => stripped,
-                Cow::Borrowed(_) => return html,
+                Cow::Borrowed(_) => return MetaStripped::TagsGone(html),
             },
         };
         html = Cow::Owned(stripped);
@@ -260,7 +294,7 @@ fn strip_refresh_and_csp_meta(html: &str) -> std::borrow::Cow<'_, str> {
     // The same case folding as `csp_meta_regex`, which holds every spelling
     // `strip_meta_refresh` looks for.
     let meta = META.get_or_init(|| regex::Regex::new("(?i)<(meta)").expect("static meta regex"));
-    Cow::Owned(meta.replace_all(&html, "&lt;$1").into_owned())
+    MetaStripped::NoMetaTagLeft(meta.replace_all(&html, "&lt;$1").into_owned())
 }
 
 /// Remove every `<meta http-equiv="refresh" ...>` tag, case-insensitively and
@@ -4786,6 +4820,11 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
 
     const CSP_META: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">"#;
 
+    /// The UTF-8 declaration of a rendition, spelled out: the one
+    /// `ensure_utf8_charset` writes into a mail, and the one `inject_csp_meta`
+    /// writes after its policy for a mail past the pass limit.
+    const UTF8_DECLARATION: &str = r#"<meta charset="UTF-8">"#;
+
     #[test]
     fn test_inject_csp_meta_strips_meta_refresh() {
         let cases = [
@@ -5214,9 +5253,14 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
                 csp_tags_nested_in_an_attribute_name,
             ),
         ];
+        // Past the pass limit: the policy, the declaration, and no other
+        // `<meta`.
         assert_inject_csp_meta_is_linear(&shapes, 1_000, |_, result| {
-            assert!(result.starts_with(CSP_META));
-            assert!(!result[CSP_META.len()..].to_lowercase().contains("<meta"));
+            let mail = result
+                .strip_prefix(CSP_META)
+                .and_then(|rest| rest.strip_prefix(UTF8_DECLARATION))
+                .expect("the policy and the declaration");
+            assert!(!mail.to_lowercase().contains("<meta"));
         });
     }
 
@@ -5304,7 +5348,8 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     /// A mail that still sheds a tag in the eighth pass has every `<meta`
     /// left in it written as text: the two layers that ten leave, the mail's
     /// own charset tag, and that tag alone when the eighth pass removed the
-    /// last of eight layers (PERSO-354).
+    /// last of eight layers. A UTF-8 declaration follows the policy in its
+    /// place (PERSO-354).
     #[test]
     fn test_inject_csp_meta_writes_meta_tags_nested_past_the_pass_limit_as_text() {
         const REFRESH: &str = " http-equiv=refresh>";
@@ -5332,7 +5377,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
                         &format!(r#"<META charset="utf-8"><p>a</p>{eight}<p>b</p>"#),
                         remote_images
                     ),
-                    format!(r#"{tag}&lt;META charset="utf-8"><p>a</p><p>b</p>"#),
+                    format!(r#"{tag}{UTF8_DECLARATION}&lt;META charset="utf-8"><p>a</p><p>b</p>"#),
                     "{eight}"
                 );
                 let ten = nested_meta_tags(10, 3, kind);
@@ -5341,15 +5386,14 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
                         &format!(r#"<meta charset="utf-8"><p>a</p>{ten}<p>b</p>"#),
                         remote_images
                     ),
-                    format!(r#"{tag}&lt;meta charset="utf-8"><p>a</p>{left}<p>b</p>"#),
+                    format!(
+                        r#"{tag}{UTF8_DECLARATION}&lt;meta charset="utf-8"><p>a</p>{left}<p>b</p>"#
+                    ),
                     "{ten}"
                 );
             }
         }
     }
-
-    /// The declaration `ensure_utf8_charset` writes, spelled out.
-    const UTF8_DECLARATION: &str = r#"<meta charset="UTF-8">"#;
 
     /// A rendition is a file a browser opens with no header to tell it the
     /// encoding, so every caller declares UTF-8 before it hardens the mail:
@@ -5428,7 +5472,8 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     /// `inject_csp_meta` leaves after its own tag, in either setting, and a
     /// second rendering changes nothing. A mail the unlimited stripping
     /// clears in fewer passes than the limit comes out as that stripping
-    /// leaves it; any other comes out without a `<meta` (PERSO-354).
+    /// leaves it; any other comes out with the UTF-8 declaration after the
+    /// policy and no other `<meta` (PERSO-354).
     #[test]
     fn test_inject_csp_meta_leaves_nothing_the_strippings_recognise() {
         use rand::{Rng, SeedableRng};
@@ -5487,7 +5532,8 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
                 if passes < META_STRIP_PASSES {
                     assert_eq!(body, unlimited, "{html}");
                 } else {
-                    assert!(!body.to_ascii_lowercase().contains("<meta"), "{html}");
+                    let mail = body.strip_prefix(UTF8_DECLARATION).expect(body);
+                    assert!(!mail.to_ascii_lowercase().contains("<meta"), "{html}");
                 }
                 assert_eq!(inject_csp_meta(&result, remote_images), result, "{html}");
                 for (other_setting, other_tag) in tags {
