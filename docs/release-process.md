@@ -35,7 +35,7 @@ Homebrew tap and the Debian package. The pipeline lives in
      | Target | Runner | Notes |
      |---|---|---|
      | `aarch64-apple-darwin` | macos-latest | |
-     | `x86_64-unknown-linux-gnu` | ubuntu-latest | links system OpenSSL |
+     | `x86_64-unknown-linux-gnu` | ubuntu-24.04 | links system OpenSSL; the runner is pinned for its glibc 2.39, which Debian 13 and Ubuntu 24.04 can run |
      | `x86_64-unknown-linux-musl` | ubuntu-latest | fully static, `vendored-openssl` feature |
 
    - wraps the musl binary in `mailypoppins_amd64.deb` + `.sha256` (see

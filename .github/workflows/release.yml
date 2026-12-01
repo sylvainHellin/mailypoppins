@@ -96,10 +96,22 @@ jobs:
           # goes through Security.framework, no OpenSSL.
           - target: aarch64-apple-darwin
             os: macos-latest
+          # Pinned, not ubuntu-latest (PERSO-198): a glibc binary needs at
+          # least the glibc of the runner that built it. ubuntu-24.04 has
+          # glibc 2.39, so the archive runs on Ubuntu 24.04 and on Debian 13
+          # (2.41). ubuntu-latest is Ubuntu 26.04 since November 2026
+          # (actions/runner-images issue 14748), whose glibc 2.43 would shut
+          # both out. Raise the pin only to a runner whose glibc is no newer
+          # than that of the oldest Debian stable and Ubuntu LTS the archive
+          # should still run on; for ubuntu-26.04 that is once Debian 13 and
+          # Ubuntu 24.04 are given up as targets of this archive.
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04
           # Static binary with vendored OpenSSL; this is the artifact the
-          # Homebrew formula uses on Linux (zero runtime dependencies).
+          # Homebrew formula uses on Linux (zero runtime dependencies) and
+          # the payload of the .deb. Not pinned: the action builds it with
+          # cross, inside cross's own image, and the binary links no libc of
+          # the runner, so the runner's release does not reach what ships.
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
             features: vendored-openssl
