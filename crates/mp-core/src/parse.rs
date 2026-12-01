@@ -5182,7 +5182,16 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     /// comes out as it went in.
     #[test]
     fn test_inject_csp_meta_stays_linear_on_overlapping_meta_tags() {
-        let shapes: [MetaShape; 6] = [
+        let shapes: [MetaShape; 9] = [
+            ("unquoted values before whitespace", |n| {
+                format!("{}{}", "<meta/x=".repeat(n), " ".repeat(8 * n))
+            }),
+            ("unquoted values before a space and slashes", |n| {
+                format!("{} {}", "<meta/x=".repeat(n), "/".repeat(8 * n))
+            }),
+            ("unquoted values before slashes", |n| {
+                format!("{}{}", "<meta/x=".repeat(n), "/".repeat(8 * n))
+            }),
             ("unquoted values", |n| "<meta/x=".repeat(n)),
             ("unquoted http-equiv values", |n| {
                 "<meta/http-equiv=".repeat(n)
