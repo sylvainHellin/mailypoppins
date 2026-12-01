@@ -4975,6 +4975,100 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         }
     }
 
+    /// `layers` tags nested one in the next: the innermost is whole, and each
+    /// outer one has the first `split` bytes of its `<meta` before the tag
+    /// inside it and the rest after, so it is a tag only once that one is
+    /// gone. `csp(level)` picks the kind of each, level 0 the innermost.
+    fn nested_meta_tags(layers: usize, split: usize, csp: impl Fn(usize) -> bool) -> String {
+        let tail = |level| {
+            if csp(level) {
+                r#" http-equiv="Content-Security-Policy" content="">"#
+            } else {
+                " http-equiv=refresh>"
+            }
+        };
+        let (before, after) = "<meta".split_at(split);
+        let mut html = before.repeat(layers - 1);
+        html.push_str("<meta");
+        html.push_str(tail(0));
+        for level in 1..layers {
+            html.push_str(after);
+            html.push_str(tail(level));
+        }
+        html
+    }
+
+    /// `layers` CSP tags nested one in the next, each outer one cut inside
+    /// its `http-equiv` name: the text before the cut is a `<meta` tag of its
+    /// own, with other attributes, until the tag inside it is gone.
+    fn csp_tags_nested_in_an_attribute_name(layers: usize) -> String {
+        format!(
+            "{}<meta http-eq{}",
+            "<meta http-eq".repeat(layers - 1),
+            r#"uiv="Content-Security-Policy" content="">"#.repeat(layers)
+        )
+    }
+
+    /// A mail that nests the tags thousands deep costs time in proportion to
+    /// its size: sixteen times the layers take about sixteen times as long,
+    /// where a stripping that peels one layer a pass takes 256 times as long
+    /// (3.3 s for 100 kB in a debug build, PERSO-354).
+    #[test]
+    fn test_inject_csp_meta_stays_linear_on_nested_meta_tags() {
+        use std::time::{Duration, Instant};
+        type Shape = (&'static str, fn(usize) -> String);
+        let shapes: [Shape; 6] = [
+            ("refresh in refresh", |n| nested_meta_tags(n, 3, |_| false)),
+            ("CSP in CSP", |n| nested_meta_tags(n, 3, |_| true)),
+            ("refresh split around CSP", |n| {
+                nested_meta_tags(n, 3, |level| level % 2 == 0)
+            }),
+            ("CSP split around refresh", |n| {
+                nested_meta_tags(n, 3, |level| level % 2 == 1)
+            }),
+            ("name whole before the nested tag", |n| {
+                nested_meta_tags(n, 5, |level| level % 2 == 0)
+            }),
+            (
+                "CSP cut inside an attribute name",
+                csp_tags_nested_in_an_attribute_name,
+            ),
+        ];
+        // The fastest of a few runs, so a busy machine does not decide.
+        let fastest = |html: &str, runs: usize| {
+            (0..runs)
+                .map(|_| {
+                    let started = Instant::now();
+                    let result = inject_csp_meta(html, false);
+                    let took = started.elapsed();
+                    assert!(result.starts_with(CSP_META));
+                    assert!(!result[CSP_META.len()..].to_lowercase().contains("<meta"));
+                    took
+                })
+                .min()
+                .unwrap()
+        };
+        let mut slow = Vec::new();
+        for (name, shape) in shapes {
+            let (small, large) = (shape(1_000), shape(16_000));
+            let (took_small, took_large) = (fastest(&small, 5), fastest(&large, 3));
+            let measured = format!(
+                "{name}: {} bytes in {took_small:?}, {} bytes in {took_large:?}, {:.0} times as long",
+                small.len(),
+                large.len(),
+                took_large.as_secs_f64() / took_small.as_secs_f64()
+            );
+            println!("{measured}");
+            // An optimised build has a ceiling of its own; a debug build is
+            // held to the ratio alone.
+            let over_ceiling = cfg!(not(debug_assertions)) && took_large > Duration::from_secs(1);
+            if took_large > took_small * 64 || over_ceiling {
+                slow.push(measured);
+            }
+        }
+        assert!(slow.is_empty(), "{slow:#?}");
+    }
+
     #[test]
     fn test_inject_csp_meta_replaces_existing_csp() {
         // A sender-supplied (permissive) CSP must be replaced by ours, even
