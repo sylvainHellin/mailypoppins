@@ -87,7 +87,7 @@
             <img
               src="/tui-screenshot.png"
               alt="The terminal app: mailboxes, message list and reading pane"
-              width="3100"
+              width="3080"
               height="1640"
               loading="lazy"
             />
