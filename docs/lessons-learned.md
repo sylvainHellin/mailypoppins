@@ -4098,3 +4098,9 @@ One kind of fault cannot show there: `strip_meta_refresh` skips to the end of a 
 - A backend that tells new mail by date can judge a failed message only when the pass holds its `Date:`. A refused body and an unparsable one carry none, so their row holds `NULL` and the late write stays quiet. Graph hands the engine parsed messages, so only the fake backend reaches this case today.
 - Whether a new column needs a schema bump is read from what a rebuild carries. `src/store/rebuild.rs` carries the outbox, the Graph cleanups, the calendar visibility, the reminders and the deleted addresses. `ingest_failures` goes with the cursors and the messages its answer is relative to, and the first sync after a rebuild announces nothing, so an additive column loses nothing a bump would keep. A column on a table the rebuild carries belongs in the salvage as well.
 - A test of the notification through a real daemon counts the `[arrivals] <account>: N new message(s)` info lines under `<data_dir>/logs/`, since neither `mp sync` nor `sync.completed` lists the mail a pass announced (PERSO-306).
+
+## A glibc release binary takes its build runner's glibc as its floor (2026-12-01, PERSO-198)
+
+- GitHub moved `ubuntu-latest` to Ubuntu 26.04 (glibc 2.43) between 2026-10-19 and 2026-11-19, above Debian 13's 2.41, so the `x86_64-unknown-linux-gnu` leg of `release.yml` is pinned to `ubuntu-24.04` (glibc 2.39), the image v0.12.0 was built on. A floating runner label changes what a glibc archive runs on without any commit in this repository.
+- The musl leg needs no pin: `cross` builds it inside its own image and the binary links no libc of the runner. The `.deb` step needs none either: cargo-deb writes the archive itself and compresses with xz, so the runner's `dpkg-deb` defaults do not reach the package.
+- Neither the musl leg nor the `.deb` step has run on the 26.04 image, whose Docker 29 uses the containerd image store; a prerelease tag is the first run that shows it.
