@@ -31,7 +31,7 @@ expression: "frame_snapshot(&mut app, 100, 30)"
 25 |││                                ││                                                              ││
 26 |││                                ││                                                              ││
 27 |│╰────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯│
-28 |│  CALENDAR   j/k Events  h/l Day/week  a/d/w Layout  Enter Card …         Space m/c Mail/Contacts │
+28 |│  CALENDAR   j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond …          Space Views │
 29 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 02 |bold@2..16 bold@36..45
@@ -43,4 +43,4 @@ expression: "frame_snapshot(&mut app, 100, 30)"
 22 |bold@2..16
 23 |strike@2..34
 24 |strike@2..18
-28 |bold@2..12 bold@14..17 bold@26..29 bold@40..45 bold@54..59 bold@75..84
+28 |bold@2..12 bold@14..17 bold@26..29 bold@40..45 bold@54..59 bold@66..67 bold@87..92

@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 use super::super::app::{
-    hint_bindings, view_switch_bindings, App, Chord, KeyAction, KeyCtx, Overlay, View,
+    hint_bindings, view_switch_bindings, App, KeyAction, KeyCtx, Overlay, View,
 };
 use super::super::theme;
 use super::util::display_width;
@@ -30,8 +30,8 @@ type Hint = (&'static str, Cow<'static, str>);
 /// (confirm, pickers, compose, ...) render no hint bar (`key_context()`
 /// returns `None`), and neither does a text input that holds the keyboard
 /// (the mail filter, a prompt of the list, the contacts search). The line
-/// ends on the keys that change the view ([`view_hint`]), the only place the
-/// other views are named.
+/// ends on the leader that changes the view ([`view_hint`]), whose own list
+/// names the views.
 pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     let bg = theme::active().bg;
     // The panes' background, so the bottom of the screen does not read as a
@@ -176,8 +176,8 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     // with no leader pending. A text input, which takes Space as a character,
     // has no hint row at all (`key_context`). The hints give way to the view
     // keys, and a line too short for them beside the badge shows none, where
-    // a clipped one would name half a view.
-    let view = view_hint(app)
+    // a clipped one would name half a key.
+    let view = view_hint()
         .filter(|_| pending.is_none() && matches!(app.overlay, Overlay::None))
         .map(|(keys, label)| {
             let width = display_width(&keys) + 1 + display_width(&label);
@@ -231,22 +231,12 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(bar, inner);
 }
 
-/// The keys that change the view, as the one hint the bar ends on: the
-/// `KEYMAP` rows of the views the user is not in, merged behind the leader
-/// they share as `h/l Day/week` merges two keys (`Space c/a
-/// Contacts/Calendar` in the Mail view).
-fn view_hint(app: &App) -> Option<(String, String)> {
-    let current = Chord::Char(app.view.switch_key());
-    let rows: Vec<_> = view_switch_bindings()
-        .filter(|kb| kb.chord != current)
-        .collect();
-    let (leader, _) = rows.first()?.keys.rsplit_once(' ')?;
-    let keys: Vec<&str> = rows
-        .iter()
-        .map(|kb| kb.keys.rsplit_once(' ').map_or(kb.keys, |(_, key)| key))
-        .collect();
-    let labels: Vec<&str> = rows.iter().map(|kb| kb.hint_label()).collect();
-    Some((format!("{leader} {}", keys.join("/")), labels.join("/")))
+/// The one hint the bar ends on: the leader the `KEYMAP` rows that change
+/// the view share, `Space Views`. The leader's own list names the views
+/// (PERSO-361), so the bar costs the hints of no more than one.
+fn view_hint() -> Option<(String, String)> {
+    let (leader, _) = view_switch_bindings().next()?.keys.rsplit_once(' ')?;
+    Some((leader.to_string(), "Views".to_string()))
 }
 
 /// `label` with its first letter in upper case.
@@ -359,54 +349,58 @@ mod tests {
 
     type Fixture = fn() -> App;
 
-    /// A view with what its hint bar ends on, the keys to the other two
-    /// views, and where each of those keys leads.
-    type ViewKeys = (Fixture, &'static str, [(char, View); 2]);
+    /// What every hint bar ends on: the leader that opens the views.
+    const VIEW_KEYS: &str = "Space Views";
 
-    const VIEW_KEYS: [ViewKeys; 3] = [
+    /// A view, and the hints of the Space leader that lead to the other two.
+    type OtherViews = (Fixture, [(char, &'static str, View); 2]);
+
+    const OTHER_VIEWS: [OtherViews; 3] = [
         (
             gf::mail_fixture,
-            "Space c/a Contacts/Calendar",
-            [('c', View::Contacts), ('a', View::Calendar)],
+            [
+                ('c', "Contacts", View::Contacts),
+                ('a', "Calendar", View::Calendar),
+            ],
         ),
         (
             gf::contacts_fixture,
-            "Space m/a Mail/Calendar",
-            [('m', View::Mail), ('a', View::Calendar)],
+            [('m', "Mail", View::Mail), ('a', "Calendar", View::Calendar)],
         ),
         (
             gf::calendar_fixture,
-            "Space m/c Mail/Contacts",
-            [('m', View::Mail), ('c', View::Contacts)],
+            [('m', "Mail", View::Mail), ('c', "Contacts", View::Contacts)],
         ),
     ];
 
-    /// The hint bar ends on the keys that change the view (PERSO-361), the
-    /// only place the other views are named: one hint for the two views the
-    /// user is not in, at the right end of the line, at every width that has
-    /// room for it, the zoom included.
+    /// The hint bar ends on the leader that changes the view (PERSO-361),
+    /// `Space Views`, in every view: at the right end of the line, at every
+    /// width that has room for it, the zoom included.
     #[test]
     fn the_hint_bar_ends_on_the_keys_to_the_other_views() {
-        for (fixture, keys, _) in VIEW_KEYS {
+        for (fixture, _) in OTHER_VIEWS {
             for width in [300, gf::WIDTH, 100, 80] {
                 let row = hint_row_at(&mut fixture(), width);
-                assert!(row.ends_with(&format!("  {keys} │")), "{width}: {row}");
+                assert!(row.ends_with(&format!("  {VIEW_KEYS} │")), "{width}: {row}");
             }
         }
         let row = hint_row(&mut gf::mail_view_zoomed_preview_app());
         assert!(row.contains(" BODY ZOOM "), "{row}");
-        assert!(row.ends_with("  Space c/a Contacts/Calendar │"), "{row}");
+        assert!(row.ends_with(&format!("  {VIEW_KEYS} │")), "{row}");
     }
 
-    /// The keys the bar names lead where it says.
+    /// The leader the bar names leads where it says: Space lists the other
+    /// two views, and their keys switch to them.
     #[test]
     fn the_view_keys_of_the_hint_bar_switch_the_view() {
-        for (fixture, keys, targets) in VIEW_KEYS {
-            for (key, target) in targets {
+        for (fixture, targets) in OTHER_VIEWS {
+            for (key, name, target) in targets {
                 let mut app = fixture();
                 app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
+                let row = hint_row(&mut app);
+                assert!(row.contains(&format!("  Space {key} {name}  ")), "{row}");
                 app.handle_key(KeyEvent::from(KeyCode::Char(key)));
-                assert_eq!(app.view, target, "Space {key} of {keys:?}");
+                assert_eq!(app.view, target, "Space {key}");
             }
         }
     }
@@ -424,7 +418,8 @@ mod tests {
     /// `…`, and the view keys stay.
     #[test]
     fn the_hints_are_cut_before_the_view_keys() {
-        for (fixture, keys, _) in VIEW_KEYS {
+        for (fixture, _) in OTHER_VIEWS {
+            let keys = VIEW_KEYS;
             let whole = before_the_view_keys(&hint_row_at(&mut fixture(), 300), keys);
             assert!(!whole.contains('…'), "300 columns hold every hint: {whole}");
             for width in [gf::WIDTH, 100, 80] {
@@ -464,19 +459,20 @@ mod tests {
         app.reminders = vec![reminder.clone(), reminder];
         let row = hint_row_at(&mut app, 80);
         assert!(
-            row.starts_with("│  MAIL   profile demo  \u{25f7} 2 (R)  j/k Navigate …  "),
+            row.starts_with("│  MAIL   profile demo  \u{25f7} 2 (R)  j/k Navigate  "),
             "{row}"
         );
-        assert!(row.ends_with("  Space c/a Contacts/Calendar │"), "{row}");
+        assert!(row.contains(" …  "), "80 columns cut the hints: {row}");
+        assert!(row.ends_with(&format!("  {VIEW_KEYS} │")), "{row}");
     }
 
     /// A line too short for the view keys beside the badge shows none of
     /// them, where a clipped one would name half a view.
     #[test]
     fn a_line_too_short_for_the_view_keys_shows_none_of_them() {
-        let row = hint_row_at(&mut gf::mail_fixture(), 30);
-        assert!(row.starts_with("│  MAIL   j/k Navigate …"), "{row}");
-        assert!(!row.contains("Space") && !row.contains("Contacts"), "{row}");
+        let row = hint_row_at(&mut gf::mail_fixture(), 20);
+        assert!(row.starts_with("│  MAIL "), "{row}");
+        assert!(!row.contains("Space") && !row.contains("Views"), "{row}");
     }
 
     /// The view keys show where Space changes the view. A pending leader's
@@ -492,7 +488,7 @@ mod tests {
             row.starts_with("│  SPACE   Space m Mail  Space c Contacts  Space a Calendar  "),
             "{row}"
         );
-        assert!(!row.contains("c/a"), "{row}");
+        assert!(!row.contains("Views"), "{row}");
 
         let mut app = gf::mail_fixture();
         app.handle_key(KeyEvent::from(KeyCode::Char('g')));

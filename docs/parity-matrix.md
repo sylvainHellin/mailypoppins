@@ -228,7 +228,7 @@ On top of that, and not repeated per entry: every daemon-served capability gains
 ### MBX-05 Switch between the Mail, Contacts, and Calendar views
 
 - Classification: GUI parity
-- Source anchor: TUI `Space m`, `Space c`, `Space a` (`clients/tui/src/app/keymap.rs:947-986`), which the hint bar names at its right end for the two views the user is not in (`view_hint`, `clients/tui/src/ui/status.rs`)
+- Source anchor: TUI `Space m`, `Space c`, `Space a` (`clients/tui/src/app/keymap.rs:947-986`), whose leader the hint bar names at its right end as `Space Views` (`view_hint`, `clients/tui/src/ui/status.rs`)
 - Daemon surface: client-side; the view switch reads data already bootstrapped
 - GUI location: clients/desktop: `Space m`, `Space c` and `Space a`, the sidebar's Contacts, Calendar and Settings entries and the palette's "Switch to Mail view", "Switch to Contacts view", "Switch to Calendar view" and "Open settings" switch between Mail and the full-pane views, which keep the selection, the marks and the outbox view; Settings is a fourth view with no key (M4, #0131; shell.md, "Views")
 - Validation: TUI golden frames; `clients/desktop/src/keymap/keymap.test.tsx` (`Space c, Space a and Space m switch the view, and Escape comes back to Mail`, `a view's own key runs before any prefix arms, and the prefix arms again in Mail`), `clients/desktop/src/app/reducer.test.ts` (`switches to a view and back keeping the selection and the marks, with focus on the view's pane`), `clients/desktop/src/components/shell/a11y.test.tsx` (`makes the views sidebar buttons, one of them or a mailbox the current page, and names each view's region`)

@@ -41,8 +41,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 35 |│╭ Event ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
 36 |││Tue 04 10:00-11:00 ? Jour fixe  Enter for the card                                                                  ││
 37 |│╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
-38 |│  CALENDAR   j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars …     Space m/c Mail/Contacts │
+38 |│  CALENDAR   j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New            Space Views │
 39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 13 |bg:surface+fg:selection+bold@10..63
-38 |bold@2..12 bold@14..17 bold@26..29 bold@40..45 bold@54..59 bold@66..67 bold@77..78 bold@95..104
+38 |bold@2..12 bold@14..17 bold@26..29 bold@40..45 bold@54..59 bold@66..67 bold@77..78 bold@90..91 bold@107..112

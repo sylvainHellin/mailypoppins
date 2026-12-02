@@ -41,7 +41,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 35 |││                                       ││                                                                           ││
 36 |││                                       ││                                                                           ││
 37 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-38 |│  2 SELECTED   j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …   Space c/a Contacts/Calendar │
+38 |│  2 SELECTED   j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive …        Space Views │
 39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 02 |bold@43..50
@@ -51,4 +51,4 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 10 |fg:selection+bold@2..5 bold@5..6 fg:selection+bold@6..41
 11 |bg:surface+fg:selection+bold@2..41 bg:surface+fg:selection@71..77
 12 |fg:selection+bold@2..5 bold@5..6 fg:selection+bold@6..41
-38 |bold@2..14 bold@16..19 bold@30..31 bold@40..45 bold@57..62 bold@69..70 bold@79..80 bold@91..100
+38 |bold@2..14 bold@16..19 bold@30..31 bold@40..45 bold@57..62 bold@69..70 bold@79..80 bold@88..89 bold@107..112

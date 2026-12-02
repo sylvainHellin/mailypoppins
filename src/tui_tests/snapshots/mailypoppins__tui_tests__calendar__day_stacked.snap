@@ -31,8 +31,8 @@ expression: "frame_snapshot(&mut app, 34, 30)"
 25 |││23:00                         ││
 26 |││                              ││
 27 |│╰──────────────────────────────╯│
-28 |│  CALENDAR   j/k Events …       │
+28 |│  CALENDAR    …     Space Views │
 29 |╰────────────────────────────────╯
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 13 |bg:surface+fg:selection+bold@10..32
-28 |bold@2..12 bold@14..17
+28 |bold@2..12 bold@21..26
