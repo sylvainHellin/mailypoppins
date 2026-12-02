@@ -888,7 +888,8 @@ pub fn sync_account(
     let _turn = locked();
     let mut file = read(path)?;
     let cutoff = instant(now).saturating_sub(TOMBSTONE_DAYS * 24 * 60 * 60);
-    let (mut changed, mut shown) = (false, false);
+    let before = file.notes.clone();
+    let mut changed = false;
     for version in remote.iter().filter(|v| v.account() == account) {
         if matches!(version, Version::Cleared(_)) && instant(version.at()) < cutoff {
             continue;
@@ -897,15 +898,13 @@ pub fn sync_account(
             .version(version.id())
             .is_none_or(|held| version.stamp() > held.stamp());
         if newer {
-            shown |= matches!(version, Version::Note(_))
-                || file.notes.iter().any(|note| note.id == version.id());
             file.put(version.clone());
             changed = true;
         }
     }
-    shown |= file.one_note_per_key();
+    changed |= file.one_note_per_key();
     changed |= file.prune(cutoff);
-    if shown {
+    if file.notes != before {
         commit(path, &file, publish)?;
     } else if changed {
         write(path, &file)?;
@@ -1658,6 +1657,41 @@ mod tests {
         assert!(versions.contains(&cleared(&ours.id, LATER)), "{versions:?}");
         assert!(
             cleared(&ours.id, LATER).stamp() > theirs(&ours.id, Some("a"), "ours", NOW).stamp()
+        );
+    }
+
+    /// The other machine's older note on a message this machine has noted
+    /// since loses at once: the file keeps its tombstone, which the other
+    /// machine needs, and no client hears a list that did not change.
+    #[test]
+    fn a_losing_note_on_the_same_message_publishes_nothing() {
+        let (_dir, path) = file();
+        set(
+            &path,
+            &[mail("mp://tum/inbox/a", "A")],
+            &content(None, "newer"),
+            LATER,
+            &mut |_| {},
+        )
+        .unwrap();
+        let listed = load(&path).unwrap();
+        let mut heard = Vec::new();
+        let after = sync_account(
+            &path,
+            "tum",
+            &[theirs("f0000001", Some("a"), "older", NOW)],
+            LATER,
+            &mut |n| heard.push(n),
+        )
+        .unwrap();
+        assert_eq!(after, listed);
+        assert!(heard.is_empty(), "{heard:?}");
+        let versions = versions(&path, "tum").unwrap();
+        assert!(
+            versions
+                .iter()
+                .any(|v| matches!(v, Version::Cleared(t) if t.id == "f0000001")),
+            "{versions:?}"
         );
     }
 
