@@ -85,7 +85,7 @@ pub async fn sync_folder(
     publish: Publish<'_>,
 ) -> Result<Report> {
     let mut report = Report::default();
-    folder.open().await?;
+    let opened = folder.open().await?;
     let entries = folder.entries().await?;
     let mut held: HashMap<String, Vec<(Stamp, Entry)>> = HashMap::new();
     for entry in entries {
@@ -148,7 +148,13 @@ pub async fn sync_folder(
         })
         .collect();
     report.pulled = remote.len();
-    notes::sync_account(path, account, &remote, &best, now, publish).map_err(file_error)?;
+    let met = notes::Folder {
+        identity: &opened.identity,
+        created: opened.created,
+        versions: &remote,
+        held: &best,
+    };
+    notes::sync_account(path, account, &met, now, publish).map_err(file_error)?;
     // A read the server refused may have left the folder half known: the
     // pass writes nothing to it, and the next one reads it again.
     if let Some(e) = refused {

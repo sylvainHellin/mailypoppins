@@ -51,7 +51,7 @@
 //! the callers publish as `note.changed` leave in the order the file changed
 //! and the last one a client hears is the file as it is.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -104,12 +104,17 @@ struct NotesFile {
     /// other machine's copy does not bring them back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cleared: Vec<Tombstone>,
-    /// The ids of the notes a version of which the account's notes folder
-    /// has held, and of the tombstones it has held: a note or tombstone on
-    /// it that the folder no longer holds went on the other machine, and
-    /// a tombstone is pruned only once the folder held it ([`sync_account`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    on_server: Vec<String>,
+    /// The stamp of the newest version of each note and tombstone the
+    /// account's notes folder has held, by id: a note or tombstone the
+    /// folder held and no longer holds went on the other machine unless the
+    /// file holds a later version the folder never had, and a tombstone is
+    /// pruned only once the folder held it ([`sync_account`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    seen: BTreeMap<String, Stamp>,
+    /// The identity of the folder each account's stamps in `seen` came
+    /// from ([`Folder::identity`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    folders: BTreeMap<String, String>,
 }
 
 impl NotesFile {
@@ -167,7 +172,6 @@ impl NotesFile {
     fn bury(&mut self, index: usize, now: &str) {
         let note = self.notes.remove(index);
         self.cleared.retain(|tomb| tomb.id != note.id);
-        self.on_server.retain(|id| *id != note.id);
         self.cleared.push(Tombstone {
             id: note.id,
             account: note.account,
@@ -207,57 +211,79 @@ impl NotesFile {
     /// folder would come back.
     fn prune(&mut self, cutoff: i64) -> bool {
         let before = self.cleared.len();
-        let on_server = &self.on_server;
-        self.cleared
-            .retain(|tomb| instant(&tomb.cleared) >= cutoff || !on_server.contains(&tomb.id));
+        let seen = &self.seen;
+        self.cleared.retain(|tomb| {
+            let stamp = Version::Cleared(tomb.clone()).stamp();
+            instant(&tomb.cleared) >= cutoff || seen.get(&tomb.id).is_none_or(|s| *s < stamp)
+        });
         self.forget_gone();
         self.cleared.len() != before
     }
 
-    /// Note that the folder holds `held`, the best stamp of each note it
-    /// has a version of: a note of `account` is on the server once the
-    /// folder holds any version of it, a tombstone once it holds that
-    /// tombstone or a later version. Answers whether an id was added.
-    fn mark_on_server(&mut self, account: &str, held: &HashMap<String, Stamp>) -> bool {
-        let mut ids: Vec<String> = self
+    /// Meet `account`'s notes folder `folder`: one the pass created, or
+    /// another than the one the file last met, held none of the file's
+    /// versions, so the stamps `seen` holds of the account's notes are
+    /// forgotten, and the pass drops none of them and pushes them all.
+    /// Answers whether the file changed.
+    fn meet(&mut self, account: &str, folder: &Folder<'_>) -> bool {
+        let known = self.folders.get(account).map(String::as_str) == Some(folder.identity);
+        if known && !folder.created {
+            return false;
+        }
+        let before = self.seen.len();
+        for version in self.of_account(account) {
+            self.seen.remove(version.id());
+        }
+        self.folders
+            .insert(account.to_string(), folder.identity.to_string());
+        !known || self.seen.len() != before
+    }
+
+    /// Note that the folder holds `held`, the best stamp of each note of
+    /// `account` it has a version of, read or not. Answers whether a stamp
+    /// in `seen` moved.
+    fn mark_seen(&mut self, account: &str, held: &HashMap<String, Stamp>) -> bool {
+        let mut changed = false;
+        for version in self.of_account(account) {
+            let Some(best) = held.get(version.id()) else {
+                continue;
+            };
+            if self.seen.get(version.id()).is_none_or(|seen| seen < best) {
+                self.seen.insert(version.id().to_string(), best.clone());
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Drop each note and tombstone of `account` the folder held and no
+    /// longer holds, when the file holds no later version than the folder
+    /// did: the other machine cleared it and its tombstone went after 30
+    /// days, so pushing it again would bring it back. A version written
+    /// here since stays, and the pass pushes it. Answers whether one went.
+    fn drop_gone(&mut self, account: &str, held: &HashMap<String, Stamp>) -> bool {
+        let gone: Vec<String> = self
             .of_account(account)
-            .into_iter()
+            .iter()
+            .filter(|version| !held.contains_key(version.id()))
             .filter(|version| {
-                held.get(version.id()).is_some_and(|best| match version {
-                    Version::Note(_) => true,
-                    Version::Cleared(_) => *best >= version.stamp(),
-                })
+                self.seen
+                    .get(version.id())
+                    .is_some_and(|seen| version.stamp() <= *seen)
             })
             .map(|version| version.id().to_string())
-            .filter(|id| !self.on_server.contains(id))
             .collect();
-        let added = !ids.is_empty();
-        self.on_server.append(&mut ids);
-        added
-    }
-
-    /// Drop each note and tombstone of `account` the folder held once and
-    /// no longer holds: the other machine cleared it and its tombstone went
-    /// after 30 days, so pushing it again would bring it back. Answers
-    /// whether one went.
-    fn drop_gone(&mut self, account: &str, held: &HashMap<String, Stamp>) -> bool {
-        let on_server = std::mem::take(&mut self.on_server);
-        let gone = |id: &String, of: &str| {
-            of == account && on_server.contains(id) && !held.contains_key(id)
-        };
-        let before = self.notes.len() + self.cleared.len();
-        self.notes.retain(|note| !gone(&note.id, &note.account));
-        self.cleared.retain(|tomb| !gone(&tomb.id, &tomb.account));
-        self.on_server = on_server;
+        self.notes.retain(|note| !gone.contains(&note.id));
+        self.cleared.retain(|tomb| !gone.contains(&tomb.id));
         self.forget_gone();
-        self.notes.len() + self.cleared.len() != before
+        !gone.is_empty()
     }
 
-    /// Keep in [`NotesFile::on_server`] only the ids the file still holds.
+    /// Keep in [`NotesFile::seen`] only the ids the file still holds.
     fn forget_gone(&mut self) {
-        let mut on_server = std::mem::take(&mut self.on_server);
-        on_server.retain(|id| self.holds(id));
-        self.on_server = on_server;
+        let mut seen = std::mem::take(&mut self.seen);
+        seen.retain(|id, _| self.holds(id));
+        self.seen = seen;
     }
 
     /// Every version of `account`'s notes: its notes, then its tombstones.
@@ -342,7 +368,7 @@ impl Clock {
 /// other's, go to a tombstone, then to the content's fingerprint, so the
 /// tie ends the same way on both machines. Two versions with one stamp are
 /// the same version.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Stamp {
     pub clock: Clock,
     pub cleared: bool,
@@ -993,22 +1019,36 @@ pub fn versions(path: &Path, account: &str) -> anyhow::Result<Vec<Version>> {
     Ok(read(path)?.of_account(account))
 }
 
-/// Merge `remote`, the versions read from `account`'s notes folder, into
-/// the file at `path`, note by note: a version with a later [`Stamp`] than
-/// the file's replaces it, a note the file lacks is added, and two notes
-/// left on one message or draft keep the later. `held` is the best stamp of
-/// each note the folder has a version of, read or not: a note or tombstone
-/// the folder held once and no longer holds is dropped, as the other
-/// machine cleared it and its tombstone went, and a tombstone older than
-/// [`TOMBSTONE_DAYS`] before `now` is dropped once the folder held it.
+/// What a pass read of an account's notes folder.
+pub struct Folder<'a> {
+    /// Which folder it is: the IMAP mailbox with its UIDVALIDITY, or the
+    /// Graph folder id. Another than the one the file last met is a folder
+    /// that held none of the file's versions.
+    pub identity: &'a str,
+    /// Whether the pass created it, which makes it new whatever its identity.
+    pub created: bool,
+    /// The versions read from it.
+    pub versions: &'a [Version],
+    /// The best stamp of each note it has a version of, read or not.
+    pub held: &'a HashMap<String, Stamp>,
+}
+
+/// Merge `folder.versions`, the versions read from `account`'s notes
+/// folder, into the file at `path`, note by note: a version with a later
+/// [`Stamp`] than the file's replaces it, a note the file lacks is added,
+/// and two notes left on one message or draft keep the later. A note or
+/// tombstone the folder held and no longer holds is dropped, as the other
+/// machine cleared it and its tombstone went, unless the file holds a later
+/// version than the folder had, which the pass pushes again; a folder the
+/// file has not met drops nothing ([`Folder::identity`]). A tombstone older
+/// than [`TOMBSTONE_DAYS`] before `now` is dropped once the folder held it.
 /// Versions of another account are not this folder's. `publish` hears the
 /// list once when the merge changed it; a merge that brings nothing new
 /// writes nothing. Answers every note, newest first.
 pub fn sync_account(
     path: &Path,
     account: &str,
-    remote: &[Version],
-    held: &HashMap<String, Stamp>,
+    folder: &Folder<'_>,
     now: &str,
     publish: Publish<'_>,
 ) -> Result<Vec<Note>> {
@@ -1016,8 +1056,9 @@ pub fn sync_account(
     let mut file = read(path)?;
     let cutoff = instant(now).saturating_sub(TOMBSTONE_DAYS * 24 * 60 * 60);
     let before = file.notes.clone();
-    let mut changed = false;
-    for version in remote.iter().filter(|v| v.account() == account) {
+    let held = folder.held;
+    let mut changed = file.meet(account, folder);
+    for version in folder.versions.iter().filter(|v| v.account() == account) {
         let newer = file
             .version(version.id())
             .is_none_or(|held| version.stamp() > held.stamp());
@@ -1026,7 +1067,7 @@ pub fn sync_account(
             changed = true;
         }
     }
-    changed |= file.mark_on_server(account, held);
+    changed |= file.mark_seen(account, held);
     changed |= file.drop_gone(account, held);
     changed |= file.one_note_per_key();
     changed |= file.prune(cutoff);
@@ -1044,7 +1085,7 @@ pub fn sync_account(
 pub fn appended(path: &Path, account: &str, appended: &HashMap<String, Stamp>) -> Result<()> {
     let _turn = locked();
     let mut file = read(path)?;
-    if file.mark_on_server(account, appended) {
+    if file.mark_seen(account, appended) {
         write(path, &file)?;
     }
     Ok(())
@@ -1650,7 +1691,13 @@ mod tests {
                 .or_insert(version.stamp());
             *best = best.clone().max(version.stamp());
         }
-        sync_account(path, account, remote, &held, now, publish)
+        let folder = Folder {
+            identity: "folder",
+            created: false,
+            versions: remote,
+            held: &held,
+        };
+        sync_account(path, account, &folder, now, publish)
     }
 
     /// The tombstone of a note cleared at `at`.

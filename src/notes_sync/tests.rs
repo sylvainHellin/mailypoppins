@@ -176,6 +176,39 @@ fn a_machine_away_past_the_tombstone_does_not_bring_the_note_back() {
     }
 }
 
+/// A note edited on a machine that then stayed away while the other machine
+/// cleared it and its tombstone went is not dropped: the folder never held
+/// the edit, so the edit goes back to the folder and to the other machine.
+#[test]
+fn an_edit_the_folder_never_held_is_not_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, server) = (file(&dir, "mac.json"), file(&dir, "server.json"));
+    let mut folder = FakeNotesFolder::default();
+    let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    pass(&mut folder, &mac, NOW);
+    pass(&mut folder, &server, NOW);
+    let edit = Content {
+        preset: None,
+        text: Some("reply by Monday".to_string()),
+    };
+    notes::set(
+        &server,
+        &[Target::Id(note.id.clone())],
+        &edit,
+        LATER,
+        &mut |_| {},
+    )
+    .unwrap();
+    notes::clear(&mac, &Key::Id(note.id.clone()), NOW, &mut |_| {}).unwrap();
+    pass(&mut folder, &mac, NOW);
+    pass(&mut folder, &mac, MUCH_LATER);
+    assert!(folder.messages.is_empty(), "the mac pruned the tombstone");
+    pass(&mut folder, &server, MUCH_LATER);
+    assert_eq!(texts(&server), ["reply by Monday"]);
+    pass(&mut folder, &mac, MUCH_LATER);
+    assert_eq!(texts(&mac), ["reply by Monday"]);
+}
+
 /// A clear made on a machine that then stays away for more than 30 days
 /// still crosses: its tombstone waits in the file until the folder holds
 /// it, so the note's older version in the folder does not come back.
@@ -403,6 +436,94 @@ fn over_imap_the_folder_is_created_and_a_note_crosses() {
     server.unlist(FOLDER);
     write(&home, on_message("b@tum.de"), "call Stefan", LATER);
     assert_eq!(imap_pass(&home, &mut heard).pushed, 1);
+    assert_eq!(server.contents(FOLDER).len(), 2);
+}
+
+/// A pass over IMAP against `server`'s notes folder at `now`.
+fn imap_pass(
+    server: &crate::imap_client::fake_imap::RejectingImapServer,
+    path: &Path,
+    now: &str,
+) -> Report {
+    let mut folder = ImapNotesFolder::new(crate::config::ImapConfig {
+        account: format!("notes-{}", server.port()),
+        host: "127.0.0.1".into(),
+        port: server.port(),
+        username: "notes@example.com".into(),
+        password: "right".into(),
+        accept_invalid_certs: true,
+        fetch_concurrency: 4,
+        body_fetch_deadline_secs: 0,
+    });
+    block_on(sync_folder(
+        &mut folder,
+        path,
+        "tum",
+        &Drafts::default(),
+        FROM,
+        now,
+        &mut |_| {},
+    ))
+    .unwrap()
+}
+
+/// A notes folder deleted from the server loses no note: the machine that
+/// creates it again pushes every note it holds, and the other machine,
+/// which edited one since its last pass, keeps the edit and pushes it,
+/// rather than either taking the empty folder for the other's clears.
+#[test]
+fn over_imap_a_folder_deleted_and_created_again_loses_no_note() {
+    use crate::imap_client::fake_imap::{LoginPolicy, RejectingImapServer};
+
+    let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    let kept = write(&mac, on_message("a@tum.de"), "unchanged", NOW);
+    let edited = write(&mac, on_message("b@tum.de"), "original", NOW);
+    imap_pass(&server, &mac, NOW);
+    imap_pass(&server, &home, NOW);
+    let edit = Content {
+        preset: None,
+        text: Some("edited at home".to_string()),
+    };
+    notes::set(&home, &[Target::Id(edited.id)], &edit, LATER, &mut |_| {}).unwrap();
+    server.remove_folder(FOLDER);
+    for path in [&mac, &home, &mac] {
+        imap_pass(&server, path, LATER);
+    }
+    for path in [&mac, &home] {
+        let mut held = texts(path);
+        held.sort();
+        assert_eq!(held, ["edited at home", "unchanged"], "{path:?}");
+    }
+    assert_eq!(server.contents(FOLDER).len(), 2);
+    assert!(notes::load(&mac).unwrap().iter().any(|n| n.id == kept.id));
+}
+
+/// A notes folder another client replaced by an empty one, which IMAP tells
+/// by its new UIDVALIDITY, is a folder neither machine has seen: each
+/// pushes every note it holds and drops none.
+#[test]
+fn over_imap_a_folder_with_a_new_uidvalidity_is_filled_again() {
+    use crate::imap_client::fake_imap::{LoginPolicy, RejectingImapServer};
+
+    let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    write(&mac, on_message("a@tum.de"), "from the mac", NOW);
+    write(&home, on_message("b@tum.de"), "from home", NOW);
+    for path in [&mac, &home, &mac] {
+        imap_pass(&server, path, NOW);
+    }
+    server.set_mail(FOLDER, 2, Vec::new());
+    for path in [&home, &mac, &home] {
+        imap_pass(&server, path, LATER);
+    }
+    for path in [&mac, &home] {
+        let mut held = texts(path);
+        held.sort();
+        assert_eq!(held, ["from home", "from the mac"], "{path:?}");
+    }
     assert_eq!(server.contents(FOLDER).len(), 2);
 }
 
@@ -723,6 +844,47 @@ fn over_graph_the_folder_is_created_hidden_and_a_note_crosses() {
     let (report, _) = graph_pass(graph, &mac, LATER, &mut heard);
     assert_eq!(report.pulled, 1);
     assert_eq!(texts(&mac), ["reply by Monday"]);
+}
+
+/// A Graph notes folder deleted and created again, under a new id, is a
+/// folder neither machine has seen: the one that creates it and the one
+/// that finds it each push every note they hold and drop none.
+#[test]
+fn over_graph_a_folder_created_again_loses_no_note() {
+    use super::folder::fake::FakeGraphNotes;
+    use super::folder::GraphNotesFolder;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    write(&mac, on_message("a@tum.de"), "from the mac", NOW);
+    write(&home, on_message("b@tum.de"), "from home", NOW);
+    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default());
+    let graph_pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>, path: &Path, now: &str| {
+        block_on(sync_folder(
+            folder,
+            path,
+            "tum",
+            &Drafts::default(),
+            FROM,
+            now,
+            &mut |_| {},
+        ))
+        .unwrap();
+    };
+    for path in [&mac, &home, &mac] {
+        graph_pass(&mut folder, path, NOW);
+    }
+    folder.api.folders.clear();
+    folder.api.items.clear();
+    for path in [&mac, &home, &mac] {
+        graph_pass(&mut folder, path, LATER);
+    }
+    for path in [&mac, &home] {
+        let mut held = texts(path);
+        held.sort();
+        assert_eq!(held, ["from home", "from the mac"], "{path:?}");
+    }
+    assert_eq!(folder.api.items.len(), 2);
 }
 
 /// A note's message Graph created but could not move into the notes folder
