@@ -502,8 +502,9 @@ impl<A: GraphDraftsApi> DraftsFolder for GraphDraftsFolder<'_, A> {
 
     /// Every draft of the folder, keyed, by the headers a listing carries;
     /// then every version no longer listed is forgotten. A staged send's
-    /// draft is left out, and a copy a build left unfinished is removed
-    /// first.
+    /// draft and a note's message on its way to the notes folder
+    /// ([`crate::notes_sync`]) are left out, and a copy a build left
+    /// unfinished is removed first.
     async fn heads(&mut self) -> Result<Vec<ServerHead>> {
         self.clear_builds().await?;
         let folder = self.folder()?;
@@ -515,7 +516,7 @@ impl<A: GraphDraftsApi> DraftsFolder for GraphDraftsFolder<'_, A> {
         let mut heads = Vec::new();
         for (key, head) in keyed {
             if let Some(mid) = &head.internet_message_id {
-                if self.staged_send(mid)? {
+                if crate::notes_sync::wire::head(mid).is_some() || self.staged_send(mid)? {
                     continue;
                 }
             }
@@ -1038,6 +1039,29 @@ mod tests {
         .unwrap();
         let mut graph = FakeGraph::default();
         graph.put(&message("<send.1@evoqs.de>", "Big", "x"));
+        graph.put(&message("<outlook.1@evoqs.de>", "Mine", "y"));
+        let mut folder = GraphDraftsFolder::new(&store, "evoqs", graph);
+        block_on(folder.select("drafts")).unwrap();
+        let heads = block_on(folder.heads()).unwrap();
+        assert_eq!(heads.len(), 1);
+        assert_eq!(
+            header_value(&heads[0].header, "Message-ID").as_deref(),
+            Some("<outlook.1@evoqs.de>")
+        );
+    }
+
+    /// A note's message, which passes through Drafts on its way to the
+    /// notes folder (PERSO-373), is not listed, so the reconcile never
+    /// imports it as a draft.
+    #[test]
+    fn a_note_on_its_way_to_the_notes_folder_is_not_listed() {
+        let (_dir, store) = store();
+        let mut graph = FakeGraph::default();
+        graph.put(&message(
+            "<mp-note.c1a2b3c4.1763287500.n.0011223344556677@evoqs.de>",
+            "Note: Budget",
+            "x",
+        ));
         graph.put(&message("<outlook.1@evoqs.de>", "Mine", "y"));
         let mut folder = GraphDraftsFolder::new(&store, "evoqs", graph);
         block_on(folder.select("drafts")).unwrap();

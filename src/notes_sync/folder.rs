@@ -1,12 +1,13 @@
 //! An account's notes folder as the notes sync sees it: five operations
 //! behind a trait, so the pass runs offline against a fake and against IMAP
-//! in the daemon (PERSO-373).
+//! or Graph in the daemon (PERSO-373).
 
 use std::future::Future;
 
 use anyhow::{anyhow, Result};
+use log::warn;
 
-use crate::config::ImapConfig;
+use crate::config::{GraphConfig, ImapConfig};
 use crate::draft_mirror::folder::header_value;
 use crate::imap_client::checked::Checked;
 use crate::imap_client::PooledSession;
@@ -265,6 +266,152 @@ impl NotesFolder for ImapNotesFolder {
     }
 }
 
+/// The Graph requests the notes folder makes, behind a trait so the folder
+/// runs offline against a fake.
+pub trait GraphNotesApi {
+    /// The id of the top-level folder `name`, hidden or not.
+    fn find_folder(&mut self, name: &str) -> impl Future<Output = Result<Option<String>>>;
+
+    /// Create the top-level folder `name`, hidden, and answer with its id.
+    fn create_folder(&mut self, name: &str) -> impl Future<Output = Result<String>>;
+
+    /// Every message of `folder` as `(id, Message-ID)`.
+    fn list(&mut self, folder: &str) -> impl Future<Output = Result<Vec<(String, String)>>>;
+
+    /// Create a message from MIME, in Drafts, and answer with its id.
+    fn create(&mut self, raw: &[u8]) -> impl Future<Output = Result<String>>;
+
+    /// Move the message `id` into `folder`.
+    fn move_into(&mut self, id: &str, folder: &str) -> impl Future<Output = Result<()>>;
+
+    /// The MIME of the message `id`, `None` when it is gone.
+    fn mime(&mut self, id: &str) -> impl Future<Output = Result<Option<Vec<u8>>>>;
+
+    /// Remove the message `id` for good; one already gone is no error.
+    fn remove(&mut self, id: &str) -> impl Future<Output = Result<()>>;
+}
+
+/// The requests over the account's Graph client, signed in on first use
+/// through the login gate, as [`crate::draft_mirror::graph_folder::LiveGraphDrafts`].
+pub struct LiveGraphNotes {
+    config: GraphConfig,
+    client: Option<crate::graph::GraphClient>,
+}
+
+impl LiveGraphNotes {
+    pub fn new(config: GraphConfig) -> LiveGraphNotes {
+        LiveGraphNotes {
+            config,
+            client: None,
+        }
+    }
+
+    async fn client(&mut self) -> Result<&crate::graph::GraphClient> {
+        if self.client.is_none() {
+            self.client = Some(crate::graph::GraphClient::new_async(&self.config).await?);
+        }
+        Ok(self.client.as_ref().expect("signed in just now"))
+    }
+}
+
+impl GraphNotesApi for LiveGraphNotes {
+    async fn find_folder(&mut self, name: &str) -> Result<Option<String>> {
+        self.client().await?.find_notes_folder(name).await
+    }
+
+    async fn create_folder(&mut self, name: &str) -> Result<String> {
+        self.client().await?.create_notes_folder(name).await
+    }
+
+    async fn list(&mut self, folder: &str) -> Result<Vec<(String, String)>> {
+        self.client().await?.notes_folder_messages(folder).await
+    }
+
+    async fn create(&mut self, raw: &[u8]) -> Result<String> {
+        Ok(self.client().await?.create_draft_copy(raw).await?.id)
+    }
+
+    async fn move_into(&mut self, id: &str, folder: &str) -> Result<()> {
+        self.client().await?.move_into(id, folder).await.map(|_| ())
+    }
+
+    async fn mime(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
+        self.client().await?.draft_mime(id).await
+    }
+
+    async fn remove(&mut self, id: &str) -> Result<()> {
+        self.client().await?.remove_draft(id).await.map(|_| ())
+    }
+}
+
+/// The notes folder of a Graph account, hidden from Outlook from its
+/// creation. Graph creates a message from MIME only in Drafts, so a note's
+/// message is created there and moved in at once; the drafts mirror leaves
+/// it alone meanwhile ([`crate::draft_mirror::graph_folder`]).
+pub struct GraphNotesFolder<A> {
+    pub api: A,
+    folder: Option<String>,
+}
+
+impl<A: GraphNotesApi> GraphNotesFolder<A> {
+    pub fn new(api: A) -> GraphNotesFolder<A> {
+        GraphNotesFolder { api, folder: None }
+    }
+
+    fn folder(&self) -> Result<String> {
+        self.folder
+            .clone()
+            .ok_or_else(|| anyhow!("the notes folder was used before it was opened"))
+    }
+}
+
+impl<A: GraphNotesApi> NotesFolder for GraphNotesFolder<A> {
+    async fn open(&mut self) -> Result<()> {
+        let id = match self.api.find_folder(super::FOLDER).await? {
+            Some(id) => id,
+            None => self.api.create_folder(super::FOLDER).await?,
+        };
+        self.folder = Some(id);
+        Ok(())
+    }
+
+    async fn entries(&mut self) -> Result<Vec<Entry>> {
+        let folder = self.folder()?;
+        Ok(self
+            .api
+            .list(&folder)
+            .await?
+            .into_iter()
+            .map(|(handle, message_id)| Entry { handle, message_id })
+            .collect())
+    }
+
+    async fn fetch(&mut self, handle: &str) -> Result<Option<Vec<u8>>> {
+        self.api.mime(handle).await
+    }
+
+    /// A message that did not move is removed again, so no note lingers in
+    /// Drafts.
+    async fn append(&mut self, raw: &[u8]) -> Result<()> {
+        let folder = self.folder()?;
+        let id = self.api.create(raw).await?;
+        if let Err(e) = self.api.move_into(&id, &folder).await {
+            if let Err(removal) = self.api.remove(&id).await {
+                warn!("[notes] a note's message {id} stays in Drafts: {removal:#}");
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    async fn delete(&mut self, handles: &[String]) -> Result<()> {
+        for handle in handles {
+            self.api.remove(handle).await?;
+        }
+        Ok(())
+    }
+}
+
 /// A folder in memory, for the pass's tests.
 #[cfg(test)]
 pub mod fake {
@@ -332,6 +479,114 @@ pub mod fake {
 
         async fn delete(&mut self, handles: &[String]) -> Result<()> {
             self.messages.retain(|(h, _)| !handles.contains(h));
+            Ok(())
+        }
+    }
+
+    /// One folder of the fake Graph mailbox.
+    #[derive(Clone, Debug)]
+    pub struct GraphFolder {
+        pub id: String,
+        pub name: String,
+        pub hidden: bool,
+    }
+
+    /// One message of the fake Graph mailbox.
+    #[derive(Clone, Debug)]
+    pub struct GraphItem {
+        pub id: String,
+        /// The id of the folder it sits in, `drafts` for Drafts.
+        pub folder: String,
+        pub subject: String,
+        pub message_id: String,
+        pub raw: Vec<u8>,
+    }
+
+    /// A Graph mailbox in memory: folders by id, and every message in any
+    /// of them.
+    #[derive(Debug, Default)]
+    pub struct FakeGraphNotes {
+        pub folders: Vec<GraphFolder>,
+        pub items: Vec<GraphItem>,
+        next: u32,
+        /// The next move fails, as a 503 does: the message stays in Drafts.
+        pub fail_next_move: bool,
+    }
+
+    impl FakeGraphNotes {
+        fn id(&mut self) -> String {
+            self.next += 1;
+            format!("AAMk-{}", self.next)
+        }
+    }
+
+    impl GraphNotesApi for FakeGraphNotes {
+        async fn find_folder(&mut self, name: &str) -> Result<Option<String>> {
+            Ok(self
+                .folders
+                .iter()
+                .find(|f| f.name == name)
+                .map(|f| f.id.clone()))
+        }
+
+        async fn create_folder(&mut self, name: &str) -> Result<String> {
+            assert!(
+                !self.folders.iter().any(|f| f.name == name),
+                "{name} created twice"
+            );
+            let id = self.id();
+            self.folders.push(GraphFolder {
+                id: id.clone(),
+                name: name.to_string(),
+                hidden: true,
+            });
+            Ok(id)
+        }
+
+        async fn list(&mut self, folder: &str) -> Result<Vec<(String, String)>> {
+            Ok(self
+                .items
+                .iter()
+                .filter(|item| item.folder == folder)
+                .map(|item| (item.id.clone(), item.message_id.clone()))
+                .collect())
+        }
+
+        async fn create(&mut self, raw: &[u8]) -> Result<String> {
+            let id = self.id();
+            self.items.push(GraphItem {
+                id: id.clone(),
+                folder: "drafts".to_string(),
+                subject: header_value(raw, "Subject").unwrap_or_default(),
+                message_id: header_value(raw, "Message-ID").unwrap_or_default(),
+                raw: raw.to_vec(),
+            });
+            Ok(id)
+        }
+
+        async fn move_into(&mut self, id: &str, folder: &str) -> Result<()> {
+            if std::mem::take(&mut self.fail_next_move) {
+                return Err(anyhow!("Moving a note failed (HTTP 503)"));
+            }
+            let item = self
+                .items
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or_else(|| anyhow!("no message {id} to move"))?;
+            item.folder = folder.to_string();
+            Ok(())
+        }
+
+        async fn mime(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
+            Ok(self
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .map(|item| item.raw.clone()))
+        }
+
+        async fn remove(&mut self, id: &str) -> Result<()> {
+            self.items.retain(|item| item.id != id);
             Ok(())
         }
     }

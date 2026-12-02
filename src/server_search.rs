@@ -202,7 +202,7 @@ pub async fn two_phase<B: SearchBackend, S: SearchSink>(
                 let admitted = found
                     .stubs
                     .into_iter()
-                    .filter(|stub| sink.admit(stub.message_id.as_deref()))
+                    .filter(|stub| !of_notes(stub) && sink.admit(stub.message_id.as_deref()))
                     .collect();
                 groups.push((index, admitted));
             }
@@ -227,6 +227,19 @@ pub async fn two_phase<B: SearchBackend, S: SearchSink>(
         }
     }
     cut
+}
+
+/// Whether `stub` is a message of a notes folder (PERSO-373), which no
+/// search shows: it sits in one, or its `Message-ID` names a note's version,
+/// for a folder the backend could not name.
+fn of_notes<K>(stub: &SearchStub<K>) -> bool {
+    stub.folder
+        .as_deref()
+        .is_some_and(|folder| crate::notes_sync::is_notes_folder(folder, Some("/")))
+        || stub
+            .message_id
+            .as_deref()
+            .is_some_and(|id| crate::notes_sync::wire::head(id).is_some())
 }
 
 /// The downloaded `emails` of one scope grouped by the folder their stubs
@@ -1196,6 +1209,48 @@ mod tests {
             [Some("Inbox".to_string()), Some("Archive/2023".to_string())]
         );
         assert!(cut.truncated, "the fourth match was cut");
+    }
+
+    /// A hit in a notes folder is never one: a search across every folder
+    /// lands the hits around it and downloads nothing of it (PERSO-373).
+    #[tokio::test]
+    async fn a_search_across_every_folder_leaves_the_notes_folder_out() {
+        let in_folder = |key: u32, n: u32, folder: &str| SearchStub {
+            folder: Some(folder.to_string()),
+            ..stub(key, &day(n), &format!("<{key}@x>"))
+        };
+        let mut script = Script::default();
+        script.matches.insert(
+            "*".into(),
+            vec![
+                in_folder(3, 9, crate::notes_sync::FOLDER),
+                in_folder(2, 8, "Inbox"),
+                in_folder(1, 7, &format!("Folders/{}", crate::notes_sync::FOLDER)),
+                // A folder Graph could not name stays its id: the note's
+                // `Message-ID` still tells it.
+                SearchStub {
+                    folder: Some("AAMk-notes".to_string()),
+                    ..stub(
+                        4,
+                        &day(6),
+                        "<mp-note.c1a2b3c4.1763287500.n.0011223344556677@x.de>",
+                    )
+                },
+            ],
+        );
+        let mut sink = Collect::default();
+
+        two_phase(
+            &mut script,
+            &[Scope::EveryFolder],
+            4,
+            SearchOrder::Newest,
+            &mut sink,
+        )
+        .await;
+
+        assert_eq!(script.fetched, [("*".to_string(), vec![2])]);
+        assert_eq!(sink.landed_in, [Some("Inbox".to_string())]);
     }
 
     /// Every mailbox is asked for the whole limit, only the merged newest

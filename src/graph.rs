@@ -21,6 +21,7 @@ use crate::sync::SyncTarget;
 
 mod backend;
 pub mod drafts;
+pub mod notes;
 
 pub use backend::{sync_mailboxes, GraphBackend, GraphKnown};
 

@@ -440,3 +440,84 @@ fn on_exchange_a_hidden_or_missing_folder_is_left_alone() {
     let err = refused.unwrap_err();
     assert!(format!("{err:#}").contains("ErrorAccessDenied"), "{err:#}");
 }
+
+/// On Graph the folder is created hidden, once, and a fresh pass finds it
+/// again though it is hidden; a note crosses through it, and an edit
+/// replaces the message of the version before.
+#[test]
+fn over_graph_the_folder_is_created_hidden_and_a_note_crosses() {
+    use super::folder::fake::FakeGraphNotes;
+    use super::folder::GraphNotesFolder;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let graph_pass = |graph: FakeGraphNotes, path: &Path, now: &str, heard: &mut usize| {
+        let mut folder = GraphNotesFolder::new(graph);
+        let report = block_on(sync_folder(
+            &mut folder,
+            path,
+            "tum",
+            FROM,
+            now,
+            &mut |_| *heard += 1,
+        ))
+        .unwrap();
+        (report, folder.api)
+    };
+
+    let mut heard = 0;
+    let (report, graph) = graph_pass(FakeGraphNotes::default(), &mac, NOW, &mut heard);
+    assert_eq!(report.pushed, 1);
+    assert_eq!(graph.folders.len(), 1);
+    assert_eq!(graph.folders[0].name, FOLDER);
+    assert!(graph.folders[0].hidden, "created hidden");
+    assert_eq!(graph.items.len(), 1);
+    assert_eq!(graph.items[0].subject, "Note: Budget");
+    assert!(
+        wire::head(&graph.items[0].message_id).is_some(),
+        "{}",
+        graph.items[0].message_id
+    );
+
+    let (report, graph) = graph_pass(graph, &home, NOW, &mut heard);
+    assert_eq!(report.pulled, 1);
+    assert_eq!(heard, 1);
+    assert_eq!(texts(&home), ["reply by Friday"]);
+    assert_eq!(graph.folders.len(), 1, "found again, not created twice");
+
+    write(&home, on_message("a@tum.de"), "reply by Monday", LATER);
+    let (report, graph) = graph_pass(graph, &home, LATER, &mut heard);
+    assert_eq!((report.pushed, report.removed), (1, 1));
+    assert_eq!(graph.items.len(), 1);
+    let (report, _) = graph_pass(graph, &mac, LATER, &mut heard);
+    assert_eq!(report.pulled, 1);
+    assert_eq!(texts(&mac), ["reply by Monday"]);
+}
+
+/// A note's message Graph created but could not move into the notes folder
+/// is removed again, so it does not linger in Drafts, and the pass fails, to
+/// push the version at the next one.
+#[test]
+fn over_graph_a_message_that_did_not_move_is_removed_from_drafts() {
+    use super::folder::fake::FakeGraphNotes;
+    use super::folder::GraphNotesFolder;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mac = file(&dir, "mac.json");
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let mut graph = FakeGraphNotes::default();
+    graph.fail_next_move = true;
+    let mut folder = GraphNotesFolder::new(graph);
+    let error = block_on(sync_folder(
+        &mut folder,
+        &mac,
+        "tum",
+        FROM,
+        NOW,
+        &mut |_| {},
+    ))
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("Moving"), "{error:#}");
+    assert!(folder.api.items.is_empty(), "{:?}", folder.api.items);
+}

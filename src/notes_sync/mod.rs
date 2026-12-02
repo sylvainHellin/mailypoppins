@@ -5,8 +5,10 @@
 //!
 //! The folder is [`FOLDER`], at the top level of the account's server, or
 //! under Proton Bridge's `Folders`, where Bridge keeps every folder of the
-//! user's ([`folder`]). It is no mailbox: the catalogue ignores it, so no
-//! client lists, shows or searches it. A note crosses under its account's
+//! user's ([`folder`]). It is no mailbox: the catalogue ignores it and a
+//! search across every folder leaves it out, so no client lists, shows or
+//! searches it. Outlook does not show it either: Graph creates it hidden,
+//! and on an Exchange account read over IMAP, EWS hides it ([`hide`]). A note crosses under its account's
 //! name, which must therefore be the same in both machines' `config.toml`.
 
 pub mod folder;
@@ -175,22 +177,19 @@ pub async fn sync_account(account: &AccountConfig) -> Result<Report> {
         return Ok(Report::default());
     }
     let mut publish = notes::listener();
+    let (path, now) = (notes::path(), notes::now());
+    let (name, from) = (&account.name, &account.default_from);
     match crate::ops::Backend::resolve(account)? {
         crate::ops::Backend::Imap(imap) => {
             let mut folder = folder::ImapNotesFolder::new(*imap);
-            let report = sync_folder(
-                &mut folder,
-                &notes::path(),
-                &account.name,
-                &account.default_from,
-                &notes::now(),
-                &mut publish,
-            )
-            .await?;
+            let report = sync_folder(&mut folder, &path, name, from, &now, &mut publish).await?;
             hide::ensure(account).await;
             Ok(report)
         }
-        crate::ops::Backend::Graph(_) => Ok(Report::default()),
+        crate::ops::Backend::Graph(graph) => {
+            let mut folder = folder::GraphNotesFolder::new(folder::LiveGraphNotes::new(*graph));
+            sync_folder(&mut folder, &path, name, from, &now, &mut publish).await
+        }
     }
 }
 
