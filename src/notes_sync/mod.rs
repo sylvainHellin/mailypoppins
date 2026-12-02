@@ -19,7 +19,7 @@ pub mod folder;
 pub mod hide;
 pub mod wire;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
@@ -60,18 +60,20 @@ pub struct Report {
 }
 
 /// Bring `account`'s notes in the file at `path` and the folder to the same
-/// versions: read each version the folder holds that beats the file's,
-/// merge them ([`notes::sync_account`], which tells `publish` when the list
-/// changed), append each version of the file the folder lacks, then remove
-/// the messages a later version replaced. `from` is the account's address,
-/// the domain of each `Message-ID`; `now` is RFC 3339.
+/// versions: read the newest version of each note the folder holds that
+/// beats the file's, merge them ([`notes::sync_account`], which tells
+/// `publish` when the list changed), append each version of the file the
+/// folder lacks, then remove the messages a later version replaced. `from`
+/// is the account's address, the domain of each `Message-ID`; `now` is
+/// RFC 3339.
 ///
 /// A note on a draft crosses under the draft's server `Message-ID`, which
 /// `drafts` maps to the draft's id on each machine; a note on a draft with
 /// none stays on this machine, and one the other machine wrote waits in the
 /// folder until the drafts mirror imported its draft here. A message that
 /// names no note's version, or whose body does not hold the version its
-/// `Message-ID` names, is left alone.
+/// `Message-ID` names, is passed over and left alone: a message is removed
+/// only once read as the version it names.
 pub async fn sync_folder(
     folder: &mut impl NotesFolder,
     path: &Path,
@@ -100,64 +102,106 @@ pub async fn sync_folder(
         .iter()
         .map(|v| (v.id().to_string(), v.stamp()))
         .collect();
-    let best: HashMap<String, Stamp> = held
-        .iter()
-        .map(|(id, versions)| (id.clone(), versions[0].0.clone()))
-        .collect();
+    let (mut read, mut unreadable) = (HashSet::new(), HashSet::new());
     let mut remote = Vec::new();
     for (id, versions) in &held {
-        let (stamp, entry) = &versions[0];
         let ours = local.get(id);
-        if ours.is_some_and(|ours| ours >= stamp) || (expired(stamp) && ours.is_none()) {
-            continue;
-        }
-        match read_version(folder, entry, id, stamp, account).await {
-            Ok(Some(version)) => remote.extend(drafts.incoming(&version)),
-            Ok(None) => {}
-            Err(e) => warn!("[notes] {account}: the folder's version of note {id}: {e:#}"),
-        }
-    }
-    report.pulled = remote.len();
-    notes::sync_account(path, account, &remote, &best, now, publish).map_err(file_error)?;
-
-    let mut gone: Vec<String> = Vec::new();
-    let merged = notes::versions(path, account)?;
-    for (id, versions) in &held {
-        if merged.iter().any(|v| v.id() == id) {
-            continue;
-        }
-        let (best, _) = &versions[0];
         for (stamp, entry) in versions {
-            if stamp < best || expired(stamp) {
-                gone.push(entry.handle.clone());
+            if ours.is_some_and(|ours| ours >= stamp) || (expired(stamp) && ours.is_none()) {
+                break;
+            }
+            match read_version(folder, entry, id, stamp, account).await {
+                Ok(Some(version)) => {
+                    read.insert(entry.handle.clone());
+                    remote.extend(drafts.incoming(&version));
+                    break;
+                }
+                Ok(None) => {
+                    unreadable.insert(entry.handle.clone());
+                }
+                Err(e) => {
+                    warn!("[notes] {account}: the folder's version of note {id}: {e:#}");
+                    unreadable.insert(entry.handle.clone());
+                }
             }
         }
     }
+    // The version the folder holds of each note: its newest message not found
+    // unreadable, or none at all when it holds only such messages.
+    let none = Stamp {
+        rev: 0,
+        at: i64::MIN,
+        cleared: false,
+        fingerprint: String::new(),
+    };
+    let best: HashMap<String, Stamp> = held
+        .iter()
+        .map(|(id, versions)| {
+            let readable = versions
+                .iter()
+                .find(|(_, entry)| !unreadable.contains(&entry.handle));
+            (
+                id.clone(),
+                readable.map_or(none.clone(), |(stamp, _)| stamp.clone()),
+            )
+        })
+        .collect();
+    report.pulled = remote.len();
+    notes::sync_account(path, account, &remote, &best, now, publish).map_err(file_error)?;
+
+    let merged = notes::versions(path, account)?;
     let mut appended: HashMap<String, Stamp> = HashMap::new();
     let mut pushed = Ok(());
-    for version in merged {
-        let Some(version) = drafts.outgoing(&version) else {
+    for version in &merged {
+        let Some(version) = drafts.outgoing(version) else {
             continue;
         };
-        let best = held.get(version.id()).map(|versions| &versions[0].0);
-        if best.is_none_or(|best| *best < version.stamp()) {
+        if best
+            .get(version.id())
+            .is_none_or(|best| *best < version.stamp())
+        {
             pushed = folder.append(&wire::message(&version, from)).await;
             if pushed.is_err() {
                 break;
             }
             appended.insert(version.id().to_string(), version.stamp());
-            if let Some(versions) = held.get(version.id()) {
-                gone.extend(versions.iter().map(|(_, entry)| entry.handle.clone()));
-            }
-        } else if let Some(versions) = held.get(version.id()) {
-            gone.extend(versions[1..].iter().map(|(_, entry)| entry.handle.clone()));
         }
     }
     report.pushed = appended.len();
     notes::appended(path, account, &appended).map_err(file_error)?;
     pushed?;
-    gone.sort();
-    gone.dedup();
+
+    // Each message older than the version the folder now keeps of its note,
+    // a second copy of that version, and a tombstone past 30 days of a note
+    // the file no longer holds go, once read as the version they name.
+    let mut gone: Vec<String> = Vec::new();
+    for (id, versions) in &held {
+        let keep = appended.get(id).unwrap_or(&best[id]);
+        let in_file = merged.iter().any(|v| v.id() == id);
+        let mut kept = appended.contains_key(id);
+        for (stamp, entry) in versions {
+            if unreadable.contains(&entry.handle) {
+                continue;
+            }
+            let superseded =
+                stamp < keep || (stamp == keep && kept) || (expired(stamp) && !in_file);
+            kept |= stamp == keep;
+            if !superseded {
+                continue;
+            }
+            if !read.contains(&entry.handle) {
+                match read_version(folder, entry, id, stamp, account).await {
+                    Ok(Some(_)) => {}
+                    Ok(None) => continue,
+                    Err(e) => {
+                        warn!("[notes] {account}: left a message of note {id} alone: {e:#}");
+                        continue;
+                    }
+                }
+            }
+            gone.push(entry.handle.clone());
+        }
+    }
     folder.delete(&gone).await?;
     report.removed = gone.len();
     Ok(report)

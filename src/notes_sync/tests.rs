@@ -197,10 +197,11 @@ fn a_clear_made_offline_crosses_after_thirty_days() {
     assert!(folder.messages.is_empty(), "{:?}", folder.message_ids());
 }
 
-/// Each pass reads only the versions that beat the file's: an older version
-/// in the folder is removed unread, and so is a tombstone past 30 days.
+/// Each pass merges only the versions that beat the file's: an older version
+/// in the folder is removed, and so is a tombstone past 30 days, each read
+/// first only to check it holds the version it names.
 #[test]
-fn only_newer_versions_are_read_and_stale_ones_removed() {
+fn only_newer_versions_are_merged_and_stale_ones_removed() {
     let dir = tempfile::tempdir().unwrap();
     let path = file(&dir, "notes.json");
     let note = write(&path, on_message("a@tum.de"), "new", LATER);
@@ -216,12 +217,13 @@ fn only_newer_versions_are_read_and_stale_ones_removed() {
         rev: 2,
     });
     let mut folder = FakeNotesFolder::default();
-    folder.put(wire::message(&older, FROM));
-    folder.put(wire::message(&stale, FROM));
+    let older = folder.put(wire::message(&older, FROM));
+    let stale = folder.put(wire::message(&stale, FROM));
     let (report, heard) = pass(&mut folder, &path, MUCH_LATER);
     assert_eq!((report.pulled, report.pushed, report.removed), (0, 1, 2));
     assert_eq!(heard, 0);
-    assert!(folder.fetched.is_empty(), "{:?}", folder.fetched);
+    folder.fetched.sort();
+    assert_eq!(folder.fetched, [older, stale]);
     assert_eq!(texts(&path), ["new"]);
     let heads: Vec<_> = folder
         .message_ids()
@@ -257,6 +259,82 @@ fn a_message_that_does_not_hold_what_it_names_is_left_alone() {
     assert_eq!((report.pulled, report.removed, heard), (0, 0, 0));
     assert!(texts(&path).is_empty());
     assert_eq!(folder.messages.len(), 2);
+}
+
+/// The version `version` of its note `rev` writes on, its text `text`.
+fn rewritten(version: &Version, rev: u64, text: &str) -> Version {
+    let mut version = version.clone();
+    if let Version::Note(stored) = &mut version {
+        stored.rev = rev;
+        stored.text = text.to_string();
+    }
+    version
+}
+
+/// A message whose `Message-ID` names a version of a note and whose body
+/// holds nothing readable.
+fn malformed(named: &Version) -> Vec<u8> {
+    format!(
+        "From: {FROM}\r\nMessage-ID: {}\r\n\r\nnot a note\r\n",
+        wire::message_id(named, FROM)
+    )
+    .into_bytes()
+}
+
+/// A malformed message on top of a note's versions neither keeps the
+/// readable version under it out of the file nor gets it removed, and is
+/// left alone itself.
+#[test]
+fn a_malformed_newest_message_neither_blocks_the_import_nor_removes_the_readable_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, path) = (file(&dir, "mac.json"), file(&dir, "notes.json"));
+    write(&mac, on_message("a@tum.de"), "readable", NOW);
+    let readable = notes::versions(&mac, "tum").unwrap().remove(0);
+    let mut folder = FakeNotesFolder::default();
+    folder.put(wire::message(&readable, FROM));
+    folder.put(malformed(&rewritten(&readable, 5, "newer")));
+    for round in 0..2 {
+        let (report, _) = pass(&mut folder, &path, LATER);
+        assert_eq!(texts(&path), ["readable"], "round {round}");
+        assert_eq!((report.pushed, report.removed), (0, 0), "round {round}");
+        assert_eq!(folder.messages.len(), 2, "round {round}");
+    }
+}
+
+/// A message is removed only once read as a version of the note older than
+/// the file's: one whose `Message-ID` names an older version and whose body
+/// is unreadable or another note's stays.
+#[test]
+fn only_a_message_read_as_a_superseded_version_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "notes.json");
+    write(&path, on_message("a@tum.de"), "first", NOW);
+    write(&path, on_message("a@tum.de"), "second", NOW);
+    write(&path, on_message("a@tum.de"), "third", LATER);
+    write(&path, on_message("a@tum.de"), "fourth", LATER);
+    let ours = notes::versions(&path, "tum").unwrap().remove(0);
+    let mut folder = FakeNotesFolder::default();
+    let superseded = rewritten(&ours, 2, "second");
+    folder.put(wire::message(&superseded, FROM));
+    folder.put(malformed(&rewritten(&ours, 1, "first")));
+    let mut foreign = rewritten(&ours, 3, "third");
+    if let Version::Note(stored) = &mut foreign {
+        stored.id = "f0000001".to_string();
+    }
+    let raw = String::from_utf8(wire::message(&foreign, FROM)).unwrap();
+    let raw = raw.replace(
+        &wire::message_id(&foreign, FROM),
+        &wire::message_id(&rewritten(&ours, 3, "third"), FROM),
+    );
+    folder.put(raw.into_bytes());
+    let (report, _) = pass(&mut folder, &path, LATER);
+    assert_eq!((report.pushed, report.removed), (1, 1));
+    let left: Vec<u64> = folder
+        .message_ids()
+        .iter()
+        .map(|id| wire::head(id).unwrap().stamp.rev)
+        .collect();
+    assert_eq!(left, [1, 3, 4], "the unreadable and the foreign stay");
 }
 
 /// Over IMAP the folder is created at the top level on first use, never
