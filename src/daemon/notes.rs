@@ -564,7 +564,7 @@ impl Stored {
 
     /// Set the note's instruction again and open it: with `keep`, a field
     /// `content` leaves out keeps its stored value, else it is cleared.
-    fn reset(&mut self, content: &Content, keep: bool, now: &str) {
+    fn reset(&mut self, content: &Content, keep: bool) {
         match (&content.preset, keep) {
             (Some(preset), _) => self.preset = Some(preset.clone()),
             (None, true) => {}
@@ -577,8 +577,18 @@ impl Stored {
         }
         self.state = NoteState::Open;
         self.result = None;
+    }
+
+    /// Make what changed since the note was `before` a write at `now`,
+    /// answering whether anything did: a write that changes nothing is no
+    /// new version, which the other machine would take as one.
+    fn written(&mut self, before: &Stored, now: &str) -> bool {
+        if self == before {
+            return false;
+        }
         self.updated = now.to_string();
         self.clock = self.clock.tick(now);
+        true
     }
 }
 
@@ -739,6 +749,7 @@ pub fn set(
     let _turn = locked();
     let mut file = read(path)?;
     let mut set = Vec::with_capacity(targets.len());
+    let mut changed = false;
     for target in targets {
         let at = match target {
             Target::Id(id) => Some(
@@ -756,7 +767,8 @@ pub fn set(
         let index = match at {
             Some(index) => {
                 let note = &mut file.notes[index];
-                note.reset(content, matches!(target, Target::Id(_)), now);
+                let before = note.clone();
+                note.reset(content, matches!(target, Target::Id(_)));
                 if let Target::Mail {
                     mailbox,
                     from,
@@ -770,6 +782,7 @@ pub fn set(
                     note.to = to.clone();
                     note.subject = subject.clone();
                 }
+                changed |= note.written(&before, now);
                 index
             }
             None => {
@@ -815,6 +828,7 @@ pub fn set(
                     to,
                     subject,
                 });
+                changed = true;
                 file.notes.len() - 1
             }
         };
@@ -826,7 +840,9 @@ pub fn set(
         }
         set.push(index);
     }
-    commit(path, &file, publish)?;
+    if changed {
+        commit(path, &file, publish)?;
+    }
     Ok(set
         .into_iter()
         .map(|index| file.notes[index].to_wire())
@@ -842,12 +858,14 @@ pub fn done(path: &Path, key: &Key, result: &str, now: &str, publish: Publish<'_
         .iter_mut()
         .find(|note| key.names(note))
         .ok_or_else(|| key.missing())?;
+    let before = note.clone();
     note.state = NoteState::Done;
     note.result = Some(result.to_string());
-    note.updated = now.to_string();
-    note.clock = note.clock.tick(now);
+    let changed = note.written(&before, now);
     let closed = note.to_wire();
-    commit(path, &file, publish)?;
+    if changed {
+        commit(path, &file, publish)?;
+    }
     Ok(closed)
 }
 
@@ -1503,6 +1521,44 @@ mod tests {
             "a note needs a preset or a text"
         );
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    /// A write that changes nothing is no new version: setting a note again
+    /// as it is, on its mail or by its id, or closing it again with the same
+    /// result writes nothing and no client hears it, so the other machine
+    /// has nothing new to take.
+    #[test]
+    fn a_write_that_changes_nothing_is_no_new_version() {
+        let (_dir, path) = file();
+        let note = set(
+            &path,
+            &[mail("mp://tum/inbox/a", "A")],
+            &content(Some("r"), "original"),
+            NOW,
+            &mut |_| {},
+        )
+        .unwrap()
+        .remove(0);
+        let mut heard = 0;
+        let before = std::fs::read(&path).unwrap();
+        for target in [mail("mp://tum/inbox/a", "A"), Target::Id(note.id.clone())] {
+            let again = set(
+                &path,
+                &[target],
+                &content(Some("r"), "original"),
+                LATER,
+                &mut |_| heard += 1,
+            )
+            .unwrap()
+            .remove(0);
+            assert_eq!(again, note);
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        done(&path, &Key::Id(note.id.clone()), "sent", NOW, &mut |_| {}).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        done(&path, &Key::Id(note.id), "sent", LATER, &mut |_| heard += 1).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(heard, 0);
     }
 
     /// `done` closes by selector or id with the result; `clear` removes one,
