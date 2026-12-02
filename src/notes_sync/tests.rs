@@ -372,6 +372,51 @@ fn a_malformed_newest_message_neither_blocks_the_import_nor_removes_the_readable
     }
 }
 
+/// Of two copies of one version, the one kept is one read as that version:
+/// when the copy listed first is unreadable, the readable one stays, so the
+/// other machine still takes the note from it.
+#[test]
+fn of_two_copies_of_a_version_the_readable_one_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let ours = notes::versions(&mac, "tum").unwrap().remove(0);
+    let mut folder = FakeNotesFolder::default();
+    folder.put(malformed(&ours));
+    let readable = folder.put(wire::message(&ours, FROM));
+    for round in 0..2 {
+        let (report, _) = pass(&mut folder, &mac);
+        assert_eq!(report, Report::default(), "round {round}");
+        let handles: Vec<_> = folder.messages.iter().map(|(h, _)| h.clone()).collect();
+        assert!(handles.contains(&readable), "round {round}: {handles:?}");
+    }
+    let (report, _) = pass(&mut folder, &home);
+    assert_eq!(report.pulled, 1);
+    assert_eq!(texts(&home), ["reply by Friday"]);
+}
+
+/// When no copy of a version the file holds is readable, the pass appends a
+/// fresh one from the file and leaves the unreadable ones alone, so the
+/// other machine takes the note, and the next pass appends nothing more.
+#[test]
+fn a_version_whose_copies_are_all_unreadable_is_appended_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let ours = notes::versions(&mac, "tum").unwrap().remove(0);
+    let mut folder = FakeNotesFolder::default();
+    folder.put(malformed(&ours));
+    folder.put(malformed(&ours));
+    let (report, _) = pass(&mut folder, &mac);
+    assert_eq!((report.pushed, report.removed), (1, 0));
+    assert_eq!(folder.messages.len(), 3);
+    let (report, _) = pass(&mut folder, &mac);
+    assert_eq!(report, Report::default());
+    let (report, _) = pass(&mut folder, &home);
+    assert_eq!(report.pulled, 1);
+    assert_eq!(texts(&home), ["reply by Friday"]);
+}
+
 /// A message is removed only once read as a version of the note older than
 /// the file's: one whose `Message-ID` names an older version and whose body
 /// is unreadable or another note's stays.

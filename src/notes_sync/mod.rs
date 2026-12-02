@@ -73,8 +73,10 @@ pub struct Report {
 /// folder until the drafts mirror imported its draft here. A message that
 /// names no note's version, or whose body does not hold the version its
 /// `Message-ID` names, is passed over and left alone: a message is removed
-/// only once read as the version it names. A read the server refuses ends
-/// the pass after the merge, before it writes to the folder.
+/// only once read as the version it names, and a second copy of a version
+/// only once the copy kept was read as it; when no copy reads, the file's
+/// version goes up again. A read the server refuses ends the pass after the
+/// merge, before it writes to the folder.
 pub async fn sync_folder(
     folder: &mut impl NotesFolder,
     path: &Path,
@@ -122,6 +124,45 @@ pub async fn sync_folder(
                     unreadable.insert(entry.handle.clone());
                     refused.get_or_insert(e);
                 }
+            }
+        }
+    }
+    // Of several copies of the version the folder holds of a note, the one
+    // kept must be one read as that version, so they are read in order until
+    // one is; when none is, the next version down is the folder's, and the
+    // file's version goes up again if it beats that.
+    for (id, versions) in &held {
+        while let Some((top, _)) = versions
+            .iter()
+            .find(|(_, entry)| !unreadable.contains(&entry.handle))
+        {
+            let copies: Vec<&Entry> = versions
+                .iter()
+                .filter(|(stamp, entry)| stamp == top && !unreadable.contains(&entry.handle))
+                .map(|(_, entry)| entry)
+                .collect();
+            if copies.len() < 2 || copies.iter().any(|entry| read.contains(&entry.handle)) {
+                break;
+            }
+            let mut found = false;
+            for entry in copies {
+                match read_version(folder, entry, id, top, account).await {
+                    Ok(Some(_)) => {
+                        read.insert(entry.handle.clone());
+                        found = true;
+                        break;
+                    }
+                    Ok(None) => {
+                        unreadable.insert(entry.handle.clone());
+                    }
+                    Err(e) => {
+                        unreadable.insert(entry.handle.clone());
+                        refused.get_or_insert(e);
+                    }
+                }
+            }
+            if found || refused.is_some() {
+                break;
             }
         }
     }
