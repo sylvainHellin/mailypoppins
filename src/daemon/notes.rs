@@ -1152,9 +1152,9 @@ pub fn hand_off(
 }
 
 /// Now, as a note's `created` and `updated` spell it: RFC 3339 in UTC, to the
-/// second.
+/// millisecond, the precision of its [`Clock`].
 pub fn now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 /// A fresh note id: eight characters, a letter first so it never reads as a
@@ -2002,6 +2002,18 @@ mod tests {
             texts(&mac),
             [("e0000001".to_string(), "edited at home".to_string())]
         );
+    }
+
+    /// A write's time carries its milliseconds, so two edits one machine
+    /// makes within a second lose to an edit the other makes later in that
+    /// same second.
+    #[test]
+    fn now_is_to_the_millisecond() {
+        let at = now();
+        assert_eq!(at.len(), "2026-11-16T09:30:00.000Z".len(), "{at}");
+        assert_eq!(at.as_bytes()[19], b'.', "{at}");
+        let parsed = chrono::DateTime::parse_from_rfc3339(&at).unwrap();
+        assert_eq!(instant_ms(&at), parsed.timestamp_millis());
     }
 
     /// Two edits one machine made offline lose to one edit the other made
