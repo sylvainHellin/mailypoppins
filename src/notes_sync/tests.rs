@@ -38,10 +38,25 @@ fn write(path: &Path, target: Target, text: &str, now: &str) -> Note {
 }
 
 fn pass(folder: &mut FakeNotesFolder, path: &Path, now: &str) -> (Report, usize) {
+    drafts_pass(folder, path, &Drafts::default(), now)
+}
+
+fn drafts_pass(
+    folder: &mut FakeNotesFolder,
+    path: &Path,
+    drafts: &Drafts,
+    now: &str,
+) -> (Report, usize) {
     let mut heard = 0;
-    let report = block_on(sync_folder(folder, path, "tum", FROM, now, &mut |_| {
-        heard += 1
-    }))
+    let report = block_on(sync_folder(
+        folder,
+        path,
+        "tum",
+        drafts,
+        FROM,
+        now,
+        &mut |_| heard += 1,
+    ))
     .unwrap();
     (report, heard)
 }
@@ -217,6 +232,7 @@ fn over_imap_the_folder_is_created_and_a_note_crosses() {
             &mut folder,
             path,
             "tum",
+            &Drafts::default(),
             FROM,
             NOW,
             &mut |_| *heard += 1,
@@ -458,6 +474,7 @@ fn over_graph_the_folder_is_created_hidden_and_a_note_crosses() {
             &mut folder,
             path,
             "tum",
+            &Drafts::default(),
             FROM,
             now,
             &mut |_| *heard += 1,
@@ -513,6 +530,7 @@ fn over_graph_a_message_that_did_not_move_is_removed_from_drafts() {
         &mut folder,
         &mac,
         "tum",
+        &Drafts::default(),
         FROM,
         NOW,
         &mut |_| {},
@@ -520,4 +538,61 @@ fn over_graph_a_message_that_did_not_move_is_removed_from_drafts() {
     .unwrap_err();
     assert!(format!("{error:#}").contains("Moving"), "{error:#}");
     assert!(folder.api.items.is_empty(), "{:?}", folder.api.items);
+}
+
+fn on_draft(id: &str) -> Target {
+    Target::Mail {
+        on: NoteKey::draft("tum", id),
+        mailbox: None,
+        from: String::new(),
+        to: String::new(),
+        subject: "Offer".to_string(),
+    }
+}
+
+/// A note on a mirrored draft crosses under the draft's server
+/// `Message-ID` and lands on the draft that carries it on the other
+/// machine, whose id differs; it waits in the folder until the drafts
+/// mirror imported the draft there, and an edit there comes back to the
+/// draft here.
+#[test]
+fn a_note_on_a_mirrored_draft_crosses_to_the_same_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    let server = "<mp-draft.0123456789abcdef01234567.d1@tum.de>";
+    let on_mac = Drafts::from_pairs([
+        ("d-mac".to_string(), server.to_string()),
+        (
+            "d-other".to_string(),
+            "<mp-draft.ffff.d2@tum.de>".to_string(),
+        ),
+    ]);
+    let on_home = Drafts::from_pairs([("d-home".to_string(), server.to_string())]);
+    write(&mac, on_draft("d-mac"), "polish the offer", NOW);
+    let mut folder = FakeNotesFolder::default();
+
+    assert_eq!(drafts_pass(&mut folder, &mac, &on_mac, NOW).0.pushed, 1);
+    let (report, heard) = drafts_pass(&mut folder, &home, &Drafts::default(), NOW);
+    assert_eq!((report.pulled, heard), (0, 0), "the draft is not here yet");
+    assert_eq!(folder.messages.len(), 1, "the note waits in the folder");
+
+    let (report, heard) = drafts_pass(&mut folder, &home, &on_home, NOW);
+    assert_eq!((report.pulled, report.pushed, heard), (1, 0, 1));
+    let note = notes::load(&home).unwrap().remove(0);
+    assert_eq!(note.draft_id.as_deref(), Some("d-home"));
+    assert_eq!(note.text, "polish the offer");
+
+    write(
+        &home,
+        on_draft("d-home"),
+        "polish the offer, then send",
+        LATER,
+    );
+    assert_eq!(drafts_pass(&mut folder, &home, &on_home, LATER).0.pushed, 1);
+    let (report, _) = drafts_pass(&mut folder, &mac, &on_mac, LATER);
+    assert_eq!((report.pulled, report.pushed), (1, 0));
+    let note = notes::load(&mac).unwrap().remove(0);
+    assert_eq!(note.draft_id.as_deref(), Some("d-mac"));
+    assert_eq!(note.text, "polish the offer, then send");
+    assert_eq!(folder.messages.len(), 1);
 }

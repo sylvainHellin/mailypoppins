@@ -8,8 +8,12 @@
 //! user's ([`folder`]). It is no mailbox: the catalogue ignores it and a
 //! search across every folder leaves it out, so no client lists, shows or
 //! searches it. Outlook does not show it either: Graph creates it hidden,
-//! and on an Exchange account read over IMAP, EWS hides it ([`hide`]). A note crosses under its account's
-//! name, which must therefore be the same in both machines' `config.toml`.
+//! and on an Exchange account read over IMAP, EWS hides it ([`hide`]).
+//!
+//! A note crosses under its account's name, which must therefore be the same
+//! in both machines' `config.toml`, and a note on a draft under the draft's
+//! server `Message-ID` ([`Drafts`]), since the drafts mirror may import a
+//! draft under another id.
 
 pub mod folder;
 pub mod hide;
@@ -62,13 +66,17 @@ pub struct Report {
 /// the messages a later version replaced. `from` is the account's address,
 /// the domain of each `Message-ID`; `now` is RFC 3339.
 ///
-/// A note on a draft stays on this machine. A message that names no note's
-/// version, or whose body does not hold the version its `Message-ID` names,
-/// is left alone.
+/// A note on a draft crosses under the draft's server `Message-ID`, which
+/// `drafts` maps to the draft's id on each machine; a note on a draft with
+/// none stays on this machine, and one the other machine wrote waits in the
+/// folder until the drafts mirror imported its draft here. A message that
+/// names no note's version, or whose body does not hold the version its
+/// `Message-ID` names, is left alone.
 pub async fn sync_folder(
     folder: &mut impl NotesFolder,
     path: &Path,
     account: &str,
+    drafts: &Drafts,
     from: &str,
     now: &str,
     publish: Publish<'_>,
@@ -99,7 +107,7 @@ pub async fn sync_folder(
             continue;
         }
         match read_version(folder, entry, id, stamp, account).await {
-            Ok(Some(version)) => remote.push(version),
+            Ok(Some(version)) => remote.extend(drafts.incoming(&version)),
             Ok(None) => {}
             Err(e) => warn!("[notes] {account}: the folder's version of note {id}: {e:#}"),
         }
@@ -124,9 +132,9 @@ pub async fn sync_folder(
         }
     }
     for version in merged {
-        if on_draft(&version) {
+        let Some(version) = drafts.outgoing(&version) else {
             continue;
-        }
+        };
         let best = held.get(version.id()).map(|versions| &versions[0].0);
         if best.is_none_or(|best| *best < version.stamp()) {
             folder.append(&wire::message(&version, from)).await?;
@@ -164,9 +172,82 @@ async fn read_version(
     Ok(Some(version))
 }
 
-/// Whether `version` is a note on a draft, which stays on this machine.
-fn on_draft(version: &Version) -> bool {
-    matches!(version, Version::Note(note) if matches!(note.on, Some(NoteKey::Draft { .. })))
+/// The drafts a note on a draft crosses under: each mirrored draft of an
+/// account by its id here and its server `Message-ID`, which names the same
+/// draft on both machines while its id may differ.
+#[derive(Clone, Debug, Default)]
+pub struct Drafts(Vec<(String, String)>);
+
+impl Drafts {
+    /// `account`'s drafts that carry a server `Message-ID`; none on an
+    /// account that does not mirror its drafts.
+    pub fn of(account: &AccountConfig) -> Drafts {
+        if !crate::draft_mirror::mirror_enabled(account) {
+            return Drafts::default();
+        }
+        Drafts::from_pairs(
+            crate::draft_mirror::local_drafts(&account.name)
+                .into_iter()
+                .filter(|draft| draft.pushable())
+                .filter_map(|draft| Some((draft.id, draft.draft.frontmatter.server_message_id?))),
+        )
+    }
+
+    /// The drafts `pairs` names as `(id, server Message-ID)`.
+    pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Drafts {
+        Drafts(
+            pairs
+                .into_iter()
+                .map(|(id, mid)| {
+                    let bare = crate::draft_mirror::folder::bare_message_id(&mid).to_string();
+                    (id, bare)
+                })
+                .collect(),
+        )
+    }
+
+    /// `version` as the folder holds it: a note on a draft names the draft
+    /// by its server `Message-ID`; `None` for a note on a draft that has
+    /// none, which stays on this machine.
+    fn outgoing(&self, version: &Version) -> Option<Version> {
+        self.rekey(version, |drafts, id| {
+            drafts
+                .0
+                .iter()
+                .find(|(local, _)| local == id)
+                .map(|(_, mid)| mid.clone())
+        })
+    }
+
+    /// `version` as this machine holds it: a note on a draft names the
+    /// draft by its id here; `None` while no draft here carries the server
+    /// `Message-ID` it names, which the drafts mirror has yet to import.
+    fn incoming(&self, version: &Version) -> Option<Version> {
+        self.rekey(version, |drafts, mid| {
+            let bare = crate::draft_mirror::folder::bare_message_id(mid);
+            drafts
+                .0
+                .iter()
+                .find(|(_, held)| held == bare)
+                .map(|(id, _)| id.clone())
+        })
+    }
+
+    fn rekey(
+        &self,
+        version: &Version,
+        to: impl Fn(&Drafts, &str) -> Option<String>,
+    ) -> Option<Version> {
+        let Version::Note(note) = version else {
+            return Some(version.clone());
+        };
+        let Some(NoteKey::Draft { account, id }) = &note.on else {
+            return Some(version.clone());
+        };
+        let mut note = note.clone();
+        note.on = Some(NoteKey::draft(account, &to(self, id)?));
+        Some(Version::Note(note))
+    }
 }
 
 /// Sync `account`'s notes with its notes folder over IMAP or Graph, the pass
@@ -179,16 +260,18 @@ pub async fn sync_account(account: &AccountConfig) -> Result<Report> {
     let mut publish = notes::listener();
     let (path, now) = (notes::path(), notes::now());
     let (name, from) = (&account.name, &account.default_from);
+    let drafts = Drafts::of(account);
     match crate::ops::Backend::resolve(account)? {
         crate::ops::Backend::Imap(imap) => {
             let mut folder = folder::ImapNotesFolder::new(*imap);
-            let report = sync_folder(&mut folder, &path, name, from, &now, &mut publish).await?;
+            let report =
+                sync_folder(&mut folder, &path, name, &drafts, from, &now, &mut publish).await?;
             hide::ensure(account).await;
             Ok(report)
         }
         crate::ops::Backend::Graph(graph) => {
             let mut folder = folder::GraphNotesFolder::new(folder::LiveGraphNotes::new(*graph));
-            sync_folder(&mut folder, &path, name, from, &now, &mut publish).await
+            sync_folder(&mut folder, &path, name, &drafts, from, &now, &mut publish).await
         }
     }
 }
