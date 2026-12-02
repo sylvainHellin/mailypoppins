@@ -37,7 +37,9 @@
 //! The file is each machine's copy of an account's notes, which the two
 //! machines exchange through a folder on the account's server (PERSO-373).
 //! A cleared note leaves a tombstone in the file ([`Tombstone`]), kept for
-//! [`TOMBSTONE_DAYS`], so the other machine's copy does not bring it back.
+//! [`TOMBSTONE_DAYS`] and until the folder held it, so the other machine's
+//! copy does not bring it back; a note the folder held once and no longer
+//! holds was cleared there and is dropped here.
 //! [`sync_account`] merges the folder's versions note by note, by id: the
 //! later change wins ([`Stamp`]), a note new to the file goes where its
 //! `created` puts it, and of two notes the machines each set on one message
@@ -102,6 +104,12 @@ struct NotesFile {
     /// other machine's copy does not bring them back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cleared: Vec<Tombstone>,
+    /// The ids of the notes a version of which the account's notes folder
+    /// has held, and of the tombstones it has held: a note or tombstone on
+    /// it that the folder no longer holds went on the other machine, and
+    /// a tombstone is pruned only once the folder held it ([`sync_account`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    on_server: Vec<String>,
 }
 
 impl NotesFile {
@@ -159,6 +167,7 @@ impl NotesFile {
     fn bury(&mut self, index: usize, now: &str) {
         let note = self.notes.remove(index);
         self.cleared.retain(|tomb| tomb.id != note.id);
+        self.on_server.retain(|id| *id != note.id);
         self.cleared.push(Tombstone {
             id: note.id,
             account: note.account,
@@ -192,12 +201,63 @@ impl NotesFile {
         }
     }
 
-    /// Drop the tombstones cleared before `cutoff`, answering whether one
-    /// went.
+    /// Drop the tombstones cleared before `cutoff` that the folder has
+    /// held, answering whether one went. One the folder never held stays
+    /// until a pass puts it there, else the note's older version in the
+    /// folder would come back.
     fn prune(&mut self, cutoff: i64) -> bool {
         let before = self.cleared.len();
-        self.cleared.retain(|tomb| instant(&tomb.cleared) >= cutoff);
+        let on_server = &self.on_server;
+        self.cleared
+            .retain(|tomb| instant(&tomb.cleared) >= cutoff || !on_server.contains(&tomb.id));
+        self.forget_gone();
         self.cleared.len() != before
+    }
+
+    /// Note that the folder holds `held`, the best stamp of each note it
+    /// has a version of: a note of `account` is on the server once the
+    /// folder holds any version of it, a tombstone once it holds that
+    /// tombstone or a later version. Answers whether an id was added.
+    fn mark_on_server(&mut self, account: &str, held: &HashMap<String, Stamp>) -> bool {
+        let mut ids: Vec<String> = self
+            .of_account(account)
+            .into_iter()
+            .filter(|version| {
+                held.get(version.id()).is_some_and(|best| match version {
+                    Version::Note(_) => true,
+                    Version::Cleared(_) => *best >= version.stamp(),
+                })
+            })
+            .map(|version| version.id().to_string())
+            .filter(|id| !self.on_server.contains(id))
+            .collect();
+        let added = !ids.is_empty();
+        self.on_server.append(&mut ids);
+        added
+    }
+
+    /// Drop each note and tombstone of `account` the folder held once and
+    /// no longer holds: the other machine cleared it and its tombstone went
+    /// after 30 days, so pushing it again would bring it back. Answers
+    /// whether one went.
+    fn drop_gone(&mut self, account: &str, held: &HashMap<String, Stamp>) -> bool {
+        let on_server = std::mem::take(&mut self.on_server);
+        let gone = |id: &String, of: &str| {
+            of == account && on_server.contains(id) && !held.contains_key(id)
+        };
+        let before = self.notes.len() + self.cleared.len();
+        self.notes.retain(|note| !gone(&note.id, &note.account));
+        self.cleared.retain(|tomb| !gone(&tomb.id, &tomb.account));
+        self.on_server = on_server;
+        self.forget_gone();
+        self.notes.len() + self.cleared.len() != before
+    }
+
+    /// Keep in [`NotesFile::on_server`] only the ids the file still holds.
+    fn forget_gone(&mut self) {
+        let mut on_server = std::mem::take(&mut self.on_server);
+        on_server.retain(|id| self.holds(id));
+        self.on_server = on_server;
     }
 
     /// Every version of `account`'s notes: its notes, then its tombstones.
@@ -870,18 +930,22 @@ pub fn versions(path: &Path, account: &str) -> anyhow::Result<Vec<Version>> {
     Ok(read(path)?.of_account(account))
 }
 
-/// Merge `remote`, the versions `account`'s notes folder holds, into the file
-/// at `path`, note by note: a version with a later [`Stamp`] than the file's
-/// replaces it, a note the file lacks is added, and two notes left on one
-/// message or draft keep the later. Tombstones older than
-/// [`TOMBSTONE_DAYS`] before `now` are dropped from the file and never taken
-/// from the folder, and versions of another account are not this folder's.
-/// `publish` hears the list once when the merge changed it; a merge that
-/// brings nothing new writes nothing. Answers every note, newest first.
+/// Merge `remote`, the versions read from `account`'s notes folder, into
+/// the file at `path`, note by note: a version with a later [`Stamp`] than
+/// the file's replaces it, a note the file lacks is added, and two notes
+/// left on one message or draft keep the later. `held` is the best stamp of
+/// each note the folder has a version of, read or not: a note or tombstone
+/// the folder held once and no longer holds is dropped, as the other
+/// machine cleared it and its tombstone went, and a tombstone older than
+/// [`TOMBSTONE_DAYS`] before `now` is dropped once the folder held it.
+/// Versions of another account are not this folder's. `publish` hears the
+/// list once when the merge changed it; a merge that brings nothing new
+/// writes nothing. Answers every note, newest first.
 pub fn sync_account(
     path: &Path,
     account: &str,
     remote: &[Version],
+    held: &HashMap<String, Stamp>,
     now: &str,
     publish: Publish<'_>,
 ) -> Result<Vec<Note>> {
@@ -891,9 +955,6 @@ pub fn sync_account(
     let before = file.notes.clone();
     let mut changed = false;
     for version in remote.iter().filter(|v| v.account() == account) {
-        if matches!(version, Version::Cleared(_)) && instant(version.at()) < cutoff {
-            continue;
-        }
         let newer = file
             .version(version.id())
             .is_none_or(|held| version.stamp() > held.stamp());
@@ -902,6 +963,8 @@ pub fn sync_account(
             changed = true;
         }
     }
+    changed |= file.mark_on_server(account, held);
+    changed |= file.drop_gone(account, held);
     changed |= file.one_note_per_key();
     changed |= file.prune(cutoff);
     if file.notes != before {
@@ -910,6 +973,18 @@ pub fn sync_account(
         write(path, &file)?;
     }
     Ok(listing(&file))
+}
+
+/// Note that `account`'s notes folder now holds `appended`, the stamps of
+/// the versions a pass appended to it, so a later pass that finds one gone
+/// knows the other machine removed it ([`sync_account`]).
+pub fn appended(path: &Path, account: &str, appended: &HashMap<String, Stamp>) -> Result<()> {
+    let _turn = locked();
+    let mut file = read(path)?;
+    if file.mark_on_server(account, appended) {
+        write(path, &file)?;
+    }
+    Ok(())
 }
 
 /// The notes a batch prompt numbers: the ones `ids` names, in any state and
@@ -1458,6 +1533,25 @@ mod tests {
         }))
     }
 
+    /// [`sync_account`] with a folder that holds `remote` and every version
+    /// the file holds.
+    fn merge(
+        path: &Path,
+        account: &str,
+        remote: &[Version],
+        now: &str,
+        publish: Publish<'_>,
+    ) -> Result<Vec<Note>> {
+        let mut held: HashMap<String, Stamp> = HashMap::new();
+        for version in remote.iter().chain(&versions(path, account)?) {
+            let best = held
+                .entry(version.id().to_string())
+                .or_insert(version.stamp());
+            *best = best.clone().max(version.stamp());
+        }
+        sync_account(path, account, remote, &held, now, publish)
+    }
+
     /// The tombstone of a note cleared at `at` after one write.
     fn cleared(id: &str, at: &str) -> Version {
         Version::Cleared(Tombstone {
@@ -1555,7 +1649,7 @@ mod tests {
             new_email,
         ];
         let mut heard = Vec::new();
-        let after = sync_account(&path, "tum", &remote, LATER, &mut |n| heard.push(n)).unwrap();
+        let after = merge(&path, "tum", &remote, LATER, &mut |n| heard.push(n)).unwrap();
         assert_eq!(heard.len(), 1);
         assert_eq!(
             texts(&path),
@@ -1568,7 +1662,7 @@ mod tests {
         );
         assert_eq!(after.len(), 4);
         let before = std::fs::read(&path).unwrap();
-        sync_account(&path, "tum", &remote, LATER, &mut |n| heard.push(n)).unwrap();
+        merge(&path, "tum", &remote, LATER, &mut |n| heard.push(n)).unwrap();
         assert_eq!(heard.len(), 1);
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
@@ -1596,7 +1690,7 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        sync_account(
+        merge(
             &path,
             "tum",
             &[cleared(&a, LATER), cleared(&b, LATER)],
@@ -1608,7 +1702,7 @@ mod tests {
             texts(&path),
             [(b.clone(), "edited after the clear".to_string())]
         );
-        sync_account(
+        merge(
             &path,
             "tum",
             &[at_rev(
@@ -1641,7 +1735,7 @@ mod tests {
         )
         .unwrap()
         .remove(0);
-        sync_account(
+        merge(
             &path,
             "tum",
             &[theirs("f0000001", Some("a"), "theirs", LATER)],
@@ -1676,7 +1770,7 @@ mod tests {
         .unwrap();
         let listed = load(&path).unwrap();
         let mut heard = Vec::new();
-        let after = sync_account(
+        let after = merge(
             &path,
             "tum",
             &[theirs("f0000001", Some("a"), "older", NOW)],
@@ -1703,8 +1797,8 @@ mod tests {
         let two = theirs("e0000001", None, "two", LATER);
         let (_x, mac) = file();
         let (_y, server) = file();
-        sync_account(&mac, "tum", std::slice::from_ref(&one), LATER, &mut |_| {}).unwrap();
-        sync_account(
+        merge(&mac, "tum", std::slice::from_ref(&one), LATER, &mut |_| {}).unwrap();
+        merge(
             &server,
             "tum",
             std::slice::from_ref(&two),
@@ -1712,8 +1806,8 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        sync_account(&mac, "tum", &[two], LATER, &mut |_| {}).unwrap();
-        sync_account(&server, "tum", &[one], LATER, &mut |_| {}).unwrap();
+        merge(&mac, "tum", &[two], LATER, &mut |_| {}).unwrap();
+        merge(&server, "tum", &[one], LATER, &mut |_| {}).unwrap();
         assert_eq!(texts(&mac), texts(&server));
         let tomb = at_rev(cleared("e0000001", LATER), 1);
         let note = theirs("e0000001", None, "one", LATER);
@@ -1727,7 +1821,7 @@ mod tests {
     fn a_write_in_the_same_second_beats_the_version_before_it() {
         let (_dir, path) = file();
         let first = theirs("e0000001", None, "edit 0", LATER);
-        sync_account(&path, "tum", &[first], LATER, &mut |_| {}).unwrap();
+        merge(&path, "tum", &[first], LATER, &mut |_| {}).unwrap();
         for n in 1..=16 {
             let before = versions(&path, "tum").unwrap().remove(0);
             let text = format!("edit {n}");
@@ -1739,7 +1833,7 @@ mod tests {
                 &mut |_| {},
             )
             .unwrap();
-            sync_account(&path, "tum", &[before], LATER, &mut |_| {}).unwrap();
+            merge(&path, "tum", &[before], LATER, &mut |_| {}).unwrap();
             assert_eq!(texts(&path), [("e0000001".to_string(), text)]);
         }
     }
@@ -1755,8 +1849,8 @@ mod tests {
             theirs("e0000001", None, "from the mac", LATER),
             theirs("e0000002", None, "to clear", LATER),
         ];
-        sync_account(&mac, "tum", &received, LATER, &mut |_| {}).unwrap();
-        sync_account(&home, "tum", &received, LATER, &mut |_| {}).unwrap();
+        merge(&mac, "tum", &received, LATER, &mut |_| {}).unwrap();
+        merge(&home, "tum", &received, LATER, &mut |_| {}).unwrap();
         set(
             &home,
             &[Target::Id("e0000001".to_string())],
@@ -1767,7 +1861,7 @@ mod tests {
         .unwrap();
         clear(&home, &Key::Id("e0000002".to_string()), NOW, &mut |_| {}).unwrap();
         let theirs = versions(&home, "tum").unwrap();
-        sync_account(&mac, "tum", &theirs, LATER, &mut |_| {}).unwrap();
+        merge(&mac, "tum", &theirs, LATER, &mut |_| {}).unwrap();
         assert_eq!(
             texts(&mac),
             [("e0000001".to_string(), "edited at home".to_string())]
@@ -1801,7 +1895,7 @@ mod tests {
             note.account = "perso".to_string();
         }
         let mut heard = 0;
-        sync_account(
+        merge(
             &path,
             "tum",
             &[cleared("e0000002", NOW), perso],

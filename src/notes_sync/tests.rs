@@ -144,6 +144,59 @@ fn two_machines_converge_through_one_folder() {
     assert!(folder.messages.is_empty());
 }
 
+/// A machine that was away while a clear crossed and its tombstone went
+/// does not bring the note back: one that returns while the expired
+/// tombstone is still in the folder clears its copy, and one that returns
+/// after it went drops its copy, which the folder held once and no longer
+/// does.
+#[test]
+fn a_machine_away_past_the_tombstone_does_not_bring_the_note_back() {
+    for tombstone_still_there in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mac, server) = (file(&dir, "mac.json"), file(&dir, "server.json"));
+        let mut folder = FakeNotesFolder::default();
+        let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+        pass(&mut folder, &mac, NOW);
+        pass(&mut folder, &server, NOW);
+        notes::clear(&mac, &Key::Id(note.id.clone()), LATER, &mut |_| {}).unwrap();
+        pass(&mut folder, &mac, LATER);
+        if !tombstone_still_there {
+            pass(&mut folder, &mac, MUCH_LATER);
+            assert!(folder.messages.is_empty(), "the mac pruned the tombstone");
+        }
+        pass(&mut folder, &server, MUCH_LATER);
+        assert!(
+            texts(&server).is_empty(),
+            "tombstone still there: {tombstone_still_there}"
+        );
+        pass(&mut folder, &mac, MUCH_LATER);
+        pass(&mut folder, &server, MUCH_LATER);
+        assert!(texts(&mac).is_empty(), "{tombstone_still_there}");
+        assert!(folder.messages.is_empty(), "{:?}", folder.message_ids());
+    }
+}
+
+/// A clear made on a machine that then stays away for more than 30 days
+/// still crosses: its tombstone waits in the file until the folder holds
+/// it, so the note's older version in the folder does not come back.
+#[test]
+fn a_clear_made_offline_crosses_after_thirty_days() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, server) = (file(&dir, "mac.json"), file(&dir, "server.json"));
+    let mut folder = FakeNotesFolder::default();
+    let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    pass(&mut folder, &mac, NOW);
+    pass(&mut folder, &server, NOW);
+    notes::clear(&server, &Key::Id(note.id.clone()), LATER, &mut |_| {}).unwrap();
+    pass(&mut folder, &server, MUCH_LATER);
+    assert!(texts(&server).is_empty());
+    pass(&mut folder, &mac, MUCH_LATER);
+    assert!(texts(&mac).is_empty());
+    pass(&mut folder, &server, MUCH_LATER);
+    assert!(texts(&server).is_empty());
+    assert!(folder.messages.is_empty(), "{:?}", folder.message_ids());
+}
+
 /// Each pass reads only the versions that beat the file's: an older version
 /// in the folder is removed unread, and so is a tombstone past 30 days.
 #[test]

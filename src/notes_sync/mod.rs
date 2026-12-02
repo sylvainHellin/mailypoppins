@@ -100,10 +100,15 @@ pub async fn sync_folder(
         .iter()
         .map(|v| (v.id().to_string(), v.stamp()))
         .collect();
+    let best: HashMap<String, Stamp> = held
+        .iter()
+        .map(|(id, versions)| (id.clone(), versions[0].0.clone()))
+        .collect();
     let mut remote = Vec::new();
     for (id, versions) in &held {
         let (stamp, entry) = &versions[0];
-        if expired(stamp) || local.get(id).is_some_and(|ours| ours >= stamp) {
+        let ours = local.get(id);
+        if ours.is_some_and(|ours| ours >= stamp) || (expired(stamp) && ours.is_none()) {
             continue;
         }
         match read_version(folder, entry, id, stamp, account).await {
@@ -113,10 +118,7 @@ pub async fn sync_folder(
         }
     }
     report.pulled = remote.len();
-    notes::sync_account(path, account, &remote, now, publish).map_err(|e| match e {
-        notes::NotesError::Refused(why) => anyhow::anyhow!(why),
-        notes::NotesError::File(e) => e,
-    })?;
+    notes::sync_account(path, account, &remote, &best, now, publish).map_err(file_error)?;
 
     let mut gone: Vec<String> = Vec::new();
     let merged = notes::versions(path, account)?;
@@ -131,14 +133,19 @@ pub async fn sync_folder(
             }
         }
     }
+    let mut appended: HashMap<String, Stamp> = HashMap::new();
+    let mut pushed = Ok(());
     for version in merged {
         let Some(version) = drafts.outgoing(&version) else {
             continue;
         };
         let best = held.get(version.id()).map(|versions| &versions[0].0);
         if best.is_none_or(|best| *best < version.stamp()) {
-            folder.append(&wire::message(&version, from)).await?;
-            report.pushed += 1;
+            pushed = folder.append(&wire::message(&version, from)).await;
+            if pushed.is_err() {
+                break;
+            }
+            appended.insert(version.id().to_string(), version.stamp());
             if let Some(versions) = held.get(version.id()) {
                 gone.extend(versions.iter().map(|(_, entry)| entry.handle.clone()));
             }
@@ -146,11 +153,21 @@ pub async fn sync_folder(
             gone.extend(versions[1..].iter().map(|(_, entry)| entry.handle.clone()));
         }
     }
+    report.pushed = appended.len();
+    notes::appended(path, account, &appended).map_err(file_error)?;
+    pushed?;
     gone.sort();
     gone.dedup();
     folder.delete(&gone).await?;
     report.removed = gone.len();
     Ok(report)
+}
+
+fn file_error(e: notes::NotesError) -> anyhow::Error {
+    match e {
+        notes::NotesError::Refused(why) => anyhow::anyhow!(why),
+        notes::NotesError::File(e) => e,
+    }
 }
 
 /// The version `entry` holds, when it is the one its `Message-ID` names and
