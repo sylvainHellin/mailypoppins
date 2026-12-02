@@ -327,7 +327,10 @@ impl NoteMethod {
                 request.id.as_deref(),
                 request.account.as_deref(),
             )?;
-            notes::clear(&path, &key, &mut |notes| announcer.publish(notes)).map_err(refusal)
+            notes::clear(&path, &key, &notes::now(), &mut |notes| {
+                announcer.publish(notes)
+            })
+            .map_err(refusal)
         })
         .await?;
         self.command(&NoteCleared { removed })
@@ -339,7 +342,8 @@ impl NoteMethod {
         let mut announcer = self.announcer(&accounts);
         let path = notes::path();
         let removed = blocking(move || {
-            notes::clear_done(&path, &mut |notes| announcer.publish(notes)).map_err(refusal)
+            notes::clear_done(&path, &notes::now(), &mut |notes| announcer.publish(notes))
+                .map_err(refusal)
         })
         .await?;
         self.command(&NoteCleared { removed })
