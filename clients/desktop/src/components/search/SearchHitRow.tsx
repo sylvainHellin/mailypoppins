@@ -79,7 +79,7 @@ export const SearchHitRow = memo(function SearchHitRow({
       data-row-id={hit.row_id ?? undefined}
       onClick={onClick}
       onDoubleClick={() => onOpen(hit)}
-      className={`group flex h-16 cursor-default flex-col justify-center gap-0.5 border-b border-border px-3 text-sm outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+      className={`group flex h-16 cursor-default flex-col justify-center gap-0.5 border-b border-border px-3 text-sm outline-none select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring ${
         cursor
           ? "bg-selection text-selection-foreground"
           : marked

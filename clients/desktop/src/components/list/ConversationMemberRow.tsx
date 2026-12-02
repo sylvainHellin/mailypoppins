@@ -103,7 +103,7 @@ export const ConversationMemberRow = memo(function ConversationMemberRow({
       style={{ height: ROW_HEIGHT }}
       onClick={onClick}
       onDoubleClick={() => onOpen(threadId, memberKey)}
-      className={`group flex cursor-default flex-col justify-center gap-0.5 border-b py-0 pr-3 pl-12 text-sm shadow-[inset_2px_0_0_var(--color-framing)] outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+      className={`group flex cursor-default flex-col justify-center gap-0.5 border-b py-0 pr-3 pl-12 text-sm shadow-[inset_2px_0_0_var(--color-framing)] outline-none select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring ${
         last ? "border-framing/40" : "border-border"
       } ${cursor ? "bg-selection text-selection-foreground" : marked ? "bg-accent text-accent-foreground" : "bg-muted/50 hover:bg-accent/60"}`}
     >

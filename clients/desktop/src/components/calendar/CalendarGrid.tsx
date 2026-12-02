@@ -70,7 +70,7 @@ function Block({ entry, calendars, cursor, column, style, className, onSelect, o
       onClick={() => onSelect(entry.key)}
       onDoubleClick={() => onOpen(entry.key)}
       style={{ ...style, ...(color ? { borderLeftColor: color } : {}) }}
-      className={`cursor-default overflow-hidden rounded-sm border border-l-4 border-border px-1 text-xs leading-tight outline-none select-none focus-visible:outline-2 focus-visible:outline-ring ${
+      className={`cursor-default overflow-hidden rounded-sm border border-l-4 border-border px-1 text-xs leading-tight outline-none select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring ${
         cursor ? "bg-selection text-selection-foreground" : "bg-card hover:bg-accent"
       } ${event.cancelled ? "line-through opacity-70" : ""} ${className}`}
     >

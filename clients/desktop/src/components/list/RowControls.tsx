@@ -43,7 +43,7 @@ function RowButton({
       title={label}
       onClick={own(onClick)}
       onDoubleClick={stop}
-      className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-ring ${className}`}
+      className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring ${className}`}
     >
       {children}
     </button>

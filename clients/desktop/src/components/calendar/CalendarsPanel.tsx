@@ -71,7 +71,7 @@ function CalendarToggle({ calendar: c, onToggle }: { calendar: CalendarInfo; onT
       aria-label={`${c.account}/${c.name}`}
       data-calendar={`${c.account}/${c.id}`}
       onClick={() => onToggle(!c.visible)}
-      className="flex min-w-0 cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left outline-none hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
+      className="flex min-w-0 cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left outline-none hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
     >
       <span
         aria-hidden="true"

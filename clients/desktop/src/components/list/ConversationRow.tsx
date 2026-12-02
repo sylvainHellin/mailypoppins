@@ -111,7 +111,7 @@ export const ConversationRow = memo(function ConversationRow({
       style={{ height: ROW_HEIGHT }}
       onClick={onClick}
       onDoubleClick={() => onOpen(row.thread_id)}
-      className={`group flex cursor-default flex-col justify-center gap-0.5 border-b border-border px-3 text-sm outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+      className={`group flex cursor-default flex-col justify-center gap-0.5 border-b border-border px-3 text-sm outline-none select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring ${
         open ? "shadow-[inset_2px_0_0_var(--color-framing)]" : ""
       } ${cursor ? "bg-selection text-selection-foreground" : marked ? "bg-accent text-accent-foreground" : open ? "bg-muted hover:bg-accent/60" : "hover:bg-accent/60"}`}
     >
@@ -132,7 +132,7 @@ export const ConversationRow = memo(function ConversationRow({
                 onToggleExpand(row.thread_id);
               }}
               onDoubleClick={(e) => e.stopPropagation()}
-              className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:outline-2 focus-visible:outline-ring"
+              className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
             >
               <ChevronRight aria-hidden="true" className={`size-3.5 transition-transform ${expanded ? "rotate-90" : ""}`} />
             </button>
