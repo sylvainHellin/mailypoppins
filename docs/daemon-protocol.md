@@ -1108,6 +1108,13 @@ A notes file that does not parse is `-32603`, and the file is left as it is.
 
 Every call that wrote the file publishes `note.changed` with the whole list, `{notes}` newest first with `selector` and `orphaned` decided, so every client redraws its glyphs and its list from the payload; a `note.clear` that removed nothing and a `note.handoff` that marked nothing publish nothing.
 The daemon publishes it while it still holds the notes file's lock, so the events of two clients writing at once leave in the order their writes did, and the last `note.changed` a client hears is the file as it is.
+
+The notes reach the daemon on the user's other machine through a folder of each account's own server, `Mailypoppins Notes` (`Folders/Mailypoppins Notes` on Proton Bridge), one message per version of a note (PERSO-373, `src/notes_sync/`).
+After every sync body, and after the drafts reconcile, the account's runtime reads the folder, merges each version that beats the file's into `notes.json`, appends each version the folder lacks and removes the messages a later version replaced; it publishes `note.changed` when the merge changed the list.
+The merge goes note by note on `updated`, and clearing a note leaves a tombstone in `notes.json` so the clear crosses too; a tombstone is pruned 30 days after the clear.
+A note crosses under its account's name, which must therefore be the same in both machines' `config.toml`, and a note on a draft under the draft's server `Message-ID`, which lands it on the draft carrying that `Message-ID` on the other machine; a draft with no server copy keeps its note on its machine.
+The folder is no mailbox: the catalogue ignores it, so no client lists or shows it, and a search across every folder leaves its messages out.
+`[accounts.notes] sync = false` turns the sync off for one account.
 Every writer names the one resource `note:list` in its `affected`.
 
 ### The server search leg

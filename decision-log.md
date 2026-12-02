@@ -696,3 +696,14 @@ Cost: the release binary grows by 5.5 MB (+38.7%, 14.2 to 19.7 MB).
 Rejected: keeping `panic = "abort"` with only the main-thread answer (Tauri's `ipc:` answers stay exposed); patching wry with the unreleased fix of PR #1856 (a vendored dependency to carry until Tauri ships it).
 Source: chat, PERSO-367.
 Status: accepted
+
+## 2026-12-02 - Notes on mail cross between the two machines through a folder on each account's own server (PERSO-373)
+
+Why: the server is the one place both machines reach for every account, and the drafts mirror already proved the append, read and exclusion paths on IMAP and Graph; `notes.json` stays the local copy, so notes keep working offline and survive a rebuilt store.
+The folder holds one message per version of a note, its stamp in the `Message-ID` because Proton Bridge drops `X-` headers; the daemon merges note by note on `updated`, a cleared note leaves a tombstone pruned after 30 days, and the sync tick publishes `note.changed` when the merge changed the list.
+Every account syncs unless `[accounts.notes] sync = false`; the folder is hidden by Graph `isHidden` and by EWS `PR_ATTR_HIDDEN` where the account has them, and visible but unsubscribed on plain IMAP.
+A note crosses under its account's name, which both machines must spell the same, and a note on a draft under the draft's server `Message-ID`; an unmirrored draft's note stays local.
+The folder is called `Mailypoppins Notes`, since `Notes` is Exchange's own non-mail folder.
+Rejected: storing each note on its message, in Graph extended properties (Exchange only, since IMAP keywords carry no text); Syncthing on `notes.json` (two daemons writing the file at once leave conflict copies, and each daemon must watch and reload it); a note on a draft keyed by its draft id (the drafts mirror imports a draft under another id when its id is not a plain token).
+Source: PERSO-373 and Sylvain's answers in its plan.
+Status: accepted

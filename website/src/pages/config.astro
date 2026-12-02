@@ -504,6 +504,32 @@ presets = [
 ]`} />
     </section>
 
+    <!-- Notes sync -->
+    <section>
+      <h2 id="notes-sync">Notes on Two Machines</h2>
+      <p>
+        The notes on mail reach mp on your other machine through a folder called
+        <code>Mailypoppins Notes</code> on each account's own server, one message per note. Every
+        sync merges it with the notes here, note by note, and the later edit wins; a cleared note
+        stays cleared on both machines. No client shows the folder or searches it. Outlook does
+        not show it either on a Microsoft 365 account signed in through Graph, nor on an Exchange
+        account with an <code>[accounts.ews]</code> table; another mail app on a plain IMAP server
+        lists it, and on Proton it sits under <code>Folders</code>.
+      </p>
+      <p>
+        A note crosses under its account's <code>name</code>, so both machines have to name the
+        account the same way in <code>config.toml</code>. A note on a draft crosses only once the
+        draft has a copy in the server Drafts folder (<a href="#drafts-mirror">Drafts on the
+        Server</a>), and lands on that draft on the other machine. Sync is on by default; turn it
+        off to keep an account's notes on this machine.
+      </p>
+      <ConfigExample title="Keep one account's notes local" code={`[[accounts]]
+name = "personal"
+
+[accounts.notes]
+sync = false`} />
+    </section>
+
     <!-- Agent hand-off -->
     <section>
       <h2 id="agent">Agent Hand-off</h2>
