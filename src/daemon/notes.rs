@@ -231,7 +231,8 @@ pub struct Tombstone {
 /// What a machine holds of one note: the note, or the tombstone of a note it
 /// cleared. The two machines merge versions note by note, by id, the one
 /// with the later [`Stamp`] winning.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Version {
     Note(Box<Stored>),
     Cleared(Tombstone),

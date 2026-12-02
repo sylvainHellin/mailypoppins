@@ -29,6 +29,7 @@ pub mod ingest;
 pub mod invite;
 pub mod login_gate;
 pub mod mutations;
+pub mod notes_sync;
 pub mod ops;
 pub mod outbox;
 pub mod pending_ops;
