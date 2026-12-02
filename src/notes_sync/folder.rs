@@ -3,11 +3,13 @@
 //! or Graph in the daemon (PERSO-373).
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
 use log::warn;
 
 use crate::config::{GraphConfig, ImapConfig};
+use crate::daemon::notes::{self, LeftInDrafts};
 use crate::draft_mirror::folder::header_value;
 use crate::imap_client::checked::Checked;
 use crate::imap_client::PooledSession;
@@ -304,11 +306,13 @@ pub trait GraphNotesApi {
     /// Every message of `folder` as `(id, Message-ID)`.
     fn list(&mut self, folder: &str) -> impl Future<Output = Result<Vec<(String, String)>>>;
 
-    /// The ids of the messages in Drafts under `message_id`.
-    fn in_drafts(&mut self, message_id: &str) -> impl Future<Output = Result<Vec<String>>>;
+    /// The messages in Drafts under `message_id`, each as its id and its
+    /// `changeKey`.
+    fn in_drafts(&mut self, message_id: &str) -> impl Future<Output = Result<Vec<LeftInDrafts>>>;
 
-    /// Create a message from MIME, in Drafts, and answer with its id.
-    fn create(&mut self, raw: &[u8]) -> impl Future<Output = Result<String>>;
+    /// Create a message from MIME, in Drafts, and answer with its id and its
+    /// `changeKey`.
+    fn create(&mut self, raw: &[u8]) -> impl Future<Output = Result<LeftInDrafts>>;
 
     /// Move the message `id` into `folder`.
     fn move_into(&mut self, id: &str, folder: &str) -> impl Future<Output = Result<()>>;
@@ -356,15 +360,15 @@ impl GraphNotesApi for LiveGraphNotes {
         self.client().await?.notes_folder_messages(folder).await
     }
 
-    async fn in_drafts(&mut self, message_id: &str) -> Result<Vec<String>> {
+    async fn in_drafts(&mut self, message_id: &str) -> Result<Vec<LeftInDrafts>> {
         let client = self.client().await?;
         let drafts = crate::graph::drafts::DRAFTS_FOLDER;
         let heads = client.find_drafts(drafts, message_id).await?;
-        Ok(heads.into_iter().map(|head| head.id).collect())
+        Ok(heads.into_iter().map(left).collect())
     }
 
-    async fn create(&mut self, raw: &[u8]) -> Result<String> {
-        Ok(self.client().await?.create_draft_copy(raw).await?.id)
+    async fn create(&mut self, raw: &[u8]) -> Result<LeftInDrafts> {
+        Ok(left(self.client().await?.create_draft_copy(raw).await?))
     }
 
     async fn move_into(&mut self, id: &str, folder: &str) -> Result<()> {
@@ -380,24 +384,69 @@ impl GraphNotesApi for LiveGraphNotes {
     }
 }
 
+fn left(head: crate::graph::drafts::GraphDraftHead) -> LeftInDrafts {
+    LeftInDrafts {
+        id: head.id,
+        change_key: head.change_key,
+    }
+}
+
 /// The notes folder of a Graph account, hidden from Outlook from its
 /// creation. Graph creates a message from MIME only in Drafts, so a note's
 /// message is created there and moved in at once; the drafts mirror leaves
-/// it alone meanwhile ([`crate::draft_mirror::graph_folder`]).
+/// it alone meanwhile ([`crate::draft_mirror::graph_folder`]). A message
+/// left in Drafts is recorded in this machine's notes file, at `notes`.
 pub struct GraphNotesFolder<A> {
     pub api: A,
+    notes: PathBuf,
     folder: Option<String>,
 }
 
 impl<A: GraphNotesApi> GraphNotesFolder<A> {
-    pub fn new(api: A) -> GraphNotesFolder<A> {
-        GraphNotesFolder { api, folder: None }
+    pub fn new(api: A, notes: &Path) -> GraphNotesFolder<A> {
+        GraphNotesFolder {
+            api,
+            notes: notes.to_path_buf(),
+            folder: None,
+        }
     }
 
     fn folder(&self) -> Result<String> {
         self.folder
             .clone()
             .ok_or_else(|| anyhow!("the notes folder was used before it was opened"))
+    }
+}
+
+impl<A: GraphNotesApi> GraphNotesFolder<A> {
+    /// Move `created` into `folder`, answering how that went and whether
+    /// the message stays behind in Drafts.
+    async fn settle_move(
+        &mut self,
+        created: &LeftInDrafts,
+        message_id: &str,
+        folder: &str,
+    ) -> (Result<()>, bool) {
+        let id = &created.id;
+        let Err(e) = self.api.move_into(id, folder).await else {
+            return (Ok(()), false);
+        };
+        let in_drafts = match self.api.in_drafts(message_id).await {
+            Ok(in_drafts) => in_drafts,
+            Err(read) => return (Err(read), true),
+        };
+        if in_drafts.iter().any(|left| left.id == *id) {
+            let removal = self.api.remove(id).await;
+            if let Err(removal) = &removal {
+                warn!("[notes] a note's message {id} stays in Drafts: {removal:#}");
+            }
+            return (Err(e), removal.is_err());
+        }
+        match self.api.list(folder).await {
+            Ok(landed) if landed.iter().any(|(_, mid)| mid == message_id) => (Ok(()), false),
+            Ok(_) => (Err(e), false),
+            Err(read) => (Err(read), false),
+        }
     }
 }
 
@@ -431,44 +480,31 @@ impl<A: GraphNotesApi> NotesFolder for GraphNotesFolder<A> {
         self.api.mime(handle).await
     }
 
-    /// A message an earlier pass left in Drafts is moved instead of created
-    /// again, when it still holds the version `raw` does: one edited in
-    /// Drafts since is left there. After a failed move, a message still in
-    /// Drafts is removed again, so no note lingers there, and one the notes
-    /// folder holds is kept: the move went through and only its answer was
-    /// lost.
+    /// The message an earlier append left in Drafts is moved instead of
+    /// created again, while its `changeKey` is still the one it had then:
+    /// one changed in Drafts in any way since is the user's and stays there.
+    /// After a failed move, a message still in Drafts is removed again, so
+    /// no note lingers there, and recorded when that fails too; one the
+    /// notes folder holds is kept: the move went through and only its
+    /// answer was lost.
     async fn append(&mut self, raw: &[u8]) -> Result<()> {
         let folder = self.folder()?;
         let message_id = header_value(raw, "Message-ID")
             .ok_or_else(|| anyhow!("a note's message carries no Message-ID"))?;
-        let version = super::wire::version(raw)?;
-        let mut reused = None;
-        for left in self.api.in_drafts(&message_id).await? {
-            let held = self.api.mime(&left).await?;
-            if held.is_some_and(|held| super::wire::version(&held).ok().as_ref() == Some(&version))
-            {
-                reused = Some(left);
-                break;
+        let recorded = notes::left_in_drafts(&self.notes, &message_id)?;
+        let mut left = None;
+        if let Some(recorded) = recorded {
+            if self.api.in_drafts(&message_id).await?.contains(&recorded) {
+                left = Some(recorded);
             }
         }
-        let id = match reused {
+        let created = match left {
             Some(left) => left,
             None => self.api.create(raw).await?,
         };
-        let Err(e) = self.api.move_into(&id, &folder).await else {
-            return Ok(());
-        };
-        if self.api.in_drafts(&message_id).await?.contains(&id) {
-            if let Err(removal) = self.api.remove(&id).await {
-                warn!("[notes] a note's message {id} stays in Drafts: {removal:#}");
-            }
-            return Err(e);
-        }
-        let landed = self.api.list(&folder).await?;
-        if landed.iter().any(|(_, mid)| *mid == message_id) {
-            return Ok(());
-        }
-        Err(e)
+        let (moved, stays) = self.settle_move(&created, &message_id, &folder).await;
+        notes::leave_in_drafts(&self.notes, &message_id, stays.then_some(created))?;
+        moved
     }
 
     async fn delete(&mut self, handles: &[String]) -> Result<()> {
@@ -598,6 +634,20 @@ pub mod fake {
         pub refuse_removes: bool,
     }
 
+    impl GraphItem {
+        /// The item as Drafts lists it, its `changeKey` a hash of its MIME,
+        /// which every change to the item moves.
+        fn left(&self) -> LeftInDrafts {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            self.raw.hash(&mut hasher);
+            LeftInDrafts {
+                id: self.id.clone(),
+                change_key: format!("ck-{:x}", hasher.finish()),
+            }
+        }
+    }
+
     impl FakeGraphNotes {
         fn id(&mut self) -> String {
             self.next += 1;
@@ -637,16 +687,16 @@ pub mod fake {
                 .collect())
         }
 
-        async fn in_drafts(&mut self, message_id: &str) -> Result<Vec<String>> {
+        async fn in_drafts(&mut self, message_id: &str) -> Result<Vec<LeftInDrafts>> {
             Ok(self
                 .items
                 .iter()
                 .filter(|item| item.folder == "drafts" && item.message_id == message_id)
-                .map(|item| item.id.clone())
+                .map(GraphItem::left)
                 .collect())
         }
 
-        async fn create(&mut self, raw: &[u8]) -> Result<String> {
+        async fn create(&mut self, raw: &[u8]) -> Result<LeftInDrafts> {
             let id = self.id();
             self.items.push(GraphItem {
                 id: id.clone(),
@@ -655,7 +705,7 @@ pub mod fake {
                 message_id: header_value(raw, "Message-ID").unwrap_or_default(),
                 raw: raw.to_vec(),
             });
-            Ok(id)
+            Ok(self.items.last().expect("pushed just now").left())
         }
 
         async fn move_into(&mut self, id: &str, folder: &str) -> Result<()> {

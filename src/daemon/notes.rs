@@ -115,6 +115,21 @@ struct NotesFile {
     /// from ([`Folder::identity`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     folders: BTreeMap<String, String>,
+    /// The note messages a Graph append created and left in Drafts, by the
+    /// version's `Message-ID` ([`LeftInDrafts`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    left_in_drafts: BTreeMap<String, LeftInDrafts>,
+}
+
+/// A note's message a Graph append created in Drafts and could neither move
+/// into the notes folder nor remove again: its Graph id and the `changeKey`
+/// it had then, which any change made to it in Drafts since moves, so the
+/// next append moves it only while it is the message mp created
+/// ([`crate::notes_sync::folder::GraphNotesFolder`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftInDrafts {
+    pub id: String,
+    pub change_key: String,
 }
 
 impl NotesFile {
@@ -1017,6 +1032,35 @@ fn remove(
 pub fn versions(path: &Path, account: &str) -> anyhow::Result<Vec<Version>> {
     let _turn = locked();
     Ok(read(path)?.of_account(account))
+}
+
+/// The message this machine left in Drafts under `message_id`, if any.
+pub fn left_in_drafts(path: &Path, message_id: &str) -> anyhow::Result<Option<LeftInDrafts>> {
+    let _turn = locked();
+    Ok(read(path)?.left_in_drafts.remove(message_id))
+}
+
+/// Record `left` as the message left in Drafts under `message_id`, or
+/// forget it with `None`; a record that does not change is not written.
+pub fn leave_in_drafts(
+    path: &Path,
+    message_id: &str,
+    left: Option<LeftInDrafts>,
+) -> anyhow::Result<()> {
+    let _turn = locked();
+    let mut file = read(path)?;
+    let before = match left {
+        Some(left) => {
+            file.left_in_drafts
+                .insert(message_id.to_string(), left.clone())
+                == Some(left)
+        }
+        None => file.left_in_drafts.remove(message_id).is_none(),
+    };
+    if !before {
+        write(path, &file)?;
+    }
+    Ok(())
 }
 
 /// What a pass read of an account's notes folder.

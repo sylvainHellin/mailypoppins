@@ -354,7 +354,8 @@ pub async fn sync_account(account: &AccountConfig) -> Result<Report> {
             Ok(report)
         }
         crate::ops::Backend::Graph(graph) => {
-            let mut folder = folder::GraphNotesFolder::new(folder::LiveGraphNotes::new(*graph));
+            let mut folder =
+                folder::GraphNotesFolder::new(folder::LiveGraphNotes::new(*graph), &path);
             sync_folder(&mut folder, &path, name, &drafts, from, &now, &mut publish).await
         }
     }

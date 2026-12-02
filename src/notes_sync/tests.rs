@@ -835,7 +835,7 @@ fn over_graph_the_folder_is_created_hidden_and_a_note_crosses() {
     let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
     write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
     let graph_pass = |graph: FakeGraphNotes, path: &Path, now: &str, heard: &mut usize| {
-        let mut folder = GraphNotesFolder::new(graph);
+        let mut folder = GraphNotesFolder::new(graph, path);
         let report = block_on(sync_folder(
             &mut folder,
             path,
@@ -890,7 +890,7 @@ fn over_graph_a_folder_created_again_loses_no_note() {
     let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
     write(&mac, on_message("a@tum.de"), "from the mac", NOW);
     write(&home, on_message("b@tum.de"), "from home", NOW);
-    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default());
+    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default(), &mac);
     let graph_pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>, path: &Path, now: &str| {
         block_on(sync_folder(
             folder,
@@ -932,7 +932,7 @@ fn over_graph_a_message_that_did_not_move_is_removed_from_drafts() {
     write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
     let mut graph = FakeGraphNotes::default();
     graph.fail_next_move = true;
-    let mut folder = GraphNotesFolder::new(graph);
+    let mut folder = GraphNotesFolder::new(graph, &mac);
     let error = block_on(sync_folder(
         &mut folder,
         &mac,
@@ -967,7 +967,7 @@ fn over_graph_a_message_left_in_drafts_is_moved_later_not_created_again() {
     let dir = tempfile::tempdir().unwrap();
     let mac = file(&dir, "mac.json");
     write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
-    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default());
+    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default(), &mac);
     folder.api.fail_moves = true;
     folder.api.refuse_removes = true;
     let pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>| {
@@ -1006,7 +1006,7 @@ fn over_graph_a_message_left_in_drafts_and_altered_is_not_moved() {
     let dir = tempfile::tempdir().unwrap();
     let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
     write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
-    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default());
+    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default(), &mac);
     folder.api.fail_moves = true;
     folder.api.refuse_removes = true;
     let pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>, path: &Path| {
@@ -1052,6 +1052,51 @@ fn over_graph_a_message_left_in_drafts_and_altered_is_not_moved() {
     assert_eq!(texts(&home), ["reply by Friday"]);
 }
 
+/// A message left in Drafts that someone changed there in any way, here
+/// by giving it a recipient while its note stays intact, is no longer the
+/// one mp created: it stays in Drafts, and the pass creates the version's
+/// message anew.
+#[test]
+fn over_graph_a_message_left_in_drafts_and_given_a_recipient_is_not_moved() {
+    use super::folder::fake::FakeGraphNotes;
+    use super::folder::GraphNotesFolder;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mac = file(&dir, "mac.json");
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default(), &mac);
+    folder.api.fail_moves = true;
+    folder.api.refuse_removes = true;
+    let pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>| {
+        block_on(sync_folder(
+            folder,
+            &mac,
+            "tum",
+            &Drafts::default(),
+            FROM,
+            NOW,
+            &mut |_| {},
+        ))
+    };
+    assert!(pass(&mut folder).is_err());
+    let left = &mut folder.api.items[0];
+    left.raw = [b"To: recipient@example.org\r\n".as_slice(), &left.raw].concat();
+    let edited = left.id.clone();
+
+    folder.api.fail_moves = false;
+    let mut folder = GraphNotesFolder::new(folder.api, &mac);
+    assert_eq!(pass(&mut folder).unwrap().pushed, 1);
+    let notes = folder.api.folders[0].id.clone();
+    let mut places = places(&folder.api);
+    places.sort();
+    assert_eq!(places.len(), 2, "{places:?}");
+    assert!(
+        places.contains(&(edited, "drafts".to_string())),
+        "{places:?}"
+    );
+    assert!(places.iter().any(|(_, at)| *at == notes), "{places:?}");
+}
+
 /// A move that went through though its answer was lost keeps the message
 /// in the notes folder: it is not removed as one still in Drafts, and the
 /// other machine reads the note from it.
@@ -1063,7 +1108,7 @@ fn over_graph_a_move_whose_answer_was_lost_keeps_the_message() {
     let dir = tempfile::tempdir().unwrap();
     let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
     write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
-    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default());
+    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default(), &mac);
     folder.api.lose_move_answers = true;
     let pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>, path: &Path| {
         block_on(sync_folder(
