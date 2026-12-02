@@ -16,12 +16,6 @@ use super::{message_action_url, GraphClient, GRAPH_BASE};
 /// Messages per listing page.
 const LIST_PAGE_SIZE: usize = 100;
 
-/// Pages a listing follows before it gives up: 5 000 messages, far above
-/// one message per note. A listing that stops short is an error, never a
-/// short answer, since the pass reads a version missing from it as one to
-/// push again.
-const MAX_LIST_PAGES: usize = 50;
-
 #[derive(Debug, Deserialize)]
 struct Folder {
     id: String,
@@ -86,6 +80,33 @@ async fn status_error(resp: reqwest::Response, what: &str) -> anyhow::Error {
     anyhow!("{what} failed (HTTP {status}): {body}")
 }
 
+/// The `(id, Message-ID)` of every message on the page at `first` and on the
+/// pages its `@odata.nextLink` chain names, a message with no `Message-ID`
+/// left out. It has no page cap: the folder keeps every tombstone for good,
+/// so it outgrows any cap, and a listing that stopped short would be read
+/// as versions missing from the folder.
+async fn follow_pages<F, Fut>(first: reqwest::Url, mut fetch: F) -> Result<Vec<(String, String)>>
+where
+    F: FnMut(reqwest::Url) -> Fut,
+    Fut: std::future::Future<Output = Result<MessagePage>>,
+{
+    let mut found = Vec::new();
+    let mut next = Some(first);
+    while let Some(url) = next {
+        let page = fetch(url).await?;
+        found.extend(page.value.into_iter().filter_map(|entry| {
+            let mid = entry.internet_message_id?;
+            (!mid.trim().is_empty()).then_some((entry.id, mid))
+        }));
+        next = page
+            .next_link
+            .map(|link| reqwest::Url::parse(&link))
+            .transpose()
+            .context("parsing the next page of the notes folder")?;
+    }
+    Ok(found)
+}
+
 impl GraphClient {
     /// The id of the top-level folder `name`, hidden or not; `None` when the
     /// mailbox has none.
@@ -142,41 +163,22 @@ impl GraphClient {
     /// Every message of the folder `folder` as `(id, Message-ID)`; one with
     /// no `Message-ID` is left out.
     pub async fn notes_folder_messages(&self, folder: &str) -> Result<Vec<(String, String)>> {
+        follow_pages(list_url(folder)?, |url| self.message_page(url)).await
+    }
+
+    async fn message_page(&self, url: reqwest::Url) -> Result<MessagePage> {
         let what = "Listing the Graph notes folder";
-        let mut found = Vec::new();
-        let mut next = Some(list_url(folder)?);
-        for _ in 0..MAX_LIST_PAGES {
-            let Some(url) = next.take() else {
-                return Ok(found);
-            };
-            let resp = self
-                .item_request(reqwest::Method::GET, url)
-                .send()
-                .await
-                .context(what)?;
-            if !resp.status().is_success() {
-                return Err(status_error(resp, what).await);
-            }
-            let page: MessagePage = resp
-                .json()
-                .await
-                .with_context(|| format!("{what}: reading the answer"))?;
-            found.extend(page.value.into_iter().filter_map(|entry| {
-                let mid = entry.internet_message_id?;
-                (!mid.trim().is_empty()).then_some((entry.id, mid))
-            }));
-            next = page
-                .next_link
-                .map(|link| reqwest::Url::parse(&link))
-                .transpose()
-                .context("parsing the next page of the notes folder")?;
+        let resp = self
+            .item_request(reqwest::Method::GET, url)
+            .send()
+            .await
+            .context(what)?;
+        if !resp.status().is_success() {
+            return Err(status_error(resp, what).await);
         }
-        match next {
-            None => Ok(found),
-            Some(_) => Err(anyhow!(
-                "{what}: more than {MAX_LIST_PAGES} pages, the listing was not finished"
-            )),
-        }
+        resp.json()
+            .await
+            .with_context(|| format!("{what}: reading the answer"))
     }
 
     /// Move the message `id` into the folder `folder` and answer with its id
@@ -204,6 +206,53 @@ impl GraphClient {
 mod tests {
     use super::*;
     use crate::graph::PREFER_IMMUTABLE_ID;
+
+    /// A listing follows `@odata.nextLink` to the last page however many
+    /// there are: a folder of 6 000 notes and tombstones, 60 pages, is
+    /// listed whole and in order, and a message with no `Message-ID` is left
+    /// out.
+    #[tokio::test]
+    async fn a_listing_follows_every_next_link_to_the_end() {
+        const PAGES: usize = 60;
+        let page_url = |n: usize| {
+            reqwest::Url::parse(&format!(
+                "{GRAPH_BASE}/me/mailFolders/notes/messages?page={n}"
+            ))
+            .unwrap()
+        };
+        let mut asked = Vec::new();
+        let found = follow_pages(page_url(0), |url| {
+            let n: usize = url
+                .query_pairs()
+                .find(|(k, _)| k == "page")
+                .unwrap()
+                .1
+                .parse()
+                .unwrap();
+            asked.push(n);
+            let mut value: Vec<MessageEntry> = (0..LIST_PAGE_SIZE)
+                .map(|i| MessageEntry {
+                    id: format!("id-{n}-{i}"),
+                    internet_message_id: Some(format!("<{n}-{i}@mp>")),
+                })
+                .collect();
+            value.push(MessageEntry {
+                id: format!("bare-{n}"),
+                internet_message_id: None,
+            });
+            let next_link = (n + 1 < PAGES).then(|| page_url(n + 1).to_string());
+            async move { Ok(MessagePage { value, next_link }) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(asked, (0..PAGES).collect::<Vec<_>>());
+        assert_eq!(found.len(), PAGES * LIST_PAGE_SIZE);
+        assert_eq!(found[0], ("id-0-0".to_string(), "<0-0@mp>".to_string()));
+        assert_eq!(
+            found.last().unwrap(),
+            &("id-59-99".to_string(), "<59-99@mp>".to_string())
+        );
+    }
 
     /// The lookup asks for hidden folders too, by the display name, a quote
     /// in it doubled as OData spells it.
