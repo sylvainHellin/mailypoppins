@@ -36,8 +36,8 @@
 //! `UID FETCH` answers `UID`, `FLAGS`, `BODY.PEEK[]` and
 //! `BODY.PEEK[HEADER.FIELDS (...)]`, `UID STORE` changes the flags,
 //! `UID COPY` files a copy under the destination's next UID, `EXPUNGE` and
-//! `UID EXPUNGE` remove what is flagged `\Deleted` and `APPEND` takes a
-//! message in. The server offers `UIDPLUS` (RFC 4315) unless a test turns it
+//! `UID EXPUNGE` remove what is flagged `\Deleted`, `APPEND` takes a
+//! message in and `CREATE` adds an empty folder. The server offers `UIDPLUS` (RFC 4315) unless a test turns it
 //! off ([`RejectingImapServer::set_uidplus`]), and a test reads what a
 //! folder holds back ([`RejectingImapServer::contents`]). A test can slow
 //! every body download down ([`RejectingImapServer::set_body_delay`]) and
@@ -1252,6 +1252,16 @@ async fn serve(
             }
             "LOGOUT" => format!("* BYE\r\n{tag} OK LOGOUT completed\r\n").into_bytes(),
             _ if !logged_in => format!("{tag} BAD not logged in\r\n").into_bytes(),
+            "CREATE" => {
+                let name = args.first().map(Token::text).unwrap_or_default();
+                let mut mailboxes = shared.mailboxes.lock().expect("the folders");
+                if mailboxes.iter().any(|m| m.name == name) {
+                    format!("{tag} NO [ALREADYEXISTS] Mailbox exists\r\n").into_bytes()
+                } else {
+                    mailboxes.push(Mailbox::empty(&name));
+                    format!("{tag} OK CREATE completed\r\n").into_bytes()
+                }
+            }
             "LIST" => {
                 let mut reply = String::new();
                 for mailbox in shared.mailboxes.lock().expect("the folders").iter() {

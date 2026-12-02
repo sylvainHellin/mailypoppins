@@ -379,6 +379,10 @@ pub struct AccountConfig {
     /// The drafts mirror (`[accounts.drafts]`, #0143). See [`DraftsConfig`].
     #[serde(default)]
     pub drafts: DraftsConfig,
+    /// The notes sync (`[accounts.notes]`, PERSO-373). See
+    /// [`AccountNotesConfig`].
+    #[serde(default)]
+    pub notes: AccountNotesConfig,
     /// `calendar_backend = "graph" | "ews" | "caldav" | "none"` (PERSO-200),
     /// set independently of the mail transport. Absent means the default
     /// [`AccountConfig::calendar_backend`] resolves; read it through that
@@ -666,6 +670,23 @@ pub struct DraftsConfig {
 impl Default for DraftsConfig {
     fn default() -> Self {
         DraftsConfig { mirror: true }
+    }
+}
+
+/// `[accounts.notes]` (PERSO-373): whether this account's notes on mail sync
+/// with mp on the other machine through a folder of the account's server.
+///
+/// On by default, for IMAP and Graph accounts alike. `sync = false` keeps
+/// the account's notes on this machine.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+pub struct AccountNotesConfig {
+    #[serde(default = "default_true")]
+    pub sync: bool,
+}
+
+impl Default for AccountNotesConfig {
+    fn default() -> Self {
+        AccountNotesConfig { sync: true }
     }
 }
 
@@ -2750,6 +2771,27 @@ mirror = false
         assert!(config.accounts[0].drafts.mirror);
         assert!(!config.accounts[1].drafts.mirror);
         assert!(AccountConfig::default().drafts.mirror);
+        assert!(config_warnings(toml_str).is_empty());
+    }
+
+    /// `[accounts.notes] sync` (PERSO-373) is on for an account that does not
+    /// say, off for one that says `false`, and a known key: no warning.
+    #[test]
+    fn the_notes_sync_is_on_unless_an_account_turns_it_off() {
+        let toml_str = r#"
+[[accounts]]
+name = "tum"
+
+[[accounts]]
+name = "proton"
+
+[accounts.notes]
+sync = false
+"#;
+        let config: GlobalConfig = toml::from_str(toml_str).unwrap();
+        assert!(config.accounts[0].notes.sync);
+        assert!(!config.accounts[1].notes.sync);
+        assert!(AccountConfig::default().notes.sync);
         assert!(config_warnings(toml_str).is_empty());
     }
 

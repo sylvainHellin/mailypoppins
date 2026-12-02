@@ -245,6 +245,9 @@ pub(crate) trait Checked {
     /// `LIST reference pattern`.
     async fn list_checked(&mut self, reference: &str, pattern: &str) -> Result<Vec<ListedMailbox>>;
 
+    /// `CREATE mailbox`; mp sends no `SUBSCRIBE` after it.
+    async fn create_checked(&mut self, mailbox: &str) -> Result<()>;
+
     /// `CAPABILITY`: the atom names, `AUTH=` mechanisms left out.
     async fn capabilities_checked(&mut self) -> Result<Vec<String>>;
 
@@ -310,6 +313,11 @@ where
             _ => None,
         })
         .collect())
+    }
+
+    async fn create_checked(&mut self, mailbox: &str) -> Result<()> {
+        answer_of(self, &format!("CREATE {}", quoted(mailbox))).await?;
+        Ok(())
     }
 
     async fn capabilities_checked(&mut self) -> Result<Vec<String>> {

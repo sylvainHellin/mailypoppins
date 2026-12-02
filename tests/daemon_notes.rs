@@ -158,6 +158,27 @@ impl Slice {
         Slice { daemon, tmp }
     }
 
+    /// A root whose account syncs with `server`, which takes its password:
+    /// one machine of two sharing a mail server. `None` when the sandbox has
+    /// no secrets file to hold the password.
+    fn on_server(server: &support::fake_imap::RejectingImapServer) -> Option<Slice> {
+        use mailypoppins::secrets::{EncryptedFileBackend, SecretsBackend};
+
+        let tmp = TempDir::new().unwrap();
+        let config = CONFIG.replacen(
+            "port = 9\n",
+            &format!("port = {}\naccept_invalid_certs = true\n", server.port()),
+            1,
+        );
+        seed(tmp.path(), &config);
+        EncryptedFileBackend::open(tmp.path().join("secrets.enc"))
+            .ok()?
+            .set("imap-password-alpha", "hunter2")
+            .expect("the sandbox's secrets file takes the password");
+        let daemon = DaemonFixture::start(tmp.path());
+        Some(Slice { daemon, tmp })
+    }
+
     async fn connect(&self) -> Connection {
         connect(self.root()).await
     }
@@ -308,6 +329,58 @@ async fn a_note_on_a_message_marks_its_row_and_every_client_hears_it() {
     assert_eq!(note(got["note"].clone()).id, set.id);
     let none = ok(&mut conn, "note.get", json!({"selector": BUDGET})).await;
     assert_eq!(none, json!({"note": null}));
+}
+
+/// Two machines on one mail server (PERSO-373): a note set on one goes up
+/// to the account's notes folder at its sync, and the other's sync brings it
+/// down and tells every client there; the folder shows in neither machine's
+/// sidebar.
+#[tokio::test]
+async fn a_note_crosses_to_the_other_machine_through_the_notes_folder() {
+    use support::fake_imap::{LoginPolicy, RejectingImapServer};
+
+    let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+    let (Some(mac), Some(home)) = (Slice::on_server(&server), Slice::on_server(&server)) else {
+        return;
+    };
+    let mut conn = mac.connect().await;
+    let set = note(
+        ok(
+            &mut conn,
+            "note.set",
+            json!({"selector": THESIS, "text": "reply by Friday"}),
+        )
+        .await,
+    );
+    let (_, stderr, code) = mac.mp(&["sync"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(server.contents("Mailypoppins Notes").len(), 1);
+
+    let mut watcher = home.connect().await;
+    ok(&mut watcher, "state.bootstrap", json!({})).await;
+    let (_, stderr, code) = home.mp(&["sync"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let heard = next_notes_event(&mut watcher).await;
+    assert_eq!(heard.notes.len(), 1, "{heard:?}");
+    assert_eq!(heard.notes[0].id, set.id);
+    assert_eq!(heard.notes[0].text, "reply by Friday");
+    assert_eq!(heard.notes[0].selector.as_deref(), Some(THESIS));
+
+    let shown = ok(&mut watcher, "mailbox.list", json!({"account": ACCOUNT})).await;
+    assert!(!shown.to_string().contains("Mailypoppins Notes"), "{shown}");
+    let all = ok(
+        &mut watcher,
+        "mailbox.list",
+        json!({"account": ACCOUNT, "ignored": true}),
+    )
+    .await;
+    let notes = all["mailboxes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row.to_string().contains("Mailypoppins Notes"))
+        .unwrap_or_else(|| panic!("the listing holds the folder: {all}"));
+    assert_eq!(notes["policy"], "ignore", "{notes}");
 }
 
 /// Every notification of one stream until its finish, by method.

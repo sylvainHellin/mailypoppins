@@ -1633,6 +1633,11 @@ fn body_hook(cfg: Arc<AccountConfig>, report: TickReport, watch: DraftWatchCell)
                         );
                     }
                     publish_mirror_state(&cfg, &watch);
+                    // The notes folder likewise (PERSO-373), which publishes
+                    // `note.changed` itself when the merge changed the list.
+                    if let Err(e) = crate::notes_sync::sync_account(&cfg).await {
+                        warn!("[notes] syncing the notes of {} failed: {e:#}", cfg.name);
+                    }
                 }
                 synced
             })

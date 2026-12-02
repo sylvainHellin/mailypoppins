@@ -763,6 +763,17 @@ pub fn listen(listener: Listener) {
     *LISTENER.lock().unwrap_or_else(|p| p.into_inner()) = Some(listener);
 }
 
+/// A [`Publish`] for a change outside a `note.*` call: it hands the list to
+/// the process's [`Listener`], when one is installed.
+pub fn listener() -> impl FnMut(Vec<Note>) {
+    let listener = LISTENER.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    move |notes| {
+        if let Some(listener) = &listener {
+            listener(notes);
+        }
+    }
+}
+
 /// What every send calls once `draft` went out as `message_id` from
 /// `account`, beside the voice snapshot's record: the draft's note, if it has
 /// one, moves onto the message ([`follow_sent_draft`]) and the listener hears
@@ -778,12 +789,7 @@ pub fn draft_sent(account: &str, draft: &crate::types::EmailDraft, message_id: &
     else {
         return;
     };
-    let listener = LISTENER.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    let moved = follow_sent_draft(&path(), account, id, message_id, &now(), &mut |notes| {
-        if let Some(listener) = &listener {
-            listener(notes);
-        }
-    });
+    let moved = follow_sent_draft(&path(), account, id, message_id, &now(), &mut listener());
     if let Err(error) = moved {
         let why = match error {
             NotesError::Refused(why) => why,

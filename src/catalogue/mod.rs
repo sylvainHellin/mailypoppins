@@ -823,6 +823,9 @@ fn decide(account: &AccountConfig, provider: Provider, folder: &mut Folder) {
             "mirrored into the Drafts view, read by the drafts mirror",
         );
     }
+    if crate::notes_sync::is_notes_folder(&folder.server, folder.delimiter.as_deref()) {
+        return ignore(folder, "notes on mail, read by the notes sync");
+    }
     if !folder.keyed_by_role() && shadows_reserved_key(&folder.key) {
         return ignore(folder, "its name would shadow a role or the local Drafts");
     }

@@ -451,6 +451,40 @@ fn the_server_drafts_folder_is_the_mirrors_and_never_a_received_mailbox() {
     assert_eq!(drafts_rows[0].server, None);
 }
 
+/// The notes folder is the notes sync's (PERSO-373), at the top level or under
+/// Bridge's `Folders`: never synced, never shown, and an override cannot
+/// bring it back.
+#[test]
+fn the_notes_folder_is_the_notes_syncs_and_never_a_mailbox() {
+    let notes = "Folders/Mailypoppins Notes";
+    let mut account = proton_account();
+    account.mailboxes.overrides = vec![MailboxOverride {
+        pattern: "*".to_string(),
+        policy: FolderPolicy::Sync,
+    }];
+    let mut listing = proton_listing();
+    listing.push(listed(notes, &[]));
+    let mut tum = tum_listing();
+    tum.push(listed("Mailypoppins Notes", &[]));
+    for (account, listing, notes) in [
+        (account, listing, notes),
+        (tum_account(), tum, "Mailypoppins Notes"),
+    ] {
+        let catalogue = Catalogue::resolve(&account, &listing);
+        let folder = catalogue
+            .folders
+            .iter()
+            .find(|f| f.server == notes)
+            .expect("listed");
+        assert_eq!(folder.policy, FolderPolicy::Ignore);
+        assert_eq!(folder.reason, Some("notes on mail, read by the notes sync"));
+        assert!(catalogue.targets().iter().all(|t| t.server_name != notes));
+        assert!(sidebar(&account, &catalogue)
+            .iter()
+            .all(|row| row.server.as_deref() != Some(notes)));
+    }
+}
+
 /// A folder the server stopped listing keeps its rows but is neither synced
 /// nor shown; a pin is synced whatever the listing says.
 #[test]
