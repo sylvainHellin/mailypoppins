@@ -54,8 +54,7 @@ pub struct Report {
     pub pulled: usize,
     /// Versions of the file appended to the folder.
     pub pushed: usize,
-    /// Messages removed from the folder: versions a later one replaced, and
-    /// tombstones past [`notes::TOMBSTONE_DAYS`].
+    /// Messages removed from the folder: versions a later one replaced.
     pub removed: usize,
 }
 
@@ -64,8 +63,9 @@ pub struct Report {
 /// beats the file's, merge them ([`notes::sync_account`], which tells
 /// `publish` when the list changed), append each version of the file the
 /// folder lacks, then remove the messages a later version replaced. `from`
-/// is the account's address, the domain of each `Message-ID`; `now` is
-/// RFC 3339.
+/// is the account's address, the domain of each `Message-ID`. A version
+/// the folder lacks goes up whether the folder never held it or lost it:
+/// only a tombstone clears a note, and tombstones stay for good.
 ///
 /// A note on a draft crosses under the draft's server `Message-ID`, which
 /// `drafts` maps to the draft's id on each machine; a note on a draft with
@@ -81,11 +81,10 @@ pub async fn sync_folder(
     account: &str,
     drafts: &Drafts,
     from: &str,
-    now: &str,
     publish: Publish<'_>,
 ) -> Result<Report> {
     let mut report = Report::default();
-    let opened = folder.open().await?;
+    folder.open().await?;
     let entries = folder.entries().await?;
     let mut held: HashMap<String, Vec<(Stamp, Entry)>> = HashMap::new();
     for entry in entries {
@@ -97,8 +96,6 @@ pub async fn sync_folder(
         versions.sort_by(|a, b| b.0.cmp(&a.0));
     }
 
-    let cutoff = notes::instant_ms(now).saturating_sub(notes::TOMBSTONE_DAYS * 24 * 60 * 60 * 1000);
-    let expired = |stamp: &Stamp| stamp.cleared && stamp.clock.ms < cutoff;
     let local: HashMap<String, Stamp> = notes::versions(path, account)?
         .iter()
         .map(|v| (v.id().to_string(), v.stamp()))
@@ -109,7 +106,7 @@ pub async fn sync_folder(
     for (id, versions) in &held {
         let ours = local.get(id);
         for (stamp, entry) in versions {
-            if ours.is_some_and(|ours| ours >= stamp) || (expired(stamp) && ours.is_none()) {
+            if ours.is_some_and(|ours| ours >= stamp) {
                 break;
             }
             match read_version(folder, entry, id, stamp, account).await {
@@ -148,13 +145,7 @@ pub async fn sync_folder(
         })
         .collect();
     report.pulled = remote.len();
-    let met = notes::Folder {
-        identity: &opened.identity,
-        created: opened.created,
-        versions: &remote,
-        held: &best,
-    };
-    notes::sync_account(path, account, &met, now, publish).map_err(file_error)?;
+    notes::sync_account(path, account, &remote, publish).map_err(file_error)?;
     // A read the server refused may have left the folder half known: the
     // pass writes nothing to it, and the next one reads it again.
     if let Some(e) = refused {
@@ -180,27 +171,22 @@ pub async fn sync_folder(
         }
     }
     report.pushed = appended.len();
-    notes::appended(path, account, &appended).map_err(file_error)?;
     pushed?;
 
     // Each message older than the version the folder now keeps of its note,
-    // a second copy of that version, and a tombstone past 30 days of a note
-    // the file no longer holds go, once read as the version they name. The
-    // tombstones go last, once the rest went: one removed before an older
-    // version it beats would leave that version to come back.
-    let (mut superseded, mut expired_tombstones) = (Vec::new(), Vec::new());
+    // and a second copy of that version, go, once read as the version they
+    // name.
+    let mut superseded = Vec::new();
     for (id, versions) in &held {
         let keep = appended.get(id).unwrap_or(&best[id]);
-        let in_file = merged.iter().any(|v| v.id() == id);
         let mut kept = appended.contains_key(id);
         for (stamp, entry) in versions {
             if unreadable.contains(&entry.handle) {
                 continue;
             }
             let replaced = stamp < keep || (stamp == keep && kept);
-            let lapsed = !replaced && expired(stamp) && !in_file;
             kept |= stamp == keep;
-            if !replaced && !lapsed {
+            if !replaced {
                 continue;
             }
             if !read.contains(&entry.handle)
@@ -210,15 +196,11 @@ pub async fn sync_folder(
             {
                 continue;
             }
-            match replaced {
-                true => superseded.push(entry.handle.clone()),
-                false => expired_tombstones.push(entry.handle.clone()),
-            }
+            superseded.push(entry.handle.clone());
         }
     }
     folder.delete(&superseded).await?;
-    folder.delete(&expired_tombstones).await?;
-    report.removed = superseded.len() + expired_tombstones.len();
+    report.removed = superseded.len();
     Ok(report)
 }
 
@@ -342,21 +324,20 @@ pub async fn sync_account(account: &AccountConfig) -> Result<Report> {
         return Ok(Report::default());
     }
     let mut publish = notes::listener();
-    let (path, now) = (notes::path(), notes::now());
+    let path = notes::path();
     let (name, from) = (&account.name, &account.default_from);
     let drafts = Drafts::of(account);
     match crate::ops::Backend::resolve(account)? {
         crate::ops::Backend::Imap(imap) => {
             let mut folder = folder::ImapNotesFolder::new(*imap);
-            let report =
-                sync_folder(&mut folder, &path, name, &drafts, from, &now, &mut publish).await?;
+            let report = sync_folder(&mut folder, &path, name, &drafts, from, &mut publish).await?;
             hide::ensure(account).await;
             Ok(report)
         }
         crate::ops::Backend::Graph(graph) => {
             let mut folder =
                 folder::GraphNotesFolder::new(folder::LiveGraphNotes::new(*graph), &path);
-            sync_folder(&mut folder, &path, name, &drafts, from, &now, &mut publish).await
+            sync_folder(&mut folder, &path, name, &drafts, from, &mut publish).await
         }
     }
 }

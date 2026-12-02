@@ -23,19 +23,10 @@ pub struct Entry {
     pub message_id: String,
 }
 
-/// The folder as [`NotesFolder::open`] found it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Opened {
-    /// Which folder it is ([`crate::daemon::notes::Folder::identity`]).
-    pub identity: String,
-    /// Whether `open` created it.
-    pub created: bool,
-}
-
 /// The notes folder of one account. [`NotesFolder::open`] comes first, and
 /// creates the folder when the server has none.
 pub trait NotesFolder {
-    fn open(&mut self) -> impl Future<Output = Result<Opened>>;
+    fn open(&mut self) -> impl Future<Output = Result<()>>;
 
     /// Every message of the folder, `\Deleted` ones left out.
     fn entries(&mut self) -> impl Future<Output = Result<Vec<Entry>>>;
@@ -151,9 +142,7 @@ where
 }
 
 impl NotesFolder for ImapNotesFolder {
-    /// The folder's identity is its name and UIDVALIDITY, which a folder
-    /// another client deleted and created again does not keep.
-    async fn open(&mut self) -> Result<Opened> {
+    async fn open(&mut self) -> Result<()> {
         let result = async {
             let pooled = self.pooled().await?;
             let uidplus = pooled.caps().uidplus;
@@ -170,21 +159,16 @@ impl NotesFolder for ImapNotesFolder {
                     .map(|e| anyhow!("Failed to create {mailbox}: {}", words(&e))),
                 false => None,
             };
-            let created = missing && refused.is_none();
-            let selected = session.select(&mailbox).await.map_err(|e| {
+            session.select(&mailbox).await.map_err(|e| {
                 refused.unwrap_or_else(|| anyhow!("Failed to select {mailbox}: {}", words(&e)))
             })?;
-            let identity = match selected.uid_validity {
-                Some(uidvalidity) => format!("{mailbox};UIDVALIDITY={uidvalidity}"),
-                None => mailbox.clone(),
-            };
-            Ok((mailbox, uidplus, Opened { identity, created }))
+            Ok((mailbox, uidplus))
         }
         .await;
-        let (mailbox, uidplus, opened) = self.settle(result)?;
+        let (mailbox, uidplus) = self.settle(result)?;
         self.mailbox = Some(mailbox);
         self.uidplus = uidplus;
-        Ok(opened)
+        Ok(())
     }
 
     async fn entries(&mut self) -> Result<Vec<Entry>> {
@@ -451,18 +435,13 @@ impl<A: GraphNotesApi> GraphNotesFolder<A> {
 }
 
 impl<A: GraphNotesApi> NotesFolder for GraphNotesFolder<A> {
-    /// The folder's identity is its Graph id, which a folder deleted and
-    /// created again does not keep.
-    async fn open(&mut self) -> Result<Opened> {
-        let (id, created) = match self.api.find_folder(super::FOLDER).await? {
-            Some(id) => (id, false),
-            None => (self.api.create_folder(super::FOLDER).await?, true),
+    async fn open(&mut self) -> Result<()> {
+        let id = match self.api.find_folder(super::FOLDER).await? {
+            Some(id) => id,
+            None => self.api.create_folder(super::FOLDER).await?,
         };
-        self.folder = Some(id.clone());
-        Ok(Opened {
-            identity: id,
-            created,
-        })
+        self.folder = Some(id);
+        Ok(())
     }
 
     async fn entries(&mut self) -> Result<Vec<Entry>> {
@@ -551,12 +530,9 @@ pub mod fake {
     }
 
     impl NotesFolder for FakeNotesFolder {
-        async fn open(&mut self) -> Result<Opened> {
+        async fn open(&mut self) -> Result<()> {
             self.opened = true;
-            Ok(Opened {
-                identity: super::super::FOLDER.to_string(),
-                created: false,
-            })
+            Ok(())
         }
 
         async fn entries(&mut self) -> Result<Vec<Entry>> {

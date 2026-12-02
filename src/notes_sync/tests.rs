@@ -11,7 +11,6 @@ use mp_protocol::note::Note;
 const FROM: &str = "Sylvain <sylvain@tum.de>";
 const NOW: &str = "2026-11-16T09:30:00Z";
 const LATER: &str = "2026-11-16T10:05:00Z";
-const MUCH_LATER: &str = "2027-01-20T10:00:00Z";
 
 fn file(dir: &tempfile::TempDir, name: &str) -> PathBuf {
     dir.path().join(name)
@@ -37,26 +36,15 @@ fn write(path: &Path, target: Target, text: &str, now: &str) -> Note {
         .remove(0)
 }
 
-fn pass(folder: &mut FakeNotesFolder, path: &Path, now: &str) -> (Report, usize) {
-    drafts_pass(folder, path, &Drafts::default(), now)
+fn pass(folder: &mut FakeNotesFolder, path: &Path) -> (Report, usize) {
+    drafts_pass(folder, path, &Drafts::default())
 }
 
-fn drafts_pass(
-    folder: &mut FakeNotesFolder,
-    path: &Path,
-    drafts: &Drafts,
-    now: &str,
-) -> (Report, usize) {
+fn drafts_pass(folder: &mut FakeNotesFolder, path: &Path, drafts: &Drafts) -> (Report, usize) {
     let mut heard = 0;
-    let report = block_on(sync_folder(
-        folder,
-        path,
-        "tum",
-        drafts,
-        FROM,
-        now,
-        &mut |_| heard += 1,
-    ))
+    let report = block_on(sync_folder(folder, path, "tum", drafts, FROM, &mut |_| {
+        heard += 1
+    }))
     .unwrap();
     (report, heard)
 }
@@ -89,7 +77,7 @@ fn a_pass_pushes_each_note_once_and_keeps_draft_notes_home() {
         NOW,
     );
     let mut folder = FakeNotesFolder::default();
-    let (report, heard) = pass(&mut folder, &path, NOW);
+    let (report, heard) = pass(&mut folder, &path);
     assert_eq!(
         (report.pushed, report.pulled, report.removed, heard),
         (1, 0, 0, 0)
@@ -99,7 +87,7 @@ fn a_pass_pushes_each_note_once_and_keeps_draft_notes_home() {
     assert!(ids[0].starts_with("<mp-note."), "{ids:?}");
     assert!(ids[0].ends_with("@tum.de>"), "{ids:?}");
 
-    let (report, heard) = pass(&mut folder, &path, NOW);
+    let (report, heard) = pass(&mut folder, &path);
     assert_eq!(report, Report::default());
     assert_eq!(heard, 0);
     assert!(folder.fetched.is_empty(), "nothing newer was read");
@@ -108,7 +96,7 @@ fn a_pass_pushes_each_note_once_and_keeps_draft_notes_home() {
 /// Two machines share one folder: a note written on one reaches the other,
 /// which publishes the list once; an edit there replaces the message of the
 /// earlier version and comes back; a clear on the first removes the note on
-/// both and leaves one tombstone message.
+/// both and leaves one tombstone message, which stays for good.
 #[test]
 fn two_machines_converge_through_one_folder() {
     let dir = tempfile::tempdir().unwrap();
@@ -116,77 +104,70 @@ fn two_machines_converge_through_one_folder() {
     let mut folder = FakeNotesFolder::default();
 
     let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
-    pass(&mut folder, &mac, NOW);
-    let (report, heard) = pass(&mut folder, &server, NOW);
+    pass(&mut folder, &mac);
+    let (report, heard) = pass(&mut folder, &server);
     assert_eq!((report.pulled, report.pushed, heard), (1, 0, 1));
     assert_eq!(texts(&server), ["reply by Friday"]);
     assert_eq!(notes::load(&server).unwrap()[0].id, note.id);
 
     write(&server, on_message("a@tum.de"), "reply by Monday", LATER);
-    let (report, _) = pass(&mut folder, &server, LATER);
+    let (report, _) = pass(&mut folder, &server);
     assert_eq!((report.pushed, report.removed), (1, 1));
     assert_eq!(folder.messages.len(), 1, "only the latest version stays");
-    let (report, heard) = pass(&mut folder, &mac, LATER);
+    let (report, heard) = pass(&mut folder, &mac);
     assert_eq!((report.pulled, heard), (1, 1));
     assert_eq!(texts(&mac), ["reply by Monday"]);
 
     notes::clear(&mac, &Key::Id(note.id.clone()), LATER, &mut |_| {}).unwrap();
-    pass(&mut folder, &mac, LATER);
+    pass(&mut folder, &mac);
     let ids = folder.message_ids();
     assert_eq!(ids.len(), 1, "{ids:?}");
     assert!(wire::head(&ids[0]).unwrap().stamp.cleared);
-    let (_, heard) = pass(&mut folder, &server, LATER);
+    let (_, heard) = pass(&mut folder, &server);
     assert_eq!(heard, 1);
     assert!(texts(&server).is_empty());
 
-    let (report, _) = pass(&mut folder, &server, MUCH_LATER);
-    assert_eq!(report.removed, 1, "the tombstone is pruned after 30 days");
-    assert!(folder.messages.is_empty());
+    let (report, _) = pass(&mut folder, &server);
+    assert_eq!(report, Report::default());
+    assert_eq!(folder.message_ids(), ids, "the tombstone stays");
 }
 
-/// A machine that was away while a clear crossed and its tombstone went
-/// does not bring the note back: one that returns while the expired
-/// tombstone is still in the folder clears its copy, and one that returns
-/// after it went drops its copy, which the folder held once and no longer
-/// does.
+/// A machine that was away while the other cleared a note and passed many
+/// times does not bring the note back: the tombstone is still in the folder
+/// and clears its copy.
 #[test]
-fn a_machine_away_past_the_tombstone_does_not_bring_the_note_back() {
-    for tombstone_still_there in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        let (mac, server) = (file(&dir, "mac.json"), file(&dir, "server.json"));
-        let mut folder = FakeNotesFolder::default();
-        let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
-        pass(&mut folder, &mac, NOW);
-        pass(&mut folder, &server, NOW);
-        notes::clear(&mac, &Key::Id(note.id.clone()), LATER, &mut |_| {}).unwrap();
-        pass(&mut folder, &mac, LATER);
-        if !tombstone_still_there {
-            pass(&mut folder, &mac, MUCH_LATER);
-            assert!(folder.messages.is_empty(), "the mac pruned the tombstone");
-        }
-        pass(&mut folder, &server, MUCH_LATER);
-        assert!(
-            texts(&server).is_empty(),
-            "tombstone still there: {tombstone_still_there}"
-        );
-        pass(&mut folder, &mac, MUCH_LATER);
-        pass(&mut folder, &server, MUCH_LATER);
-        assert!(texts(&mac).is_empty(), "{tombstone_still_there}");
-        assert!(folder.messages.is_empty(), "{:?}", folder.message_ids());
-    }
-}
-
-/// A note edited on a machine that then stayed away while the other machine
-/// cleared it and its tombstone went is not dropped: the folder never held
-/// the edit, so the edit goes back to the folder and to the other machine.
-#[test]
-fn an_edit_the_folder_never_held_is_not_dropped() {
+fn a_machine_away_long_does_not_bring_a_cleared_note_back() {
     let dir = tempfile::tempdir().unwrap();
     let (mac, server) = (file(&dir, "mac.json"), file(&dir, "server.json"));
     let mut folder = FakeNotesFolder::default();
     let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
-    pass(&mut folder, &mac, NOW);
-    pass(&mut folder, &server, NOW);
+    pass(&mut folder, &mac);
+    pass(&mut folder, &server);
+    notes::clear(&mac, &Key::Id(note.id.clone()), LATER, &mut |_| {}).unwrap();
+    for _ in 0..3 {
+        pass(&mut folder, &mac);
+    }
+    pass(&mut folder, &server);
+    assert!(texts(&server).is_empty());
+    pass(&mut folder, &mac);
+    pass(&mut folder, &server);
+    assert!(texts(&mac).is_empty());
+    let ids = folder.message_ids();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert!(wire::head(&ids[0]).unwrap().stamp.cleared, "{ids:?}");
+}
+
+/// A note edited on a machine after the other machine cleared it, unaware
+/// of the clear, comes back on both: the edit is the later write, and it
+/// replaces the tombstone in the folder.
+#[test]
+fn an_edit_later_than_a_clear_beats_it_on_both_machines() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, server) = (file(&dir, "mac.json"), file(&dir, "server.json"));
+    let mut folder = FakeNotesFolder::default();
+    let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    pass(&mut folder, &mac);
+    pass(&mut folder, &server);
     let edit = Content {
         preset: None,
         text: Some("reply by Monday".to_string()),
@@ -200,73 +181,93 @@ fn an_edit_the_folder_never_held_is_not_dropped() {
     )
     .unwrap();
     notes::clear(&mac, &Key::Id(note.id.clone()), NOW, &mut |_| {}).unwrap();
-    pass(&mut folder, &mac, NOW);
-    pass(&mut folder, &mac, MUCH_LATER);
-    assert!(folder.messages.is_empty(), "the mac pruned the tombstone");
-    pass(&mut folder, &server, MUCH_LATER);
+    pass(&mut folder, &mac);
+    pass(&mut folder, &server);
     assert_eq!(texts(&server), ["reply by Monday"]);
-    pass(&mut folder, &mac, MUCH_LATER);
+    pass(&mut folder, &mac);
     assert_eq!(texts(&mac), ["reply by Monday"]);
+    assert_eq!(folder.messages.len(), 1, "{:?}", folder.message_ids());
 }
 
-/// A tombstone past 30 days goes only after the older versions of its note
-/// did: when the folder refuses to remove the note's older message, the
-/// tombstone stays, so neither machine takes that message back.
+/// When the folder refuses to remove a note's older message, the tombstone
+/// of its clear keeps beating it, so neither machine takes it back.
 #[test]
-fn an_expired_tombstone_outlives_an_older_version_the_folder_kept() {
+fn a_tombstone_beats_an_older_version_the_folder_could_not_remove() {
     let dir = tempfile::tempdir().unwrap();
     let (mac, server) = (file(&dir, "mac.json"), file(&dir, "server.json"));
     let mut folder = FakeNotesFolder::default();
     let note = write(&mac, on_message("a@tum.de"), "original", NOW);
-    pass(&mut folder, &mac, NOW);
-    pass(&mut folder, &server, NOW);
+    pass(&mut folder, &mac);
+    pass(&mut folder, &server);
     folder.refused_deletes = vec![folder.messages[0].0.clone()];
     notes::clear(&mac, &Key::Id(note.id.clone()), LATER, &mut |_| {}).unwrap();
-    let mut attempt = |path: &Path, now: &str| {
+    let mut attempt = |path: &Path| {
         block_on(sync_folder(
             &mut folder,
             path,
             "tum",
             &Drafts::default(),
             FROM,
-            now,
             &mut |_| {},
         ))
     };
-    assert!(attempt(&mac, LATER).is_err());
-    assert!(attempt(&mac, MUCH_LATER).is_err());
-    let _ = attempt(&server, MUCH_LATER);
-    let _ = attempt(&mac, MUCH_LATER);
+    assert!(attempt(&mac).is_err());
+    assert!(attempt(&mac).is_err());
+    let _ = attempt(&server);
+    let _ = attempt(&mac);
     assert!(texts(&server).is_empty(), "{:?}", texts(&server));
     assert!(texts(&mac).is_empty(), "{:?}", texts(&mac));
 }
 
-/// A clear made on a machine that then stays away for more than 30 days
-/// still crosses: its tombstone waits in the file until the folder holds
-/// it, so the note's older version in the folder does not come back.
+/// A clear made on one machine crosses to the other, and its tombstone
+/// stays in the folder after both passed, so the note's older version does
+/// not come back.
 #[test]
-fn a_clear_made_offline_crosses_after_thirty_days() {
+fn a_clear_crosses_and_its_tombstone_stays_in_the_folder() {
     let dir = tempfile::tempdir().unwrap();
     let (mac, server) = (file(&dir, "mac.json"), file(&dir, "server.json"));
     let mut folder = FakeNotesFolder::default();
     let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
-    pass(&mut folder, &mac, NOW);
-    pass(&mut folder, &server, NOW);
+    pass(&mut folder, &mac);
+    pass(&mut folder, &server);
     notes::clear(&server, &Key::Id(note.id.clone()), LATER, &mut |_| {}).unwrap();
-    pass(&mut folder, &server, MUCH_LATER);
+    pass(&mut folder, &server);
     assert!(texts(&server).is_empty());
-    pass(&mut folder, &mac, MUCH_LATER);
+    pass(&mut folder, &mac);
     assert!(texts(&mac).is_empty());
-    pass(&mut folder, &server, MUCH_LATER);
+    pass(&mut folder, &server);
     assert!(texts(&server).is_empty());
-    assert!(folder.messages.is_empty(), "{:?}", folder.message_ids());
+    let ids = folder.message_ids();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert!(wire::head(&ids[0]).unwrap().stamp.cleared, "{ids:?}");
+}
+
+/// A note the folder held and no longer holds, though the folder is the
+/// one both machines met, is not taken for a clear: only a tombstone clears
+/// a note, so each machine keeps it and it goes up again.
+#[test]
+fn a_note_gone_from_the_folder_is_uploaded_again_not_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    let mut folder = FakeNotesFolder::default();
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    pass(&mut folder, &mac);
+    pass(&mut folder, &home);
+    folder.messages.clear();
+    let (report, _) = pass(&mut folder, &mac);
+    assert_eq!(report.pushed, 1);
+    pass(&mut folder, &home);
+    assert_eq!(texts(&mac), ["reply by Friday"]);
+    assert_eq!(texts(&home), ["reply by Friday"]);
+    assert_eq!(folder.messages.len(), 1);
 }
 
 /// Each pass merges only the versions that beat the file's: an older version
-/// in the folder is removed, and so is a tombstone past 30 days, each read
-/// first only to check it holds the version it names.
+/// in the folder is removed, read first only to check it holds the version
+/// it names, and a tombstone of a note the file never held, however old, is
+/// taken and stays.
 #[test]
-fn only_newer_versions_are_merged_and_stale_ones_removed() {
+fn only_newer_versions_are_merged_and_older_ones_removed() {
     let dir = tempfile::tempdir().unwrap();
     let path = file(&dir, "notes.json");
     let note = write(&path, on_message("a@tum.de"), "new", LATER);
@@ -285,8 +286,8 @@ fn only_newer_versions_are_merged_and_stale_ones_removed() {
     let mut folder = FakeNotesFolder::default();
     let older = folder.put(wire::message(&older, FROM));
     let stale = folder.put(wire::message(&stale, FROM));
-    let (report, heard) = pass(&mut folder, &path, MUCH_LATER);
-    assert_eq!((report.pulled, report.pushed, report.removed), (0, 1, 2));
+    let (report, heard) = pass(&mut folder, &path);
+    assert_eq!((report.pulled, report.pushed, report.removed), (1, 1, 1));
     assert_eq!(heard, 0);
     folder.fetched.sort();
     assert_eq!(folder.fetched, [older, stale]);
@@ -296,8 +297,11 @@ fn only_newer_versions_are_merged_and_stale_ones_removed() {
         .iter()
         .map(|id| wire::head(id).unwrap())
         .collect();
-    assert_eq!(heads.len(), 1);
-    assert_eq!(heads[0].id, note.id);
+    let mut ids: Vec<_> = heads.iter().map(|head| head.id.as_str()).collect();
+    let mut kept = vec![note.id.as_str(), "c0000001"];
+    ids.sort();
+    kept.sort();
+    assert_eq!(ids, kept, "the tombstone stays");
 }
 
 /// A message whose body holds another version than its `Message-ID` names,
@@ -321,7 +325,7 @@ fn a_message_that_does_not_hold_what_it_names_is_left_alone() {
     let mut folder = FakeNotesFolder::default();
     folder.put(raw);
     folder.put(b"From: a@b\r\nMessage-ID: <unrelated@b>\r\n\r\nhi\r\n".to_vec());
-    let (report, heard) = pass(&mut folder, &path, LATER);
+    let (report, heard) = pass(&mut folder, &path);
     assert_eq!((report.pulled, report.removed, heard), (0, 0, 0));
     assert!(texts(&path).is_empty());
     assert_eq!(folder.messages.len(), 2);
@@ -361,7 +365,7 @@ fn a_malformed_newest_message_neither_blocks_the_import_nor_removes_the_readable
     let newer = notes::Clock::at(LATER);
     folder.put(malformed(&rewritten(&readable, newer, "newer")));
     for round in 0..2 {
-        let (report, _) = pass(&mut folder, &path, LATER);
+        let (report, _) = pass(&mut folder, &path);
         assert_eq!(texts(&path), ["readable"], "round {round}");
         assert_eq!((report.pushed, report.removed), (0, 0), "round {round}");
         assert_eq!(folder.messages.len(), 2, "round {round}");
@@ -399,7 +403,7 @@ fn only_a_message_read_as_a_superseded_version_is_removed() {
         &wire::message_id(&rewritten(&ours, third, "third"), FROM),
     );
     folder.put(raw.into_bytes());
-    let (report, _) = pass(&mut folder, &path, LATER);
+    let (report, _) = pass(&mut folder, &path);
     assert_eq!((report.pushed, report.removed), (1, 1));
     let left: Vec<notes::Clock> = folder
         .message_ids()
@@ -442,7 +446,6 @@ fn over_imap_the_folder_is_created_and_a_note_crosses() {
             "tum",
             &Drafts::default(),
             FROM,
-            NOW,
             &mut |_| *heard += 1,
         ))
         .unwrap()
@@ -472,11 +475,15 @@ fn over_imap_the_folder_is_created_and_a_note_crosses() {
 }
 
 /// A pass over IMAP against `server`'s notes folder at `now`.
-fn imap_pass(
+fn imap_pass(server: &crate::imap_client::fake_imap::RejectingImapServer, path: &Path) -> Report {
+    try_imap_pass(server, path).unwrap()
+}
+
+/// A pass over IMAP that may fail.
+fn try_imap_pass(
     server: &crate::imap_client::fake_imap::RejectingImapServer,
     path: &Path,
-    now: &str,
-) -> Report {
+) -> Result<Report> {
     let mut folder = ImapNotesFolder::new(crate::config::ImapConfig {
         account: format!("notes-{}", server.port()),
         host: "127.0.0.1".into(),
@@ -493,10 +500,57 @@ fn imap_pass(
         "tum",
         &Drafts::default(),
         FROM,
-        now,
         &mut |_| {},
     ))
-    .unwrap()
+}
+
+/// A clear made 30 days and more before the other machine's next pass
+/// still beats a version that machine pushes then, though its own append
+/// of it once lost its answer: the clear's tombstone stays in the folder
+/// for good, so the version loses to it.
+#[test]
+fn over_imap_a_lost_append_answer_does_not_bring_back_a_note_cleared_long_before() {
+    use crate::imap_client::fake_imap::{LoginPolicy, RejectingImapServer};
+
+    let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    let note = write(&mac, on_message("a@tum.de"), "original", NOW);
+    server.hang_up_after_appends(1);
+    assert!(try_imap_pass(&server, &mac).is_err());
+    imap_pass(&server, &home);
+    assert_eq!(texts(&home), ["original"]);
+    notes::clear(&home, &Key::Id(note.id), LATER, &mut |_| {}).unwrap();
+    imap_pass(&server, &home);
+    for path in [&home, &mac, &home] {
+        imap_pass(&server, path);
+    }
+    assert!(texts(&mac).is_empty(), "{:?}", texts(&mac));
+    assert!(texts(&home).is_empty(), "{:?}", texts(&home));
+}
+
+/// An edit one machine made offline before the other cleared the note
+/// loses to the clear, however long after the clear the first machine
+/// comes back.
+#[test]
+fn over_imap_an_offline_edit_older_than_a_clear_loses_to_it_past_thirty_days() {
+    use crate::imap_client::fake_imap::{LoginPolicy, RejectingImapServer};
+
+    const BETWEEN: &str = "2026-11-16T09:45:00Z";
+    let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    let note = write(&mac, on_message("a@tum.de"), "original", NOW);
+    imap_pass(&server, &mac);
+    imap_pass(&server, &home);
+    write(&mac, on_message("a@tum.de"), "older offline edit", BETWEEN);
+    notes::clear(&home, &Key::Id(note.id), LATER, &mut |_| {}).unwrap();
+    imap_pass(&server, &home);
+    for path in [&home, &mac, &home] {
+        imap_pass(&server, path);
+    }
+    assert!(texts(&mac).is_empty(), "{:?}", texts(&mac));
+    assert!(texts(&home).is_empty(), "{:?}", texts(&home));
 }
 
 /// A notes folder deleted from the server loses no note: the machine that
@@ -512,8 +566,8 @@ fn over_imap_a_folder_deleted_and_created_again_loses_no_note() {
     let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
     let kept = write(&mac, on_message("a@tum.de"), "unchanged", NOW);
     let edited = write(&mac, on_message("b@tum.de"), "original", NOW);
-    imap_pass(&server, &mac, NOW);
-    imap_pass(&server, &home, NOW);
+    imap_pass(&server, &mac);
+    imap_pass(&server, &home);
     let edit = Content {
         preset: None,
         text: Some("edited at home".to_string()),
@@ -521,7 +575,7 @@ fn over_imap_a_folder_deleted_and_created_again_loses_no_note() {
     notes::set(&home, &[Target::Id(edited.id)], &edit, LATER, &mut |_| {}).unwrap();
     server.remove_folder(FOLDER);
     for path in [&mac, &home, &mac] {
-        imap_pass(&server, path, LATER);
+        imap_pass(&server, path);
     }
     for path in [&mac, &home] {
         let mut held = texts(path);
@@ -545,11 +599,11 @@ fn over_imap_a_folder_with_a_new_uidvalidity_is_filled_again() {
     write(&mac, on_message("a@tum.de"), "from the mac", NOW);
     write(&home, on_message("b@tum.de"), "from home", NOW);
     for path in [&mac, &home, &mac] {
-        imap_pass(&server, path, NOW);
+        imap_pass(&server, path);
     }
     server.set_mail(FOLDER, 2, Vec::new());
     for path in [&home, &mac, &home] {
-        imap_pass(&server, path, LATER);
+        imap_pass(&server, path);
     }
     for path in [&mac, &home] {
         let mut held = texts(path);
@@ -592,18 +646,17 @@ fn a_refused_read_writes_nothing_and_no_write_leaves_the_notes_folder() {
     };
     let note = write(&mac, new_email(), "original", NOW);
     let mut folder = ImapNotesFolder::new(config.clone());
-    let imap_pass = |folder: &mut ImapNotesFolder, path: &Path, now: &str| {
+    let imap_pass = |folder: &mut ImapNotesFolder, path: &Path| {
         block_on(sync_folder(
             folder,
             path,
             "tum",
             &Drafts::default(),
             FROM,
-            now,
             &mut |_| {},
         ))
     };
-    imap_pass(&mut folder, &mac, NOW).unwrap();
+    imap_pass(&mut folder, &mac).unwrap();
     let first = server.contents(FOLDER)[0].uid;
     write(&mac, Target::Id(note.id.clone()), "later", LATER);
     let later = notes::versions(&mac, "tum").unwrap().remove(0);
@@ -615,7 +668,7 @@ fn a_refused_read_writes_nothing_and_no_write_leaves_the_notes_folder() {
     server.refuse_fetch_of(refused, Some("NO could not fetch"));
     leave_a_session_in_inbox();
 
-    assert!(imap_pass(&mut folder, &home, LATER).is_err());
+    assert!(imap_pass(&mut folder, &home).is_err());
     assert_eq!(texts(&home), ["original"], "what was read is merged");
     assert_eq!(server.contents("INBOX").len(), 1);
     assert_eq!(server.contents(FOLDER).len(), 2);
@@ -834,7 +887,7 @@ fn over_graph_the_folder_is_created_hidden_and_a_note_crosses() {
     let dir = tempfile::tempdir().unwrap();
     let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
     write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
-    let graph_pass = |graph: FakeGraphNotes, path: &Path, now: &str, heard: &mut usize| {
+    let graph_pass = |graph: FakeGraphNotes, path: &Path, heard: &mut usize| {
         let mut folder = GraphNotesFolder::new(graph, path);
         let report = block_on(sync_folder(
             &mut folder,
@@ -842,7 +895,6 @@ fn over_graph_the_folder_is_created_hidden_and_a_note_crosses() {
             "tum",
             &Drafts::default(),
             FROM,
-            now,
             &mut |_| *heard += 1,
         ))
         .unwrap();
@@ -850,7 +902,7 @@ fn over_graph_the_folder_is_created_hidden_and_a_note_crosses() {
     };
 
     let mut heard = 0;
-    let (report, graph) = graph_pass(FakeGraphNotes::default(), &mac, NOW, &mut heard);
+    let (report, graph) = graph_pass(FakeGraphNotes::default(), &mac, &mut heard);
     assert_eq!(report.pushed, 1);
     assert_eq!(graph.folders.len(), 1);
     assert_eq!(graph.folders[0].name, FOLDER);
@@ -863,17 +915,17 @@ fn over_graph_the_folder_is_created_hidden_and_a_note_crosses() {
         graph.items[0].message_id
     );
 
-    let (report, graph) = graph_pass(graph, &home, NOW, &mut heard);
+    let (report, graph) = graph_pass(graph, &home, &mut heard);
     assert_eq!(report.pulled, 1);
     assert_eq!(heard, 1);
     assert_eq!(texts(&home), ["reply by Friday"]);
     assert_eq!(graph.folders.len(), 1, "found again, not created twice");
 
     write(&home, on_message("a@tum.de"), "reply by Monday", LATER);
-    let (report, graph) = graph_pass(graph, &home, LATER, &mut heard);
+    let (report, graph) = graph_pass(graph, &home, &mut heard);
     assert_eq!((report.pushed, report.removed), (1, 1));
     assert_eq!(graph.items.len(), 1);
-    let (report, _) = graph_pass(graph, &mac, LATER, &mut heard);
+    let (report, _) = graph_pass(graph, &mac, &mut heard);
     assert_eq!(report.pulled, 1);
     assert_eq!(texts(&mac), ["reply by Monday"]);
 }
@@ -891,25 +943,24 @@ fn over_graph_a_folder_created_again_loses_no_note() {
     write(&mac, on_message("a@tum.de"), "from the mac", NOW);
     write(&home, on_message("b@tum.de"), "from home", NOW);
     let mut folder = GraphNotesFolder::new(FakeGraphNotes::default(), &mac);
-    let graph_pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>, path: &Path, now: &str| {
+    let graph_pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>, path: &Path| {
         block_on(sync_folder(
             folder,
             path,
             "tum",
             &Drafts::default(),
             FROM,
-            now,
             &mut |_| {},
         ))
         .unwrap();
     };
     for path in [&mac, &home, &mac] {
-        graph_pass(&mut folder, path, NOW);
+        graph_pass(&mut folder, path);
     }
     folder.api.folders.clear();
     folder.api.items.clear();
     for path in [&mac, &home, &mac] {
-        graph_pass(&mut folder, path, LATER);
+        graph_pass(&mut folder, path);
     }
     for path in [&mac, &home] {
         let mut held = texts(path);
@@ -939,7 +990,6 @@ fn over_graph_a_message_that_did_not_move_is_removed_from_drafts() {
         "tum",
         &Drafts::default(),
         FROM,
-        NOW,
         &mut |_| {},
     ))
     .unwrap_err();
@@ -977,7 +1027,6 @@ fn over_graph_a_message_left_in_drafts_is_moved_later_not_created_again() {
             "tum",
             &Drafts::default(),
             FROM,
-            NOW,
             &mut |_| {},
         ))
     };
@@ -1016,7 +1065,6 @@ fn over_graph_a_message_left_in_drafts_and_altered_is_not_moved() {
             "tum",
             &Drafts::default(),
             FROM,
-            NOW,
             &mut |_| {},
         ))
     };
@@ -1074,7 +1122,6 @@ fn over_graph_a_message_left_in_drafts_and_given_a_recipient_is_not_moved() {
             "tum",
             &Drafts::default(),
             FROM,
-            NOW,
             &mut |_| {},
         ))
     };
@@ -1117,7 +1164,6 @@ fn over_graph_a_move_whose_answer_was_lost_keeps_the_message() {
             "tum",
             &Drafts::default(),
             FROM,
-            NOW,
             &mut |_| {},
         ))
     };
@@ -1163,12 +1209,12 @@ fn a_note_on_a_mirrored_draft_crosses_to_the_same_draft() {
     write(&mac, on_draft("d-mac"), "polish the offer", NOW);
     let mut folder = FakeNotesFolder::default();
 
-    assert_eq!(drafts_pass(&mut folder, &mac, &on_mac, NOW).0.pushed, 1);
-    let (report, heard) = drafts_pass(&mut folder, &home, &Drafts::default(), NOW);
+    assert_eq!(drafts_pass(&mut folder, &mac, &on_mac).0.pushed, 1);
+    let (report, heard) = drafts_pass(&mut folder, &home, &Drafts::default());
     assert_eq!((report.pulled, heard), (0, 0), "the draft is not here yet");
     assert_eq!(folder.messages.len(), 1, "the note waits in the folder");
 
-    let (report, heard) = drafts_pass(&mut folder, &home, &on_home, NOW);
+    let (report, heard) = drafts_pass(&mut folder, &home, &on_home);
     assert_eq!((report.pulled, report.pushed, heard), (1, 0, 1));
     let note = notes::load(&home).unwrap().remove(0);
     assert_eq!(note.draft_id.as_deref(), Some("d-home"));
@@ -1180,8 +1226,8 @@ fn a_note_on_a_mirrored_draft_crosses_to_the_same_draft() {
         "polish the offer, then send",
         LATER,
     );
-    assert_eq!(drafts_pass(&mut folder, &home, &on_home, LATER).0.pushed, 1);
-    let (report, _) = drafts_pass(&mut folder, &mac, &on_mac, LATER);
+    assert_eq!(drafts_pass(&mut folder, &home, &on_home).0.pushed, 1);
+    let (report, _) = drafts_pass(&mut folder, &mac, &on_mac);
     assert_eq!((report.pulled, report.pushed), (1, 0));
     let note = notes::load(&mac).unwrap().remove(0);
     assert_eq!(note.draft_id.as_deref(), Some("d-mac"));
