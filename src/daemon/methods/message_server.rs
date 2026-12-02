@@ -828,6 +828,7 @@ fn search_request(
         account.auth_method == AuthMethod::Graph,
         &configured,
         &default_targets,
+        &server_delimiters(&catalogue),
     )?;
 
     let limit = match params.get("limit") {
@@ -947,10 +948,11 @@ fn search_targets(
     graph: bool,
     configured: &[SearchTarget],
     default_targets: &[SearchTarget],
+    delimiters: &[String],
 ) -> Result<Targets, RpcError> {
     match mailboxes {
         None | Some(Value::Null) => Ok(match in_mailbox {
-            Some(wanted) => Targets::Mailboxes(vec![pick_target(configured, wanted)?]),
+            Some(wanted) => Targets::Mailboxes(vec![pick_target(configured, wanted, delimiters)?]),
             None if graph => Targets::EveryFolder,
             None => Targets::Mailboxes(default_targets.to_vec()),
         }),
@@ -960,7 +962,7 @@ fn search_targets(
                 let wanted = name
                     .as_str()
                     .ok_or_else(|| invalid_params("mailboxes is an array of mailbox names"))?;
-                pick_target(configured, wanted)
+                pick_target(configured, wanted, delimiters)
             })
             .collect::<Result<Vec<SearchTarget>, RpcError>>()
             .map(Targets::Mailboxes),
@@ -983,13 +985,19 @@ fn search_targets(
 /// (Sylvain, 2026-10-22): the rule mailbox discovery (#0141) brings, where
 /// every folder the server lists is a mailbox. A name the server does not
 /// list fails that one mailbox, as a refused SELECT, and lands in the settle's
-/// `unreachable`; it does not fail the call.
-fn pick_target(configured: &[SearchTarget], wanted: &str) -> Result<SearchTarget, RpcError> {
+/// `unreachable`; it does not fail the call. The notes folder is refused
+/// (PERSO-373), at the top level or under any of `delimiters`, the ones the
+/// server lists its folders with.
+fn pick_target(
+    configured: &[SearchTarget],
+    wanted: &str,
+    delimiters: &[String],
+) -> Result<SearchTarget, RpcError> {
     if wanted.trim().is_empty() {
         return Err(invalid_params("a mailbox name is not empty"));
     }
-    let notes = |delimiter| crate::notes_sync::is_notes_folder(wanted, Some(delimiter));
-    if notes("/") || notes(".") {
+    let notes = |delimiter: &String| crate::notes_sync::is_notes_folder(wanted, Some(delimiter));
+    if wanted == crate::notes_sync::FOLDER || delimiters.iter().any(notes) {
         return Err(invalid_params(
             "the notes folder holds the notes sync's messages and is not searched",
         ));
@@ -1004,6 +1012,23 @@ fn pick_target(configured: &[SearchTarget], wanted: &str) -> Result<SearchTarget
                 folder_id: None,
             }),
     )
+}
+
+/// The hierarchy delimiters `catalogue`'s server listed its folders with,
+/// `/` when it listed none, which is what the catalogue reads a name by.
+fn server_delimiters(catalogue: &crate::catalogue::Catalogue) -> Vec<String> {
+    let mut delimiters: Vec<String> = catalogue
+        .folders
+        .iter()
+        .filter_map(|folder| folder.delimiter.clone())
+        .filter(|delimiter| !delimiter.is_empty())
+        .collect();
+    delimiters.sort();
+    delimiters.dedup();
+    if delimiters.is_empty() {
+        delimiters.push("/".to_string());
+    }
+    delimiters
 }
 
 /// One server search, from the credential resolution to the settle.
@@ -1614,9 +1639,10 @@ mod tests {
     /// name is a folder on the server, searched under that name (PERSO-175):
     /// `mp search --mailbox Spesen` reaches a folder the account does not
     /// configure. Only an empty name and the notes folder (PERSO-373), at
-    /// any depth, are refused.
+    /// any depth under the server's own delimiter, are refused.
     #[test]
     fn a_target_is_a_configured_mailbox_or_any_server_folder() {
+        let slash = ["/".to_string()];
         let configured = vec![
             SearchTarget {
                 slug: "inbox".to_string(),
@@ -1632,15 +1658,19 @@ mod tests {
             },
         ];
         assert_eq!(
-            pick_target(&configured, "inbox").unwrap().server_name,
+            pick_target(&configured, "inbox", &slash)
+                .unwrap()
+                .server_name,
             "INBOX"
         );
         assert_eq!(
-            pick_target(&configured, "Team/Reports").unwrap().label,
+            pick_target(&configured, "Team/Reports", &slash)
+                .unwrap()
+                .label,
             "Extra"
         );
         assert_eq!(
-            pick_target(&configured, "Spesen").unwrap(),
+            pick_target(&configured, "Spesen", &slash).unwrap(),
             SearchTarget {
                 slug: "Spesen".to_string(),
                 label: "Spesen".to_string(),
@@ -1648,17 +1678,26 @@ mod tests {
                 folder_id: None,
             }
         );
-        let refused = pick_target(&configured, " ").expect_err("an empty name");
+        let refused = pick_target(&configured, " ", &slash).expect_err("an empty name");
         assert_eq!(refused.code, -32602);
-        for notes in [
-            "Mailypoppins Notes",
-            "Folders/Mailypoppins Notes",
-            "INBOX.Mailypoppins Notes",
+        for (notes, delimiter) in [
+            ("Mailypoppins Notes", "/"),
+            ("Folders/Mailypoppins Notes", "/"),
+            ("INBOX.Mailypoppins Notes", "."),
+            ("Archive\\Mailypoppins Notes", "\\"),
         ] {
-            let refused = pick_target(&configured, notes).expect_err(notes);
+            let refused =
+                pick_target(&configured, notes, &[delimiter.to_string()]).expect_err(notes);
             assert_eq!(refused.code, -32602, "{notes}");
             assert!(refused.message.contains("notes"), "{}", refused.message);
         }
+        assert_eq!(
+            pick_target(&configured, "Team.Mailypoppins Notes", &slash)
+                .unwrap()
+                .server_name,
+            "Team.Mailypoppins Notes",
+            "a `.` names no hierarchy on a server whose delimiter is `/`"
+        );
     }
 
     /// #0141 follow-up: a hit across every folder is labelled from the
@@ -1725,11 +1764,11 @@ mod tests {
             },
         ];
         assert_eq!(
-            pick_target(&configured, "trash").unwrap().server_name,
+            pick_target(&configured, "trash", &[]).unwrap().server_name,
             "Trash"
         );
         assert_eq!(
-            pick_target(&configured, "deleted items")
+            pick_target(&configured, "deleted items", &[])
                 .unwrap()
                 .server_name,
             "Deleted Items"
@@ -1752,7 +1791,7 @@ mod tests {
         let configured = vec![target("Inbox"), target("Archive"), target("Labels/AI")];
         let default_targets = configured[..2].to_vec();
         assert_eq!(
-            search_targets(None, None, true, &configured, &default_targets).unwrap(),
+            search_targets(None, None, true, &configured, &default_targets, &[]).unwrap(),
             Targets::EveryFolder
         );
         assert_eq!(
@@ -1761,13 +1800,22 @@ mod tests {
                 None,
                 false,
                 &configured,
-                &default_targets
+                &default_targets,
+                &[]
             )
             .unwrap(),
             Targets::Mailboxes(default_targets.clone())
         );
         assert_eq!(
-            search_targets(None, Some("archive"), true, &configured, &default_targets).unwrap(),
+            search_targets(
+                None,
+                Some("archive"),
+                true,
+                &configured,
+                &default_targets,
+                &[]
+            )
+            .unwrap(),
             Targets::Mailboxes(vec![configured[1].clone()])
         );
         assert_eq!(
@@ -1776,7 +1824,8 @@ mod tests {
                 None,
                 true,
                 &configured,
-                &default_targets
+                &default_targets,
+                &[]
             )
             .unwrap(),
             Targets::Mailboxes(vec![configured[0].clone()])
@@ -1787,7 +1836,8 @@ mod tests {
                 Some("labels/ai"),
                 false,
                 &configured,
-                &default_targets
+                &default_targets,
+                &[]
             )
             .unwrap(),
             Targets::Mailboxes(vec![configured[2].clone()])
