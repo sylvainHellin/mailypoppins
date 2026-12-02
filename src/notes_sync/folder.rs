@@ -480,6 +480,10 @@ pub mod fake {
         pub opened: bool,
         /// The handles every fetch named.
         pub fetched: Vec<String>,
+        /// Handles whose removal is refused: a delete removes the handles
+        /// it names one by one, as Graph does, and stops at the first of
+        /// these with an error.
+        pub refused_deletes: Vec<String>,
     }
 
     impl FakeNotesFolder {
@@ -536,7 +540,12 @@ pub mod fake {
         }
 
         async fn delete(&mut self, handles: &[String]) -> Result<()> {
-            self.messages.retain(|(h, _)| !handles.contains(h));
+            for handle in handles {
+                if self.refused_deletes.contains(handle) {
+                    return Err(anyhow!("removing {handle} was refused"));
+                }
+                self.messages.retain(|(h, _)| h != handle);
+            }
             Ok(())
         }
     }

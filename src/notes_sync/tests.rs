@@ -209,6 +209,38 @@ fn an_edit_the_folder_never_held_is_not_dropped() {
     assert_eq!(texts(&mac), ["reply by Monday"]);
 }
 
+/// A tombstone past 30 days goes only after the older versions of its note
+/// did: when the folder refuses to remove the note's older message, the
+/// tombstone stays, so neither machine takes that message back.
+#[test]
+fn an_expired_tombstone_outlives_an_older_version_the_folder_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, server) = (file(&dir, "mac.json"), file(&dir, "server.json"));
+    let mut folder = FakeNotesFolder::default();
+    let note = write(&mac, on_message("a@tum.de"), "original", NOW);
+    pass(&mut folder, &mac, NOW);
+    pass(&mut folder, &server, NOW);
+    folder.refused_deletes = vec![folder.messages[0].0.clone()];
+    notes::clear(&mac, &Key::Id(note.id.clone()), LATER, &mut |_| {}).unwrap();
+    let mut attempt = |path: &Path, now: &str| {
+        block_on(sync_folder(
+            &mut folder,
+            path,
+            "tum",
+            &Drafts::default(),
+            FROM,
+            now,
+            &mut |_| {},
+        ))
+    };
+    assert!(attempt(&mac, LATER).is_err());
+    assert!(attempt(&mac, MUCH_LATER).is_err());
+    let _ = attempt(&server, MUCH_LATER);
+    let _ = attempt(&mac, MUCH_LATER);
+    assert!(texts(&server).is_empty(), "{:?}", texts(&server));
+    assert!(texts(&mac).is_empty(), "{:?}", texts(&mac));
+}
+
 /// A clear made on a machine that then stays away for more than 30 days
 /// still crosses: its tombstone waits in the file until the folder holds
 /// it, so the note's older version in the folder does not come back.

@@ -185,8 +185,10 @@ pub async fn sync_folder(
 
     // Each message older than the version the folder now keeps of its note,
     // a second copy of that version, and a tombstone past 30 days of a note
-    // the file no longer holds go, once read as the version they name.
-    let mut gone: Vec<String> = Vec::new();
+    // the file no longer holds go, once read as the version they name. The
+    // tombstones go last, once the rest went: one removed before an older
+    // version it beats would leave that version to come back.
+    let (mut superseded, mut expired_tombstones) = (Vec::new(), Vec::new());
     for (id, versions) in &held {
         let keep = appended.get(id).unwrap_or(&best[id]);
         let in_file = merged.iter().any(|v| v.id() == id);
@@ -195,10 +197,10 @@ pub async fn sync_folder(
             if unreadable.contains(&entry.handle) {
                 continue;
             }
-            let superseded =
-                stamp < keep || (stamp == keep && kept) || (expired(stamp) && !in_file);
+            let replaced = stamp < keep || (stamp == keep && kept);
+            let lapsed = !replaced && expired(stamp) && !in_file;
             kept |= stamp == keep;
-            if !superseded {
+            if !replaced && !lapsed {
                 continue;
             }
             if !read.contains(&entry.handle)
@@ -208,11 +210,15 @@ pub async fn sync_folder(
             {
                 continue;
             }
-            gone.push(entry.handle.clone());
+            match replaced {
+                true => superseded.push(entry.handle.clone()),
+                false => expired_tombstones.push(entry.handle.clone()),
+            }
         }
     }
-    folder.delete(&gone).await?;
-    report.removed = gone.len();
+    folder.delete(&superseded).await?;
+    folder.delete(&expired_tombstones).await?;
+    report.removed = superseded.len() + expired_tombstones.len();
     Ok(report)
 }
 
