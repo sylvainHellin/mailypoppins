@@ -262,7 +262,10 @@
      `data-pane` root), wherever the DOM focus is: one 1px ring token line just
      inside its edge, above its content (the reader's frame included) and never
      taking a click. Every pane is positioned, so the line never moves a
-     descendant's containing block as the focus moves. */
+     descendant's containing block as the focus moves. A pane is no stacking
+     context, so a descendant's z-index above 10 (a sticky header's) paints
+     over the line: such a header stays at z-10, below the line, which comes
+     later in the tree. */
   [data-pane] {
     position: relative;
   }

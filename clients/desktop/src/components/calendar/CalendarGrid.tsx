@@ -101,7 +101,7 @@ export function CalendarGrid({ label, days, entries, calendars, cursor, today, f
   const columns = `3rem repeat(${days.length}, minmax(0, 1fr))`;
   return (
     <div ref={scroller} role="listbox" aria-label={label} data-layout={label.toLowerCase()} className="relative h-full min-h-0 overflow-y-auto">
-      <div className="sticky top-0 z-20 grid border-b border-border bg-background" style={{ gridTemplateColumns: columns }}>
+      <div className="sticky top-0 z-10 grid border-b border-border bg-background" style={{ gridTemplateColumns: columns }}>
         <div role="presentation" />
         {days.map((day) => (
           <div
