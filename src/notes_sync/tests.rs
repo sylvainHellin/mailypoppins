@@ -997,6 +997,48 @@ fn over_graph_a_message_that_did_not_move_is_removed_from_drafts() {
     assert!(folder.api.items.is_empty(), "{:?}", folder.api.items);
 }
 
+/// A note's message someone edits in Drafts while its move fails is
+/// theirs: the cleanup after the failed move removes only the version mp
+/// created, so the edited message stays in Drafts as it is, and the next
+/// pass pushes the note's version anew.
+#[test]
+fn over_graph_a_message_edited_while_its_move_fails_stays_in_drafts() {
+    use super::folder::fake::FakeGraphNotes;
+    use super::folder::GraphNotesFolder;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mac = file(&dir, "mac.json");
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let mut graph = FakeGraphNotes::default();
+    graph.fail_next_move = true;
+    graph.edit_on_failed_move = true;
+    let mut folder = GraphNotesFolder::new(graph, &mac);
+    let pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>| {
+        block_on(sync_folder(
+            folder,
+            &mac,
+            "tum",
+            &Drafts::default(),
+            FROM,
+            &mut |_| {},
+        ))
+    };
+    assert!(pass(&mut folder).is_err());
+    assert_eq!(folder.api.items.len(), 1, "the edited message was removed");
+    let edited = folder.api.items[0].clone();
+    assert!(edited.raw.starts_with(b"To: recipient@example.org"));
+
+    let mut folder = GraphNotesFolder::new(folder.api, &mac);
+    assert_eq!(pass(&mut folder).unwrap().pushed, 1);
+    let notes = folder.api.folders[0].id.clone();
+    let kept = folder.api.items.iter().find(|item| item.id == edited.id);
+    assert_eq!(
+        kept.map(|item| (&item.folder, &item.raw)),
+        Some((&"drafts".to_string(), &edited.raw))
+    );
+    assert!(folder.api.items.iter().any(|item| item.folder == notes));
+}
+
 /// Each message of the fake Graph mailbox as `(id, folder)`.
 fn places(graph: &super::folder::fake::FakeGraphNotes) -> Vec<(String, String)> {
     graph

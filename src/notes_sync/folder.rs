@@ -11,6 +11,7 @@ use log::warn;
 use crate::config::{GraphConfig, ImapConfig};
 use crate::daemon::notes::{self, LeftInDrafts};
 use crate::draft_mirror::folder::header_value;
+use crate::graph::drafts::DraftRemoval;
 use crate::imap_client::checked::Checked;
 use crate::imap_client::PooledSession;
 
@@ -306,6 +307,13 @@ pub trait GraphNotesApi {
 
     /// Remove the message `id` for good; one already gone is no error.
     fn remove(&mut self, id: &str) -> impl Future<Output = Result<()>>;
+
+    /// Remove the message `version.id` for good only while it holds the
+    /// version `version.change_key`; one edited since stays.
+    fn remove_version(
+        &mut self,
+        version: &LeftInDrafts,
+    ) -> impl Future<Output = Result<DraftRemoval>>;
 }
 
 /// The requests over the account's Graph client, signed in on first use
@@ -366,6 +374,13 @@ impl GraphNotesApi for LiveGraphNotes {
     async fn remove(&mut self, id: &str) -> Result<()> {
         self.client().await?.remove_draft(id).await.map(|_| ())
     }
+
+    async fn remove_version(&mut self, version: &LeftInDrafts) -> Result<DraftRemoval> {
+        let client = self.client().await?;
+        client
+            .remove_draft_version(&version.id, &version.change_key)
+            .await
+    }
 }
 
 fn left(head: crate::graph::drafts::GraphDraftHead) -> LeftInDrafts {
@@ -419,12 +434,22 @@ impl<A: GraphNotesApi> GraphNotesFolder<A> {
             Ok(in_drafts) => in_drafts,
             Err(read) => return (Err(read), true),
         };
+        if in_drafts.contains(created) {
+            return match self.api.remove_version(created).await {
+                Ok(DraftRemoval::OtherVersion) => {
+                    warn!("[notes] a note's message {id} was edited in Drafts and stays there");
+                    (Err(e), false)
+                }
+                Ok(_) => (Err(e), false),
+                Err(removal) => {
+                    warn!("[notes] a note's message {id} stays in Drafts: {removal:#}");
+                    (Err(e), true)
+                }
+            };
+        }
         if in_drafts.iter().any(|left| left.id == *id) {
-            let removal = self.api.remove(id).await;
-            if let Err(removal) = &removal {
-                warn!("[notes] a note's message {id} stays in Drafts: {removal:#}");
-            }
-            return (Err(e), removal.is_err());
+            warn!("[notes] a note's message {id} was edited in Drafts and stays there");
+            return (Err(e), false);
         }
         match self.api.list(folder).await {
             Ok(landed) if landed.iter().any(|(_, mid)| mid == message_id) => (Ok(()), false),
@@ -462,10 +487,11 @@ impl<A: GraphNotesApi> NotesFolder for GraphNotesFolder<A> {
     /// The message an earlier append left in Drafts is moved instead of
     /// created again, while its `changeKey` is still the one it had then:
     /// one changed in Drafts in any way since is the user's and stays there.
-    /// After a failed move, a message still in Drafts is removed again, so
-    /// no note lingers there, and recorded when that fails too; one the
-    /// notes folder holds is kept: the move went through and only its
-    /// answer was lost.
+    /// After a failed move, a message still in Drafts is removed again while
+    /// it holds the `changeKey` it was created with, so no note lingers
+    /// there, and recorded when that fails too; one edited during the move
+    /// is the user's and stays, and one the notes folder holds is kept: the
+    /// move went through and only its answer was lost.
     async fn append(&mut self, raw: &[u8]) -> Result<()> {
         let folder = self.folder()?;
         let message_id = header_value(raw, "Message-ID")
@@ -608,6 +634,9 @@ pub mod fake {
         pub lose_move_answers: bool,
         /// Every removal is refused.
         pub refuse_removes: bool,
+        /// Each failed move gives the message a recipient first, as an edit
+        /// someone saves in Drafts while the move is under way.
+        pub edit_on_failed_move: bool,
     }
 
     impl GraphItem {
@@ -686,6 +715,11 @@ pub mod fake {
 
         async fn move_into(&mut self, id: &str, folder: &str) -> Result<()> {
             if std::mem::take(&mut self.fail_next_move) || self.fail_moves {
+                if self.edit_on_failed_move {
+                    let item = self.items.iter_mut().find(|item| item.id == id);
+                    let item = item.ok_or_else(|| anyhow!("no message {id} to move"))?;
+                    item.raw = [b"To: recipient@example.org\r\n".as_slice(), &item.raw].concat();
+                }
                 return Err(anyhow!("Moving a note failed (HTTP 503)"));
             }
             let item = self
@@ -714,6 +748,20 @@ pub mod fake {
             }
             self.items.retain(|item| item.id != id);
             Ok(())
+        }
+
+        async fn remove_version(&mut self, version: &LeftInDrafts) -> Result<DraftRemoval> {
+            if self.refuse_removes {
+                return Err(anyhow!("Removing a note's message failed (HTTP 503)"));
+            }
+            let Some(at) = self.items.iter().position(|item| item.id == version.id) else {
+                return Ok(DraftRemoval::Gone);
+            };
+            if self.items[at].left() != *version {
+                return Ok(DraftRemoval::OtherVersion);
+            }
+            self.items.remove(at);
+            Ok(DraftRemoval::Removed)
         }
     }
 }
