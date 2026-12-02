@@ -160,6 +160,7 @@ fn only_newer_versions_are_read_and_stale_ones_removed() {
         id: "c0000001".to_string(),
         account: "tum".to_string(),
         cleared: NOW.to_string(),
+        rev: 2,
     });
     let mut folder = FakeNotesFolder::default();
     folder.put(wire::message(&older, FROM));

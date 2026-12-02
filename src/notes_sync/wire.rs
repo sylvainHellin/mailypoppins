@@ -4,7 +4,7 @@
 //!
 //! The body is the whole version, JSON in a base64 `text/plain` part, so it
 //! crosses any server byte for byte. The `Message-ID` names the version's
-//! [`Stamp`], `<mp-note.<id>.<time>.<n|c>.<fingerprint>@<domain>>`: the
+//! [`Stamp`], `<mp-note.<id>.<rev>.<time>.<n|c>.<fingerprint>@<domain>>`: the
 //! folder is scanned by it alone, as it is the one header every server keeps
 //! (Proton Bridge drops the others at the APPEND, as the drafts mirror
 //! found). The `X-Mailypoppins-Note-*` headers spell the id, what the note is
@@ -37,11 +37,18 @@ pub fn message_id(version: &Version, from: &str) -> String {
     let stamp = version.stamp();
     let kind = if stamp.cleared { 'c' } else { 'n' };
     format!(
-        "<{PREFIX}{}.{}.{kind}.{}@{domain}>",
+        "<{PREFIX}{}.{}.{}.{kind}.{}@{domain}>",
         version.id(),
+        stamp.rev,
         stamp.at,
         stamp.fingerprint
     )
+}
+
+/// Whether `message_id` is a note's, well formed or not: what keeps a
+/// message of the notes folder out of the drafts mirror and of a search.
+pub fn is_note(message_id: &str) -> bool {
+    crate::draft_mirror::folder::bare_message_id(message_id).starts_with(PREFIX)
 }
 
 /// What `message_id` says of the version it names; `None` for a
@@ -49,8 +56,10 @@ pub fn message_id(version: &Version, from: &str) -> String {
 pub fn head(message_id: &str) -> Option<Head> {
     let bare = crate::draft_mirror::folder::bare_message_id(message_id);
     let (local, _domain) = bare.rsplit_once('@')?;
-    let mut parts = local.strip_prefix(PREFIX)?.rsplitn(4, '.');
-    let (fingerprint, kind, at, id) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let parts: Vec<&str> = local.strip_prefix(PREFIX)?.split('.').collect();
+    let [id, rev, at, kind, fingerprint] = parts[..] else {
+        return None;
+    };
     let plain = |s: &str| {
         !s.is_empty()
             && s.bytes()
@@ -68,6 +77,7 @@ pub fn head(message_id: &str) -> Option<Head> {
     Some(Head {
         id: id.to_string(),
         stamp: Stamp {
+            rev: rev.parse().ok()?,
             at: at.parse().ok()?,
             cleared,
             fingerprint: fingerprint.to_string(),
@@ -205,6 +215,7 @@ mod tests {
             result: Some("Draft written:\n> quoted\r\nline".to_string()),
             created: "2026-11-16T09:30:00Z".to_string(),
             updated: "2026-11-16T10:05:00Z".to_string(),
+            rev: 3,
             from: "Stefan Fuchs <stefan.fuchs@tum.de>".to_string(),
             to: "sylvain@tum.de".to_string(),
             subject: "Termin – Übergabe".to_string(),
@@ -216,6 +227,7 @@ mod tests {
             id: "c1a2b3c4".to_string(),
             account: "tum".to_string(),
             cleared: "2026-11-17T08:00:00Z".to_string(),
+            rev: 4,
         })
     }
 
@@ -301,9 +313,12 @@ mod tests {
         for other in [
             "<CAH1x@mail.gmail.com>",
             "<mp-draft.0123456789abcdef01234567.d1@tum.de>",
-            "<mp-note.c1a2b3c4.notatime.n.0011223344556677@tum.de>",
-            "<mp-note.c1a2b3c4.1763287500.x.0011223344556677@tum.de>",
-            "<mp-note.c1a2b3c4.1763287500.n.short@tum.de>",
+            "<mp-note.c1a2b3c4.3.notatime.n.0011223344556677@tum.de>",
+            "<mp-note.c1a2b3c4.x.1763287500.n.0011223344556677@tum.de>",
+            "<mp-note.c1a2b3c4.3.1763287500.x.0011223344556677@tum.de>",
+            "<mp-note.c1a2b3c4.3.1763287500.n.short@tum.de>",
+            "<mp-note.c1a2b3c4.1763287500.n.0011223344556677@tum.de>",
+            "<mp-note.c1.a2.3.1763287500.n.0011223344556677@tum.de>",
         ] {
             assert_eq!(head(other), None, "{other}");
         }

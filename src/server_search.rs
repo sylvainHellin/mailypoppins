@@ -239,7 +239,7 @@ fn of_notes<K>(stub: &SearchStub<K>) -> bool {
         || stub
             .message_id
             .as_deref()
-            .is_some_and(|id| crate::notes_sync::wire::head(id).is_some())
+            .is_some_and(crate::notes_sync::wire::is_note)
 }
 
 /// The downloaded `emails` of one scope grouped by the folder their stubs

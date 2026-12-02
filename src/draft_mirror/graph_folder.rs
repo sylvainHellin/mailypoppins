@@ -516,7 +516,7 @@ impl<A: GraphDraftsApi> DraftsFolder for GraphDraftsFolder<'_, A> {
         let mut heads = Vec::new();
         for (key, head) in keyed {
             if let Some(mid) = &head.internet_message_id {
-                if crate::notes_sync::wire::head(mid).is_some() || self.staged_send(mid)? {
+                if crate::notes_sync::wire::is_note(mid) || self.staged_send(mid)? {
                     continue;
                 }
             }

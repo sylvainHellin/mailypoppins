@@ -1111,7 +1111,7 @@ The daemon publishes it while it still holds the notes file's lock, so the event
 
 The notes reach the daemon on the user's other machine through a folder of each account's own server, `Mailypoppins Notes` (`Folders/Mailypoppins Notes` on Proton Bridge), one message per version of a note (PERSO-373, `src/notes_sync/`).
 After every sync body, and after the drafts reconcile, the account's runtime reads the folder, merges each version that beats the file's into `notes.json`, appends each version the folder lacks and removes the messages a later version replaced; it publishes `note.changed` when the merge changed the list.
-The merge goes note by note on `updated`, and clearing a note leaves a tombstone in `notes.json` so the clear crosses too; a tombstone is pruned 30 days after the clear.
+The merge goes note by note on a write counter each version carries, one above the highest version of that note the writing machine had seen, so the later write wins whatever the two clocks say; `updated` is the time it shows, and decides only between two versions with the same counter. Clearing a note leaves a tombstone in `notes.json` so the clear crosses too; a tombstone is pruned 30 days after the clear.
 A note crosses under its account's name, which must therefore be the same in both machines' `config.toml`, and a note on a draft under the draft's server `Message-ID`, which lands it on the draft carrying that `Message-ID` on the other machine; a draft with no server copy keeps its note on its machine.
 The folder is no mailbox: the catalogue ignores it, so no client lists or shows it, and a search across every folder leaves its messages out.
 `[accounts.notes] sync = false` turns the sync off for one account.
