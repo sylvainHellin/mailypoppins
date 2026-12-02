@@ -292,6 +292,9 @@ pub trait GraphNotesApi {
     /// Every message of `folder` as `(id, Message-ID)`.
     fn list(&mut self, folder: &str) -> impl Future<Output = Result<Vec<(String, String)>>>;
 
+    /// The ids of the messages in Drafts under `message_id`.
+    fn in_drafts(&mut self, message_id: &str) -> impl Future<Output = Result<Vec<String>>>;
+
     /// Create a message from MIME, in Drafts, and answer with its id.
     fn create(&mut self, raw: &[u8]) -> impl Future<Output = Result<String>>;
 
@@ -339,6 +342,13 @@ impl GraphNotesApi for LiveGraphNotes {
 
     async fn list(&mut self, folder: &str) -> Result<Vec<(String, String)>> {
         self.client().await?.notes_folder_messages(folder).await
+    }
+
+    async fn in_drafts(&mut self, message_id: &str) -> Result<Vec<String>> {
+        let client = self.client().await?;
+        let drafts = crate::graph::drafts::DRAFTS_FOLDER;
+        let heads = client.find_drafts(drafts, message_id).await?;
+        Ok(heads.into_iter().map(|head| head.id).collect())
     }
 
     async fn create(&mut self, raw: &[u8]) -> Result<String> {
@@ -404,18 +414,32 @@ impl<A: GraphNotesApi> NotesFolder for GraphNotesFolder<A> {
         self.api.mime(handle).await
     }
 
-    /// A message that did not move is removed again, so no note lingers in
-    /// Drafts.
+    /// A message an earlier pass left in Drafts is moved instead of created
+    /// again. After a failed move, a message still in Drafts is removed
+    /// again, so no note lingers there, and one the notes folder holds is
+    /// kept: the move went through and only its answer was lost.
     async fn append(&mut self, raw: &[u8]) -> Result<()> {
         let folder = self.folder()?;
-        let id = self.api.create(raw).await?;
-        if let Err(e) = self.api.move_into(&id, &folder).await {
+        let message_id = header_value(raw, "Message-ID")
+            .ok_or_else(|| anyhow!("a note's message carries no Message-ID"))?;
+        let id = match self.api.in_drafts(&message_id).await?.into_iter().next() {
+            Some(left) => left,
+            None => self.api.create(raw).await?,
+        };
+        let Err(e) = self.api.move_into(&id, &folder).await else {
+            return Ok(());
+        };
+        if self.api.in_drafts(&message_id).await?.contains(&id) {
             if let Err(removal) = self.api.remove(&id).await {
                 warn!("[notes] a note's message {id} stays in Drafts: {removal:#}");
             }
             return Err(e);
         }
-        Ok(())
+        let landed = self.api.list(&folder).await?;
+        if landed.iter().any(|(_, mid)| *mid == message_id) {
+            return Ok(());
+        }
+        Err(e)
     }
 
     async fn delete(&mut self, handles: &[String]) -> Result<()> {
@@ -525,6 +549,12 @@ pub mod fake {
         next: u32,
         /// The next move fails, as a 503 does: the message stays in Drafts.
         pub fail_next_move: bool,
+        /// Every move fails and leaves the message in Drafts.
+        pub fail_moves: bool,
+        /// Every move goes through, and its answer is lost as an error.
+        pub lose_move_answers: bool,
+        /// Every removal is refused.
+        pub refuse_removes: bool,
     }
 
     impl FakeGraphNotes {
@@ -566,6 +596,15 @@ pub mod fake {
                 .collect())
         }
 
+        async fn in_drafts(&mut self, message_id: &str) -> Result<Vec<String>> {
+            Ok(self
+                .items
+                .iter()
+                .filter(|item| item.folder == "drafts" && item.message_id == message_id)
+                .map(|item| item.id.clone())
+                .collect())
+        }
+
         async fn create(&mut self, raw: &[u8]) -> Result<String> {
             let id = self.id();
             self.items.push(GraphItem {
@@ -579,7 +618,7 @@ pub mod fake {
         }
 
         async fn move_into(&mut self, id: &str, folder: &str) -> Result<()> {
-            if std::mem::take(&mut self.fail_next_move) {
+            if std::mem::take(&mut self.fail_next_move) || self.fail_moves {
                 return Err(anyhow!("Moving a note failed (HTTP 503)"));
             }
             let item = self
@@ -588,6 +627,9 @@ pub mod fake {
                 .find(|item| item.id == id)
                 .ok_or_else(|| anyhow!("no message {id} to move"))?;
             item.folder = folder.to_string();
+            if self.lose_move_answers {
+                return Err(anyhow!("Moving a note: reading the answer failed"));
+            }
             Ok(())
         }
 
@@ -600,6 +642,9 @@ pub mod fake {
         }
 
         async fn remove(&mut self, id: &str) -> Result<()> {
+            if self.refuse_removes {
+                return Err(anyhow!("Removing a note's message failed (HTTP 503)"));
+            }
             self.items.retain(|item| item.id != id);
             Ok(())
         }
