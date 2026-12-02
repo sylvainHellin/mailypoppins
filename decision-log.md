@@ -709,3 +709,11 @@ The folder is called `Mailypoppins Notes`, since `Notes` is Exchange's own non-m
 Rejected: storing each note on its message, in Graph extended properties (Exchange only, since IMAP keywords carry no text); Syncthing on `notes.json` (two daemons writing the file at once leave conflict copies, and each daemon must watch and reload it); a note on a draft keyed by its draft id (the drafts mirror imports a draft under another id when its id is not a plain token).
 Source: PERSO-373 and Sylvain's answers in its plan.
 Status: accepted
+
+## 2026-12-02 - The TUI's hint bar is one line without a box and ends on `Space Views` (PERSO-361)
+
+Why: the status line already says which view is open, so the View box repeated it and took rows from the panes; the bar's right end is the one place left to say how to change the view. `Space Views` names the leader once and costs one hint, where the keys and names of the two other views (`Space c/a Contacts/Calendar`) cost three at 120 columns; pressing Space lists the views.
+Rejected: keeping the box and the View box (Sylvain found the box redundant); naming the other views' keys at the right end (three hints at 120 columns); showing the view keys only when every hint fits (they would vanish at 80 columns, where they are needed most).
+Source: Sylvain's comments and his answer in the before-0.13 plan, 2026-12-02.
+Status: accepted
+
