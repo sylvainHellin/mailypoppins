@@ -372,13 +372,23 @@ async fn a_note_crosses_to_the_other_machine_through_the_notes_folder() {
         json!({"account": ACCOUNT, "ignored": true}),
     )
     .await;
-    let notes = all["mailboxes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row.to_string().contains("Mailypoppins Notes"))
-        .unwrap_or_else(|| panic!("the listing holds the folder: {all}"));
-    assert_eq!(notes["policy"], "ignore", "{notes}");
+    assert!(!all.to_string().contains("Mailypoppins Notes"), "{all}");
+    let listed = ok(
+        &mut watcher,
+        "mailbox.list_server",
+        json!({"account": ACCOUNT}),
+    )
+    .await;
+    assert!(
+        listed["mailboxes"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()),
+        "{listed}"
+    );
+    assert!(
+        !listed.to_string().contains("Mailypoppins Notes"),
+        "{listed}"
+    );
 }
 
 /// Every notification of one stream until its finish, by method.

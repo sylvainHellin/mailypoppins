@@ -37,6 +37,7 @@ use mp_protocol::RpcError;
 use crate::catalogue::{sidebar, Catalogue};
 use crate::config::{AccountConfig, FolderPolicy};
 use crate::draft::draft_count;
+use crate::notes_sync::is_notes_folder;
 use crate::store::read;
 use crate::store::Store;
 
@@ -137,6 +138,7 @@ pub fn list(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
                 .folders
                 .iter()
                 .filter(|f| !f.missing && f.policy == FolderPolicy::Ignore)
+                .filter(|f| !is_notes_folder(&f.server, f.delimiter.as_deref()))
                 .map(|f| {
                     json!({
                         "role": "other",
@@ -209,6 +211,7 @@ async fn list_server(account: &AccountConfig) -> Result<Value, RpcError> {
     let catalogue = Catalogue::resolve(account, &listed);
     let mailboxes: Vec<Value> = listed
         .iter()
+        .filter(|folder| !is_notes_folder(&folder.name, folder.delimiter.as_deref()))
         .map(|folder| {
             let resolved = catalogue
                 .folders

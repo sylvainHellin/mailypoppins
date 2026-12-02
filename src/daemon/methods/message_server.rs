@@ -988,6 +988,12 @@ fn pick_target(configured: &[SearchTarget], wanted: &str) -> Result<SearchTarget
     if wanted.trim().is_empty() {
         return Err(invalid_params("a mailbox name is not empty"));
     }
+    let notes = |delimiter| crate::notes_sync::is_notes_folder(wanted, Some(delimiter));
+    if notes("/") || notes(".") {
+        return Err(invalid_params(
+            "the notes folder holds the notes sync's messages and is not searched",
+        ));
+    }
     Ok(
         mp_protocol::state::pick_mailbox(configured, wanted, SearchTarget::names)
             .cloned()
@@ -1607,7 +1613,8 @@ mod tests {
     /// A target is named by its label or by its server name, and any other
     /// name is a folder on the server, searched under that name (PERSO-175):
     /// `mp search --mailbox Spesen` reaches a folder the account does not
-    /// configure. Only an empty name is refused.
+    /// configure. Only an empty name and the notes folder (PERSO-373), at
+    /// any depth, are refused.
     #[test]
     fn a_target_is_a_configured_mailbox_or_any_server_folder() {
         let configured = vec![
@@ -1643,6 +1650,15 @@ mod tests {
         );
         let refused = pick_target(&configured, " ").expect_err("an empty name");
         assert_eq!(refused.code, -32602);
+        for notes in [
+            "Mailypoppins Notes",
+            "Folders/Mailypoppins Notes",
+            "INBOX.Mailypoppins Notes",
+        ] {
+            let refused = pick_target(&configured, notes).expect_err(notes);
+            assert_eq!(refused.code, -32602, "{notes}");
+            assert!(refused.message.contains("notes"), "{}", refused.message);
+        }
     }
 
     /// #0141 follow-up: a hit across every folder is labelled from the
