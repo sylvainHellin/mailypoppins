@@ -741,7 +741,7 @@ A daemon wedged *inside* the sequence is the case `--timeout-secs` covers: the g
 
 ## Test-only environment hooks
 
-Twenty environment variables exist for the contract tests and for the migration.
+Twenty-one environment variables exist for the contract tests and for the migration.
 None of them has a flag, and none appears in `mp --help`.
 
 `MAILYPOPPINS_DAEMON_AUTOSTART=0` turns on-demand starting off, leaving the exit-4 diagnostic in its place.
@@ -804,6 +804,11 @@ It is what pins the cancel-at-commit cases in `tests/daemon_sync_slice.rs`, `tes
 `MAILYPOPPINS_DAEMON_FAKE_OPEN_HOLD=<dir>` holds the first open of an account's store before its integrity check for as long as `<dir>/<account>.hold` exists, after creating `<dir>/<account>.held`, so a test can keep one account `opening` while another is `ready` (PERSO-109); a test store's check takes a millisecond where a large store's takes seconds.
 The account is the name of the directory the store file sits in, a hold is let go after thirty seconds whatever the file says, and unset or empty the hook does nothing.
 It is what pins `tests/daemon_store_opening.rs`, and its name is `mailypoppins::store::FAKE_OPEN_HOLD_ENV`.
+
+`MAILYPOPPINS_DAEMON_FAKE_GATE_DELAY_MS=<n>` makes the daemon wait `n` milliseconds each time before the login gate reads the secrets backend and `login-holds.json`: at its start, at the reload that brings its first configuration and after a `config.reset_secrets` (PERSO-309).
+Reading the kept refusals takes far less than a connect and a login, so a daemon that started its account runtimes before it read them would still send no refused password in a test; with the read made slow it does, and the test sees the login.
+Unset, unparseable or zero it does nothing.
+It is what pins `a_restarted_daemon_reads_its_kept_refusals_before_its_first_login` in `tests/daemon_diagnostics.rs`, and its name is `mailypoppins::daemon::lifecycle::FAKE_GATE_DELAY_ENV`.
 
 `MAILYPOPPINS_DAEMON_FAKE_OPERATIONS=1` registers one extra method, `test.operation`, so a client can start, watch and cancel a long-running operation.
 Its params are `{"steps": u64, "step_ms": u64, "scope": "durable"|"client_scoped", "fail_at": u64|null}`; it answers immediately with `{"operation_id": str}` and reports `steps` times, `step_ms` apart, before succeeding with `{"steps": steps}`.
@@ -869,8 +874,8 @@ The run that landed the file, its ceilings and the leak it found are in [baselin
 
 Every Phase 4 slice that moves a command onto the daemon is gated on byte parity with the pre-daemon binary, and `tests/support/parity.rs` is what makes that comparison (`tests/daemon_parity_harness.rs` tests the harness itself).
 
-`DaemonFixture::start(tmp)` boots `mp daemon run` against `tmp` used as `HOME`, `MAILYPOPPINS_DATA_DIR` and `MAILYPOPPINS_CONFIG_DIR` at once, clears the seventeen environment hooks of its `DAEMON_ENV_HOOKS` list so an exported variable cannot change an outcome, and returns once the daemon answers `daemon.status` with no account still `opening` its store.
-Three of the twenty above are not among them: the two service hooks, because no fixture installs a login service and `tests/daemon_service.rs` sets both explicitly on every child it runs, and `MAILYPOPPINS_DAEMON_FAKE_CALENDAR`, which `tests/daemon_calendar_slice.rs` sets the same way.
+`DaemonFixture::start(tmp)` boots `mp daemon run` against `tmp` used as `HOME`, `MAILYPOPPINS_DATA_DIR` and `MAILYPOPPINS_CONFIG_DIR` at once, clears the eighteen environment hooks of its `DAEMON_ENV_HOOKS` list so an exported variable cannot change an outcome, and returns once the daemon answers `daemon.status` with no account still `opening` its store.
+Three of the twenty-one above are not among them: the two service hooks, because no fixture installs a login service and `tests/daemon_service.rs` sets both explicitly on every child it runs, and `MAILYPOPPINS_DAEMON_FAKE_CALENDAR`, which `tests/daemon_calendar_slice.rs` sets the same way.
 The asymmetry is deliberate per hook rather than by design, and it is in PERSO-225 as a thing to decide once rather than twice.
 `fixture.mp(args)` runs the client against the same root; `oracle(args, tmp)` runs the pre-daemon binary against **the same** root, so a config path in the output is the same string on both sides and the comparison stays literal instead of normalised.
 `stop` kills the daemon and waits for it to be gone, and `Drop` does the same, so a panicking test leaks nothing.

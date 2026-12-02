@@ -169,21 +169,121 @@
 //! ends there and not after the last recipient's upload:
 //! `crate::send`'s `a_login_taken_with_every_recipient_refused_resets_the_count`
 //! and `an_smtp_login_answered_ends_the_mark_before_the_last_recipient`),
-//! when no login is attempted with its identity and secret any more
-//! (`a_replaced_password_drops_its_row`), and when the daemon restarts. A new
-//! secret has no row, so it is asked at once.
+//! and when no login is attempted with its identity and secret any more
+//! (`a_replaced_password_drops_its_row`). A new secret has no row, so it is
+//! asked at once.
 //!
-//! # A restart forgets
+//! # A restart keeps the list
 //!
-//! The list lives in the daemon's memory only, so a restart forgets every
-//! hold and every count, and its first contact with a wrong password costs
-//! up to three logins again, one per task that dials (the sync tick, the IDLE
-//! watcher, the outbox drain). A profile daemon stops a minute after its last
-//! client and starts with the next command, so it asks the server again at
-//! every start, up to three logins each time, however often the server
-//! refused the password before; the default profile's daemon does not stop
-//! when idle, so only a manual restart or a reinstall forgets its holds. The
-//! list is not kept on disk.
+//! The daemon keeps the list in `<data_dir>/login-holds.json` ([`keep`],
+//! `holds_file`, PERSO-309), so the daemon that starts next holds a refused
+//! password for what is left of its hold and counts the next refusal as the
+//! next step, where a restart would otherwise send the password up to three
+//! times again, one per task that dials, and a profile daemon, which stops a
+//! minute after its last client, at every start
+//! (`a_refused_password_is_held_by_the_next_daemon_of_the_data_directory`,
+//! `the_step_of_a_hold_survives_a_restart`, and end to end
+//! `tests/daemon_diagnostics.rs`'s
+//! `a_restarted_daemon_does_not_send_the_refused_password_again`). A row
+//! reaches the file under the lock that changed it, and leaves it when it
+//! ends in the list (`a_login_the_server_took_leaves_nothing_for_the_next_daemon`,
+//! `a_changed_password_drops_its_row_from_the_file`); the health check
+//! reports the refusal from the first moment of the next daemon, before any
+//! dial.
+//!
+//! - The file is one per data directory, which a profile has to itself, so
+//!   a profile's daemon and the default one never read each other's holds,
+//!   an account both configure included
+//!   (`two_data_directories_and_two_users_keep_their_holds_apart`). It is
+//!   not in a store: a row is a user name and a secret that two accounts may
+//!   share, and a store is one account's and is deleted and rebuilt.
+//! - No secret is in it. The list compares, and the file keeps,
+//!   HMAC-SHA256 of the secret under 32 random bytes that only the active
+//!   secrets backend holds ([`KEY_SECRET`]), so testing a guess against the
+//!   file takes what reading the password itself takes: the machine's ID
+//!   and the user for the encrypted file, the unlocked keyring for the
+//!   keyring, where a key derived from the machine alone would make the
+//!   file the first thing on disk a password can be guessed from
+//!   (`the_file_holds_no_secret_and_no_unkeyed_hash_of_one`,
+//!   `the_key_is_random_and_of_the_secrets_backend_alone`, and end to end
+//!   `a_kept_refusal_is_keyed_by_a_key_the_secrets_backend_holds`). The
+//!   daemon reads the key at [`keep`], and a backend that holds none gets
+//!   one with the first row that is kept, so a daemon that meets no refusal
+//!   stores nothing (`the_first_kept_row_puts_the_key_into_the_secrets_backend`).
+//!   A backend that lost its key while no daemon held it (a reboot with
+//!   the kernel keyring, a secrets file that no longer decrypts) leaves a
+//!   file written under another key, which holds nothing and is removed at
+//!   that start (`a_file_written_under_another_key_holds_nothing_here`);
+//!   one that cannot be read, or takes no key, leaves the list in memory.
+//!   `mp config reset-secrets` empties the backend under the running
+//!   daemon, which holds the key: the list stays as it is, and the key goes
+//!   back with the next row that is kept, at once when the list holds one,
+//!   after a reset that failed on a file it could not remove too, so with
+//!   the encrypted-file backend, while a row is held, every reset that ran
+//!   is followed by a secrets file whose one entry is the key (the keyring
+//!   is not emptied by a reset and keeps its key); a reset refused for its
+//!   parameters does nothing
+//!   ([`secrets_reset`],
+//!   `a_reset_of_the_secrets_puts_the_key_back_for_the_rows_the_list_holds`,
+//!   `a_reset_of_the_secrets_does_not_wait_for_the_retry_of_a_save_that_failed`,
+//!   and end to end the `a_refusal_..._reset_...` and `..._reset_...`
+//!   tests of `tests/daemon_diagnostics.rs`). A daemon whose secrets file
+//!   did not decrypt opened no backend and holds its list in memory until
+//!   that reset, which keeps it under the key the process has hashed under
+//!   since its first login, whichever login that was
+//!   (`a_key_made_before_the_list_was_kept_is_taken_by_a_backend_that_holds_none`,
+//!   `the_rows_of_a_list_kept_late_reach_the_file`).
+//! - The file tells the end of a hold on the wall clock and the list counts
+//!   on the monotonic one. At a start a hold runs for the time the file
+//!   leaves it, and for the length of its step at most. A wall clock set
+//!   back while no daemon ran therefore holds a password for one step from
+//!   the first start after it and no longer: that start tells the file the
+//!   end the hold has now, so the starts after it go on from what is left
+//!   of that step. A hold that ended is held again by a clock set back to
+//!   before its end, for what is then left of it and a step at most; a row
+//!   written again after its hold ended keeps the time the hold ended, so
+//!   the write does not move that end forward. One set forward ends a hold
+//!   early, at the cost of one login
+//!   (`a_wall_clock_set_back_holds_a_password_no_longer_than_its_step`,
+//!   `a_hold_cut_to_its_step_is_not_started_again_by_the_next_start`,
+//!   `a_row_written_again_after_its_hold_ended_is_not_held_again_by_a_clock_set_back`).
+//!   A dial's in-flight mark is not kept.
+//! - A file that cannot be read, is no list or was written under another
+//!   key is logged and starts the daemon with no row, and a save that fails
+//!   is logged once and tried again [`SAVE_RETRY`] later, the list holding
+//!   on in memory (`a_holds_file_that_cannot_be_read_starts_with_no_holds`,
+//!   `a_save_that_failed_is_tried_again_later`).
+//! - Two daemons may share a data directory for a moment, one stopping
+//!   while the next starts: a save changes only the rows its list changed,
+//!   under a lock beside the file
+//!   (`two_daemons_of_one_data_directory_keep_each_others_rows`,
+//!   `saves_at_once_neither_break_the_file_nor_drop_a_row`). Only an answer
+//!   of the server writes a whole row, a refusal or a login it did not
+//!   answer, and only a login it took or a password replaced ends one. What
+//!   a list learns otherwise (another login presents the password, the user
+//!   ended the hold, the hold was cut at the start) is told to a row the
+//!   file still has, its logins and an earlier end of the same step, so a
+//!   row the other daemon ended is not written back and a step it recorded
+//!   stays (`a_row_one_daemon_ended_is_not_written_back_by_the_other`,
+//!   `a_row_the_other_daemon_stepped_keeps_its_step_and_takes_the_logins`).
+//! - A row whose hold ended more than [`FORGOTTEN_AFTER`] ago is dropped at
+//!   a start: a login no daemon attempts any more (an account removed from
+//!   the configuration) would keep its row for good
+//!   (`a_row_no_daemon_touched_for_a_month_is_forgotten`).
+//!
+//! Only the daemon keeps its list, and from one of three moments, each a
+//! call of [`keep`] that finds a secrets backend open: its start, the
+//! reload that brings it its first configuration
+//! (`a_daemon_configured_after_its_start_keeps_its_refusals`), and a
+//! `config.reset_secrets` that ran, which is where a daemon that started
+//! over a secrets file it could not decrypt begins. A backend
+//! that some other method opens on the way (a password stored, a
+//! credentials read) starts nothing: the list stays in memory until the
+//! next of those three. A process that never calls [`keep`] holds its list
+//! in memory under a random key of its own, and so does a unit test of this
+//! crate, in which [`keep`] does nothing: its list is every test's, and
+//! the paths a test sets are of its own thread
+//! (`the_list_of_a_test_process_is_never_kept`).
 //!
 //! # What the clients read
 //!
@@ -194,15 +294,25 @@
 //! (`a_dial_in_flight_holds_the_others_of_its_row`). `config.probe` dials
 //! past the gate: a probe is the user asking the server.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
+use anyhow::Context;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use hmac::{Hmac, Mac};
+use log::{debug, info, warn};
 use mp_protocol::account::RejectedLogin;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 
 use crate::config::{AccountConfig, AuthMethod, ServerLogin};
+use crate::secrets::SecretsBackend;
+
+mod holds_file;
 
 /// How long a password refused once in a row is held.
 pub const FIRST_HOLD: Duration = Duration::from_secs(2 * 60);
@@ -213,6 +323,113 @@ pub const SECOND_HOLD: Duration = Duration::from_secs(10 * 60);
 /// How long a password refused three times or more in a row is held, and a
 /// Graph sign-in from its first refusal.
 pub const LONG_HOLD: Duration = Duration::from_secs(60 * 60);
+
+/// The file name of the kept list under the data directory.
+pub const HOLDS_FILE: &str = "login-holds.json";
+
+/// `<data_dir>/login-holds.json`.
+pub fn holds_path() -> PathBuf {
+    crate::config::mailypoppins_data_dir().join(HOLDS_FILE)
+}
+
+/// How long after its hold ended a row of the file is still taken up by a
+/// daemon that starts. A row nothing stepped, took or replaced for this long
+/// is of a login no daemon has attempted since (an account removed from the
+/// configuration, or no daemon run at all), and without this it would stay
+/// in the file for good.
+pub const FORGOTTEN_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Keep the list in [`holds_path`] from here on, and take up the rows the
+/// daemon before this one left there. The daemon calls it once its secrets
+/// backend is open, at its start and at a configuration that opens one, and
+/// before the dials that follow; a call after the list is kept does
+/// nothing, and a process that never calls it holds its list in memory
+/// only.
+///
+/// The key the secrets are hashed under is read from the secrets backend
+/// here ([`KEY_SECRET`]). A backend that holds none yet gets one with the
+/// first row that is kept, and one that cannot be read leaves the list in
+/// memory, logged once: no start fails over the list. A file that cannot be
+/// read, or was written under another key, is logged and starts the daemon
+/// with no row.
+///
+/// A login may have asked the gate before any backend could be asked, which
+/// fixed a key of this process's own ([`key`]): a Graph account does at its
+/// first tick, token cache or none, in a daemon whose secrets file does not
+/// decrypt. A backend that holds no key takes that one, and the rows
+/// recorded under it reach the file ([`Key::home`]); one that holds another
+/// leaves the list in memory until the daemon's next start.
+///
+/// It does nothing in a unit test of this crate. The list of a test
+/// process is the one of every test in it, and the daemon calls this on a
+/// blocking thread ([`crate::daemon::config::login_gate_task`]), where the
+/// paths a test set for its own thread do not hold: a test that swaps a
+/// configuration in process would keep the rows of every test in the user's
+/// own data directory and put the key into the user's own secrets. A test
+/// of the kept list builds its own [`Refusals`] over a path and a backend
+/// of its own ([`Refusals::keep_at`]), and the daemon tests run the built
+/// binary (`the_list_of_a_test_process_is_never_kept`).
+pub fn keep() {
+    if cfg!(test) {
+        return;
+    }
+    if refusals().keeping.is_some() {
+        return;
+    }
+    if crate::secrets::active_backend().is_none() {
+        debug!("[login-gate] no secrets backend is open: the refused logins are in memory");
+        return;
+    }
+    let key = KEY.get_or_init(|| Key::kept_in(&ProcessSecrets));
+    let store = match key.home(&ProcessSecrets) {
+        Ok(store) => store,
+        Err(why) => {
+            // Once per reason, not at every reload and reset that asks.
+            static TOLD: Mutex<Option<String>> = Mutex::new(None);
+            let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+            if told.as_ref() != Some(&why) {
+                warn!("[login-gate] the refused logins are kept in memory only: {why}");
+                *told = Some(why);
+            }
+            return;
+        }
+    };
+    let mut list = refusals();
+    if list.keeping.is_some() {
+        // Another call kept it meanwhile.
+        return;
+    }
+    list.keep_at(holds_path(), Instant::now(), SystemTime::now());
+    if let (true, Some(keeping)) = (store, &mut list.keeping) {
+        keeping.secrets = Some(Box::new(ProcessSecrets));
+    }
+}
+
+/// The secrets backend was emptied under the running daemon
+/// (`config.reset_secrets`), and the key of the list went with what it held.
+///
+/// The reset changes nothing about what a server refused, so the list stays
+/// as it is, in memory and in its file: a password stored again after it
+/// keeps its count, and another one ends its row as any replaced password
+/// does. The key is put back into the backend with the next row that is
+/// kept, and at once when the list holds a row, so the daemon that starts
+/// next reads the file; a list with no row puts nothing back. A daemon whose
+/// backend opened only with the reset, over a secrets file it could not
+/// decrypt, keeps its list from here on, whatever login asked the gate
+/// before ([`keep`]).
+///
+/// The daemon calls it after every `config.reset_secrets` that ran, one
+/// that failed on a file it could not remove included, since the secrets
+/// file is the first thing a reset removes; a reset refused for its
+/// parameters removed nothing and does not get here. With the
+/// encrypted-file backend, while the list holds a row, each reset that ran
+/// is therefore followed at once by a new secrets file whose one entry is
+/// the key; a reset does not empty the keyring, which keeps its key.
+/// Nothing in a unit test, whose list is never kept ([`keep`]).
+pub fn secrets_reset() {
+    keep();
+    refusals().rearm(Box::new(ProcessSecrets));
+}
 
 /// How long a dial of a login may wait for the server's answer before it is
 /// given up on as no answer, which is no refusal (PERSO-296), but counts as a
@@ -241,11 +458,17 @@ const MARK_LIFETIME: Duration = Duration::from_secs(LOGIN_DEADLINE.as_secs() + 2
 /// first refusal, since `invalid_grant` says the refresh token is revoked or
 /// expired and asking again sooner cannot change the answer.
 pub fn hold(login: &Login, in_a_row: u32) -> Duration {
-    match (login, in_a_row) {
-        (Login::Graph(_), _) => LONG_HOLD,
-        (_, 0 | 1) => FIRST_HOLD,
-        (_, 2) => SECOND_HOLD,
-        _ => LONG_HOLD,
+    hold_of(matches!(login, Login::Graph(_)), in_a_row)
+}
+
+/// [`hold`] of a row, which knows of its logins only whether they are a
+/// sign-in.
+fn hold_of(sign_in: bool, in_a_row: u32) -> Duration {
+    match (sign_in, in_a_row) {
+        (true, _) => LONG_HOLD,
+        (false, 0 | 1) => FIRST_HOLD,
+        (false, 2) => SECOND_HOLD,
+        (false, _) => LONG_HOLD,
     }
 }
 
@@ -772,19 +995,197 @@ pub(crate) fn record(login: &Login, secret: &str, rejected: &LoginRejected) -> L
     refusals().record(login.clone(), fingerprint(secret), rejected, Instant::now())
 }
 
-/// The refused secret, as the list compares it: never the secret itself.
+/// The refused secret, as the list compares it and as its file keeps it:
+/// never the secret itself, and a hash no guess can be tested against
+/// without [`key`], which only the secrets backend holds.
 fn fingerprint(secret: &str) -> [u8; 32] {
-    Sha256::digest(secret.as_bytes()).into()
+    keyed(&key().bytes, secret)
 }
 
-fn refusals() -> MutexGuard<'static, Refusals> {
+/// HMAC-SHA256 of `text` under `key`.
+fn keyed(key: &[u8; 32], text: &str) -> [u8; 32] {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes a key of any length");
+    mac.update(text.as_bytes());
+    mac.finalize().into_bytes().into()
+}
+
+/// The name the key is kept under in the secrets backend, as base64. No
+/// account's password can be stored under it: those are
+/// `imap-password-<account>` and `smtp-password-<account>`.
+const KEY_SECRET: &str = "login-gate-key";
+
+/// What this process hashes every secret under: 32 random bytes.
+struct Key {
+    bytes: [u8; 32],
+    origin: KeyOrigin,
+}
+
+/// Where a [`Key`] is from, which says whether a later daemon can have it.
+enum KeyOrigin {
+    /// The secrets backend held it: the key of the daemons before this one.
+    Stored,
+    /// The secrets backend held none, so this process made it; it is put
+    /// there before the first row hashed under it reaches the file
+    /// ([`store_key`]).
+    New,
+    /// This process made it for a login that asked the gate before any
+    /// secrets backend could be asked ([`key`]). A backend that holds no key
+    /// takes it as it takes a [`KeyOrigin::New`] one ([`Key::home`]).
+    Early,
+    /// This process's alone, with the reason, so no later daemon could read
+    /// a list kept under it and the list stays in memory.
+    Unkept(String),
+}
+
+impl Key {
+    /// The key `secrets` holds, a new one when it holds none, or one of this
+    /// process alone when it cannot be read.
+    fn kept_in(secrets: &dyn SecretsBackend) -> Self {
+        match stored_key(secrets) {
+            Ok(Some(bytes)) => Self {
+                bytes,
+                origin: KeyOrigin::Stored,
+            },
+            Ok(None) => Self {
+                bytes: rand::random(),
+                origin: KeyOrigin::New,
+            },
+            Err(e) => Self {
+                bytes: rand::random(),
+                origin: KeyOrigin::Unkept(format!("{e:#}")),
+            },
+        }
+    }
+
+    /// Whether a list hashed under the key can be kept, `secrets` being the
+    /// backend: `Ok(false)` when it holds the key, `Ok(true)` when it holds
+    /// none and is given this one with the first row that is kept, and the
+    /// reason when the list stays in memory.
+    ///
+    /// A key made before the backend could be asked is asked about here, at
+    /// every call: a backend that holds none takes it, so a list is kept
+    /// whatever login asked the gate first, and one that holds another key
+    /// cannot, since this process hashed under its own and the file of that
+    /// other key is another daemon's to read.
+    fn home(&self, secrets: &dyn SecretsBackend) -> Result<bool, String> {
+        match &self.origin {
+            KeyOrigin::Stored => Ok(false),
+            KeyOrigin::New => Ok(true),
+            KeyOrigin::Unkept(why) => Err(why.clone()),
+            KeyOrigin::Early => match stored_key(secrets) {
+                Ok(None) => Ok(true),
+                Ok(Some(stored)) if stored == self.bytes => Ok(false),
+                Ok(Some(_)) => Err(
+                    "a login was attempted before the secrets backend was open, and the \
+                     backend holds another key than the one made for that login"
+                        .into(),
+                ),
+                Err(e) => Err(format!("{e:#}")),
+            },
+        }
+    }
+}
+
+/// The key `secrets` holds for the list, `None` when it holds none or holds
+/// under the name what is no key, which the next [`store_key`] replaces.
+fn stored_key(secrets: &dyn SecretsBackend) -> anyhow::Result<Option<[u8; 32]>> {
+    match secrets.get(KEY_SECRET) {
+        Ok(text) => {
+            let key = BASE64
+                .decode(text.trim())
+                .ok()
+                .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
+            if key.is_none() {
+                warn!("[login-gate] the secrets backend holds no key under '{KEY_SECRET}'");
+            }
+            Ok(key)
+        }
+        Err(e) if crate::secrets::is_missing(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Put `key` into `secrets` for the daemons after this one. A key another
+/// daemon put there meanwhile stays, and is an error: this process hashed
+/// under its own, so what it would write no later daemon could read.
+fn store_key(secrets: &dyn SecretsBackend, key: &[u8; 32]) -> anyhow::Result<()> {
+    match stored_key(secrets)? {
+        Some(stored) if stored == *key => Ok(()),
+        Some(_) => anyhow::bail!(
+            "another daemon put another key into the secrets backend since this one started"
+        ),
+        None => secrets.set(KEY_SECRET, &BASE64.encode(key)),
+    }
+}
+
+/// The secrets backend this process opened.
+struct ProcessSecrets;
+
+impl SecretsBackend for ProcessSecrets {
+    fn get(&self, key: &str) -> anyhow::Result<String> {
+        crate::config::get_secret(key)
+    }
+
+    fn set(&self, key: &str, value: &str) -> anyhow::Result<()> {
+        crate::config::set_secret(key, value)
+    }
+
+    fn delete(&self, key: &str) -> anyhow::Result<()> {
+        crate::secrets::delete(key)
+    }
+}
+
+static KEY: OnceLock<Key> = OnceLock::new();
+
+/// The key of this process: the one [`keep`] read from the secrets backend
+/// or made for it, and in a process that hashes a secret before that, a
+/// test or a daemon whose backend was not open at its first login, a random
+/// one made here, which [`keep`] takes for the list's if the backend holds
+/// none when it is asked.
+fn key() -> &'static Key {
+    KEY.get_or_init(|| Key {
+        bytes: rand::random(),
+        origin: KeyOrigin::Early,
+    })
+}
+
+fn refusals() -> Locked<'static> {
     static REFUSALS: OnceLock<Mutex<Refusals>> = OnceLock::new();
-    // A panic while the lock was held cannot leave the maps half written:
-    // every critical section leaves them consistent between its writes.
-    REFUSALS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    Locked::of(REFUSALS.get_or_init(Mutex::default))
+}
+
+/// The list, locked. What its holder changed is in the list's file by the
+/// time the lock is let go ([`Refusals::save`]), so no caller can change the
+/// list and leave the file behind.
+struct Locked<'a>(MutexGuard<'a, Refusals>);
+
+impl<'a> Locked<'a> {
+    fn of(list: &'a Mutex<Refusals>) -> Self {
+        // A panic while the lock was held cannot leave the maps half
+        // written: every critical section leaves them consistent between
+        // its writes.
+        Self(list.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl Deref for Locked<'_> {
+    type Target = Refusals;
+
+    fn deref(&self) -> &Refusals {
+        &self.0
+    }
+}
+
+impl DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut Refusals {
+        &mut self.0
+    }
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        self.0.save(Instant::now(), SystemTime::now());
+    }
 }
 
 /// What a refused secret is kept under: the login identity and the secret,
@@ -878,7 +1279,39 @@ struct Refusals {
     seen: HashMap<Login, [u8; 32]>,
     next_entry: u64,
     next_mark: u64,
+    /// The file the list is kept in, `None` for a list held in memory only.
+    keeping: Option<Keeping>,
 }
+
+/// The file a list is kept in ([`holds_file`]), and what of the list the
+/// file does not tell yet.
+struct Keeping {
+    path: PathBuf,
+    /// The rows the server's answers moved since the last save: stepped by
+    /// a refusal or a login it did not answer, or ended. A save writes these
+    /// whole, or ends them, whatever the file tells of them.
+    changed: HashSet<RowKey>,
+    /// The rows this list learnt something else about since the last save:
+    /// another set of logins presents the secret, the user ended the hold,
+    /// or the hold was cut to its step at the start. A save tells that to a
+    /// row the file still has and writes none back: another daemon of the
+    /// data directory may have ended the row on a login the server took.
+    amended: HashSet<RowKey>,
+    /// The file was no list this daemon reads when it started, so the next
+    /// save replaces the whole of it.
+    replace: bool,
+    /// Where the key is put before the next row hashed under it reaches
+    /// the file: the secrets backend that held none when the daemon started,
+    /// or was emptied since ([`Refusals::rearm`]). `None` once the key is
+    /// there.
+    secrets: Option<Box<dyn SecretsBackend>>,
+    /// The last save's failure and when it is tried again: logged once, and
+    /// not met again by every dial in between.
+    failed: Option<(String, Instant)>,
+}
+
+/// How long after a save that failed the next one is tried.
+const SAVE_RETRY: Duration = Duration::from_secs(30);
 
 impl Refusals {
     /// Note that `login` is attempted with `secret`, and drop the rows no
@@ -888,13 +1321,31 @@ impl Refusals {
         if self.seen.get(login) == Some(secret) {
             return;
         }
-        self.seen.insert(login.clone(), *secret);
+        let previous = self.seen.insert(login.clone(), *secret);
+        // A row is kept with the logins that present it: the one this login
+        // presented, which may end below, and the one it presents now.
+        let presented = previous.map(|previous| RowKey::of(login, &previous));
+        for key in presented.into_iter().chain([RowKey::of(login, secret)]) {
+            if self.rows.contains_key(&key) {
+                self.amended(key);
+            }
+        }
         let live: Vec<RowKey> = self
             .seen
             .iter()
             .map(|(seen, secret)| RowKey::of(seen, secret))
             .collect();
-        self.rows.retain(|key, _| live.contains(key));
+        let mut dropped = Vec::new();
+        self.rows.retain(|key, _| {
+            let presented = live.contains(key);
+            if !presented {
+                dropped.push(key.clone());
+            }
+            presented
+        });
+        for key in dropped {
+            self.changed(key);
+        }
     }
 
     /// The answer the gate gives a `login` with `secret` at `now`, if the hold
@@ -989,7 +1440,8 @@ impl Refusals {
         if let Some(row) = previous.filter(|row| row.holds(now)) {
             return row.entry;
         }
-        let in_a_row = previous.map_or(1, |row| row.in_a_row + 1);
+        // Saturating, since the count may come from a file anyone wrote.
+        let in_a_row = previous.map_or(1, |row| row.in_a_row.saturating_add(1));
         let unanswered = answer.is_none();
         let (refused_at, answer) = match (answer, previous) {
             (Some(answer), _) => (login.kind(), answer.to_string()),
@@ -1007,7 +1459,8 @@ impl Refusals {
             in_flight: previous.and_then(|row| row.in_flight),
         };
         self.next_entry += 1;
-        self.rows.insert(key, row);
+        self.rows.insert(key.clone(), row);
+        self.changed(key);
         self.next_entry
     }
 
@@ -1039,9 +1492,11 @@ impl Refusals {
         let Some(secret) = stored.or_else(|| self.seen.get(login).copied()) else {
             return;
         };
-        if let Some(row) = self.rows.get_mut(&RowKey::of(login, &secret)) {
+        let key = RowKey::of(login, &secret);
+        if let Some(row) = self.rows.get_mut(&key) {
             row.until = row.until.min(now);
             row.in_flight = None;
+            self.amended(key);
         }
     }
 
@@ -1049,7 +1504,10 @@ impl Refusals {
     /// every login that shares it.
     fn accept(&mut self, login: &Login, secret: &[u8; 32]) {
         self.see(login, secret);
-        self.rows.remove(&RowKey::of(login, secret));
+        let key = RowKey::of(login, secret);
+        if self.rows.remove(&key).is_some() {
+            self.changed(key);
+        }
     }
 
     fn holds(&self, login: &Login, now: Instant) -> bool {
@@ -1058,11 +1516,249 @@ impl Refusals {
             .and_then(|secret| self.rows.get(&RowKey::of(login, secret)))
             .is_some_and(|row| row.holds(now))
     }
+
+    /// Note that the server's answer moved the row of `key`, stepped or
+    /// ended, which the next save writes to the list's file.
+    fn changed(&mut self, key: RowKey) {
+        if let Some(keeping) = &mut self.keeping {
+            keeping.changed.insert(key);
+        }
+    }
+
+    /// Note that the row of `key` has other logins or an earlier end than
+    /// the list's file tells, which the next save tells a row the file
+    /// still has.
+    fn amended(&mut self, key: RowKey) {
+        if let Some(keeping) = &mut self.keeping {
+            keeping.amended.insert(key);
+        }
+    }
+
+    /// Keep the list in `path` from here on, and take up the rows it holds
+    /// at `now`, `wall` on the wall clock: what [`keep`] does. A list that
+    /// was not kept until now may hold rows of its own, recorded since the
+    /// process started: they are the newer word on their logins, and reach
+    /// the file with the save that follows. They were hashed under a key
+    /// made before any secrets backend could be asked, and a file this list
+    /// can read under that key is one it wrote itself, after this call, so
+    /// none of them is of a user and secret the file holds a row of. Only a
+    /// login whose whole exchange with the server fell between [`keep`]
+    /// reading a stored key and this call would be, and the file's row then
+    /// stands for it.
+    ///
+    /// The file tells the end of a hold on the wall clock, the one clock two
+    /// daemons share, and the list counts on the monotonic one. A hold with
+    /// time left runs for that time, and for the length of its step at most:
+    /// a wall clock set back while no daemon ran would otherwise hold the
+    /// password for the stretch it went back. A hold cut so is saved with
+    /// the end it has now. A hold that ended keeps its
+    /// row and its count, so the next refusal is the next step, unless it
+    /// ended more than [`FORGOTTEN_AFTER`] ago.
+    ///
+    /// Answers how many rows it took up from the file, which it logs.
+    fn keep_at(&mut self, path: PathBuf, now: Instant, wall: SystemTime) -> usize {
+        let mut keeping = Keeping {
+            path,
+            changed: HashSet::new(),
+            amended: HashSet::new(),
+            replace: false,
+            secrets: None,
+            failed: None,
+        };
+        // What the server answered this process before the list was kept.
+        keeping.changed.extend(self.rows.keys().cloned());
+        // The rows of the file that reached the list.
+        let mut read = Vec::new();
+        match holds_file::read(&keeping.path, &key().bytes) {
+            Ok(rows) => {
+                for kept in rows {
+                    let left = match kept.until.duration_since(wall) {
+                        Ok(left) => {
+                            let step = hold_of(kept.key.sign_in, kept.in_a_row);
+                            if left > step {
+                                // The file is told the end the hold has
+                                // now, or every start after this one would
+                                // cut it again and hold a step of its own.
+                                keeping.amended.insert(kept.key.clone());
+                            }
+                            left.min(step)
+                        }
+                        Err(ended) if ended.duration() > FORGOTTEN_AFTER => {
+                            keeping.changed.insert(kept.key);
+                            continue;
+                        }
+                        Err(_) => Duration::ZERO,
+                    };
+                    for login in kept.logins {
+                        // A login attempted since the start presents what
+                        // it was attempted with.
+                        self.seen.entry(login).or_insert(kept.key.secret);
+                    }
+                    read.push(kept.key.clone());
+                    self.next_entry += 1;
+                    let row = Row {
+                        until: now + left,
+                        in_a_row: kept.in_a_row,
+                        entry: self.next_entry,
+                        refused_at: kept.refused_at,
+                        answer: kept.answer,
+                        unanswered: kept.unanswered,
+                        in_flight: None,
+                    };
+                    self.rows.insert(kept.key, row);
+                }
+            }
+            Err(e) => {
+                warn!("[login-gate] starting with no refused logins: {e:#}");
+                keeping.replace = true;
+            }
+        }
+        // A row is one a login presents ([`Refusals::see`]); a file that
+        // names none for a row, or one login for two, tells a row nothing
+        // would ever end.
+        let live: Vec<RowKey> = self
+            .seen
+            .iter()
+            .map(|(seen, secret)| RowKey::of(seen, secret))
+            .collect();
+        self.rows.retain(|key, _| {
+            let presented = live.contains(key);
+            if !presented {
+                keeping.changed.insert(key.clone());
+            }
+            presented
+        });
+        // Not the rows the list recorded itself before it was kept, nor a
+        // row of the file no login presents.
+        let taken = read
+            .iter()
+            .filter(|key| self.rows.contains_key(key))
+            .count();
+        if taken > 0 {
+            info!(
+                "[login-gate] took up {taken} refused login(s) from {}",
+                keeping.path.display()
+            );
+        }
+        self.keeping = Some(keeping);
+        taken
+    }
+
+    /// `secrets` may hold the key no longer: it is put there again before
+    /// the next row reaches the file, and by the save that follows when the
+    /// list holds a row, each of which is told to the file again as it is.
+    /// Nothing for a list held in memory only.
+    fn rearm(&mut self, secrets: Box<dyn SecretsBackend>) {
+        let Some(keeping) = &mut self.keeping else {
+            return;
+        };
+        keeping.secrets = Some(secrets);
+        keeping.amended.extend(self.rows.keys().cloned());
+        // The reset's own save is not put off by one that failed before it.
+        keeping.failed = None;
+    }
+
+    /// Tell the list's file what changed since the last save, at `now`,
+    /// `wall` on the wall clock: nothing for a list held in memory only, and
+    /// nothing when nothing changed, which is nearly every call. A row the
+    /// server's answer moved is written whole or ended; one this list only
+    /// learnt something else about is told to the file's row, if it still
+    /// has one ([`holds_file::update`]).
+    ///
+    /// A save that fails is logged and tried again by the next one; the list
+    /// holds on in memory as it did before it was kept.
+    fn save(&mut self, now: Instant, wall: SystemTime) {
+        let Self {
+            keeping: Some(keeping),
+            rows,
+            seen,
+            ..
+        } = self
+        else {
+            return;
+        };
+        if keeping.changed.is_empty() && keeping.amended.is_empty() && !keeping.replace {
+            return;
+        }
+        if matches!(&keeping.failed, Some((_, again)) if now < *again) {
+            return;
+        }
+        // A key no daemon after this one can read keeps nothing, so it is
+        // in the secrets backend before a row hashed under it is written.
+        let stored = match &keeping.secrets {
+            Some(secrets) if !rows.is_empty() => store_key(secrets.as_ref(), &key().bytes)
+                .context("the key of the refused logins is not in the secrets backend"),
+            _ => Ok(()),
+        };
+        if stored.is_ok() && !rows.is_empty() {
+            keeping.secrets = None;
+        }
+        let saved = stored.and_then(|()| loop {
+            let list = rows
+                .iter()
+                .filter(|(key, _)| {
+                    keeping.replace
+                        || keeping.changed.contains(key)
+                        || keeping.amended.contains(key)
+                })
+                .map(|(key, row)| holds_file::Kept {
+                    key: key.clone(),
+                    in_a_row: row.in_a_row,
+                    // A hold that ended is told at the time it ended, so a
+                    // wall clock set back later does not start it again.
+                    until: match row.until.checked_duration_since(now) {
+                        Some(left) => wall + left,
+                        None => wall
+                            .checked_sub(now.duration_since(row.until))
+                            .unwrap_or(SystemTime::UNIX_EPOCH),
+                    },
+                    refused_at: row.refused_at,
+                    answer: row.answer.clone(),
+                    unanswered: row.unanswered,
+                    logins: seen
+                        .iter()
+                        .filter(|(login, secret)| RowKey::of(login, secret) == *key)
+                        .map(|(login, _)| login.clone())
+                        .collect(),
+                })
+                .collect();
+            let update = holds_file::Update {
+                replace: keeping.replace,
+                list,
+                changed: &keeping.changed,
+            };
+            match holds_file::update(&keeping.path, &key().bytes, update) {
+                // The file stopped being a list while the daemon ran: the
+                // whole list replaces it, as at a start that found it so.
+                Err(e) if !keeping.replace && e.is::<holds_file::NoList>() => {
+                    warn!("[login-gate] replacing the refused logins: {e:#}");
+                    keeping.replace = true;
+                }
+                result => break result,
+            }
+        });
+        match saved {
+            Ok(()) => {
+                keeping.changed.clear();
+                keeping.amended.clear();
+                keeping.replace = false;
+                keeping.failed = None;
+            }
+            Err(e) => {
+                let failure = format!("{e:#}");
+                if !matches!(&keeping.failed, Some((last, _)) if *last == failure) {
+                    warn!("[login-gate] could not keep the refused logins: {failure}");
+                }
+                keeping.failed = Some((failure, now + SAVE_RETRY));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// The IMAP login of `account` on `host`.
     fn imap_of(account: &str, host: &str) -> Login {
@@ -1994,5 +2690,1241 @@ mod tests {
         assert_eq!(Login::of(hines, RejectedLogin::Imap), None);
         assert_eq!(Login::of_mail(notes), None);
         assert_eq!(Login::of_send(notes), None);
+    }
+
+    /// A directory standing for a daemon's data directory, and the file its
+    /// list is kept in.
+    fn holds_file() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(HOLDS_FILE);
+        (dir, file)
+    }
+
+    /// The list of a daemon that starts at `now`, `wall` on the wall clock,
+    /// and keeps its list in `file`.
+    fn kept(file: &std::path::Path, now: Instant, wall: SystemTime) -> Refusals {
+        let mut list = Refusals::default();
+        list.keep_at(file.to_path_buf(), now, wall);
+        list
+    }
+
+    /// How long from `at` the list goes on answering `login` with `secret`
+    /// itself, to the second, with no new refusal.
+    fn still_held(list: &mut Refusals, login: &Login, secret: &str, at: Instant) -> Duration {
+        let mut held = Duration::ZERO;
+        while list
+            .refused(login, &fingerprint(secret), at + held, wall())
+            .is_some()
+        {
+            held += SECOND;
+        }
+        held
+    }
+
+    /// The restart PERSO-309 is about: a password the server refused is not
+    /// sent again by the daemon that starts next over the same data
+    /// directory. Its health check reports the refusal before any dial, the
+    /// hold ends when it would have, and another password is asked at once.
+    #[test]
+    fn a_refused_password_is_held_by_the_next_daemon_of_the_data_directory() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let (wrong, other) = (fingerprint("wrong"), fingerprint("other"));
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.save(now, wall());
+        drop(first);
+
+        let (later, later_wall) = (now + 30 * SECOND, wall() + 30 * SECOND);
+        let mut second = kept(&file, later, later_wall);
+        assert!(
+            second.holds(&imap(), later),
+            "the health check reads the refusal before any dial"
+        );
+        let held = second
+            .refused(&imap(), &wrong, later, later_wall)
+            .expect("the password refused before the restart is not sent again");
+        assert!(held.from_list());
+        let again = chrono::DateTime::<chrono::Local>::from(wall() + FIRST_HOLD)
+            .format("%H:%M")
+            .to_string();
+        assert!(
+            held.to_string().starts_with(&format!(
+                "IMAP login failed: no response: LOGIN failed. (the server refused this \
+                 password earlier and is asked again at {again}, "
+            )),
+            "{held}"
+        );
+        let smtp_held = second
+            .refused(&smtp(), &wrong, later, later_wall)
+            .expect("nor at the account's other login");
+        assert!(
+            smtp_held.to_string().contains("at the IMAP login earlier"),
+            "{smtp_held}"
+        );
+        assert!(second
+            .refused(&imap(), &wrong, now + FIRST_HOLD, wall() + FIRST_HOLD)
+            .is_none());
+        assert!(
+            second.refused(&smtp(), &other, later, later_wall).is_none(),
+            "another password is asked at once"
+        );
+    }
+
+    /// The count of refusals in a row is kept with the hold: a daemon that
+    /// starts within the hold holds for what is left of it, and one that
+    /// starts after it asks the server at once and holds its next refusal at
+    /// the next step.
+    #[test]
+    fn the_step_of_a_hold_survives_a_restart() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let mut first = kept(&file, now, wall());
+        assert_eq!(held_for(&mut first, &imap(), "wrong", now), FIRST_HOLD);
+        let (at, at_wall) = (now + FIRST_HOLD, wall() + FIRST_HOLD);
+        assert_eq!(held_for(&mut first, &imap(), "wrong", at), SECOND_HOLD);
+        first.save(at, at_wall);
+        drop(first);
+
+        let (mid, mid_wall) = (at + 3 * MINUTE, at_wall + 3 * MINUTE);
+        let mut within = kept(&file, mid, mid_wall);
+        assert_eq!(
+            still_held(&mut within, &imap(), "wrong", mid),
+            SECOND_HOLD - 3 * MINUTE
+        );
+        drop(within);
+
+        let day = 24 * 60 * MINUTE;
+        let (late, late_wall) = (at + day, at_wall + day);
+        let mut after = kept(&file, late, late_wall);
+        assert!(!after.holds(&imap(), late));
+        assert!(
+            after
+                .refused(&imap(), &fingerprint("wrong"), late, late_wall)
+                .is_none(),
+            "a hold that ended while no daemon ran holds nothing"
+        );
+        assert_eq!(
+            held_for(&mut after, &imap(), "wrong", late),
+            LONG_HOLD,
+            "the refusal after the restart is the third in a row"
+        );
+    }
+
+    /// A login the server took ends the row in the file too, so the next
+    /// daemon knows neither the hold nor the count, and a list with no row
+    /// leaves no file.
+    #[test]
+    fn a_login_the_server_took_leaves_nothing_for_the_next_daemon() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.record(imap(), wrong, &rejected(&imap()), now + FIRST_HOLD);
+        first.save(now + FIRST_HOLD, wall() + FIRST_HOLD);
+        assert!(file.exists(), "the refusal is in the file");
+        first.accept(&smtp(), &wrong);
+        first.save(now + FIRST_HOLD, wall() + FIRST_HOLD);
+        assert!(!file.exists(), "a list with no row leaves no file");
+        drop(first);
+
+        let (later, later_wall) = (now + FIRST_HOLD + SECOND, wall() + FIRST_HOLD + SECOND);
+        let mut second = kept(&file, later, later_wall);
+        assert!(!second.holds(&imap(), later));
+        assert!(second.refused(&imap(), &wrong, later, later_wall).is_none());
+        assert_eq!(
+            held_for(&mut second, &imap(), "wrong", later),
+            FIRST_HOLD,
+            "the count ended with the row"
+        );
+    }
+
+    /// A password replaced drops its row from the file, whether the login
+    /// first presents the new one to the daemon that recorded the refusal or
+    /// to the one that starts after it.
+    #[test]
+    fn a_changed_password_drops_its_row_from_the_file() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let (wrong, new) = (fingerprint("wrong"), fingerprint("new"));
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.save(now, wall());
+        assert!(file.exists());
+        assert!(first.refused(&imap(), &new, now, wall()).is_none());
+        first.save(now, wall());
+        assert!(!file.exists(), "replaced while the daemon ran");
+
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.save(now, wall());
+        drop(first);
+        let (later, later_wall) = (now + SECOND, wall() + SECOND);
+        let mut second = kept(&file, later, later_wall);
+        assert!(second.holds(&imap(), later));
+        assert!(
+            second.refused(&imap(), &new, later, later_wall).is_none(),
+            "the new password is asked at once"
+        );
+        assert!(!second.holds(&imap(), later));
+        assert!(second.rows.is_empty());
+        second.save(later, later_wall);
+        assert!(!file.exists(), "replaced while no daemon ran");
+    }
+
+    /// The logins a row was attempted at are kept with it, so after a restart
+    /// a password replaced at one login of a shared row leaves the row to
+    /// the login that still presents it.
+    #[test]
+    fn a_row_two_logins_share_is_kept_for_the_one_that_still_presents_it() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let (wrong, new) = (fingerprint("wrong"), fingerprint("new"));
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        assert!(first.refused(&smtp(), &wrong, now, wall()).is_some());
+        first.save(now, wall());
+        drop(first);
+
+        let mut second = kept(&file, now, wall());
+        assert!(second.holds(&smtp(), now));
+        assert!(second.refused(&smtp(), &new, now, wall()).is_none());
+        assert!(
+            second.refused(&imap(), &wrong, now, wall()).is_some(),
+            "the IMAP login still presents the refused password"
+        );
+        assert!(!second.holds(&smtp(), now));
+    }
+
+    /// The file tells the time a hold ends on the wall clock, which may be
+    /// set back while no daemon runs: the next daemon then holds the
+    /// password for the length of its step at most, never for the stretch
+    /// the clock went back.
+    #[test]
+    fn a_wall_clock_set_back_holds_a_password_no_longer_than_its_step() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let day = 24 * 60 * MINUTE;
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), fingerprint("wrong"), &rejected(&imap()), now);
+        first.save(now, wall());
+        drop(first);
+
+        let mut second = kept(&file, now, wall() - day);
+        assert_eq!(still_held(&mut second, &imap(), "wrong", now), FIRST_HOLD);
+        // The file it writes tells the time on its own clock.
+        let (at, at_wall) = (now + FIRST_HOLD, wall() - day + FIRST_HOLD);
+        assert_eq!(held_for(&mut second, &imap(), "wrong", at), SECOND_HOLD);
+        second.save(at, at_wall);
+        drop(second);
+
+        let mut third = kept(&file, at + MINUTE, at_wall + MINUTE);
+        assert_eq!(
+            still_held(&mut third, &imap(), "wrong", at + MINUTE),
+            SECOND_HOLD - MINUTE
+        );
+    }
+
+    /// A file that cannot be read or is no list starts the daemon with no
+    /// holds, and the list works on: its next refusal replaces the file.
+    #[test]
+    fn a_holds_file_that_cannot_be_read_starts_with_no_holds() {
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let broken: [&[u8]; 6] = [
+            b"",
+            b"not a list",
+            b"\x00\xff\xfe",
+            br#"{"version": 99, "rows": []}"#,
+            br#"{"version": 1, "rows": [{"identity": 3}]}"#,
+            br#"["rows"]"#,
+        ];
+        for bytes in broken {
+            let (_dir, file) = holds_file();
+            std::fs::write(&file, bytes).unwrap();
+            let mut list = kept(&file, now, wall());
+            assert!(list.rows.is_empty(), "{bytes:?}");
+            assert!(list.seen.is_empty(), "{bytes:?}");
+            list.save(now, wall());
+            assert!(!file.exists(), "a file that is no list is not left behind");
+
+            list.record(imap(), wrong, &rejected(&imap()), now);
+            list.save(now, wall());
+            let mut next = kept(&file, now, wall());
+            assert!(next.refused(&imap(), &wrong, now, wall()).is_some());
+        }
+
+        // A directory in the file's place can be neither read nor replaced:
+        // the list holds in memory, as it did before it was kept.
+        let (_dir, file) = holds_file();
+        std::fs::create_dir(&file).unwrap();
+        let mut list = kept(&file, now, wall());
+        assert!(list.rows.is_empty());
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.save(now, wall());
+        assert!(list.refused(&imap(), &wrong, now, wall()).is_some());
+        assert!(file.is_dir());
+    }
+
+    /// Each daemon keeps its list in its own data directory, which a profile
+    /// has to itself (`mp_core::profile::root_under`), so the default
+    /// profile's daemon and a profile's never read each other's holds; and
+    /// in one file two users are two rows, as in memory.
+    #[test]
+    fn two_data_directories_and_two_users_keep_their_holds_apart() {
+        let (_main_dir, main) = holds_file();
+        let (_profile_dir, profile) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let bob = as_user(imap_of("work", "imap.work.test"), "bob@example.com");
+
+        let mut list = kept(&main, now, wall());
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.record(bob.clone(), wrong, &rejected(&bob), now);
+        list.save(now, wall());
+        drop(list);
+
+        let mut other = kept(&profile, now, wall());
+        assert!(other.rows.is_empty());
+        assert!(other.refused(&imap(), &wrong, now, wall()).is_none());
+        other.save(now, wall());
+        assert!(!profile.exists());
+
+        let mut list = kept(&main, now, wall());
+        assert_eq!(list.rows.len(), 2);
+        list.accept(&imap(), &wrong);
+        list.save(now, wall());
+        drop(list);
+        let mut list = kept(&main, now, wall());
+        assert!(list.refused(&imap(), &wrong, now, wall()).is_none());
+        assert!(
+            list.refused(&bob, &wrong, now, wall()).is_some(),
+            "the other user's row is its own"
+        );
+
+        let _data_dir = crate::config::test_env::DataDirOverride::set("/var/tmp/mp-holds-of-a");
+        assert_eq!(
+            holds_path(),
+            PathBuf::from("/var/tmp/mp-holds-of-a/login-holds.json")
+        );
+    }
+
+    /// Nothing of a refused secret reaches the file: not the secret, not a
+    /// hash of it anyone can compute from a guess, and the file is the
+    /// user's alone.
+    #[test]
+    fn the_file_holds_no_secret_and_no_unkeyed_hash_of_one() {
+        use base64::Engine;
+        use sha2::Digest;
+
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let password = "correct horse battery staple";
+        let token = "0.AXoA-refresh-token-revoked-yesterday";
+        let graph = Login::Graph("hines".into());
+        let mut list = kept(&file, now, wall());
+        list.record(imap(), fingerprint(password), &rejected(&imap()), now);
+        list.record(graph.clone(), fingerprint(token), &rejected(&graph), now);
+        list.save(now, wall());
+
+        let bytes = std::fs::read(&file).unwrap();
+        let text = String::from_utf8(bytes.clone()).expect("the file is text");
+        for secret in [password, token] {
+            assert!(!text.contains(secret), "{text}");
+            for word in secret.split([' ', '-']).filter(|word| word.len() > 3) {
+                assert!(!text.contains(word), "{word}: {text}");
+            }
+            let plain = sha2::Sha256::digest(secret.as_bytes());
+            let hex: String = plain.iter().map(|byte| format!("{byte:02x}")).collect();
+            let base64 = base64::engine::general_purpose::STANDARD.encode(plain);
+            assert!(!text.to_ascii_lowercase().contains(&hex), "{text}");
+            assert!(!text.contains(&base64), "{text}");
+            assert!(!text.contains(base64.trim_end_matches('=')), "{text}");
+            assert!(
+                !bytes
+                    .windows(plain.len())
+                    .any(|run| run == plain.as_slice()),
+                "{text}"
+            );
+        }
+        assert!(text.contains("alpha@example.com"), "{text}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    /// What the user did about a hold before a restart holds after it: the
+    /// hold stays ended, and the count stays, so a refusal right after is
+    /// the next in the row.
+    #[test]
+    fn a_hold_the_user_ended_stays_ended_after_a_restart_and_keeps_its_count() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.save(now, wall());
+        first.release(&imap(), None, now + SECOND);
+        first.save(now + SECOND, wall() + SECOND);
+        drop(first);
+
+        let (later, later_wall) = (now + 2 * SECOND, wall() + 2 * SECOND);
+        let mut second = kept(&file, later, later_wall);
+        assert!(second.refused(&imap(), &wrong, later, later_wall).is_none());
+        assert_eq!(held_for(&mut second, &imap(), "wrong", later), SECOND_HOLD);
+    }
+
+    /// Every kind of login comes back from the file as the login it was: a
+    /// Graph sign-in with its hour, an EWS and a CalDAV login with the
+    /// password they name, and a step that was a login the server did not
+    /// answer says so after the restart too.
+    #[test]
+    fn every_kind_of_login_and_an_unanswered_step_come_back_from_the_file() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let (wrong, token) = (fingerprint("wrong"), fingerprint("token"));
+        let graph = Login::Graph("hines".into());
+        let ews = ews_of("tum");
+        let caldav = Login::Caldav(
+            ServerLogin {
+                account: "dav".into(),
+                host: "dav.example.test".into(),
+                port: 443,
+                username: "carol".into(),
+            },
+            crate::config::PasswordSource::Smtp,
+        );
+        let mut first = kept(&file, now, wall());
+        first.record(graph.clone(), token, &rejected(&graph), now);
+        first.record(ews.clone(), wrong, &rejected(&ews), now);
+        assert!(first.refused(&imap(), &wrong, now, wall()).is_some());
+        let at = now + FIRST_HOLD;
+        first.unanswered(&imap(), &wrong, None, at);
+        // Another user's row, refused when the first hold of the others ends.
+        first.record(caldav.clone(), wrong, &rejected(&caldav), at);
+        first.save(at, wall() + FIRST_HOLD);
+        drop(first);
+
+        let (later, later_wall) = (at + SECOND, wall() + FIRST_HOLD + SECOND);
+        let mut second = kept(&file, later, later_wall);
+        for login in [&graph, &ews, &caldav, &imap()] {
+            assert!(second.holds(login, later), "{login:?}");
+        }
+        assert!(!second.holds(&smtp(), later));
+        assert_eq!(
+            still_held(&mut second, &graph, "token", now),
+            LONG_HOLD,
+            "a sign-in is held its hour"
+        );
+        let held = second
+            .refused(&ews, &wrong, later, later_wall)
+            .expect("held at the second step");
+        assert!(
+            held.to_string().starts_with(
+                "EWS login failed: no response: LOGIN failed. (the server refused this \
+                 password earlier and has not answered a later login; it is asked again at "
+            ),
+            "{held}"
+        );
+        assert_eq!(
+            still_held(&mut second, &imap(), "wrong", at),
+            SECOND_HOLD,
+            "the unanswered login was the second step"
+        );
+    }
+
+    /// Two daemons run over one data directory for a moment, one stopping
+    /// while the next starts. A save puts in what its own list changed and
+    /// leaves the rest of the file, so neither drops the other's refusal,
+    /// and a row one of them ended is not written back by the other, which
+    /// still holds it.
+    #[test]
+    fn two_daemons_of_one_data_directory_keep_each_others_rows() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let bob = as_user(imap_of("work", "imap.work.test"), "bob@example.com");
+        let mut stopping = kept(&file, now, wall());
+        let mut starting = kept(&file, now, wall());
+        stopping.record(imap(), wrong, &rejected(&imap()), now);
+        stopping.save(now, wall());
+        starting.record(bob.clone(), wrong, &rejected(&bob), now);
+        starting.save(now, wall());
+        drop((stopping, starting));
+
+        let mut stopping = kept(&file, now, wall());
+        let mut starting = kept(&file, now, wall());
+        for list in [&mut stopping, &mut starting] {
+            assert!(list.refused(&imap(), &wrong, now, wall()).is_some());
+            assert!(list.refused(&bob, &wrong, now, wall()).is_some());
+        }
+        stopping.accept(&imap(), &wrong);
+        stopping.save(now, wall());
+        let (at, at_wall) = (now + FIRST_HOLD, wall() + FIRST_HOLD);
+        starting.record(bob.clone(), wrong, &rejected(&bob), at);
+        starting.save(at, at_wall);
+        drop((stopping, starting));
+
+        let mut next = kept(&file, at, at_wall);
+        assert_eq!(next.rows.len(), 1, "the login the server took stays ended");
+        assert!(next.refused(&imap(), &wrong, at, at_wall).is_none());
+        assert_eq!(still_held(&mut next, &bob, "wrong", at), SECOND_HOLD);
+    }
+
+    /// Saves made at once, each by a list of its own over one file, leave a
+    /// file that reads at every moment and holds the last row of each.
+    #[test]
+    fn saves_at_once_neither_break_the_file_nor_drop_a_row() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let users: Vec<Login> = (0..4)
+            .map(|n| as_user(imap(), &format!("user{n}@example.com")))
+            .collect();
+        std::thread::scope(|scope| {
+            for user in &users {
+                let file = &file;
+                scope.spawn(move || {
+                    let mut list = kept(file, now, wall());
+                    for _ in 0..5 {
+                        list.record(user.clone(), wrong, &rejected(user), now);
+                        list.save(now, wall());
+                        holds_file::read(file, &key().bytes).expect("the file reads");
+                        list.accept(user, &wrong);
+                        list.save(now, wall());
+                    }
+                    list.record(user.clone(), wrong, &rejected(user), now);
+                    list.save(now, wall());
+                    // A save that gave up waiting for the others is tried
+                    // again, as the next dial of a daemon does.
+                    list.save(now + SAVE_RETRY, wall() + SAVE_RETRY);
+                });
+            }
+        });
+        let mut next = kept(&file, now, wall());
+        assert_eq!(next.rows.len(), users.len());
+        for user in &users {
+            assert!(
+                next.refused(user, &wrong, now, wall()).is_some(),
+                "{user:?}"
+            );
+        }
+    }
+
+    /// A row written again after its hold ended is kept at the time the
+    /// hold ended, not at the time of the write, so a wall clock set back
+    /// after that does not start the hold again. A hold that ended with no
+    /// write of its row after it is not covered here: the file keeps the
+    /// end it had, and a clock set back to before it holds again for what
+    /// is then left, a step at most.
+    #[test]
+    fn a_row_written_again_after_its_hold_ended_is_not_held_again_by_a_clock_set_back() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.save(now, wall());
+        // The SMTP login presents the password a minute after the hold
+        // ended, which writes the row again.
+        let (at, at_wall) = (now + FIRST_HOLD + MINUTE, wall() + FIRST_HOLD + MINUTE);
+        assert!(first.refused(&smtp(), &wrong, at, at_wall).is_none());
+        first.save(at, at_wall);
+        drop(first);
+
+        let back = at_wall - 30 * SECOND;
+        let mut second = kept(&file, at, back);
+        assert!(second.refused(&imap(), &wrong, at, back).is_none());
+        assert_eq!(held_for(&mut second, &imap(), "wrong", at), SECOND_HOLD);
+    }
+
+    /// A row nothing stepped, took or replaced for [`FORGOTTEN_AFTER`] past
+    /// its hold is of a login no daemon attempts any more, and the daemon
+    /// that starts then drops it from the file; until then it keeps its
+    /// count.
+    #[test]
+    fn a_row_no_daemon_touched_for_a_month_is_forgotten() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.save(now, wall());
+        drop(first);
+
+        let ended = wall() + FIRST_HOLD;
+        let mut within = kept(&file, now, ended + FORGOTTEN_AFTER);
+        assert_eq!(within.rows.len(), 1);
+        assert_eq!(held_for(&mut within, &imap(), "wrong", now), SECOND_HOLD);
+        drop(within);
+
+        let late = ended + FORGOTTEN_AFTER + SECOND;
+        let mut after = kept(&file, now, late);
+        assert!(after.rows.is_empty());
+        assert!(after.seen.is_empty());
+        after.save(now, late);
+        assert!(!file.exists());
+        assert_eq!(held_for(&mut after, &imap(), "wrong", now), FIRST_HOLD);
+    }
+
+    /// The hashes of a file are keyed by the key the secrets backend held
+    /// when it was written, so a data directory copied to another machine,
+    /// or one whose backend lost the key, holds nothing: no row could ever
+    /// match a password, and the first save replaces the file.
+    #[test]
+    fn a_file_written_under_another_key_holds_nothing_here() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let theirs = [7u8; 32];
+        let key = RowKey::of(&imap(), &keyed(&theirs, "wrong"));
+        let update = holds_file::Update {
+            replace: true,
+            list: vec![holds_file::Kept {
+                key: key.clone(),
+                in_a_row: 3,
+                until: wall() + LONG_HOLD,
+                refused_at: RejectedLogin::Imap,
+                answer: "no response: LOGIN failed.".into(),
+                unanswered: false,
+                logins: vec![imap()],
+            }],
+            changed: &HashSet::from([key]),
+        };
+        holds_file::update(&file, &theirs, update).unwrap();
+        assert_eq!(holds_file::read(&file, &theirs).unwrap().len(), 1);
+
+        let mut list = kept(&file, now, wall());
+        assert!(list.rows.is_empty());
+        assert!(!list.holds(&imap(), now));
+        list.save(now, wall());
+        assert!(!file.exists());
+    }
+
+    /// A save that failed is tried again [`SAVE_RETRY`] later and not at
+    /// every dial in between, and what the list changed meanwhile is in the
+    /// file then.
+    #[test]
+    fn a_save_that_failed_is_tried_again_later() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        std::fs::create_dir(&file).unwrap();
+        let mut list = kept(&file, now, wall());
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.save(now, wall());
+        std::fs::remove_dir(&file).unwrap();
+        list.save(now + SECOND, wall() + SECOND);
+        assert!(!file.exists(), "not at the next dial");
+        list.save(now + SAVE_RETRY, wall() + SAVE_RETRY);
+        drop(list);
+
+        let mut next = kept(&file, now + SAVE_RETRY, wall() + SAVE_RETRY);
+        assert_eq!(
+            still_held(&mut next, &imap(), "wrong", now + SAVE_RETRY),
+            FIRST_HOLD - SAVE_RETRY
+        );
+    }
+
+    /// A hold cut to the length of its step at a start is told to the file
+    /// at that start, so the daemons that start after it go on from what is
+    /// left of that one step: a profile daemon, which starts with a command
+    /// and stops a minute after it without a dial, would otherwise find the
+    /// far end in the file at every start and hold a whole step from each.
+    #[test]
+    fn a_hold_cut_to_its_step_is_not_started_again_by_the_next_start() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let day = 24 * 60 * MINUTE;
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.save(now, wall());
+        drop(first);
+
+        // The wall clock is set back a day. The daemon that starts then
+        // dials nothing and stops; `keep` saves as it lets go of the list.
+        let back = wall() - day;
+        let mut second = kept(&file, now, back);
+        second.save(now, back);
+        drop(second);
+
+        let (later, later_wall) = (now + MINUTE, back + MINUTE);
+        let mut third = kept(&file, later, later_wall);
+        assert_eq!(
+            still_held(&mut third, &imap(), "wrong", later),
+            FIRST_HOLD - MINUTE,
+            "the step that started at the first start after the clock went back"
+        );
+        third.save(later, later_wall);
+        drop(third);
+
+        let (after, after_wall) = (now + FIRST_HOLD, back + FIRST_HOLD);
+        let mut fourth = kept(&file, after, after_wall);
+        assert!(
+            fourth.refused(&imap(), &wrong, after, after_wall).is_none(),
+            "one step after the clock went back, the server is asked"
+        );
+        assert_eq!(held_for(&mut fourth, &imap(), "wrong", after), SECOND_HOLD);
+    }
+
+    /// Two daemons of one data directory both hold a row, and the server
+    /// takes its password from one of them, which ends the row in the file.
+    /// What the other then learns about the row without a refusal of its
+    /// own (another of its logins presents the password, the user acts on
+    /// the hold) is told only to a row the file still has, so the password
+    /// the server took is not held by the daemon that starts next.
+    #[test]
+    fn a_row_one_daemon_ended_is_not_written_back_by_the_other() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.save(now, wall());
+        drop(first);
+
+        let mut stopping = kept(&file, now, wall());
+        let mut starting = kept(&file, now, wall());
+        starting.accept(&imap(), &wrong);
+        starting.save(now, wall());
+        assert!(!file.exists(), "the server took the password");
+
+        let (at, at_wall) = (now + 3 * SECOND, wall() + 3 * SECOND);
+        assert!(
+            stopping.refused(&smtp(), &wrong, at, at_wall).is_some(),
+            "the other daemon holds on in memory"
+        );
+        stopping.save(at, at_wall);
+        assert!(
+            !file.exists(),
+            "another login of the row writes nothing back"
+        );
+        stopping.release(&imap(), None, at);
+        stopping.save(at, at_wall);
+        assert!(!file.exists(), "nor does the user acting on its hold");
+        drop((stopping, starting));
+
+        let mut next = kept(&file, at, at_wall);
+        assert!(next.rows.is_empty());
+        assert!(next.refused(&imap(), &wrong, at, at_wall).is_none());
+        assert_eq!(
+            held_for(&mut next, &imap(), "wrong", at),
+            FIRST_HOLD,
+            "the count ended with the row"
+        );
+    }
+
+    /// A row the other daemon stepped keeps that step when this one tells
+    /// the file which logins present its password, and the logins reach the
+    /// row all the same.
+    #[test]
+    fn a_row_the_other_daemon_stepped_keeps_its_step_and_takes_the_logins() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let mut first = kept(&file, now, wall());
+        first.record(imap(), wrong, &rejected(&imap()), now);
+        first.save(now, wall());
+        drop(first);
+
+        let mut stopping = kept(&file, now, wall());
+        let mut starting = kept(&file, now, wall());
+        let (at, at_wall) = (now + FIRST_HOLD, wall() + FIRST_HOLD);
+        starting.record(imap(), wrong, &rejected(&imap()), at);
+        starting.save(at, at_wall);
+        assert!(
+            stopping.refused(&smtp(), &wrong, at, at_wall).is_none(),
+            "its own hold of the first step ended"
+        );
+        stopping.save(at, at_wall);
+        drop((stopping, starting));
+
+        let mut next = kept(&file, at, at_wall);
+        assert!(
+            next.holds(&smtp(), at),
+            "the SMTP login is one of the row's"
+        );
+        assert_eq!(
+            still_held(&mut next, &imap(), "wrong", at),
+            SECOND_HOLD,
+            "the second step is the other daemon's, and stays"
+        );
+    }
+
+    /// A secrets backend held in memory, which a test can stop taking a
+    /// write or answering a read.
+    #[derive(Clone, Default)]
+    struct FakeSecrets(std::sync::Arc<FakeSecretsState>);
+
+    #[derive(Default)]
+    struct FakeSecretsState {
+        entries: Mutex<HashMap<String, String>>,
+        takes_no_write: AtomicBool,
+        answers_no_read: AtomicBool,
+    }
+
+    impl FakeSecrets {
+        fn entries(&self) -> HashMap<String, String> {
+            self.0.entries.lock().unwrap().clone()
+        }
+    }
+
+    impl SecretsBackend for FakeSecrets {
+        fn get(&self, key: &str) -> anyhow::Result<String> {
+            if self.0.answers_no_read.load(Ordering::Relaxed) {
+                anyhow::bail!("the keyring is locked");
+            }
+            self.entries().get(key).cloned().ok_or_else(|| {
+                anyhow::Error::new(crate::secrets::MissingSecret::new(
+                    key,
+                    crate::secrets::SecretsBackendKind::Keyring,
+                ))
+            })
+        }
+
+        fn set(&self, key: &str, value: &str) -> anyhow::Result<()> {
+            if self.0.takes_no_write.load(Ordering::Relaxed) {
+                anyhow::bail!("the keyring takes no entry");
+            }
+            let mut entries = self.0.entries.lock().unwrap();
+            entries.insert(key.to_string(), value.to_string());
+            Ok(())
+        }
+
+        fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.0.entries.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    /// The key is 32 random bytes of the secrets backend and of nothing
+    /// else: two backends on one machine, under one user, give one secret
+    /// two hashes, so the machine's ID, the user and the file together test
+    /// no guess. A backend keeps the key it was given first, replaces what
+    /// is no key, and one that cannot be read leaves the list in memory.
+    #[test]
+    fn the_key_is_random_and_of_the_secrets_backend_alone() {
+        let (one, two) = (FakeSecrets::default(), FakeSecrets::default());
+        let (first, second) = (Key::kept_in(&one), Key::kept_in(&two));
+        assert!(matches!(first.origin, KeyOrigin::New));
+        assert_ne!(first.bytes, second.bytes);
+        assert_ne!(keyed(&first.bytes, "wrong"), keyed(&second.bytes, "wrong"));
+        assert!(
+            one.entries().is_empty(),
+            "a key is stored with its first row"
+        );
+
+        store_key(&one, &first.bytes).unwrap();
+        let entries = one.entries();
+        assert_eq!(entries.keys().collect::<Vec<_>>(), [KEY_SECRET]);
+        assert_eq!(BASE64.decode(&entries[KEY_SECRET]).unwrap(), first.bytes);
+        let again = Key::kept_in(&one);
+        assert!(matches!(again.origin, KeyOrigin::Stored));
+        assert_eq!(again.bytes, first.bytes);
+        store_key(&one, &first.bytes).expect("the key it holds, again");
+        let other = store_key(&one, &second.bytes).expect_err("another daemon's key stays");
+        assert!(other.to_string().contains("another key"), "{other}");
+        assert_eq!(stored_key(&one).unwrap(), Some(first.bytes));
+
+        one.set(KEY_SECRET, "not a key").unwrap();
+        assert!(matches!(Key::kept_in(&one).origin, KeyOrigin::New));
+        store_key(&one, &second.bytes).expect("what is no key is replaced");
+        assert_eq!(stored_key(&one).unwrap(), Some(second.bytes));
+
+        one.0.answers_no_read.store(true, Ordering::Relaxed);
+        let alone = Key::kept_in(&one);
+        assert!(
+            matches!(&alone.origin, KeyOrigin::Unkept(why) if why.contains("locked")),
+            "a backend that cannot be read leaves the list in memory"
+        );
+        assert_ne!(alone.bytes, second.bytes);
+        assert!(store_key(&one, &alone.bytes).is_err());
+    }
+
+    /// The encrypted file holds the key beside the passwords, under a name
+    /// no account's password has, and answers a missing key as missing, so
+    /// the first start makes one and writes no file for it.
+    #[test]
+    fn the_encrypted_secrets_file_holds_the_key_beside_the_passwords() {
+        use crate::secrets::EncryptedFileBackend;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.enc");
+        let open = || EncryptedFileBackend::open_with_ikm_for_test(path.clone(), b"ikm").unwrap();
+        let secrets = open();
+        let key = Key::kept_in(&secrets);
+        assert!(matches!(key.origin, KeyOrigin::New));
+        assert!(!path.exists(), "a key that keeps no row yet writes no file");
+
+        secrets.set("imap-password-tum", "hunter2").unwrap();
+        store_key(&secrets, &key.bytes).unwrap();
+        let reopened = open();
+        let stored = Key::kept_in(&reopened);
+        assert!(matches!(stored.origin, KeyOrigin::Stored));
+        assert_eq!(stored.bytes, key.bytes);
+        assert_eq!(reopened.get("imap-password-tum").unwrap(), "hunter2");
+        assert!(crate::secrets::is_missing(
+            &reopened.get("imap-password-login-gate-key").unwrap_err()
+        ));
+    }
+
+    /// The key reaches the secrets backend with the first row kept under it
+    /// and not before: a daemon that meets no refusal stores nothing, and a
+    /// row is not written under a key no later daemon could read. While the
+    /// backend takes no key, or holds another daemon's, the list holds in
+    /// memory and the save is tried again.
+    #[test]
+    fn the_first_kept_row_puts_the_key_into_the_secrets_backend() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let secrets = FakeSecrets::default();
+        let mut list = kept(&file, now, wall());
+        list.keeping.as_mut().unwrap().secrets = Some(Box::new(secrets.clone()));
+        list.save(now, wall());
+        assert!(secrets.entries().is_empty(), "no row, no key");
+
+        secrets.0.takes_no_write.store(true, Ordering::Relaxed);
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.save(now, wall());
+        assert!(!file.exists(), "no row under a key that is stored nowhere");
+        assert!(list.refused(&imap(), &wrong, now, wall()).is_some());
+
+        secrets.0.takes_no_write.store(false, Ordering::Relaxed);
+        let (later, later_wall) = (now + SAVE_RETRY, wall() + SAVE_RETRY);
+        list.save(later, later_wall);
+        assert_eq!(stored_key(&secrets).unwrap(), Some(key().bytes));
+        assert!(list.keeping.as_ref().unwrap().secrets.is_none());
+        drop(list);
+        let mut next = kept(&file, later, later_wall);
+        assert!(next.refused(&imap(), &wrong, later, later_wall).is_some());
+        drop(next);
+
+        // Another daemon stored its key first: this one's rows stay out of
+        // the file, and the key stays the other's.
+        let (_dir, file) = holds_file();
+        let theirs = FakeSecrets::default();
+        store_key(&theirs, &[7u8; 32]).unwrap();
+        let mut list = kept(&file, now, wall());
+        list.keeping.as_mut().unwrap().secrets = Some(Box::new(theirs.clone()));
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.save(now, wall());
+        assert!(!file.exists());
+        assert_eq!(stored_key(&theirs).unwrap(), Some([7u8; 32]));
+        assert!(list.refused(&imap(), &wrong, now, wall()).is_some());
+    }
+
+    /// A file that stopped being a list while the daemon ran is replaced by
+    /// the whole list at the next save, the rows that save was not about
+    /// included.
+    #[test]
+    fn a_file_that_stopped_being_a_list_is_replaced_by_the_whole_list() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let bob = as_user(imap_of("work", "imap.work.test"), "bob@example.com");
+        let mut list = kept(&file, now, wall());
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.record(bob.clone(), wrong, &rejected(&bob), now);
+        list.save(now, wall());
+
+        std::fs::write(&file, b"not a list").unwrap();
+        let (at, at_wall) = (now + FIRST_HOLD, wall() + FIRST_HOLD);
+        list.record(bob.clone(), wrong, &rejected(&bob), at);
+        list.save(at, at_wall);
+        drop(list);
+
+        let mut next = kept(&file, at, at_wall);
+        assert_eq!(next.rows.len(), 2, "the row the save was not about is kept");
+        assert_eq!(still_held(&mut next, &bob, "wrong", at), SECOND_HOLD);
+        assert_eq!(
+            held_for(&mut next, &imap(), "wrong", at),
+            SECOND_HOLD,
+            "and keeps its count"
+        );
+    }
+
+    /// A secrets backend emptied under the running daemon (`mp config
+    /// reset-secrets`) takes the key with it while the daemon still hashes
+    /// under it. The list stays as it is: with a row, the key is back in
+    /// the backend by the save that follows, so the daemon that starts next
+    /// reads the file; with none, nothing is put back until a row is kept.
+    #[test]
+    fn a_reset_of_the_secrets_puts_the_key_back_for_the_rows_the_list_holds() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let secrets = FakeSecrets::default();
+        let mut list = kept(&file, now, wall());
+        list.keeping.as_mut().unwrap().secrets = Some(Box::new(secrets.clone()));
+        assert_eq!(held_for(&mut list, &imap(), "wrong", now), FIRST_HOLD);
+        list.save(now, wall());
+        assert_eq!(stored_key(&secrets).unwrap(), Some(key().bytes));
+
+        secrets.delete(KEY_SECRET).unwrap();
+        let (at, at_wall) = (now + FIRST_HOLD, wall() + FIRST_HOLD);
+        list.record(imap(), wrong, &rejected(&imap()), at);
+        list.save(at, at_wall);
+        assert!(
+            secrets.entries().is_empty(),
+            "a list that is told nothing takes the key for stored"
+        );
+
+        list.rearm(Box::new(secrets.clone()));
+        list.save(at, at_wall);
+        assert_eq!(stored_key(&secrets).unwrap(), Some(key().bytes));
+        assert!(list.keeping.as_ref().unwrap().secrets.is_none());
+        drop(list);
+        let mut next = kept(&file, at, at_wall);
+        assert_eq!(
+            still_held(&mut next, &imap(), "wrong", at),
+            SECOND_HOLD,
+            "the row is as it was before the reset"
+        );
+        next.accept(&imap(), &wrong);
+        next.save(at, at_wall);
+
+        // With no row there is nothing to read, and nothing is put back
+        // until a refusal is kept.
+        secrets.delete(KEY_SECRET).unwrap();
+        next.rearm(Box::new(secrets.clone()));
+        next.save(at, at_wall);
+        assert!(secrets.entries().is_empty(), "no row, no key");
+        next.record(imap(), wrong, &rejected(&imap()), at);
+        next.save(at, at_wall);
+        assert_eq!(stored_key(&secrets).unwrap(), Some(key().bytes));
+        assert!(file.exists());
+
+        // A list held in memory only is told nothing.
+        let mut alone = Refusals::default();
+        alone.rearm(Box::new(secrets.clone()));
+        assert!(alone.keeping.is_none());
+    }
+
+    /// A login may ask the gate before any secrets backend can be asked (a
+    /// Graph account's first tick in a daemon whose secrets file does not
+    /// decrypt), which fixes a key of the process's own. A backend that
+    /// holds no key when the list is kept takes that one, as it takes a key
+    /// made at the start; one that holds another cannot, and the list stays
+    /// in memory; one that cannot be read is asked again at the next call.
+    #[test]
+    fn a_key_made_before_the_list_was_kept_is_taken_by_a_backend_that_holds_none() {
+        assert!(matches!(key().origin, KeyOrigin::Early));
+        let secrets = FakeSecrets::default();
+        let early = Key {
+            bytes: [3u8; 32],
+            origin: KeyOrigin::Early,
+        };
+        assert_eq!(early.home(&secrets), Ok(true), "stored with the first row");
+        assert!(secrets.entries().is_empty());
+
+        secrets.0.answers_no_read.store(true, Ordering::Relaxed);
+        let locked = early
+            .home(&secrets)
+            .expect_err("a backend that cannot be read");
+        assert!(locked.contains("locked"), "{locked}");
+        secrets.0.answers_no_read.store(false, Ordering::Relaxed);
+        assert_eq!(
+            early.home(&secrets),
+            Ok(true),
+            "asked again at the next call"
+        );
+
+        store_key(&secrets, &early.bytes).unwrap();
+        assert_eq!(early.home(&secrets), Ok(false), "the backend holds it now");
+
+        store_key(&secrets, &early.bytes).unwrap();
+        let theirs = FakeSecrets::default();
+        store_key(&theirs, &[7u8; 32]).unwrap();
+        let other = early.home(&theirs).expect_err("another daemon's key stays");
+        assert!(other.contains("another key"), "{other}");
+        assert_eq!(stored_key(&theirs).unwrap(), Some([7u8; 32]));
+
+        // The keys of a start ask nothing of the backend.
+        theirs.0.answers_no_read.store(true, Ordering::Relaxed);
+        let of = |origin| Key {
+            bytes: [3u8; 32],
+            origin,
+        };
+        assert_eq!(of(KeyOrigin::Stored).home(&theirs), Ok(false));
+        assert_eq!(of(KeyOrigin::New).home(&theirs), Ok(true));
+        assert_eq!(
+            of(KeyOrigin::Unkept("the keyring is locked".into())).home(&theirs),
+            Err("the keyring is locked".into())
+        );
+    }
+
+    /// A list kept only after it recorded a refusal (its secrets backend
+    /// opened late) tells the file the rows it holds, over no file and over
+    /// one written under a key nobody holds, and what a login was attempted
+    /// with since the start stands over what a file tells of that login.
+    #[test]
+    fn the_rows_of_a_list_kept_late_reach_the_file() {
+        let now = Instant::now();
+        let (wrong, new) = (fingerprint("wrong"), fingerprint("new"));
+        let bob = as_user(imap_of("work", "imap.work.test"), "bob@example.com");
+
+        let (_dir, file) = holds_file();
+        let mut list = Refusals::default();
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.save(now, wall());
+        assert!(!file.exists(), "a list in memory writes nothing");
+        list.keep_at(file.clone(), now, wall());
+        list.save(now, wall());
+        drop(list);
+        let mut next = kept(&file, now, wall());
+        assert_eq!(still_held(&mut next, &imap(), "wrong", now), FIRST_HOLD);
+        drop(next);
+
+        // A file under a key nobody holds is replaced by the list.
+        let (_dir, file) = holds_file();
+        let theirs = [7u8; 32];
+        let key = RowKey::of(&bob, &keyed(&theirs, "wrong"));
+        let update = holds_file::Update {
+            replace: true,
+            list: vec![holds_file::Kept {
+                key: key.clone(),
+                in_a_row: 3,
+                until: wall() + LONG_HOLD,
+                refused_at: RejectedLogin::Imap,
+                answer: "no response: LOGIN failed.".into(),
+                unanswered: false,
+                logins: vec![bob.clone()],
+            }],
+            changed: &HashSet::from([key]),
+        };
+        holds_file::update(&file, &theirs, update).unwrap();
+        let mut list = Refusals::default();
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.keep_at(file.clone(), now, wall());
+        list.save(now, wall());
+        drop(list);
+        let mut next = kept(&file, now, wall());
+        assert_eq!(next.rows.len(), 1);
+        assert!(next.refused(&imap(), &wrong, now, wall()).is_some());
+        drop(next);
+
+        // The file's row of a login this process has since attempted with
+        // another password is a replaced password's, and ends.
+        let mut late = Refusals::default();
+        assert!(late.refused(&imap(), &new, now, wall()).is_none());
+        late.record(bob.clone(), wrong, &rejected(&bob), now);
+        late.keep_at(file.clone(), now, wall());
+        assert_eq!(late.seen.get(&imap()), Some(&new));
+        late.save(now, wall());
+        drop(late);
+        let mut next = kept(&file, now, wall());
+        assert_eq!(next.rows.len(), 1);
+        assert!(next.refused(&imap(), &wrong, now, wall()).is_none());
+        assert!(next.refused(&bob, &wrong, now, wall()).is_some());
+    }
+
+    /// A save that failed is tried again [`SAVE_RETRY`] later, but a reset
+    /// of the secrets does not wait for that: its own save puts the key
+    /// back and tells the file at once, since the daemon may stop within
+    /// the half minute and the next one would find a list nobody can read.
+    #[test]
+    fn a_reset_of_the_secrets_does_not_wait_for_the_retry_of_a_save_that_failed() {
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let secrets = FakeSecrets::default();
+        let mut list = kept(&file, now, wall());
+        list.keeping.as_mut().unwrap().secrets = Some(Box::new(secrets.clone()));
+        secrets.0.takes_no_write.store(true, Ordering::Relaxed);
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.save(now, wall());
+        assert!(list.keeping.as_ref().unwrap().failed.is_some());
+        assert!(!file.exists());
+
+        secrets.0.takes_no_write.store(false, Ordering::Relaxed);
+        let (at, at_wall) = (now + SECOND, wall() + SECOND);
+        list.save(at, at_wall);
+        assert!(!file.exists(), "a save of its own waits for the retry");
+
+        list.rearm(Box::new(secrets.clone()));
+        list.save(at, at_wall);
+        assert_eq!(stored_key(&secrets).unwrap(), Some(key().bytes));
+        drop(list);
+        let mut next = kept(&file, at, at_wall);
+        assert_eq!(
+            still_held(&mut next, &imap(), "wrong", at),
+            FIRST_HOLD - SECOND
+        );
+    }
+
+    /// What a list says it took up from its file is what the file held and
+    /// the list holds now: not the rows the list recorded itself before it
+    /// was kept, over no file at all, and not a file's row no login
+    /// presents any more.
+    #[test]
+    fn a_list_takes_up_from_its_file_only_the_rows_the_file_held() {
+        let now = Instant::now();
+        let (wrong, new) = (fingerprint("wrong"), fingerprint("new"));
+        let bob = as_user(imap_of("work", "imap.work.test"), "bob@example.com");
+
+        let (_dir, file) = holds_file();
+        let mut late = Refusals::default();
+        late.record(imap(), wrong, &rejected(&imap()), now);
+        assert_eq!(
+            late.keep_at(file.clone(), now, wall()),
+            0,
+            "no file, and one row of its own"
+        );
+        late.record(bob.clone(), wrong, &rejected(&bob), now);
+        late.save(now, wall());
+        drop(late);
+
+        let mut next = Refusals::default();
+        assert_eq!(
+            next.keep_at(file.clone(), now, wall()),
+            2,
+            "an ordinary start"
+        );
+        drop(next);
+
+        // One row of its own, one it adds its count to, and none for the
+        // file's row of a login it has since attempted with another secret.
+        let carol = as_user(imap_of("home", "imap.home.test"), "carol@example.com");
+        let mut late = Refusals::default();
+        late.record(carol.clone(), wrong, &rejected(&carol), now);
+        late.record(imap(), wrong, &rejected(&imap()), now);
+        assert!(late.refused(&bob, &new, now, wall()).is_none());
+        assert_eq!(late.keep_at(file, now, wall()), 1);
+        assert_eq!(late.rows.len(), 2);
+    }
+
+    /// The list of a unit test's process is never kept. That list is the
+    /// one of every test in the process, and a test that swaps a
+    /// configuration or resets the secrets in process reaches [`keep`] and
+    /// [`secrets_reset`] on a blocking thread, where no path a test set for
+    /// its own thread holds: the data directory there is the user's own, and
+    /// so is the secrets file of a backend opened there. The rows of the
+    /// tests went into the user's `login-holds.json`, and the key into the
+    /// user's secrets, before these two did nothing in a test (PERSO-309).
+    #[test]
+    fn the_list_of_a_test_process_is_never_kept() {
+        let home = tempfile::tempdir().unwrap();
+        let _config = crate::config::test_env::ConfigDirOverride::new(home.path());
+        let _data = crate::config::test_env::TestDataDir::new();
+        // A backend open for the process, as a test that swaps a
+        // configuration leaves one.
+        if crate::secrets::init(crate::secrets::SecretsBackendKind::EncryptedFile).is_err() {
+            // No machine ID to open one with: nothing can be kept.
+            return;
+        }
+        // As the daemon calls them, off this thread.
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                crate::daemon::config::login_gate_task(keep).await;
+                crate::daemon::config::login_gate_task(secrets_reset).await;
+            });
+        let kept_at = refusals().keeping.as_ref().map(|k| k.path.clone());
+        assert_eq!(kept_at, None, "the list of the test process is kept");
     }
 }

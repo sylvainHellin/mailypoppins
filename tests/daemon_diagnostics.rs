@@ -1421,6 +1421,824 @@ fn a_stored_password_and_a_started_sync_each_ask_the_server_once() {
     daemon.stop();
 }
 
+/// A restart keeps the refusal (PERSO-309): the daemon that starts next over
+/// the data directory reads it from `login-holds.json`, which holds nothing
+/// of the password, reports the login as rejected before any dial, and runs
+/// its watcher and its startup sync without a login, where each start used
+/// to send the refused password again. A sync the user starts asks once, as
+/// it does in the daemon that met the refusal.
+#[test]
+fn a_restarted_daemon_does_not_send_the_refused_password_again() {
+    use support::fake_imap::RejectingImapServer;
+
+    const PASSWORD: &str = "a-password-the-server-refuses";
+    let server = RejectingImapServer::start();
+    let Some((tmp, daemon)) = refused_login_daemon(&server, PASSWORD) else {
+        return;
+    };
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    let refused = server.logins();
+    assert!(refused > 0, "the daemon reached the server's login");
+    daemon.stop();
+
+    let kept = fs::read_to_string(tmp.path().join("login-holds.json"))
+        .expect("the refusal is kept in the data directory");
+    assert!(kept.contains("alpha@example.com"), "{kept}");
+    assert!(!kept.contains(PASSWORD), "{kept}");
+
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    wait_settled(tmp.path());
+    let alpha = alpha_check(tmp.path());
+    assert!(
+        text(&alpha, "detail").contains("rejected"),
+        "the next daemon reports the refusal from its list: {alpha}"
+    );
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    assert_eq!(
+        server.logins(),
+        refused,
+        "the next daemon holds the password the server refused the one before"
+    );
+
+    block_on(async {
+        let mut conn = client(tmp.path()).await;
+        let status = settle(&mut conn, "sync.quick", json!({"account": ALPHA})).await;
+        assert_eq!(status["state"], json!("failed"), "{status}");
+        assert_eq!(server.logins(), refused + 1, "the started sync asks once");
+    });
+    daemon.stop();
+}
+
+/// The daemon that starts next reads the kept refusals before any of its
+/// runtimes dials. Reading the file takes far less than a connect and a
+/// login, so a start that read it only after its runtimes were up would
+/// send no refused password here either; the hook makes the read slow, and
+/// such a start would then log in while it waits (PERSO-309).
+#[test]
+fn a_restarted_daemon_reads_its_kept_refusals_before_its_first_login() {
+    use mailypoppins::daemon::lifecycle::FAKE_GATE_DELAY_ENV;
+    use support::fake_imap::RejectingImapServer;
+
+    let server = RejectingImapServer::start();
+    let Some((tmp, daemon)) = refused_login_daemon(&server, "a-password-the-server-refuses") else {
+        return;
+    };
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    daemon.stop();
+    let refused = settled_logins(&server);
+    assert!(refused > 0, "the daemon reached the server's login");
+
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[(FAKE_GATE_DELAY_ENV, "2000")]);
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    assert_eq!(
+        settled_logins(&server),
+        refused,
+        "the next daemon read what was refused before it dialled"
+    );
+    daemon.stop();
+}
+
+/// What `login-holds.json` keeps of a refused password is keyed by a random
+/// key the secrets backend holds (PERSO-309): two installations on one
+/// machine, under one user, keep two values for one user name and password,
+/// so the machine's ID, the user and the file together test no guess, and
+/// the value is the HMAC of the password under the key the installation's
+/// secrets file holds, which is what reading the password itself takes.
+#[test]
+fn a_kept_refusal_is_keyed_by_a_key_the_secrets_backend_holds() {
+    use base64::Engine;
+    use hmac::Mac;
+    use mailypoppins::secrets::{EncryptedFileBackend, SecretsBackend};
+    use support::fake_imap::RejectingImapServer;
+
+    const PASSWORD: &str = "a-password-the-server-refuses";
+    let base64 = base64::engine::general_purpose::STANDARD;
+    let server = RejectingImapServer::start();
+    let Some((one, daemon_one)) = refused_login_daemon(&server, PASSWORD) else {
+        return;
+    };
+    let (two, daemon_two) =
+        refused_login_daemon(&server, PASSWORD).expect("the host held the first secret");
+    let mut kept = Vec::new();
+    for (tmp, daemon) in [(&one, daemon_one), (&two, daemon_two)] {
+        assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+        daemon.stop();
+        let file = fs::read_to_string(tmp.path().join("login-holds.json"))
+            .expect("the refusal is kept in the data directory");
+        let file: Value = serde_json::from_str(&file).expect("the file is JSON");
+        let secret = file["rows"][0]["secret"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the row keeps a hash: {file}"))
+            .to_string();
+        kept.push((secret, file["key_check"].clone()));
+    }
+    assert_ne!(
+        kept[0], kept[1],
+        "one password in two installations on one machine is two values"
+    );
+
+    for (tmp, (secret, _)) in [(&one, &kept[0]), (&two, &kept[1])] {
+        let secrets = EncryptedFileBackend::open(tmp.path().join("secrets.enc"))
+            .expect("the sandbox's secrets file opens");
+        let key = secrets
+            .get("login-gate-key")
+            .expect("the key is in the secrets backend");
+        let key = base64.decode(key).expect("the key is base64");
+        assert_eq!(key.len(), 32);
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&key).expect("any key length");
+        mac.update(PASSWORD.as_bytes());
+        assert_eq!(
+            &base64.encode(mac.finalize().into_bytes()),
+            secret,
+            "the kept value is the password's HMAC under that key"
+        );
+    }
+}
+
+/// A daemon that started with no configuration opened no secrets backend,
+/// which holds the key of `login-holds.json`: the reload that brings its
+/// first configuration opens one, and the refusals met from then on are
+/// kept as they are by a daemon that started with it (PERSO-309).
+#[test]
+fn a_daemon_configured_after_its_start_keeps_its_refusals() {
+    use mailypoppins::secrets::{EncryptedFileBackend, SecretsBackend};
+    use support::fake_imap::RejectingImapServer;
+
+    let server = RejectingImapServer::start();
+    let tmp = tempfile::tempdir().expect("a temporary diagnostics root");
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    let config = format!(
+        "[[accounts]]\nname = \"{ALPHA}\"\ndefault_from = \"alpha@example.com\"\n\n\
+         [accounts.imap]\nhost = \"127.0.0.1\"\nport = {}\n\
+         username = \"alpha@example.com\"\naccept_invalid_certs = true\n",
+        server.port()
+    );
+    seed(tmp.path(), &config);
+    let Ok(secrets) = EncryptedFileBackend::open(tmp.path().join("secrets.enc")) else {
+        daemon.stop();
+        return;
+    };
+    secrets
+        .set(
+            &format!("imap-password-{ALPHA}"),
+            "a-password-the-server-refuses",
+        )
+        .expect("the sandbox's secrets file takes the password");
+    block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call(&mut conn, "config.reload", json!({})).await;
+    });
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    assert!(server.logins() > 0, "the daemon reached the server's login");
+    daemon.stop();
+
+    let kept = fs::read_to_string(tmp.path().join("login-holds.json"))
+        .expect("the refusal is kept in the data directory");
+    assert!(kept.contains("alpha@example.com"), "{kept}");
+}
+
+/// The same daemon after a `config.reset_secrets` that went through while
+/// it had no configuration: that reset opened no secrets backend and kept
+/// no list, a password sent next has no account to be stored for, and the
+/// reload that brings the first configuration opens the backend and keeps
+/// the refusals with their key, as if there had been no reset (PERSO-309).
+#[test]
+fn a_daemon_configured_after_a_reset_keeps_its_refusals() {
+    use mailypoppins::secrets::{EncryptedFileBackend, SecretsBackend};
+    use support::fake_imap::RejectingImapServer;
+
+    let server = RejectingImapServer::start();
+    let tmp = tempfile::tempdir().expect("a temporary diagnostics root");
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    let error = block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call(&mut conn, "config.reset_secrets", json!({})).await;
+        call_err(
+            &mut conn,
+            "config.set_password",
+            json!({"account": ALPHA, "kind": "imap", "value": "a-password"}),
+        )
+        .await
+    });
+    assert!(
+        error.message.contains("no account named"),
+        "a daemon with no configuration stores no password: {error:?}"
+    );
+    assert!(
+        !tmp.path().join("secrets.enc").exists(),
+        "and has written no secrets file"
+    );
+
+    let config = format!(
+        "[[accounts]]\nname = \"{ALPHA}\"\ndefault_from = \"alpha@example.com\"\n\n\
+         [accounts.imap]\nhost = \"127.0.0.1\"\nport = {}\n\
+         username = \"alpha@example.com\"\naccept_invalid_certs = true\n",
+        server.port()
+    );
+    seed(tmp.path(), &config);
+    let Ok(secrets) = EncryptedFileBackend::open(tmp.path().join("secrets.enc")) else {
+        daemon.stop();
+        return;
+    };
+    secrets
+        .set(
+            &format!("imap-password-{ALPHA}"),
+            "a-password-the-server-refuses",
+        )
+        .expect("the sandbox's secrets file takes the password");
+    block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call(&mut conn, "config.reload", json!({})).await;
+    });
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    assert!(server.logins() > 0, "the daemon reached the server's login");
+    daemon.stop();
+
+    let kept = fs::read_to_string(tmp.path().join("login-holds.json"))
+        .expect("the refusal is kept in the data directory");
+    assert!(kept.contains("alpha@example.com"), "{kept}");
+    let secrets = EncryptedFileBackend::open(tmp.path().join("secrets.enc"))
+        .expect("the sandbox's secrets file opens");
+    assert!(
+        secrets.get("login-gate-key").is_ok(),
+        "the key of the kept refusals is in the backend the reload opened"
+    );
+}
+
+/// The server's count of logins once it has stopped moving: the last login
+/// of a daemon that stopped may reach the fake's count a moment after it.
+fn settled_logins(server: &support::fake_imap::RejectingImapServer) -> usize {
+    loop {
+        let before = server.logins();
+        std::thread::sleep(Duration::from_millis(500));
+        if server.logins() == before {
+            return before;
+        }
+    }
+}
+
+/// `config.reset_secrets` in a running daemon removes the secrets file, and
+/// with it the key `login-holds.json` is hashed under (PERSO-309). A
+/// password stored after it and refused is kept all the same in a way the
+/// daemon that starts next reads: that one runs its watcher and its startup
+/// sync without a login, where it found a list written under a key nobody
+/// held any more and sent the refused password again. With `foreign` the
+/// daemon started over a secrets file it cannot decrypt, the case the reset
+/// exists for, and keeps its list from the reset on.
+fn a_refusal_after_a_reset_is_held_by_the_next_daemon(foreign: bool) {
+    use mailypoppins::secrets::EncryptedFileBackend;
+    use support::fake_imap::RejectingImapServer;
+
+    const BEFORE: &str = "a-password-the-server-refuses";
+    const AFTER: &str = "the-password-stored-after-the-reset";
+    let server = RejectingImapServer::start();
+    let (tmp, daemon) = if foreign {
+        let config = format!(
+            "[[accounts]]\nname = \"{ALPHA}\"\ndefault_from = \"alpha@example.com\"\n\n\
+             [accounts.imap]\nhost = \"127.0.0.1\"\nport = {}\n\
+             username = \"alpha@example.com\"\naccept_invalid_certs = true\n",
+            server.port()
+        );
+        let tmp = tempfile::tempdir().expect("a temporary diagnostics root");
+        seed(tmp.path(), &config);
+        // A host with no readable machine ID holds no secret at all.
+        if EncryptedFileBackend::open(tmp.path().join("probe.enc")).is_err() {
+            return;
+        }
+        // The header of a version-1 file, a zero nonce and a ciphertext no
+        // key of this machine authenticates.
+        let mut file = b"MPSEC\x01".to_vec();
+        file.extend([0u8; 12]);
+        file.extend([0x5au8; 48]);
+        fs::write(tmp.path().join("secrets.enc"), file).expect("a foreign secrets file");
+        let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+        wait_settled(tmp.path());
+        (tmp, daemon)
+    } else {
+        let Some(started) = refused_login_daemon(&server, BEFORE) else {
+            return;
+        };
+        started
+    };
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+
+    block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call(&mut conn, "config.reset_secrets", json!({})).await;
+        call(
+            &mut conn,
+            "config.set_password",
+            json!({"account": ALPHA, "kind": "imap", "value": AFTER}),
+        )
+        .await;
+        let list = json!({"account": ALPHA});
+        call_err(&mut conn, "mailbox.list_server", list.clone()).await;
+        assert!(
+            server.passwords().iter().any(|password| password == AFTER),
+            "the server was asked with the password stored after the reset"
+        );
+        let refused = server.logins();
+        call_err(&mut conn, "mailbox.list_server", list).await;
+        assert_eq!(server.logins(), refused, "which the daemon holds from then");
+    });
+    daemon.stop();
+    let refused = settled_logins(&server);
+
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    assert_eq!(
+        settled_logins(&server),
+        refused,
+        "the next daemon holds the password refused after the reset"
+    );
+    daemon.stop();
+}
+
+#[test]
+fn a_refusal_after_a_reset_of_the_secrets_is_held_by_the_next_daemon() {
+    a_refusal_after_a_reset_is_held_by_the_next_daemon(false);
+}
+
+#[test]
+fn a_refusal_after_a_reset_of_an_undecryptable_secrets_file_is_held_by_the_next_daemon() {
+    a_refusal_after_a_reset_is_held_by_the_next_daemon(true);
+}
+
+/// A refusal kept before `config.reset_secrets` stays kept: the reset
+/// changes nothing about what the server refused, so the daemon puts the
+/// key back for the rows it holds, and the same password stored again is
+/// held by the daemon that starts next for what is left of its hold, where
+/// the reset left the file under a key nobody held any more.
+#[test]
+fn a_refusal_kept_before_a_reset_of_the_secrets_is_held_by_the_next_daemon() {
+    use mailypoppins::secrets::{EncryptedFileBackend, SecretsBackend};
+    use support::fake_imap::RejectingImapServer;
+
+    const PASSWORD: &str = "a-password-the-server-refuses";
+    let server = RejectingImapServer::start();
+    let Some((tmp, daemon)) = refused_login_daemon(&server, PASSWORD) else {
+        return;
+    };
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call(&mut conn, "config.reset_secrets", json!({})).await;
+    });
+    daemon.stop();
+    let refused = settled_logins(&server);
+    assert!(refused > 0, "the daemon reached the server's login");
+
+    // The password the reset removed is stored again while no daemon runs.
+    let secrets = EncryptedFileBackend::open(tmp.path().join("secrets.enc"))
+        .expect("the sandbox's secrets file opens");
+    assert!(
+        secrets.get(&format!("imap-password-{ALPHA}")).is_err(),
+        "the reset removed the password"
+    );
+    secrets
+        .set(&format!("imap-password-{ALPHA}"), PASSWORD)
+        .expect("the sandbox's secrets file takes the password");
+
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    assert_eq!(
+        settled_logins(&server),
+        refused,
+        "the next daemon holds the password refused before the reset"
+    );
+    daemon.stop();
+}
+
+/// The reset of an undecryptable secrets file keeps the list whatever
+/// dialled before it. A Graph account asks the gate at its first tick, token
+/// cache or none, so the daemon hashed under a key of its own before any
+/// secrets backend was open; the reset takes that key for the list's, where
+/// it left the list in memory and the daemon that starts next sent the
+/// refused password again (PERSO-309).
+#[test]
+fn a_refusal_after_a_reset_is_held_by_the_next_daemon_of_a_graph_account_too() {
+    use mailypoppins::secrets::EncryptedFileBackend;
+    use support::fake_imap::RejectingImapServer;
+
+    const AFTER: &str = "the-password-stored-after-the-reset";
+    let server = RejectingImapServer::start();
+    let config = format!(
+        "[[accounts]]\nname = \"{ALPHA}\"\ndefault_from = \"alpha@example.com\"\n\n\
+         [accounts.imap]\nhost = \"127.0.0.1\"\nport = {}\n\
+         username = \"alpha@example.com\"\naccept_invalid_certs = true\n\n\
+         [[accounts]]\nname = \"{BETA}\"\ndefault_from = \"beta@example.com\"\n\
+         auth_method = \"graph\"\n\n\
+         [accounts.oauth2]\nclient_id = \"cid\"\ntenant_id = \"common\"\n",
+        server.port()
+    );
+    let tmp = tempfile::tempdir().expect("a temporary diagnostics root");
+    seed(tmp.path(), &config);
+    // A host with no readable machine ID holds no secret at all.
+    if EncryptedFileBackend::open(tmp.path().join("probe.enc")).is_err() {
+        return;
+    }
+    // The header of a version-1 file, a zero nonce and a ciphertext no key
+    // of this machine authenticates.
+    let mut file = b"MPSEC\x01".to_vec();
+    file.extend([0u8; 12]);
+    file.extend([0x5au8; 48]);
+    fs::write(tmp.path().join("secrets.enc"), file).expect("a foreign secrets file");
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    // The Graph account's first tick has asked the gate by the time it ends.
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        let health = block_on(async {
+            let mut conn = client(tmp.path()).await;
+            call(&mut conn, "diagnostic.health", json!({})).await
+        });
+        let ticked = health["accounts"].as_array().is_some_and(|accounts| {
+            accounts.iter().any(|account| {
+                account["name"] == json!(BETA) && !account["last_sync"]["finished_at"].is_null()
+            })
+        });
+        if ticked {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the Graph account's first sync did not finish within {DEADLINE:?}: {health}"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+
+    block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call(&mut conn, "config.reset_secrets", json!({})).await;
+        call(
+            &mut conn,
+            "config.set_password",
+            json!({"account": ALPHA, "kind": "imap", "value": AFTER}),
+        )
+        .await;
+        let list = json!({"account": ALPHA});
+        call_err(&mut conn, "mailbox.list_server", list.clone()).await;
+        assert!(
+            server.passwords().iter().any(|password| password == AFTER),
+            "the server was asked with the password stored after the reset"
+        );
+        let refused = server.logins();
+        call_err(&mut conn, "mailbox.list_server", list).await;
+        assert_eq!(server.logins(), refused, "which the daemon holds from then");
+    });
+    daemon.stop();
+    let refused = settled_logins(&server);
+
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    assert_eq!(
+        settled_logins(&server),
+        refused,
+        "the next daemon holds the password refused after the reset"
+    );
+    daemon.stop();
+}
+
+/// A reset that fails half way has removed the secrets file all the same,
+/// and with it the key `login-holds.json` is hashed under: the daemon puts
+/// the key back whatever the reset answered, so the refusal it holds is
+/// still read by the daemon that starts next, where a reset that could not
+/// remove a token cache left the list under a key nobody held (PERSO-309).
+#[test]
+fn a_reset_that_fails_after_removing_the_secrets_file_keeps_the_refusals() {
+    use mailypoppins::secrets::{EncryptedFileBackend, SecretsBackend};
+    use std::os::unix::fs::PermissionsExt;
+    use support::fake_imap::RejectingImapServer;
+
+    const PASSWORD: &str = "a-password-the-server-refuses";
+    let server = RejectingImapServer::start();
+    let Some((tmp, daemon)) = refused_login_daemon(&server, PASSWORD) else {
+        return;
+    };
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+
+    // A token cache in a directory that lets nothing be removed.
+    let tokens = tmp.path().join("tokens");
+    fs::create_dir_all(&tokens).expect("the token directory");
+    fs::write(tokens.join("someone.enc"), b"a token cache").expect("a token cache");
+    let mode = |mode| fs::set_permissions(&tokens, fs::Permissions::from_mode(mode));
+    mode(0o555).expect("a token directory nothing is removed from");
+    if fs::write(tokens.join("probe"), b"").is_ok() {
+        // A user the mode does not stop (root) cannot make the reset fail.
+        mode(0o755).expect("the token directory as it was");
+        daemon.stop();
+        return;
+    }
+    let error = block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call_err(&mut conn, "config.reset_secrets", json!({})).await
+    });
+    mode(0o755).expect("the token directory as it was");
+    assert!(
+        error.message.contains("someone.enc"),
+        "the reset answers the file it could not remove: {error:?}"
+    );
+    daemon.stop();
+    let refused = settled_logins(&server);
+    assert!(refused > 0, "the daemon reached the server's login");
+
+    // The password the reset removed is stored again while no daemon runs.
+    let secrets = EncryptedFileBackend::open(tmp.path().join("secrets.enc"))
+        .expect("the sandbox's secrets file opens");
+    assert!(
+        secrets.get(&format!("imap-password-{ALPHA}")).is_err(),
+        "the reset removed the password"
+    );
+    secrets
+        .set(&format!("imap-password-{ALPHA}"), PASSWORD)
+        .expect("the sandbox's secrets file takes the password");
+
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    assert_eq!(
+        settled_logins(&server),
+        refused,
+        "the next daemon holds the password refused before the reset that failed"
+    );
+    daemon.stop();
+}
+
+/// The reset of an undecryptable secrets file that fails half way has
+/// removed that file, so a secrets backend can open from then on, and the
+/// daemon opens it and keeps its list as after a reset that went through: a
+/// password stored next and refused is held by the daemon that starts next,
+/// where the failed reset left the backend closed to the gate and the list
+/// in memory (PERSO-309).
+#[test]
+fn a_failed_reset_of_an_undecryptable_secrets_file_keeps_the_refusals_after_it() {
+    use mailypoppins::secrets::EncryptedFileBackend;
+    use std::os::unix::fs::PermissionsExt;
+    use support::fake_imap::RejectingImapServer;
+
+    const AFTER: &str = "the-password-stored-after-the-reset";
+    let server = RejectingImapServer::start();
+    let config = format!(
+        "[[accounts]]\nname = \"{ALPHA}\"\ndefault_from = \"alpha@example.com\"\n\n\
+         [accounts.imap]\nhost = \"127.0.0.1\"\nport = {}\n\
+         username = \"alpha@example.com\"\naccept_invalid_certs = true\n",
+        server.port()
+    );
+    let tmp = tempfile::tempdir().expect("a temporary diagnostics root");
+    seed(tmp.path(), &config);
+    // A host with no readable machine ID holds no secret at all.
+    if EncryptedFileBackend::open(tmp.path().join("probe.enc")).is_err() {
+        return;
+    }
+    // The header of a version-1 file, a zero nonce and a ciphertext no key
+    // of this machine authenticates.
+    let mut file = b"MPSEC\x01".to_vec();
+    file.extend([0u8; 12]);
+    file.extend([0x5au8; 48]);
+    fs::write(tmp.path().join("secrets.enc"), file).expect("a foreign secrets file");
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+
+    // A token cache in a directory that lets nothing be removed.
+    let tokens = tmp.path().join("tokens");
+    fs::create_dir_all(&tokens).expect("the token directory");
+    fs::write(tokens.join("someone.enc"), b"a token cache").expect("a token cache");
+    let mode = |mode| fs::set_permissions(&tokens, fs::Permissions::from_mode(mode));
+    mode(0o555).expect("a token directory nothing is removed from");
+    if fs::write(tokens.join("probe"), b"").is_ok() {
+        // A user the mode does not stop (root) cannot make the reset fail.
+        mode(0o755).expect("the token directory as it was");
+        daemon.stop();
+        return;
+    }
+    block_on(async {
+        let mut conn = client(tmp.path()).await;
+        let error = call_err(&mut conn, "config.reset_secrets", json!({})).await;
+        mode(0o755).expect("the token directory as it was");
+        assert!(
+            error.message.contains("someone.enc"),
+            "the reset answers the file it could not remove: {error:?}"
+        );
+        assert!(
+            !tmp.path().join("secrets.enc").exists(),
+            "and has removed the secrets file"
+        );
+        call(
+            &mut conn,
+            "config.set_password",
+            json!({"account": ALPHA, "kind": "imap", "value": AFTER}),
+        )
+        .await;
+        let list = json!({"account": ALPHA});
+        call_err(&mut conn, "mailbox.list_server", list.clone()).await;
+        assert!(
+            server.passwords().iter().any(|password| password == AFTER),
+            "the server was asked with the password stored after the reset"
+        );
+        let refused = server.logins();
+        call_err(&mut conn, "mailbox.list_server", list).await;
+        assert_eq!(server.logins(), refused, "which the daemon holds from then");
+    });
+    daemon.stop();
+    let refused = settled_logins(&server);
+
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    wait_settled(tmp.path());
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    assert_eq!(
+        settled_logins(&server),
+        refused,
+        "the next daemon holds the password refused after the reset that failed"
+    );
+    daemon.stop();
+}
+
+/// Whether the daemon over `root` still takes a configuration that names the
+/// keyring backend: it does until it has opened another one, the backend
+/// being the first one opened for the life of the process. `config.validate`
+/// opens none.
+fn takes_the_keyring_backend(root: &Path) -> Value {
+    block_on(async {
+        let mut conn = client(root).await;
+        call(
+            &mut conn,
+            "config.validate",
+            json!({"toml": "secrets_backend = \"keyring\"\n"}),
+        )
+        .await
+    })
+}
+
+/// A daemon with no configuration, or one that does not load, has chosen no
+/// secrets backend, so that the first configuration it loads chooses
+/// (`open_secrets_backend`). A reset there chooses none either when it is
+/// refused for its parameters or fails on a file it cannot remove, where
+/// the reset's error path opened the encrypted file and the daemon then
+/// refused a configuration naming the keyring until a restart (PERSO-309).
+/// `config` is the `config.toml` the daemon starts over, `None` for no file.
+fn a_reset_that_does_not_go_through_chooses_no_secrets_backend(config: Option<&str>) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().expect("a temporary diagnostics root");
+    if let Some(config) = config {
+        fs::write(tmp.path().join("config.toml"), config).expect("write config.toml");
+    }
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    assert_eq!(takes_the_keyring_backend(tmp.path()), json!({"ok": true}));
+
+    let error = block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call_err(&mut conn, "config.reset_secrets", json!({"bogus": 1})).await
+    });
+    assert_eq!(error.code, INVALID_PARAMS, "{error:?}");
+    assert_eq!(
+        takes_the_keyring_backend(tmp.path()),
+        json!({"ok": true}),
+        "a reset refused for its parameters opened no backend"
+    );
+
+    // A token cache in a directory that lets nothing be removed.
+    let tokens = tmp.path().join("tokens");
+    fs::create_dir_all(&tokens).expect("the token directory");
+    fs::write(tokens.join("someone.enc"), b"a token cache").expect("a token cache");
+    let mode = |mode| fs::set_permissions(&tokens, fs::Permissions::from_mode(mode));
+    mode(0o555).expect("a token directory nothing is removed from");
+    if fs::write(tokens.join("probe"), b"").is_ok() {
+        // A user the mode does not stop (root) cannot make the reset fail.
+        mode(0o755).expect("the token directory as it was");
+        daemon.stop();
+        return;
+    }
+    let error = block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call_err(&mut conn, "config.reset_secrets", json!({})).await
+    });
+    mode(0o755).expect("the token directory as it was");
+    assert!(
+        error.message.contains("someone.enc"),
+        "the reset answers the file it could not remove: {error:?}"
+    );
+    assert_eq!(
+        takes_the_keyring_backend(tmp.path()),
+        json!({"ok": true}),
+        "a reset that failed opened no backend"
+    );
+    assert!(
+        !tmp.path().join("secrets.enc").exists(),
+        "and wrote no secrets file"
+    );
+    daemon.stop();
+}
+
+#[test]
+fn a_reset_that_does_not_go_through_chooses_no_secrets_backend_with_no_configuration() {
+    a_reset_that_does_not_go_through_chooses_no_secrets_backend(None);
+}
+
+#[test]
+fn a_reset_that_does_not_go_through_chooses_no_secrets_backend_with_an_invalid_configuration() {
+    a_reset_that_does_not_go_through_chooses_no_secrets_backend(Some("accounts = [[[\n"));
+}
+
+/// A reset that goes through chooses no secrets backend either on a daemon
+/// with no configuration, or one that does not load: it removes what is
+/// there and leaves the choice to the first configuration the daemon loads,
+/// where it opened the encrypted file at its end and the daemon then
+/// refused a configuration naming the keyring until a restart (PERSO-309).
+/// `config` is the `config.toml` the daemon starts over, `None` for no file.
+fn a_reset_that_goes_through_chooses_no_secrets_backend(config: Option<&str>) {
+    let tmp = tempfile::tempdir().expect("a temporary diagnostics root");
+    if let Some(config) = config {
+        fs::write(tmp.path().join("config.toml"), config).expect("write config.toml");
+    }
+    // What a restore from another machine leaves: a secrets file this one
+    // cannot decrypt, and a token cache.
+    let secrets = tmp.path().join("secrets.enc");
+    fs::write(&secrets, b"of another machine").expect("a foreign secrets file");
+    let tokens = tmp.path().join("tokens");
+    fs::create_dir_all(&tokens).expect("the token directory");
+    let cache = tokens.join("someone.enc");
+    fs::write(&cache, b"a token cache").expect("a token cache");
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    assert_eq!(takes_the_keyring_backend(tmp.path()), json!({"ok": true}));
+
+    let answer = block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call(&mut conn, "config.reset_secrets", json!({})).await
+    });
+    let removed: Vec<&str> = answer["removed"]
+        .as_array()
+        .expect("the reset lists what it removed")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(removed.len(), 2, "the secrets file and the cache: {answer}");
+    assert!(removed[0].ends_with("secrets.enc"), "{answer}");
+    assert!(removed[1].ends_with("someone.enc"), "{answer}");
+    assert!(!cache.exists(), "the token cache is gone");
+    assert_eq!(
+        takes_the_keyring_backend(tmp.path()),
+        json!({"ok": true}),
+        "a reset that went through opened no backend"
+    );
+    assert!(!secrets.exists(), "and wrote no secrets file");
+    daemon.stop();
+}
+
+#[test]
+fn a_reset_that_goes_through_chooses_no_secrets_backend_with_no_configuration() {
+    a_reset_that_goes_through_chooses_no_secrets_backend(None);
+}
+
+#[test]
+fn a_reset_that_goes_through_chooses_no_secrets_backend_with_an_invalid_configuration() {
+    a_reset_that_goes_through_chooses_no_secrets_backend(Some("accounts = [[[\n"));
+}
+
+/// A reset refused for its parameters does nothing at all: it removes
+/// nothing, so the login gate is told nothing, and a daemon that holds a
+/// refusal neither writes `login-holds.json` again nor puts its key into a
+/// new secrets file, where the refused call did both (PERSO-309).
+#[test]
+fn a_reset_refused_for_its_parameters_changes_nothing() {
+    use std::os::unix::fs::MetadataExt;
+    use support::fake_imap::RejectingImapServer;
+
+    let server = RejectingImapServer::start();
+    let Some((tmp, daemon)) = refused_login_daemon(&server, "a-password-the-server-refuses") else {
+        return;
+    };
+    assert_eq!(first_sync_outcome(tmp.path()), json!("failed"));
+    let holds = tmp.path().join("login-holds.json");
+    let inode = || fs::metadata(&holds).expect("the refusal is kept").ino();
+    let kept = (inode(), fs::read(&holds).expect("the kept refusal"));
+    // With the secrets file gone, a gate that was told of a reset would put
+    // its key into a new one.
+    let secrets = tmp.path().join("secrets.enc");
+    fs::remove_file(&secrets).expect("remove the secrets file by hand");
+
+    let error = block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call_err(&mut conn, "config.reset_secrets", json!({"bogus": 1})).await
+    });
+    assert_eq!(error.code, INVALID_PARAMS, "{error:?}");
+    assert!(!secrets.exists(), "no secrets file is written");
+    assert_eq!(
+        (inode(), fs::read(&holds).expect("the kept refusal")),
+        kept,
+        "and the kept refusals are not written again"
+    );
+    daemon.stop();
+}
+
 /// `diagnostic.health` takes no parameters, and says so rather than ignoring
 /// one.
 #[test]

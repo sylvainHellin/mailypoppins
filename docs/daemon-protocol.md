@@ -748,6 +748,10 @@ Ten methods, all of them `durable`, because a configuration swap undone by a dis
 `config.cutover`'s `skipped` and `collisions` are rendered lines rather than structured rows, because both are `Display` types the CLI prints verbatim and a client that re-worded them would be inventing a second spelling of one fact.
 
 `config.reset_secrets` removes the encrypted secrets file first and then every OAuth2 token cache in path order, which is the order it lists them in `removed`.
+With the encrypted-file backend, a daemon that holds a refused login then writes a new secrets file with the one entry `login-gate-key`, the key `login-holds.json` is hashed under, so the refusal stays kept (PERSO-309, [secrets.md](secrets.md)): while the refusal is held the file is back after every reset, one that failed after removing it included, and each following reset removes it and lists it again.
+With `secrets_backend = "keyring"` the reset leaves the key in the keyring, and the daemon writes nothing.
+A call refused for its parameters (`-32602`) removes nothing, writes nothing and opens no secrets backend.
+A reset that ran opens the secrets backend only in a daemon whose configuration loaded (one that started over a secrets file it could not decrypt opens it here), so a daemon with no configuration, or one that does not load, takes the backend its first configuration names.
 
 **The configuration revision.** `config.get` wraps the configuration rather than being it, because a client that reads one needs to know *which* one it read.
 `revision` starts at 0 for whatever the daemon loaded at startup, including "no configuration at all", and moves by one per successful swap; it is the same counter `config.changed` carries as `config_revision`, and it is not the state revision, which moves on every event from every source.

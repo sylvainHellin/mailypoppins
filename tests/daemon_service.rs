@@ -238,6 +238,10 @@ impl Sandbox {
         let mut cmd = Command::new(MP);
         cmd.env("HOME", self.home())
             .env("XDG_CONFIG_HOME", self.xdg_config_home())
+            // The default data directory is under the sandbox's home also
+            // for a caller that exports this: a row that removes
+            // `MAILYPOPPINS_DATA_DIR` logged into the caller's own.
+            .env_remove("XDG_DATA_HOME")
             .env("MAILYPOPPINS_DATA_DIR", self.data_dir())
             .env("MAILYPOPPINS_CONFIG_DIR", self.config_dir())
             .env("PATH", self.bin())

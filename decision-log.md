@@ -585,13 +585,6 @@ Rejected: lowering the count on delete; marking the index dirty on delete and re
 Source: report page 2026-11-12_calendar-and-open-tickets, comment export of 2026-11-19.
 Status: accepted
 
-## 2026-11-19 - A refused password's hold lives in memory only (PERSO-309)
-
-Why: the main daemon restarts rarely, and nothing about a password goes to disk.
-Rejected: a persistent hold (a hash of the refused password, its step and its next allowed time in the store), unless a locked account ever traces back to restarts.
-Source: report page 2026-11-12_calendar-and-open-tickets, comment export of 2026-11-19.
-Status: accepted
-
 ## 2026-11-19 - The Graph drafts mirror is built before the fake IMAP and SMTP server pair (PERSO-182, PERSO-210)
 
 Why: the mirror is the user-visible gain (drafts shared between mp and Outlook on every Microsoft 365 account); the server pair improves the tests only.
@@ -695,6 +688,14 @@ Why: under `panic = "abort"`, wry's `objc2::exception::catch` cannot catch the e
 Cost: the release binary grows by 5.5 MB (+38.7%, 14.2 to 19.7 MB).
 Rejected: keeping `panic = "abort"` with only the main-thread answer (Tauri's `ipc:` answers stay exposed); patching wry with the unreleased fix of PR #1856 (a vendored dependency to carry until Tauri ships it).
 Source: chat, PERSO-367.
+Status: accepted
+
+## 2026-12-01 - A refused password's hold is kept in `<data_dir>/login-holds.json`, hashed under a key the secrets backend holds (PERSO-309)
+
+Why: a restart sent a refused password up to three times again, and a profile daemon, which stops a minute after its last client, did so at every start; TUM's Exchange refused the stored password of the real account once (2026-11-19), so the next lockout could trace back to restarts. The file is one per data directory and survives a rebuilt store. The refused secret is kept as HMAC-SHA256 under 32 random bytes stored in the active secrets backend (`login-gate-key`), so testing a guess against the file takes exactly what reading the password takes, with the encrypted file and with the keyring alike; a key lost while no daemon held it (a reboot with the kernel keyring, a secrets file that no longer decrypts) loses the kept refusals and no password, and `mp config reset-secrets`, which runs in the daemon, loses none: the list stays and the key is put back.
+The reset is the accepted exception to "testing a guess takes what reading the password takes": with the encrypted file the passwords are gone after it, but the kept rows and their key in the new `secrets.enc` remain, so someone who can read both files and knows the machine ID and the uid can still test guesses of a refused password offline (which can be the live one, on a locked account) until the row is dropped, by another password stored and dialled, by an accepted login, or 30 days after the hold ended. That is the cost of a reset that keeps the holds; with the keyring backend the reset exposes nothing new.
+Rejected: the account's store (a row is a user name and a secret that two accounts may share, and a store is deleted and rebuilt); an unkeyed hash (a password guess is tested against the file alone); memory only (the restarts above); a key derived from the machine ID and the uid (with the keyring backend the file would be the first password-derived data on disk that needs no unlocked keyring, and a locked account refuses the correct password, so the hash can be of the live one).
+Source: PERSO-309; Sylvain approved persisting the holds on 2026-12-01.
 Status: accepted
 
 ## 2026-12-02 - Notes on mail cross between the two machines through a folder on each account's own server (PERSO-373)

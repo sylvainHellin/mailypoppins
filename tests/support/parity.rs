@@ -142,11 +142,11 @@ const CARGO_TIMEOUT_SECS: &str = "1800";
 /// Seconds a test waits for another process to finish building the oracle.
 const LOCK_TIMEOUT_SECS: u64 = 2100;
 
-/// Seventeen of the twenty daemon environment hooks `docs/daemon-operations.md`
+/// Eighteen of the twenty-one daemon environment hooks `docs/daemon-operations.md`
 /// documents, removed from any child this module spawns; the two service
 /// hooks and the fake calendar are left to the suites that set them on every
 /// child they run.
-pub const DAEMON_ENV_HOOKS: [&str; 17] = [
+pub const DAEMON_ENV_HOOKS: [&str; 18] = [
     "MAILYPOPPINS_DAEMON_AUTOSTART",
     "MAILYPOPPINS_DAEMON_AUTOSTART_TIMEOUT_MS",
     "MAILYPOPPINS_DAEMON_REQUIRE",
@@ -164,6 +164,7 @@ pub const DAEMON_ENV_HOOKS: [&str; 17] = [
     "MAILYPOPPINS_DAEMON_FAKE_CLOCK_SPEED",
     "MAILYPOPPINS_DAEMON_FAKE_OPEN_HOLD",
     "MAILYPOPPINS_DAEMON_IDLE_EXIT_MS",
+    "MAILYPOPPINS_DAEMON_FAKE_GATE_DELAY_MS",
 ];
 
 // ---------------------------------------------------------------------------

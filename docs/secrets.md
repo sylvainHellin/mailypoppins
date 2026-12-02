@@ -46,6 +46,116 @@ key        = HKDF-SHA256(ikm, salt = b"mailypoppins-secrets", info = b"")[..32]
 The `machine-uid` Rust crate handles the platform-specific machine-ID
 read. WSL behaves like Linux (uses `/etc/machine-id`).
 
+## The login gate's key
+
+The login gate keeps the passwords and refresh tokens a server refused as
+HMAC-SHA256 in `<data_dir>/login-holds.json` (PERSO-309,
+[architecture.md](architecture.md)). The key is 32 random bytes that only
+the active secrets backend holds, base64 under the name `login-gate-key`:
+an entry of the encrypted file, or an entry of the profile's keyring
+service. Testing a password guess against the file therefore takes what
+reading the password itself takes: the machine ID and the uid for the
+encrypted file, the unlocked keyring for the keyring. Nothing derived from
+the machine ID alone keys it, so with the keyring backend a copy of the
+disk tests no guess.
+
+The daemon reads the key when it starts and makes one when the backend
+holds none, which it stores with the first refusal it keeps; a daemon that
+meets no refusal stores nothing. The name is no account's
+(`imap-password-<account>`, `smtp-password-<account>`), no command lists or
+exports the entries of a backend, and a support bundle copies neither the
+secrets file nor `login-holds.json`.
+
+A lost key loses what the file kept, the holds and the counts of refusals,
+and no password and no mail. The daemon that starts next reads or makes
+another key, finds the file written under a key it does not have, logs
+`[login-gate] starting with no refused logins: ... was written under another
+key than the one the secrets backend holds now`, starts with no hold and
+removes the file at that start. A stored password a server refused before
+is then sent again, up to three times, as at every start before the holds
+were kept. The key is lost:
+
+- with the keyring backend on Linux at every reboot, and after a logout
+  once the persistent keyring expired, since the kernel keyring lives in
+  memory (below): the passwords are gone with it and are set again anyway;
+- when the secrets file no longer decrypts (a restore onto another machine,
+  a new machine ID), the case `mp config reset-secrets` exists for: the key
+  was in that file;
+- when the data directory is copied to another machine without the secrets.
+
+`mp config reset-secrets` itself loses no key that could still be read. It
+runs in the daemon, which holds the key in memory, and it changes nothing
+about what a server refused: the list stays as it is, in memory and in the
+file. With the encrypted file, which the reset removes, the daemon puts the
+key back with the next refusal it keeps, and at once when it holds one; the
+keyring is not touched by the reset, so there the key stays. The same
+password entered again after the reset keeps its count and is asked at
+once, and a different one ends the row, as any replaced password does.
+
+With the encrypted file, while the daemon holds a refused login, every
+reset is therefore followed
+at once by a new `secrets.enc` whose one entry is `login-gate-key`: the
+file is back after each reset, and the next reset removes it and lists it
+again. It holds no password. The daemon does this after a reset that failed
+on a file it could not remove as well (a token cache), since the secrets
+file is the first thing a reset removes. A reset refused for its parameters
+(`config.reset_secrets` takes none) removes nothing and does nothing: no
+file is written, and no secrets backend is opened. A reset in a daemon with
+no configuration, or with one that does not load, removes the files and
+opens no secrets backend either, so that daemon still takes the backend its
+first configuration names, `secrets_backend = "keyring"` included.
+
+The reset is the one exception to the rule above, that testing a guess
+takes what reading the password takes, and it is an accepted one. With the
+encrypted file the passwords are gone after a reset, but the rows the daemon
+holds stay in `login-holds.json`, each the HMAC of a password a server
+refused, and their key is in the new `secrets.enc`. A locked account refuses
+the correct password, so such a row can be of the password that is still
+the account's. Someone who can read both files and knows the machine ID and
+the uid can therefore still test password guesses offline after the reset,
+although no password is stored any more. That lasts until the row is
+dropped: when a login of it stores another password and dials with it, when
+the server takes the password, or 30 days after its hold ended. It is the
+cost of a reset that keeps the holds. With the keyring backend a reset
+removes no password and exposes nothing new.
+
+A secrets file that no longer decrypts has lost the key already. The daemon
+that starts over it opens no secrets backend, reads no kept refusal and
+holds its list in memory, so the schedule of a password refused before
+started over at that start. The reset is where it is kept again: the daemon
+takes the key it has hashed under since its start for the list's (a login
+may have asked the gate before any backend was open, as a Graph account's
+first sync does), replaces the `login-holds.json` it could not read with
+what it holds, removing it when it holds nothing, and keeps every refusal
+from then on, also when that reset failed after removing the file.
+
+A keyring that cannot be read when the daemon starts (a locked one) leaves
+the refused logins in the daemon's memory until its next start, logged once
+as `[login-gate] the refused logins are kept in memory only: <reason>`. A
+secrets file that cannot be decrypted opens no backend at all, so the list
+is in memory until `mp config reset-secrets` (above). The daemon begins to
+keep its list at three moments only: its start, the reload that brings it
+its first configuration, and a reset. A backend that some other call opens
+on the way (a password stored in a daemon that had no configuration, or
+whose backend did not open at its start) begins nothing: the refused logins
+stay in memory, and no `login-holds.json` is written, until the next
+reload, reset or start. The key the daemon has hashed under since its first
+login is then given to a backend that holds none; a backend that holds
+another key leaves the list in memory until the next start, with the same
+log line. A backend that takes no new key keeps the rows out of the file,
+tried again every 30 seconds. No daemon fails to start over
+any of these. The daemon reads the key on a blocking
+thread, before it binds its socket and before any login, so a keyring that
+answers slowly delays the start and holds no runtime thread.
+
+A profile has its own secrets and its own data directory, so its own key
+and its own list, and it cannot be given another's: a profile beside
+`$MAILYPOPPINS_DATA_DIR` or `$MAILYPOPPINS_CONFIG_DIR` is refused at launch.
+On the default profile, two configuration directories pointed at one data
+directory hold two encrypted files and so two keys for one list: each
+start then finds the list written under another key and starts with no
+hold.
+
 ## File layout
 
 ```
@@ -105,6 +215,11 @@ Cannot decrypt secrets store at <path> (<reason>). This usually means the file w
 4. Walks each configured `[[accounts]]` and re-prompts for SMTP / IMAP
    passwords. For Graph accounts, prints a hint to re-run
    `mp config oauth2-login --account <name>`.
+
+A daemon that holds a refused login at that moment writes a new
+`secrets.enc` at once, after every reset, with the key of
+`login-holds.json` as its one entry (see "The login gate's key"); the
+passwords entered next join it.
 
 ## Opting into the OS keyring
 

@@ -317,7 +317,32 @@ impl Method for ConfigMethod {
                         super::config_probe::ProbeParams::from_params(&params, &snapshot.accounts)?;
                     Ok(Outcome::query(super::config_probe::probe(params).await))
                 }
-                "config.reset_secrets" => reset_secrets(&family, &params),
+                "config.reset_secrets" => {
+                    // A reset refused for its parameters has removed nothing
+                    // and has no effect at all.
+                    guard("config.reset_secrets", &params, &[])?;
+                    let outcome = reset_secrets(&family);
+                    // A daemon that started over a secrets file it could
+                    // not decrypt has no backend open, and opens it now that
+                    // the file is gone, so the next `config.set_password`
+                    // writes a new one under the current machine key. By
+                    // the rule of the daemon's start: for a configuration
+                    // that loaded, so a daemon with none, or one that does
+                    // not load, still chooses no backend and takes the kind
+                    // its first configuration names. After a reset that
+                    // failed on a file it could not remove too, since the
+                    // secrets file is the first thing a reset removes.
+                    let snapshot = family.store.snapshot();
+                    crate::daemon::config::open_secrets_backend(&snapshot.state, &snapshot.config)
+                        .await;
+                    // The key of the refused logins went with the secrets
+                    // file, and the daemon still hashes under it: the gate
+                    // puts it back for what it holds and keeps, and a daemon
+                    // whose backend opened just above keeps its list from
+                    // here (PERSO-309).
+                    crate::daemon::config::login_gate_task(crate::login_gate::secrets_reset).await;
+                    outcome
+                }
                 "config.cutover" => {
                     let work = plan_cutover(&family, &params)?;
                     Ok(self.operation(ctx, move |handle| cutover(work, handle)))
@@ -1183,10 +1208,16 @@ fn cutover_blocking(work: &CutoverWork) -> anyhow::Result<Value> {
 /// The secrets file first, then the token caches in path order, which is the
 /// order `mp config reset-secrets` prints them; the pre-daemon binary walked
 /// `read_dir` unsorted, which was only ever deterministic because a real
-/// installation has one cache per account. Idempotent: a second reset removes
-/// nothing and says so.
-fn reset_secrets(family: &ConfigFamily, params: &Value) -> Result<Outcome, DomainError> {
-    guard("config.reset_secrets", params, &[])?;
+/// installation has one cache per account. A second reset removes nothing
+/// and says so, unless the daemon holds a refused login and its backend is
+/// the encrypted file: its key goes back
+/// into a new secrets file once this answered or failed
+/// ([`crate::login_gate::secrets_reset`]), so every reset then removes the
+/// file the one before it left, and lists it. The caller has checked the
+/// parameters: a call refused for them never gets here. It opens no secrets
+/// backend either: the caller does once this returned, for a configuration
+/// that loaded.
+fn reset_secrets(family: &ConfigFamily) -> Result<Outcome, DomainError> {
     let mut removed: Vec<String> = Vec::new();
 
     let secrets_file = crate::secrets::secrets_path();
@@ -1222,11 +1253,6 @@ fn reset_secrets(family: &ConfigFamily, params: &Value) -> Result<Outcome, Domai
         }
     }
 
-    // The backend is reopened so the next `config.set_password` writes a fresh
-    // file under the current machine key rather than reusing the handle on the
-    // one just unlinked.
-    let snapshot = family.store.snapshot();
-    let _ = crate::config::init_secrets_backend(&snapshot.config);
     info!("[daemon] reset secrets: removed {} file(s)", removed.len());
 
     Ok(command(

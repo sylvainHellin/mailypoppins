@@ -305,6 +305,51 @@ pub async fn open_secrets_backend(state: &ConfigState, config: &GlobalConfig) {
     }
 }
 
+/// Run `gate`, a call of the login gate that reads the secrets backend
+/// ([`crate::login_gate::keep`], [`crate::login_gate::secrets_reset`]), on a
+/// blocking thread, as [`open_secrets_backend`] opens that backend: a
+/// keyring may take its time over the key of the refused logins, or ask the
+/// user for it, and holds no runtime thread meanwhile (PERSO-309). The
+/// caller still waits for it, since the dials that follow hash under the
+/// key it reads.
+pub async fn login_gate_task(gate: fn()) {
+    let delay = fake_gate_delay();
+    let task = tokio::task::spawn_blocking(move || {
+        if let Some(delay) = delay {
+            std::thread::sleep(delay);
+        }
+        gate();
+    });
+    if let Err(e) = task.await {
+        error!("[daemon] the login gate's task {e}");
+    }
+}
+
+/// Test-only hook: every [`login_gate_task`] waits this many milliseconds
+/// before it calls the gate, so the kept refusals are read that much later.
+///
+/// Reading `login-holds.json` takes far less than a TCP connect and a login,
+/// so a daemon that started its account runtimes before it read the file
+/// would still send no refused password in a test: the read would win. With
+/// the read made slow, such a daemon dials first, which is what
+/// `a_restarted_daemon_reads_its_kept_refusals_before_its_first_login` in
+/// `tests/daemon_diagnostics.rs` pins (PERSO-309). On the
+/// [`FAKE_READY_ENV`](super::state::FAKE_READY_ENV) precedent: no flag
+/// exposes it and `mp --help` never moves.
+pub const FAKE_GATE_DELAY_ENV: &str = "MAILYPOPPINS_DAEMON_FAKE_GATE_DELAY_MS";
+
+/// The delay [`FAKE_GATE_DELAY_ENV`] asks for, or `None` when it is unset,
+/// zero or not a number.
+fn fake_gate_delay() -> Option<std::time::Duration> {
+    std::env::var(FAKE_GATE_DELAY_ENV)
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|ms| *ms > 0)
+        .map(std::time::Duration::from_millis)
+}
+
 fn backend_name(kind: SecretsBackendKind) -> &'static str {
     match kind {
         SecretsBackendKind::EncryptedFile => "encrypted-file",
@@ -594,6 +639,9 @@ pub async fn reconcile(
     // The secrets backend opens before any runtime starts, for a daemon that
     // started with no configuration to select one from.
     open_secrets_backend(&state, &config).await;
+    // Kept from the first backend on, as at the daemon's start (PERSO-309);
+    // nothing for a list that is kept already.
+    login_gate_task(crate::login_gate::keep).await;
     store.install(state, config);
     canonical.reseed(seeds_from_config(&store.accounts()));
     // The watched roots are one per configured account, so a swap that added

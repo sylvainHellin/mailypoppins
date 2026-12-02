@@ -106,6 +106,14 @@ pub const IDLE_EXIT_ENV: &str = "MAILYPOPPINS_DAEMON_IDLE_EXIT_MS";
 /// find it still there, short enough that a demo leaves nothing running.
 pub const IDLE_EXIT_AFTER: Duration = Duration::from_secs(60);
 
+/// Test-only hook: wait this many milliseconds before the login gate reads
+/// the refusals the daemon before this one kept, so a start that dialled
+/// before it read them is seen to (PERSO-309).
+///
+/// Declared in [`super::config`], where the daemon reads it, and re-exported
+/// here with the other hooks. Documented in `docs/daemon-operations.md`.
+pub use super::config::FAKE_GATE_DELAY_ENV;
+
 /// Test-only hook: flip every configured account to `ready` this many
 /// milliseconds after the **first** `state.bootstrap`, so an `opening`
 /// snapshot converges by event without waiting for a runtime to come up.
@@ -433,6 +441,12 @@ async fn run(foreground_logs: bool) -> Result<()> {
     if let Err(e) = crate::oauth2::sweep_staged_tokens() {
         warn!("[daemon] could not drop the abandoned staged sign-ins: {e:#}");
     }
+    // Before any runtime dials, and after the secrets backend opened above,
+    // which holds the key their file is hashed under: the refused logins
+    // the daemon before this one kept are held on, so no start sends a
+    // refused password again (PERSO-309). On a blocking thread, as the
+    // backend opened: a keyring answers in its own time.
+    super::config::login_gate_task(crate::login_gate::keep).await;
 
     let listener = bind_socket(&socket)?;
     echo(&format!("listening on {}", socket.display()));
