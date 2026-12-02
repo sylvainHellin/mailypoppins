@@ -73,7 +73,8 @@ pub struct Report {
 /// folder until the drafts mirror imported its draft here. A message that
 /// names no note's version, or whose body does not hold the version its
 /// `Message-ID` names, is passed over and left alone: a message is removed
-/// only once read as the version it names.
+/// only once read as the version it names. A read the server refuses ends
+/// the pass after the merge, before it writes to the folder.
 pub async fn sync_folder(
     folder: &mut impl NotesFolder,
     path: &Path,
@@ -103,6 +104,7 @@ pub async fn sync_folder(
         .map(|v| (v.id().to_string(), v.stamp()))
         .collect();
     let (mut read, mut unreadable) = (HashSet::new(), HashSet::new());
+    let mut refused = None;
     let mut remote = Vec::new();
     for (id, versions) in &held {
         let ours = local.get(id);
@@ -120,8 +122,8 @@ pub async fn sync_folder(
                     unreadable.insert(entry.handle.clone());
                 }
                 Err(e) => {
-                    warn!("[notes] {account}: the folder's version of note {id}: {e:#}");
                     unreadable.insert(entry.handle.clone());
+                    refused.get_or_insert(e);
                 }
             }
         }
@@ -148,6 +150,11 @@ pub async fn sync_folder(
         .collect();
     report.pulled = remote.len();
     notes::sync_account(path, account, &remote, &best, now, publish).map_err(file_error)?;
+    // A read the server refused may have left the folder half known: the
+    // pass writes nothing to it, and the next one reads it again.
+    if let Some(e) = refused {
+        return Err(e.context("reading the notes folder; this pass writes nothing to it"));
+    }
 
     let merged = notes::versions(path, account)?;
     let mut appended: HashMap<String, Stamp> = HashMap::new();
@@ -189,15 +196,12 @@ pub async fn sync_folder(
             if !superseded {
                 continue;
             }
-            if !read.contains(&entry.handle) {
-                match read_version(folder, entry, id, stamp, account).await {
-                    Ok(Some(_)) => {}
-                    Ok(None) => continue,
-                    Err(e) => {
-                        warn!("[notes] {account}: left a message of note {id} alone: {e:#}");
-                        continue;
-                    }
-                }
+            if !read.contains(&entry.handle)
+                && read_version(folder, entry, id, stamp, account)
+                    .await?
+                    .is_none()
+            {
+                continue;
             }
             gone.push(entry.handle.clone());
         }
@@ -215,7 +219,8 @@ fn file_error(e: notes::NotesError) -> anyhow::Error {
 }
 
 /// The version `entry` holds, when it is the one its `Message-ID` names and
-/// a version of `account`'s.
+/// a version of `account`'s; `None` when the message is gone or holds
+/// something else, which is logged. An error is a read the server refused.
 async fn read_version(
     folder: &mut impl NotesFolder,
     entry: &Entry,
@@ -226,9 +231,16 @@ async fn read_version(
     let Some(raw) = folder.fetch(&entry.handle).await? else {
         return Ok(None);
     };
-    let version = wire::version(&raw)?;
+    let version = match wire::version(&raw) {
+        Ok(version) => version,
+        Err(e) => {
+            warn!("[notes] {account}: a message of note {id} holds no version: {e:#}");
+            return Ok(None);
+        }
+    };
     if version.id() != id || version.stamp() != *stamp || version.account() != account {
-        anyhow::bail!("its body holds another version than its Message-ID names");
+        warn!("[notes] {account}: a message of note {id} holds another version than it names");
+        return Ok(None);
     }
     Ok(Some(version))
 }

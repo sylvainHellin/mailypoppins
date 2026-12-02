@@ -395,6 +395,76 @@ fn over_imap_the_folder_is_created_and_a_note_crosses() {
     assert_eq!(server.contents(FOLDER).len(), 2);
 }
 
+/// A note's body the server refuses to FETCH stops the pass before it
+/// writes, after merging what it could read, and a write after such a
+/// refusal still goes to the notes folder: a pooled session another caller
+/// left in INBOX never has a message removed there.
+#[test]
+fn a_refused_read_writes_nothing_and_no_write_leaves_the_notes_folder() {
+    use crate::imap_client::fake_imap::{FakeFolder, LoginPolicy, RejectingImapServer};
+
+    let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+    server.set_folders(vec![FakeFolder::empty("INBOX"), FakeFolder::empty(FOLDER)]);
+    let config = crate::config::ImapConfig {
+        account: format!("notes-{}", server.port()),
+        host: "127.0.0.1".into(),
+        port: server.port(),
+        username: "notes@example.com".into(),
+        password: "right".into(),
+        accept_invalid_certs: true,
+        fetch_concurrency: 4,
+        body_fetch_deadline_secs: 0,
+    };
+    let leave_a_session_in_inbox = || {
+        block_on(async {
+            let mut other = crate::imap_client::checkout(&config).await.unwrap();
+            other.session().select("INBOX").await.unwrap();
+        })
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    let new_email = || Target::NewEmail {
+        account: "tum".to_string(),
+    };
+    let note = write(&mac, new_email(), "original", NOW);
+    let mut folder = ImapNotesFolder::new(config.clone());
+    let imap_pass = |folder: &mut ImapNotesFolder, path: &Path, now: &str| {
+        block_on(sync_folder(
+            folder,
+            path,
+            "tum",
+            &Drafts::default(),
+            FROM,
+            now,
+            &mut |_| {},
+        ))
+    };
+    imap_pass(&mut folder, &mac, NOW).unwrap();
+    let first = server.contents(FOLDER)[0].uid;
+    write(&mac, Target::Id(note.id.clone()), "later", LATER);
+    let later = notes::versions(&mac, "tum").unwrap().remove(0);
+    let refused = server.deliver_unannounced(FOLDER, wire::message(&later, FROM));
+    let ordinary = b"From: someone@example.org\r\nMessage-ID: <ordinary@example.org>\r\n\
+                     Subject: real mail\r\n\r\nreal mail\r\n";
+    let inbox = server.deliver_unannounced("INBOX", ordinary.to_vec());
+    assert_eq!(first, inbox, "the stale note and the mail share a UID");
+    server.refuse_fetch_of(refused, Some("NO could not fetch"));
+    leave_a_session_in_inbox();
+
+    assert!(imap_pass(&mut folder, &home, LATER).is_err());
+    assert_eq!(texts(&home), ["original"], "what was read is merged");
+    assert_eq!(server.contents("INBOX").len(), 1);
+    assert_eq!(server.contents(FOLDER).len(), 2);
+
+    let mut folder = ImapNotesFolder::new(config.clone());
+    block_on(folder.open()).unwrap();
+    assert!(block_on(folder.fetch(&refused.to_string())).is_err());
+    leave_a_session_in_inbox();
+    block_on(folder.delete(&[first.to_string()])).unwrap();
+    assert_eq!(server.contents("INBOX").len(), 1, "INBOX is untouched");
+    assert_eq!(server.contents(FOLDER).len(), 1);
+}
+
 /// On Proton Bridge, which keeps a user's folders under `Folders`, the
 /// notes folder is created there and found there on the next pass.
 #[test]

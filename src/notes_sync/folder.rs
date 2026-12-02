@@ -57,9 +57,23 @@ impl ImapNotesFolder {
         }
     }
 
+    /// The session, checked out of the pool when the last one failed, and
+    /// then with the notes folder selected again once it was opened: a
+    /// pooled session may have another mailbox selected, where a STORE or
+    /// an EXPUNGE by UID would land.
     async fn pooled(&mut self) -> Result<&mut PooledSession> {
         if self.session.is_none() {
-            self.session = Some(crate::imap_client::checkout(&self.config).await?);
+            let mut session = crate::imap_client::checkout(&self.config).await?;
+            if let Some(mailbox) = &self.mailbox {
+                if let Err(e) = session.session().select(mailbox).await {
+                    session.poison();
+                    return Err(anyhow!(
+                        "Failed to select {mailbox}: {}",
+                        crate::imap_client::words::server_words(&e)
+                    ));
+                }
+            }
+            self.session = Some(session);
         }
         Ok(self.session.as_mut().expect("checked out just now"))
     }
