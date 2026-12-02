@@ -238,6 +238,13 @@ fn over_imap_the_folder_is_created_and_a_note_crosses() {
         !commands.iter().any(|c| c.contains("SUBSCRIBE")),
         "{commands:?}"
     );
+
+    // Exchange may leave a folder hidden through EWS out of LIST: the
+    // refused CREATE then falls back on the folder that is there.
+    server.unlist(FOLDER);
+    write(&home, on_message("b@tum.de"), "call Stefan", LATER);
+    assert_eq!(imap_pass(&home, &mut heard).pushed, 1);
+    assert_eq!(server.contents(FOLDER).len(), 2);
 }
 
 /// On Proton Bridge, which keeps a user's folders under `Folders`, the
@@ -274,4 +281,162 @@ fn on_bridge_the_folder_goes_under_folders() {
         creates[0].contains("\"Folders/Mailypoppins Notes\""),
         "{creates:?}"
     );
+}
+
+/// An Exchange server answering EWS from a script, in order, which records
+/// what it was sent.
+struct Exchange {
+    answers: std::sync::Mutex<std::collections::VecDeque<String>>,
+    sent: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+/// Hide the notes folder on an Exchange server answering `answers`: what
+/// [`hide::hide`] answered, and the envelopes it sent.
+fn hide_on(answers: &[String]) -> (Result<hide::Hidden>, Vec<String>) {
+    let sent = std::sync::Arc::default();
+    let exchange = Exchange {
+        answers: std::sync::Mutex::new(answers.iter().cloned().collect()),
+        sent: std::sync::Arc::clone(&sent),
+    };
+    let session = crate::calendar_backend::ews::fetch::EwsSession::new(exchange);
+    let hidden = block_on(hide::hide(&session));
+    let sent = sent.lock().unwrap().clone();
+    (hidden, sent)
+}
+
+impl crate::calendar_backend::ews::fetch::EwsFetch for Exchange {
+    async fn post(
+        &self,
+        envelope: &str,
+    ) -> Result<String, crate::calendar_backend::ews::fetch::EwsFetchError> {
+        self.sent.lock().unwrap().push(envelope.to_string());
+        Ok(self
+            .answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| panic!("no scripted answer for {envelope}")))
+    }
+}
+
+fn soap(operation: &str, message: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope \
+         xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
+         xmlns:m=\"http://schemas.microsoft.com/exchange/services/2006/messages\" \
+         xmlns:t=\"http://schemas.microsoft.com/exchange/services/2006/types\"><s:Body>\
+         <m:{operation}Response><m:ResponseMessages>{message}</m:ResponseMessages>\
+         </m:{operation}Response></s:Body></s:Envelope>"
+    )
+}
+
+/// A FindFolder answer naming `folders`, each a display name and whether
+/// `PR_ATTR_HIDDEN` is set (`None`: the folder carries no such property).
+fn found(folders: &[(&str, Option<bool>)]) -> String {
+    let folders: String = folders
+        .iter()
+        .enumerate()
+        .map(|(n, (name, hidden))| {
+            let property = hidden
+                .map(|hidden| {
+                    format!(
+                        "<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag=\"0x10f4\" \
+                         PropertyType=\"Boolean\"/><t:Value>{hidden}</t:Value></t:ExtendedProperty>"
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "<t:Folder><t:FolderId Id=\"AAMk-{n}\" ChangeKey=\"CK-{n}\"/>\
+                 <t:DisplayName>{name}</t:DisplayName>{property}</t:Folder>"
+            )
+        })
+        .collect();
+    soap(
+        "FindFolder",
+        &format!(
+            "<m:FindFolderResponseMessage ResponseClass=\"Success\">\
+             <m:ResponseCode>NoError</m:ResponseCode><m:RootFolder TotalItemsInView=\"1\" \
+             IncludesLastItemInRange=\"true\"><t:Folders>{folders}</t:Folders></m:RootFolder>\
+             </m:FindFolderResponseMessage>"
+        ),
+    )
+}
+
+fn updated(class: &str) -> String {
+    soap(
+        "UpdateFolder",
+        &format!(
+            "<m:UpdateFolderResponseMessage ResponseClass=\"{class}\">\
+             <m:MessageText>refused</m:MessageText>\
+             <m:ResponseCode>{}</m:ResponseCode><m:Folders><t:Folder>\
+             <t:FolderId Id=\"AAMk-0\" ChangeKey=\"CK-9\"/></t:Folder></m:Folders>\
+             </m:UpdateFolderResponseMessage>",
+            if class == "Success" {
+                "NoError"
+            } else {
+                "ErrorAccessDenied"
+            }
+        ),
+    )
+}
+
+/// On Exchange the folder IMAP created is found by its name under the
+/// mailbox root, with its hidden flag asked for, and hidden through
+/// `PR_ATTR_HIDDEN` on the version FindFolder named; a folder of a near name
+/// is not touched.
+#[test]
+fn on_exchange_a_visible_notes_folder_is_hidden() {
+    let (hidden, sent) = hide_on(&[
+        found(&[("Mailypoppins Notes 2", Some(false)), (FOLDER, None)]),
+        updated("Success"),
+    ]);
+    assert_eq!(hidden.unwrap(), hide::Hidden::Now);
+    assert_eq!(sent.len(), 2, "{sent:#?}");
+    let find = &sent[0];
+    assert!(
+        find.contains("<m:FindFolder Traversal=\"Shallow\">"),
+        "{find}"
+    );
+    assert!(
+        find.contains("<t:DistinguishedFolderId Id=\"msgfolderroot\"/>"),
+        "{find}"
+    );
+    assert!(
+        find.contains("<t:Constant Value=\"Mailypoppins Notes\"/>"),
+        "{find}"
+    );
+    assert!(
+        find.contains("<t:ExtendedFieldURI PropertyTag=\"0x10F4\" PropertyType=\"Boolean\"/>"),
+        "{find}"
+    );
+    let update = &sent[1];
+    assert!(update.contains("<m:UpdateFolder>"), "{update}");
+    assert!(
+        update.contains("<t:FolderId Id=\"AAMk-1\" ChangeKey=\"CK-1\"/>"),
+        "{update}"
+    );
+    assert!(update.contains("<t:SetFolderField>"), "{update}");
+    assert!(
+        update.contains(
+            "<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag=\"0x10F4\" \
+             PropertyType=\"Boolean\"/><t:Value>true</t:Value></t:ExtendedProperty>"
+        ),
+        "{update}"
+    );
+}
+
+/// A folder already hidden is left alone, a missing one is reported as
+/// such, and a refused update is an error, so the next pass tries again.
+#[test]
+fn on_exchange_a_hidden_or_missing_folder_is_left_alone() {
+    let (hidden, sent) = hide_on(&[found(&[(FOLDER, Some(true))])]);
+    assert_eq!(hidden.unwrap(), hide::Hidden::Already);
+    assert_eq!(sent.len(), 1);
+
+    let (missing, _) = hide_on(&[found(&[])]);
+    assert_eq!(missing.unwrap(), hide::Hidden::Missing);
+
+    let (refused, _) = hide_on(&[found(&[(FOLDER, Some(false))]), updated("Error")]);
+    let err = refused.unwrap_err();
+    assert!(format!("{err:#}").contains("ErrorAccessDenied"), "{err:#}");
 }

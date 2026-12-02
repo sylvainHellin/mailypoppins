@@ -303,6 +303,8 @@ struct Shared {
     /// The bytes the next `SELECT` or `EXAMINE` of a folder is answered
     /// with, as they are, before the connection closes, by folder.
     garbled_selects: Mutex<HashMap<String, Vec<u8>>>,
+    /// The folders `LIST` leaves out, as Exchange may leave out a hidden one.
+    unlisted: Mutex<std::collections::HashSet<String>>,
     /// The messages, by UID, a FETCH leaves out, and the tagged answer it
     /// ends with when it named one of them.
     fetch_refusals: Mutex<HashMap<u32, String>>,
@@ -411,6 +413,7 @@ impl RejectingImapServer {
             idlers: Mutex::new(Vec::new()),
             idles: AtomicUsize::new(0),
             garbled_selects: Mutex::new(HashMap::new()),
+            unlisted: Mutex::new(std::collections::HashSet::new()),
             fetch_refusals: Mutex::new(HashMap::new()),
             chunk_refusal: Mutex::new(None),
             hangups: Mutex::new(std::collections::HashSet::new()),
@@ -734,6 +737,16 @@ impl RejectingImapServer {
             .lock()
             .expect("the garbled selects")
             .insert(folder.to_string(), bytes.to_vec());
+    }
+
+    /// Leave `folder` out of every later `LIST`, as Exchange may leave out a
+    /// folder hidden through EWS; it is still there to select.
+    pub fn unlist(&self, folder: &str) {
+        self.shared
+            .unlisted
+            .lock()
+            .expect("the unlisted folders")
+            .insert(folder.to_string());
     }
 
     /// Leave the message `uid` out of every later FETCH of bodies that names
@@ -1264,7 +1277,11 @@ async fn serve(
             }
             "LIST" => {
                 let mut reply = String::new();
+                let unlisted = shared.unlisted.lock().expect("the unlisted folders");
                 for mailbox in shared.mailboxes.lock().expect("the folders").iter() {
+                    if unlisted.contains(&mailbox.name) {
+                        continue;
+                    }
                     reply.push_str(&format!(
                         "* LIST (\\HasNoChildren) \"/\" \"{}\"\r\n",
                         mailbox.name

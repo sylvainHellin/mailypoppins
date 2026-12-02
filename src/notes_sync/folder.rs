@@ -131,13 +131,17 @@ impl NotesFolder for ImapNotesFolder {
             let uidplus = pooled.caps().uidplus;
             let session = pooled.session();
             let (mailbox, missing) = locate(session).await?;
+            // Exchange may leave the folder out of LIST once EWS hid it
+            // (`super::hide`): a refused CREATE falls back on selecting it.
             if missing {
-                session.create_checked(&mailbox).await.map_err(|e| {
-                    anyhow!(
+                if let Err(e) = session.create_checked(&mailbox).await {
+                    let refused = anyhow!(
                         "Failed to create {mailbox}: {}",
                         crate::imap_client::words::server_words(&e)
-                    )
-                })?;
+                    );
+                    session.select(&mailbox).await.map_err(|_| refused)?;
+                    return Ok((mailbox, uidplus));
+                }
             }
             session.select(&mailbox).await.map_err(|e| {
                 anyhow!(

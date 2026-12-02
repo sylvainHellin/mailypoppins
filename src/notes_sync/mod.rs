@@ -10,6 +10,7 @@
 //! name, which must therefore be the same in both machines' `config.toml`.
 
 pub mod folder;
+pub mod hide;
 pub mod wire;
 
 use std::collections::HashMap;
@@ -177,7 +178,7 @@ pub async fn sync_account(account: &AccountConfig) -> Result<Report> {
     match crate::ops::Backend::resolve(account)? {
         crate::ops::Backend::Imap(imap) => {
             let mut folder = folder::ImapNotesFolder::new(*imap);
-            sync_folder(
+            let report = sync_folder(
                 &mut folder,
                 &notes::path(),
                 &account.name,
@@ -185,7 +186,9 @@ pub async fn sync_account(account: &AccountConfig) -> Result<Report> {
                 &notes::now(),
                 &mut publish,
             )
-            .await
+            .await?;
+            hide::ensure(account).await;
+            Ok(report)
         }
         crate::ops::Backend::Graph(_) => Ok(Report::default()),
     }
