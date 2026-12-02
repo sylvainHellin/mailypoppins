@@ -73,9 +73,10 @@ pub struct Report {
 /// folder until the drafts mirror imported its draft here. A message that
 /// names no note's version, or whose body does not hold the version its
 /// `Message-ID` names, is passed over and left alone: a message is removed
-/// only once read as the version it names, and a second copy of a version
-/// only once the copy kept was read as it; when no copy reads, the file's
-/// version goes up again. A read the server refuses ends the pass after the
+/// only once read as the version it names, and only once the copy the
+/// folder keeps of its note was read as that version in the same pass or
+/// appended by it; when no copy of the file's version reads, it goes up
+/// again. A read the server refuses ends the pass after the
 /// merge, before it writes to the folder.
 pub async fn sync_folder(
     folder: &mut impl NotesFolder,
@@ -127,21 +128,28 @@ pub async fn sync_folder(
             }
         }
     }
-    // Of several copies of the version the folder holds of a note, the one
-    // kept must be one read as that version, so they are read in order until
-    // one is; when none is, the next version down is the folder's, and the
-    // file's version goes up again if it beats that.
+    // Before any message of a note goes, the copy the folder keeps of it must
+    // be one read as its version in this pass, a single copy at the file's
+    // own version as much as one of several: the newest copies are read in
+    // order until one is; when none is, the next version down is the
+    // folder's, and the file's version goes up again if it beats that. A
+    // note with one message and nothing under it loses none, so it is not
+    // read.
     for (id, versions) in &held {
         while let Some((top, _)) = versions
             .iter()
             .find(|(_, entry)| !unreadable.contains(&entry.handle))
         {
+            let left = versions
+                .iter()
+                .filter(|(_, entry)| !unreadable.contains(&entry.handle))
+                .count();
             let copies: Vec<&Entry> = versions
                 .iter()
                 .filter(|(stamp, entry)| stamp == top && !unreadable.contains(&entry.handle))
                 .map(|(_, entry)| entry)
                 .collect();
-            if copies.len() < 2 || copies.iter().any(|entry| read.contains(&entry.handle)) {
+            if left < 2 || copies.iter().any(|entry| read.contains(&entry.handle)) {
                 break;
             }
             let mut found = false;
@@ -216,10 +224,17 @@ pub async fn sync_folder(
 
     // Each message older than the version the folder now keeps of its note,
     // and a second copy of that version, go, once read as the version they
-    // name.
+    // name, and only while the copy kept was read in this pass or appended.
     let mut superseded = Vec::new();
     for (id, versions) in &held {
         let keep = appended.get(id).unwrap_or(&best[id]);
+        let confirmed = appended.contains_key(id)
+            || versions
+                .iter()
+                .any(|(stamp, entry)| stamp == keep && read.contains(&entry.handle));
+        if !confirmed {
+            continue;
+        }
         let mut kept = appended.contains_key(id);
         for (stamp, entry) in versions {
             if unreadable.contains(&entry.handle) {

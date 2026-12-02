@@ -417,6 +417,40 @@ fn a_version_whose_copies_are_all_unreadable_is_appended_again() {
     assert_eq!(texts(&home), ["reply by Friday"]);
 }
 
+/// A single copy at the file's own version is read before anything older of
+/// its note goes: a clear whose tombstone in the folder is unreadable is
+/// appended again before the note's older copy is removed, so a machine
+/// that still holds the note clears it and a new one never takes it.
+#[test]
+fn an_unreadable_copy_of_the_files_version_is_replaced_before_older_ones_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home, fresh) = (
+        file(&dir, "mac.json"),
+        file(&dir, "home.json"),
+        file(&dir, "fresh.json"),
+    );
+    let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let mut folder = FakeNotesFolder::default();
+    pass(&mut folder, &mac);
+    pass(&mut folder, &home);
+    assert_eq!(texts(&home), ["reply by Friday"]);
+    notes::clear(&mac, &Key::Id(note.id.clone()), LATER, &mut |_| {}).unwrap();
+    let tombstone = notes::versions(&mac, "tum").unwrap().remove(0);
+    let older = folder.messages.remove(0).1;
+    folder.put(malformed(&tombstone));
+    folder.put(older);
+
+    let (report, _) = pass(&mut folder, &mac);
+    assert_eq!((report.pushed, report.removed), (1, 1));
+    pass(&mut folder, &home);
+    assert!(texts(&home).is_empty(), "{:?}", texts(&home));
+    pass(&mut folder, &fresh);
+    assert!(texts(&fresh).is_empty(), "{:?}", texts(&fresh));
+    for _ in 0..2 {
+        assert_eq!(pass(&mut folder, &mac).0, Report::default());
+    }
+}
+
 /// A message is removed only once read as a version of the note older than
 /// the file's: one whose `Message-ID` names an older version and whose body
 /// is unreadable or another note's stays.
