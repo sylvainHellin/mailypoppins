@@ -159,9 +159,9 @@ impl Slice {
     }
 
     /// A root whose account syncs with `server`, which takes its password:
-    /// one machine of two sharing a mail server. `None` when the sandbox has
-    /// no secrets file to hold the password.
-    fn on_server(server: &support::fake_imap::RejectingImapServer) -> Option<Slice> {
+    /// one machine of two sharing a mail server. A secrets file that does not
+    /// open fails the test rather than skipping it.
+    fn on_server(server: &support::fake_imap::RejectingImapServer) -> Slice {
         use mailypoppins::secrets::{EncryptedFileBackend, SecretsBackend};
 
         let tmp = TempDir::new().unwrap();
@@ -172,11 +172,11 @@ impl Slice {
         );
         seed(tmp.path(), &config);
         EncryptedFileBackend::open(tmp.path().join("secrets.enc"))
-            .ok()?
+            .expect("the sandbox's secrets file opens")
             .set("imap-password-alpha", "hunter2")
             .expect("the sandbox's secrets file takes the password");
         let daemon = DaemonFixture::start(tmp.path());
-        Some(Slice { daemon, tmp })
+        Slice { daemon, tmp }
     }
 
     async fn connect(&self) -> Connection {
@@ -340,9 +340,7 @@ async fn a_note_crosses_to_the_other_machine_through_the_notes_folder() {
     use support::fake_imap::{LoginPolicy, RejectingImapServer};
 
     let server = RejectingImapServer::start_with(LoginPolicy::Accept);
-    let (Some(mac), Some(home)) = (Slice::on_server(&server), Slice::on_server(&server)) else {
-        return;
-    };
+    let (mac, home) = (Slice::on_server(&server), Slice::on_server(&server));
     let mut conn = mac.connect().await;
     let set = note(
         ok(
