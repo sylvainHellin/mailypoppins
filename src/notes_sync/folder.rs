@@ -432,14 +432,26 @@ impl<A: GraphNotesApi> NotesFolder for GraphNotesFolder<A> {
     }
 
     /// A message an earlier pass left in Drafts is moved instead of created
-    /// again. After a failed move, a message still in Drafts is removed
-    /// again, so no note lingers there, and one the notes folder holds is
-    /// kept: the move went through and only its answer was lost.
+    /// again, when it still holds the version `raw` does: one edited in
+    /// Drafts since is left there. After a failed move, a message still in
+    /// Drafts is removed again, so no note lingers there, and one the notes
+    /// folder holds is kept: the move went through and only its answer was
+    /// lost.
     async fn append(&mut self, raw: &[u8]) -> Result<()> {
         let folder = self.folder()?;
         let message_id = header_value(raw, "Message-ID")
             .ok_or_else(|| anyhow!("a note's message carries no Message-ID"))?;
-        let id = match self.api.in_drafts(&message_id).await?.into_iter().next() {
+        let version = super::wire::version(raw)?;
+        let mut reused = None;
+        for left in self.api.in_drafts(&message_id).await? {
+            let held = self.api.mime(&left).await?;
+            if held.is_some_and(|held| super::wire::version(&held).ok().as_ref() == Some(&version))
+            {
+                reused = Some(left);
+                break;
+            }
+        }
+        let id = match reused {
             Some(left) => left,
             None => self.api.create(raw).await?,
         };

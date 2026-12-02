@@ -994,6 +994,64 @@ fn over_graph_a_message_left_in_drafts_is_moved_later_not_created_again() {
     assert_eq!(folder.api.items[0].folder, notes);
 }
 
+/// A message left in Drafts that no longer holds the version being pushed,
+/// because someone edited it there, is not moved into the notes folder: the
+/// pass creates the version's message anew, and the other machine reads the
+/// note as it was written.
+#[test]
+fn over_graph_a_message_left_in_drafts_and_altered_is_not_moved() {
+    use super::folder::fake::FakeGraphNotes;
+    use super::folder::GraphNotesFolder;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default());
+    folder.api.fail_moves = true;
+    folder.api.refuse_removes = true;
+    let pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>, path: &Path| {
+        block_on(sync_folder(
+            folder,
+            path,
+            "tum",
+            &Drafts::default(),
+            FROM,
+            NOW,
+            &mut |_| {},
+        ))
+    };
+    assert!(pass(&mut folder, &mac).is_err());
+    let left = &mut folder.api.items[0];
+    let Ok(Version::Note(mut note)) = wire::version(&left.raw) else {
+        panic!("the left message holds a note");
+    };
+    note.text = "reply by Sunday".to_string();
+    let json = serde_json::to_string_pretty(&Version::Note(note)).unwrap();
+    let raw = String::from_utf8(left.raw.clone()).unwrap();
+    let (head, _) = raw.split_once("\r\n\r\n").unwrap();
+    let body = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, json);
+    left.raw = format!("{head}\r\n\r\n{body}\r\n").into_bytes();
+
+    folder.api.fail_moves = false;
+    folder.api.refuse_removes = false;
+    assert_eq!(pass(&mut folder, &mac).unwrap().pushed, 1);
+    let notes = folder.api.folders[0].id.clone();
+    let moved: Vec<Version> = folder
+        .api
+        .items
+        .iter()
+        .filter(|item| item.folder == notes)
+        .map(|item| wire::version(&item.raw).unwrap())
+        .collect();
+    assert_eq!(moved.len(), 1, "{:?}", places(&folder.api));
+    let Version::Note(note) = &moved[0] else {
+        panic!("{moved:?}");
+    };
+    assert_eq!(note.text, "reply by Friday");
+    pass(&mut folder, &home).unwrap();
+    assert_eq!(texts(&home), ["reply by Friday"]);
+}
+
 /// A move that went through though its answer was lost keeps the message
 /// in the notes folder: it is not removed as one still in Drafts, and the
 /// other machine reads the note from it.
