@@ -172,7 +172,7 @@ impl NotesFile {
             id: note.id,
             account: note.account,
             cleared: now.to_string(),
-            rev: note.rev + 1,
+            clock: note.clock.tick(now),
         });
     }
 
@@ -282,14 +282,14 @@ impl NotesFile {
 pub const TOMBSTONE_DAYS: i64 = 30;
 
 /// A cleared note: its id, its account, when it was cleared, RFC 3339 in
-/// UTC, and the clear's place among the note's writes ([`Stored::rev`]).
+/// UTC, and the clear's [`Clock`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tombstone {
     pub id: String,
     pub account: String,
     pub cleared: String,
     #[serde(default)]
-    pub rev: u64,
+    pub clock: Clock,
 }
 
 /// What a machine holds of one note: the note, or the tombstone of a note it
@@ -302,18 +302,49 @@ pub enum Version {
     Cleared(Tombstone),
 }
 
-/// How two versions of one note compare: the later write first, by the
-/// note's write counter ([`Stored::rev`]), which neither two writes in one
-/// second nor a clock running behind can reorder. Two writes the machines
-/// made of one version, each unaware of the other's, tie on the counter:
-/// the later clock wins, then a tombstone, then the content's fingerprint,
-/// so the tie ends the same way on both machines. Two versions with one
-/// stamp are the same version.
+/// Where a write falls among a note's writes, a hybrid logical clock: `ms`
+/// is the write's time in milliseconds since the epoch, or the clock of the
+/// version it changed when that is later, and `n` counts the writes made
+/// at that `ms`. The later write is the greater, on whichever machine it
+/// was made: two writes in one second still follow each other, and a
+/// machine whose clock runs behind still writes after the version it
+/// changed, while two machines' writes of one note go by their times
+/// rather than by how many each made.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct Clock {
+    pub ms: i64,
+    pub n: u64,
+}
+
+impl Clock {
+    /// The clock of the first write of a note, at `now`, RFC 3339.
+    pub fn at(now: &str) -> Clock {
+        Clock {
+            ms: instant_ms(now),
+            n: 0,
+        }
+    }
+
+    /// The clock of a write made at `now` on the version at `self`.
+    pub fn tick(self, now: &str) -> Clock {
+        let ms = instant_ms(now).max(self.ms);
+        Clock {
+            ms,
+            n: if ms == self.ms { self.n + 1 } else { 0 },
+        }
+    }
+}
+
+/// How two versions of one note compare: the later [`Clock`] first. Two
+/// writes with one clock, which the two machines made each unaware of the
+/// other's, go to a tombstone, then to the content's fingerprint, so the
+/// tie ends the same way on both machines. Two versions with one stamp are
+/// the same version.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Stamp {
-    pub rev: u64,
-    /// The write's time, in seconds since the epoch.
-    pub at: i64,
+    pub clock: Clock,
     pub cleared: bool,
     pub fingerprint: String,
 }
@@ -342,17 +373,16 @@ impl Version {
     }
 
     /// The version's place among the note's writes.
-    pub fn rev(&self) -> u64 {
+    pub fn clock(&self) -> Clock {
         match self {
-            Version::Note(note) => note.rev,
-            Version::Cleared(tomb) => tomb.rev,
+            Version::Note(note) => note.clock,
+            Version::Cleared(tomb) => tomb.clock,
         }
     }
 
     pub fn stamp(&self) -> Stamp {
         Stamp {
-            rev: self.rev(),
-            at: instant(self.at()),
+            clock: self.clock(),
             cleared: matches!(self, Version::Cleared(_)),
             fingerprint: self.fingerprint(),
         }
@@ -392,6 +422,14 @@ impl Version {
 pub fn instant(at: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(at)
         .map(|t| t.timestamp())
+        .unwrap_or(i64::MIN)
+}
+
+/// `at`, an RFC 3339 time, in milliseconds since the epoch, the earliest
+/// there is when it does not parse.
+pub fn instant_ms(at: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .map(|t| t.timestamp_millis())
         .unwrap_or(i64::MIN)
 }
 
@@ -467,13 +505,11 @@ pub struct Stored {
     pub result: Option<String>,
     pub created: String,
     /// When the note was last written, for display; the merge orders writes
-    /// by `rev`.
+    /// by `clock`.
     pub updated: String,
-    /// How many writes the note has had, on either machine: each write sets
-    /// it one above the highest the file has seen of the note, so the later
-    /// write is the higher ([`Stamp`]).
+    /// The last write's place among the note's writes, on either machine.
     #[serde(default)]
-    pub rev: u64,
+    pub clock: Clock,
     #[serde(default)]
     pub from: String,
     #[serde(default)]
@@ -542,7 +578,7 @@ impl Stored {
         self.state = NoteState::Open;
         self.result = None;
         self.updated = now.to_string();
-        self.rev += 1;
+        self.clock = self.clock.tick(now);
     }
 }
 
@@ -550,8 +586,17 @@ impl Stored {
 /// none.
 fn read(path: &Path) -> anyhow::Result<NotesFile> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .with_context(|| format!("{} is not a notes file", path.display())),
+        Ok(bytes) => {
+            let mut file: NotesFile = serde_json::from_slice(&bytes)
+                .with_context(|| format!("{} is not a notes file", path.display()))?;
+            // A note written before notes synced has no clock: its time is one.
+            for note in &mut file.notes {
+                if note.clock == Clock::default() {
+                    note.clock = Clock::at(&note.updated);
+                }
+            }
+            Ok(file)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(NotesFile::default()),
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
     }
@@ -765,7 +810,7 @@ pub fn set(
                     result: None,
                     created: now.to_string(),
                     updated: now.to_string(),
-                    rev: 1,
+                    clock: Clock::at(now),
                     from,
                     to,
                     subject,
@@ -800,7 +845,7 @@ pub fn done(path: &Path, key: &Key, result: &str, now: &str, publish: Publish<'_
     note.state = NoteState::Done;
     note.result = Some(result.to_string());
     note.updated = now.to_string();
-    note.rev += 1;
+    note.clock = note.clock.tick(now);
     let closed = note.to_wire();
     commit(path, &file, publish)?;
     Ok(closed)
@@ -833,7 +878,7 @@ pub fn follow_sent_draft(
     note.on = Some(NoteKey::message(account, message_id));
     note.mailbox = Some(crate::catalogue::FolderRole::Sent.as_str().to_string());
     note.updated = now.to_string();
-    note.rev += 1;
+    note.clock = note.clock.tick(now);
     commit(path, &file, publish)?;
     Ok(true)
 }
@@ -1030,7 +1075,7 @@ pub fn hand_off(
         if picked.contains(&note.id) && note.state == NoteState::Open {
             note.state = NoteState::HandedOff;
             note.updated = now.to_string();
-            note.rev += 1;
+            note.clock = note.clock.tick(now);
             changed = true;
         }
     }
@@ -1526,7 +1571,7 @@ mod tests {
             result: None,
             created: NOW.to_string(),
             updated: updated.to_string(),
-            rev: 1,
+            clock: Clock::at(updated),
             from: String::new(),
             to: String::new(),
             subject: String::new(),
@@ -1552,23 +1597,14 @@ mod tests {
         sync_account(path, account, remote, &held, now, publish)
     }
 
-    /// The tombstone of a note cleared at `at` after one write.
+    /// The tombstone of a note cleared at `at`.
     fn cleared(id: &str, at: &str) -> Version {
         Version::Cleared(Tombstone {
             id: id.to_string(),
             account: "tum".to_string(),
             cleared: at.to_string(),
-            rev: 2,
+            clock: Clock::at(at),
         })
-    }
-
-    /// `version` as its note's `rev`th write.
-    fn at_rev(mut version: Version, rev: u64) -> Version {
-        match &mut version {
-            Version::Note(note) => note.rev = rev,
-            Version::Cleared(tomb) => tomb.rev = rev,
-        }
-        version
     }
 
     /// The id and text of every note of the file, newest first.
@@ -1612,7 +1648,7 @@ mod tests {
             id: notes[0].id.clone(),
             account: "tum".to_string(),
             cleared: LATER.to_string(),
-            rev: 2,
+            clock: Clock::at(LATER),
         })));
         assert!(versions
             .iter()
@@ -1705,10 +1741,7 @@ mod tests {
         merge(
             &path,
             "tum",
-            &[at_rev(
-                theirs(&a, Some("a"), "set again", "2026-11-16T12:00:00Z"),
-                3,
-            )],
+            &[theirs(&a, Some("a"), "set again", "2026-11-16T12:00:00Z")],
             LATER,
             &mut |_| {},
         )
@@ -1809,7 +1842,7 @@ mod tests {
         merge(&mac, "tum", &[two], LATER, &mut |_| {}).unwrap();
         merge(&server, "tum", &[one], LATER, &mut |_| {}).unwrap();
         assert_eq!(texts(&mac), texts(&server));
-        let tomb = at_rev(cleared("e0000001", LATER), 1);
+        let tomb = cleared("e0000001", LATER);
         let note = theirs("e0000001", None, "one", LATER);
         assert!(tomb.stamp() > note.stamp(), "a tombstone wins a tie");
     }
@@ -1866,6 +1899,87 @@ mod tests {
             texts(&mac),
             [("e0000001".to_string(), "edited at home".to_string())]
         );
+    }
+
+    /// Two edits one machine made offline lose to one edit the other made
+    /// after them: the later write wins, however many writes came before.
+    #[test]
+    fn a_later_edit_beats_more_edits_made_before_it() {
+        let (_a, mac) = file();
+        let (_b, home) = file();
+        let received = [theirs("e0000001", None, "received", NOW)];
+        merge(&mac, "tum", &received, NOW, &mut |_| {}).unwrap();
+        merge(&home, "tum", &received, NOW, &mut |_| {}).unwrap();
+        for (text, at) in [
+            ("mac, first", "2026-11-16T09:40:00Z"),
+            ("mac, second", "2026-11-16T09:50:00Z"),
+        ] {
+            set(
+                &mac,
+                &[Target::Id("e0000001".to_string())],
+                &content(None, text),
+                at,
+                &mut |_| {},
+            )
+            .unwrap();
+        }
+        set(
+            &home,
+            &[Target::Id("e0000001".to_string())],
+            &content(None, "home, later"),
+            LATER,
+            &mut |_| {},
+        )
+        .unwrap();
+        let (from_mac, from_home) = (
+            versions(&mac, "tum").unwrap(),
+            versions(&home, "tum").unwrap(),
+        );
+        merge(&mac, "tum", &from_home, LATER, &mut |_| {}).unwrap();
+        merge(&home, "tum", &from_mac, LATER, &mut |_| {}).unwrap();
+        let later = [("e0000001".to_string(), "home, later".to_string())];
+        assert_eq!(texts(&mac), later);
+        assert_eq!(texts(&home), later);
+    }
+
+    /// Of two notes the machines set on one message, the one written last
+    /// stays, though the other was written more often.
+    #[test]
+    fn a_later_note_on_a_message_beats_one_written_more_often() {
+        let (_a, mac) = file();
+        let (_b, home) = file();
+        for (text, at) in [
+            ("mac", NOW),
+            ("mac, edited", "2026-11-16T09:40:00Z"),
+            ("mac, edited again", "2026-11-16T09:50:00Z"),
+        ] {
+            set(
+                &mac,
+                &[mail("mp://tum/inbox/a", "A")],
+                &content(None, text),
+                at,
+                &mut |_| {},
+            )
+            .unwrap();
+        }
+        let ours = set(
+            &home,
+            &[mail("mp://tum/inbox/a", "A")],
+            &content(None, "home, later"),
+            LATER,
+            &mut |_| {},
+        )
+        .unwrap()
+        .remove(0);
+        let (from_mac, from_home) = (
+            versions(&mac, "tum").unwrap(),
+            versions(&home, "tum").unwrap(),
+        );
+        merge(&mac, "tum", &from_home, LATER, &mut |_| {}).unwrap();
+        merge(&home, "tum", &from_mac, LATER, &mut |_| {}).unwrap();
+        let later = [(ours.id, "home, later".to_string())];
+        assert_eq!(texts(&mac), later);
+        assert_eq!(texts(&home), later);
     }
 
     /// A tombstone older than thirty days is pruned from the file and never

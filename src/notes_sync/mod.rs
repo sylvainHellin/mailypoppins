@@ -97,8 +97,8 @@ pub async fn sync_folder(
         versions.sort_by(|a, b| b.0.cmp(&a.0));
     }
 
-    let cutoff = notes::instant(now).saturating_sub(notes::TOMBSTONE_DAYS * 24 * 60 * 60);
-    let expired = |stamp: &Stamp| stamp.cleared && stamp.at < cutoff;
+    let cutoff = notes::instant_ms(now).saturating_sub(notes::TOMBSTONE_DAYS * 24 * 60 * 60 * 1000);
+    let expired = |stamp: &Stamp| stamp.cleared && stamp.clock.ms < cutoff;
     let local: HashMap<String, Stamp> = notes::versions(path, account)?
         .iter()
         .map(|v| (v.id().to_string(), v.stamp()))
@@ -131,8 +131,7 @@ pub async fn sync_folder(
     // The version the folder holds of each note: its newest message not found
     // unreadable, or none at all when it holds only such messages.
     let none = Stamp {
-        rev: 0,
-        at: i64::MIN,
+        clock: notes::Clock { ms: i64::MIN, n: 0 },
         cleared: false,
         fingerprint: String::new(),
     };

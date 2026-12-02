@@ -209,12 +209,13 @@ fn only_newer_versions_are_merged_and_stale_ones_removed() {
     if let Version::Note(stored) = &mut older {
         stored.text = "old".to_string();
         stored.updated = NOW.to_string();
+        stored.clock = notes::Clock::at(NOW);
     }
     let stale = Version::Cleared(notes::Tombstone {
         id: "c0000001".to_string(),
         account: "tum".to_string(),
         cleared: NOW.to_string(),
-        rev: 2,
+        clock: notes::Clock::at(NOW),
     });
     let mut folder = FakeNotesFolder::default();
     let older = folder.put(wire::message(&older, FROM));
@@ -261,11 +262,11 @@ fn a_message_that_does_not_hold_what_it_names_is_left_alone() {
     assert_eq!(folder.messages.len(), 2);
 }
 
-/// The version `version` of its note `rev` writes on, its text `text`.
-fn rewritten(version: &Version, rev: u64, text: &str) -> Version {
+/// The version of `version`'s note written at `clock`, its text `text`.
+fn rewritten(version: &Version, clock: notes::Clock, text: &str) -> Version {
     let mut version = version.clone();
     if let Version::Note(stored) = &mut version {
-        stored.rev = rev;
+        stored.clock = clock;
         stored.text = text.to_string();
     }
     version
@@ -292,7 +293,8 @@ fn a_malformed_newest_message_neither_blocks_the_import_nor_removes_the_readable
     let readable = notes::versions(&mac, "tum").unwrap().remove(0);
     let mut folder = FakeNotesFolder::default();
     folder.put(wire::message(&readable, FROM));
-    folder.put(malformed(&rewritten(&readable, 5, "newer")));
+    let newer = notes::Clock::at(LATER);
+    folder.put(malformed(&rewritten(&readable, newer, "newer")));
     for round in 0..2 {
         let (report, _) = pass(&mut folder, &path, LATER);
         assert_eq!(texts(&path), ["readable"], "round {round}");
@@ -313,28 +315,37 @@ fn only_a_message_read_as_a_superseded_version_is_removed() {
     write(&path, on_message("a@tum.de"), "third", LATER);
     write(&path, on_message("a@tum.de"), "fourth", LATER);
     let ours = notes::versions(&path, "tum").unwrap().remove(0);
+    let (first, second, third) = (
+        notes::Clock::at(NOW),
+        notes::Clock::at(NOW).tick(NOW),
+        notes::Clock::at(LATER),
+    );
     let mut folder = FakeNotesFolder::default();
-    let superseded = rewritten(&ours, 2, "second");
+    let superseded = rewritten(&ours, second, "second");
     folder.put(wire::message(&superseded, FROM));
-    folder.put(malformed(&rewritten(&ours, 1, "first")));
-    let mut foreign = rewritten(&ours, 3, "third");
+    folder.put(malformed(&rewritten(&ours, first, "first")));
+    let mut foreign = rewritten(&ours, third, "third");
     if let Version::Note(stored) = &mut foreign {
         stored.id = "f0000001".to_string();
     }
     let raw = String::from_utf8(wire::message(&foreign, FROM)).unwrap();
     let raw = raw.replace(
         &wire::message_id(&foreign, FROM),
-        &wire::message_id(&rewritten(&ours, 3, "third"), FROM),
+        &wire::message_id(&rewritten(&ours, third, "third"), FROM),
     );
     folder.put(raw.into_bytes());
     let (report, _) = pass(&mut folder, &path, LATER);
     assert_eq!((report.pushed, report.removed), (1, 1));
-    let left: Vec<u64> = folder
+    let left: Vec<notes::Clock> = folder
         .message_ids()
         .iter()
-        .map(|id| wire::head(id).unwrap().stamp.rev)
+        .map(|id| wire::head(id).unwrap().stamp.clock)
         .collect();
-    assert_eq!(left, [1, 3, 4], "the unreadable and the foreign stay");
+    assert_eq!(
+        left,
+        [first, third, ours.clock()],
+        "the unreadable and the foreign stay"
+    );
 }
 
 /// Over IMAP the folder is created at the top level on first use, never
