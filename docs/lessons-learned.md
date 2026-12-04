@@ -4182,7 +4182,7 @@ The suite stayed green throughout; only a listing of the home directory showed i
 ## Exchange will not rename its own Archive folder (2026-12-02, PERSO-292)
 
 - On TUM's Exchange the distinguished archive folder is `Archive1` over IMAP and EWS alike. IMAP `RENAME "Archive1" "Archive"` answers `BAD Command Argument Error. 11`, in the login that deleted the other `Archive` and in a fresh one, and EWS `UpdateFolder` on `DistinguishedFolderId archive` setting `folder:DisplayName` answers `ErrorFolderSavePropertyError`. The folder keeps its name; a merge of a second archive folder is a `UID MOVE` into it and a `DELETE` of the emptied one, never a rename.
-- Apple Mail on an Exchange ActiveSync account archives into a folder literally named `Archive` and creates it when missing, so on such a server the second folder comes back at the next archive swipe; the merge has to be repeated, or the phone stop archiving there.
+- Apple Mail on an Exchange ActiveSync account archives into a folder literally named `Archive` and creates it when missing (iOS offers no Archive Mailbox setting for an Exchange account, checked on 2026-12-04), so on such a server the second folder comes back at the next archive swipe; the merge has to be repeated, or the phone stop archiving there.
 
 ## Exchange's IMAP cannot reach a folder hidden through `PR_ATTR_HIDDEN` (2026-12-04, PERSO-373)
 
