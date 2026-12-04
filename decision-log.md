@@ -718,3 +718,10 @@ Rejected: keeping the box and the View box (Sylvain found the box redundant); na
 Source: Sylvain's comments and his answer in the before-0.13 plan, 2026-12-02.
 Status: accepted
 
+
+## 2026-12-04 - A newline in a draft body is a line break in the sent HTML, for the whole body (PERSO-391)
+
+Why: lines typed one under the other are meant as lines, as in a GitHub comment; CommonMark's soft break joined them, and an editor that trims trailing whitespace on save silently removes the two-space hard break, which is how signatures went out as one line. The plain-text part stays the draft Markdown as written.
+Rejected: hard breaks in the signature block only; going back to `\` hard breaks in the signature (they show in the plain part).
+Source: Sylvain's decision in chat, 2026-12-04.
+Status: accepted

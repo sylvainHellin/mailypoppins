@@ -223,8 +223,16 @@ pub fn markdown_to_html(
     // would drop as unknown tags, so it renders escaped (PERSO-169). The
     // `<addr@x>` form is an autolink, not raw HTML, and keeps its link; the
     // marker itself stays raw so the split below finds it.
+    //
+    // A newline typed in the body is a line break, as in a GitHub comment
+    // (PERSO-391): CommonMark would render a soft break as a space and run
+    // the lines together, which an editor trimming the two trailing spaces of
+    // a hard break on save did to every signature. A code block holds its
+    // newlines as text and is left alone; the plain part keeps the Markdown
+    // as written.
     let mut in_quote = false;
     let parser = MdParser::new_ext(markdown, options).map(|event| match event {
+        Event::SoftBreak => Event::HardBreak,
         Event::Html(raw) if raw.contains(crate::draft::QUOTE_MARKER) => {
             in_quote = true;
             Event::Html(raw)
@@ -307,7 +315,7 @@ pub fn markdown_to_html(
 body {{ font-family: {font_family}; font-size: {font_size}; line-height: 1.6; color: #000; }}
 a {{ color: #0066cc; }}
 p {{ margin: 0 0 1em 0; }}
-blockquote {{ margin: 0.5em 0; padding: 0 0 0 1em; border-left: 2px solid #ccc; white-space: pre-wrap; }}
+blockquote {{ margin: 0.5em 0; padding: 0 0 0 1em; border-left: 2px solid #ccc; }}
 </style>
 </head>
 <body>
@@ -432,9 +440,11 @@ fn element_declarations(name: &str, font_family_attr: &str, font_size: &str) -> 
     );
     match name {
         "p" => Some(format!("{font} margin: 0 0 1em 0;")),
+        // No `white-space: pre-wrap`: it kept a quote's line structure before
+        // every newline became a `<br />` (PERSO-391), and beside one it
+        // renders the newline after the `<br />` as a second break.
         "blockquote" => Some(format!(
-            "{font} margin: 0.5em 0; padding: 0 0 0 1em; \
-             border-left: 2px solid #ccc; white-space: pre-wrap;"
+            "{font} margin: 0.5em 0; padding: 0 0 0 1em; border-left: 2px solid #ccc;"
         )),
         "ul" | "ol" | "li" | "dl" | "dt" | "dd" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
         | "table" | "thead" | "tbody" | "tr" | "th" | "td" => Some(font),
@@ -2387,6 +2397,66 @@ mod tests {
         assert!(html.contains(">Hello world</p>"));
         // The signature is rendered from Markdown (its own <p>), not injected raw.
         assert!(html.contains(">-- Best, Alice</p>"));
+    }
+
+    /// PERSO-391: a newline typed in the body is a line break in the HTML, as
+    /// in a GitHub comment, for the prose and the signature block alike. A
+    /// signature whose two trailing spaces the editor trimmed on save used to
+    /// render as one run-on line.
+    #[test]
+    fn a_newline_in_the_body_is_a_line_break_in_the_html() {
+        let md = "Hi Anna,\nthanks for the plan.\n\n\
+                  <!-- mp:sig-start -->\nBest,\nSylvain Hellin\nManaging Director\n<!-- mp:sig-end -->";
+        let html = markdown_to_html(md, &default_settings(), None, None);
+        assert!(
+            html.contains(">Hi Anna,<br />\nthanks for the plan.</p>"),
+            "body lines ran together: {html}"
+        );
+        assert!(
+            html.contains(">Best,<br />\nSylvain Hellin<br />\nManaging Director</p>"),
+            "signature lines ran together: {html}"
+        );
+    }
+
+    /// PERSO-391: what the newline rule does to every other shape a draft
+    /// body takes. Each line break comes out as exactly one `<br />`, never
+    /// two: a line that already ends in two spaces or a backslash, a quoted
+    /// line (no `pre-wrap` left to render the newline after the `<br />` a
+    /// second time), the forward header and a draft imported from Outlook's
+    /// HTML. A code block keeps its newlines as they are.
+    #[test]
+    fn every_line_break_in_a_draft_renders_once() {
+        let md = "trimmed\ntwo spaces  \nbackslash\\\nlast\n\n\
+                  - item one\n  continued\n- item two\n\n\
+                  > quoted one\n> quoted two\n\n\
+                  ```\nlet a = 1;\nlet b = 2;\n```\n\n\
+                  <!-- mp:quote -->\n\n\
+                  From: Ops <team>  \nSubject: Plan\n\n\
+                  > their first line\n> their second line";
+        let html = markdown_to_html(md, &default_settings(), None, None);
+        for want in [
+            ">trimmed<br />\ntwo spaces<br />\nbackslash<br />\nlast</p>",
+            ">item one<br />\ncontinued</li>",
+            ">quoted one<br />\nquoted two</p>",
+            ">let a = 1;\nlet b = 2;\n</code></pre>",
+            "From: Ops &lt;team&gt;<br />\nSubject: Plan</p>",
+            ">their first line<br />\ntheir second line</p>",
+        ] {
+            assert!(html.contains(want), "missing {want:?}: {html}");
+        }
+        assert!(
+            !html.contains("pre-wrap"),
+            "pre-wrap doubles each <br />: {html}"
+        );
+
+        let imported = crate::parse::html_to_markdown(
+            "<p>Hi Anna,</p><p>Best,<br>Sylvain Hellin<br>Managing Director</p>",
+        );
+        let html = markdown_to_html(&imported, &default_settings(), None, None);
+        assert!(
+            html.contains(">Best,<br />\nSylvain Hellin<br />\nManaging Director</p>"),
+            "imported signature lost or doubled a break: {html}"
+        );
     }
 
     #[test]

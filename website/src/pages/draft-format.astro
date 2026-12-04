@@ -126,6 +126,9 @@ Email body here.`;
         Email drafts are plain Markdown files with YAML frontmatter. The frontmatter holds
         metadata (recipients, subject, status), and the body below the second <code>---</code>
         is the email content written in Markdown, which gets converted to HTML when sent.
+        Every line break you type is a line break in the HTML, as in a GitHub comment, so a
+        signature needs no trailing spaces or backslashes; the plain-text part carries the
+        Markdown as written.
       </p>
       <Code code={basicDraft} lang="markdown" theme={codeTheme} />
     </section>
