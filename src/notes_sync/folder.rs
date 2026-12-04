@@ -150,8 +150,9 @@ impl NotesFolder for ImapNotesFolder {
             let session = pooled.session();
             let words = |e: &async_imap::error::Error| crate::imap_client::words::server_words(e);
             let (mailbox, missing) = locate(session).await?;
-            // Exchange may leave the folder out of LIST once EWS hid it
-            // (`super::hide`): a refused CREATE falls back on selecting it.
+            // The other machine may create the folder between the LIST and
+            // the CREATE: a refused CREATE falls back on selecting it, and
+            // the CREATE's words are the error only when that fails too.
             let refused = match missing {
                 true => session
                     .create_checked(&mailbox)

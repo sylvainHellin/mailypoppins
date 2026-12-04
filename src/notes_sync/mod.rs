@@ -8,15 +8,17 @@
 //! user's ([`folder`]). It is no mailbox: the catalogue ignores it and a
 //! search across every folder leaves it out, so no client lists, shows or
 //! searches it. Outlook does not show it either: Graph creates it hidden,
-//! and on an Exchange account read over IMAP, EWS hides it ([`hide`]).
+//! and on an Exchange account read over IMAP with an `[accounts.ews]` table
+//! the pass reaches it through EWS alone, hidden, since Exchange's IMAP
+//! does not see a hidden folder ([`ews`]).
 //!
 //! A note crosses under its account's name, which must therefore be the same
 //! in both machines' `config.toml`, and a note on a draft under the draft's
 //! server `Message-ID` ([`Drafts`]), since the drafts mirror may import a
 //! draft under another id.
 
+pub mod ews;
 pub mod folder;
-pub mod hide;
 pub mod wire;
 
 use std::collections::{HashMap, HashSet};
@@ -384,11 +386,13 @@ pub async fn sync_account(account: &AccountConfig) -> Result<Report> {
     let (name, from) = (&account.name, &account.default_from);
     let drafts = Drafts::of(account);
     match crate::ops::Backend::resolve(account)? {
+        crate::ops::Backend::Imap(_) if account.ews.is_some() => {
+            let mut folder = ews::EwsNotesFolder::of(account)?;
+            sync_folder(&mut folder, &path, name, &drafts, from, &mut publish).await
+        }
         crate::ops::Backend::Imap(imap) => {
             let mut folder = folder::ImapNotesFolder::new(*imap);
-            let report = sync_folder(&mut folder, &path, name, &drafts, from, &mut publish).await?;
-            hide::ensure(account).await;
-            Ok(report)
+            sync_folder(&mut folder, &path, name, &drafts, from, &mut publish).await
         }
         crate::ops::Backend::Graph(graph) => {
             let mut folder =

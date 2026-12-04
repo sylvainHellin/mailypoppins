@@ -11,6 +11,8 @@ use mp_protocol::note::Note;
 const FROM: &str = "Sylvain <sylvain@tum.de>";
 const NOW: &str = "2026-11-16T09:30:00Z";
 const LATER: &str = "2026-11-16T10:05:00Z";
+/// A folder whose name starts like the notes folder's, never taken for it.
+const NEAR: &str = "Mailypoppins Notes Old";
 
 fn file(dir: &tempfile::TempDir, name: &str) -> PathBuf {
     dir.path().join(name)
@@ -545,8 +547,8 @@ fn over_imap_the_folder_is_created_and_a_note_crosses() {
         "{commands:?}"
     );
 
-    // Exchange may leave a folder hidden through EWS out of LIST: the
-    // refused CREATE then falls back on the folder that is there.
+    // The other machine may create the folder between this one's LIST and
+    // CREATE: the refused CREATE then falls back on the folder that is there.
     server.unlist(FOLDER);
     write(&home, on_message("b@tum.de"), "call Stefan", LATER);
     assert_eq!(imap_pass(&home, &mut heard).pushed, 1);
@@ -797,25 +799,330 @@ fn on_bridge_the_folder_goes_under_folders() {
     );
 }
 
-/// An Exchange server answering EWS from a script, in order, which records
-/// what it was sent.
-struct Exchange {
-    answers: std::sync::Mutex<std::collections::VecDeque<String>>,
-    sent: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+/// An Exchange mailbox answering EWS for the notes folder as TUM's does: its
+/// folders under the mailbox root, each with its messages as MIME, and the
+/// operations it was sent, by name. A FindItem page holds at most two items
+/// whatever the request asks for, as a server may cap a page. Clones share
+/// the mailbox, as two machines' daemons do.
+#[derive(Clone, Default)]
+struct Exchange(std::sync::Arc<std::sync::Mutex<Mailbox>>);
+
+#[derive(Default)]
+struct Mailbox {
+    folders: Vec<ExchangeFolder>,
+    ids: usize,
+    sent: Vec<String>,
+    /// An operation the server refuses, with the code it answers.
+    refuses: Option<(&'static str, &'static str)>,
 }
 
-/// Hide the notes folder on an Exchange server answering `answers`: what
-/// [`hide::hide`] answered, and the envelopes it sent.
-fn hide_on(answers: &[String]) -> (Result<hide::Hidden>, Vec<String>) {
-    let sent = std::sync::Arc::default();
-    let exchange = Exchange {
-        answers: std::sync::Mutex::new(answers.iter().cloned().collect()),
-        sent: std::sync::Arc::clone(&sent),
-    };
-    let session = crate::calendar_backend::ews::fetch::EwsSession::new(exchange);
-    let hidden = block_on(hide::hide(&session));
-    let sent = sent.lock().unwrap().clone();
-    (hidden, sent)
+struct ExchangeFolder {
+    id: String,
+    name: String,
+    /// `PR_ATTR_HIDDEN`, `None` while the folder carries no such property.
+    hidden: Option<bool>,
+    items: Vec<(String, Vec<u8>)>,
+}
+
+impl Exchange {
+    /// A mailbox holding a visible folder named like the notes folder but
+    /// longer, then the folder `name` with `hidden` and the messages `items`.
+    fn with_folder(name: &str, hidden: Option<bool>, items: Vec<Vec<u8>>) -> Exchange {
+        let exchange = Exchange::default();
+        {
+            let mut mailbox = exchange.0.lock().unwrap();
+            mailbox.folders.push(ExchangeFolder {
+                id: "AAMk-folder-near".to_string(),
+                name: NEAR.to_string(),
+                hidden: None,
+                items: Vec::new(),
+            });
+            let items = items
+                .into_iter()
+                .enumerate()
+                .map(|(n, raw)| (format!("AAMk-old-{n}"), raw))
+                .collect();
+            mailbox.folders.push(ExchangeFolder {
+                id: "AAMk-folder-old".to_string(),
+                name: name.to_string(),
+                hidden,
+                items,
+            });
+        }
+        exchange
+    }
+
+    /// This mailbox, refusing `operation` with `code`.
+    fn refusing(self, operation: &'static str, code: &'static str) -> Exchange {
+        self.0.lock().unwrap().refuses = Some((operation, code));
+        self
+    }
+
+    /// The operations sent so far, by name.
+    fn sent(&self) -> Vec<String> {
+        self.0.lock().unwrap().sent.clone()
+    }
+
+    /// Every folder as its name, its `PR_ATTR_HIDDEN` and its message count.
+    fn folders(&self) -> Vec<(String, Option<bool>, usize)> {
+        let mailbox = self.0.lock().unwrap();
+        mailbox
+            .folders
+            .iter()
+            .map(|f| (f.name.clone(), f.hidden, f.items.len()))
+            .collect()
+    }
+
+    /// The notes folder over this mailbox, not opened yet.
+    fn notes_folder(&self) -> ews::EwsNotesFolder<Exchange> {
+        ews::EwsNotesFolder::new(crate::calendar_backend::ews::fetch::EwsSession::new(
+            self.clone(),
+        ))
+    }
+
+    /// A pass of the notes in `path` through this mailbox.
+    fn try_pass(&self, path: &Path) -> Result<Report> {
+        block_on(sync_folder(
+            &mut self.notes_folder(),
+            path,
+            "tum",
+            &Drafts::default(),
+            FROM,
+            &mut |_| {},
+        ))
+    }
+
+    fn pass(&self, path: &Path) -> Report {
+        self.try_pass(path).unwrap()
+    }
+
+    fn answer(&self, envelope: &str) -> String {
+        use crate::calendar_backend::xml::{escape, parse, Element};
+        use base64::Engine;
+        let mime = base64::engine::general_purpose::STANDARD;
+        let root = parse(envelope).unwrap();
+        let op = &root.child("Body").unwrap().children[0];
+        let name = op.name.as_str();
+        let id_at = |element: &Element, path: &[&str]| {
+            element
+                .at(path)
+                .and_then(|e| e.attr("Id"))
+                .unwrap()
+                .to_string()
+        };
+        let mut mailbox = self.0.lock().unwrap();
+        mailbox.sent.push(name.to_string());
+        let mailbox = &mut *mailbox;
+        let ok = |payload: &str| {
+            format!(
+                "<m:{name}ResponseMessage ResponseClass=\"Success\">\
+                 <m:ResponseCode>NoError</m:ResponseCode>{payload}</m:{name}ResponseMessage>"
+            )
+        };
+        let refused = |code: &str| {
+            format!(
+                "<m:{name}ResponseMessage ResponseClass=\"Error\"><m:MessageText>{code}\
+                 </m:MessageText><m:ResponseCode>{code}</m:ResponseCode>\
+                 </m:{name}ResponseMessage>"
+            )
+        };
+        let message = match name {
+            _ if mailbox
+                .refuses
+                .is_some_and(|(refused_op, _)| refused_op == name) =>
+            {
+                refused(mailbox.refuses.unwrap().1)
+            }
+            "FindFolder" => {
+                assert_eq!(op.attr("Traversal"), Some("Shallow"));
+                assert_eq!(
+                    id_at(op, &["ParentFolderIds", "DistinguishedFolderId"]),
+                    "msgfolderroot"
+                );
+                let wanted = op
+                    .at(&["Restriction", "IsEqualTo", "FieldURIOrConstant", "Constant"])
+                    .and_then(|c| c.attr("Value"))
+                    .unwrap();
+                let asks_hidden = op
+                    .at(&["FolderShape", "AdditionalProperties", "ExtendedFieldURI"])
+                    .is_some_and(|f| f.attr("PropertyTag") == Some("0x10F4"));
+                let folders: String = mailbox
+                    .folders
+                    .iter()
+                    // Looser than Exchange's IsEqualTo, so the folder named
+                    // like the notes folder but longer reaches the client.
+                    .filter(|f| f.name.starts_with(wanted))
+                    .map(|f| {
+                        let hidden = match (asks_hidden, f.hidden) {
+                            (true, Some(hidden)) => format!(
+                                "<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag=\"0x10f4\" \
+                                 PropertyType=\"Boolean\"/><t:Value>{hidden}</t:Value>\
+                                 </t:ExtendedProperty>"
+                            ),
+                            _ => String::new(),
+                        };
+                        format!(
+                            "<t:Folder><t:FolderId Id=\"{}\" ChangeKey=\"CK\"/>\
+                             <t:DisplayName>{}</t:DisplayName>{hidden}</t:Folder>",
+                            f.id,
+                            escape(&f.name)
+                        )
+                    })
+                    .collect();
+                ok(&format!(
+                    "<m:RootFolder IncludesLastItemInRange=\"true\">\
+                     <t:Folders>{folders}</t:Folders></m:RootFolder>"
+                ))
+            }
+            "CreateFolder" => {
+                assert_eq!(
+                    id_at(op, &["ParentFolderId", "DistinguishedFolderId"]),
+                    "msgfolderroot"
+                );
+                let folder = op.at(&["Folders", "Folder"]).unwrap();
+                assert_eq!(folder.text_of("FolderClass"), Some("IPF.Note"));
+                let name = folder.text_of("DisplayName").unwrap().to_string();
+                if mailbox.folders.iter().any(|f| f.name == name) {
+                    refused("ErrorFolderExists")
+                } else {
+                    mailbox.ids += 1;
+                    let id = format!("AAMk-folder-{}", mailbox.ids);
+                    let hidden = folder
+                        .children_named("ExtendedProperty")
+                        .find(|p| {
+                            p.child("ExtendedFieldURI")
+                                .and_then(|f| f.attr("PropertyTag"))
+                                == Some("0x10F4")
+                        })
+                        .and_then(|p| p.flag("Value"));
+                    mailbox.folders.push(ExchangeFolder {
+                        id: id.clone(),
+                        name,
+                        hidden,
+                        items: Vec::new(),
+                    });
+                    ok(&format!(
+                        "<m:Folders><t:Folder><t:FolderId Id=\"{id}\" ChangeKey=\"CK\"/>\
+                         </t:Folder></m:Folders>"
+                    ))
+                }
+            }
+            "UpdateFolder" => {
+                let change = op.at(&["FolderChanges", "FolderChange"]).unwrap();
+                let id = id_at(change, &["FolderId"]);
+                assert_eq!(
+                    change.child("FolderId").and_then(|f| f.attr("ChangeKey")),
+                    Some("CK")
+                );
+                let set = change.at(&["Updates", "SetFolderField"]).unwrap();
+                fn tag(uri: Option<&Element>) -> Option<&str> {
+                    uri.and_then(|f| f.attr("PropertyTag"))
+                }
+                assert_eq!(tag(set.child("ExtendedFieldURI")), Some("0x10F4"));
+                let property = set.at(&["Folder", "ExtendedProperty"]).unwrap();
+                assert_eq!(tag(property.child("ExtendedFieldURI")), Some("0x10F4"));
+                let value = property.flag("Value");
+                assert_eq!(value, Some(true));
+                match mailbox.folders.iter_mut().find(|f| f.id == id) {
+                    Some(folder) => {
+                        folder.hidden = value;
+                        ok("")
+                    }
+                    None => refused("ErrorItemNotFound"),
+                }
+            }
+            "FindItem" => {
+                let id = id_at(op, &["ParentFolderIds", "FolderId"]);
+                let view = op.child("IndexedPageItemView").unwrap();
+                let number = |name: &str| view.attr(name).unwrap().parse::<usize>().unwrap();
+                let (offset, most) = (number("Offset"), number("MaxEntriesReturned").min(2));
+                let folder = mailbox.folders.iter().find(|f| f.id == id).unwrap();
+                let page: String = folder
+                    .items
+                    .iter()
+                    .skip(offset)
+                    .take(most)
+                    .map(|(id, raw)| {
+                        let message_id =
+                            crate::draft_mirror::folder::header_value(raw, "Message-ID").unwrap();
+                        format!(
+                            "<t:Message><t:ItemId Id=\"{id}\" ChangeKey=\"CK\"/>\
+                             <t:InternetMessageId>{}</t:InternetMessageId></t:Message>",
+                            escape(&message_id)
+                        )
+                    })
+                    .collect();
+                let last = offset + most >= folder.items.len();
+                ok(&format!(
+                    "<m:RootFolder IncludesLastItemInRange=\"{last}\">\
+                     <t:Items>{page}</t:Items></m:RootFolder>"
+                ))
+            }
+            "GetItem" => {
+                let id = id_at(op, &["ItemIds", "ItemId"]);
+                let found = mailbox
+                    .folders
+                    .iter()
+                    .flat_map(|f| &f.items)
+                    .find(|(item, _)| *item == id);
+                match found {
+                    Some((_, raw)) => ok(&format!(
+                        "<m:Items><t:Message><t:MimeContent CharacterSet=\"UTF-8\">{}\
+                         </t:MimeContent><t:ItemId Id=\"{id}\"/></t:Message></m:Items>",
+                        mime.encode(raw)
+                    )),
+                    None => refused("ErrorItemNotFound"),
+                }
+            }
+            "CreateItem" => {
+                assert_eq!(op.attr("MessageDisposition"), Some("SaveOnly"));
+                let id = id_at(op, &["SavedItemFolderId", "FolderId"]);
+                let raw = mime
+                    .decode(
+                        op.at(&["Items", "Message", "MimeContent"])
+                            .unwrap()
+                            .text
+                            .trim(),
+                    )
+                    .unwrap();
+                mailbox.ids += 1;
+                let item = format!("AAMk-item-{}", mailbox.ids);
+                let folder = mailbox.folders.iter_mut().find(|f| f.id == id).unwrap();
+                folder.items.push((item.clone(), raw));
+                ok(&format!(
+                    "<m:Items><t:Message><t:ItemId Id=\"{item}\"/></t:Message></m:Items>"
+                ))
+            }
+            "DeleteItem" => op
+                .child("ItemIds")
+                .unwrap()
+                .children_named("ItemId")
+                .map(|item| {
+                    let id = item.attr("Id").unwrap();
+                    let held = mailbox
+                        .folders
+                        .iter_mut()
+                        .find(|f| f.items.iter().any(|(item, _)| item == id));
+                    match held {
+                        Some(folder) => {
+                            folder.items.retain(|(item, _)| item != id);
+                            ok("")
+                        }
+                        None => refused("ErrorItemNotFound"),
+                    }
+                })
+                .collect(),
+            other => panic!("the fake Exchange answers no {other}"),
+        };
+        format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope \
+             xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
+             xmlns:m=\"http://schemas.microsoft.com/exchange/services/2006/messages\" \
+             xmlns:t=\"http://schemas.microsoft.com/exchange/services/2006/types\"><s:Body>\
+             <m:{name}Response><m:ResponseMessages>{message}</m:ResponseMessages>\
+             </m:{name}Response></s:Body></s:Envelope>"
+        )
+    }
 }
 
 impl crate::calendar_backend::ews::fetch::EwsFetch for Exchange {
@@ -823,136 +1130,147 @@ impl crate::calendar_backend::ews::fetch::EwsFetch for Exchange {
         &self,
         envelope: &str,
     ) -> Result<String, crate::calendar_backend::ews::fetch::EwsFetchError> {
-        self.sent.lock().unwrap().push(envelope.to_string());
-        Ok(self
-            .answers
-            .lock()
-            .unwrap()
-            .pop_front()
-            .unwrap_or_else(|| panic!("no scripted answer for {envelope}")))
+        Ok(self.answer(envelope))
     }
 }
 
-fn soap(operation: &str, message: &str) -> String {
-    format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope \
-         xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
-         xmlns:m=\"http://schemas.microsoft.com/exchange/services/2006/messages\" \
-         xmlns:t=\"http://schemas.microsoft.com/exchange/services/2006/types\"><s:Body>\
-         <m:{operation}Response><m:ResponseMessages>{message}</m:ResponseMessages>\
-         </m:{operation}Response></s:Body></s:Envelope>"
-    )
+/// The messages a folder written to over IMAP holds for the notes in
+/// `path`, one per version.
+fn messages_of(path: &Path) -> Vec<Vec<u8>> {
+    notes::versions(path, "tum")
+        .unwrap()
+        .iter()
+        .map(|version| wire::message(version, FROM))
+        .collect()
 }
 
-/// A FindFolder answer naming `folders`, each a display name and whether
-/// `PR_ATTR_HIDDEN` is set (`None`: the folder carries no such property).
-fn found(folders: &[(&str, Option<bool>)]) -> String {
-    let folders: String = folders
+/// On Exchange read over IMAP, where IMAP sees no hidden folder, the notes
+/// cross through EWS: the first pass creates the folder hidden under the
+/// mailbox root, a note written on one machine reaches the other though
+/// the folder holds more messages than one page, and an edit there
+/// replaces the message of the version before.
+#[test]
+fn on_exchange_the_folder_is_created_hidden_and_notes_cross_over_ews() {
+    let exchange = Exchange::default();
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    for (n, text) in ["reply by Friday", "call Stefan", "book a room"]
         .iter()
         .enumerate()
-        .map(|(n, (name, hidden))| {
-            let property = hidden
-                .map(|hidden| {
-                    format!(
-                        "<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag=\"0x10f4\" \
-                         PropertyType=\"Boolean\"/><t:Value>{hidden}</t:Value></t:ExtendedProperty>"
-                    )
-                })
-                .unwrap_or_default();
-            format!(
-                "<t:Folder><t:FolderId Id=\"AAMk-{n}\" ChangeKey=\"CK-{n}\"/>\
-                 <t:DisplayName>{name}</t:DisplayName>{property}</t:Folder>"
-            )
-        })
+    {
+        write(&mac, on_message(&format!("{n}@tum.de")), text, NOW);
+    }
+    assert_eq!(exchange.pass(&mac).pushed, 3);
+    assert_eq!(
+        exchange.folders(),
+        [(FOLDER.to_string(), Some(true), 3)],
+        "created hidden, once"
+    );
+    assert_eq!(exchange.pass(&home).pulled, 3);
+    let mut held = texts(&home);
+    held.sort();
+    assert_eq!(held, ["book a room", "call Stefan", "reply by Friday"]);
+
+    write(&home, on_message("0@tum.de"), "reply by Monday", LATER);
+    let report = exchange.pass(&home);
+    assert_eq!((report.pushed, report.removed), (1, 1));
+    assert_eq!(exchange.folders()[0].2, 3, "only the latest version stays");
+    assert_eq!(exchange.pass(&mac).pulled, 1);
+    assert!(texts(&mac).contains(&"reply by Monday".to_string()));
+    assert_eq!(exchange.pass(&mac), Report::default());
+
+    let sent = exchange.sent();
+    let creates = sent.iter().filter(|op| *op == "CreateFolder").count();
+    assert_eq!(creates, 1, "{sent:?}");
+    assert!(!sent.contains(&"UpdateFolder".to_string()), "{sent:?}");
+}
+
+/// The folder an earlier build created over IMAP and left visible is
+/// hidden, not created again, and the notes it holds still cross.
+#[test]
+fn on_exchange_a_visible_notes_folder_is_hidden_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let exchange = Exchange::with_folder(FOLDER, None, messages_of(&mac));
+    assert_eq!(exchange.pass(&home).pulled, 1);
+    assert_eq!(texts(&home), ["reply by Friday"]);
+    assert_eq!(
+        exchange.folders(),
+        [
+            (NEAR.to_string(), None, 0),
+            (FOLDER.to_string(), Some(true), 1)
+        ]
+    );
+    exchange.pass(&home);
+    let sent = exchange.sent();
+    let updates = sent.iter().filter(|op| *op == "UpdateFolder").count();
+    assert_eq!(updates, 1, "{sent:?}");
+    assert!(!sent.contains(&"CreateFolder".to_string()), "{sent:?}");
+}
+
+/// The folder hidden already, which IMAP neither lists nor selects nor
+/// creates again on Exchange, is found and read as it is.
+#[test]
+fn on_exchange_a_hidden_notes_folder_is_found_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let exchange = Exchange::with_folder(FOLDER, Some(true), messages_of(&mac));
+    assert_eq!(exchange.pass(&home).pulled, 1);
+    assert_eq!(texts(&home), ["reply by Friday"]);
+    assert_eq!(
+        exchange.folders(),
+        [
+            (NEAR.to_string(), None, 0),
+            (FOLDER.to_string(), Some(true), 1)
+        ]
+    );
+    let sent = exchange.sent();
+    assert!(
+        !sent
+            .iter()
+            .any(|op| op == "CreateFolder" || op == "UpdateFolder"),
+        "{sent:?}"
+    );
+}
+
+/// A refusal from Exchange while opening the folder fails the pass with the
+/// server's code, and nothing is created.
+#[test]
+fn on_exchange_a_refused_folder_fails_the_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = file(&dir, "mac.json");
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    let exchange = Exchange::default().refusing("CreateFolder", "ErrorAccessDenied");
+    let error = exchange.try_pass(&mac).unwrap_err().to_string();
+    assert!(error.contains("ErrorAccessDenied"), "{error}");
+    assert!(exchange.folders().is_empty());
+}
+
+/// A message the other machine removed between the listing and the read or
+/// the delete is no error: the read finds nothing, and the delete still
+/// removes the messages that are there.
+#[test]
+fn on_exchange_a_message_gone_since_the_listing_is_no_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = file(&dir, "mac.json");
+    write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
+    write(&mac, on_message("b@tum.de"), "call Stefan", NOW);
+    let exchange = Exchange::with_folder(FOLDER, Some(true), messages_of(&mac));
+    let mut folder = exchange.notes_folder();
+    block_on(folder.open()).unwrap();
+    let handles: Vec<String> = block_on(folder.entries())
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.handle)
         .collect();
-    soap(
-        "FindFolder",
-        &format!(
-            "<m:FindFolderResponseMessage ResponseClass=\"Success\">\
-             <m:ResponseCode>NoError</m:ResponseCode><m:RootFolder TotalItemsInView=\"1\" \
-             IncludesLastItemInRange=\"true\"><t:Folders>{folders}</t:Folders></m:RootFolder>\
-             </m:FindFolderResponseMessage>"
-        ),
-    )
-}
-
-fn updated(class: &str) -> String {
-    soap(
-        "UpdateFolder",
-        &format!(
-            "<m:UpdateFolderResponseMessage ResponseClass=\"{class}\">\
-             <m:MessageText>refused</m:MessageText>\
-             <m:ResponseCode>{}</m:ResponseCode><m:Folders><t:Folder>\
-             <t:FolderId Id=\"AAMk-0\" ChangeKey=\"CK-9\"/></t:Folder></m:Folders>\
-             </m:UpdateFolderResponseMessage>",
-            if class == "Success" {
-                "NoError"
-            } else {
-                "ErrorAccessDenied"
-            }
-        ),
-    )
-}
-
-/// On Exchange the folder IMAP created is found by its name under the
-/// mailbox root, with its hidden flag asked for, and hidden through
-/// `PR_ATTR_HIDDEN` on the version FindFolder named; a folder of a near name
-/// is not touched.
-#[test]
-fn on_exchange_a_visible_notes_folder_is_hidden() {
-    let (hidden, sent) = hide_on(&[
-        found(&[("Mailypoppins Notes 2", Some(false)), (FOLDER, None)]),
-        updated("Success"),
-    ]);
-    assert_eq!(hidden.unwrap(), hide::Hidden::Now);
-    assert_eq!(sent.len(), 2, "{sent:#?}");
-    let find = &sent[0];
-    assert!(
-        find.contains("<m:FindFolder Traversal=\"Shallow\">"),
-        "{find}"
-    );
-    assert!(
-        find.contains("<t:DistinguishedFolderId Id=\"msgfolderroot\"/>"),
-        "{find}"
-    );
-    assert!(
-        find.contains("<t:Constant Value=\"Mailypoppins Notes\"/>"),
-        "{find}"
-    );
-    assert!(
-        find.contains("<t:ExtendedFieldURI PropertyTag=\"0x10F4\" PropertyType=\"Boolean\"/>"),
-        "{find}"
-    );
-    let update = &sent[1];
-    assert!(update.contains("<m:UpdateFolder>"), "{update}");
-    assert!(
-        update.contains("<t:FolderId Id=\"AAMk-1\" ChangeKey=\"CK-1\"/>"),
-        "{update}"
-    );
-    assert!(update.contains("<t:SetFolderField>"), "{update}");
-    assert!(
-        update.contains(
-            "<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag=\"0x10F4\" \
-             PropertyType=\"Boolean\"/><t:Value>true</t:Value></t:ExtendedProperty>"
-        ),
-        "{update}"
-    );
-}
-
-/// A folder already hidden is left alone, a missing one is reported as
-/// such, and a refused update is an error, so the next pass tries again.
-#[test]
-fn on_exchange_a_hidden_or_missing_folder_is_left_alone() {
-    let (hidden, sent) = hide_on(&[found(&[(FOLDER, Some(true))])]);
-    assert_eq!(hidden.unwrap(), hide::Hidden::Already);
-    assert_eq!(sent.len(), 1);
-
-    let (missing, _) = hide_on(&[found(&[])]);
-    assert_eq!(missing.unwrap(), hide::Hidden::Missing);
-
-    let (refused, _) = hide_on(&[found(&[(FOLDER, Some(false))]), updated("Error")]);
-    let err = refused.unwrap_err();
-    assert!(format!("{err:#}").contains("ErrorAccessDenied"), "{err:#}");
+    assert_eq!(handles.len(), 2);
+    exchange.0.lock().unwrap().folders[1].items.remove(0);
+    assert_eq!(block_on(folder.fetch(&handles[0])).unwrap(), None);
+    assert!(block_on(folder.fetch(&handles[1])).unwrap().is_some());
+    block_on(folder.delete(&handles)).unwrap();
+    assert_eq!(exchange.folders()[1].2, 0);
 }
 
 /// On Graph the folder is created hidden, once, and a fresh pass finds it

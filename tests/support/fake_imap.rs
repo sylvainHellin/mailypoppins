@@ -303,7 +303,8 @@ struct Shared {
     /// The bytes the next `SELECT` or `EXAMINE` of a folder is answered
     /// with, as they are, before the connection closes, by folder.
     garbled_selects: Mutex<HashMap<String, Vec<u8>>>,
-    /// The folders `LIST` leaves out, as Exchange may leave out a hidden one.
+    /// The folders `LIST` leaves out, as if another client created them
+    /// after the `LIST`.
     unlisted: Mutex<std::collections::HashSet<String>>,
     /// The messages, by UID, a FETCH leaves out, and the tagged answer it
     /// ends with when it named one of them.
@@ -739,8 +740,8 @@ impl RejectingImapServer {
             .insert(folder.to_string(), bytes.to_vec());
     }
 
-    /// Leave `folder` out of every later `LIST`, as Exchange may leave out a
-    /// folder hidden through EWS; it is still there to select.
+    /// Leave `folder` out of every later `LIST`, as if another client
+    /// created it just after the `LIST`; it is still there to select.
     pub fn unlist(&self, folder: &str) {
         self.shared
             .unlisted
