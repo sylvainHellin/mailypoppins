@@ -5,7 +5,10 @@
 //! The deadline is on silence, not on the command: the clock starts when a
 //! read or a write finds the connection not ready and stops at the next byte
 //! that moves either way, so a large FETCH that keeps receiving is never cut,
-//! however long it runs. Only the IDLE wait is exempt
+//! however long it runs. The bytes are counted on the TCP stream beneath TLS
+//! ([`Raw`]), since TLS hands the stream above nothing until a record is
+//! whole and a slow link may take longer than the limit to deliver one.
+//! Only the IDLE wait is exempt
 //! ([`super::ImapStream::exempt_from_silence`]): a server in IDLE is silent
 //! by design until something changes, and async-imap bounds that wait itself.
 //!
@@ -18,6 +21,8 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -157,11 +162,83 @@ fn timer(limit: Duration) -> Timer {
     }
 }
 
+/// The TCP stream beneath TLS, counting the bytes that move on it either
+/// way: TLS hands a read nothing until a whole record is in, so a slow link
+/// dripping one record keeps the stream above it pending while bytes still
+/// arrive, which is progress, not silence ([`Watch`]).
+pub(super) struct Raw {
+    inner: async_std::net::TcpStream,
+    moved: Arc<AtomicU64>,
+}
+
+impl Raw {
+    pub(super) fn new(inner: async_std::net::TcpStream) -> Self {
+        Self {
+            inner,
+            moved: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// The count of bytes moved, for the [`Watch`] of the stream above.
+    pub(super) fn moved(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.moved)
+    }
+
+    fn count(&self, poll: &Poll<io::Result<usize>>) {
+        if let Poll::Ready(Ok(n)) = poll {
+            self.moved.fetch_add(*n as u64, Ordering::Relaxed);
+        }
+    }
+}
+
+impl futures::io::AsyncRead for Raw {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        let read = Pin::new(&mut self.inner).poll_read(cx, buf);
+        self.count(&read);
+        read
+    }
+}
+
+impl futures::io::AsyncWrite for Raw {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let written = Pin::new(&mut self.inner).poll_write(cx, buf);
+        self.count(&written);
+        written
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_close(cx)
+    }
+}
+
+impl std::fmt::Debug for Raw {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Raw").field("inner", &self.inner).finish()
+    }
+}
+
 /// The silence watch of one connection.
 pub(super) struct Watch {
     /// The server, `host:port`, for the error.
     addr: String,
     limit: Duration,
+    /// The bytes moved on the TCP stream beneath TLS ([`Raw`]), and the
+    /// count when the clock last started: a count that moved since restarts
+    /// it.
+    moved: Arc<AtomicU64>,
+    moved_at_start: u64,
     /// Running while the connection has made no progress since a read or a
     /// write found it not ready.
     timer: Option<Timer>,
@@ -180,10 +257,12 @@ pub(super) struct Watch {
 }
 
 impl Watch {
-    pub(super) fn new(addr: String, limit: Duration) -> Self {
+    pub(super) fn new(addr: String, limit: Duration, moved: Arc<AtomicU64>) -> Self {
         Self {
             addr,
             limit,
+            moved,
+            moved_at_start: 0,
             timer: None,
             step: "the greeting".to_string(),
             line: Vec::new(),
@@ -234,6 +313,13 @@ impl Watch {
         }
         if self.exempt {
             return poll;
+        }
+        // Bytes that moved beneath TLS are progress the stream above has
+        // not handed on yet: the clock starts again from them.
+        let moved = self.moved.load(Ordering::Relaxed);
+        if moved != self.moved_at_start {
+            self.moved_at_start = moved;
+            self.timer = None;
         }
         let limit = self.limit;
         let timer = self.timer.get_or_insert_with(|| timer(limit));
@@ -329,7 +415,11 @@ mod tests {
 
     #[test]
     fn the_step_is_the_command_the_client_last_wrote() {
-        let mut watch = Watch::new("imap.example.com:993".into(), Duration::from_secs(1));
+        let mut watch = Watch::new(
+            "imap.example.com:993".into(),
+            Duration::from_secs(1),
+            Arc::default(),
+        );
         watch.wrote(b"A0004 UID FETCH 1:* (FLAGS)\r\n");
         assert_eq!(watch.step, "UID FETCH");
         watch.wrote(b"A0005 APPEND \"Sent\" (\\Seen) {12}\r\n");
@@ -348,7 +438,11 @@ mod tests {
     fn a_command_written_in_pieces_is_read_whole() {
         // async-imap writes the tag, a space, the command and the line end
         // in four writes.
-        let mut watch = Watch::new("imap.example.com:993".into(), Duration::from_secs(1));
+        let mut watch = Watch::new(
+            "imap.example.com:993".into(),
+            Duration::from_secs(1),
+            Arc::default(),
+        );
         for piece in [&b"A0004"[..], b" ", b"UID FETCH 7 BODY.PEEK[]", b"\r\n"] {
             watch.wrote(piece);
         }
@@ -377,7 +471,11 @@ mod tests {
 
     #[test]
     fn a_silence_is_found_typed_and_never_in_text() {
-        let watch = Watch::new("imap.example.com:993".into(), Duration::from_millis(1500));
+        let watch = Watch::new(
+            "imap.example.com:993".into(),
+            Duration::from_millis(1500),
+            Arc::default(),
+        );
         let typed = anyhow::Error::new(watch.error()).context("listing");
         let silent = went_silent(&typed).expect("the typed silence");
         assert_eq!(silent.step, "the greeting");

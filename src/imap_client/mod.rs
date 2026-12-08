@@ -77,7 +77,7 @@ pub type ImapSession = async_imap::Session<ImapStream>;
 pub struct ImapStream {
     prefix: Vec<u8>,
     prefix_pos: usize,
-    inner: async_native_tls::TlsStream<async_std::net::TcpStream>,
+    inner: async_native_tls::TlsStream<silence::Raw>,
     /// The server's greeting line, read before STARTTLS or recorded from the
     /// first line the TLS stream yields; complete once it ends in a newline.
     greeting: Vec<u8>,
@@ -89,27 +89,26 @@ pub struct ImapStream {
 }
 
 impl ImapStream {
-    fn passthrough(
-        inner: async_native_tls::TlsStream<async_std::net::TcpStream>,
-        addr: &str,
-    ) -> Self {
+    fn passthrough(inner: async_native_tls::TlsStream<silence::Raw>, addr: &str) -> Self {
+        let moved = inner.get_ref().moved();
         Self {
             prefix: Vec::new(),
             prefix_pos: 0,
             inner,
             greeting: Vec::new(),
             gmail: false,
-            watch: silence::Watch::new(addr.to_string(), silence::limit()),
+            watch: silence::Watch::new(addr.to_string(), silence::limit(), moved),
         }
     }
 
     /// The stream after STARTTLS: the client library reads a greeting
     /// first, so it gets one, and `greeting` is the server's real one.
     fn with_greeting(
-        inner: async_native_tls::TlsStream<async_std::net::TcpStream>,
+        inner: async_native_tls::TlsStream<silence::Raw>,
         addr: &str,
         greeting: &str,
     ) -> Self {
+        let moved = inner.get_ref().moved();
         Self {
             prefix: b"* OK STARTTLS ready\r\n".to_vec(),
             prefix_pos: 0,
@@ -117,7 +116,7 @@ impl ImapStream {
             // Complete as it is, so nothing read after the upgrade joins it.
             greeting: format!("{}\n", greeting.trim_end()).into_bytes(),
             gmail: false,
-            watch: silence::Watch::new(addr.to_string(), silence::limit()),
+            watch: silence::Watch::new(addr.to_string(), silence::limit(), moved),
         }
     }
 
@@ -500,7 +499,7 @@ async fn dial_imap_session_within(
     if imap_config.port == 993 {
         let tls_stream = by
             .step(Step::TlsHandshake, async {
-                tls.connect(&imap_config.host, tcp_stream)
+                tls.connect(&imap_config.host, silence::Raw::new(tcp_stream))
                     .await
                     .map_err(|e| anyhow!("TLS handshake failed: {}", e))
             })
@@ -557,7 +556,7 @@ async fn dial_imap_session_within(
 
         let tls_stream = by
             .step(Step::TlsHandshake, async {
-                tls.connect(&imap_config.host, tcp_stream)
+                tls.connect(&imap_config.host, silence::Raw::new(tcp_stream))
                     .await
                     .map_err(|e| anyhow!("STARTTLS TLS handshake failed: {}", e))
             })

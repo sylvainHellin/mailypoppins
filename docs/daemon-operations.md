@@ -411,7 +411,7 @@ A watcher belongs to the runtime it was spawned for, never to the account's name
 The old watcher's IDLE round in flight runs on its own OS thread (`off_thread` in `src/daemon/runtime/account.rs`) and cannot be cancelled there, so its connection stays open until that round ends, up to the 300-second `IDLE_ROUND_SECS`; its outcome goes nowhere.
 
 An IMAP server that stops answering mid-turn does not hold the account (PERSO-394).
-After the login, every command on a connection, pooled or the watcher's, fails once the connection has sent nothing for two minutes while the command waits (`src/imap_client/silence.rs`), with an error naming the server and the command (`IMAP server host:993 went silent: no answer to UID FETCH in 120s`).
+After the login, every command on a connection, pooled or the watcher's, fails once the connection has sent nothing for two minutes while the command waits (`src/imap_client/silence.rs`; a byte counts as soon as it reaches the socket, before TLS has a whole record), with an error naming the server and the command (`IMAP server host:993 went silent: no answer to UID FETCH in 120s`).
 The connection is then dead to mp: the pool drops it rather than lending it again, and a sync pass ends on the error as it does on a refused login, so the turn ends and the next tick dials afresh.
 The IDLE wait itself is exempt, since a server in IDLE is silent by design; the SELECT before it and the DONE after it are not.
 The socket also carries TCP keepalive (first probe after 60 s idle, then every 15 s), which ends a connection whose peer vanished during the IDLE wait.

@@ -170,6 +170,82 @@ async fn an_idle_wait_that_hears_nothing_outlasts_the_silence_limit() {
     assert!(server.idles() >= 1, "the round idled");
 }
 
+/// A proxy in front of `server` that passes the client's bytes on as they
+/// come and, once `drip` is set, hands on each of the server's writes in
+/// four pieces `gap` apart: a slow link, on which a TLS record trickles in.
+fn dripping_proxy(
+    server: &RejectingImapServer,
+    drip: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    gap: Duration,
+) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+    let port = listener.local_addr().expect("its address").port();
+    let upstream = format!("127.0.0.1:{}", server.port());
+    std::thread::spawn(move || {
+        let Ok((client, _)) = listener.accept() else {
+            return;
+        };
+        let server = std::net::TcpStream::connect(upstream).expect("the fake");
+        let (mut from_client, mut to_server) = (client.try_clone().expect("a clone"), server);
+        let (mut from_server, mut to_client) = (to_server.try_clone().expect("a clone"), client);
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut from_client, &mut to_server);
+        });
+        let mut buf = [0u8; 65536];
+        while let Ok(n) = from_server.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            if !drip.load(std::sync::atomic::Ordering::SeqCst) {
+                if to_client.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+                continue;
+            }
+            for piece in buf[..n].chunks(n.div_ceil(4)) {
+                std::thread::sleep(gap);
+                if to_client.write_all(piece).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    port
+}
+
+/// A link slow enough that one TLS record of the FETCH's answer trickles
+/// in over more than the silence limit, every gap under it, is progress:
+/// the bytes arriving beneath TLS keep the command alive though TLS hands
+/// the client nothing until the record is whole, and the FETCH completes.
+#[tokio::test]
+async fn a_record_dripping_in_past_the_limit_is_no_silence() {
+    let server = server();
+    let drip = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let port = dripping_proxy(&server, drip.clone(), Duration::from_millis(150));
+    let _limit = super::silence::limit_on_this_thread(Duration::from_millis(400));
+    let config = ImapConfig {
+        port,
+        ..config(&server)
+    };
+    let mut session = super::open_imap_session(&config).await.expect("a session");
+    session.select("INBOX").await.expect("INBOX");
+    drip.store(true, std::sync::atomic::Ordering::SeqCst);
+    let fetched = tokio::time::timeout(
+        Duration::from_secs(20),
+        super::checked::Checked::uid_fetch_checked(&mut session, "1", "(UID BODY.PEEK[])"),
+    )
+    .await
+    .expect("the fetch ended");
+    let fetched = fetched
+        .map_err(|e| super::words::keeping_silence(&e, anyhow::anyhow!("{e}")))
+        .unwrap_or_else(|e| panic!("the dripping fetch failed: {e:#}"));
+    assert!(
+        fetched.iter().any(|msg| msg.body().is_some()),
+        "the message came through"
+    );
+}
+
 /// The socket an IMAP dial opens probes a quiet link after a minute and
 /// every 15 seconds after that, so a link that died under the IDLE wait,
 /// which has no silence deadline, ends in a reset.
