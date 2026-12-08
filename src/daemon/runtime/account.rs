@@ -92,7 +92,7 @@ use crate::sync::tick::run_tick_with_drains;
 use crate::sync::{FreshObservation, InboxArrival, ObservationSink, Stop, SyncResult};
 
 use super::pool::{PooledRead, ReadPool};
-use super::turn::{stuck_after, Turn, TurnGuard};
+use super::turn::{stuck_after, Turn, TurnGuard, WATCHED_DEADLINE};
 
 /// A post-tick judge new mail waits for before anyone is told of it
 /// (PERSO-186): each may move a message the tick brought in to Junk.
@@ -606,9 +606,12 @@ impl AccountRuntime {
 
         let body_deadline = (cfg.imap.body_fetch_deadline_secs > 0)
             .then(|| Duration::from_secs(cfg.imap.body_fetch_deadline_secs));
+        // The watchdog reads a bounded deadline: the configured one may be
+        // large enough to overflow the quick pass's ceiling.
+        let watched = body_deadline.map(|deadline| deadline.min(WATCHED_DEADLINE));
         let turn = Turn::new(
             account.clone(),
-            stuck_after(tick_time(TickKind::Quick, QUICK_TICK_LIMIT, body_deadline).ceiling),
+            stuck_after(tick_time(TickKind::Quick, QUICK_TICK_LIMIT, watched).ceiling),
         );
         let started = tokio::time::Instant::now();
         Ok(AccountRuntime {
@@ -2957,6 +2960,23 @@ mod tests {
         );
         // The count is the drain's alone: the next one starts from zero.
         assert_eq!(runtime.drain().await.failed_mutations, 2);
+    }
+
+    /// The global config accepts any body-fetch deadline and the IMAP clamp
+    /// runs later, so the watchdog's threshold must not overflow on one far
+    /// above anything a pass waits for: the runtime starts and its turn
+    /// stays unwatched for at least the floor.
+    #[test]
+    fn a_runtime_with_a_huge_body_deadline_starts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let runtime = AccountRuntime::start_at_with_hooks(
+            dir.path(),
+            config("alpha", 1_000_000_000_000_000_000),
+            1,
+            quiet_hooks(),
+        )
+        .expect("a free lock");
+        assert!(runtime.stuck_turn().is_none());
     }
 
     /// Dropping the runtime frees the lock for the next engine.

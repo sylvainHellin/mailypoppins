@@ -31,14 +31,25 @@ const STUCK_FLOOR: Duration = Duration::from_secs(15 * 60);
 /// stuck: its bookkeeping after the cut-off.
 const STUCK_MARGIN: Duration = Duration::from_secs(5 * 60);
 
+/// The longest threshold: a day, past which a hold is stuck whatever the
+/// configured body budget says.
+const STUCK_CEILING: Duration = Duration::from_secs(24 * 3_600);
+
+/// The longest body-fetch deadline the threshold reads: the config accepts
+/// any value, and twenty of an unbounded one overflow a [`Duration`].
+/// Twenty hours of ceiling is already past [`STUCK_CEILING`].
+pub(crate) const WATCHED_DEADLINE: Duration = Duration::from_secs(3_600);
+
 /// How long an operation may hold the turn before the watchdog speaks: the
 /// [`STUCK_FLOOR`], or the longest bounded hold (`ceiling`, a quick Graph
 /// pass's twenty body-fetch deadlines) plus [`STUCK_MARGIN`] when that is
 /// longer, so an account with a generous body budget is not warned about a
-/// pass that is only slow.
+/// pass that is only slow; never more than [`STUCK_CEILING`].
 pub(crate) fn stuck_after(ceiling: Option<Duration>) -> Duration {
     ceiling.map_or(STUCK_FLOOR, |ceiling| {
-        STUCK_FLOOR.max(ceiling + STUCK_MARGIN)
+        ceiling
+            .saturating_add(STUCK_MARGIN)
+            .clamp(STUCK_FLOOR, STUCK_CEILING)
     })
 }
 
@@ -220,6 +231,15 @@ mod tests {
         assert_eq!(
             stuck_after(Some(Duration::from_secs(1_200))),
             Duration::from_secs(1_500)
+        );
+    }
+
+    /// No ceiling, however large, overflows the threshold.
+    #[test]
+    fn the_threshold_is_bounded() {
+        assert_eq!(
+            stuck_after(Some(Duration::MAX)),
+            Duration::from_secs(24 * 3_600)
         );
     }
 }
