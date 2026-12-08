@@ -187,6 +187,59 @@ fn a_sync_against_a_silent_server_fails_and_the_next_one_goes_through() {
     daemon.stop();
 }
 
+/// A server that falls silent halfway through a message's body fails the
+/// tick, not only the mailbox's body pass: the connection is dead, so the
+/// turn ends there, and the next tick dials afresh and ingests the message.
+#[test]
+fn a_body_fetch_that_goes_silent_fails_the_tick_and_the_next_one_ingests() {
+    let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+    server.set_folders(Vec::new());
+    server.set_mail(
+        "INBOX",
+        7,
+        vec![(
+            1,
+            b"Message-ID: <one@example.com>\r\nFrom: ada@example.org\r\nSubject: one\r\n\r\nbody\r\n"
+                .to_vec(),
+        )],
+    );
+    server.fall_silent(Some(Silence::Fetch));
+    let tmp = TempDir::new().unwrap();
+    let daemon = daemon_on(&server, tmp.path(), "1500");
+
+    let first = quick_ticks_until(tmp.path(), |status| {
+        status["result"]["blocked"] != json!(true)
+    });
+    assert!(
+        server.silences() > 0,
+        "the server fell silent mid-FETCH: {first}"
+    );
+    assert_eq!(
+        first["state"],
+        json!("failed"),
+        "a tick whose body FETCH went silent fails: {first}"
+    );
+    assert!(
+        first.to_string().contains("went silent"),
+        "the tick's error names the silence: {first}"
+    );
+
+    server.fall_silent(None);
+    let logins_before = server.logins();
+    let answered = quick_ticks_until(tmp.path(), |status| {
+        status["state"] == json!("succeeded") && status["result"]["blocked"] != json!(true)
+    });
+    assert!(
+        server.logins() > logins_before,
+        "the tick after the silence dialled afresh: {answered}"
+    );
+    assert!(
+        answered["result"]["outcome"]["saved"] == json!(1),
+        "the tick after the silence ingested the message: {answered}"
+    );
+    daemon.stop();
+}
+
 /// The FETCH commands the server has read so far.
 fn fetches(server: &RejectingImapServer) -> usize {
     server

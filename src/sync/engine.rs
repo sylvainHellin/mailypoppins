@@ -976,10 +976,18 @@ async fn run_pass<B: SyncBackend>(
         }
         let covered = coverage_of(&downloaded, bodies_complete);
         // What makes a body failure end the pass rather than the mailbox, the
-        // same reading the listing's failure gets above.
-        let refused = failure
-            .as_ref()
-            .is_some_and(|e| crate::login_gate::login_rejected(e).is_some());
+        // same readings the listing's failure gets above: a refused login, or
+        // a server that went silent mid-FETCH, whose connection is dead and
+        // whose later mailboxes would each wait out the same silence.
+        let ends_pass = failure.as_ref().and_then(|e| {
+            if crate::login_gate::login_rejected(e).is_some() {
+                Some("refused the login")
+            } else if crate::imap_client::went_silent(e).is_some() {
+                Some("went silent")
+            } else {
+                None
+            }
+        });
 
         if dry_run {
             coverage.push((
@@ -988,8 +996,8 @@ async fn run_pass<B: SyncBackend>(
                     || ((covered.download_incomplete || !bodies_complete)
                         && target.short_download_counts()),
             ));
-            if refused {
-                return Err(failure.expect("a refused login is a failure"));
+            if ends_pass.is_some() {
+                return Err(failure.expect("what ends the pass is a failure"));
             }
             if stopped {
                 return Ok(result);
@@ -1131,12 +1139,12 @@ async fn run_pass<B: SyncBackend>(
             },
         )?;
 
-        if refused {
+        if let Some(why) = ends_pass {
             warn!(
-                "[sync] {account}: the server refused the login at '{}'; ending the pass",
+                "[sync] {account}: the server {why} at '{}'; ending the pass",
                 target.server_name
             );
-            return Err(failure.expect("a refused login is a failure"));
+            return Err(failure.expect("what ends the pass is a failure"));
         }
         backend
             .finish_target(
