@@ -98,6 +98,59 @@ fn silence<T>(ended: Result<anyhow::Result<T>, &'static str>, what: &str) -> Str
     }
 }
 
+/// A server's refusal that happens to read like a silence is a refusal: the
+/// pass goes on to the next mailbox, which syncs, where a silence the
+/// client's own watch raised would have ended it. Only the stream's typed
+/// error is a silence, never a message's text.
+#[test]
+fn a_refusal_worded_like_a_silence_skips_only_its_mailbox() {
+    use crate::store::{BlobStore, Store};
+    use crate::sync::engine::{run_sync, SyncRun};
+    use crate::sync::{ObservationSink, SyncTarget};
+    use crate::types::MailboxRole;
+
+    let server = server();
+    server.set_mail(
+        "Archive",
+        4,
+        vec![(
+            1,
+            b"Message-ID: <kept@example.com>\r\nFrom: ada@example.org\r\nSubject: kept\r\n\
+              Date: Thu, 7 Aug 2025 10:00:00 +0000\r\n\r\nkept\r\n"
+                .to_vec(),
+        )],
+    );
+    // The very words of a silence the watch raises on this server.
+    let words = format!(
+        "NO IMAP server 127.0.0.1:{} went silent: no answer to SELECT in 120s",
+        server.port()
+    );
+    server.refuse_select_of("INBOX", Some(&words));
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("store.sqlite3")).unwrap();
+    let blobs = BlobStore::new(tmp.path().join("blobs"));
+    let targets = vec![
+        SyncTarget::new(MailboxRole::Inbox, "INBOX"),
+        SyncTarget::new(MailboxRole::Archive, "Archive"),
+    ];
+    let result = futures::executor::block_on(run_sync(
+        &mut super::ImapBackend::new(&config(&server)),
+        &SyncRun {
+            store: &store,
+            blobs: &blobs,
+            account: "acct",
+            targets: &targets,
+            limit: usize::MAX,
+            dry_run: false,
+            stop: None,
+            observations: &ObservationSink::default(),
+        },
+        &mut crate::timing::TimingSpan::new("test"),
+    ))
+    .unwrap_or_else(|e| panic!("the refusal ended the pass: {e:#}"));
+    assert_eq!(result.saved, 1, "the healthy Archive is synced");
+}
+
 /// A server that accepts the connection and never greets is the dial's
 /// own deadline to bound (PERSO-296), which this keeps true.
 #[tokio::test]

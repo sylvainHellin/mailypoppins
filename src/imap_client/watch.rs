@@ -50,10 +50,13 @@ pub async fn watch_mailbox_since(
     let mut session = open_imap_session(imap_config).await?;
 
     let selected = session.select(mailbox).await.map_err(|e| {
-        anyhow!(
-            "Failed to select mailbox '{}': {}",
-            mailbox,
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "Failed to select mailbox '{}': {}",
+                mailbox,
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
     let at_select = state_of(&selected);

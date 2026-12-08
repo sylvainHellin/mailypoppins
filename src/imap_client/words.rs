@@ -77,7 +77,30 @@ pub(crate) fn server_words(err: &Error) -> String {
 /// server's answer that would otherwise carry `async-imap`'s own rendering:
 /// an [`Error`], or the bare I/O error `read_response` answers with.
 pub(crate) fn in_server_words(err: impl Into<Error>) -> anyhow::Error {
-    anyhow::anyhow!(server_words(&err.into()))
+    let err = err.into();
+    keeping_silence(&err, anyhow::anyhow!(server_words(&err)))
+}
+
+/// `message`, an error worded from `err`, with the silence that ended
+/// `err`, if one did, kept typed for [`super::went_silent`] (PERSO-394): a
+/// server's refusal worded the same way stays a refusal.
+pub(crate) fn keeping_silence(err: &Error, message: anyhow::Error) -> anyhow::Error {
+    match super::silence::of_imap(err) {
+        Some(silence) => anyhow::Error::new(super::silence::Worded::new(
+            message.to_string(),
+            silence.clone(),
+        )),
+        None => message,
+    }
+}
+
+/// `error` worded as `words`, with the silence that ended it, if one did,
+/// kept typed as [`keeping_silence`] keeps it.
+pub(crate) fn reworded(error: &anyhow::Error, words: String) -> anyhow::Error {
+    match super::went_silent(error) {
+        Some(silence) => anyhow::Error::new(super::silence::Worded::new(words, silence)),
+        None => anyhow::Error::msg(words),
+    }
 }
 
 /// The server's text in the I/O error `async-imap` makes of an answer its

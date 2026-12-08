@@ -13,6 +13,7 @@ use crate::daemon::notes::{self, LeftInDrafts};
 use crate::draft_mirror::folder::header_value;
 use crate::graph::drafts::DraftRemoval;
 use crate::imap_client::checked::Checked;
+use crate::imap_client::words::keeping_silence;
 use crate::imap_client::PooledSession;
 
 /// One message of the folder: how the folder names it, and its
@@ -70,9 +71,12 @@ impl ImapNotesFolder {
             if let Some(mailbox) = &self.mailbox {
                 if let Err(e) = session.session().select(mailbox).await {
                     session.poison();
-                    return Err(anyhow!(
-                        "Failed to select {mailbox}: {}",
-                        crate::imap_client::words::server_words(&e)
+                    return Err(crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "Failed to select {mailbox}: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
                     ));
                 }
             }
@@ -106,21 +110,28 @@ async fn locate<T>(session: &mut async_imap::Session<T>) -> Result<(String, bool
 where
     T: futures::io::AsyncRead + futures::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
-    let words = |e: async_imap::error::Error| crate::imap_client::words::server_words(&e);
+    let words = |e: &async_imap::error::Error| crate::imap_client::words::server_words(e);
     let found = session
         .list_checked("", &format!("*{}", super::FOLDER))
         .await
-        .map_err(|e| anyhow!("Failed to list the notes folder: {}", words(e)))?;
+        .map_err(|e| {
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!("Failed to list the notes folder: {}", words(&e)),
+            )
+        })?;
     let named = found
         .into_iter()
         .find(|listed| super::is_notes_folder(&listed.name, listed.delimiter.as_deref()));
     if let Some(listed) = named {
         return Ok((listed.name, false));
     }
-    let top = session
-        .list_checked("", "%")
-        .await
-        .map_err(|e| anyhow!("Failed to list the top-level folders: {}", words(e)))?;
+    let top = session.list_checked("", "%").await.map_err(|e| {
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!("Failed to list the top-level folders: {}", words(&e)),
+        )
+    })?;
     let parent = |name: &str| {
         top.iter().find(|listed| {
             listed.name.eq_ignore_ascii_case(name)
@@ -154,15 +165,15 @@ impl NotesFolder for ImapNotesFolder {
             // the CREATE: a refused CREATE falls back on selecting it, and
             // the CREATE's words are the error only when that fails too.
             let refused = match missing {
-                true => session
-                    .create_checked(&mailbox)
-                    .await
-                    .err()
-                    .map(|e| anyhow!("Failed to create {mailbox}: {}", words(&e))),
+                true => session.create_checked(&mailbox).await.err().map(|e| {
+                    keeping_silence(&e, anyhow!("Failed to create {mailbox}: {}", words(&e)))
+                }),
                 false => None,
             };
             session.select(&mailbox).await.map_err(|e| {
-                refused.unwrap_or_else(|| anyhow!("Failed to select {mailbox}: {}", words(&e)))
+                refused.unwrap_or_else(|| {
+                    keeping_silence(&e, anyhow!("Failed to select {mailbox}: {}", words(&e)))
+                })
             })?;
             Ok((mailbox, uidplus))
         }
@@ -176,11 +187,13 @@ impl NotesFolder for ImapNotesFolder {
     async fn entries(&mut self) -> Result<Vec<Entry>> {
         let result = async {
             let session = self.pooled().await?.session();
-            let words = |e: async_imap::error::Error| crate::imap_client::words::server_words(&e);
-            let undeleted = session
-                .uid_search_checked("UNDELETED")
-                .await
-                .map_err(|e| anyhow!("UID SEARCH in the notes folder failed: {}", words(e)))?;
+            let words = |e: &async_imap::error::Error| crate::imap_client::words::server_words(e);
+            let undeleted = session.uid_search_checked("UNDELETED").await.map_err(|e| {
+                crate::imap_client::words::keeping_silence(
+                    &e,
+                    anyhow!("UID SEARCH in the notes folder failed: {}", words(&e)),
+                )
+            })?;
             if undeleted.is_empty() {
                 return Ok(Vec::new());
             }
@@ -194,7 +207,12 @@ impl NotesFolder for ImapNotesFolder {
             let fetched = session
                 .uid_fetch_checked(&set, "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
                 .await
-                .map_err(|e| anyhow!("Failed to fetch the notes' headers: {}", words(e)))?;
+                .map_err(|e| {
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!("Failed to fetch the notes' headers: {}", words(&e)),
+                    )
+                })?;
             let mut entries: Vec<(u32, Entry)> = fetched
                 .iter()
                 .filter_map(|msg| {
@@ -227,9 +245,12 @@ impl NotesFolder for ImapNotesFolder {
                 .uid_fetch_checked(&uid.to_string(), "(UID BODY.PEEK[])")
                 .await
                 .map_err(|e| {
-                    anyhow!(
-                        "Failed to fetch note message {uid}: {}",
-                        crate::imap_client::words::server_words(&e)
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "Failed to fetch note message {uid}: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
                     )
                 })?;
             Ok(fetched
@@ -248,7 +269,12 @@ impl NotesFolder for ImapNotesFolder {
             let session = self.pooled().await?.session();
             crate::imap_client::append_with_uid(session, &mailbox, "(\\Seen)", raw)
                 .await
-                .map_err(|e| anyhow!("Failed to APPEND to '{mailbox}': {e}"))
+                .map_err(|e| {
+                    crate::imap_client::words::reworded(
+                        &e,
+                        format!("Failed to APPEND to '{mailbox}': {e}"),
+                    )
+                })
         }
         .await;
         self.settle(result).map(|_| ())
@@ -262,16 +288,23 @@ impl NotesFolder for ImapNotesFolder {
         let uidplus = self.uidplus;
         let result = async {
             let session = self.pooled().await?.session();
-            let words = |e: async_imap::error::Error| crate::imap_client::words::server_words(&e);
+            let words = |e: &async_imap::error::Error| crate::imap_client::words::server_words(e);
             session
                 .uid_store_checked(&set, "+FLAGS (\\Deleted)")
                 .await
-                .map_err(|e| anyhow!("Failed to flag {set} deleted: {}", words(e)))?;
+                .map_err(|e| {
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!("Failed to flag {set} deleted: {}", words(&e)),
+                    )
+                })?;
             if uidplus {
-                session
-                    .uid_expunge_checked(&set)
-                    .await
-                    .map_err(|e| anyhow!("Failed to expunge {set}: {}", words(e)))?;
+                session.uid_expunge_checked(&set).await.map_err(|e| {
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!("Failed to expunge {set}: {}", words(&e)),
+                    )
+                })?;
             }
             Ok(())
         }

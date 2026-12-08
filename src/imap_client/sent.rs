@@ -177,7 +177,7 @@ fn answered(error: async_imap::error::Error, what: String) -> anyhow::Error {
         {
             anyhow::Error::new(SentRefused(format!("{what}: {words}")))
         }
-        _ => anyhow!("{what}: {words}"),
+        other => super::words::keeping_silence(&other, anyhow!("{what}: {words}")),
     }
 }
 
@@ -191,7 +191,7 @@ fn refused_append(error: anyhow::Error, mailbox: &str) -> anyhow::Error {
             return anyhow::Error::new(SentRefused(format!("{error}")));
         }
     }
-    anyhow!("Failed to APPEND to '{mailbox}': {error}")
+    super::words::reworded(&error, format!("Failed to APPEND to '{mailbox}': {error}"))
 }
 
 #[cfg(test)]

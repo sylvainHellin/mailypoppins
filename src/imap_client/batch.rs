@@ -42,7 +42,7 @@ pub async fn add_flag_in_mailboxes(
     }
     let mut pooled = pool::checkout(imap_config)
         .await
-        .map_err(|e| anyhow!("IMAP connection failed: {}", e))?;
+        .map_err(|e| super::words::reworded(&e, format!("IMAP connection failed: {e}")))?;
     let session = pooled.session();
 
     let mut outcome = Ok(());
@@ -70,10 +70,13 @@ async fn add_flag_on_session(
     flag: &str,
 ) -> Result<()> {
     session.select(mailbox).await.map_err(|e| {
-        anyhow!(
-            "Failed to select {}: {}",
-            mailbox,
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "Failed to select {}: {}",
+                mailbox,
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
 
@@ -83,9 +86,12 @@ async fn add_flag_on_session(
         ))
         .await
         .map_err(|e| {
-            anyhow!(
-                "IMAP search failed: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "IMAP search failed: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
     if uids.is_empty() {
@@ -97,10 +103,13 @@ async fn add_flag_on_session(
         .uid_store_checked(&uid_set(&uids), &format!("+FLAGS ({flag})"))
         .await
         .map_err(|e| {
-            anyhow!(
-                "Failed to set the {} flag: {}",
-                flag,
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to set the {} flag: {}",
+                    flag,
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
     Ok(())

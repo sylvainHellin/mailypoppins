@@ -353,10 +353,13 @@ async fn fetch_thread_ids(
         return Err(anyhow!("the server no longer offers Gmail's extensions"));
     }
     let selected = pooled.session().select(&plan.mailbox).await.map_err(|e| {
-        anyhow!(
-            "Failed to select mailbox '{}': {}",
-            plan.mailbox,
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "Failed to select mailbox '{}': {}",
+                plan.mailbox,
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     });
     let selected = pooled.check(selected)?;
@@ -389,10 +392,13 @@ async fn fetch_next_chunk(
             .select(&pass.plan.mailbox)
             .await
             .map_err(|e| {
-                anyhow!(
-                    "Failed to select mailbox '{}': {}",
-                    pass.plan.mailbox,
-                    crate::imap_client::words::server_words(&e)
+                crate::imap_client::words::keeping_silence(
+                    &e,
+                    anyhow!(
+                        "Failed to select mailbox '{}': {}",
+                        pass.plan.mailbox,
+                        crate::imap_client::words::server_words(&e)
+                    ),
                 )
             });
         let selected = pooled.check(selected)?;
@@ -426,12 +432,13 @@ async fn fetch_next_chunk(
 }
 
 /// `error` again, for the next mailbox it fails: a refused login keeps its
-/// type, which is what ends the pass, and any other failure its text.
+/// type, which is what ends the pass, a silence its type too (PERSO-394), and
+/// any other failure its text.
 fn copy_of(error: &anyhow::Error) -> anyhow::Error {
-    match crate::login_gate::login_rejected(error) {
-        Some(rejected) => rejected.clone().into(),
-        None => anyhow!("{error:#}"),
+    if let Some(rejected) = crate::login_gate::login_rejected(error) {
+        return rejected.clone().into();
     }
+    super::words::reworded(error, format!("{error:#}"))
 }
 
 /// Fetch every target mailbox and ingest what comes back.
@@ -554,9 +561,12 @@ async fn list_detailed_on(session: &mut super::ImapSession) -> Result<Vec<Server
         .list_checked("", "*")
         .await
         .map_err(|e| {
-            anyhow!(
-                "Failed to list mailboxes: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to list mailboxes: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?
         .into_iter()
@@ -621,9 +631,9 @@ pub async fn status_counts(
                     log::warn!("[catalogue] STATUS {name} was refused: {why}");
                 }
                 Err(e) => {
-                    return Err(anyhow!(
-                        "STATUS {name} failed: {}",
-                        super::words::server_words(&e)
+                    return Err(crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!("STATUS {name} failed: {}", super::words::server_words(&e)),
                     ))
                 }
             }
@@ -688,9 +698,9 @@ async fn identities_on(
                 continue;
             }
             Err(e) => {
-                return Err(anyhow!(
-                    "STATUS {name} failed: {}",
-                    super::words::server_words(&e)
+                return Err(crate::imap_client::words::keeping_silence(
+                    &e,
+                    anyhow!("STATUS {name} failed: {}", super::words::server_words(&e)),
                 ))
             }
         };
@@ -714,9 +724,9 @@ async fn identities_on(
                     continue;
                 }
                 Err(e) => {
-                    return Err(anyhow!(
-                        "EXAMINE {name} failed: {}",
-                        super::words::server_words(&e)
+                    return Err(crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!("EXAMINE {name} failed: {}", super::words::server_words(&e)),
                     ))
                 }
             }
@@ -729,9 +739,12 @@ async fn identities_on(
                 .uid_fetch_checked(&set, MESSAGE_ID_QUERY)
                 .await
                 .map_err(|e| {
-                    anyhow!(
-                        "Failed to fetch the Message-IDs of {name}: {}",
-                        crate::imap_client::words::server_words(&e)
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "Failed to fetch the Message-IDs of {name}: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
                     )
                 })?;
             identity.message_ids = fetched

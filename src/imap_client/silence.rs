@@ -66,39 +66,57 @@ impl std::fmt::Display for WentSilent {
 
 impl std::error::Error for WentSilent {}
 
-/// What [`WentSilent`]'s text says between the server and the step.
-const SILENT_MARK: &str = " went silent: no answer to ";
-
-impl WentSilent {
-    /// The silence a message renders, wherever in it: most IMAP operations
-    /// carry an `async-imap` error on as text in the server's words
-    /// ([`super::words::server_words`]), which keeps [`WentSilent`]'s own.
-    fn read_from(text: &str) -> Option<Self> {
-        let (before, after) = text.split_once(SILENT_MARK)?;
-        let addr = before.rsplit_once("IMAP server ")?.1;
-        let (step, rest) = after.split_once(" in ")?;
-        let secs = rest.split_once('s')?.0.parse::<f64>().ok()?;
-        Some(Self {
-            addr: addr.to_string(),
-            step: step.to_string(),
-            limit: Duration::try_from_secs_f64(secs).ok()?,
-        })
+/// The silence that ended an `async-imap` call: the stream's [`io::Error`],
+/// which async-imap hands on as it came.
+pub(crate) fn of_imap(error: &async_imap::error::Error) -> Option<&WentSilent> {
+    match error {
+        async_imap::error::Error::Io(io) => of_io(io),
+        _ => None,
     }
 }
 
-/// The silence that ended `error`, wherever in its chain: the stream's
-/// typed [`io::Error`], or its text in a message that carried it on.
+fn of_io(io: &io::Error) -> Option<&WentSilent> {
+    io.get_ref()?.downcast_ref::<WentSilent>()
+}
+
+/// An error worded for its reader, in the server's words
+/// ([`super::words::server_words`]), that a silence ended: it reads as its
+/// words, and [`went_silent`] still finds the silence in it.
+#[derive(Debug)]
+pub(crate) struct Worded {
+    words: String,
+    silence: WentSilent,
+}
+
+impl Worded {
+    pub(crate) fn new(words: String, silence: WentSilent) -> Self {
+        Self { words, silence }
+    }
+}
+
+impl std::fmt::Display for Worded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.words)
+    }
+}
+
+impl std::error::Error for Worded {}
+
+/// The silence that ended `error`, wherever in its chain, as the stream
+/// raised it: never read off a message's text, which a server's own
+/// refusal could word the same way.
 pub fn went_silent(error: &anyhow::Error) -> Option<WentSilent> {
     error.chain().find_map(|cause| {
-        let typed = cause.downcast_ref::<WentSilent>().or_else(|| {
-            cause
-                .downcast_ref::<io::Error>()
-                .and_then(|io| io.get_ref())
-                .and_then(|inner| inner.downcast_ref::<WentSilent>())
-        });
-        typed
+        cause
+            .downcast_ref::<WentSilent>()
+            .or_else(|| cause.downcast_ref::<Worded>().map(|w| &w.silence))
+            .or_else(|| cause.downcast_ref::<io::Error>().and_then(of_io))
+            .or_else(|| {
+                cause
+                    .downcast_ref::<async_imap::error::Error>()
+                    .and_then(of_imap)
+            })
             .cloned()
-            .or_else(|| WentSilent::read_from(&cause.to_string()))
     })
 }
 
@@ -334,7 +352,7 @@ mod tests {
     }
 
     #[test]
-    fn a_silence_carried_on_as_text_is_still_a_silence() {
+    fn a_silence_is_found_typed_and_never_in_text() {
         let watch = Watch::new("imap.example.com:993".into(), Duration::from_millis(1500));
         let typed = anyhow::Error::new(watch.error()).context("listing");
         let silent = went_silent(&typed).expect("the typed silence");
@@ -342,13 +360,25 @@ mod tests {
 
         let mut watch = watch;
         watch.wrote(b"A0003 UID FETCH 1:* (FLAGS)\r\n");
-        let flat = anyhow::anyhow!("Failed to fetch email: io: {}", watch.error());
-        let silent = went_silent(&flat).expect("the silence in the text");
+        let imap = async_imap::error::Error::Io(watch.error());
+        let worded = crate::imap_client::words::keeping_silence(
+            &imap,
+            anyhow::anyhow!(
+                "Failed to fetch email: {}",
+                super::super::words::server_words(&imap)
+            ),
+        );
+        let silent = went_silent(&worded).expect("the silence kept typed");
         assert_eq!(silent.addr, "imap.example.com:993");
         assert_eq!(silent.step, "UID FETCH");
         assert_eq!(silent.limit, Duration::from_millis(1500));
+        assert_eq!(
+            worded.to_string(),
+            "Failed to fetch email: io: IMAP server imap.example.com:993 went silent: \
+             no answer to UID FETCH in 1.5s"
+        );
 
-        let other = anyhow::anyhow!("Failed to fetch email: the server answered NO: in use");
-        assert!(went_silent(&other).is_none());
+        let flat = anyhow::anyhow!("Failed to fetch email: io: {}", watch.error());
+        assert!(went_silent(&flat).is_none(), "text is no silence");
     }
 }

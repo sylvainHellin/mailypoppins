@@ -166,19 +166,25 @@ where
 {
     async fn search_uids(&mut self, query: &str) -> Result<HashSet<u32>> {
         self.uid_search_checked(query).await.map_err(|e| {
-            anyhow!(
-                "IMAP search failed: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "IMAP search failed: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })
     }
 
     async fn holds(&mut self, mailbox: &str, message_id: &str) -> Result<bool> {
         self.examine(mailbox).await.map_err(|e| {
-            anyhow!(
-                "Failed to examine {}: {}",
-                mailbox,
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to examine {}: {}",
+                    mailbox,
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
         Ok(!self
@@ -309,10 +315,13 @@ where
     T: AsyncRead + AsyncWrite + Unpin + fmt::Debug + Send,
 {
     let selected = session.select(mailbox).await.map_err(|e| {
-        anyhow!(
-            "Failed to select {}: {}",
-            mailbox,
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "Failed to select {}: {}",
+                mailbox,
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
     Ok(selected.uid_validity)
@@ -465,7 +474,12 @@ async fn fetch_resolved_on_session(
             super::fetch::whole_message_items(gmail, true),
         )
         .await
-        .map_err(|e| anyhow!("Failed to fetch email: {}", super::words::server_words(&e)))?;
+        .map_err(|e| {
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!("Failed to fetch email: {}", super::words::server_words(&e)),
+            )
+        })?;
     let wanted = super::search::normalize_message_id(message_id).to_string();
     for msg in fetched.iter().filter(|msg| msg.uid == Some(uid)) {
         // A `FETCH` of this UID without the bytes is a flag update the
@@ -532,10 +546,13 @@ where
         .uid_copy(uid.to_string(), dest_mailbox)
         .await
         .map_err(|e| {
-            anyhow!(
-                "Failed to copy email to {}: {}",
-                dest_mailbox,
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to copy email to {}: {}",
+                    dest_mailbox,
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
 
@@ -588,24 +605,33 @@ where
         .uid_store_checked(&uid, "+FLAGS (\\Deleted)")
         .await
         .map_err(|e| {
-            anyhow!(
-                "Failed to mark email as deleted: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to mark email as deleted: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
 
     if uidplus {
         session.uid_expunge_checked(&uid).await.map_err(|e| {
-            anyhow!(
-                "Failed to expunge {uid}: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to expunge {uid}: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
     } else {
         session.expunge_checked().await.map_err(|e| {
-            anyhow!(
-                "Failed to expunge: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to expunge: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
     }
@@ -636,10 +662,13 @@ async fn store_flags_on_session(
         .uid_store_checked(&uid.to_string(), change)
         .await
         .map_err(|e| {
-            anyhow!(
-                "Failed to store {}: {}",
-                change,
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to store {}: {}",
+                    change,
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
 

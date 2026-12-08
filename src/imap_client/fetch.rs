@@ -89,9 +89,12 @@ pub(super) async fn fetch_thread_ids_on_session(
         .uid_fetch_checked(&compress_uid_set(uids), "(UID X-GM-THRID)")
         .await
         .map_err(|e| {
-            anyhow!(
-                "Failed to fetch the Gmail thread ids: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to fetch the Gmail thread ids: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
     let answered = fetched.len();
@@ -141,10 +144,13 @@ where
     T: futures::io::AsyncRead + futures::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
     session.select(mailbox).await.map_err(|e| {
-        anyhow!(
-            "Failed to select mailbox '{}': {}",
-            mailbox,
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "Failed to select mailbox '{}': {}",
+                mailbox,
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
 
@@ -156,7 +162,7 @@ where
             if e.is::<super::search::BadCharset>() {
                 e
             } else {
-                anyhow!("IMAP search failed: {}", e)
+                super::words::reworded(&e, format!("IMAP search failed: {e}"))
             }
         })?;
 
@@ -186,9 +192,12 @@ where
         )
         .await
         .map_err(|e| {
-            anyhow!(
-                "Failed to fetch headers: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to fetch headers: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
 
@@ -242,10 +251,13 @@ pub async fn fetch_uids_on_session(
         return Ok(Fetched::default());
     }
     session.select(mailbox).await.map_err(|e| {
-        anyhow!(
-            "Failed to select mailbox '{}': {}",
-            mailbox,
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "Failed to select mailbox '{}': {}",
+                mailbox,
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
     // A `NO` keeps what came before it (RFC 2180 4.1.2) and names no
@@ -303,10 +315,13 @@ pub async fn fetch_raw_by_message_id(
 ) -> Result<Option<(u32, Vec<u8>, FetchedEmail, Option<String>)>> {
     let gmail = session.get_ref().offers_gmail();
     session.select(mailbox).await.map_err(|e| {
-        anyhow!(
-            "Failed to select mailbox '{}': {}",
-            mailbox,
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "Failed to select mailbox '{}': {}",
+                mailbox,
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
 
@@ -316,9 +331,12 @@ pub async fn fetch_raw_by_message_id(
     };
     let query = build_imap_search_query(&criteria);
     let uids = session.uid_search_checked(&query).await.map_err(|e| {
-        anyhow!(
-            "IMAP search failed: {}",
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "IMAP search failed: {}",
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
 
@@ -333,9 +351,12 @@ pub async fn fetch_raw_by_message_id(
             .uid_fetch_partial(&uid.to_string(), whole_message_items(gmail, false))
             .await
             .map_err(|e| {
-                anyhow!(
-                    "Failed to fetch email: {}",
-                    crate::imap_client::words::server_words(&e)
+                crate::imap_client::words::keeping_silence(
+                    &e,
+                    anyhow!(
+                        "Failed to fetch email: {}",
+                        crate::imap_client::words::server_words(&e)
+                    ),
                 )
             })?;
         if let Some(refusal) = partial.refused {
@@ -890,10 +911,13 @@ where
         session.select(mailbox).await
     }
     .map_err(|e| {
-        anyhow!(
-            "Failed to select mailbox '{}': {}",
-            mailbox,
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "Failed to select mailbox '{}': {}",
+                mailbox,
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
     let server_modseq = imap_mailbox.highest_modseq;
@@ -949,9 +973,12 @@ where
         );
     }
     let uids = session.uid_search_checked("ALL").await.map_err(|e| {
-        anyhow!(
-            "IMAP search failed: {}",
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "IMAP search failed: {}",
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
     span.mark("uid_search");
@@ -1022,9 +1049,12 @@ where
                     .uid_fetch_checked(&compress_uid_set(&flags.full), &flag_query(FlagPass::Full))
                     .await
                     .map_err(|e| {
-                        anyhow!(
-                            "Failed to fetch flags: {}",
-                            crate::imap_client::words::server_words(&e)
+                        crate::imap_client::words::keeping_silence(
+                            &e,
+                            anyhow!(
+                                "Failed to fetch flags: {}",
+                                crate::imap_client::words::server_words(&e)
+                            ),
                         )
                     })?,
             );
@@ -1038,9 +1068,12 @@ where
                     )
                     .await
                     .map_err(|e| {
-                        anyhow!(
-                            "Failed to fetch changed flags: {}",
-                            crate::imap_client::words::server_words(&e)
+                        crate::imap_client::words::keeping_silence(
+                            &e,
+                            anyhow!(
+                                "Failed to fetch changed flags: {}",
+                                crate::imap_client::words::server_words(&e)
+                            ),
                         )
                     })?,
             );
@@ -1268,9 +1301,12 @@ async fn fetch_bodies(session: &mut ImapSession, uids: &[u32]) -> Result<SentBod
         .uid_fetch_partial(&compress_uid_set(uids), whole_message_items(gmail, true))
         .await
         .map_err(|e| {
-            anyhow!(
-                "Failed to fetch emails: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to fetch emails: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
     let messages = partial

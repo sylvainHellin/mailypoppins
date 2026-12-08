@@ -303,6 +303,9 @@ struct Shared {
     /// The bytes the next `SELECT` or `EXAMINE` of a folder is answered
     /// with, as they are, before the connection closes, by folder.
     garbled_selects: Mutex<HashMap<String, Vec<u8>>>,
+    /// The tagged answer, after the tag, every `SELECT` or `EXAMINE` of a
+    /// folder gets instead of opening it, by folder.
+    select_refusals: Mutex<HashMap<String, String>>,
     /// The folders `LIST` leaves out, as if another client created them
     /// after the `LIST`.
     unlisted: Mutex<std::collections::HashSet<String>>,
@@ -453,6 +456,7 @@ impl RejectingImapServer {
             idlers: Mutex::new(Vec::new()),
             idles: AtomicUsize::new(0),
             garbled_selects: Mutex::new(HashMap::new()),
+            select_refusals: Mutex::new(HashMap::new()),
             unlisted: Mutex::new(std::collections::HashSet::new()),
             fetch_refusals: Mutex::new(HashMap::new()),
             chunk_refusal: Mutex::new(None),
@@ -791,6 +795,21 @@ impl RejectingImapServer {
             .lock()
             .expect("the garbled selects")
             .insert(folder.to_string(), bytes.to_vec());
+    }
+
+    /// Answer every later `SELECT` or `EXAMINE` of `folder` with `answer`,
+    /// the tagged status and text after the tag, leaving no folder selected;
+    /// or open it again with `None`. The other folders are served as ever.
+    pub fn refuse_select_of(&self, folder: &str, answer: Option<&str>) {
+        let mut refusals = self
+            .shared
+            .select_refusals
+            .lock()
+            .expect("the select refusals");
+        match answer {
+            Some(answer) => refusals.insert(folder.to_string(), answer.to_string()),
+            None => refusals.remove(folder),
+        };
     }
 
     /// Leave `folder` out of every later `LIST`, as if another client
@@ -1356,6 +1375,17 @@ async fn serve(
                 if let Some(bytes) = garbled {
                     reply(&mut tls, &bytes).await?;
                     return tls.get_ref().get_ref().shutdown(std::net::Shutdown::Both);
+                }
+                let refused = shared
+                    .select_refusals
+                    .lock()
+                    .expect("the select refusals")
+                    .get(&name)
+                    .cloned();
+                if let Some(answer) = refused {
+                    selected = None;
+                    reply(&mut tls, format!("{tag} {answer}\r\n").as_bytes()).await?;
+                    continue;
                 }
                 let mailbox = shared.mailbox(&name);
                 // RFC 3501 6.3.2: EXAMINE opens the folder read-only.

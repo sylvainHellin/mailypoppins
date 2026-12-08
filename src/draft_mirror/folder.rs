@@ -196,9 +196,12 @@ impl DraftsFolder for ImapDraftsFolder {
             let pooled = self.pooled().await?;
             let uidplus = pooled.caps().uidplus;
             let selected = pooled.session().select(mailbox).await.map_err(|e| {
-                anyhow!(
-                    "Failed to select {mailbox}: {}",
-                    crate::imap_client::words::server_words(&e)
+                crate::imap_client::words::keeping_silence(
+                    &e,
+                    anyhow!(
+                        "Failed to select {mailbox}: {}",
+                        crate::imap_client::words::server_words(&e)
+                    ),
                 )
             })?;
             Ok(FolderInfo {
@@ -243,9 +246,12 @@ impl DraftsFolder for ImapDraftsFolder {
                 .uid_search_checked(&query)
                 .await
                 .map_err(|e| {
-                    anyhow!(
-                        "UID SEARCH in the drafts folder failed: {}",
-                        crate::imap_client::words::server_words(&e)
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "UID SEARCH in the drafts folder failed: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
                     )
                 })?;
             let mut uids: Vec<u32> = found.into_iter().collect();
@@ -272,16 +278,22 @@ impl DraftsFolder for ImapDraftsFolder {
                 .uid_store_checked(&set, "+FLAGS (\\Deleted)")
                 .await
                 .map_err(|e| {
-                    anyhow!(
-                        "Failed to flag {set} deleted: {}",
-                        crate::imap_client::words::server_words(&e)
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "Failed to flag {set} deleted: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
                     )
                 })?;
             if uidplus {
                 session.uid_expunge_checked(&set).await.map_err(|e| {
-                    anyhow!(
-                        "Failed to expunge {set}: {}",
-                        crate::imap_client::words::server_words(&e)
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "Failed to expunge {set}: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
                     )
                 })?;
             }
@@ -316,9 +328,12 @@ impl DraftsFolder for ImapDraftsFolder {
         let result = async {
             let session = self.pooled().await?.session();
             let undeleted = session.uid_search_checked("UNDELETED").await.map_err(|e| {
-                anyhow!(
-                    "UID SEARCH in the drafts folder failed: {}",
-                    crate::imap_client::words::server_words(&e)
+                crate::imap_client::words::keeping_silence(
+                    &e,
+                    anyhow!(
+                        "UID SEARCH in the drafts folder failed: {}",
+                        crate::imap_client::words::server_words(&e)
+                    ),
                 )
             })?;
             if undeleted.is_empty() {
@@ -335,9 +350,12 @@ impl DraftsFolder for ImapDraftsFolder {
                 .uid_fetch_checked(&set, &heads_query())
                 .await
                 .map_err(|e| {
-                    anyhow!(
-                        "Failed to fetch the drafts' headers: {}",
-                        crate::imap_client::words::server_words(&e)
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "Failed to fetch the drafts' headers: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
                     )
                 })?;
             let mut heads: Vec<ServerHead> = fetched
@@ -365,9 +383,12 @@ impl DraftsFolder for ImapDraftsFolder {
                 .uid_fetch_checked(&uid.to_string(), "(UID BODY.PEEK[])")
                 .await
                 .map_err(|e| {
-                    anyhow!(
-                        "Failed to fetch draft {uid}: {}",
-                        crate::imap_client::words::server_words(&e)
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "Failed to fetch draft {uid}: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
                     )
                 })?;
             Ok(fetched
@@ -414,9 +435,12 @@ where
         .uid_store_checked(&set, "+FLAGS.SILENT (\\Deleted)")
         .await
         .map_err(|e| {
-            anyhow!(
-                "Failed to flag {set} deleted: {}",
-                crate::imap_client::words::server_words(&e)
+            crate::imap_client::words::keeping_silence(
+                &e,
+                anyhow!(
+                    "Failed to flag {set} deleted: {}",
+                    crate::imap_client::words::server_words(&e)
+                ),
             )
         })?;
     let mut pending: Option<Vec<(u32, u32)>> = None;
@@ -427,9 +451,12 @@ where
             crate::imap_client::checked::answer_of(session, &format!("UID FETCH {set} (UID)"))
                 .await
                 .map_err(|e| {
-                    anyhow!(
-                        "Failed to fetch {set}: {}",
-                        crate::imap_client::words::server_words(&e)
+                    crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "Failed to fetch {set}: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
                     )
                 })?;
         // The fetch's own answer carries an EXPUNGE another client caused
@@ -453,9 +480,12 @@ where
         ));
     };
     let expunged = session.uid_expunge_checked(&set).await.map_err(|e| {
-        anyhow!(
-            "Failed to expunge {set}: {}",
-            crate::imap_client::words::server_words(&e)
+        crate::imap_client::words::keeping_silence(
+            &e,
+            anyhow!(
+                "Failed to expunge {set}: {}",
+                crate::imap_client::words::server_words(&e)
+            ),
         )
     })?;
     Ok(claimed_by_expunges(&mut pending, &expunged))
