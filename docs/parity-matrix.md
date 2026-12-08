@@ -1607,9 +1607,9 @@ The source anchors below are the entry points the plan created; the daemon, the 
 
 - Classification: daemon administration
 - Source anchor: none, new in this plan; entry point `mp daemon status`
-- Daemon surface: `daemon.status` over `daemon.json`
+- Daemon surface: `daemon.status` over `daemon.json`; each account's `stuck_turn`, the operation that has held its turn past the watchdog's threshold (PERSO-394), also in `diagnostic.health`
 - GUI location: not required (daemon administration)
-- Validation: `tests/daemon_lifecycle.rs` (the `--json` key set exactly)
+- Validation: `tests/daemon_lifecycle.rs` (the `--json` key set exactly), `tests/daemon_turn_watchdog.rs` (the WARN once past the threshold and the release line), `src/daemon/server.rs` (`a_turn_held_past_the_threshold_is_in_the_status_and_the_health`), `src/daemon/lifecycle.rs` (`a_stuck_turn_is_named_with_its_operation_and_how_long`)
 - Status: shipped (P2-U7, ticket #0120)
 
 ### LIF-04 Stop the daemon gracefully

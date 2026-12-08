@@ -150,7 +150,7 @@ Every other method, known or unknown, is gated.
   "started_at": "2026-01-01T09:12:44.512Z",
   "data_dir": "/home/alice/.local/share/mailypoppins",
   "config_dir": "/home/alice/.config/mailypoppins",
-  "accounts": [{"name": "work", "state": "opening"}],
+  "accounts": [{"name": "work", "state": "opening", "stuck_turn": null}],
   "connections": [{"connection": 7, "client": "tui", "events": 0, "bytes": 0, "overflowed": false}],
   "stopping": false
 }
@@ -160,6 +160,7 @@ The fields are the daemon's own `daemon.json` metadata plus the live account lis
 `stopping` turns `true` once the daemon has accepted a stop: it still answers `daemon.status` and refuses every handshake with `-32009`, so a start that meets it waits for it to go instead of counting it as running (PERSO-176); a daemon that predates the key is taken as running.
 `accounts` lists the configured accounts, and a state is one of `opening`, `ready`, `blocked`: `opening` while its runtime is still starting, then whichever the runtime reported (`blocked` covers both a lock held elsewhere and an account with no local store yet).
 The shape does not change with the opt-in, only which states appear in it.
+`stuck_turn` is `null` unless one operation has held the account's turn past the watchdog's threshold (15 minutes at the default body budget, see the turn's watchdog in `docs/daemon-operations.md`), and then `{operation, since, held_secs}` (`mp_protocol::daemon::StuckTurn`): what holds it in words (`the drafts reconcile`, `the sync body of a Full tick`), when it took the turn as RFC 3339, and for how many seconds (PERSO-394); a daemon that predates the member omits it, and a client reads its absence as `null`.
 `connections` lists every connection that has bootstrapped, in connection order, with its outbound event queue (`mp_protocol::daemon::ConnectionQueue`): `connection` is the id its `state.bootstrap` answered, `client` the kind its `initialize` announced, `events` and `bytes` what is queued for it and not yet written, and `overflowed` whether the queue overflowed and the daemon is dropping domain events for it until it bootstraps again (PERSO-221).
 A client that reads keeps its queue empty, so a queue that holds events, or one that overflowed, is the client that has fallen behind; a connection that never bootstrapped is fed no events and is not listed, which leaves out the `mp daemon status` asking.
 A daemon that predates the member omits it, and a client reads its absence as no connections.
@@ -1995,7 +1996,7 @@ The fixtures are `crates/mp-protocol/fixtures/message.thread.{request,response}.
 P6-U8 added four methods to the `diagnostic.*` family, one event kind and one filled snapshot array, all additive.
 `diagnostic.health` `{}` answers `{instance_id, version, protocol_version, uptime_secs, pid, socket, log_path, clients, accounts, holds, operations: {active}, store: {path, size_bytes}, checks}`, a statement about the live process rather than about the state a client mirrors.
 `version` and `protocol_version` are deliberately not `app_version` and `protocol`: `daemon.status` is the pre-handshake lifecycle probe and answers the daemon's *range*, while health is a support document and what a support case needs is the single integer this connection negotiated.
-An `accounts` entry is `{name, runtime, watcher, last_sync: {finished_at, outcome}}`, `runtime` being `daemon.status`'s `opening`/`ready`/`blocked` and `watcher` being `running` or `stopped`; `last_sync` is `{null, null}` until a tick lands.
+An `accounts` entry is `{name, runtime, watcher, last_sync: {finished_at, outcome}, stuck_turn}`, `runtime` being `daemon.status`'s `opening`/`ready`/`blocked` and `watcher` being `running` or `stopped`; `last_sync` is `{null, null}` until a tick lands, and `stuck_turn` is `daemon.status`'s, `null` unless an operation has held the account's turn past the watchdog's threshold (PERSO-394).
 `store` is one entry and not one per account, because the only question a health report is asked about the store is whether the cache is large.
 `checks` is four fixed checks in this order - `config_loaded`, `store_open`, `socket_owner`, `log_writable` - then one `account:<name>` per configured account in configuration order, each followed by a `calendar:<name>` when the account is a `graph` one whose calendar is Graph's or one whose calendar is EWS, each `{name, status, detail}` with a `status` of `ok`, `warn` or `fail` and a `detail` that is never empty.
 `calendar:<name>` is `warn` with the detail `calendar needs a re-login (mp config oauth2-login -A <name>)` while the account's token lacks `Calendars.ReadWrite` (PERSO-200), or, on an EWS account, with `the server rejected the EWS password; set it with mp config set-password -A <name> <kind>` while the login gate holds a refusal of its EWS login (PERSO-256), the prompt every client shows as `<name>: <detail>`, and `ok` otherwise; the `account:<name>` check is about the mail logins and does not name the EWS one; `config.oauth2_login` re-evaluates it once a sign-in succeeds, so the recovery reaches the clients without waiting for the sweep.

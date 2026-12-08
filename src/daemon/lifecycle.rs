@@ -1127,9 +1127,10 @@ async fn status(as_json: bool) -> Result<i32> {
             } else {
                 for account in accounts {
                     println!(
-                        "  account:    {} ({})",
+                        "  account:    {} ({}{})",
                         string_of(&account["name"]),
-                        string_of(&account["state"])
+                        string_of(&account["state"]),
+                        stuck_turn_suffix(&account)
                     );
                 }
             }
@@ -1780,14 +1781,15 @@ fn print_health(report: &Value) {
         label(
             "account:",
             format!(
-                "{} ({}, watcher {}, last sync {})",
+                "{} ({}, watcher {}, last sync {}{})",
                 string_of(&account["name"]),
                 string_of(&account["runtime"]),
                 string_of(&account["watcher"]),
                 match account["last_sync"]["finished_at"].as_str() {
                     Some(at) => format!("{at} {}", string_of(&account["last_sync"]["outcome"])),
                     None => "never".to_string(),
-                }
+                },
+                stuck_turn_suffix(&account)
             ),
         );
     }
@@ -1803,6 +1805,27 @@ fn print_health(report: &Value) {
             string_of(&check["detail"])
         );
     }
+}
+
+/// What holds an account's turn past the daemon's watchdog threshold and for
+/// how long, from the account's `stuck_turn` in `daemon.status` or
+/// `diagnostic.health` (PERSO-394): `turn held by the drafts reconcile for
+/// 3h12m`. `None` on a free turn and on an older daemon's answer.
+fn stuck_turn_note(account: &Value) -> Option<String> {
+    let turn: mp_protocol::daemon::StuckTurn =
+        serde_json::from_value(account.get("stuck_turn")?.clone()).ok()?;
+    Some(format!(
+        "turn held by {} for {}",
+        turn.operation,
+        super::runtime::turn::hours_minutes(turn.held_secs)
+    ))
+}
+
+/// [`stuck_turn_note`] as the tail of an account line, coloured, or nothing.
+fn stuck_turn_suffix(account: &Value) -> String {
+    stuck_turn_note(account)
+        .map(|note| format!(", {}", note.yellow()))
+        .unwrap_or_default()
 }
 
 /// One padded label line of a block.
@@ -2137,6 +2160,33 @@ mod tests {
             backlog_lines(&Value::Null).is_empty(),
             "an older daemon's answer has no connections"
         );
+    }
+
+    /// PERSO-394: an account whose turn is stuck says by what and for how
+    /// long, in hours and minutes; a free turn, a `null` and an older
+    /// daemon's answer with no `stuck_turn` say nothing.
+    #[test]
+    fn a_stuck_turn_is_named_with_its_operation_and_how_long() {
+        let account = json!({
+            "name": "tum",
+            "state": "ready",
+            "stuck_turn": {
+                "operation": "the drafts reconcile",
+                "since": "2026-12-07T17:34:06+01:00",
+                "held_secs": 3 * 3600 + 12 * 60 + 41,
+            },
+        });
+        assert_eq!(
+            stuck_turn_note(&account).as_deref(),
+            Some("turn held by the drafts reconcile for 3h12m")
+        );
+        let short = json!({"stuck_turn": {"operation": "a send", "since": "x", "held_secs": 905}});
+        assert_eq!(
+            stuck_turn_note(&short).as_deref(),
+            Some("turn held by a send for 15m")
+        );
+        assert_eq!(stuck_turn_note(&json!({"stuck_turn": null})), None);
+        assert_eq!(stuck_turn_note(&json!({"name": "tum"})), None);
     }
 
     /// The opt-in variables are read the same way everywhere: unset, empty,

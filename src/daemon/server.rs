@@ -1322,6 +1322,16 @@ mod tests {
 
     /// A daemon state whose configuration is `config`, at revision 0.
     fn state_from(state: super::super::config::ConfigState, accounts: &[&str]) -> DaemonState {
+        state_starting(state, accounts, false)
+    }
+
+    /// [`state_from`], for a daemon that starts account runtimes when
+    /// `account_runtimes` is set, so `daemon.status` lists its accounts.
+    fn state_starting(
+        state: super::super::config::ConfigState,
+        accounts: &[&str],
+        account_runtimes: bool,
+    ) -> DaemonState {
         use std::path::PathBuf;
         let config = crate::config::GlobalConfig {
             accounts: accounts
@@ -1348,7 +1358,7 @@ mod tests {
                 PathBuf::from("/tmp/config/config.toml"),
                 state,
                 config,
-                false,
+                account_runtimes,
             )),
         )
     }
@@ -1681,6 +1691,62 @@ mod tests {
         assert_eq!(reply["id"], json!(7));
         assert_eq!(reply["result"]["instance_id"], json!("abcd"));
         assert_eq!(reply["result"]["accounts"], json!([]));
+    }
+
+    /// PERSO-394: an account whose turn a drafts reconcile has held past the
+    /// watchdog's threshold says so in `daemon.status` and in
+    /// `diagnostic.health`, naming the operation and since when; before the
+    /// threshold, and on an account whose turn is free, both say `null`.
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_held_past_the_threshold_is_in_the_status_and_the_health() {
+        let state = state_starting(super::super::config::ConfigState::Ok, &["alpha"], true);
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = crate::config::AccountConfig {
+            name: "alpha".to_string(),
+            ..Default::default()
+        };
+        let quiet: super::super::runtime::account::DrainHook =
+            Arc::new(|_ctx| futures::FutureExt::boxed(async { String::new() }));
+        let hooks = super::super::runtime::account::TickHooks {
+            outbox: Arc::clone(&quiet),
+            mutations: quiet,
+            body: Arc::new(|_ctx| futures::FutureExt::boxed(async { Ok(()) })),
+        };
+        let runtime = AccountRuntime::start_at_with_hooks(dir.path(), cfg, 1, hooks)
+            .unwrap()
+            .with_drafts_hook(Arc::new(|| {
+                futures::FutureExt::boxed(std::future::pending::<()>())
+            }));
+        let runtime = Arc::new(runtime);
+        state.runtimes.insert(Arc::clone(&runtime));
+        let stuck_in = |state: &DaemonState| {
+            (
+                state.status_result()["accounts"][0]["stuck_turn"].clone(),
+                state.diagnostics.health(1)["accounts"][0]["stuck_turn"].clone(),
+            )
+        };
+        assert_eq!(stuck_in(&state), (Value::Null, Value::Null), "a free turn");
+
+        let reconcile = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.reconcile_drafts().await }
+        });
+        let threshold = Duration::from_secs(15 * 60);
+        tokio::time::sleep(threshold - Duration::from_secs(1)).await;
+        assert!(runtime.turn_held());
+        assert_eq!(
+            stuck_in(&state),
+            (Value::Null, Value::Null),
+            "held, and not yet past the threshold"
+        );
+
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let (status, health) = stuck_in(&state);
+        assert_eq!(status, health, "one fact, two answers");
+        assert_eq!(status["operation"], json!("the drafts reconcile"));
+        assert_eq!(status["held_secs"], json!(901));
+        assert!(status["since"].is_string(), "{status}");
+        reconcile.abort();
     }
 
     /// `daemon.stop` is answered first and only then ends the daemon, and the

@@ -80,6 +80,7 @@ pub mod pool;
 pub mod publish;
 pub mod scheduler;
 pub mod sender_runner;
+pub mod turn;
 pub mod watcher;
 
 /// Mode of the runtime directory: nobody but the owner may even list it.

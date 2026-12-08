@@ -264,7 +264,7 @@ impl Diagnostics {
                 .iter()
                 .map(|name| {
                     let state = self.runtimes.state_of(name).unwrap_or("opening");
-                    json!({"name": name, "state": state})
+                    json!({"name": name, "state": state, "stuck_turn": self.stuck_turn(name)})
                 })
                 .collect::<Vec<_>>(),
             // Every bootstrapped connection's outbound queue (PERSO-221), so an
@@ -526,7 +526,18 @@ impl Diagnostics {
             // the lock is watching the same mailbox.
             "watcher": if matches!(health, RuntimeHealth::Ready) { "running" } else { "stopped" },
             "last_sync": {"finished_at": finished_at, "outcome": outcome},
+            "stuck_turn": self.stuck_turn(account),
         })
+    }
+
+    /// The operation that has held `account`'s turn past the watchdog's
+    /// threshold (PERSO-394), `null` while the turn is free, held for less,
+    /// or the account has no runtime.
+    fn stuck_turn(&self, account: &str) -> Value {
+        json!(self
+            .runtimes
+            .get(account)
+            .and_then(|runtime| runtime.stuck_turn()))
     }
 
     /// The store tree, as one entry rather than one per account: `path` is the

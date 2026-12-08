@@ -442,6 +442,16 @@ A drain that rolled ops back publishes `mutations.rolled_back` `{account, failed
 Every drain that ran then publishes one count change per mailbox whose counts differ from the canonical state's, so the sidebar converges on what the mutations left.
 An op that fails and still has retries left stays queued with its backoff, and the next tick (at the latest the scheduled one), or the next drain a later mutation asks for, retries it.
 
+### The turn's watchdog
+
+The turn records what holds it and since when (`src/daemon/runtime/turn.rs`, PERSO-394): a step of a tick (`the sync body of a Full tick`, `the head outbox drain of a Quick tick`), `the outbox drain` or `the mutation-queue drain` of a drain, `the drafts reconcile`, `a send` or `the retirement`.
+An operation that never returns, such as a request on a dead connection, holds the turn and stalls everything else on the account, with no error to show for it.
+So once a holder has kept the turn past the threshold, the daemon logs one WARN naming the account, the operation and how long, then one more per further threshold period, never one per tick; when it lets go, one INFO line says after how long it released the turn.
+`mp daemon status` and `mp daemon health` add `turn held by the drafts reconcile for 3h12m` to the account's line, from the `stuck_turn` of the account in `daemon.status` and `diagnostic.health`.
+The threshold is 15 minutes, or a quick Graph pass's ceiling (twenty body-fetch deadlines) plus 5 minutes when that is longer (`stuck_after`).
+Nothing an account legitimately does holds the turn that long in one stretch: a quick pass is bounded by its body budget, and a full IMAP tick lets go of the turn between two slices of it.
+A full Graph tick, which has no ceiling, or an IMAP account with `body_fetch_deadline_secs = 0`, can hold it longer on a first sync of a large mailbox; the warning is then true, since sends and drains do wait, and names the full tick's sync body.
+
 ### Sends the outbox retries on its own
 
 A send that reached no server for any recipient it still owes (the lookup, the connect or the TLS handshake failed: `RecipientVerdict::Unreached`, PERSO-330) is not parked.

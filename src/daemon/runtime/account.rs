@@ -92,6 +92,7 @@ use crate::sync::tick::run_tick_with_drains;
 use crate::sync::{FreshObservation, InboxArrival, ObservationSink, Stop, SyncResult};
 
 use super::pool::{PooledRead, ReadPool};
+use super::turn::{stuck_after, Turn, TurnGuard};
 
 /// A post-tick judge new mail waits for before anyone is told of it
 /// (PERSO-186): each may move a message the tick brought in to Junk.
@@ -384,8 +385,9 @@ pub struct AccountRuntime {
     /// a joiner's cancel sets.
     running: Mutex<Option<RunningTick>>,
     /// The engine turn a tick's run and a drain both hold for their whole
-    /// length, so neither runs beside the other (#0133).
-    turn: tokio::sync::Mutex<()>,
+    /// length, so neither runs beside the other (#0133), watched for a
+    /// holder that never lets go (PERSO-394).
+    turn: Turn,
     /// When the last tick this runtime ran finished, or when the runtime
     /// started if none has: what the scheduler measures its interval from
     /// (#0134). Set by the runner of every tick that ran a body, whatever
@@ -471,7 +473,22 @@ enum Slot {
 
 /// The engine turn a tick's run holds, in a slot a body in slices empties
 /// and fills again between two slices ([`AccountRuntime::body_in_slices`]).
-type TurnSlot<'a> = Mutex<Option<tokio::sync::MutexGuard<'a, ()>>>;
+type TurnSlot<'a> = Mutex<Option<TurnGuard<'a>>>;
+
+impl Phase {
+    /// The phase in words, as the turn's watchdog names its holder.
+    fn step(self) -> &'static str {
+        match self {
+            Phase::HeadOutbox => "the head outbox drain",
+            Phase::HeadMutations => "the head mutation-queue drain",
+            Phase::Body => "the sync body",
+            Phase::TailOutbox => "the tail outbox drain",
+            Phase::TailMutations => "the tail mutation-queue drain",
+            Phase::DrainOutbox => "the outbox drain",
+            Phase::DrainMutations => "the mutation-queue drain",
+        }
+    }
+}
 
 /// One outcome for every slice of a body in slices: what the slices did added
 /// up (saved, flags, prunes, rebinds, resets, arrivals), what the store held
@@ -587,6 +604,12 @@ impl AccountRuntime {
         // the whole reason it is worth having.
         let pool = ReadPool::open(&dir.join("store.sqlite3"), pool_size)?;
 
+        let body_deadline = (cfg.imap.body_fetch_deadline_secs > 0)
+            .then(|| Duration::from_secs(cfg.imap.body_fetch_deadline_secs));
+        let turn = Turn::new(
+            account.clone(),
+            stuck_after(tick_time(TickKind::Quick, QUICK_TICK_LIMIT, body_deadline).ceiling),
+        );
         let started = tokio::time::Instant::now();
         Ok(AccountRuntime {
             account,
@@ -596,10 +619,9 @@ impl AccountRuntime {
             retired: watch::channel(false).0,
             pool,
             hooks,
-            body_deadline: (cfg.imap.body_fetch_deadline_secs > 0)
-                .then(|| Duration::from_secs(cfg.imap.body_fetch_deadline_secs)),
+            body_deadline,
             running: Mutex::new(None),
-            turn: tokio::sync::Mutex::new(()),
+            turn,
             ticked: watch::channel(started).0,
             started,
             backlog: AtomicBool::new(false),
@@ -637,7 +659,7 @@ impl AccountRuntime {
         let Some(hook) = self.drafts.clone() else {
             return false;
         };
-        let _turn = self.turn.lock().await;
+        let _turn = self.turn.take("the drafts reconcile").await;
         if *self.retired.borrow() {
             return false;
         }
@@ -650,11 +672,11 @@ impl AccountRuntime {
     /// pushes the draft back and no reconcile reads its missing copy in
     /// between. It waits for a tick or a drain in flight, as a drain does.
     /// `None` on a blocked or retired runtime, which runs neither.
-    pub async fn send_turn(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+    pub async fn send_turn(&self) -> Option<TurnGuard<'_>> {
         if self.readiness != Readiness::Ready {
             return None;
         }
-        let turn = self.turn.lock().await;
+        let turn = self.turn.take("a send").await;
         if *self.retired.borrow() {
             return None;
         }
@@ -830,7 +852,15 @@ impl AccountRuntime {
     /// ([`crate::pending_ops::OlderOps::paused_while`]). A probe only: the
     /// turn is released at once when it was free.
     pub fn turn_held(&self) -> bool {
-        self.turn.try_lock().is_err()
+        self.turn.held()
+    }
+
+    /// What holds the account's turn, since when and for how long, once it
+    /// has held it past the watchdog's threshold (PERSO-394); `None` while
+    /// the turn is free or held for less. What `daemon.status` and
+    /// `diagnostic.health` report as the account's `stuck_turn`.
+    pub fn stuck_turn(&self) -> Option<mp_protocol::daemon::StuckTurn> {
+        self.turn.stuck()
     }
 
     /// A receiver that changes on every [`AccountRuntime::request_drain`], and
@@ -889,7 +919,7 @@ impl AccountRuntime {
         // A drain holds the turn without the run slot (#0133), so it is waited
         // out here. Anything that takes the turn after this sees the flag and
         // refuses, so the turn is released as soon as it is had.
-        if tokio::time::timeout_at(deadline, self.turn.lock())
+        if tokio::time::timeout_at(deadline, self.turn.take("the retirement"))
             .await
             .is_err()
         {
@@ -1124,7 +1154,8 @@ impl AccountRuntime {
         let outcome = {
             // A drain in flight holds the turn; this run waits for it (#0133).
             // A body that runs in slices lets go of it between two of them.
-            let turn: TurnSlot<'_> = Mutex::new(Some(self.turn.lock().await));
+            let turn: TurnSlot<'_> =
+                Mutex::new(Some(self.turn.take(format!("a {kind:?} tick")).await));
             if *self.retired.borrow() {
                 // Retired while it waited: the engine lock is about to go.
                 debug!("[daemon] {} dropped a {kind:?} tick: retired", self.account);
@@ -1188,7 +1219,7 @@ impl AccountRuntime {
             debug!("[daemon] {} refused a drain: blocked", self.account);
             return DrainOutcome::default();
         }
-        let _turn = self.turn.lock().await;
+        let turn = self.turn.take("the outbox drain").await;
         if *self.retired.borrow() {
             debug!("[daemon] {} refused a drain: retired", self.account);
             return DrainOutcome::default();
@@ -1204,6 +1235,7 @@ impl AccountRuntime {
         };
         // The tick's order, for the tick's reason: the outbox first.
         let outbox = (self.hooks.outbox)(context(Phase::DrainOutbox)).await;
+        turn.relabel("the mutation-queue drain");
         let mutations = (self.hooks.mutations)(context(Phase::DrainMutations)).await;
         let busy = self.report.busy.swap(false, Ordering::SeqCst);
         let (_, failed_mutations) = self.report.take();
@@ -1240,6 +1272,9 @@ impl AccountRuntime {
         let phases = Mutex::new(Vec::with_capacity(5));
         let context = |phase: Phase| {
             lock(&phases).push(phase);
+            if let Some(turn) = lock(turn).as_ref() {
+                turn.relabel(format!("{} of a {kind:?} tick", phase.step()));
+            }
             TickContext {
                 account: self.account.clone(),
                 kind,
@@ -1349,7 +1384,10 @@ impl AccountRuntime {
             }
             failed_mutations += self.report.failed_mutations.swap(0, Ordering::SeqCst);
             drop(lock(turn).take());
-            let guard = self.turn.lock().await;
+            let guard = self
+                .turn
+                .take(format!("the sync body of a {:?} tick", ctx.kind))
+                .await;
             *lock(turn) = Some(guard);
             // A cancel or the daemon's shutdown may have landed while another
             // holder had the turn: the next slice would cost a login, a

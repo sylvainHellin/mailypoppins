@@ -166,7 +166,7 @@ const HEALTH_KEYS: [&str; 13] = [
 ];
 
 /// The keys of one account's entry in a health report, sorted.
-const HEALTH_ACCOUNT_KEYS: [&str; 4] = ["last_sync", "name", "runtime", "watcher"];
+const HEALTH_ACCOUNT_KEYS: [&str; 5] = ["last_sync", "name", "runtime", "stuck_turn", "watcher"];
 
 /// The keys of one check, sorted. The same three the event carries and the
 /// same three `snapshot.diagnostics` carries.
@@ -939,6 +939,11 @@ fn health_reports_one_entry_per_account() {
             account["last_sync"],
             json!({"finished_at": null, "outcome": null}),
             "nothing has synced, and the keys are there anyway: {account}"
+        );
+        assert_eq!(
+            account["stuck_turn"],
+            Value::Null,
+            "no operation has held the turn past the watchdog's threshold (PERSO-394): {account}"
         );
     }
     diag.stop();
