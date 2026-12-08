@@ -95,6 +95,7 @@ fn export_into(dir: &Path) -> usize {
         calendar::CalendarChanged,
         calendar::CalendarSynced,
         daemon::ConnectionQueue,
+        daemon::StuckTurn,
         diagnostic::CheckStatus,
         diagnostic::HealthCheck,
         draft::DraftSource,

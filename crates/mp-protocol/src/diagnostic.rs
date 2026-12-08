@@ -71,6 +71,20 @@ mod tests {
         assert_eq!(serde_json::to_value(&typed).expect("it serialises"), checks);
     }
 
+    /// Every account of the committed `diagnostic.health` fixture carries a
+    /// `stuck_turn` of the `daemon.status` shape, which round-trips.
+    #[test]
+    fn the_health_fixtures_stuck_turns_round_trip() {
+        let raw = include_str!("../fixtures/diagnostic.health.response.json");
+        let response: Value = serde_json::from_str(raw).expect("the fixture is JSON");
+        for account in response["result"]["accounts"].as_array().expect("accounts") {
+            let turn = account.get("stuck_turn").expect("every account has one");
+            let typed: Option<crate::daemon::StuckTurn> =
+                serde_json::from_value(turn.clone()).expect("the stuck turn decodes");
+            assert_eq!(&serde_json::to_value(&typed).unwrap(), turn);
+        }
+    }
+
     /// `as_str` spells every status exactly as serde does.
     #[test]
     fn the_string_spelling_is_the_serde_one() {

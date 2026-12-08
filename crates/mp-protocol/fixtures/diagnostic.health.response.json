@@ -10,6 +10,11 @@
         },
         "name": "tum",
         "runtime": "ready",
+        "stuck_turn": {
+          "held_secs": 1235,
+          "operation": "the sync body of a Full tick",
+          "since": "2026-09-11T05:59:01Z"
+        },
         "watcher": "running"
       },
       {
@@ -19,6 +24,7 @@
         },
         "name": "proton",
         "runtime": "blocked",
+        "stuck_turn": null,
         "watcher": "stopped"
       }
     ],

@@ -5,7 +5,17 @@
     "accounts": [
       {
         "name": "work",
-        "state": "ready"
+        "state": "ready",
+        "stuck_turn": null
+      },
+      {
+        "name": "tum",
+        "state": "ready",
+        "stuck_turn": {
+          "held_secs": 11561,
+          "operation": "the drafts reconcile",
+          "since": "2026-07-02T06:01:03Z"
+        }
       }
     ],
     "app_version": "0.12.0",

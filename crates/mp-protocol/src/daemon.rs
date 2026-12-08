@@ -32,6 +32,26 @@ pub struct ConnectionQueue {
     pub overflowed: bool,
 }
 
+/// An account's engine turn held past the daemon's watchdog threshold, as
+/// the `stuck_turn` of an account in `daemon.status` and in
+/// `diagnostic.health` (PERSO-394); `null` there while the turn is free or
+/// held for less.
+///
+/// Every sync, drain, send and drafts reconcile of an account takes its one
+/// turn, so an operation that never lets go of it (a request waiting on a
+/// dead connection) stalls the whole account without an error to show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct StuckTurn {
+    /// What holds the turn, in words: `the drafts reconcile`, `the sync body
+    /// of a Full tick`, `a send`.
+    pub operation: String,
+    /// When it took the turn, as RFC 3339.
+    pub since: String,
+    /// How long it has held it, in whole seconds.
+    pub held_secs: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,5 +69,28 @@ mod tests {
         assert_eq!(typed.len(), 2);
         assert!(typed[1].overflowed);
         assert_eq!(serde_json::to_value(&typed).unwrap(), connections);
+    }
+
+    /// The committed `daemon.status` fixture's accounts carry a `stuck_turn`
+    /// each: `null` on a free turn, and a held one decodes and re-encodes to
+    /// the same JSON.
+    #[test]
+    fn the_status_fixtures_stuck_turns_round_trip() {
+        let raw = include_str!("../fixtures/daemon.status.response.json");
+        let response: Value = serde_json::from_str(raw).expect("the fixture is JSON");
+        let turns: Vec<Value> = response["result"]["accounts"]
+            .as_array()
+            .expect("accounts")
+            .iter()
+            .map(|account| account["stuck_turn"].clone())
+            .collect();
+        let typed: Vec<Option<StuckTurn>> =
+            serde_json::from_value(Value::from(turns.clone())).expect("the stuck turns decode");
+        assert_eq!(typed[0], None);
+        assert_eq!(
+            typed[1].as_ref().map(|turn| turn.operation.as_str()),
+            Some("the drafts reconcile")
+        );
+        assert_eq!(serde_json::to_value(&typed).unwrap(), Value::from(turns));
     }
 }

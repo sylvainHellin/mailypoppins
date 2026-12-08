@@ -153,6 +153,7 @@ export type { SignatureFile } from "./SignatureFile";
 export type { SignatureListing } from "./SignatureListing";
 export type { SignatureRemoved } from "./SignatureRemoved";
 export type { Snapshot } from "./Snapshot";
+export type { StuckTurn } from "./StuckTurn";
 export type { SyncCompleted } from "./SyncCompleted";
 export type { SyncHealth } from "./SyncHealth";
 export type { SyncHealthState } from "./SyncHealthState";
