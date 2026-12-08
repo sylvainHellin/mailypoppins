@@ -35,11 +35,6 @@ const STUCK_MARGIN: Duration = Duration::from_secs(5 * 60);
 /// configured body budget says.
 const STUCK_CEILING: Duration = Duration::from_secs(24 * 3_600);
 
-/// The longest body-fetch deadline the threshold reads: the config accepts
-/// any value, and twenty of an unbounded one overflow a [`Duration`].
-/// Twenty hours of ceiling is already past [`STUCK_CEILING`].
-pub(crate) const WATCHED_DEADLINE: Duration = Duration::from_secs(3_600);
-
 /// How long an operation may hold the turn before the watchdog speaks: the
 /// [`STUCK_FLOOR`], or the longest bounded hold (`ceiling`, a quick Graph
 /// pass's twenty body-fetch deadlines) plus [`STUCK_MARGIN`] when that is

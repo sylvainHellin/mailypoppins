@@ -92,7 +92,7 @@ use crate::sync::tick::run_tick_with_drains;
 use crate::sync::{FreshObservation, InboxArrival, ObservationSink, Stop, SyncResult};
 
 use super::pool::{PooledRead, ReadPool};
-use super::turn::{stuck_after, Turn, TurnGuard, WATCHED_DEADLINE};
+use super::turn::{stuck_after, Turn, TurnGuard};
 
 /// A post-tick judge new mail waits for before anyone is told of it
 /// (PERSO-186): each may move a message the tick brought in to Junk.
@@ -606,12 +606,9 @@ impl AccountRuntime {
 
         let body_deadline = (cfg.imap.body_fetch_deadline_secs > 0)
             .then(|| Duration::from_secs(cfg.imap.body_fetch_deadline_secs));
-        // The watchdog reads a bounded deadline: the configured one may be
-        // large enough to overflow the quick pass's ceiling.
-        let watched = body_deadline.map(|deadline| deadline.min(WATCHED_DEADLINE));
         let turn = Turn::new(
             account.clone(),
-            stuck_after(tick_time(TickKind::Quick, QUICK_TICK_LIMIT, watched).ceiling),
+            stuck_after(tick_time(TickKind::Quick, QUICK_TICK_LIMIT, body_deadline).ceiling),
         );
         let started = tokio::time::Instant::now();
         Ok(AccountRuntime {
@@ -1968,7 +1965,10 @@ fn tick_time(kind: TickKind, limit: usize, body_deadline: Option<Duration>) -> T
     match kind {
         TickKind::Quick if limit <= QUICK_TICK_LIMIT => TickTime {
             body_budget: body_deadline,
-            ceiling: body_deadline.map(|deadline| deadline * GRAPH_TICK_CEILING_FACTOR),
+            // Saturating: the config accepts any deadline, and one past
+            // `u64::MAX / 20` seconds would overflow; below that it is exact.
+            ceiling: body_deadline
+                .map(|deadline| deadline.saturating_mul(GRAPH_TICK_CEILING_FACTOR)),
             until_complete: false,
         },
         TickKind::Quick | TickKind::Full => TickTime {
@@ -2151,6 +2151,25 @@ mod tests {
         })
         .await;
         assert!(unbounded.is_ok(), "no ceiling, no cut-off");
+    }
+
+    /// The config accepts any body-fetch deadline, so twenty of a huge one
+    /// saturate rather than overflow, and a pass under that ceiling runs to
+    /// its end like one under no ceiling.
+    #[tokio::test]
+    async fn a_quick_tick_with_a_huge_deadline_does_not_overflow() {
+        let huge = Some(Duration::from_secs(1_000_000_000_000_000_000));
+        let ceiling = tick_time(TickKind::Quick, QUICK_TICK_LIMIT, huge).ceiling;
+        assert_eq!(ceiling, Some(Duration::MAX));
+        let done = within_ceiling(ceiling, async {
+            Ok(SyncResult {
+                saved: 1,
+                ..Default::default()
+            })
+        })
+        .await
+        .expect("a pass under a saturated ceiling is returned");
+        assert_eq!(done.saved, 1);
     }
 
     /// A quick tick with the usual bound spends the body-fetch deadline once
