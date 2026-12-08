@@ -34,11 +34,35 @@ pub(crate) const SILENCE_LIMIT: Duration = Duration::from_secs(120);
 /// names, for a test that runs a daemon against a server falling silent. An
 /// unset, unparseable or zero value is the default.
 pub(crate) fn limit() -> Duration {
+    #[cfg(test)]
+    if let Some(limit) = TEST_LIMIT.with(std::cell::Cell::get) {
+        return limit;
+    }
     std::env::var("MAILYPOPPINS_IMAP_SILENCE_MS")
         .ok()
         .and_then(|ms| ms.trim().parse::<u64>().ok())
         .filter(|ms| *ms > 0)
         .map_or(SILENCE_LIMIT, Duration::from_millis)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The limit of the connections a test dials on its own thread, which
+    /// a process-wide variable could not give one test alone.
+    static TEST_LIMIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`limit`] for the connections dialled on this thread until the guard
+/// drops, for a test on a current-thread runtime.
+#[cfg(test)]
+pub(crate) fn limit_on_this_thread(limit: Duration) -> impl Drop {
+    struct Restore(Option<Duration>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_LIMIT.with(|cell| cell.set(self.0));
+        }
+    }
+    Restore(TEST_LIMIT.with(|cell| cell.replace(Some(limit))))
 }
 
 /// What a command that waited on a silent connection fails with, inside the

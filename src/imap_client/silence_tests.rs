@@ -151,6 +151,25 @@ fn a_refusal_worded_like_a_silence_skips_only_its_mailbox() {
     assert_eq!(result.saved, 1, "the healthy Archive is synced");
 }
 
+/// A watch round whose mailbox never changes waits out its IDLE in a
+/// silence far past the connection's limit, which is no silence: the IDLE
+/// wait is exempt, so the round expires as it always did, with its DONE
+/// answered under the limit again.
+#[tokio::test]
+async fn an_idle_wait_that_hears_nothing_outlasts_the_silence_limit() {
+    let server = server();
+    let _limit = super::silence::limit_on_this_thread(Duration::from_millis(300));
+    let round = tokio::time::timeout(
+        Duration::from_secs(20),
+        super::watch::watch_mailbox_since(&config(&server), "INBOX", Some(2), None),
+    )
+    .await
+    .expect("the round ended");
+    let (code, _) = round.unwrap_or_else(|e| panic!("the quiet round failed: {e:#}"));
+    assert_eq!(code, 2, "the round expired with nothing to report");
+    assert!(server.idles() >= 1, "the round idled");
+}
+
 /// A server that accepts the connection and never greets is the dial's
 /// own deadline to bound (PERSO-296), which this keeps true.
 #[tokio::test]
