@@ -166,6 +166,9 @@ tokio = { version = "1", features = ["test-util"] }
 # (`Identity::from_pkcs8`), which async-native-tls does not wrap. The version
 # is the one async-native-tls and lettre already pull in.
 native-tls = "0.2"
+# The keepalive getters (`tcp_keepalive_time`, `tcp_keepalive_interval`), for
+# the test that reads back what the IMAP dial set on its socket (PERSO-394).
+socket2 = { version = "0.6", features = ["all"] }
 
 # Line tables keep file:line in backtraces but drop full debug info: test binaries
 # shrink several-fold, and cargo never deletes stale ones from target/debug.

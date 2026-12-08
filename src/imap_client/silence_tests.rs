@@ -170,6 +170,29 @@ async fn an_idle_wait_that_hears_nothing_outlasts_the_silence_limit() {
     assert!(server.idles() >= 1, "the round idled");
 }
 
+/// The socket an IMAP dial opens probes a quiet link after a minute and
+/// every 15 seconds after that, so a link that died under the IDLE wait,
+/// which has no silence deadline, ends in a reset.
+#[test]
+fn an_imap_socket_keeps_its_link_alive() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+    let addr = listener.local_addr().expect("its address").to_string();
+    let tcp = futures::executor::block_on(super::connect_tcp(&addr)).expect("the dial");
+    let socket = socket2::SockRef::from(&tcp);
+    assert!(socket.keepalive().expect("SO_KEEPALIVE"), "keepalive is on");
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        assert_eq!(
+            socket.tcp_keepalive_time().expect("the idle time"),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            socket.tcp_keepalive_interval().expect("the interval"),
+            Duration::from_secs(15)
+        );
+    }
+}
+
 /// A server that accepts the connection and never greets is the dial's
 /// own deadline to bound (PERSO-296), which this keeps true.
 #[tokio::test]

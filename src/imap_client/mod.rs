@@ -489,20 +489,7 @@ async fn dial_imap_session_within(
     let tls = async_native_tls::TlsConnector::new()
         .danger_accept_invalid_certs(imap_config.accept_invalid_certs);
 
-    let mut tcp_stream = async_std::future::timeout(
-        std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS),
-        async_std::net::TcpStream::connect(&addr),
-    )
-    .await
-    .map_err(|_| {
-        anyhow!(
-            "Failed to connect to IMAP server: {} did not answer within {}s",
-            addr,
-            CONNECT_TIMEOUT_SECS
-        )
-    })?
-    .map_err(|e| anyhow!("Failed to connect to IMAP server: {}", e))?;
-    keep_alive(&tcp_stream, &addr);
+    let mut tcp_stream = connect_tcp(&addr).await?;
     span.mark("tcp_connect");
     let by = Deadline {
         addr: &addr,
@@ -585,6 +572,26 @@ async fn dial_imap_session_within(
         span.mark("login");
         Ok(session)
     }
+}
+
+/// The TCP connection to an IMAP server at `addr`, within
+/// [`CONNECT_TIMEOUT_SECS`], with its [`keep_alive`] set.
+async fn connect_tcp(addr: &str) -> anyhow::Result<async_std::net::TcpStream> {
+    let tcp_stream = async_std::future::timeout(
+        std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS),
+        async_std::net::TcpStream::connect(addr),
+    )
+    .await
+    .map_err(|_| {
+        anyhow!(
+            "Failed to connect to IMAP server: {} did not answer within {}s",
+            addr,
+            CONNECT_TIMEOUT_SECS
+        )
+    })?
+    .map_err(|e| anyhow!("Failed to connect to IMAP server: {}", e))?;
+    keep_alive(&tcp_stream, addr);
+    Ok(tcp_stream)
 }
 
 /// TCP keepalive on an IMAP connection (PERSO-394): probes start after
