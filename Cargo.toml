@@ -48,7 +48,8 @@ toml = "0.8"
 mime_guess = "2"
 async-imap = "0.11"
 async-native-tls = "0.5"
-async-std = { version = "1", features = ["attributes"] }
+# `io_safety` lends the IMAP socket to socket2 for its keepalive (PERSO-394).
+async-std = { version = "1", features = ["attributes", "io_safety"] }
 futures = "0.3"
 mailparse = "0.15"
 icalendar = "0.17"
@@ -110,6 +111,10 @@ quick-xml = "0.42.0"
 # the cached window (PERSO-257); it brings only itself, its regex, chrono,
 # chrono-tz and thiserror being in the lockfile already.
 rrule = "0.14"
+# TCP keepalive on the IMAP socket (PERSO-394), which neither `std` nor
+# async-std sets; the test fakes' `ClosedPort` also binds a socket before
+# connecting it with it. The version is the one tokio already pulls in.
+socket2 = "0.6"
 
 [features]
 # Statically link OpenSSL (built from source). Required for the
@@ -161,9 +166,6 @@ tokio = { version = "1", features = ["test-util"] }
 # (`Identity::from_pkcs8`), which async-native-tls does not wrap. The version
 # is the one async-native-tls and lettre already pull in.
 native-tls = "0.2"
-# `ClosedPort` binds a socket before connecting it, which `std` cannot do and
-# tokio does only asynchronously. The version is the one tokio already pulls in.
-socket2 = "0.6"
 
 # Line tables keep file:line in backtraces but drop full debug info: test binaries
 # shrink several-fold, and cargo never deletes stale ones from target/debug.

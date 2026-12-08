@@ -577,6 +577,16 @@ async fn run_pass<B: SyncBackend>(
                 );
                 return Err(e);
             }
+            // So does a server that went silent (PERSO-394): every later
+            // mailbox would wait out the same silence, one limit each, and
+            // the pass would still end `ok`.
+            Err(e) if crate::imap_client::went_silent(&e).is_some() => {
+                warn!(
+                    "[sync] {account}: the server went silent at '{}'; ending the pass",
+                    target.server_name
+                );
+                return Err(e);
+            }
             Err(e) => {
                 warn!(
                     "Failed to sync mailbox '{}': {}. Continuing with next.",

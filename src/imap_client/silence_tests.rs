@@ -1,0 +1,201 @@
+//! A server that falls silent mid-conversation ends the command waiting on
+//! it with an error naming the command, and the connection is not lent out
+//! again (PERSO-394), against the real-TCP fake of
+//! `tests/support/fake_imap.rs`.
+
+use std::time::Duration;
+
+use super::fake_imap::{LoginPolicy, RejectingImapServer, Silence};
+use crate::config::ImapConfig;
+use crate::outbox::SentMailbox;
+
+/// Long past [`super::silence::SILENCE_LIMIT`]: a command still waiting then
+/// never ends.
+const NEVER: Duration = Duration::from_secs(600);
+
+/// A server that takes the login and holds `INBOX` with one message, `one`.
+fn server() -> RejectingImapServer {
+    let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+    server.set_folders(Vec::new());
+    server.set_mail(
+        "INBOX",
+        7,
+        vec![(
+            1,
+            b"Message-ID: <one@example.com>\r\nFrom: ada@example.org\r\nSubject: one\r\n\r\n\
+              the body of one, long enough that half of it is a cut mid-answer\r\n"
+                .to_vec(),
+        )],
+    );
+    server.set_mail("Sent", 9, Vec::new());
+    server
+}
+
+/// An account of its own on `server`, so the pool and the login gate keep
+/// it apart from the other tests'.
+fn config(server: &RejectingImapServer) -> ImapConfig {
+    ImapConfig {
+        account: format!("silence-{}", server.port()),
+        host: "127.0.0.1".into(),
+        port: server.port(),
+        username: format!("silence-{}@example.com", server.port()),
+        password: "silence".into(),
+        accept_invalid_certs: true,
+        fetch_concurrency: 4,
+        body_fetch_deadline_secs: 30,
+    }
+}
+
+/// Drive `operation` until `server` has fallen silent, then stop tokio's
+/// clock: with nothing more coming from the fake, the runtime idles and the
+/// clock jumps to its next timer, the connection's silence limit, which fires
+/// at once rather than after minutes of wall-clock time. An operation with no
+/// deadline runs on to [`NEVER`] and fails its test all the same. The clock
+/// runs again once the operation ended, for whatever the test does next over
+/// the network.
+///
+/// Tokio's clock stops only on a current-thread runtime, `#[tokio::test]`'s
+/// default. The pattern of `src/send/deadline_tests.rs`.
+async fn at_its_silence<T>(
+    server: &RejectingImapServer,
+    operation: impl std::future::Future<Output = T>,
+) -> Result<T, &'static str> {
+    tokio::pin!(operation);
+    let silent = async {
+        while server.silences() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        ended = &mut operation => return Ok(ended),
+        () = silent => {}
+    }
+    tokio::time::pause();
+    let ended = tokio::time::timeout(NEVER, operation).await;
+    tokio::time::resume();
+    ended.map_err(|_| "the operation was still waiting on the silent server")
+}
+
+/// The error of `ended`, failing the test on a success.
+fn failure<T>(ended: Result<anyhow::Result<T>, &'static str>, what: &str) -> String {
+    match ended.unwrap_or_else(|hung| panic!("{what}: {hung}")) {
+        Ok(_) => panic!("{what}: succeeded against a silent server"),
+        Err(e) => format!("{e:#}"),
+    }
+}
+
+/// The error of `ended`, which must be the silence the stream raised,
+/// typed, so the sync pass can end on it: the step it names.
+fn silence<T>(ended: Result<anyhow::Result<T>, &'static str>, what: &str) -> String {
+    match ended.unwrap_or_else(|hung| panic!("{what}: {hung}")) {
+        Ok(_) => panic!("{what}: succeeded against a silent server"),
+        Err(e) => {
+            let silent = super::went_silent(&e)
+                .unwrap_or_else(|| panic!("{what}: the error is no typed silence: {e:#}"));
+            assert!(format!("{e:#}").contains("went silent"), "{e:#}");
+            silent.step.clone()
+        }
+    }
+}
+
+/// A server that accepts the connection and never greets is the dial's
+/// own deadline to bound (PERSO-296), which this keeps true.
+#[tokio::test]
+async fn a_server_silent_from_its_accept_fails_the_dial() {
+    let server = server();
+    server.fall_silent(Some(Silence::Accept));
+    let ended = tokio::time::timeout(
+        Duration::from_secs(20),
+        super::open_imap_session_within(&config(&server), Duration::from_millis(300)),
+    )
+    .await
+    .map_err(|_| "the dial was still waiting on the silent server");
+    let error = failure(ended, "the dial");
+    assert!(error.contains("greeting"), "{error}");
+}
+
+/// A server that answers the LOGIN and then nothing fails the checkout at
+/// its post-LOGIN CAPABILITY, and the next checkout, once the server answers
+/// again, logs in afresh and works.
+#[tokio::test]
+async fn a_server_silent_after_its_login_fails_the_checkout_and_the_next_reconnects() {
+    let server = server();
+    let config = config(&server);
+    server.fall_silent(Some(Silence::Login));
+    let ended = at_its_silence(&server, super::pool::checkout(&config)).await;
+    assert_eq!(silence(ended, "the checkout"), "CAPABILITY");
+
+    server.fall_silent(None);
+    let logins = server.logins();
+    let mut pooled = super::pool::checkout(&config)
+        .await
+        .expect("a session from the answering server");
+    assert_eq!(server.logins(), logins + 1, "the checkout logged in afresh");
+    pooled
+        .session()
+        .select("INBOX")
+        .await
+        .expect("the fresh session answers");
+}
+
+/// A server that falls silent halfway through a message's bytes fails the
+/// fetch with an error naming the FETCH, and the pooled session it ran on,
+/// dropped without the caller poisoning it, is not lent out again.
+#[tokio::test]
+async fn a_server_silent_mid_fetch_fails_the_fetch_and_drops_the_session() {
+    let server = server();
+    let config = config(&server);
+    let mut pooled = super::pool::checkout(&config).await.expect("a session");
+    server.fall_silent(Some(Silence::Fetch));
+    let ended = at_its_silence(
+        &server,
+        super::fetch_raw_by_message_id(pooled.session(), "INBOX", "<one@example.com>"),
+    )
+    .await;
+    assert_eq!(silence(ended, "the fetch"), "UID FETCH");
+    drop(pooled);
+
+    server.fall_silent(None);
+    let logins = server.logins();
+    let mut fresh = super::pool::checkout(&config).await.expect("a session");
+    assert_eq!(
+        server.logins(),
+        logins + 1,
+        "the silent session was dropped, not pooled"
+    );
+    let fetched = super::fetch_raw_by_message_id(fresh.session(), "INBOX", "<one@example.com>")
+        .await
+        .expect("the fresh session fetches");
+    assert!(fetched.is_some(), "the message is there");
+}
+
+/// A server that takes an APPEND's message and answers nothing fails the
+/// copy to Sent with an error naming the APPEND, which is no refusal, and
+/// the next copy reconnects and files it.
+#[tokio::test]
+async fn a_server_silent_mid_append_fails_the_append_and_the_next_reconnects() {
+    let server = server();
+    let mut sent = super::sent::ImapSentMailbox::new(config(&server));
+    let mail = b"Message-ID: <copy@example.com>\r\nSubject: copy\r\n\r\nbody\r\n";
+    server.fall_silent(Some(Silence::Append));
+    let ended = at_its_silence(&server, sent.append("Sent", mail)).await;
+    let error = match ended.unwrap_or_else(|hung| panic!("the append: {hung}")) {
+        Ok(_) => panic!("the append succeeded against a silent server"),
+        Err(e) => e,
+    };
+    assert!(
+        error.downcast_ref::<crate::outbox::SentRefused>().is_none(),
+        "a silence is no refusal: {error:#}"
+    );
+    let step = super::went_silent(&error)
+        .unwrap_or_else(|| panic!("the error is no typed silence: {error:#}"))
+        .step
+        .clone();
+    assert_eq!(step, "APPEND", "{error:#}");
+
+    server.fall_silent(None);
+    sent.append("Sent", mail)
+        .await
+        .expect("the next append goes through");
+    assert_eq!(server.contents("Sent").len(), 1, "one copy filed");
+}

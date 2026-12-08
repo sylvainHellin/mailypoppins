@@ -11,6 +11,9 @@ pub mod pool;
 mod scripted;
 pub mod search;
 mod sent;
+mod silence;
+#[cfg(test)]
+mod silence_tests;
 mod store_sync;
 #[cfg(test)]
 mod thread_id_tests;
@@ -37,6 +40,7 @@ pub use search::{
     bracketed_message_id, normalize_message_id, retain_exact_message_id, FetchCriteria,
 };
 pub use sent::ImapSentMailbox;
+pub use silence::{went_silent, WentSilent};
 pub(crate) use store_sync::list_mailboxes_on;
 pub use store_sync::{
     folder_identities, list_mailboxes_detailed, status_counts, sync_mailboxes, FolderIdentity,
@@ -80,16 +84,22 @@ pub struct ImapStream {
     /// Whether the server offered Gmail's extensions
     /// ([`ImapStream::offers_gmail`]).
     gmail: bool,
+    /// The deadline on the server's silence ([`silence`], PERSO-394).
+    watch: silence::Watch,
 }
 
 impl ImapStream {
-    fn passthrough(inner: async_native_tls::TlsStream<async_std::net::TcpStream>) -> Self {
+    fn passthrough(
+        inner: async_native_tls::TlsStream<async_std::net::TcpStream>,
+        addr: &str,
+    ) -> Self {
         Self {
             prefix: Vec::new(),
             prefix_pos: 0,
             inner,
             greeting: Vec::new(),
             gmail: false,
+            watch: silence::Watch::new(addr.to_string(), silence::limit()),
         }
     }
 
@@ -97,6 +107,7 @@ impl ImapStream {
     /// first, so it gets one, and `greeting` is the server's real one.
     fn with_greeting(
         inner: async_native_tls::TlsStream<async_std::net::TcpStream>,
+        addr: &str,
         greeting: &str,
     ) -> Self {
         Self {
@@ -106,7 +117,21 @@ impl ImapStream {
             // Complete as it is, so nothing read after the upgrade joins it.
             greeting: format!("{}\n", greeting.trim_end()).into_bytes(),
             gmail: false,
+            watch: silence::Watch::new(addr.to_string(), silence::limit()),
         }
+    }
+
+    /// Whether the server went silent past the limit while a command waited
+    /// on it ([`silence`]): the connection is dead to the client, every read
+    /// and write on it fails, and the session pool drops it.
+    pub fn went_silent(&self) -> bool {
+        self.watch.went_silent()
+    }
+
+    /// Lift the silence deadline for a wait that is silent by design, the
+    /// IDLE wait between `init` and `done`, or put it back.
+    pub(crate) fn exempt_from_silence(&mut self, exempt: bool) {
+        self.watch.exempt(exempt);
     }
 
     /// Whether the server is Proton Mail Bridge, which names itself in its
@@ -172,6 +197,9 @@ impl AsyncRead for ImapStream {
         cx: &mut TaskContext<'_>,
         buf: &mut [u8],
     ) -> Poll<io::Result<usize>> {
+        if let Some(silent) = self.watch.before() {
+            return Poll::Ready(Err(silent));
+        }
         if self.prefix_pos < self.prefix.len() {
             let remaining = &self.prefix[self.prefix_pos..];
             let n = remaining.len().min(buf.len());
@@ -180,6 +208,7 @@ impl AsyncRead for ImapStream {
             return Poll::Ready(Ok(n));
         }
         let read = Pin::new(&mut self.inner).poll_read(cx, buf);
+        let read = self.watch.after(cx, read);
         if let Poll::Ready(Ok(n)) = read {
             if !self.greeting.ends_with(b"\n") {
                 let line = buf[..n]
@@ -199,15 +228,31 @@ impl AsyncWrite for ImapStream {
         cx: &mut TaskContext<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.inner).poll_write(cx, buf)
+        if let Some(silent) = self.watch.before() {
+            return Poll::Ready(Err(silent));
+        }
+        let written = Pin::new(&mut self.inner).poll_write(cx, buf);
+        if let Poll::Ready(Ok(n)) = written {
+            self.watch.wrote(&buf[..n]);
+        }
+        self.watch.after(cx, written)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
+        if let Some(silent) = self.watch.before() {
+            return Poll::Ready(Err(silent));
+        }
+        let flushed = Pin::new(&mut self.inner).poll_flush(cx);
+        self.watch.after(cx, flushed)
     }
 
     fn poll_close(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_close(cx)
+        // Nothing to say goodbye to on a connection that went silent.
+        if self.watch.went_silent() {
+            return Poll::Ready(Ok(()));
+        }
+        let closed = Pin::new(&mut self.inner).poll_close(cx);
+        self.watch.after(cx, closed)
     }
 }
 
@@ -457,6 +502,7 @@ async fn dial_imap_session_within(
         )
     })?
     .map_err(|e| anyhow!("Failed to connect to IMAP server: {}", e))?;
+    keep_alive(&tcp_stream, &addr);
     span.mark("tcp_connect");
     let by = Deadline {
         addr: &addr,
@@ -474,7 +520,7 @@ async fn dial_imap_session_within(
             .await?;
         span.mark("tls_handshake");
 
-        let client = async_imap::Client::new(ImapStream::passthrough(tls_stream));
+        let client = async_imap::Client::new(ImapStream::passthrough(tls_stream, &addr));
         let session = by
             .login(authenticate_client(client, imap_config), login_sent)
             .await?;
@@ -531,7 +577,8 @@ async fn dial_imap_session_within(
             .await?;
         span.mark("tls_handshake");
 
-        let client = async_imap::Client::new(ImapStream::with_greeting(tls_stream, &greeting));
+        let client =
+            async_imap::Client::new(ImapStream::with_greeting(tls_stream, &addr, &greeting));
         let session = by
             .login(authenticate_client(client, imap_config), login_sent)
             .await?;
@@ -539,6 +586,29 @@ async fn dial_imap_session_within(
         Ok(session)
     }
 }
+
+/// TCP keepalive on an IMAP connection (PERSO-394): probes start after
+/// [`KEEPALIVE_IDLE`] without traffic and repeat every
+/// [`KEEPALIVE_INTERVAL`], so a link that died without a word (a NAT that
+/// forgot the connection, a laptop that slept) ends in a reset within a few
+/// minutes, even under the IDLE wait, which has no silence deadline. A
+/// socket that refuses the option is logged and used as it is.
+fn keep_alive(tcp: &async_std::net::TcpStream, addr: &str) {
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL);
+    if let Err(e) = socket2::SockRef::from(tcp).set_tcp_keepalive(&keepalive) {
+        log::warn!("IMAP: could not set TCP keepalive on the connection to {addr}: {e}");
+    }
+}
+
+/// How long an IMAP connection carries no traffic before the first
+/// keepalive probe: a minute, well inside the shortest NAT timeouts.
+const KEEPALIVE_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The pause between keepalive probes once they started; the system's count
+/// of unanswered probes (9 on Linux, 8 on macOS) then ends the connection.
+const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The deadline of a dial's steps after its TCP connect.
 struct Deadline<'a> {

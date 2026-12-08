@@ -73,8 +73,7 @@ pub async fn watch_mailbox_since(
         None => {
             let mut handle = session.idle();
             handle.init().await.map_err(in_server_words)?;
-            let (fut, _stop) = handle.wait_with_timeout(std::time::Duration::from_secs(29 * 60));
-            let response = fut.await.map_err(in_server_words)?;
+            let response = idle_wait(&mut handle, std::time::Duration::from_secs(29 * 60)).await?;
             session = handle.done().await.map_err(in_server_words)?;
 
             match response {
@@ -97,8 +96,7 @@ pub async fn watch_mailbox_since(
 
                 let mut handle = session.idle();
                 handle.init().await.map_err(in_server_words)?;
-                let (fut, _stop) = handle.wait_with_timeout(wait_duration);
-                let response = fut.await.map_err(in_server_words)?;
+                let response = idle_wait(&mut handle, wait_duration).await?;
                 session = handle.done().await.map_err(in_server_words)?;
 
                 match response {
@@ -133,6 +131,22 @@ pub async fn watch_mailbox_since(
     session.logout().await.ok();
 
     Ok((exit_code, state))
+}
+
+/// The IDLE wait itself, for at most `wait`, with the connection's silence
+/// deadline lifted (PERSO-394): a server in IDLE says nothing until something
+/// changes, and `wait` bounds the wait, while the `IDLE` before it and the
+/// `DONE` after it keep their deadline. A link that dies under the wait is
+/// the TCP keepalive's to find.
+async fn idle_wait(
+    handle: &mut async_imap::extensions::idle::Handle<super::ImapStream>,
+    wait: std::time::Duration,
+) -> Result<IdleResponse> {
+    handle.as_mut().exempt_from_silence(true);
+    let (fut, _stop) = handle.wait_with_timeout(wait);
+    let response = fut.await.map_err(in_server_words);
+    handle.as_mut().exempt_from_silence(false);
+    response
 }
 
 /// Whether the mailbox no longer looks the way the previous round left it.

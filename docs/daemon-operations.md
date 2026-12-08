@@ -409,6 +409,12 @@ A round that sees the mailbox move runs one quick tick, which publishes `sync.co
 A blocked runtime does not watch: the engine holding the lock is watching the same mailbox.
 A watcher belongs to the runtime it was spawned for, never to the account's name, and stops the moment that runtime is retired or dropped, mid-round included, so after a swap that changes an account only the replacement's watcher triggers ticks.
 The old watcher's IDLE round in flight runs on its own OS thread (`off_thread` in `src/daemon/runtime/account.rs`) and cannot be cancelled there, so its connection stays open until that round ends, up to the 300-second `IDLE_ROUND_SECS`; its outcome goes nowhere.
+
+An IMAP server that stops answering mid-turn does not hold the account (PERSO-394).
+After the login, every command on a connection, pooled or the watcher's, fails once the connection has sent nothing for two minutes while the command waits (`src/imap_client/silence.rs`), with an error naming the server and the command (`IMAP server host:993 went silent: no answer to UID FETCH in 120s`).
+The connection is then dead to mp: the pool drops it rather than lending it again, and a sync pass ends on the error as it does on a refused login, so the turn ends and the next tick dials afresh.
+The IDLE wait itself is exempt, since a server in IDLE is silent by design; the SELECT before it and the DONE after it are not.
+The socket also carries TCP keepalive (first probe after 60 s idle, then every 15 s), which ends a connection whose peer vanished during the IDLE wait.
 This is a watch and not a scheduler - it reacts to a server saying something changed, and it hears only INBOX - so the periodic tick below covers the rest.
 
 ### The scheduler
@@ -843,6 +849,10 @@ The lifetime is read once, at startup, so a handle cannot be minted under one li
 Unset, unparseable or zero means the default, and the default profile's daemon never stops on its own, hook or not.
 It exists because a test of "a profile's daemon stops after its last client leaves" would otherwise cost a minute; `tests/cli_profile.rs` runs it at 300 ms.
 It is read once, at startup; its name is `mailypoppins::daemon::lifecycle::IDLE_EXIT_ENV`.
+
+`MAILYPOPPINS_IMAP_SILENCE_MS=<n>` sets how long an IMAP command may wait on a connection that sends nothing, which defaults to 120000 ms (two minutes, PERSO-394).
+Unset, unparseable or zero means the default; it is read as each connection opens.
+It exists because a test of "a server that goes silent does not wedge the account" would otherwise cost two minutes per silence; `tests/daemon_imap_silence.rs` runs at 1500 ms.
 
 `MAILYPOPPINS_DAEMON_ROWS_CHUNK_BYTES=<n>` sets the byte budget of one `message.list_stream` chunk, which defaults to 1048576 (1 MiB).
 Unset, unparseable or zero means the default, as with the hooks above.

@@ -335,6 +335,45 @@ struct Shared {
     /// The UID a FETCH that asks for `X-GM-THRID` and no bytes is refused
     /// for naming, and the tagged answer it then gets with no data.
     thread_id_refusal: Mutex<Option<(u32, String)>>,
+    /// Where every connection falls silent, when set.
+    silence: Mutex<Option<Silence>>,
+    /// How many connections fell silent.
+    silences: AtomicUsize,
+}
+
+/// Where the server falls silent ([`RejectingImapServer::fall_silent`]): it
+/// sends nothing more from that point on and keeps the connection open,
+/// reading whatever the client sends until it hangs up, as a hung server or
+/// a link that died under a NAT does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Silence {
+    /// Accepts the connection and sends no greeting.
+    Accept,
+    /// Answers the LOGIN, then nothing.
+    Login,
+    /// Sends the first half of a `BODY.PEEK[]` fetch's answer, then nothing.
+    Fetch,
+    /// Takes an APPEND's message, files nothing and answers nothing.
+    Append,
+}
+
+impl Shared {
+    /// Whether connections fall silent at `point`.
+    fn silent_at(&self, point: Silence) -> bool {
+        *self.silence.lock().expect("the silence") == Some(point)
+    }
+}
+
+/// Fall silent on `stream`: count it, then read and drop what the client
+/// sends until it hangs up, answering nothing.
+async fn hold_silent(
+    stream: &mut (impl futures::io::AsyncRead + Unpin),
+    shared: &Shared,
+) -> std::io::Result<()> {
+    shared.silences.fetch_add(1, Ordering::SeqCst);
+    let mut sink = [0u8; 4096];
+    while stream.read(&mut sink).await? > 0 {}
+    Ok(())
 }
 
 /// What wakes a session in IDLE.
@@ -425,6 +464,8 @@ impl RejectingImapServer {
             commands: Mutex::new(Vec::new()),
             reported_flags: Mutex::new((Vec::new(), false)),
             thread_id_refusal: Mutex::new(None),
+            silence: Mutex::new(None),
+            silences: AtomicUsize::new(0),
         });
         let served = Arc::clone(&shared);
         let acceptor = acceptor();
@@ -621,6 +662,18 @@ impl RejectingImapServer {
         } else {
             hangups.remove(&verb);
         }
+    }
+
+    /// Fall silent at `point` on every connection that reaches it from now
+    /// on, or answer again with `None` (PERSO-394). A connection already
+    /// silent stays so until the client hangs up.
+    pub fn fall_silent(&self, point: Option<Silence>) {
+        *self.shared.silence.lock().expect("the silence") = point;
+    }
+
+    /// How many connections fell silent so far.
+    pub fn silences(&self) -> usize {
+        self.shared.silences.load(Ordering::SeqCst)
     }
 
     /// Offer UIDPLUS (RFC 4315) or not, from the next CAPABILITY on: the
@@ -1115,6 +1168,9 @@ async fn serve(
     acceptor: async_native_tls::TlsAcceptor,
     shared: Arc<Shared>,
 ) -> std::io::Result<()> {
+    if shared.silent_at(Silence::Accept) {
+        return hold_silent(&mut plain, &shared).await;
+    }
     let greeting = shared.greeting.lock().expect("the greeting").clone();
     plain
         .write_all(format!("* OK [CAPABILITY IMAP4rev1 STARTTLS] {greeting}\r\n").as_bytes())
@@ -1336,6 +1392,9 @@ async fn serve(
                 )
                 .into_bytes()
             }
+            "APPEND" if shared.silent_at(Silence::Append) => {
+                return hold_silent(&mut tls, &shared).await;
+            }
             "APPEND" => {
                 let answer = append(&shared, &tag, args, selected.as_ref());
                 let delay = shared.append_delay_ms.load(Ordering::SeqCst);
@@ -1421,7 +1480,7 @@ async fn serve(
                         .expect("the search list")
                         .push((name.clone(), line.clone()));
                 }
-                on_selected(
+                let answer = on_selected(
                     &shared,
                     &Command {
                         tag: &tag,
@@ -1432,11 +1491,22 @@ async fn serve(
                     },
                     &name,
                     read_only,
-                )
+                );
+                if command == "FETCH"
+                    && line.to_ascii_uppercase().contains("BODY.PEEK[]")
+                    && shared.silent_at(Silence::Fetch)
+                {
+                    reply(&mut tls, &answer[..answer.len() / 2]).await?;
+                    return hold_silent(&mut tls, &shared).await;
+                }
+                answer
             }
             _ => format!("{tag} OK {command} completed\r\n").into_bytes(),
         };
         reply(&mut tls, &answer).await?;
+        if command == "LOGIN" && logged_in && shared.silent_at(Silence::Login) {
+            return hold_silent(&mut tls, &shared).await;
+        }
         if command == "CLOSE" {
             selected = None;
         }

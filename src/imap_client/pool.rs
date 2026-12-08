@@ -246,6 +246,12 @@ impl Drop for PooledSession {
             debug!("IMAP pool: dropping a poisoned session for {}", self.key);
             return;
         }
+        // A connection that went silent fails every command from then on,
+        // whether or not its borrower poisoned it (PERSO-394).
+        if session.get_ref().went_silent() {
+            debug!("IMAP pool: dropping a session gone silent for {}", self.key);
+            return;
+        }
         // A `std::sync::Mutex` and not an async one on purpose: `Drop` cannot
         // await, and the critical section is a `Vec` push.
         let Ok(mut pool) = pool().lock() else { return };
@@ -374,6 +380,13 @@ async fn connect_with_backoff(config: &ImapConfig) -> Result<(ImapSession, Serve
                                 ServerCaps::from_names(names.iter().map(String::as_str)),
                                 gmail,
                             )
+                        }
+                        // A server that went silent has no session to lend
+                        // (PERSO-394): the checkout fails, and the next one
+                        // dials afresh.
+                        Err(e) if session.get_ref().went_silent() => {
+                            return Err(anyhow::Error::new(e)
+                                .context(format!("IMAP: CAPABILITY failed for {}", config.host)));
                         }
                         Err(e) => {
                             // Not fatal, and not a reason to poison the session
