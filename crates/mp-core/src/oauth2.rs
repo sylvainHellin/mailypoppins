@@ -33,6 +33,29 @@ fn token_url(tenant_id: &str) -> String {
     )
 }
 
+/// How long a request to the Entra ID endpoints may take to connect, TLS
+/// included: the connect timeout of the Graph transport (`graph.rs`).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long one request may take in all (PERSO-394). A refresh runs inside
+/// the daemon's account turn, so an endpoint that never answers would hold
+/// the turn; a token answer is a few hundred bytes, and a minute is far past
+/// any the endpoint takes.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The HTTP client of the Entra ID requests, each bounded.
+fn http_client() -> Result<reqwest::Client> {
+    http_client_within(CONNECT_TIMEOUT, REQUEST_TIMEOUT)
+}
+
+fn http_client_within(connect: Duration, request: Duration) -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(connect)
+        .timeout(request)
+        .build()
+        .context("building the OAuth2 HTTP client")
+}
+
 /// Application (client) ID of the shared mailypoppins app registration: a
 /// multi-tenant public client in the `mailypoppins.onmicrosoft.com` tenant that
 /// accepts any Entra tenant plus personal Microsoft accounts. The Graph setup
@@ -400,7 +423,7 @@ pub async fn device_code_flow_reporting(
     scopes: &str,
     on_device_code: &(dyn Fn(&str, &str) + Send + Sync),
 ) -> Result<TokenCache> {
-    let client = reqwest::Client::new();
+    let client = http_client()?;
 
     // Step 1: Request device code
     let resp = client
@@ -619,7 +642,7 @@ async fn refresh_token(
     account_name: &str,
     scopes: &str,
 ) -> Result<TokenCache> {
-    let client = reqwest::Client::new();
+    let client = http_client()?;
     let refresh_token_value = previous.refresh_token.as_str();
 
     let token = refresh_answer(account_name, scopes, |scopes| {
@@ -739,6 +762,31 @@ pub async fn load_or_refresh_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A token endpoint that takes the request and never answers ends the
+    /// request at its timeout rather than holding the account's turn
+    /// (PERSO-394).
+    #[tokio::test]
+    async fn a_token_endpoint_that_never_answers_ends_the_request() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/token", listener.local_addr().unwrap());
+        let held = std::thread::spawn(move || listener.accept().map(|(stream, _)| stream));
+        let client =
+            http_client_within(Duration::from_millis(300), Duration::from_millis(300)).unwrap();
+        let ended = tokio::time::timeout(
+            Duration::from_secs(20),
+            client
+                .post(&url)
+                .form(&[("grant_type", "refresh_token")])
+                .send(),
+        )
+        .await
+        .expect("the request ended at its own timeout");
+        let error = ended.expect_err("a silent endpoint answers nothing");
+        assert!(error.is_timeout(), "{error:?}");
+        drop(held.join());
+        http_client().expect("the bounded client builds");
+    }
 
     /// A staged sign-in older than the limit goes, a younger one stays for
     /// the wizard that may still be running, and nothing else is touched.
