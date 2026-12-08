@@ -141,13 +141,23 @@ pub async fn watch_mailbox_since(
 /// changes, and `wait` bounds the wait, while the `IDLE` before it and the
 /// `DONE` after it keep their deadline. A link that dies under the wait is
 /// the TCP keepalive's to find.
+///
+/// async-imap's own timeout restarts at every line the server sends and
+/// skips the `* OK` ones, so a server that says `* OK Still here` every few
+/// minutes would hold it forever; the wait is also bounded as a whole, and
+/// running out of it is the same `Timeout`. Dropping async-imap's wait
+/// mid-read is what its own timeout does: the partial line stays buffered
+/// for the `DONE` that follows.
 async fn idle_wait(
     handle: &mut async_imap::extensions::idle::Handle<super::ImapStream>,
     wait: std::time::Duration,
 ) -> Result<IdleResponse> {
     handle.as_mut().exempt_from_silence(true);
     let (fut, _stop) = handle.wait_with_timeout(wait);
-    let response = fut.await.map_err(in_server_words);
+    let response = match async_std::future::timeout(wait, fut).await {
+        Ok(response) => response.map_err(in_server_words),
+        Err(_) => Ok(IdleResponse::Timeout),
+    };
     handle.as_mut().exempt_from_silence(false);
     response
 }

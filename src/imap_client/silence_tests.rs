@@ -170,6 +170,25 @@ async fn an_idle_wait_that_hears_nothing_outlasts_the_silence_limit() {
     assert!(server.idles() >= 1, "the round idled");
 }
 
+/// A server that says `* OK Still here` through IDLE, as some keep a NAT
+/// entry open, restarts async-imap's wait at every line, yet the round still
+/// ends at its own bound: the IDLE wait has an absolute deadline, and the
+/// round expires as a quiet one does, its DONE answered.
+#[tokio::test]
+async fn an_idle_wait_kept_alive_by_the_server_ends_at_its_bound() {
+    let server = server();
+    server.chatter_in_idle(Duration::from_millis(100));
+    let round = tokio::time::timeout(
+        Duration::from_secs(10),
+        super::watch::watch_mailbox_since(&config(&server), "INBOX", Some(2), None),
+    )
+    .await
+    .expect("the round ended within five times its bound");
+    let (code, _) = round.unwrap_or_else(|e| panic!("the chattering round failed: {e:#}"));
+    assert_eq!(code, 2, "the round expired with nothing to report");
+    assert!(server.idles() >= 1, "the round idled");
+}
+
 /// A proxy in front of `server` that passes the client's bytes on as they
 /// come and, once `drip` is set, hands on each of the server's writes in
 /// four pieces `gap` apart: a slow link, on which a TLS record trickles in.

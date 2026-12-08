@@ -414,6 +414,7 @@ An IMAP server that stops answering mid-turn does not hold the account (PERSO-39
 After the login, every command on a connection, pooled or the watcher's, fails once the connection has sent nothing for two minutes while the command waits (`src/imap_client/silence.rs`; a byte counts as soon as it reaches the socket, before TLS has a whole record), with an error naming the server and the command (`IMAP server host:993 went silent: no answer to UID FETCH in 120s`).
 The connection is then dead to mp: the pool drops it rather than lending it again, and a sync pass ends on the error as it does on a refused login, so the turn ends and the next tick dials afresh.
 The IDLE wait itself is exempt, since a server in IDLE is silent by design; the SELECT before it and the DONE after it are not.
+The wait ends at its round's bound however often the server says `* OK Still here` meanwhile, and the round then expires as a quiet one does.
 The socket also carries TCP keepalive (first probe after 60 s idle, then every 15 s), which ends a connection whose peer vanished during the IDLE wait.
 This is a watch and not a scheduler - it reacts to a server saying something changed, and it hears only INBOX - so the periodic tick below covers the rest.
 

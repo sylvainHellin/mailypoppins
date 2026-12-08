@@ -300,6 +300,9 @@ struct Shared {
     idlers: Mutex<Vec<(String, futures::channel::mpsc::UnboundedSender<Wake>)>>,
     /// How many IDLE commands the server has entered.
     idles: AtomicUsize,
+    /// How often a session in IDLE says `* OK Still here`, in milliseconds;
+    /// zero is never.
+    idle_chatter_ms: AtomicU64,
     /// The bytes the next `SELECT` or `EXAMINE` of a folder is answered
     /// with, as they are, before the connection closes, by folder.
     garbled_selects: Mutex<HashMap<String, Vec<u8>>>,
@@ -455,6 +458,7 @@ impl RejectingImapServer {
             append_delay_ms: AtomicU64::new(0),
             idlers: Mutex::new(Vec::new()),
             idles: AtomicUsize::new(0),
+            idle_chatter_ms: AtomicU64::new(0),
             garbled_selects: Mutex::new(HashMap::new()),
             select_refusals: Mutex::new(HashMap::new()),
             unlisted: Mutex::new(std::collections::HashSet::new()),
@@ -756,6 +760,15 @@ impl RejectingImapServer {
     pub fn set_append_delay(&self, delay: std::time::Duration) {
         let millis = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
         self.shared.append_delay_ms.store(millis, Ordering::SeqCst);
+    }
+
+    /// Have every later session in IDLE say `* OK Still here` once per
+    /// `every` and nothing else, as servers keep a quiet IDLE's NAT entry
+    /// open (RFC 2177 permits it): a wait that resets on each response never
+    /// ends on its own.
+    pub fn chatter_in_idle(&self, every: std::time::Duration) {
+        let millis = u64::try_from(every.as_millis()).unwrap_or(u64::MAX);
+        self.shared.idle_chatter_ms.store(millis, Ordering::SeqCst);
     }
 
     /// A message `raw` arrives in `folder` under its next UID, unseen, as
@@ -1454,18 +1467,38 @@ async fn serve(
                 }
                 reply(&mut tls, b"+ idling\r\n").await?;
                 shared.idles.fetch_add(1, Ordering::SeqCst);
+                let chatter = shared.idle_chatter_ms.load(Ordering::SeqCst);
+                // The bytes of the client's line so far: a read dropped for a
+                // wake or a chatter leaves what it took here, so a DONE that
+                // arrives in two pieces around one is still read whole.
+                let mut line = Vec::new();
                 let ended = loop {
-                    let mut done = String::new();
-                    // The client sends nothing but DONE while it idles, so a
-                    // read dropped for a wake loses nothing.
+                    let still_here = async {
+                        if chatter == 0 {
+                            futures::future::pending::<()>().await;
+                        }
+                        async_std::task::sleep(std::time::Duration::from_millis(chatter)).await;
+                    };
                     let event = futures::select! {
-                        read = tls.read_line(&mut done).fuse() => Ok(read),
+                        read = tls.read_until(b'\n', &mut line).fuse() => Ok(read),
                         wake = woken.next() => Err(wake),
+                        () = still_here.fuse() => {
+                            reply(&mut tls, b"* OK Still here\r\n").await?;
+                            continue;
+                        }
                     };
                     match event {
                         Ok(Ok(0)) | Ok(Err(_)) => break false,
-                        Ok(Ok(_)) if done.trim().eq_ignore_ascii_case("DONE") => break true,
-                        Ok(Ok(_)) => {}
+                        Ok(Ok(_)) => {
+                            // The client sends nothing but DONE while it idles.
+                            let done = String::from_utf8_lossy(&line)
+                                .trim()
+                                .eq_ignore_ascii_case("DONE");
+                            line.clear();
+                            if done {
+                                break true;
+                            }
+                        }
                         Err(Some(Wake::Garbled(bytes))) => {
                             reply(&mut tls, &bytes).await?;
                             break false;

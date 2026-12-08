@@ -10,7 +10,8 @@
 //! whole and a slow link may take longer than the limit to deliver one.
 //! Only the IDLE wait is exempt
 //! ([`super::ImapStream::exempt_from_silence`]): a server in IDLE is silent
-//! by design until something changes, and async-imap bounds that wait itself.
+//! by design until something changes, and `watch::idle_wait` bounds that wait
+//! itself.
 //!
 //! The error names the server and the command the client was waiting on,
 //! read from the last command line it wrote, and is sticky: the stream's
