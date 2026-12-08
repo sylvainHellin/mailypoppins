@@ -4195,3 +4195,15 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - pulldown-cmark renders a CommonMark soft break (a newline without two trailing spaces or a backslash) as a newline in the HTML source, which every client shows as a space. Dotfiles commit 547b768 moved the signature's hard breaks from `\` to two trailing spaces to keep backslashes out of the plain part, and Neovim trims trailing whitespace on save, so every draft edited afterwards sent its signature as one line while the plain part looked right.
 - `markdown_to_html` now maps `Event::SoftBreak` to `Event::HardBreak`, so a typed newline is a `<br />` wherever the HTML is built (the send, the server copy, `draft.html`). A code block is untouched: pulldown-cmark hands its newlines over as text, not breaks. The trailing spaces `html_to_markdown` and the forward header write are still hard breaks and stay one `<br />` each.
 - The blockquote's `white-space: pre-wrap` had to go with it: it was there to keep the line structure of quoted text, and beside a `<br />` it renders the newline pulldown-cmark writes after each one as a second break. A test that looks for `<br />` in the HTML source does not catch that; the style decides what a reader sees.
+
+## A dead IMAP connection held an account's turn for hours (2026-12-08, PERSO-394)
+
+- After login no IMAP command had a deadline, so on 2026-12-07 a drafts reconcile whose connection died with the network waited for ever inside the account's turn, every later tick joined it, and only a daemon restart freed tum. A deadline per command would cut a large FETCH that is still downloading; the daemon instead watches for silence, two minutes without a byte from the server, and the IDLE wait is exempt from it, with its own absolute bound.
+- A silence watch above TLS sees no progress while a single record trickles in, since the TLS layer hands over nothing until the record is whole: count the raw TCP bytes beneath it.
+- async-imap's IDLE timeout restarts on every line, so a server that says `* OK Still here` every 20 seconds kept an IDLE round open for ever: bound the whole wait.
+- Recognising a timeout by its words matches a server's `NO` that happens to use the same words: keep the error typed up to where it is classified.
+- async-imap writes one command in several pieces, so the step a silence names is read only from a complete line.
+- With a tokio runtime the silence timer is tokio's, which a paused clock drives in tests; without one it is async-std's.
+- The fake IMAP server's `read_line` lost a split `DONE` when another `select!` branch won, so partial lines are kept in a persistent buffer (`read_until`).
+- The daemon's first sync of an account runs before its runtime starts and exits 0 even when mailboxes fail, so a test of tick behaviour goes through `sync.quick`; the turn watchdog does not see that first pass.
+- Under `start_paused`, `Instant::now()` can repeat across a drop and a re-take of the turn, so the turn watchdog task is aborted on release rather than identified by its timestamp.
