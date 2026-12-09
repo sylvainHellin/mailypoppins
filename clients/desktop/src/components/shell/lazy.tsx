@@ -3,7 +3,9 @@
 // budget). A lazy component takes the props of the one it stands for, so its
 // call site does not change: closed and not yet loaded it renders nothing;
 // opened before its chunk arrives it holds the keys typed meanwhile
-// (keyHold.ts) and renders the component once it loads; loaded, it renders
+// (keyHold.ts), shows its fallback (a view's loading pane, the screen that
+// was there) so no frame is empty, starts the load at once and renders the
+// component when it arrives; loaded, it renders
 // the component always, open or closed, as an eager import did, so the close
 // and the return of the focus stay the component's own.
 //
@@ -11,7 +13,7 @@
 // (`usePreloadWhenIdle`): the files are local in the app bundle, so a key
 // normally finds its dialog loaded and opens it in the same frame.
 
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { holdKeys, type Hold } from "@/components/shell/keyHold";
 
 type Chunk = { start: () => Promise<unknown>; loaded: () => boolean };
@@ -31,11 +33,14 @@ type Shown = { onLoaded?: () => void };
 
 /**
  * `load` resolves to the component; `isOpen` reads from its props whether it
- * is shown. Escape typed while it loads closes it through its `onOpenChange`.
+ * is shown; `fallback` is drawn in its place while it loads. Escape typed
+ * while it loads closes it through its `onOpenChange`, or, with none, reaches
+ * it once loaded.
  */
 export function lazyComponent<P extends object>(
   load: () => Promise<ComponentType<P>>,
   isOpen: (props: P) => boolean,
+  fallback: ReactNode = null,
 ): ComponentType<P & Shown> {
   let component: ComponentType<P> | null = null;
   let loading: Promise<ComponentType<P>> | null = null;
@@ -82,7 +87,7 @@ export function lazyComponent<P extends object>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [waiting]);
     const Component = component;
-    return Component ? <Component {...props} /> : null;
+    return Component ? <Component {...props} /> : waiting ? fallback : null;
   }
   Lazy.displayName = "Lazy";
   return Lazy;
@@ -96,9 +101,9 @@ export function lazyOverlay<P extends object>(load: () => Promise<ComponentType<
   });
 }
 
-/** A component shown whenever it is rendered, such as a full-pane view. */
-export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P & Shown> {
-  return lazyComponent(load, () => true);
+/** A component shown whenever it is rendered, such as a full-pane view, `fallback` until it loads. */
+export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>, fallback: ReactNode): ComponentType<P & Shown> {
+  return lazyComponent(load, () => true, fallback);
 }
 
 /** Load every lazy chunk once the app has painted and gone idle. */

@@ -48,7 +48,13 @@ const ActivityLogDialog = lazyOverlay(() => import("@/components/activity/Activi
 const PasswordDialog = lazyOverlay(() => import("@/components/settings/PasswordDialog").then((m) => m.PasswordDialog));
 const AccountWizard = lazyOverlay(() => import("@/components/settings/AccountWizard").then((m) => m.AccountWizard));
 const DeviceCodeDialog = lazyOverlay(() => import("@/components/settings/DeviceCodeDialog").then((m) => m.DeviceCodeDialog));
-const SetupScreen = lazyView(() => import("@/components/screens/SetupScreen").then((m) => m.SetupScreen));
+// The setup screen's own chunk is small, but it holds the account wizard
+// (AccountWizardForm), which an eager import would pull into the entry: the
+// connecting screen stays up while it loads.
+const SetupScreen = lazyView(
+  () => import("@/components/screens/SetupScreen").then((m) => m.SetupScreen),
+  <ConnectingScreen reason={null} />,
+);
 // It reads its overlay from the store; `open` only tells the wrapper when to load it.
 const ComposeLeaveDialog = lazyComponent<{ open: boolean }>(
   () => import("@/components/compose/ComposeLeaveDialog").then((m) => m.ComposeLeaveDialog as ComponentType<{ open: boolean }>),

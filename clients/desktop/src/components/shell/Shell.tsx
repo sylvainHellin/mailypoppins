@@ -5,6 +5,7 @@ import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { MessageListPane } from "@/components/list/MessageListPane";
 import { lazyView } from "@/components/shell/lazy";
 import { useFocusLoaded } from "@/components/views/focusLoaded";
+import { ViewLoading } from "@/components/views/ViewLoading";
 import { ReaderPane } from "@/components/reader/ReaderPane";
 import { NarrowBar } from "@/components/shell/NarrowBar";
 import { Splitter } from "@/components/shell/Splitter";
@@ -21,7 +22,10 @@ import { listWidthFor, useWidth } from "@/app/layout";
 import { LIST_WIDTH_MIN, type Pane } from "@/app/state";
 
 // The outbox view is its own chunk (components/shell/lazy.tsx).
-const OutboxView = lazyView(() => import("@/components/outbox/OutboxView").then((m) => m.OutboxView));
+const OutboxView = lazyView(
+  () => import("@/components/outbox/OutboxView").then((m) => m.OutboxView),
+  <ViewLoading label="outbox" />,
+);
 
 /**
  * Move DOM focus to the focused pane's roving item when the model asks. A
