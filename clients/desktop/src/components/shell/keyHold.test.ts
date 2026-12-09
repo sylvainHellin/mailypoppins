@@ -64,6 +64,25 @@ describe("the keys held while a chunk loads", () => {
     expect(document.querySelector("input[aria-label=other]")).toHaveValue("b");
   });
 
+  // Each case: the key, the textarea's value, the caret, the value a browser leaves once "x" follows.
+  it.each([
+    ["Home", "\nab", 0, "x\nab"],
+    ["Home", "\nab", 1, "\nxab"],
+    ["Home", "ab\ncd", 3, "ab\nxcd"],
+    ["End", "ab\n", 3, "ab\nx"],
+    ["End", "ab\n", 2, "abx\n"],
+    ["End", "ab\ncd", 0, "abx\ncd"],
+  ])("keeps %s in the caret's line of a textarea holding %j, caret at %i", async (key, value, caret, expected) => {
+    hold = holdKeys();
+    type(key, "x");
+    await drawAndRelease(`<div role="dialog"><textarea aria-label="body"></textarea></div>`, "textarea", () => {
+      const area = document.querySelector("textarea") as HTMLTextAreaElement;
+      area.value = value;
+      area.setSelectionRange(caret, caret);
+    });
+    expect(document.querySelector("textarea")).toHaveValue(expected);
+  });
+
   it("moves the focus on Tab and Shift+Tab, inside the dialog, wrapping", async () => {
     hold = holdKeys();
     type("Tab", "a");

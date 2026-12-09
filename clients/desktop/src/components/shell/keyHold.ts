@@ -169,7 +169,8 @@ function defaultAction(k: Key, el: Element | null): boolean {
     const caret: Record<string, () => number> = {
       ArrowLeft: () => (start !== end ? start : Math.max(0, start - 1)),
       ArrowRight: () => (start !== end ? end : Math.min(v.length, end + 1)),
-      Home: () => (area ? v.lastIndexOf("\n", start - 1) + 1 : 0),
+      // lastIndexOf reads a negative start as 0, which would find a newline at 0 from the caret at 0.
+      Home: () => (area && start > 0 ? v.lastIndexOf("\n", start - 1) + 1 : 0),
       End: () => {
         const nl = v.indexOf("\n", end);
         return area && nl >= 0 ? nl : v.length;
