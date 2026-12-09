@@ -194,7 +194,9 @@ fn retired(account: &str) -> Vec<Retired> {
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
         .filter_map(|path| {
-            let draft = crate::draft::parse_email_draft(&path).ok()?;
+            let Ok(draft) = crate::draft::parse_email_draft(&path) else {
+                return kept_raw(path);
+            };
             let copy_gone = is_copy_gone(&path);
             Some(Retired {
                 id: draft.frontmatter.id,
@@ -207,6 +209,24 @@ fn retired(account: &str) -> Vec<Retired> {
             })
         })
         .collect()
+}
+
+/// A copy [`keep_in_retired`] kept as it came, raw MIME, because it carried
+/// no draft source (Proton Bridge strips it, another client rewrote the
+/// copy): no frontmatter to read, so its id is the name it was kept under,
+/// `<id>.md`, and its `Message-ID` the copy's. `None` for any other file.
+fn kept_raw(path: PathBuf) -> Option<Retired> {
+    let bytes = std::fs::read(&path).ok()?;
+    if bytes.starts_with(b"---") {
+        return None;
+    }
+    let id = path.file_stem()?.to_string_lossy().into_owned();
+    super::is_plain_id(&id).then(|| Retired {
+        id: Some(id),
+        message_id: header_value(&bytes, "Message-ID").map(|mid| bare_message_id(&mid).to_string()),
+        copy_gone: false,
+        path,
+    })
 }
 
 /// The `id:` of every file at the top level of `account`'s drafts directory

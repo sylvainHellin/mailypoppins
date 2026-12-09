@@ -1038,6 +1038,30 @@ fn a_save_to_a_conflict_copy_while_it_is_promoted_is_kept() {
     assert!(names.is_empty(), "nothing left aside: {names:?}");
 }
 
+/// A draft removed by hand whose copy Proton Bridge stripped of mp's headers
+/// is kept in `.retired/` as the raw copy, and still counts as retired by its
+/// id: its conflict copy is promoted (PERSO-395).
+#[test]
+fn a_bridge_draft_removed_by_hand_frees_its_conflict_copy() {
+    let fx = Fixture::new();
+    let path = fx.write("angebot", "d1", "", "Original");
+    let mut folder = FakeFolder::default();
+    block_on(push::push(&fx.mirror(1), &mut folder, "d1")).unwrap();
+    bridged(&mut folder);
+    let copy_path = fx.write("angebot.conflict", "c1", "conflict_of: d1\n", "Local text");
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(reconciled(&fx, &mut folder).promoted, 0, "missed once");
+    let report = reconciled(&fx, &mut folder);
+    assert_eq!((report.deleted, report.promoted), (1, 1), "{report:?}");
+    let kept = crate::config::drafts_dir("tum")
+        .join(crate::draft::RETIRED_DIR)
+        .join("d1.md");
+    assert!(std::fs::read_to_string(kept).unwrap().contains("Original"));
+    assert!(!copy_path.exists());
+    assert_promoted(&path, "c1");
+}
+
 /// A conflict copy whose original is missing but not retired, as a file
 /// removed for a moment by an editor's save is, stays a conflict through the
 /// drain's scan and a reconcile (PERSO-395).
