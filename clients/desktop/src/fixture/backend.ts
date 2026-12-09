@@ -235,6 +235,14 @@ export const mock = {
   listeners: new Map<string, Set<(e: { payload: unknown }) => void>>(),
   /** Every `invoke`, oldest first; a password `config_probe` or `config_set_password` carried is recorded as `REDACTED`. */
   calls: [] as { cmd: string; args: Record<string, unknown> | undefined }[],
+  /**
+   * Told of each `invoke` as it starts and as its answer is delivered (a
+   * rejection ends with `undefined`): the performance harness counts the
+   * calls in flight and the size of their answers (scripts/perf/).
+   */
+  callObserver: null as { start(cmd: string): void; end(cmd: string, result: unknown): void } | null,
+  /** A conversation's `thread_id` by member Message-ID, beside the canned thread: the harness's generated mailboxes thread their rows. */
+  threads: {} as Record<string, string>,
   /** Fail a command with a GuiError-shaped rejection. */
   failing: new Map<string, unknown>(),
   /** Added to every row_id, as a daemon restart that rebuilt the store would. */
@@ -636,6 +644,8 @@ export function resetMock(): void {
   mock.channel = null;
   mock.listeners.clear();
   mock.calls = [];
+  mock.callObserver = null;
+  mock.threads = {};
   mock.failing.clear();
   mock.rowShift = 0;
   mock.interceptLog = [];
@@ -1479,7 +1489,7 @@ const CANNED_MEMBERS = [
 /** The draft that answers the canned thread. */
 export const CANNED_DRAFT = { account: "work", id: "offsite-note" };
 
-const threadOf = (r: FixtureRow) => (CANNED_MEMBERS.includes(r.message_id) ? CANNED_THREAD : r.message_id);
+const threadOf = (r: FixtureRow) => mock.threads[r.message_id] ?? (CANNED_MEMBERS.includes(r.message_id) ? CANNED_THREAD : r.message_id);
 const addressOf = (from: string) => senderAddress(from).toLowerCase();
 /** The fixture account's own address, `FIXTURE_FROM` in src-tauri/src/fixture.rs, which decides a member's `own`. */
 const FIXTURE_ADDRESS = "me@example.com";
@@ -3322,13 +3332,20 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Pr
   const secret = SECRET_ARGS[cmd];
   const recorded = args !== undefined && secret !== undefined && args[secret] !== undefined ? { ...args, [secret]: REDACTED } : args;
   mock.calls.push({ cmd, args: recorded });
-  const failure = mock.failing.get(cmd);
-  if (failure !== undefined) throw failure;
-  const result = await (terminalAnswer(cmd, args ?? {}) ?? answer(cmd, args));
-  const gate = mock.gates.get(cmd);
-  if (gate) {
-    mock.gates.delete(cmd);
-    await gate;
+  const observer = mock.callObserver;
+  observer?.start(cmd);
+  let result: unknown;
+  try {
+    const failure = mock.failing.get(cmd);
+    if (failure !== undefined) throw failure;
+    result = await (terminalAnswer(cmd, args ?? {}) ?? answer(cmd, args));
+    const gate = mock.gates.get(cmd);
+    if (gate) {
+      mock.gates.delete(cmd);
+      await gate;
+    }
+  } finally {
+    observer?.end(cmd, result);
   }
   return result as T;
 }
