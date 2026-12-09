@@ -142,6 +142,8 @@ fn eml_path(account: &str, id: &str) -> PathBuf {
 }
 
 fn main() -> Result<()> {
+    // A `cargo run --example` build has the test sandbox on (PERSO-369).
+    mailypoppins::config::use_real_directories();
     let args = Args::parse();
     let global = load_global_config().context("loading config.toml")?;
     if let Err(e) = init_secrets_backend(&global) {

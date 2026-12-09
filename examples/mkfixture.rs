@@ -118,6 +118,8 @@ struct Plan {
 }
 
 fn main() -> Result<()> {
+    // A `cargo run --example` build has the test sandbox on (PERSO-369).
+    mailypoppins::config::use_real_directories();
     let args = Args::parse();
     let started = Instant::now();
 

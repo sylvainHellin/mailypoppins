@@ -76,8 +76,9 @@ Six modules are split rather than moved whole, and in each case the root crate k
 `send` re-exports the three public ones.
 
 `#[cfg(test)]` does not cross a crate boundary, so the test seams the root crate's own tests depend on are behind a `test-support` feature on the crate that owns them, which the root crate enables through its `[dev-dependencies]` entry.
-`mp-core`'s carries `config::test_env`'s thread-local data-dir overrides (#0077) and `parse::test_temp_root`'s per-thread materialisation root; `mp-tui`'s carries the sessionless `App` constructor, the two preview primers, the preview-span counter and the golden-frame fixtures, all of which `src/tui_tests/` builds on.
+`mp-core`'s carries `config::test_env`'s thread-local data-dir overrides (#0077), the per-process sandbox home a thread without an override resolves under, so a `spawn_blocking` worker of a test never reaches the real home (PERSO-369), and `parse::test_temp_root`'s per-thread materialisation root; `mp-tui`'s carries the sessionless `App` constructor, the two preview primers, the preview-span counter and the golden-frame fixtures, all of which `src/tui_tests/` builds on.
 Resolver v2 keeps a dev-dependency's features out of a plain `cargo build`, so the shipped binary compiles exactly what `#[cfg(test)]` used to leave out.
+`cargo test` and `cargo run --example` do turn the feature on for the `mp` binary and the examples they build, so every `fn main` calls `config::use_real_directories()` first: a no-op in a shipped build, and in a test build what keeps the `mp` an integration test starts with its own `HOME`, or a probe under `examples/`, out of the sandbox.
 
 ### The client-side crates
 

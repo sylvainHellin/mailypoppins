@@ -71,6 +71,39 @@ pub(crate) mod gate;
 pub(crate) mod closed_port;
 
 #[cfg(test)]
+mod directory_sandbox_tests {
+    use std::path::PathBuf;
+
+    /// A blocking thread carries none of a test's thread-local path
+    /// overrides, and still resolves the data and config directories outside
+    /// the real home, into the test process's sandbox (PERSO-369).
+    #[tokio::test]
+    async fn a_blocking_thread_resolves_no_directory_under_the_real_home() {
+        let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
+        let (data, config) = tokio::task::spawn_blocking(|| {
+            (
+                crate::config::mailypoppins_data_dir(),
+                crate::config::config_dir(),
+            )
+        })
+        .await
+        .expect("the blocking task");
+        assert!(
+            !data.starts_with(&home),
+            "data dir {} is under the real home {}",
+            data.display(),
+            home.display()
+        );
+        assert!(
+            !config.starts_with(&home),
+            "config dir {} is under the real home {}",
+            config.display(),
+            home.display()
+        );
+    }
+}
+
+#[cfg(test)]
 mod closed_port_tests {
     use crate::closed_port::ClosedPort;
     use std::io::ErrorKind;

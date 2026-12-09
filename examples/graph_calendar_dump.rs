@@ -42,6 +42,8 @@ fn encode_id(id: &str) -> String {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // A `cargo run --example` build has the test sandbox on (PERSO-369).
+    mailypoppins::config::use_real_directories();
     let account_name = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "evoqs".to_string());

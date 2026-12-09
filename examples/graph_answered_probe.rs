@@ -27,6 +27,8 @@ const GRAPH_BASE: &str = "https://graph.microsoft.com/v1.0";
 const EXPAND: &str = "$expand=singleValueExtendedProperties($filter=id%20eq%20'Integer%200x1081'%20or%20id%20eq%20'SystemTime%200x1082'%20or%20id%20eq%20'Integer%200x1080')";
 
 fn main() -> Result<()> {
+    // A `cargo run --example` build has the test sandbox on (PERSO-369).
+    mailypoppins::config::use_real_directories();
     let mut args = std::env::args().skip(1);
     let usage = "usage: graph_answered_probe <account> <message-id> [--patch <folder-name>]";
     let account_name = args.next().ok_or_else(|| anyhow!(usage))?;

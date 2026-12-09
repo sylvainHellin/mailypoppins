@@ -29,6 +29,8 @@ const MESSAGE_SELECT: &str = "id,internetMessageId,subject,from,toRecipients,ccR
                               receivedDateTime,hasAttachments,isRead";
 
 fn main() -> Result<()> {
+    // A `cargo run --example` build has the test sandbox on (PERSO-369).
+    mailypoppins::config::use_real_directories();
     let mut args = std::env::args().skip(1);
     let account_name = args
         .next()

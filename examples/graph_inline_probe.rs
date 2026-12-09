@@ -32,6 +32,8 @@ use mailypoppins::config::{init_secrets_backend, load_global_config, GraphConfig
 const GRAPH_BASE: &str = "https://graph.microsoft.com/v1.0";
 
 fn main() -> Result<()> {
+    // A `cargo run --example` build has the test sandbox on (PERSO-369).
+    mailypoppins::config::use_real_directories();
     let mut args = std::env::args().skip(1);
     let account_name = args
         .next()

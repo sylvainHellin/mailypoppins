@@ -1529,10 +1529,26 @@ pub const DATA_DIR_ENV: &str = "MAILYPOPPINS_DATA_DIR";
 
 fn home_dir() -> PathBuf {
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(p) = test_env::home() {
+    if let Some(p) = test_env::effective_home() {
         return p;
     }
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
+}
+
+/// Declares this process a program a person runs, whose path resolvers answer
+/// with the real home, config and data directories (PERSO-369).
+///
+/// A no-op in a shipped build. A build with `mp-core`'s `test-support`
+/// feature is every test harness, but also every binary and example that
+/// `cargo test` or `cargo run --example` builds, since both turn the
+/// dev-dependencies on. In such a build a resolver with no thread-local
+/// override answers with a per-process sandbox rather than the real home,
+/// which is right for a harness and wrong for the `mp` an integration test
+/// starts with a `HOME` of its own, or for a probe under `examples/` that
+/// reads the real account. Every `fn main` in the workspace calls this first.
+pub fn use_real_directories() {
+    #[cfg(any(test, feature = "test-support"))]
+    test_env::REAL_DIRECTORIES.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The pre-#0022 config directory, `~/.config/email`.
@@ -2212,11 +2228,51 @@ impl ServerLogin {
 /// A thread-local override removes the shared state instead of guarding it:
 /// libtest runs each test on its own thread, so a fixture's value is invisible
 /// to every other test, no lock is needed, and tests stay parallel.
+///
+/// A thread with no override of its own, such as a `spawn_blocking` worker or
+/// a thread the code under test starts, resolves under `sandbox_home`
+/// rather than the real `$HOME` (PERSO-369), unless the process is a program
+/// that called [`crate::config::use_real_directories`]. The process environment's
+/// `MAILYPOPPINS_DATA_DIR` and `MAILYPOPPINS_CONFIG_DIR` still win over the
+/// sandbox, as the tests that set them for a whole binary rely on.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_env {
     use std::cell::RefCell;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::OnceLock;
+
+    /// Set by [`super::use_real_directories`], once, at a program's start.
+    pub(super) static REAL_DIRECTORIES: AtomicBool = AtomicBool::new(false);
+
+    /// The home every thread without an override resolves under in a test
+    /// process: `<tmp>/mailypoppins-tests/<pid>/sandbox-home`, beside
+    /// [`crate::parse::test_temp_root`]'s per-thread roots, so a run's
+    /// leftovers go with theirs. `None` in a program.
+    ///
+    /// One per process rather than per thread, so a test's worker threads
+    /// agree with each other on where a file is; nothing creates it, the code
+    /// that writes under it creates what it writes.
+    pub fn sandbox_home() -> Option<PathBuf> {
+        if REAL_DIRECTORIES.load(Ordering::Relaxed) {
+            return None;
+        }
+        static SANDBOX: OnceLock<PathBuf> = OnceLock::new();
+        let home = SANDBOX.get_or_init(|| {
+            std::env::temp_dir()
+                .join("mailypoppins-tests")
+                .join(std::process::id().to_string())
+                .join("sandbox-home")
+        });
+        Some(home.clone())
+    }
+
+    /// The home the resolvers use: this thread's override, else the
+    /// process's sandbox, else `None` for the real `$HOME`.
+    pub fn effective_home() -> Option<PathBuf> {
+        home().or_else(sandbox_home)
+    }
 
     thread_local! {
         static DATA_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -2347,13 +2403,24 @@ pub fn mailypoppins_data_dir() -> PathBuf {
     if let Some(p) = test_env::data_dir() {
         return p;
     }
-    let base = dirs::data_dir()
+    data_dir_from(std::env::var(DATA_DIR_ENV).ok(), default_data_dir())
+}
+
+/// The platform's data directory for mailypoppins, before
+/// `$MAILYPOPPINS_DATA_DIR` and the profile. In a test process it lies under
+/// the thread's home override or the sandbox instead, since `dirs` reads the
+/// real `$HOME` (PERSO-369).
+fn default_data_dir() -> PathBuf {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(home) = test_env::effective_home() {
+        return home.join(".local/share/mailypoppins");
+    }
+    dirs::data_dir()
         .map(|d| d.join("mailypoppins"))
         .unwrap_or_else(|| {
             let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
             PathBuf::from(home).join(".local/share/mailypoppins")
-        });
-    data_dir_from(std::env::var(DATA_DIR_ENV).ok(), base)
+        })
 }
 
 /// The data directory from `$MAILYPOPPINS_DATA_DIR`'s value and the platform
@@ -4103,6 +4170,47 @@ other = "/srv/.config/email/thing"
     // -----------------------------------------------------------------------
     // mailypoppins_data_dir + derived path helpers
     // -----------------------------------------------------------------------
+
+    /// A thread the test spawns has none of its thread-local overrides, and
+    /// still resolves home, config and data outside the real home, into the
+    /// process's sandbox (PERSO-369).
+    #[test]
+    fn a_spawned_thread_resolves_no_directory_under_the_real_home() {
+        let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
+        let _o = test_env::DataDirOverride::set("/tmp/only-this-thread");
+        let (data, config, legacy) =
+            std::thread::spawn(|| (mailypoppins_data_dir(), config_dir(), legacy_config_dir()))
+                .join()
+                .expect("the spawned thread");
+        for (what, dir) in [("data", &data), ("config", &config), ("legacy", &legacy)] {
+            assert!(
+                !dir.starts_with(&home),
+                "{what} dir {} is under the real home {}",
+                dir.display(),
+                home.display()
+            );
+        }
+        assert_ne!(data, PathBuf::from("/tmp/only-this-thread"));
+    }
+
+    /// The sandbox is the floor, not the ceiling: a thread-local override
+    /// still decides for its own thread (PERSO-369).
+    #[test]
+    fn a_thread_local_override_sits_on_top_of_the_sandbox() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let _c = test_env::ConfigDirOverride::new(home.path());
+        assert_eq!(
+            config_dir(),
+            home.path().join(".config").join("mailypoppins")
+        );
+        assert_eq!(
+            mailypoppins_data_dir(),
+            home.path().join(".local/share/mailypoppins")
+        );
+        let data = tempfile::tempdir().expect("tempdir");
+        let _d = test_env::DataDirOverride::set(data.path());
+        assert_eq!(mailypoppins_data_dir(), data.path());
+    }
 
     #[test]
     fn data_dir_env_override() {

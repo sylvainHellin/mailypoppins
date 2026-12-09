@@ -7352,6 +7352,9 @@ fn write_completions(shell: clap_complete::Shell, out: &mut dyn Write) -> Result
 }
 
 fn main() -> Result<()> {
+    // Before anything resolves a path: a `cargo test` build of this binary
+    // would otherwise resolve into the test sandbox (PERSO-369).
+    mp_core::config::use_real_directories();
     // Two steps rather than `Cli::parse()`, which is these two: the matches
     // carry the typed command name that the daemon policy is written in.
     // `get_matches` answers `--help` and `--version` and exits, exactly as
