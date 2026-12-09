@@ -304,6 +304,37 @@ describe("the exit", () => {
     expect(byGoneId()).toEqual([]);
   });
 
+  it("0 after the edited file was removed selects nothing, not a draft whose id is that file's stem", async () => {
+    // old.md holds the draft `edited`; other.md, an unrelated draft, holds `old`.
+    const seed = () => {
+      nvim();
+      const base = mock.drafts.work.drafts[0];
+      mock.drafts.work.drafts.splice(
+        1,
+        0,
+        { ...base, id: "edited", selector: "mp://work/drafts/edited", path: "/fixture/work/drafts/old.md", subject: "Edited" },
+        { ...base, id: "old", selector: "mp://work/drafts/old", path: "/fixture/work/drafts/other.md", subject: "Other" },
+      );
+    };
+    const { user } = renderApp(1400, seed);
+    await shellReady();
+    await editDraftEmbedded(user, "j");
+    expect(selectedRow()).toBe("edited");
+    act(() => {
+      mock.drafts.work.drafts.splice(1, 1);
+      emitEnvelope("state.remove", { resource: "draft:work/edited" });
+    });
+    await waitFor(() => expect(rowOf("edited")).toBeNull());
+    const exitAt = mock.calls.length;
+    act(() => mock.terminal.exit(1, { code: 0, signal: null }));
+    await waitFor(() => expect(banner()).toBeEmptyDOMElement());
+    expect(selectedRow()).toBeUndefined();
+    expect(mock.calls.slice(exitAt).filter((c) => c.args?.id === "old")).toEqual([]);
+    await user.keyboard("x");
+    expect(screen.queryByRole("dialog", { name: /send/i })).toBeNull();
+    expect(cmds("send_draft", "draft_discard")).toEqual([]);
+  });
+
   it("0 on a draft that is gone shows the previous message", async () => {
     const { user } = renderApp(1400, nvim);
     await shellReady();

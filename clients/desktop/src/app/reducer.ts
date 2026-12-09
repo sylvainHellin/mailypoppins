@@ -92,7 +92,6 @@ import {
   emptyLoadable,
   emptyReader,
   expandable,
-  fileStem,
   filteredDrafts,
   filteredRows,
   isRunning,
@@ -1217,15 +1216,15 @@ function composeEmbedded(s: AppState, account: string, draftId: string, path: st
  * saved, once the draft's id no longer resolves (PERSO-382): a save that
  * broke the frontmatter drops the `id:` the listing knew the draft by, and
  * the watcher announces the file under its stem, as an invalid row. Null
- * while the id still resolves, when no row has the file's path or stem, or
- * when the selection is another draft.
+ * while the id still resolves, when no row has the file's path (a file stem
+ * can be another draft's id), or when the selection is another draft.
  */
 function renamedDraft(s: AppState, c: { account: string; draftId: string; path: string }): string | null {
   const list = s.messages.data;
   if (!draftsShown(s) || list?.account !== c.account || s.selection.account !== c.account) return null;
   const rows = draftItems(list);
   if (rows.some((d) => d.id === c.draftId)) return null;
-  const row = rows.find((d) => d.path === c.path) ?? rows.find((d) => d.id === fileStem(c.path));
+  const row = rows.find((d) => d.path === c.path);
   const sel = s.selection.draft;
   if (!row || (sel !== null && sel !== c.draftId && sel !== row.id)) return null;
   return row.id;
@@ -1261,7 +1260,9 @@ function composeExited(s: AppState, a: Extract<Action, { type: "compose_exited" 
       const path = draftItems(next.messages.data).find((d) => d.id === a.draftId)?.path ?? c.path;
       next = { ...staleListIf(next, (acct, m) => acct === a.account && m === "drafts"), draftFollow: { account: a.account, path } };
     }
-    const composeShown = s.composeShown === key && selected ? null : s.composeShown;
+    // The file is gone and nothing else is selected: no summary to show.
+    const gone = inDrafts && next.selection.draft === null && !draftItems(next.messages.data).some((d) => d.id === a.draftId || d.path === c.path);
+    const composeShown = s.composeShown === key && (selected || gone) ? null : s.composeShown;
     return toList({ ...next, compose, composeShown });
   }
   const status: ComposeSession["status"] =
