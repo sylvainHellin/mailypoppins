@@ -341,29 +341,81 @@
   };
 
   /**
-   * One daemon event that stales the inbox's counts and listing, as a
-   * flag change elsewhere would: resolves when the refetches it caused are
-   * answered and committed and nothing moved for `quietMs`, with the time
-   * from the event to the frame after the last commit.
+   * One daemon event after a flag change elsewhere, as another client
+   * reading or unreading a message: flips `seen` on the inbox row below the
+   * cursor (above it on the last row) in the fixture, emits the
+   * `state.invalidate` the daemon would, and resolves at the frame after the
+   * DOM shows the change: the row's `aria-label` differs from before and the
+   * sidebar's inbox, when shown, names the fixture's new unread count.
+   * Called again on the same page, it flips the same row back. Counts in
+   * counting mode are taken at that frame.
    */
-  P.invalidate = (quietMs, timeoutMs) =>
-    new Promise((resolve) => {
+  P.invalidate = (timeoutMs) =>
+    new Promise((resolve, reject) => {
+      const order = P.rowOrder();
+      const curId = document.querySelector(`${ROW}${CURSOR}`)?.getAttribute("data-row-id") ?? null;
+      const ci = curId === null ? 0 : order.indexOf(curId);
+      const rowId = order[ci + 1 < order.length ? ci + 1 : ci - 1];
+      const rowEl = () => document.querySelector(`${ROW}[data-row-id="${rowId}"]`);
+      const before = rowEl()?.getAttribute("aria-label") ?? null;
+      if (rowId === undefined || rowId === curId || before === null) return reject(new Error(`invalidate: no row beside the cursor (${curId}) on screen`));
+      const shift = P.backend.mock.rowShift ?? 0;
+      const inbox = P.backend.mock.rows.work.inbox;
+      const row = inbox.find((r) => String(r.id + shift) === rowId);
+      if (!row) return reject(new Error(`invalidate: row ${rowId} is not in the fixture's inbox`));
+      // A new flags object: the app may hold the old one from its last listing.
+      row.flags = { ...row.flags, seen: !row.flags.seen };
+      const unread = inbox.reduce((n, r) => n + (r.flags.seen ? 0 : 1), 0);
+      const box = () => document.querySelector('[data-mailbox="work/inbox"]');
+      const boxLabel = box()?.getAttribute("aria-label") ?? null;
+      const wantBox = boxLabel === null ? null : `${unread} unread of `;
+      const state = () => {
+        const label = rowEl()?.getAttribute("aria-label") ?? null;
+        const b = box()?.getAttribute("aria-label") ?? null;
+        return { row: label !== null && label !== before, box: wantBox === null || (b !== null && b.includes(wantBox)), label, boxLabel: b };
+      };
       const t0 = now();
       const commits0 = P.commits;
       const started0 = P.calls.started;
-      let lastPaint = null;
-      P.onCommit = () => afterFrame((t) => (lastPaint = t));
+      let shown = null;
+      let timer;
+      const mo = new MutationObserver(() => {
+        if (shown !== null) return;
+        const s = state();
+        if (!s.row || !s.box) return;
+        shown = now();
+        mo.disconnect();
+        afterFrame((t) => {
+          clearTimeout(timer);
+          resolve({
+            timedOut: false,
+            ms: t - t0,
+            domMs: shown - t0,
+            commits: P.commits - commits0,
+            renders: P.renders,
+            started: P.calls.started - started0,
+            calls: P.calls.log ? P.calls.log.slice() : [],
+            rowId,
+            seen: row.flags.seen,
+            unread,
+          });
+        });
+      });
+      mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label"] });
+      timer = setTimeout(() => {
+        mo.disconnect();
+        const s = state();
+        resolve({
+          timedOut: true,
+          rowId,
+          seen: row.flags.seen,
+          unread,
+          started: P.calls.started - started0,
+          commits: P.commits - commits0,
+          detail: `row ${rowId} now ${row.flags.seen ? "read" : "unread"}: label ${s.row ? "changed" : `unchanged (${JSON.stringify(s.label)})`}; sidebar ${s.box ? "shows" : "lacks"} "${wantBox}" (${JSON.stringify(s.boxLabel)})`,
+        });
+      }, timeoutMs);
       P.backend.emitEnvelope("state.invalidate", { resource: "mailbox:work/inbox", scope: { query: "counts" } });
-      const tick = () => {
-        const t = now();
-        const calls = P.calls.started - started0;
-        const settled = P.calls.inflight === 0 && t - Math.max(P.lastCommitAt, P.calls.lastEnd, t0) >= quietMs && (P.commits === commits0 || lastPaint !== null);
-        if (settled || t - t0 > timeoutMs) {
-          P.onCommit = null;
-          resolve({ timedOut: !settled, ms: (lastPaint ?? Math.max(P.calls.lastEnd, t0)) - t0, commits: P.commits - commits0, calls });
-        } else setTimeout(tick, 25);
-      };
-      setTimeout(tick, 25);
     });
 
   P.domNodes = () => document.getElementsByTagName("*").length;

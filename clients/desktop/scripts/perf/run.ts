@@ -137,6 +137,10 @@ type Wait = {
   from: string | null;
 };
 type Counted = { commits: number; renders: number; calls: [string, number][]; fixtureMs: number };
+/** `__perf.invalidate`: counts up to the frame that showed the change, or why none did. */
+type Invalidated =
+  | { timedOut: false; ms: number; domMs: number; commits: number; renders: number; started: number; calls: [string, number][] }
+  | { timedOut: true; started: number; commits: number; detail: string };
 type PerfMetrics = Record<string, number>;
 
 async function perfMetrics(page: Page): Promise<PerfMetrics> {
@@ -311,19 +315,17 @@ async function oneRun(
 
     for (let i = 0; i < plan.invalidations; i++) {
       await page.eval("__perf.count(true)");
-      const inv = await withTimeout(
-        page.eval<{ timedOut: boolean; ms: number; commits: number; calls: number }>(`__perf.invalidate(300, ${budget})`),
-        budget + 10_000,
-        "the invalidation",
-      );
-      const c = await page.eval<Counted>("__perf.count(false)");
-      if (inv.timedOut) throw new Error(`the list did not settle in ${budget} ms after a state.invalidate`);
+      const inv = await withTimeout(page.eval<Invalidated>(`__perf.invalidate(${budget})`), budget + 10_000, "the invalidation");
+      await page.eval("__perf.count(false)");
+      if (inv.timedOut) {
+        throw new Error(`the DOM did not show a state.invalidate's change in ${budget} ms (${inv.started} invoke(s) started, ${inv.commits} commit(s)): ${inv.detail}`);
+      }
       acc.add("invalidate.consistent", "ms", inv.ms);
       acc.add("invalidate.react_commits", "count", inv.commits);
-      acc.add("invalidate.react_renders", "count", c.renders);
-      acc.add("ipc.invokes_per_invalidate", "count", c.calls.length);
-      acc.add("ipc.bytes_per_invalidate", "B", c.calls.reduce((t, [, b]) => t + Math.max(0, b), 0));
-      tally(commands.invalidate, c.calls);
+      acc.add("invalidate.react_renders", "count", inv.renders);
+      acc.add("ipc.invokes_per_invalidate", "count", inv.calls.length);
+      acc.add("ipc.bytes_per_invalidate", "B", inv.calls.reduce((t, [, b]) => t + Math.max(0, b), 0));
+      tally(commands.invalidate, inv.calls);
       await page.eval("__perf.settle()");
     }
     acc.add("final.dom_nodes", "count", await page.eval<number>("__perf.domNodes()"));
@@ -524,6 +526,8 @@ async function main(): Promise<void> {
   writeFileSync(out, `${JSON.stringify(result, null, 2)}\n`);
   log(`${metrics.length} metrics, ${failures.length} failure(s), ${details.duration_s} s`);
   process.stdout.write(`${out}\n`);
+  // The result keeps what the failed runs measured; the exit status says they failed.
+  if (failures.length > 0) process.exitCode = 1;
 }
 
 main().catch((e) => {
