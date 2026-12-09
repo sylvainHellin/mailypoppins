@@ -19,10 +19,10 @@ function twelveHour(): boolean {
 }
 
 /**
- * The first date or time field under `root` the user left half typed, as the
- * sentence the dialog's alert shows, or null when every one is whole or empty.
+ * The first date or time field under `root` the user left half typed, with
+ * the sentence the dialog's alert shows, or null when every one is whole or empty.
  */
-export function incompleteDateTime(root: ParentNode | null): string | null {
+export function incompleteEntry(root: ParentNode | null): { input: HTMLInputElement; message: string } | null {
   const fields = root?.querySelectorAll<HTMLInputElement>('input[type="datetime-local"], input[type="date"]') ?? [];
   for (const el of fields) {
     if (el.disabled || !el.validity.badInput) continue;
@@ -32,7 +32,12 @@ export function incompleteDateTime(root: ParentNode | null): string | null {
         : twelveHour()
           ? "the day, the month, the year, the hour, the minutes and AM or PM"
           : "the day, the month, the year, the hour and the minutes";
-    return `${fieldName(el)} is incomplete: enter ${parts}`;
+    return { input: el, message: `${fieldName(el)} is incomplete: enter ${parts}` };
   }
   return null;
+}
+
+/** The sentence of {@link incompleteEntry}, or null. */
+export function incompleteDateTime(root: ParentNode | null): string | null {
+  return incompleteEntry(root)?.message ?? null;
 }

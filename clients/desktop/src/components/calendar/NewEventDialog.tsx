@@ -26,7 +26,7 @@ import { editIssue, submitEdit } from "@/app/eventChange";
 import { IMIP_PREFIX } from "@/app/calendar";
 import { describeRecurrence, NO_REPEAT, patternLabel, REPEAT_PATTERNS, repeatLabel, WEEKDAYS, type RepeatFields, type RepeatPattern } from "@/app/recurrence";
 import { AvailabilityGrid } from "@/components/calendar/AvailabilityGrid";
-import { incompleteDateTime } from "@/components/calendar/dateTimeCheck";
+import { incompleteDateTime, incompleteEntry } from "@/components/calendar/dateTimeCheck";
 import { useDispatch } from "@/app/store";
 import type { EventDialog, EventFields } from "@/app/state";
 
@@ -59,6 +59,12 @@ const REVEALS: Record<string, ProblemField[]> = {
   count: ["repeat"],
 };
 
+/** The field left typed only in part under `root`, by its `data-field`, and the sentence naming it. */
+function partialOf(root: HTMLFormElement | null): { field: string; message: string } | null {
+  const entry = incompleteEntry(root);
+  return entry ? { field: entry.input.dataset.field ?? "", message: entry.message } : null;
+}
+
 const SELECT =
   "h-8 rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -77,6 +83,10 @@ export function NewEventDialog({ dialog, onOpenChange }: NewEventDialogProps) {
   const [busy, setBusy] = useState(false);
   const [revealed, setRevealed] = useState<ReadonlySet<ProblemField>>(new Set());
   const [attempted, setAttempted] = useState(false);
+  // A date or time field left typed only in part (PERSO-387): its value reads
+  // empty, so the fields' own check can only say the start is missing; this
+  // names the field (its `data-field`) and the parts a whole entry has.
+  const [partial, setPartial] = useState<{ field: string; message: string } | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const open = dialog !== null;
@@ -87,7 +97,14 @@ export function NewEventDialog({ dialog, onOpenChange }: NewEventDialogProps) {
     setBusy(false);
     setRevealed(new Set());
     setAttempted(false);
+    setPartial(null);
   }, [dialog]);
+
+  // A change that completes the field, or swaps it for another (All day),
+  // takes its sentence away; the DOM holds the new field only after the render.
+  useEffect(() => {
+    setPartial((shown) => shown && partialOf(formRef.current));
+  }, [fields]);
 
   const chosen = calendars.find((c) => c.key === fields?.calendar) ?? null;
   const edit = dialog?.edit ?? null;
@@ -147,6 +164,7 @@ export function NewEventDialog({ dialog, onOpenChange }: NewEventDialogProps) {
   };
 
   const onBlur = (e: FocusEvent<HTMLFormElement>) => {
+    setPartial(partialOf(formRef.current));
     const target = e.target as HTMLElement;
     const reveals = REVEALS[target.dataset.field ?? (target.dataset.weekday ? "weekday" : "")];
     if (!reveals || reveals.every((f) => revealed.has(f))) return;
@@ -179,7 +197,7 @@ export function NewEventDialog({ dialog, onOpenChange }: NewEventDialogProps) {
       {content}
     </div>
   );
-  const invalid = (name: string) => (shown?.field === name ? true : undefined);
+  const invalid = (name: string) => (shown?.field === name || partial?.field === name ? true : undefined);
   const input = (name: TextField, extra: ComponentProps<typeof Input> = {}) => (
     <Input
       id={`${id}-${name}`}
@@ -498,7 +516,7 @@ export function NewEventDialog({ dialog, onOpenChange }: NewEventDialogProps) {
             )}
           </div>
           <p role="alert" data-slot="event-error" className={`min-h-5 text-sm ${error ? "text-destructive" : "text-warning"}`}>
-            {error ?? shown?.message ?? null}
+            {error ?? partial?.message ?? shown?.message ?? null}
           </p>
           <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>

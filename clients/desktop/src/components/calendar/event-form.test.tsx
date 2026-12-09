@@ -200,6 +200,18 @@ describe("the event form", () => {
     expect(callsOf("event_create")).toEqual([]);
   });
 
+  it("names a timed Start typed only in part as soon as the field is left, though Create is already disabled (PERSO-387)", async () => {
+    const { user, dialog } = await openForm();
+    await user.type(within(dialog).getByLabelText("Title"), "Offsite");
+    const start = within(dialog).getByLabelText("Start");
+    await user.click(start);
+    halfTyped(start);
+    await user.tab();
+    expect(alertOf(dialog)).toHaveTextContent(/^Start is incomplete: enter the day, the month, the year, the hour/);
+    expect(start).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog).getByRole("button", { name: /Create event/ })).toBeDisabled();
+  });
+
   it("a create the daemon restarted under opens the form again with Retry", async () => {
     const { user, dialog } = await openForm();
     await user.type(within(dialog).getByLabelText("Title"), "Kick-off");
