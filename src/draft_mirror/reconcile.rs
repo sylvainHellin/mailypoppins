@@ -424,6 +424,58 @@ fn promoting_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.mp-promoting"))
 }
 
+/// Bring back every conflict copy a crash left held by [`promote`]
+/// ([`promoting_path`]): it is the user's text, so it goes back to its name
+/// when that is free, is dropped only when the file there holds the same
+/// bytes, and otherwise is kept as a conflict copy of that file (or, when
+/// that file does not parse as a draft, at the first free name beside it).
+fn recover_promoting(account: &str) -> Result<()> {
+    let dir = crate::config::drafts_dir(account);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(visible) = name
+            .strip_prefix('.')
+            .and_then(|n| n.strip_suffix(".mp-promoting"))
+            .filter(|n| !n.is_empty())
+        else {
+            continue;
+        };
+        let held = entry.path();
+        let path = dir.join(visible);
+        match std::fs::hard_link(&held, &path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let same = std::fs::read(&held).ok() == std::fs::read(&path).ok();
+                if !same {
+                    let kept = match LocalDraft::read(path.clone()) {
+                        Some(there) => {
+                            let id = crate::store::drafts::new_id();
+                            crate::draft::mark_conflict_copy(&held, &id, &there.id)?;
+                            place_new(&held, &conflict_path(&there))?
+                        }
+                        None => place_new(&held, &path)?,
+                    };
+                    warn!(
+                        "[drafts] {} was saved again while a crash held its earlier text; \
+                         that text is kept in {}",
+                        path.display(),
+                        kept.display()
+                    );
+                    continue;
+                }
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("bringing back {}", held.display()));
+            }
+        }
+        std::fs::remove_file(&held).with_context(|| format!("removing {}", held.display()))?;
+    }
+    Ok(())
+}
+
 /// Move the copy [`promote`] held at `held` back to `path`, unless a save
 /// made since wrote a new file there: that save is the newer text of the
 /// same copy, and the held one goes as a save's old version would.
@@ -476,6 +528,7 @@ pub async fn reconcile<F: DraftsFolder>(
         return Ok(report);
     }
     let account = mirror.account.name.clone();
+    recover_promoting(&account)?;
     let mailbox = drafts_mailbox(mirror.store, mirror.account);
     let info = folder.select(&mailbox).await?;
     let copies: Vec<Copy> = folder.heads().await?.iter().map(Copy::of).collect();

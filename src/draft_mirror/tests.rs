@@ -1062,6 +1062,47 @@ fn a_conflict_copy_whose_original_stays_is_still_a_conflict() {
     assert!(fx.row(&copy_id).is_none(), "never pushed");
 }
 
+/// A conflict copy a crash left taken aside for its promotion, as
+/// `.<name>.mp-promoting`, is the user's text: the next reconcile puts it
+/// back at its name when that is free, and keeps it as a conflict copy of the
+/// file there when a save took the name meanwhile (PERSO-395).
+#[test]
+fn a_conflict_copy_a_crash_left_taken_aside_is_brought_back() {
+    for taken in [false, true] {
+        let fx = Fixture::new();
+        let mut folder = FakeFolder::default();
+        let (_, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+        let held = copy_path.with_file_name(".angebot.conflict.md.mp-promoting");
+        std::fs::rename(&copy_path, &held).unwrap();
+        if taken {
+            let newer = std::fs::read_to_string(&held)
+                .unwrap()
+                .replace("Local text", "Newer text");
+            std::fs::write(&copy_path, newer).unwrap();
+        }
+
+        reconciled(&fx, &mut folder);
+        assert!(!held.exists(), "taken = {taken}: still aside");
+        let (_, copies) = drafts_and_copies();
+        let at_name = find_local("tum", &copy_id).expect("the copy is at its name");
+        assert_eq!(at_name.path, copy_path);
+        assert_eq!(at_name.draft.frontmatter.conflict_of.as_deref(), Some("d1"));
+        if taken {
+            assert!(at_name.draft.body_markdown.contains("Newer text"));
+            assert!(
+                copies
+                    .iter()
+                    .any(|(of, body)| *of == copy_id && body.contains("Local text")),
+                "the held text is a conflict copy of the save: {copies:?}"
+            );
+            assert_eq!(copies.len(), 2, "{copies:?}");
+        } else {
+            assert!(at_name.draft.body_markdown.contains("Local text"));
+            assert_eq!(copies.len(), 1, "{copies:?}");
+        }
+    }
+}
+
 /// A save to a conflict copy that lands while the copy is being promoted is
 /// kept, and the next scan promotes the saved text (PERSO-395).
 #[test]
