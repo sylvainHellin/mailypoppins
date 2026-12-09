@@ -2105,6 +2105,8 @@ A draft row of the snapshot, a `draft.changed` payload and a `draft.list` row ga
 A draft file may carry `server_message_id`, the `Message-ID` of its server copies, and `conflict_of`, the id of the draft a conflict copy was split from; both are optional, and a draft without them parses unchanged.
 The bootstrap fixture's round-trip snapshot carries a `server` member; the committed fixture's draft row still predates it and decodes with none.
 
+PERSO-395 (the promotion of a conflict copy whose draft went) added one optional frontmatter key, additively: `replaces`, the id of the draft a promoted conflict copy took the place of; a draft without it parses unchanged.
+
 PERSO-200 (the server calendar, phase 1) added five methods, one lifecycle kind and one member, all additively; no field was renamed, none was dropped, and no command's output moved.
 `calendar.list`, `calendar.view` and `event.get` are queries, `calendar.set_visibility` a command and `event.respond` an operation, with the shapes of [The server calendar](#the-server-calendar) and the types of `mp_protocol::calendar`; `calendar.changed` `{account}` (`mp_protocol::calendar::CalendarChanged`) is the lifecycle kind, and `message.invite` gained `event_id` on an account with a calendar backend.
 `calendar.rebuild` on an account with a backend also resyncs its server cache and reports it under the new `server` member; on any other account it is unchanged, and so is `calendar.rsvp`.

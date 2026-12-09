@@ -978,6 +978,70 @@ fn a_conflict_copy_whose_original_left_the_server_is_promoted_and_pushed() {
     assert!(String::from_utf8_lossy(&folder.live()[0].raw).contains("Local text"));
 }
 
+/// The drafts of the account that are no conflict copy, by id, and its
+/// conflict copies as (`conflict_of`, body).
+fn drafts_and_copies() -> (Vec<String>, Vec<(String, String)>) {
+    let mut active = Vec::new();
+    let mut copies = Vec::new();
+    for local in local_drafts("tum") {
+        match local.draft.frontmatter.conflict_of {
+            Some(of) => copies.push((of, local.draft.body_markdown)),
+            None => active.push(local.id),
+        }
+    }
+    (active, copies)
+}
+
+/// The original a conflict copy was promoted over, retired because its copy
+/// went, comes back as a conflict copy of the promoted draft when another
+/// machine pushes it again (PERSO-395): one draft stays active, the text of
+/// neither is lost, and the returning copy leaves the server.
+#[test]
+fn a_returning_original_of_a_promoted_copy_comes_back_as_its_conflict_copy() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, _, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    let mid = mid_of(&path);
+    let text = std::fs::read_to_string(&path).unwrap();
+    folder.remove(folder.live()[0].uid);
+    reconciled(&fx, &mut folder);
+    assert_eq!(reconciled(&fx, &mut folder).promoted, 1);
+    let promoted = find_local("tum", &copy_id).unwrap();
+    assert_eq!(promoted.draft.frontmatter.replaces.as_deref(), Some("d1"));
+    block_on(push::push(&fx.mirror(9001), &mut folder, &copy_id)).unwrap();
+
+    folder.put(&server_copy_of(
+        &text.replace("Server text", "Pushed again"),
+        &mid,
+    ));
+    let report = reconciled(&fx, &mut folder);
+    let (active, copies) = drafts_and_copies();
+    assert_eq!(
+        active,
+        vec![copy_id.clone()],
+        "one active draft: {report:?}"
+    );
+    assert_promoted(&path, &copy_id);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(
+        copies[0].0, copy_id,
+        "a conflict copy of the promoted draft"
+    );
+    assert!(copies[0].1.contains("Pushed again"), "{copies:?}");
+    assert!(
+        fx.row("d1").is_none(),
+        "the original is no draft of its own"
+    );
+    assert_eq!(folder.live().len(), 1, "{:?}", folder.log);
+    assert!(String::from_utf8_lossy(&folder.live()[0].raw).contains("Local text"));
+    reconciled(&fx, &mut folder);
+    assert_eq!(
+        drafts_and_copies(),
+        (active, copies),
+        "a second pass keeps it so"
+    );
+}
+
 /// A conflict copy whose original is still a draft stays a conflict under
 /// its own name and is never pushed, however often the reconcile and the
 /// drain's scan run (PERSO-395).
@@ -3336,6 +3400,54 @@ fn a_graph_conflict_copy_whose_original_went_is_promoted_and_pushed() {
             graph.log
         );
     }
+}
+
+/// On Graph too, the original a conflict copy was promoted over comes back,
+/// when Outlook or the other machine puts it on the server again, as a
+/// conflict copy of the promoted draft, and its item goes (PERSO-395).
+#[test]
+fn a_graph_returning_original_of_a_promoted_copy_comes_back_as_its_conflict_copy() {
+    let fx = graph_fixture();
+    let path = fx.write("angebot", "d1", "", "Server text");
+    let mut graph = FakeGraph::default();
+    block_on(push::push(
+        &fx.mirror(1),
+        &mut on_graph(&fx.store, &mut graph),
+        "d1",
+    ))
+    .unwrap();
+    let mid = mid_of(&path);
+    let text = std::fs::read_to_string(&path).unwrap();
+    fx.write(
+        "angebot.conflict",
+        "d-copy",
+        "conflict_of: d1\n",
+        "Local text",
+    );
+    let id = graph.drafts()[0].id.clone();
+    graph.drop_item(&id);
+    graph_reconciled(&fx, &mut graph);
+    assert_eq!(graph_reconciled(&fx, &mut graph).promoted, 1);
+    block_on(push::push(
+        &fx.mirror(2),
+        &mut on_graph(&fx.store, &mut graph),
+        "d-copy",
+    ))
+    .unwrap();
+
+    graph.put(&server_copy_of(
+        &text.replace("Server text", "Pushed again"),
+        &mid,
+    ));
+    let report = graph_reconciled(&fx, &mut graph);
+    let (active, copies) = drafts_and_copies();
+    assert_eq!(active, vec!["d-copy".to_string()], "{report:?}");
+    assert_promoted(&path, "d-copy");
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(copies[0].0, "d-copy");
+    assert!(copies[0].1.contains("Pushed again"), "{copies:?}");
+    assert_eq!(graph.drafts().len(), 1, "{:?}", graph.log);
+    assert!(String::from_utf8_lossy(&graph.drafts()[0].raw).contains("Local text"));
 }
 
 fn graph_guard(

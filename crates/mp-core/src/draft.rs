@@ -469,10 +469,17 @@ pub fn mark_conflict_copy(path: &Path, id: &str, conflict_of: &str) -> Result<()
     )
 }
 
-/// Make the conflict copy at `path` a draft of its own (PERSO-395): its
-/// `conflict_of:` emptied, every other byte kept.
-pub fn clear_conflict_of(path: &Path) -> Result<()> {
-    rewrite_frontmatter_scalars_at(path, &[("conflict_of", FieldWrite::ClearIfPresent)])
+/// Make the conflict copy at `path` a draft of its own in place of the draft
+/// `replaces` it was split from (PERSO-395): its `conflict_of:` emptied and
+/// `replaces:` naming that draft, every other byte kept.
+pub fn promote_conflict_copy(path: &Path, replaces: &str) -> Result<()> {
+    rewrite_frontmatter_scalars_at(
+        path,
+        &[
+            ("conflict_of", FieldWrite::ClearIfPresent),
+            ("replaces", FieldWrite::Set(yaml_dq_escape(replaces))),
+        ],
+    )
 }
 
 /// A draft file's text with its `bcc:` emptied, for a carrier that must not
@@ -3119,6 +3126,7 @@ mod tests {
                 event: None,
                 server_message_id: None,
                 conflict_of: None,
+                replaces: None,
             },
             body_markdown: body.to_string(),
         }

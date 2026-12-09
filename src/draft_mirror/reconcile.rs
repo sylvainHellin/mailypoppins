@@ -332,7 +332,8 @@ fn promote(copy: &LocalDraft) -> Result<Option<PathBuf>> {
     let staging = staging_path(renamed.as_ref().unwrap_or(&copy.path));
     std::fs::write(&staging, &copy.bytes)
         .with_context(|| format!("copying {} aside", copy.path.display()))?;
-    crate::draft::clear_conflict_of(&staging)?;
+    let original = copy.draft.frontmatter.conflict_of.as_deref().unwrap_or("");
+    crate::draft::promote_conflict_copy(&staging, original)?;
     before_promote_takes();
     let held = promoting_path(&copy.path);
     if let Err(e) = std::fs::rename(&copy.path, &held) {
@@ -750,6 +751,18 @@ pub async fn reconcile<F: DraftsFolder>(
         });
         if let Some(returning) = returning {
             claimed.insert(copy.uid);
+            let successor = returning.id.as_deref().and_then(|id| {
+                local_drafts(&account).into_iter().find(|local| {
+                    local.draft.frontmatter.conflict_of.is_none()
+                        && local.draft.frontmatter.replaces.as_deref() == Some(id)
+                })
+            });
+            if let Some(successor) = successor {
+                if revive_as_conflict(mirror, returning, &successor, &raw, &mut report)? {
+                    doomed.push(copy.uid);
+                }
+                continue;
+            }
             if let Some(hash) = revive(mirror, returning, &raw, &mut report)? {
                 let id = returning.id.clone().unwrap_or_default();
                 record(mirror, &id, copy.uid, &at, hash, linked_mid(copy))?;
@@ -1505,6 +1518,52 @@ fn revive(
         back.display()
     );
     pull_into(mirror, &local, raw, false, None, report)
+}
+
+/// Bring back the draft `returning` as a conflict copy of `successor`, the
+/// conflict copy promoted over it when it was retired (its `replaces:` names
+/// it): the copy `raw` came back because another machine pushed the draft
+/// again, and a second active draft would be a twin of the promoted one. The
+/// retired file takes the copy's text, a fresh id and `conflict_of` naming
+/// `successor` in a name the watcher does not read, then goes beside
+/// `successor` under a conflict name. `true` when it landed, so the copy can
+/// go: its text is in the conflict copy.
+fn revive_as_conflict(
+    mirror: &Mirror<'_>,
+    returning: &Retired,
+    successor: &LocalDraft,
+    raw: &[u8],
+    report: &mut ReconcileReport,
+) -> Result<bool> {
+    let target = conflict_path(successor);
+    let held = staging_path(&target);
+    std::fs::copy(&returning.path, &held)
+        .with_context(|| format!("copying {} back", returning.path.display()))?;
+    let pulled = match LocalDraft::read(held.clone()) {
+        Some(local) => pull_into(mirror, &local, raw, false, None, report)?,
+        None => None,
+    };
+    if pulled.is_none() {
+        std::fs::remove_file(&held).ok();
+        return Ok(false);
+    }
+    crate::draft::mark_conflict_copy(&held, &crate::store::drafts::new_id(), &successor.id)?;
+    let back = place_new(&held, &target)?;
+    let companion = returning.path.with_extension("html");
+    if companion.exists() {
+        std::fs::rename(&companion, back.with_extension("html")).ok();
+    }
+    std::fs::remove_file(&returning.path)
+        .with_context(|| format!("removing {}", returning.path.display()))?;
+    warn!(
+        "[drafts] {}/{}: its copy came back after {} took its place; its text is kept in {}",
+        mirror.account.name,
+        returning.id.as_deref().unwrap_or_default(),
+        successor.id,
+        back.display()
+    );
+    report.conflicts += 1;
+    Ok(true)
 }
 
 /// Import a copy no file links to, `Some((id, hash))` with the id it was

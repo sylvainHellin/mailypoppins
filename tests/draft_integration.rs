@@ -989,6 +989,7 @@ fn test_validate_draft_missing_attachment_warning() {
             event: None,
             server_message_id: None,
             conflict_of: None,
+            replaces: None,
         },
         body_markdown: "Body".to_string(),
     };
@@ -1026,6 +1027,7 @@ fn test_validate_draft_existing_attachment_no_warning() {
             event: None,
             server_message_id: None,
             conflict_of: None,
+            replaces: None,
         },
         body_markdown: "Body".to_string(),
     };

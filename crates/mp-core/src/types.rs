@@ -413,6 +413,14 @@ pub struct EmailFrontmatter {
     /// its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict_of: Option<String>,
+    /// The `id:` of the draft this file replaced when it was promoted from
+    /// that draft's conflict copy (PERSO-395).
+    ///
+    /// Written when the draft went and its conflict copy became a draft of
+    /// its own: should the draft's server copy come back, it is brought back
+    /// as a conflict copy of this file rather than as a second draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
 }
 
 #[derive(Debug)]
@@ -584,6 +592,7 @@ mod tests {
             event: None,
             server_message_id: None,
             conflict_of: None,
+            replaces: None,
         };
         let yaml = serde_yaml::to_string(&fm).unwrap();
         let back: EmailFrontmatter = serde_yaml::from_str(&yaml).unwrap();

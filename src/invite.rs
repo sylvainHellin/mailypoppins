@@ -211,6 +211,7 @@ pub fn itip_built(
             event,
             server_message_id: None,
             conflict_of: None,
+            replaces: None,
         },
         body_markdown: message.body.clone(),
     };
