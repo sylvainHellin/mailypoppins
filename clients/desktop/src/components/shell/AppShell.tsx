@@ -1,38 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ComponentType } from "react";
 import { Shell } from "@/components/shell/Shell";
 import { ConnectingScreen } from "@/components/screens/ConnectingScreen";
 import { DaemonUnavailableScreen } from "@/components/screens/DaemonUnavailableScreen";
 import { VersionMismatchScreen } from "@/components/screens/VersionMismatchScreen";
-import { RestartDaemonDialog } from "@/components/screens/RestartDaemonDialog";
-import { CommandPalette } from "@/components/palette/CommandPalette";
-import { KeyHelp } from "@/components/palette/KeyHelp";
 import { PrefixPopup } from "@/components/palette/PrefixPopup";
-import { InterceptedLinksDialog } from "@/components/reader/InterceptedLinksDialog";
-import { ConfirmMutationDialog } from "@/components/mutations/ConfirmMutationDialog";
-import { MovePicker } from "@/components/mutations/MovePicker";
-import { ComposeWizard } from "@/components/compose/ComposeWizard";
-import { ComposeLeaveDialog } from "@/components/compose/ComposeLeaveDialog";
+import { lazyComponent, lazyOverlay, lazyView, usePreloadWhenIdle } from "@/components/shell/lazy";
 import { TerminalHost, TerminalSlotProvider } from "@/components/compose/TerminalHost";
-import { AttachmentsDialog } from "@/components/attachments/AttachmentsDialog";
-import { AccountPicker } from "@/components/sidebar/AccountPicker";
-import { FolderPicker } from "@/components/sidebar/FolderPicker";
-import { RsvpDialog } from "@/components/calendar/RsvpDialog";
-import { NewEventDialog } from "@/components/calendar/NewEventDialog";
-import { EventRemoveDialog } from "@/components/calendar/EventRemoveDialog";
-import { EventScopeDialog } from "@/components/calendar/EventScopeDialog";
-import { NewInvitationDialog } from "@/components/calendar/NewInvitationDialog";
-import { ServerSearchDialog } from "@/components/search/ServerSearchDialog";
-import { SignaturesDialog } from "@/components/signatures/SignaturesDialog";
-import { BlockSenderDialog } from "@/components/senders/BlockSenderDialog";
-import { BlockedSendersDialog } from "@/components/senders/BlockedSendersDialog";
-import { NotePromptDialog } from "@/components/notes/NotePromptDialog";
-import { NotesListDialog } from "@/components/notes/NotesListDialog";
 import { AgentHost, AgentSlotProvider } from "@/components/notes/AgentPanel";
-import { ActivityLogDialog } from "@/components/activity/ActivityLogDialog";
-import { PasswordDialog } from "@/components/settings/PasswordDialog";
-import { AccountWizard } from "@/components/settings/AccountWizard";
-import { DeviceCodeDialog } from "@/components/settings/DeviceCodeDialog";
-import { SetupScreen } from "@/components/screens/SetupScreen";
 import { MENU_ACTIONS, runDialog, useRunAction, type ListGeometry } from "@/app/actions";
 import { useCloseGuard } from "@/app/compose";
 import { useBoot, useDataSync, useVersionInfo } from "@/app/data";
@@ -47,6 +21,39 @@ import type { ActionId } from "@/keymap/catalog";
 import { useKeymap } from "@/keymap/useKeymap";
 import * as cmd from "@/lib/commands";
 import { asGuiError } from "@/lib/gui-types";
+
+// What the first screen does not show loads on demand (components/shell/lazy.tsx).
+const RestartDaemonDialog = lazyOverlay(() => import("@/components/screens/RestartDaemonDialog").then((m) => m.RestartDaemonDialog));
+const CommandPalette = lazyOverlay(() => import("@/components/palette/CommandPalette").then((m) => m.CommandPalette));
+const KeyHelp = lazyOverlay(() => import("@/components/palette/KeyHelp").then((m) => m.KeyHelp));
+const InterceptedLinksDialog = lazyOverlay(() => import("@/components/reader/InterceptedLinksDialog").then((m) => m.InterceptedLinksDialog));
+const ConfirmMutationDialog = lazyOverlay(() => import("@/components/mutations/ConfirmMutationDialog").then((m) => m.ConfirmMutationDialog));
+const MovePicker = lazyOverlay(() => import("@/components/mutations/MovePicker").then((m) => m.MovePicker));
+const ComposeWizard = lazyOverlay(() => import("@/components/compose/ComposeWizard").then((m) => m.ComposeWizard));
+const AttachmentsDialog = lazyOverlay(() => import("@/components/attachments/AttachmentsDialog").then((m) => m.AttachmentsDialog));
+const AccountPicker = lazyOverlay(() => import("@/components/sidebar/AccountPicker").then((m) => m.AccountPicker));
+const FolderPicker = lazyOverlay(() => import("@/components/sidebar/FolderPicker").then((m) => m.FolderPicker));
+const RsvpDialog = lazyOverlay(() => import("@/components/calendar/RsvpDialog").then((m) => m.RsvpDialog));
+const NewEventDialog = lazyOverlay(() => import("@/components/calendar/NewEventDialog").then((m) => m.NewEventDialog));
+const EventRemoveDialog = lazyOverlay(() => import("@/components/calendar/EventRemoveDialog").then((m) => m.EventRemoveDialog));
+const EventScopeDialog = lazyOverlay(() => import("@/components/calendar/EventScopeDialog").then((m) => m.EventScopeDialog));
+const NewInvitationDialog = lazyOverlay(() => import("@/components/calendar/NewInvitationDialog").then((m) => m.NewInvitationDialog));
+const ServerSearchDialog = lazyOverlay(() => import("@/components/search/ServerSearchDialog").then((m) => m.ServerSearchDialog));
+const SignaturesDialog = lazyOverlay(() => import("@/components/signatures/SignaturesDialog").then((m) => m.SignaturesDialog));
+const BlockSenderDialog = lazyOverlay(() => import("@/components/senders/BlockSenderDialog").then((m) => m.BlockSenderDialog));
+const BlockedSendersDialog = lazyOverlay(() => import("@/components/senders/BlockedSendersDialog").then((m) => m.BlockedSendersDialog));
+const NotePromptDialog = lazyOverlay(() => import("@/components/notes/NotePromptDialog").then((m) => m.NotePromptDialog));
+const NotesListDialog = lazyOverlay(() => import("@/components/notes/NotesListDialog").then((m) => m.NotesListDialog));
+const ActivityLogDialog = lazyOverlay(() => import("@/components/activity/ActivityLogDialog").then((m) => m.ActivityLogDialog));
+const PasswordDialog = lazyOverlay(() => import("@/components/settings/PasswordDialog").then((m) => m.PasswordDialog));
+const AccountWizard = lazyOverlay(() => import("@/components/settings/AccountWizard").then((m) => m.AccountWizard));
+const DeviceCodeDialog = lazyOverlay(() => import("@/components/settings/DeviceCodeDialog").then((m) => m.DeviceCodeDialog));
+const SetupScreen = lazyView(() => import("@/components/screens/SetupScreen").then((m) => m.SetupScreen));
+// It reads its overlay from the store; `open` only tells the wrapper when to load it.
+const ComposeLeaveDialog = lazyComponent<{ open: boolean }>(
+  () => import("@/components/compose/ComposeLeaveDialog").then((m) => m.ComposeLeaveDialog as ComponentType<{ open: boolean }>),
+  (p) => p.open,
+);
 
 /** The root: boot, loaders, keyboard, and the screen the connection calls for. */
 export function AppShell() {
@@ -71,6 +78,7 @@ export function AppShell() {
   useDataSync(s, dispatch);
   useKeymap(s, dispatch);
   useCloseGuard(s, dispatch);
+  usePreloadWhenIdle();
   const checkUpdates = useCallback(() => run("check_updates"), [run]);
   useUpdateEvents(dispatch, checkUpdates);
   const updateRows = useMemo(() => updatePaletteEntries(s.update), [s.update]);
@@ -163,7 +171,7 @@ export function AppShell() {
         <PasswordDialog dialog={s.overlay === "password" ? s.passwordDialog : null} onOpenChange={close} />
         <AccountWizard dialog={s.overlay === "account_wizard" ? s.accountWizard : null} onOpenChange={close} />
         <DeviceCodeDialog open={s.overlay === "device_code"} />
-        <ComposeLeaveDialog />
+        <ComposeLeaveDialog open={s.overlay === "compose_leave"} />
       </AgentSlotProvider>
     </TerminalSlotProvider>
   );

@@ -1,19 +1,24 @@
-import { CalendarView } from "@/components/calendar/CalendarView";
-import { ContactsView } from "@/components/contacts/ContactsView";
-import { SettingsView } from "@/components/settings/SettingsView";
+import { lazyView } from "@/components/shell/lazy";
+import { useFocusLoaded } from "@/components/views/focusLoaded";
 import type { View } from "@/app/state";
+
+// Each view is its own chunk (components/shell/lazy.tsx).
+const CalendarView = lazyView(() => import("@/components/calendar/CalendarView").then((m) => m.CalendarView));
+const ContactsView = lazyView(() => import("@/components/contacts/ContactsView").then((m) => m.ContactsView));
+const SettingsView = lazyView(() => import("@/components/settings/SettingsView").then((m) => m.SettingsView));
 
 /**
  * The full-pane view in place of the list and the reader. Each M4 unit swaps
  * its view's placeholder for its own component here.
  */
 export function ViewHost({ view }: { view: Exclude<View, "mail"> }) {
+  const onLoaded = useFocusLoaded();
   switch (view) {
     case "contacts":
-      return <ContactsView />;
+      return <ContactsView onLoaded={onLoaded} />;
     case "calendar":
-      return <CalendarView />;
+      return <CalendarView onLoaded={onLoaded} />;
     case "settings":
-      return <SettingsView />;
+      return <SettingsView onLoaded={onLoaded} />;
   }
 }

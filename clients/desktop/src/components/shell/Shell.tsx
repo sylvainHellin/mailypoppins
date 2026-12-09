@@ -3,7 +3,8 @@ import type { ListGeometry } from "@/app/actions";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { MessageListPane } from "@/components/list/MessageListPane";
-import { OutboxView } from "@/components/outbox/OutboxView";
+import { lazyView } from "@/components/shell/lazy";
+import { useFocusLoaded } from "@/components/views/focusLoaded";
 import { ReaderPane } from "@/components/reader/ReaderPane";
 import { NarrowBar } from "@/components/shell/NarrowBar";
 import { Splitter } from "@/components/shell/Splitter";
@@ -18,6 +19,9 @@ import { VIEW_TITLES } from "@/app/views";
 import { useAppState, useDispatch } from "@/app/store";
 import { listWidthFor, useWidth } from "@/app/layout";
 import { LIST_WIDTH_MIN, type Pane } from "@/app/state";
+
+// The outbox view is its own chunk (components/shell/lazy.tsx).
+const OutboxView = lazyView(() => import("@/components/outbox/OutboxView").then((m) => m.OutboxView));
 
 /**
  * Move DOM focus to the focused pane's roving item when the model asks. A
@@ -62,6 +66,7 @@ export function Shell({ listGeometry }: { listGeometry?: RefObject<ListGeometry 
   const s = useAppState();
   const dispatch = useDispatch();
   useFocusFollow(s.focus, s.focusSeq);
+  const onViewLoaded = useFocusLoaded();
   const [panesRef, paneWidth] = useWidth();
   const list = listWidthFor(s.prefs.listWidth, paneWidth);
   useLayoutEffect(() => {
@@ -114,7 +119,7 @@ export function Shell({ listGeometry }: { listGeometry?: RefObject<ListGeometry 
                 className="min-h-0 min-w-0 shrink-0"
                 style={narrow || !showReader ? { flex: "1 1 auto" } : { width: list.width }}
               >
-                {s.outboxView ? <OutboxView /> : <MessageListPane />}
+                {s.outboxView ? <OutboxView onLoaded={onViewLoaded} /> : <MessageListPane />}
               </div>
             ) : null}
             {!view && showList && showReader && !narrow ? (

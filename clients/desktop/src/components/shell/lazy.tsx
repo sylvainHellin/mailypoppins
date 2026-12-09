@@ -1,0 +1,117 @@
+// The dialogs, wizards and full-pane views the first screen does not show,
+// each in its own chunk (scripts/check-bundle.ts holds the first paint to its
+// budget). A lazy component takes the props of the one it stands for, so its
+// call site does not change: closed and not yet loaded it renders nothing;
+// opened before its chunk arrives it holds the keys typed meanwhile
+// (keyHold.ts) and renders the component once it loads; loaded, it renders
+// the component always, open or closed, as an eager import did, so the close
+// and the return of the focus stay the component's own.
+//
+// Every chunk loads once the app is idle after its first paint
+// (`usePreloadWhenIdle`): the files are local in the app bundle, so a key
+// normally finds its dialog loaded and opens it in the same frame.
+
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { holdKeys, type Hold } from "@/components/shell/keyHold";
+
+type Chunk = { start: () => Promise<unknown>; loaded: () => boolean };
+const chunks: Chunk[] = [];
+
+/** How many lazy chunks have not loaded yet. */
+export function unloadedChunks(): number {
+  return chunks.filter((c) => !c.loaded()).length;
+}
+
+/** Start every lazy chunk's load; resolves once all have loaded. */
+export function preloadLazy(): Promise<unknown> {
+  return Promise.all(chunks.map((c) => c.start().catch(() => undefined)));
+}
+
+type Shown = { onLoaded?: () => void };
+
+/**
+ * `load` resolves to the component; `isOpen` reads from its props whether it
+ * is shown. Escape typed while it loads closes it through its `onOpenChange`.
+ */
+export function lazyComponent<P extends object>(
+  load: () => Promise<ComponentType<P>>,
+  isOpen: (props: P) => boolean,
+): ComponentType<P & Shown> {
+  let component: ComponentType<P> | null = null;
+  let loading: Promise<ComponentType<P>> | null = null;
+  const start = () =>
+    (loading ??= load().then(
+      (c) => (component = c),
+      (e: unknown) => {
+        loading = null;
+        throw e;
+      },
+    ));
+  chunks.push({ start, loaded: () => component !== null });
+
+  function Lazy({ onLoaded, ...rest }: P & Shown) {
+    const props = rest as P;
+    const open = isOpen(props);
+    const [, rerender] = useState(0);
+    const waiting = open && component === null;
+    const held = useRef<Hold | null>(null);
+    // Unmounted: whatever is still held or being replayed goes with it.
+    useEffect(() => () => held.current?.drop(), []);
+    useLayoutEffect(() => {
+      if (!waiting) return;
+      let live = true;
+      const cancel = (props as { onOpenChange?: (open: boolean) => void }).onOpenChange;
+      const hold = holdKeys(cancel ? () => cancel(false) : undefined);
+      held.current = hold;
+      start().then(
+        () => {
+          if (!live) return hold.drop();
+          rerender((n) => n + 1);
+          hold.release(() => onLoaded?.());
+        },
+        () => hold.drop(),
+      );
+      // Closed or unmounted while loading: the keys go. Loaded, `waiting`
+      // turns false and the release carries on past this cleanup.
+      return () => {
+        if (component !== null) return;
+        live = false;
+        hold.drop();
+      };
+      // One hold per opening; the props it reads are the opening's.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [waiting]);
+    const Component = component;
+    return Component ? <Component {...props} /> : null;
+  }
+  Lazy.displayName = "Lazy";
+  return Lazy;
+}
+
+/** A dialog whose props say it is shown with `open`, `dialog` or `prompt`. */
+export function lazyOverlay<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P & Shown> {
+  return lazyComponent(load, (p) => {
+    const q = p as { open?: boolean; dialog?: unknown; prompt?: unknown };
+    return Boolean(q.open ?? q.dialog ?? q.prompt);
+  });
+}
+
+/** A component shown whenever it is rendered, such as a full-pane view. */
+export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P & Shown> {
+  return lazyComponent(load, () => true);
+}
+
+/** Load every lazy chunk once the app has painted and gone idle. */
+export function usePreloadWhenIdle(): void {
+  useEffect(() => {
+    let cancelled = false;
+    const idle = (run: () => void) =>
+      typeof window.requestIdleCallback === "function" ? window.requestIdleCallback(run, { timeout: 2000 }) : window.setTimeout(run, 50);
+    // A timeout after the paint the effect follows, then the next idle period.
+    const timer = window.setTimeout(() => idle(() => !cancelled && void preloadLazy()), 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+}
