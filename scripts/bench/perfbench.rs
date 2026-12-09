@@ -245,8 +245,8 @@ fn children_cpu_ms() -> f64 {
     tv(usage.ru_utime) + tv(usage.ru_stime)
 }
 
-/// `scripts/bench/noisy.txt`: one `name` or `name@scale` per line, `#`
-/// comments allowed.
+/// `scripts/bench/noisy.txt`: one `name` or `name@scale` per line, where
+/// `name` may hold one `*` (`*.latency`, `cold_start.*`); `#` comments allowed.
 fn read_noisy(path: Option<&Path>) -> Result<Vec<String>> {
     let Some(path) = path else {
         return Ok(Vec::new());
@@ -261,9 +261,18 @@ fn read_noisy(path: Option<&Path>) -> Result<Vec<String>> {
 }
 
 fn is_noisy(noisy: &[String], m: &Metric) -> bool {
-    noisy
-        .iter()
-        .any(|n| *n == m.name || *n == format!("{}@{}", m.name, m.scale))
+    let name_matches = |pat: &str| match pat.split_once('*') {
+        Some((pre, suf)) => {
+            m.name.len() >= pre.len() + suf.len()
+                && m.name.starts_with(pre)
+                && m.name.ends_with(suf)
+        }
+        None => pat == m.name,
+    };
+    noisy.iter().any(|n| match n.split_once('@') {
+        Some((pat, scale)) => scale == m.scale && name_matches(pat),
+        None => name_matches(n),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -828,21 +837,21 @@ fn measure(
         bail!("{label}: {method} refused: {e}");
     }
     let runs = runs_for(ms(warm.elapsed));
-    let mut samples = Vec::with_capacity(runs);
+    let (mut samples, mut cpus) = (Vec::with_capacity(runs), Vec::with_capacity(runs));
     let mut last = warm;
-    let cpu0 = daemon_cpu_ms()?;
     for _ in 0..runs {
+        let cpu0 = daemon_cpu_ms()?;
         last = wire.call(method, params.clone())?;
+        cpus.push(daemon_cpu_ms()? - cpu0);
         samples.push(ms(last.elapsed));
     }
-    let cpu = (daemon_cpu_ms()? - cpu0) / runs as f64;
     metrics.push(dist(
         &format!("daemon.{label}.latency"),
         scale,
         "ms",
         &samples,
     ));
-    metrics.push(value(&format!("daemon.{label}.cpu"), scale, "ms", cpu));
+    metrics.push(dist(&format!("daemon.{label}.cpu"), scale, "ms", &cpus));
     metrics.push(value(
         &format!("daemon.{label}.req_bytes"),
         scale,
@@ -871,17 +880,17 @@ fn measure_stream(
 ) -> Result<()> {
     let warm = wire.stream(method, chunk, params.clone())?;
     let runs = runs_for(ms(warm.elapsed));
-    let (mut done, mut first) = (Vec::new(), Vec::new());
+    let (mut done, mut first, mut cpus) = (Vec::new(), Vec::new(), Vec::new());
     let mut last = warm;
-    let cpu0 = daemon_cpu_ms()?;
     for _ in 0..runs {
+        let cpu0 = daemon_cpu_ms()?;
         last = wire.stream(method, chunk, params.clone())?;
+        cpus.push(daemon_cpu_ms()? - cpu0);
         done.push(ms(last.elapsed));
         first.push(ms(last.ttfc.unwrap_or(last.elapsed)));
     }
-    let cpu = (daemon_cpu_ms()? - cpu0) / runs as f64;
     metrics.push(dist(&format!("daemon.{label}.latency"), scale, "ms", &done));
-    metrics.push(value(&format!("daemon.{label}.cpu"), scale, "ms", cpu));
+    metrics.push(dist(&format!("daemon.{label}.cpu"), scale, "ms", &cpus));
     metrics.push(dist(&format!("daemon.{label}.ttfc"), scale, "ms", &first));
     metrics.push(value(
         &format!("daemon.{label}.rows"),
@@ -1064,20 +1073,20 @@ fn cli(mp: &Path, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) -> Resu
     };
     for (label, args) in &commands {
         invoke(args, true)?;
-        let mut samples = Vec::with_capacity(CLI_RUNS);
-        let (own0, daemon0) = (children_cpu_ms(), daemon_cpu_ms()?);
+        let (mut samples, mut own, mut daemon) = (Vec::new(), Vec::new(), Vec::new());
         for _ in 0..CLI_RUNS {
+            let (own0, daemon0) = (children_cpu_ms(), daemon_cpu_ms()?);
             samples.push(ms(invoke(args, false)?));
+            own.push(children_cpu_ms() - own0);
+            daemon.push(daemon_cpu_ms()? - daemon0);
         }
-        let own = (children_cpu_ms() - own0) / CLI_RUNS as f64;
-        let daemon = (daemon_cpu_ms()? - daemon0) / CLI_RUNS as f64;
         metrics.push(dist(&format!("cli.{label}.wall"), scale, "ms", &samples));
-        metrics.push(value(&format!("cli.{label}.cpu"), scale, "ms", own));
-        metrics.push(value(
+        metrics.push(dist(&format!("cli.{label}.cpu"), scale, "ms", &own));
+        metrics.push(dist(
             &format!("cli.{label}.daemon_cpu"),
             scale,
             "ms",
-            daemon,
+            &daemon,
         ));
     }
 
