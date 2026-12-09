@@ -83,7 +83,21 @@ struct Args {
     /// byte for byte the one it always was.
     #[arg(long)]
     threaded: bool,
+    /// Give every [`HTML_EVERY`]th message an HTML rendition of its body and
+    /// flag every [`FLAGGED_EVERY`]th, so a preview renders HTML and the
+    /// listing carries stars, the way a real mailbox does (the performance
+    /// campaign's fixture, `scripts/bench/`). Draws nothing from the
+    /// generator, so the plain text of every message is the same either way;
+    /// off, the fixture is byte for byte the one it always was.
+    #[arg(long)]
+    rich: bool,
 }
+
+/// Under `--rich`, one message in this many carries an HTML body.
+const HTML_EVERY: usize = 4;
+
+/// Under `--rich`, one message in this many is flagged.
+const FLAGGED_EVERY: usize = 13;
 
 /// How many `Bulk` messages one `--threaded` conversation holds: a root and
 /// the replies to it.
@@ -182,7 +196,7 @@ fn main() -> Result<()> {
         let (store, blobs) = (&entry.0, &entry.1);
         for n in 0..plan.count {
             let uid = n as i64 + 1;
-            let email = message(&mut rng, plan, n);
+            let email = message(&mut rng, plan, n, args.rich);
             // A reply carries the headers ingest threads on, and nothing else
             // of an RFC822 message: the body is the parsed one either way.
             let raw = (args.threaded && plan.mailbox == "Bulk" && n % THREAD_LENGTH != 0)
@@ -257,6 +271,11 @@ fn main() -> Result<()> {
             "  threaded:  alpha/Bulk in conversations of {THREAD_LENGTH}, one sent reply each"
         );
     }
+    if args.rich {
+        println!(
+            "  rich:      every {HTML_EVERY}th message has an HTML body, every {FLAGGED_EVERY}th is flagged"
+        );
+    }
     println!("  build:     {:.2} s", elapsed.as_secs_f64());
     println!(
         "  store:     {bytes} bytes ({:.1} MiB)",
@@ -304,7 +323,7 @@ server = "Archive"
 
 /// One generated message. Everything about it is a function of the plan and
 /// the sequence number, so the same call produces the same message forever.
-fn message(rng: &mut Lcg, plan: &Plan, n: usize) -> FetchedEmail {
+fn message(rng: &mut Lcg, plan: &Plan, n: usize, rich: bool) -> FetchedEmail {
     let seq = n + 1;
     let subject = format!("{} {} {seq}", title(rng.pick(&WORDS)), rng.pick(&WORDS));
     let mut body = String::new();
@@ -321,6 +340,9 @@ fn message(rng: &mut Lcg, plan: &Plan, n: usize) -> FetchedEmail {
     }
 
     let attach = seq.is_multiple_of(17);
+    let html_body = (rich && seq.is_multiple_of(HTML_EVERY)).then(|| html_of(&subject, &body));
+    let mut flags = MessageFlags::seen(seq.is_multiple_of(3));
+    flags.flagged = rich && seq.is_multiple_of(FLAGGED_EVERY);
     FetchedEmail {
         from: format!("Sender {seq} <sender{seq}@fixture.invalid>"),
         to: format!("{}@fixture.invalid", plan.account),
@@ -332,7 +354,7 @@ fn message(rng: &mut Lcg, plan: &Plan, n: usize) -> FetchedEmail {
         subject,
         date: date_of(n),
         body_text: body,
-        html_body: None,
+        html_body,
         has_attachments: attach,
         server_has_attachments: None,
         message_id: Some(format!(
@@ -349,10 +371,39 @@ fn message(rng: &mut Lcg, plan: &Plan, n: usize) -> FetchedEmail {
         } else {
             Vec::new()
         },
-        flags: MessageFlags::seen(seq.is_multiple_of(3)),
+        flags,
         calendar_ics: None,
         event: None,
     }
+}
+
+/// The `--rich` HTML rendition of a plain body: a newsletter-shaped document
+/// with a style block, a table and one paragraph per plain paragraph, so the
+/// preview's HTML-to-text path has markup to walk.
+fn html_of(subject: &str, body: &str) -> String {
+    let mut html = format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>{subject}</title>\
+         <style>body{{font-family:sans-serif}} td{{padding:4px}} .muted{{color:#888}}</style>\
+         </head><body><table width=\"100%\"><tr><td><h1>{subject}</h1></td></tr>"
+    );
+    for paragraph in body.split("\n\n").filter(|p| !p.trim().is_empty()) {
+        html.push_str("<tr><td><p>");
+        for (i, word) in paragraph.split_whitespace().enumerate() {
+            if i % 7 == 3 {
+                html.push_str(&format!(
+                    "<a href=\"https://fixture.invalid/{word}\">{word}</a> "
+                ));
+            } else if i % 5 == 1 {
+                html.push_str(&format!("<b>{word}</b> "));
+            } else {
+                html.push_str(word);
+                html.push(' ');
+            }
+        }
+        html.push_str("</p></td></tr>");
+    }
+    html.push_str("<tr><td class=\"muted\">You receive this because you are on the fixture list.</td></tr></table></body></html>");
+    html
 }
 
 /// The `Message-ID` of the root of the `--threaded` conversation `Bulk`
