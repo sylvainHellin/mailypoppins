@@ -1,0 +1,3 @@
+# Metrics whose p50 moved by more than 10% between baseline runs of the same
+# code: `name` (every scale) or `name@scale`, one per line. They are flagged
+# `noisy` in the result file and never reported as moved by compare.sh.

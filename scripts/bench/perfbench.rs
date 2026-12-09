@@ -26,7 +26,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -201,6 +201,48 @@ fn round(v: f64) -> f64 {
 
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
+}
+
+// CPU time beside every wall time: on a shared machine the wall time of a call
+// moves with the load of its neighbours, the CPU it burns much less.
+
+/// The daemon under measurement, whose CPU clock the metrics read; the TUI
+/// child learns it from `PERFBENCH_DAEMON_PID`.
+static DAEMON_PID: AtomicU32 = AtomicU32::new(0);
+
+fn clock_ms(clock: libc::clockid_t) -> Result<f64> {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec.
+    if unsafe { libc::clock_gettime(clock, &mut ts) } != 0 {
+        bail!("clock_gettime: {}", std::io::Error::last_os_error());
+    }
+    Ok(ts.tv_sec as f64 * 1000.0 + ts.tv_nsec as f64 / 1e6)
+}
+
+/// CPU time the daemon has used, every thread and exited ones included, in
+/// ms: its process CPU clock, exact to the nanosecond.
+fn daemon_cpu_ms() -> Result<f64> {
+    let pid = DAEMON_PID.load(Ordering::SeqCst);
+    let mut clock: libc::clockid_t = 0;
+    // SAFETY: `clock` is a valid, writable clockid_t.
+    let rc = unsafe { libc::clock_getcpuclockid(pid as libc::pid_t, &mut clock) };
+    if pid == 0 || rc != 0 {
+        bail!("no CPU clock for the daemon (pid {pid}, error {rc})");
+    }
+    clock_ms(clock)
+}
+
+/// CPU time of this process's children that have been waited for, in ms.
+fn children_cpu_ms() -> f64 {
+    // SAFETY: an all-zero rusage is valid, and `usage` is writable.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: as above; RUSAGE_CHILDREN is a valid target.
+    unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) };
+    let tv = |t: libc::timeval| t.tv_sec as f64 * 1000.0 + t.tv_usec as f64 / 1000.0;
+    tv(usage.ru_utime) + tv(usage.ru_stime)
 }
 
 /// `scripts/bench/noisy.txt`: one `name` or `name@scale` per line, `#`
@@ -676,6 +718,7 @@ fn run(
         cold_start(mp, &paths, scale, &mut metrics)?;
 
         let mut daemon = Daemon::spawn(mp, &paths)?;
+        DAEMON_PID.store(daemon.child.id(), Ordering::SeqCst);
         let mut wire = daemon.handshake(Duration::from_secs(60))?;
         for account in ["alpha", "beta"] {
             until_ok(
@@ -787,16 +830,19 @@ fn measure(
     let runs = runs_for(ms(warm.elapsed));
     let mut samples = Vec::with_capacity(runs);
     let mut last = warm;
+    let cpu0 = daemon_cpu_ms()?;
     for _ in 0..runs {
         last = wire.call(method, params.clone())?;
         samples.push(ms(last.elapsed));
     }
+    let cpu = (daemon_cpu_ms()? - cpu0) / runs as f64;
     metrics.push(dist(
         &format!("daemon.{label}.latency"),
         scale,
         "ms",
         &samples,
     ));
+    metrics.push(value(&format!("daemon.{label}.cpu"), scale, "ms", cpu));
     metrics.push(value(
         &format!("daemon.{label}.req_bytes"),
         scale,
@@ -827,12 +873,15 @@ fn measure_stream(
     let runs = runs_for(ms(warm.elapsed));
     let (mut done, mut first) = (Vec::new(), Vec::new());
     let mut last = warm;
+    let cpu0 = daemon_cpu_ms()?;
     for _ in 0..runs {
         last = wire.stream(method, chunk, params.clone())?;
         done.push(ms(last.elapsed));
         first.push(ms(last.ttfc.unwrap_or(last.elapsed)));
     }
+    let cpu = (daemon_cpu_ms()? - cpu0) / runs as f64;
     metrics.push(dist(&format!("daemon.{label}.latency"), scale, "ms", &done));
+    metrics.push(value(&format!("daemon.{label}.cpu"), scale, "ms", cpu));
     metrics.push(dist(&format!("daemon.{label}.ttfc"), scale, "ms", &first));
     metrics.push(value(
         &format!("daemon.{label}.rows"),
@@ -1016,10 +1065,20 @@ fn cli(mp: &Path, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) -> Resu
     for (label, args) in &commands {
         invoke(args, true)?;
         let mut samples = Vec::with_capacity(CLI_RUNS);
+        let (own0, daemon0) = (children_cpu_ms(), daemon_cpu_ms()?);
         for _ in 0..CLI_RUNS {
             samples.push(ms(invoke(args, false)?));
         }
+        let own = (children_cpu_ms() - own0) / CLI_RUNS as f64;
+        let daemon = (daemon_cpu_ms()? - daemon0) / CLI_RUNS as f64;
         metrics.push(dist(&format!("cli.{label}.wall"), scale, "ms", &samples));
+        metrics.push(value(&format!("cli.{label}.cpu"), scale, "ms", own));
+        metrics.push(value(
+            &format!("cli.{label}.daemon_cpu"),
+            scale,
+            "ms",
+            daemon,
+        ));
     }
 
     // Round trips: the proxy takes the socket's own path, so the CLI's
@@ -1195,6 +1254,10 @@ fn tui_pass(paths: &Paths, scale: &str, count: bool, metrics: &mut Vec<Metric>) 
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
     paths.env(&mut cmd);
+    cmd.env(
+        "PERFBENCH_DAEMON_PID",
+        DAEMON_PID.load(Ordering::SeqCst).to_string(),
+    );
     let out = cmd.output()?;
     if !out.status.success() {
         bail!("the TUI driver failed ({})", out.status);
@@ -1334,6 +1397,12 @@ mod tui {
 
     pub fn main(socket: &Path, count: bool, down: usize, up: usize) -> Result<()> {
         let began = Instant::now();
+        if let Some(pid) = std::env::var("PERFBENCH_DAEMON_PID")
+            .ok()
+            .and_then(|p| p.parse().ok())
+        {
+            DAEMON_PID.store(pid, Ordering::SeqCst);
+        }
         let root = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME unset"))?);
         let proxy = if count {
             let listen = root.join("proxy.sock");
@@ -1439,25 +1508,34 @@ mod tui {
             metrics.push(dist("tui.requests_per_move", scale, "requests", &requests));
             metrics.push(dist("tui.bytes_per_move", scale, "B", &bytes));
         } else {
+            // Per move, the CPU of this process and of the daemon together.
+            let mut cpus = Vec::with_capacity(down + up);
             let mut moves = |c: char, n: usize, app: &mut App| -> Result<Vec<f64>> {
                 let mut samples = Vec::with_capacity(n);
                 for _ in 0..n {
+                    let cpu0 = clock_ms(libc::CLOCK_PROCESS_CPUTIME_ID)? + daemon_cpu_ms()?;
                     let t = Instant::now();
                     press(app, c);
                     pump(app)?;
                     terminal.draw(|f| mp_tui::ui::view(app, f))?;
                     samples.push(ms(t.elapsed()));
+                    let cpu1 = clock_ms(libc::CLOCK_PROCESS_CPUTIME_ID)? + daemon_cpu_ms()?;
+                    cpus.push(cpu1 - cpu0);
                 }
                 Ok(samples)
             };
             let downs = moves('j', down, &mut app)?;
             let ups = moves('k', up, &mut app)?;
-            let mut draws = Vec::with_capacity(WARM_RUNS);
+            let (mut draws, mut draw_cpus) = (Vec::new(), Vec::new());
             for _ in 0..WARM_RUNS {
+                let cpu0 = clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)?;
                 let t = Instant::now();
                 terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
                 draws.push(ms(t.elapsed()));
+                draw_cpus.push(clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)? - cpu0);
             }
+            metrics.push(dist("tui.move.cpu", scale, "ms", &cpus));
+            metrics.push(dist("tui.draw_only.cpu", scale, "ms", &draw_cpus));
             metrics.push(value("tui.first_full_frame", scale, "ms", first_frame));
             metrics.push(value("tui.open_bulk", scale, "ms", open_bulk));
             metrics.push(value("tui.bulk_rows", scale, "rows", rows as f64));
