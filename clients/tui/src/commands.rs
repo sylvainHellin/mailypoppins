@@ -162,11 +162,7 @@ pub fn route(action: &Action) -> ActionRoute {
         }
         Action::SearchResultExport => ActionRoute::Daemon(&["message.materialise_eml"]),
         Action::SearchResultArchive => ActionRoute::Daemon(&["message.archive"]),
-        // A hit the store holds is the daemon's file; a server-only hit's
-        // markup is hardened here under the policy `config.get` serves.
-        Action::SearchResultOpenInBrowser => {
-            ActionRoute::Daemon(&["message.materialise_html", "config.get"])
-        }
+        Action::SearchResultOpenInBrowser => ActionRoute::Daemon(&["message.materialise_html"]),
         Action::OpenHtmlInBrowser(_) => {
             ActionRoute::ClientOnly("the system browser, over an already-materialised path")
         }
