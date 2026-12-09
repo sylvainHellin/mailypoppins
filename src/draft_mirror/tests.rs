@@ -1062,6 +1062,31 @@ fn a_bridge_draft_removed_by_hand_frees_its_conflict_copy() {
     assert_promoted(&path, "c1");
 }
 
+/// A conflict copy promoted when its original's Markdown was removed by hand
+/// and its HTML companion left takes a name of its own, never the stem whose
+/// stale `.html` a send would read as its body (PERSO-395).
+#[test]
+fn a_promoted_copy_never_takes_a_name_whose_html_is_left() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    let stale = path.with_extension("html");
+    std::fs::write(&stale, "<p>Old original</p>").unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(reconciled(&fx, &mut folder).promoted, 0, "missed once");
+    assert_eq!(reconciled(&fx, &mut folder).promoted, 1);
+    assert!(!copy_path.exists());
+    let promoted = find_local("tum", &copy_id).unwrap();
+    assert_eq!(promoted.path, path.with_file_name("angebot-2.md"));
+    assert_eq!(promoted.draft.frontmatter.conflict_of, None);
+    assert!(!promoted.path.with_extension("html").exists());
+    assert_eq!(
+        std::fs::read_to_string(&stale).unwrap(),
+        "<p>Old original</p>"
+    );
+}
+
 /// A conflict copy whose original is missing but not retired, as a file
 /// removed for a moment by an editor's save is, stays a conflict through the
 /// drain's scan and a reconcile (PERSO-395).

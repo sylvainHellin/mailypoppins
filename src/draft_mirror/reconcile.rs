@@ -333,7 +333,7 @@ fn promote(copy: &LocalDraft) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     let placed = match &renamed {
-        Some(target) => place_new(&staging, target)?,
+        Some(target) => place_promoted(&staging, target)?,
         None => match std::fs::hard_link(&staging, &copy.path) {
             Ok(()) => {
                 std::fs::remove_file(&staging).ok();
@@ -362,6 +362,39 @@ fn promote(copy: &LocalDraft) -> Result<Option<PathBuf>> {
         std::fs::rename(&companion, &placed_companion).ok();
     }
     Ok(Some(placed))
+}
+
+/// Put the promoted draft at `staging` at `target`, or at the next free name
+/// beside it (`-2`, `-3`), as [`place_new`] does, skipping a stem whose
+/// `.html` is there as well as one whose `.md` is: a companion left behind by
+/// a draft removed by hand would be read as the promoted draft's HTML body.
+fn place_promoted(staging: &Path, target: &Path) -> Result<PathBuf> {
+    let dir = target.parent().unwrap_or(Path::new("."));
+    let stem = target
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    for n in 1.. {
+        let candidate = if n <= 1 {
+            dir.join(format!("{stem}.md"))
+        } else {
+            dir.join(format!("{stem}-{n}.md"))
+        };
+        if candidate.with_extension("html").exists() {
+            continue;
+        }
+        match std::fs::hard_link(staging, &candidate) {
+            Ok(()) => {
+                std::fs::remove_file(staging).ok();
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                return Err(e).with_context(|| format!("placing {}", candidate.display()));
+            }
+        }
+    }
+    unreachable!("a free name is always found")
 }
 
 /// Where [`promote`] holds the copy at `path` while it checks it: a name in
