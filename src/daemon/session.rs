@@ -229,9 +229,24 @@ impl InitializeParams {
 /// The log line of a completed handshake.
 ///
 /// It names the client's build when the client sent one, so a desktop app or
-/// a CLI left over from an older install shows in the log.
+/// a CLI left over from an older install shows in the log. The version is
+/// the client's own text, so a control character in it is written escaped
+/// (`\n`, `\u{1b}`): a newline would otherwise start a record of its own that
+/// reads as the daemon's.
 fn initialize_line(request: &InitializeParams, protocol: u32) -> String {
-    let version = request.client_version.as_deref().unwrap_or("unknown");
+    let version: String = match request.client_version.as_deref() {
+        Some(version) => version
+            .chars()
+            .map(|c| {
+                if c.is_control() {
+                    c.escape_debug().to_string()
+                } else {
+                    c.to_string()
+                }
+            })
+            .collect(),
+        None => "unknown".to_string(),
+    };
     format!(
         "[daemon] a {} client completed initialize at protocol version {protocol}, client version {version}",
         request.client_kind.as_str(),
@@ -811,6 +826,23 @@ mod tests {
         Session::new(1)
             .initialize(&params, &state())
             .expect("a client without a version still connects");
+    }
+
+    /// The version is the client's own text: a control character in it is
+    /// written escaped, so a newline cannot start a second record of the log
+    /// that reads as the daemon's (PERSO-358).
+    #[test]
+    fn a_control_character_in_the_client_version_is_logged_escaped() {
+        let mut params = params(1, 1, &[]);
+        params["client"]["version"] =
+            json!("1.0\n[daemon] config reloaded\r\u{1b}[2J\u{7f}\u{85} é");
+        let request = InitializeParams::parse(&params).expect("parses");
+        let line = initialize_line(&request, 1);
+        assert_eq!(
+            line,
+            r"[daemon] a tui client completed initialize at protocol version 1, client version 1.0\n[daemon] config reloaded\r\u{1b}[2J\u{7f}\u{85} é"
+        );
+        assert!(!line.chars().any(char::is_control), "{line}");
     }
 
     #[test]
