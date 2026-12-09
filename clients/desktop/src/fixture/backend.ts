@@ -1444,7 +1444,9 @@ export function mailboxListing(account: string): MailboxListing {
   const rows = snap.mailboxes[account] ?? [];
   const mailboxes = rows.map((m) => {
     const msgs = mock.rows[account]?.[m.slug] ?? [];
-    const total = m.role === "drafts" ? (mock.drafts[account]?.drafts.length ?? 0) : msgs.length;
+    // The daemon's `draft_count`: the drafts that parse and the files that do not.
+    const listing = mock.drafts[account];
+    const total = m.role === "drafts" ? (listing ? listing.drafts.length + listing.skipped.length : 0) : msgs.length;
     const unread = m.role === "drafts" ? 0 : msgs.filter((r) => !r.flags.seen).length;
     // A seed that predates ticket 0141 names no server and no policy.
     const server = m.server ?? (m.role === "drafts" ? null : m.label);

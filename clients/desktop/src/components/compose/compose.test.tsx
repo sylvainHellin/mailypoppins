@@ -285,6 +285,28 @@ describe("approve and demote", () => {
   });
 });
 
+describe("the Drafts count", () => {
+  it("is the same in the header, the sidebar and the list when a row is invalid (PERSO-383)", async () => {
+    // Seven drafts that parse and one file that does not.
+    const seed = () => {
+      const [first] = mock.drafts.work.drafts;
+      for (let i = 1; i <= 5; i++) {
+        const id = `mp-test-perso-383-${i}`;
+        mock.drafts.work.drafts.push({ ...first, id, selector: `mp://work/drafts/${id}`, path: `/fixture/work/drafts/${id}.md` });
+      }
+      brokenDraft();
+    };
+    const { user } = renderApp(1400, seed);
+    await shellReady();
+    const list = await drafts(user);
+    await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(8));
+    const pane = screen.getByRole("region", { name: "Message list" });
+    expect(within(pane).getByText("8 drafts (1 invalid)")).toBeInTheDocument();
+    const sidebar = () => document.querySelector<HTMLElement>('[data-mailbox="work/drafts"]');
+    await waitFor(() => expect(sidebar()?.getAttribute("aria-label")).toMatch(/^Drafts, 8 drafts\b/));
+  });
+});
+
 describe("the draft preview", () => {
   it("shows the headers, the status, the validation and the body of the selected draft", async () => {
     const { user } = renderApp();
