@@ -5935,6 +5935,9 @@ async fn routed_event_cancel(
     if !cancelled.notified.is_empty() {
         println!("  told: {}", cancelled.notified.join(", "));
     }
+    if cancelled.nobody_invited {
+        println!("  no mail was sent: nobody else was invited");
+    }
     for line in mp_client::format::change_recipient_lines(
         &account,
         &cancelled.refused,

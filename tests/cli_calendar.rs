@@ -1578,6 +1578,35 @@ fn an_invitation_the_account_organised_changes_through_the_cli() {
     assert!(again.contains("cancelled already"), "{again}");
 }
 
+/// `mp event cancel` on an invitation the account organised that invites
+/// nobody but the account itself, here once an update dropped every other
+/// attendee, says no mail was sent and why, rather than naming who was
+/// told (PERSO-389).
+#[test]
+fn an_invitation_to_nobody_else_is_cancelled_without_mail_through_the_cli() {
+    let slice = Slice::start_organised();
+    let meeting = sent_row(slice.root(), "budget-review");
+    let updated = slice.json(&[
+        "event",
+        "update",
+        &meeting,
+        "--to",
+        "perso@example.com",
+        "-A",
+        IMIP,
+        "--json",
+    ]);
+    let current = updated["event"]["id"].as_str().unwrap().to_string();
+
+    let cancelled = slice.ok(&["event", "cancel", &current, "-A", IMIP]);
+    assert_eq!(
+        cancelled.trim(),
+        format!("\u{2713} Cancelled {current}\n  no mail was sent: nobody else was invited")
+    );
+    let shown = slice.json(&["event", "show", &current, "-A", IMIP, "--json"]);
+    assert_eq!(shown["event"]["cancelled"], true, "{shown}");
+}
+
 /// `mp event update` on an invitation mail prints the attendees the server
 /// refused it for, as `mp send` prints a refused recipient.
 #[test]

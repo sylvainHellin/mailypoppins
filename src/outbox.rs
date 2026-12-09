@@ -2045,6 +2045,66 @@ fn keep_for_filing(store: &Store, row: &OutboxRow) -> Result<bool> {
     Ok(true)
 }
 
+/// File `raw`, an invitation version the account sends nobody, as its own
+/// Sent copy: the cancellation of an invitation that names no attendee
+/// but its organizer, which is the organizer's record that the event is
+/// off (PERSO-389).
+///
+/// The local copy goes in at once, under a synthetic UID
+/// ([`ingest_sent_copy`]), so the agenda reads the change before this
+/// returns. When the account files its own copies (`target_mailbox` is
+/// `Some`), a row goes in too, as the one [`keep_for_filing`] leaves of a
+/// discard: `sent_pending_append`, marked [`Envelope::discarded`], so no
+/// outbox view lists it, no submission is ever made of it, a drain APPENDs
+/// it to the server's Sent folder, and [`refile_discarded`] files the
+/// local copy again after a store rebuild until it is there. Answers the
+/// row's id, `None` when the server keeps no copy mp files.
+pub fn file_unsent(
+    store: &Store,
+    blobs: &BlobStore,
+    account: &str,
+    target_mailbox: Option<&str>,
+    message_id: &str,
+    raw: &[u8],
+    from: &str,
+) -> Result<Option<i64>> {
+    ingest_sent_copy(store, blobs, account, SENT_ROLE, raw, message_id, None)
+        .with_context(|| format!("filing {message_id} in the local Sent mailbox"))?;
+    let Some(target) = target_mailbox else {
+        return Ok(None);
+    };
+    let hash = blobs.write(raw)?;
+    let now = unix_now();
+    let envelope = Envelope {
+        from: from.to_string(),
+        discarded: Some(now),
+        ..Default::default()
+    };
+    let tx = store
+        .immediate_transaction()
+        .context("opening the outbox filing transaction")?;
+    tx.execute(
+        "INSERT INTO outbox (
+            account, target_mailbox, message_id, raw_blob, state, attempts,
+            last_error, appended_uid, created, updated, submission_started_at, envelope
+         ) VALUES (?1, ?2, ?3, ?4, 'sent_pending_append', 0, NULL, NULL, ?5, ?5, NULL, ?6)",
+        rusqlite::params![
+            account,
+            target,
+            message_id,
+            hash.as_str(),
+            now,
+            envelope.encode()
+        ],
+    )
+    .context("inserting the outbox filing row")?;
+    let id = tx.last_insert_rowid();
+    blobs.acquire(&tx, &hash, raw.len() as u64)?;
+    tx.commit().context("committing the outbox filing row")?;
+    info!("[outbox] filing {message_id}, sent to nobody, in {target} as row {id} for {account}");
+    Ok(Some(id))
+}
+
 /// End a discarded row whose copy the server's Sent folder refused again a
 /// week or more after its first refusal ([`DISCARDED_FILING_SECS`]): `done`, its bytes
 /// released, the local copy [`keep_the_version`] filed left as the only

@@ -1017,6 +1017,12 @@ pub struct EventCancelResult {
     /// `send.outbox_list` still lists their row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parked: Vec<crate::send::RecipientOutcome>,
+    /// Set when the invitation mail named nobody but its organizer, the
+    /// account itself: the cancellation went to nobody and no mail was
+    /// sent, its copy only filed in Sent, which marks the event cancelled
+    /// on the agenda (PERSO-389). Absent otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nobody_invited: bool,
 }
 
 /// The `params` of `event.delete`.

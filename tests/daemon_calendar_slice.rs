@@ -3221,6 +3221,143 @@ async fn event_cancel_tells_the_attendees_of_an_invitation_the_account_organised
     );
 }
 
+/// The `UID` of an invitation the account organised with no attendee but
+/// its own address (PERSO-389).
+const SOLO_UID: &str = "focus-time@example.com";
+
+/// The sent copy of [`SOLO_UID`], as the server's Sent folder holds it: a
+/// `REQUEST` whose only attendee is the organizer, the account itself.
+fn solo_invitation() -> Vec<u8> {
+    let start = support::calendar_fixture::ics_time(at(8, 9));
+    let end = support::calendar_fixture::ics_time(at(8, 10));
+    format!(
+        "From: Perso <perso@example.com>\r\nTo: perso@example.com\r\nSubject: Focus time\r\n\
+         Date: Mon, 6 Jul 2026 10:00:00 +0200\r\nMessage-ID: <focus-time@example.com>\r\n\
+         MIME-Version: 1.0\r\nContent-Type: text/calendar; method=REQUEST; charset=UTF-8\r\n\r\n\
+         BEGIN:VCALENDAR\r\nPRODID:-//mailypoppins//calendar slice//EN\r\nVERSION:2.0\r\n\
+         METHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:{SOLO_UID}\r\nSEQUENCE:0\r\n\
+         DTSTAMP:20260101T000000Z\r\nSUMMARY:Focus time\r\nDTSTART:{start}\r\nDTEND:{end}\r\n\
+         ORGANIZER:mailto:perso@example.com\r\n\
+         ATTENDEE;PARTSTAT=ACCEPTED:mailto:perso@example.com\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    .into_bytes()
+}
+
+/// A sync pass of `IMIP`, which has to succeed.
+async fn sync_imip(conn: &mut Connection) {
+    let status = run_operation(conn, "sync.full", json!({"account": IMIP})).await;
+    succeeded(&status);
+}
+
+/// A cancellation of an invitation whose only attendee is the account
+/// itself tells nobody, so it sends no mail, says so, and tombstones the
+/// event on the agenda through the cancellation's own Sent copy, which a
+/// later sync pass and a restart of the daemon keep (PERSO-389).
+#[tokio::test]
+async fn event_cancel_of_an_invitation_only_to_its_organizer_sends_nothing() {
+    // Above the UIDs the fixture seeded the store's Sent copies under, so
+    // the sync pass fetches it rather than taking it for one held already.
+    let mut slice = organised_slice_with(|wire| {
+        wire.imap.set_mail(
+            support::wire_fixture::SENT,
+            12,
+            vec![(3, solo_invitation())],
+        );
+    });
+    let mut conn = slice.connect().await;
+    sync_imip(&mut conn).await;
+    let solo = imip_event(&mut conn, IMIP, SOLO_UID).await;
+    assert_eq!(solo["is_organizer"], true, "{solo}");
+    assert_eq!(solo["cancelled"], false, "{solo}");
+    let id = solo["id"].as_str().unwrap().to_string();
+
+    let status = run_operation(
+        &mut conn,
+        "event.cancel",
+        json!({"account": IMIP, "event": id}),
+    )
+    .await;
+    assert_eq!(
+        succeeded(&status),
+        &json!({"account": IMIP, "event": id, "notified": [], "nobody_invited": true})
+    );
+    assert!(asked(slice.wire()).is_empty(), "{:?}", asked(slice.wire()));
+    assert!(outbox_rows(&mut conn, "pending_send").await.is_empty());
+    assert!(outbox_rows(&mut conn, "failed").await.is_empty());
+    let now = imip_event(&mut conn, IMIP, SOLO_UID).await;
+    assert_eq!(now["cancelled"], true, "{now}");
+
+    sync_imip(&mut conn).await;
+    let synced = imip_event(&mut conn, IMIP, SOLO_UID).await;
+    assert_eq!(synced["cancelled"], true, "after a sync pass: {synced}");
+    // The cancellation's copy reached the server's Sent folder, beside the
+    // invitation, and nothing was submitted.
+    let cancels = slice
+        .wire()
+        .imap
+        .contents(support::wire_fixture::SENT)
+        .into_iter()
+        .filter(|held| held.message_id != "<focus-time@example.com>")
+        .count();
+    assert_eq!(cancels, 1, "the cancellation is filed in Sent once");
+    assert!(slice.wire().submissions().is_empty());
+
+    drop(conn);
+    slice.daemon.take().expect("the daemon runs").stop();
+    slice.daemon = Some(DaemonFixture::start_with(slice.root(), None, &[]));
+    let mut conn = slice.connect().await;
+    sync_imip(&mut conn).await;
+    let restarted = imip_event(&mut conn, IMIP, SOLO_UID).await;
+    assert_eq!(restarted["cancelled"], true, "after a restart: {restarted}");
+    let again = call_err(
+        &mut conn,
+        "event.cancel",
+        json!({"account": IMIP, "event": restarted["id"]}),
+    )
+    .await;
+    assert!(
+        again.message.contains("cancelled already"),
+        "{}",
+        again.message
+    );
+}
+
+/// An update that leaves the account as the invitation's only attendee
+/// makes it one to cancel without mail, as one sent to nobody else is
+/// (PERSO-389).
+#[tokio::test]
+async fn event_cancel_after_an_update_dropped_every_other_attendee_sends_nothing() {
+    let slice = organised_slice();
+    let mut conn = slice.connect().await;
+    let own = imip_event(&mut conn, IMIP, support::calendar_fixture::OWN_UID).await;
+    let update = json!({"account": IMIP, "event": own["id"],
+                        "fields": {"attendees": [{"email": "perso@example.com"}]}});
+    let status = run_operation(&mut conn, "event.update", update).await;
+    succeeded(&status);
+    let updated = imip_event(&mut conn, IMIP, support::calendar_fixture::OWN_UID).await;
+    assert_eq!(updated["cancelled"], false, "{updated}");
+    let before = asked(slice.wire()).len();
+
+    let status = run_operation(
+        &mut conn,
+        "event.cancel",
+        json!({"account": IMIP, "event": updated["id"]}),
+    )
+    .await;
+    assert_eq!(
+        succeeded(&status),
+        &json!({"account": IMIP, "event": updated["id"], "notified": [], "nobody_invited": true})
+    );
+    assert_eq!(
+        asked(slice.wire()).len(),
+        before,
+        "the cancel sends nothing"
+    );
+    let now = imip_event(&mut conn, IMIP, support::calendar_fixture::OWN_UID).await;
+    assert_eq!(now["cancelled"], true, "{now}");
+}
+
 /// An update that drops an attendee and reaches none of the attendees it
 /// keeps fails, sends the dropped one no cancellation, and leaves the
 /// organizer's meeting live and changeable.

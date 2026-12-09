@@ -34,7 +34,7 @@
 //! event.cancel            {account, event, scope?, comment?, occurrence?}
 //!                             -> {operation_id}
 //!                             settles EventCancelResult {account, event, notified, scope?,
-//!                             refused?, queued?, parked?}
+//!                             refused?, queued?, parked?, nobody_invited?}
 //! event.delete            {account, event, scope?}
 //!                             -> {operation_id}
 //!                             settles EventDeleteResult {account, event, scope?}
@@ -586,6 +586,10 @@ struct ImipChangeWork {
     /// The new version an update sends, read back from the agenda once it
     /// went out; `None` for a cancellation.
     update: Option<SentVersion>,
+    /// A cancellation of an invitation that names nobody but its organizer
+    /// ([`crate::invite::nobody_invited`]): its one message is filed in
+    /// Sent and submitted to nobody (PERSO-389).
+    nobody_invited: bool,
     email: crate::config::EmailSettings,
     secrets: crate::secrets::SecretsBackendKind,
 }
@@ -1278,6 +1282,7 @@ fn plan_imip_update(
             ics,
             summary: spec.summary,
         }),
+        nobody_invited: false,
         email: snapshot.config.email.clone(),
         secrets: snapshot.config.secrets_backend,
     })))
@@ -1286,7 +1291,8 @@ fn plan_imip_update(
 /// `event.cancel` of an invitation mail the account organised, told to
 /// every attendee: the whole event, a whole series, one occurrence of a
 /// series named by its start, or an occurrence the account changed on its
-/// own (an override), in the scope the client names.
+/// own (an override), in the scope the client names. One that names nobody
+/// but its organizer is cancelled without mail (PERSO-389).
 fn plan_imip_cancel(
     request: EventCancelParams,
     row_id: i64,
@@ -1378,6 +1384,7 @@ fn plan_imip_cancel(
         scope: scope.map(|scope| scope.as_str().to_string()),
         messages: vec![message],
         update: None,
+        nobody_invited: crate::invite::nobody_invited(&row.invite),
         email: snapshot.config.email.clone(),
         secrets: snapshot.config.secrets_backend,
     })))
@@ -1921,6 +1928,7 @@ fn settle_removal(
                 refused: unreached.refused,
                 queued: unreached.queued,
                 parked: unreached.parked,
+                nobody_invited: false,
             },
         );
     } else {
@@ -2563,9 +2571,23 @@ async fn imip_change(work: ImipChangeWork, handle: OperationHandle) {
         scope,
         messages,
         update,
+        nobody_invited,
         email,
         secrets,
     } = work;
+    if nobody_invited {
+        let filing = ImipFiling {
+            account,
+            method,
+            named,
+            row_id,
+            planned,
+            scope,
+            messages,
+            email,
+        };
+        return imip_file_unsent(filing, handle).await;
+    }
     super::send::user_started_send(&account);
     if let Err(e) = super::open_secrets(&account.name, secrets) {
         return handle.fail(DomainError::from(e));
@@ -2643,9 +2665,85 @@ async fn imip_change(work: ImipChangeWork, handle: OperationHandle) {
                         refused,
                         queued,
                         parked,
+                        nobody_invited: false,
                     },
                 ),
             }
+        }
+        Err(e) => handle.fail(DomainError::internal(format!("{e:#}"))),
+    }
+}
+
+/// What [`imip_file_unsent`] files: the cancellation of an invitation that
+/// names nobody but its organizer, as [`ImipChangeWork`] planned it.
+struct ImipFiling {
+    account: AccountConfig,
+    method: &'static str,
+    named: String,
+    row_id: i64,
+    planned: Planned,
+    scope: Option<String>,
+    messages: Vec<crate::invite::ItipMessage>,
+    email: crate::config::EmailSettings,
+}
+
+/// The cancellation of an invitation that names nobody but its organizer
+/// (PERSO-389): nobody to tell, so nothing is submitted and no SMTP
+/// password is needed. Its copy is filed in Sent instead, locally at once
+/// and on the server by the outbox's drain
+/// ([`crate::send::file_without_sending`]), and that copy is what marks the
+/// event cancelled on the organizer's agenda, as a sent cancellation's copy
+/// does, through a sync pass and a restart. Taken under the account's
+/// calendar lock and past the commit point, as [`imip_change`] sends.
+async fn imip_file_unsent(filing: ImipFiling, handle: OperationHandle) {
+    let ImipFiling {
+        account,
+        method,
+        named,
+        row_id,
+        planned,
+        scope,
+        messages,
+        email,
+    } = filing;
+    let name = account.name.clone();
+    let token = handle.token.clone();
+    let filed = off_thread("the invitation cancellation", move || async move {
+        let lock = crate::calendar_sync::account_lock(&account.name);
+        let _held = lock.lock().await;
+        still_as_planned(&account, row_id, &planned)?;
+        let [message] = messages.as_slice() else {
+            anyhow::bail!("a cancellation to nobody built {} messages", messages.len());
+        };
+        let built =
+            crate::invite::itip_built(&account, &account.default_from, &email, None, message)?;
+        if !commit_point(method, &token).await {
+            return Ok(false);
+        }
+        crate::send::file_without_sending(&account, &built).await?;
+        Ok(true)
+    })
+    .await
+    .and_then(|inner| inner);
+    match filed {
+        // Cancelled at the commit point: nothing was filed, and the
+        // registry has already settled the operation.
+        Ok(false) => {}
+        Ok(true) => {
+            handle.announce(calendar_changed(&name));
+            settle(
+                &handle,
+                EventCancelResult {
+                    account: name,
+                    event: named,
+                    notified: Vec::new(),
+                    scope,
+                    refused: Vec::new(),
+                    queued: Vec::new(),
+                    parked: Vec::new(),
+                    nobody_invited: true,
+                },
+            );
         }
         Err(e) => handle.fail(DomainError::internal(format!("{e:#}"))),
     }

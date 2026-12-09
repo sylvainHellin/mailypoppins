@@ -208,6 +208,11 @@ pub fn build_uninvite_ics(
 
 /// The cancellation both builders write, marked as an uninvitation when
 /// `uninvite` is set.
+///
+/// A cancellation of an invitation that names nobody but its organizer
+/// has no attendee to name: it carries no `ATTENDEE` and is only filed,
+/// as the organizer's record that the event is off (PERSO-389). An
+/// uninvitation always names the attendees it drops.
 fn cancel_ics(
     invite: &OrganizedInvite,
     sequence: u32,
@@ -215,9 +220,9 @@ fn cancel_ics(
     attendees: &[String],
     uninvite: bool,
 ) -> Result<String> {
-    if attendees.is_empty() {
+    if uninvite && attendees.is_empty() {
         return Err(anyhow!(
-            "A cancellation needs at least one attendee to tell"
+            "An uninvitation needs at least one attendee to tell"
         ));
     }
     let mut event = Event::new();
@@ -827,6 +832,23 @@ mod tests {
         assert!(after.cancelled, "the CANCEL lands on the REQUEST it names");
         let parsed = crate::calendar::parse_ics(cancel.as_bytes()).unwrap();
         assert!(!parsed.uninvite, "a whole cancellation carries no mark");
+    }
+
+    /// An invitation that names nobody but its organizer is cancelled with
+    /// no `ATTENDEE`, which the organizer files as the event's end; an
+    /// uninvitation still needs someone to drop (PERSO-389).
+    #[test]
+    fn a_cancel_of_an_invitation_to_nobody_else_names_no_attendee() {
+        let mut solo = sent();
+        solo.attendees.clear();
+        let cancel = build_cancel_ics(&solo, 1, None, &[]).unwrap();
+        assert!(cancel.contains("METHOD:CANCEL"), "{cancel}");
+        assert!(cancel.contains("STATUS:CANCELLED"), "{cancel}");
+        assert!(!cancel.contains("ATTENDEE"), "{cancel}");
+        let parsed = crate::calendar::parse_ics(cancel.as_bytes()).unwrap();
+        assert!(!parsed.uninvite);
+        let refused = build_uninvite_ics(&solo, 1, &[]).unwrap_err();
+        assert!(format!("{refused:#}").contains("at least one attendee"));
     }
 
     /// The cancellation an update sends the attendees it drops is the same

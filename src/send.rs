@@ -3008,6 +3008,49 @@ impl SendReport {
     }
 }
 
+/// The server folder `account`'s sent copies are APPENDed to: the Sent
+/// folder the config names, else the one the server marks `\Sent` (#0141),
+/// else the literal `Sent`; `None` when the server files its own copy
+/// (Gmail, Graph, Proton) or the user said `save_to_sent = "never"`.
+fn sent_target(
+    store: &crate::store::Store,
+    account: &crate::config::AccountConfig,
+) -> Option<String> {
+    crate::config::appends_to_sent(account).then(|| {
+        crate::catalogue::Catalogue::from_store(store, account)
+            .role(crate::catalogue::FolderRole::Sent)
+            .map(|folder| folder.server.clone())
+            .unwrap_or_else(|| crate::config::resolve_sent_mailbox(account))
+    })
+}
+
+/// File `built` in `account`'s Sent folder without submitting it to
+/// anyone: the cancellation of an invitation that names nobody but its
+/// organizer (PERSO-389). The local copy is filed before this returns
+/// ([`crate::outbox::file_unsent`]); the server's copy is APPENDed by the
+/// drain this runs, or by a later one when the server cannot take it now.
+pub async fn file_without_sending(
+    account: &crate::config::AccountConfig,
+    built: &BuiltMessage,
+) -> Result<()> {
+    let store = crate::store::Store::open_account(&account.name)?;
+    let blobs = crate::store::BlobStore::for_account(&account.name);
+    let target = sent_target(&store, account);
+    let row = crate::outbox::file_unsent(
+        &store,
+        &blobs,
+        &account.name,
+        target.as_deref(),
+        &built.message_id,
+        &built.raw,
+        &built.from,
+    )?;
+    if row.is_some() {
+        drain_account(&store, &blobs, account).await;
+    }
+    Ok(())
+}
+
 /// A submission in flight: the outbox row exists, SMTP has not run yet.
 ///
 /// Held by the caller across the submission so the Graph path and the SMTP
@@ -3025,17 +3068,9 @@ impl DurableSend {
     pub fn begin(account: &crate::config::AccountConfig, built: &BuiltMessage) -> Result<Self> {
         let store = crate::store::Store::open_account(&account.name)?;
         let blobs = crate::store::BlobStore::for_account(&account.name);
-        // `None` when the server files its own copy (Gmail, Graph, Proton) or
-        // the user said `save_to_sent = "never"`: the row then goes straight
-        // from `pending_send` to `done` on a 250, with no APPEND ever.
-        // The Sent folder config names, else the one the server marks `\Sent`
-        // (#0141), else the literal `Sent`.
-        let target = crate::config::appends_to_sent(account).then(|| {
-            crate::catalogue::Catalogue::from_store(&store, account)
-                .role(crate::catalogue::FolderRole::Sent)
-                .map(|folder| folder.server.clone())
-                .unwrap_or_else(|| crate::config::resolve_sent_mailbox(account))
-        });
+        // `None` when the server files its own copy: the row then goes
+        // straight from `pending_send` to `done` on a 250, with no APPEND ever.
+        let target = sent_target(&store, account);
         let row_id = crate::outbox::enqueue(
             &store,
             &blobs,

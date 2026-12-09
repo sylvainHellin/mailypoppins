@@ -468,6 +468,10 @@ pub fn uninvite_message(
 /// The cancellation of `invite` at `sequence`, told to every attendee: of
 /// the whole event, or of the occurrence `occurrence` names, with the
 /// organizer's `comment` after the body's first line.
+///
+/// An invitation that names nobody but its organizer
+/// ([`nobody_invited`]) gets one addressed to the organizer, which is
+/// filed in Sent and never submitted (PERSO-389).
 pub fn cancel_message(
     invite: &OrganizedInvite,
     sequence: u32,
@@ -481,13 +485,25 @@ pub fn cancel_message(
         Some(_) => crate::calendar::parse_ics(ics.as_bytes()).and_then(|p| p.recurrence_id),
         None => None,
     };
+    let organizer = [invite.organizer.clone()];
+    let to = if nobody_invited(invite) {
+        &organizer[..]
+    } else {
+        &invite.attendees[..]
+    };
     Ok(cancellation(
         invite.title(),
-        &invite.attendees,
+        to,
         ics,
         when.as_deref(),
         comment,
     ))
+}
+
+/// Whether `invite` names nobody but its organizer, so a change of it has
+/// nobody to tell (PERSO-389).
+pub fn nobody_invited(invite: &OrganizedInvite) -> bool {
+    invite.attendees.is_empty()
 }
 
 /// A cancellation message: `Cancelled: <summary>`, the occurrence named on

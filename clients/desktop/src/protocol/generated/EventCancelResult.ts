@@ -42,4 +42,11 @@ queued?: Array<RecipientOutcome>,
  * is none; a client that reads only `refused` does not show them, and
  * `send.outbox_list` still lists their row.
  */
-parked?: Array<RecipientOutcome>, };
+parked?: Array<RecipientOutcome>,
+/**
+ * Set when the invitation mail named nobody but its organizer, the
+ * account itself: the cancellation went to nobody and no mail was
+ * sent, its copy only filed in Sent, which marks the event cancelled
+ * on the agenda (PERSO-389). Absent otherwise.
+ */
+nobody_invited?: boolean, };
