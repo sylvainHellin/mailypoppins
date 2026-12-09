@@ -1109,22 +1109,27 @@ fn date_sort_for(date: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// The newest `date_sort` among every row the store holds for `account`, in
-/// any mailbox, or `None` for an account with no rows yet (PERSO-172).
+/// The newest `date_sort` among the rows the store holds for `account` outside
+/// its Sent mailbox, or `None` for an account with no such rows yet
+/// (PERSO-172).
 ///
 /// The floor [`arrived_after`] measures an inserted message against, so a sync
 /// that downloads old mail (a Graph backlog drain, a first sync) does not
 /// announce it as new. Account-wide rather than per mailbox, because an inbox
 /// kept at zero holds no rows and would otherwise silence every arrival into
-/// it. A store that cannot answer reads as `None`, the quiet side: a missed
-/// notification is the cheaper mistake next to a hundred old messages
-/// announced as new.
+/// it. The Sent mailbox is left out because the outbox files its copy there
+/// whether or not the account has synced (PERSO-368): a rebuilt store drains
+/// its outbox before its first sync, and that copy, dated today, would make
+/// the whole inbox backlog of the first sync look new. What the owner sent
+/// says nothing about what he has seen arrive anyway. A store that cannot
+/// answer reads as `None`, the quiet side: a missed notification is the
+/// cheaper mistake next to a hundred old messages announced as new.
 pub fn newest_held_date(store: &Store, account: &str) -> Option<i64> {
     store
         .conn()
         .query_row(
-            "SELECT MAX(date_sort) FROM messages WHERE account = ?1",
-            [account],
+            "SELECT MAX(date_sort) FROM messages WHERE account = ?1 AND mailbox <> ?2",
+            [account, crate::outbox::SENT_ROLE],
             |row| row.get::<_, Option<i64>>(0),
         )
         .unwrap_or_else(|e| {

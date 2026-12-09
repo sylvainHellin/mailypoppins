@@ -5762,6 +5762,42 @@ mod tests {
         assert!(announced(&result).is_empty());
     }
 
+    /// PERSO-368: a rebuilt store drains its outbox before its first sync,
+    /// and the Sent copy the drain files is the only row it holds. That copy
+    /// is no floor: the first sync of the inbox is still all backlog to its
+    /// owner, and announces nothing.
+    #[test]
+    fn a_sent_copy_filed_before_the_first_sync_is_no_floor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(tmp.path().join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(tmp.path().join("blobs"));
+        let raw = b"From: acct@x\r\nTo: bob@x\r\nSubject: queued\r\n\
+                    Message-ID: <queued@x>\r\nDate: Sat, 1 Aug 2026 10:00:00 +0000\r\n\
+                    MIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\nqueued\r\n";
+        crate::outbox::ingest_sent_copy(&store, &blobs, "acct", "sent", raw, "<queued@x>", None)
+            .unwrap();
+        let held: i64 = store
+            .conn()
+            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(held, 1, "the outbox filed its Sent copy");
+
+        let inbox = sync_target(MailboxRole::Inbox, "Inbox");
+        let backlog = vec![received("<backlog@x>", "2026-08-06T12:00:00Z")];
+        let view = whole_folder(&backlog);
+        let result = sync_folder(&store, &blobs, &inbox, view, Some(7), backlog);
+        assert_eq!(result.saved, 1);
+        let announced: Vec<&str> = result
+            .new_inbox_mail
+            .iter()
+            .map(|m| m.subject.as_str())
+            .collect();
+        assert!(
+            announced.is_empty(),
+            "the inbox's first sync announced {announced:?}"
+        );
+    }
+
     /// PERSO-335: a message newer than everything the account held, which
     /// the store would not write while a newer one beside it landed, is
     /// announced by the pass that writes it, although the account's newest
