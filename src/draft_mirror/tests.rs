@@ -998,6 +998,46 @@ fn a_conflict_copy_whose_original_stays_is_still_a_conflict() {
     assert!(fx.row(&copy_id).is_none(), "never pushed");
 }
 
+/// A save to a conflict copy that lands while the copy is being promoted is
+/// kept, and the next scan promotes the saved text (PERSO-395).
+#[test]
+fn a_save_to_a_conflict_copy_while_it_is_promoted_is_kept() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    crate::draft::retire_draft_files(&path).unwrap();
+    let saved = std::fs::read_to_string(&copy_path)
+        .unwrap()
+        .replace("Local text", "Saved meanwhile");
+    let at = copy_path.clone();
+    reconcile::BEFORE_PROMOTE_TAKES.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || std::fs::write(&at, &saved).unwrap()));
+    });
+
+    push::enqueue_owed(&fx.store, &fx.account).unwrap();
+    let bodies: Vec<String> = local_drafts("tum")
+        .into_iter()
+        .map(|local| local.draft.body_markdown)
+        .collect();
+    assert!(
+        bodies.iter().any(|body| body.contains("Saved meanwhile")),
+        "the save is lost: {bodies:?}"
+    );
+    assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 1);
+    let promoted = find_local("tum", &copy_id).unwrap();
+    assert_eq!(promoted.path, path);
+    assert_eq!(promoted.draft.frontmatter.conflict_of, None);
+    assert!(promoted.draft.body_markdown.contains("Saved meanwhile"));
+    assert!(!copy_path.exists());
+    let names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with('.') && name != ".retired")
+        .collect();
+    assert!(names.is_empty(), "nothing left aside: {names:?}");
+}
+
 /// A conflict copy whose original is missing but not retired, as a file
 /// removed for a moment by an editor's save is, stays a conflict through the
 /// drain's scan and a reconcile (PERSO-395).

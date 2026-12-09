@@ -287,42 +287,100 @@ pub(crate) fn promote_orphaned_copies(account: &str) -> Result<usize> {
 /// name is free, else the first free one beside it, and remove the copy.
 /// A copy saved since it was read is left as it is, `None`, for the next
 /// scan. `Some` is where the draft now is.
+///
+/// The copy is taken aside in one rename before its bytes are checked, so a
+/// save lands either in the file checked, which then goes back, or in a new
+/// file at the copy's name, never in a file about to be removed.
 fn promote(copy: &LocalDraft) -> Result<Option<PathBuf>> {
     let renamed = original_name(&copy.path);
-    let target = renamed.clone().unwrap_or_else(|| copy.path.clone());
-    let staging = staging_path(&target);
+    let staging = staging_path(renamed.as_ref().unwrap_or(&copy.path));
     std::fs::write(&staging, &copy.bytes)
         .with_context(|| format!("copying {} aside", copy.path.display()))?;
     crate::draft::clear_conflict_of(&staging)?;
-    let moved = || {
-        std::fs::read(&copy.path)
-            .map(|bytes| file_hash(&bytes))
-            .ok()
-            .as_deref()
-            != Some(copy.hash.as_str())
-    };
-    if moved() {
+    before_promote_takes();
+    let held = promoting_path(&copy.path);
+    if let Err(e) = std::fs::rename(&copy.path, &held) {
         std::fs::remove_file(&staging).ok();
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+        return Err(e).with_context(|| format!("taking {} aside", copy.path.display()));
+    }
+    let unchanged = std::fs::read(&held).is_ok_and(|bytes| file_hash(&bytes) == copy.hash);
+    if !unchanged {
+        std::fs::remove_file(&staging).ok();
+        put_back(&held, &copy.path)?;
         return Ok(None);
     }
+    let placed = match &renamed {
+        Some(target) => place_new(&staging, target)?,
+        None => match std::fs::hard_link(&staging, &copy.path) {
+            Ok(()) => {
+                std::fs::remove_file(&staging).ok();
+                copy.path.clone()
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Saved anew since it was taken aside: the save is the copy now.
+                std::fs::remove_file(&staging).ok();
+                std::fs::remove_file(&held).ok();
+                return Ok(None);
+            }
+            Err(e) => {
+                std::fs::remove_file(&staging).ok();
+                put_back(&held, &copy.path)?;
+                return Err(e).with_context(|| format!("rewriting {}", copy.path.display()));
+            }
+        },
+    };
+    std::fs::remove_file(&held).with_context(|| format!("removing {}", held.display()))?;
     if renamed.is_none() {
-        std::fs::rename(&staging, &copy.path)
-            .with_context(|| format!("rewriting {}", copy.path.display()))?;
-        return Ok(Some(copy.path.clone()));
+        return Ok(Some(placed));
     }
-    let placed = place_new(&staging, &target)?;
-    if moved() {
-        std::fs::remove_file(&placed).ok();
-        return Ok(None);
-    }
-    std::fs::remove_file(&copy.path)
-        .with_context(|| format!("removing {}", copy.path.display()))?;
     let companion = copy.path.with_extension("html");
     let placed_companion = placed.with_extension("html");
     if companion.exists() && !placed_companion.exists() {
         std::fs::rename(&companion, &placed_companion).ok();
     }
     Ok(Some(placed))
+}
+
+/// Where [`promote`] holds the copy at `path` while it checks it: a name in
+/// the drafts directory the watcher and the scans do not read.
+fn promoting_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!(".{name}.mp-promoting"))
+}
+
+/// Move the copy [`promote`] held at `held` back to `path`, unless a save
+/// made since wrote a new file there: that save is the newer text of the
+/// same copy, and the held one goes as a save's old version would.
+fn put_back(held: &Path, path: &Path) -> Result<()> {
+    match std::fs::hard_link(held, path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e).with_context(|| format!("putting back {}", path.display())),
+    }
+    std::fs::remove_file(held).ok();
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test runs at the moment [`promote`] takes the copy away, as an
+    /// editor's save landing then would: once, then cleared.
+    pub(crate) static BEFORE_PROMOTE_TAKES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Run the test's [`BEFORE_PROMOTE_TAKES`], if any; nothing outside tests.
+fn before_promote_takes() {
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_PROMOTE_TAKES.with(|hook| hook.borrow_mut().take()) {
+        hook();
+    }
 }
 
 /// The name of the draft a conflict copy at `path` was written beside, as
