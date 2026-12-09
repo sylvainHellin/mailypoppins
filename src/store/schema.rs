@@ -436,9 +436,17 @@ pub const CONVERSATION_INDEX: &str = "messages_conversation";
 /// an additive column, so it is created after [`ensure_additive_columns`].
 pub const SENDER_UNJUDGED_INDEX: &str = "messages_sender_unjudged";
 
+/// Name of the index that finds the stored replies to a message.
+///
+/// Every message ingest gives a thread asks it for the rows whose
+/// `In-Reply-To` names that message and that sit in another thread, so a
+/// parent stored after its reply gathers it (PERSO-363); without it each
+/// ingest would scan the account's rows.
+pub const IN_REPLY_TO_INDEX: &str = "messages_in_reply_to";
+
 /// Every index created after [`SCHEMA_VERSION`] was last bumped, as
 /// `(name, CREATE statement)`, each looked up and created on its own.
-fn additive_indexes() -> [(&'static str, String); 5] {
+fn additive_indexes() -> [(&'static str, String); 6] {
     [
         (
             INVITE_INDEX,
@@ -473,6 +481,13 @@ fn additive_indexes() -> [(&'static str, String); 5] {
             format!(
                 "CREATE INDEX IF NOT EXISTS {SENDER_UNJUDGED_INDEX} \
                  ON messages (account, mailbox) WHERE sender_judged IS NULL"
+            ),
+        ),
+        (
+            IN_REPLY_TO_INDEX,
+            format!(
+                "CREATE INDEX IF NOT EXISTS {IN_REPLY_TO_INDEX} \
+                 ON messages (account, in_reply_to)"
             ),
         ),
     ]

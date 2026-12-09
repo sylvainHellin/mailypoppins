@@ -294,15 +294,17 @@ A message with no `Message-ID` header gets a deterministic `sha256-<hex16>@local
 
 ### Threading
 
-Ingest gives a new row its `thread_id` (`resolve_thread_id` in `src/ingest.rs`), and an existing row keeps the one it has unless a later copy of its message merges its thread (below).
+Ingest gives a new row its `thread_id` (`resolve_thread_id` in `src/ingest.rs`), and an existing row keeps the one it has unless a later copy of its message or a parent that arrives after it moves it (below).
 The headers are the primary signal: the thread of the nearest ancestor that `In-Reply-To` and then `References` (last entry first) name and the account holds.
 An IMAP row reads them from its raw bytes; a Graph row has none, so its download asks for the two MAPI properties behind them and for the message's `conversationId`, and hands them to ingest as `ingest::ThreadHints` (PERSO-147).
 The headers come first so one conversation threads the same whatever backend brought each message: a Graph inbox copy, an IMAP copy of the same mail elsewhere and the outbox's own Sent row agree on `Message-ID`s, and only the rows of a Graph or a Gmail account carry a server conversation id.
-The secondary signal is `messages.conversation_id`: when the headers name nothing stored, the row joins the thread of the oldest row of its account sharing its conversation, which is what threads a parent stored after its reply.
+The secondary signal is `messages.conversation_id`: when the headers name nothing stored, the row joins the thread of the oldest row of its account sharing its conversation.
 With neither, the row roots a thread at its own `Message-ID`.
-A message is stored once per folder that lists it, and a copy stored before the parent its headers name follows the conversation or roots its own thread; the copy that follows the headers merges every thread an earlier copy of its `Message-ID` sits in into its parent's, on a Graph account as on IMAP (PERSO-363), so the folder a pass reaches first does not decide the thread.
-The merge moves whole threads, as the re-thread does, and only those an earlier copy sits in: a row that shares the reply's conversation from a thread no copy of the reply is in stays there.
-On an IMAP server that is not Gmail a parent that arrives after its reply still roots its own thread, since nothing scans stored replies for a newly arrived parent.
+A message is stored once per folder that lists it, and a copy stored before the parent its headers name follows the conversation or roots its own thread; once the new row is written, `gather_into_thread` moves the stored rows its headers link to it into its thread, on a Graph account as on IMAP (PERSO-363), so the folder a pass reaches first does not decide the thread.
+A copy that followed the headers takes along its earlier copies whose `In-Reply-To` agrees with its own or is unknown, and the first copy of a message, or one that followed the headers, gathers the stored rows whose `In-Reply-To` names it and their replies in turn (the `messages_in_reply_to` index); this is what threads a parent stored after its reply when no conversation links them.
+Only those rows move, never the rest of the thread they sat in: a row that shares the reply's conversation and no header link stays where it is.
+A copy whose `In-Reply-To` names another parent means its `Message-ID` was reused by another message, so it stays, and so do the replies naming that `Message-ID`, which could answer either.
+A reply linked to its parent by `References` alone is not gathered by a parent stored after it.
 
 An IMAP server that offers `X-GM-EXT-1` is Gmail, and its rows carry Gmail's thread id as their conversation (PERSO-211).
 Every fetch that brings a whole message into `messages` asks such a server for `X-GM-THRID` beside `BODY.PEEK[]` (`whole_message_items` in `src/imap_client/fetch.rs`): the sync download, the fetch by Message-ID behind `message.fetch` and the fetch that restores the row of a refused delete.

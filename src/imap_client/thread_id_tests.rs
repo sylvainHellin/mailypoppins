@@ -417,6 +417,41 @@ fn a_reply_gmail_files_apart_from_its_parent_is_one_thread_in_either_folder_orde
     }
 }
 
+/// PERSO-363, the reply listed before its parent in All Mail: with the Inbox
+/// first, both listings of the reply are stored before the parent, and the
+/// parent's arrival gathers them into its thread; with All Mail first, the
+/// parent's arrival gathers the All Mail listing and the Inbox listing
+/// follows the headers.
+#[test]
+fn a_reply_listed_before_its_parent_is_one_thread_in_either_folder_order() {
+    let all_mail = || SyncTarget::new(MailboxRole::Archive, "[Gmail]/All Mail");
+    for inbox_first in [true, false] {
+        let account = Account::gmail();
+        let reply = (
+            "reply",
+            "In-Reply-To: <parent@example.com>\r\nReferences: <parent@example.com>\r\n",
+            Some(20),
+        );
+        account.hold("INBOX", &[reply]);
+        account.hold("[Gmail]/All Mail", &[reply, ("parent", "", Some(10))]);
+        let targets = if inbox_first {
+            [inbox(), all_mail()]
+        } else {
+            [all_mail(), inbox()]
+        };
+        account.sync_as("thrid", &targets);
+
+        let thread = account.row("archive", "parent").0;
+        for (mailbox, id) in [("inbox", "reply"), ("archive", "reply")] {
+            assert_eq!(
+                account.row(mailbox, id).0,
+                thread,
+                "{id} in {mailbox}, inbox first: {inbox_first}"
+            );
+        }
+    }
+}
+
 /// The rows a build that asked for no thread id stored are given theirs
 /// once, by the first pass that finds the server is Gmail, and re-threaded:
 /// the parent that rooted its own thread joins the reply stored before it.
