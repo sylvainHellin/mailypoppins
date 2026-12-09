@@ -222,17 +222,20 @@ fn clock_ms(clock: libc::clockid_t) -> Result<f64> {
     Ok(ts.tv_sec as f64 * 1000.0 + ts.tv_nsec as f64 / 1e6)
 }
 
-/// The calibration metric: how long this machine took, on the thread CPU
-/// clock, for a fixed workload run at each phase boundary of a scale.
-const CALIB: &str = "machine.calib.cpu";
+/// The calibration metrics: how long this machine took, on the thread CPU
+/// clock, for a fixed workload sampled among the runs of one phase, named
+/// after the first segment of that phase's metrics (`machine.calib.daemon`
+/// goes with `daemon.*`).
+const CALIB: &str = "machine.calib.";
 
-/// Five runs of a fixed single-thread workload shaped like the daemon's own
+/// `reps` runs of a fixed single-thread workload shaped like the daemon's own
 /// (a random walk over 4 MiB, then JSON encoding and decoding of 2 000 rows),
 /// in thread CPU ms. The CPU clock still stretches when the shared machine
 /// lowers its clock or loads the other hyperthread of a core; `compare`
-/// divides the time metrics of each run by this to take that out.
-fn calibrate(samples: &mut Vec<f64>) -> Result<()> {
-    for _ in 0..5 {
+/// warns when this moved between two runs, since their times then differ for
+/// reasons outside the code.
+fn calibrate(samples: &mut Vec<f64>, reps: usize) -> Result<()> {
+    for _ in 0..reps {
         let cpu0 = clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)?;
         let mut table = vec![0u64; 1 << 19];
         let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -750,18 +753,20 @@ fn run(
             );
         }
         let root = work.join(scale);
-        let mut calib = Vec::new();
-        let mut phase = |label: &str| -> Result<()> {
+        let phase = |label: &str| {
             let at = began.elapsed().as_secs_f64();
             eprintln!("[perfbench] {at:>6.1}s {scale}: {label}");
-            calibrate(&mut calib)
         };
-        phase("mirror the fixture")?;
+        let calibrated =
+            |of: &str, samples: &[f64]| dist(&format!("{CALIB}{of}"), scale, "ms", samples);
+        phase("mirror the fixture");
         mirror_fixture(&source, &root, false)
             .with_context(|| format!("mirroring {}", source.display()))?;
         let paths = Paths::of(&root);
-        phase("cold start")?;
-        cold_start(mp, &paths, scale, &mut metrics)?;
+        phase("cold start");
+        let mut calib = Vec::new();
+        cold_start(mp, &paths, scale, &mut metrics, &mut calib)?;
+        metrics.push(calibrated("cold_start", &calib));
 
         let mut daemon = Daemon::spawn(mp, &paths)?;
         DAEMON_PID.store(daemon.child.id(), Ordering::SeqCst);
@@ -774,15 +779,21 @@ fn run(
                 Duration::from_secs(120),
             )?;
         }
-        phase("daemon methods")?;
-        methods(&mut wire, scale, &mut metrics)?;
-        phase("cli")?;
-        cli(mp, &paths, scale, &mut metrics)?;
-        phase("tui")?;
+        phase("daemon methods");
+        let mut calib = Vec::new();
+        methods(&mut wire, scale, &mut metrics, &mut calib)?;
+        metrics.push(calibrated("daemon", &calib));
+        phase("cli");
+        let mut calib = Vec::new();
+        cli(mp, &paths, scale, &mut metrics, &mut calib)?;
+        metrics.push(calibrated("cli", &calib));
+        phase("tui");
         tui_pass(&paths, scale, false, &mut metrics)?;
         tui_pass(&paths, scale, true, &mut metrics)?;
-        phase("reads under a writer")?;
-        writer(&mut wire, &paths, scale, &mut metrics)?;
+        phase("reads under a writer");
+        let mut calib = Vec::new();
+        writer(&mut wire, &paths, scale, &mut metrics, &mut calib)?;
+        metrics.push(calibrated("writer", &calib));
         metrics.push(value(
             "daemon.peak_rss",
             scale,
@@ -791,8 +802,7 @@ fn run(
         ));
         drop(wire);
         daemon.stop()?;
-        phase("done")?;
-        metrics.push(dist(CALIB, scale, "ms", &calib));
+        phase("done");
     }
     for m in &mut metrics {
         m.noisy = is_noisy(&noisy, m);
@@ -886,12 +896,19 @@ fn mirror_fixture(from: &Path, to: &Path, in_blobs: bool) -> Result<()> {
 /// Spawn to the first answered handshake, and to the first answered listing
 /// of the big mailbox, five times over; the page cache stays warm, so this is
 /// the process and the store open, not the disk.
-fn cold_start(mp: &Path, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) -> Result<()> {
+fn cold_start(
+    mp: &Path,
+    paths: &Paths,
+    scale: &str,
+    metrics: &mut Vec<Metric>,
+    calib: &mut Vec<f64>,
+) -> Result<()> {
     let (mut hello, mut first) = (Vec::new(), Vec::new());
     // The first start after the copy ran 8 s at 5k and 25 s at 50k against
     // under 0.5 s and 2 s for the next ones (fresh copy still being written
     // back, the binary out of the page cache): it is discarded as a warm-up.
     for round in 0..6 {
+        calibrate(calib, 3)?;
         let began = Instant::now();
         let mut daemon = Daemon::spawn(mp, paths)?;
         let mut wire = daemon.handshake(Duration::from_secs(60))?;
@@ -914,173 +931,180 @@ fn cold_start(mp: &Path, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) 
     Ok(())
 }
 
-/// Time `params` on `method` over warm runs and push its latency and bytes.
-fn measure(
-    wire: &mut Wire,
-    label: &str,
-    method: &str,
+/// One daemon method a client calls, plain or streamed, with its samples.
+struct Case {
+    label: &'static str,
+    method: &'static str,
+    /// The chunk notification of a streamed listing; `None` for a plain call.
+    chunk: Option<&'static str>,
     params: Value,
-    scale: &str,
-    metrics: &mut Vec<Metric>,
-) -> Result<()> {
-    let warm = wire.call(method, params.clone())?;
-    if let Err(e) = &warm.result {
-        bail!("{label}: {method} refused: {e}");
-    }
-    let runs = runs_for(ms(warm.elapsed));
-    let (mut samples, mut cpus) = (Vec::with_capacity(runs), Vec::with_capacity(runs));
-    let mut last = warm;
-    for _ in 0..runs {
-        let cpu0 = daemon_cpu_ms()?;
-        last = wire.call(method, params.clone())?;
-        cpus.push(daemon_cpu_ms()? - cpu0);
-        samples.push(ms(last.elapsed));
-    }
-    metrics.push(dist(
-        &format!("daemon.{label}.latency"),
-        scale,
-        "ms",
-        &samples,
-    ));
-    metrics.push(dist(&format!("daemon.{label}.cpu"), scale, "ms", &cpus));
-    metrics.push(value(
-        &format!("daemon.{label}.req_bytes"),
-        scale,
-        "B",
-        last.req_bytes as f64,
-    ));
-    metrics.push(value(
-        &format!("daemon.{label}.resp_bytes"),
-        scale,
-        "B",
-        last.resp_bytes as f64,
-    ));
-    Ok(())
+    runs: usize,
+    latency: Vec<f64>,
+    cpu: Vec<f64>,
+    ttfc: Vec<f64>,
+    rows: u64,
+    req_bytes: usize,
+    resp_bytes: usize,
 }
 
-/// A streamed listing over warm runs: latency to the last row, time to the
-/// first chunk, and bytes.
-fn measure_stream(
-    wire: &mut Wire,
-    label: &str,
-    method: &str,
-    chunk: &str,
-    params: Value,
-    scale: &str,
-    metrics: &mut Vec<Metric>,
-) -> Result<()> {
-    let warm = wire.stream(method, chunk, params.clone())?;
-    let runs = runs_for(ms(warm.elapsed));
-    let (mut done, mut first, mut cpus) = (Vec::new(), Vec::new(), Vec::new());
-    let mut last = warm;
-    for _ in 0..runs {
-        let cpu0 = daemon_cpu_ms()?;
-        last = wire.stream(method, chunk, params.clone())?;
-        cpus.push(daemon_cpu_ms()? - cpu0);
-        done.push(ms(last.elapsed));
-        first.push(ms(last.ttfc.unwrap_or(last.elapsed)));
+impl Case {
+    fn new(
+        label: &'static str,
+        method: &'static str,
+        chunk: Option<&'static str>,
+        params: Value,
+    ) -> Case {
+        Case {
+            label,
+            method,
+            chunk,
+            params,
+            runs: 0,
+            latency: Vec::new(),
+            cpu: Vec::new(),
+            ttfc: Vec::new(),
+            rows: 0,
+            req_bytes: 0,
+            resp_bytes: 0,
+        }
     }
-    metrics.push(dist(&format!("daemon.{label}.latency"), scale, "ms", &done));
-    metrics.push(dist(&format!("daemon.{label}.cpu"), scale, "ms", &cpus));
-    metrics.push(dist(&format!("daemon.{label}.ttfc"), scale, "ms", &first));
-    metrics.push(value(
-        &format!("daemon.{label}.rows"),
-        scale,
-        "rows",
-        last.rows as f64,
-    ));
-    metrics.push(value(
-        &format!("daemon.{label}.req_bytes"),
-        scale,
-        "B",
-        last.req_bytes as f64,
-    ));
-    metrics.push(value(
-        &format!("daemon.{label}.resp_bytes"),
-        scale,
-        "B",
-        last.resp_bytes as f64,
-    ));
-    Ok(())
+
+    /// One call: its latency and, streamed, its first chunk, in ms; the
+    /// bytes and rows of the last call are the ones reported.
+    fn hit(&mut self, wire: &mut Wire) -> Result<(f64, Option<f64>)> {
+        let Some(chunk) = self.chunk else {
+            let answer = wire.call(self.method, self.params.clone())?;
+            if let Err(e) = &answer.result {
+                bail!("{}: {} refused: {e}", self.label, self.method);
+            }
+            (self.req_bytes, self.resp_bytes) = (answer.req_bytes, answer.resp_bytes);
+            return Ok((ms(answer.elapsed), None));
+        };
+        let streamed = wire.stream(self.method, chunk, self.params.clone())?;
+        (self.req_bytes, self.resp_bytes) = (streamed.req_bytes, streamed.resp_bytes);
+        self.rows = streamed.rows;
+        let first = streamed.ttfc.unwrap_or(streamed.elapsed);
+        Ok((ms(streamed.elapsed), Some(ms(first))))
+    }
+
+    fn push(self, scale: &str, metrics: &mut Vec<Metric>) {
+        let name = |what: &str| format!("daemon.{}.{what}", self.label);
+        metrics.push(dist(&name("latency"), scale, "ms", &self.latency));
+        metrics.push(dist(&name("cpu"), scale, "ms", &self.cpu));
+        if self.chunk.is_some() {
+            metrics.push(dist(&name("ttfc"), scale, "ms", &self.ttfc));
+            metrics.push(value(&name("rows"), scale, "rows", self.rows as f64));
+        }
+        metrics.push(value(&name("req_bytes"), scale, "B", self.req_bytes as f64));
+        metrics.push(value(
+            &name("resp_bytes"),
+            scale,
+            "B",
+            self.resp_bytes as f64,
+        ));
+    }
 }
 
-/// The fixture's addresses: `Bulk/1` is plain, `Bulk/16` carries HTML
-/// (`mkfixture --rich`: every 4th message, but a threaded reply keeps its raw
-/// headers instead, so the first HTML row is the thread root uid 16),
-/// `inbox/900001` is the 10 MiB body.
-fn methods(wire: &mut Wire, scale: &str, metrics: &mut Vec<Metric>) -> Result<()> {
+/// Every daemon method a client calls, over warm runs. The runs go round
+/// robin, each case's spread evenly over the rounds with one calibration
+/// sample per round, so a burst of load on the shared machine lands on every
+/// metric and on the calibration alike instead of on whichever case was
+/// being timed. The fixture's addresses: `Bulk/1` is plain, `Bulk/16`
+/// carries HTML (`mkfixture --rich`: every 4th message, but a threaded reply
+/// keeps its raw headers instead, so the first HTML row is the thread root
+/// uid 16), `inbox/900001` is the 10 MiB body.
+fn methods(
+    wire: &mut Wire,
+    scale: &str,
+    metrics: &mut Vec<Metric>,
+    calib: &mut Vec<f64>,
+) -> Result<()> {
     let a = "alpha";
-    let calls: Vec<(&str, &str, Value)> = vec![
-        ("state.bootstrap", "state.bootstrap", json!({})),
-        ("mailbox.list", "mailbox.list", json!({"account": a})),
-        (
-            "message.list.20",
-            "message.list",
-            json!({"account": a, "mailbox": "Bulk", "limit": 20}),
-        ),
-        (
-            "message.list.200",
-            "message.list",
-            json!({"account": a, "mailbox": "Bulk", "limit": 200}),
-        ),
-        (
+    let bulk = json!({"account": a, "mailbox": "Bulk"});
+    let get = |id: &str, body: bool| json!({"account": a, "id": id, "body": body});
+    let search = |query: &str| json!({"account": a, "query": query, "limit": 100});
+    let list = |limit: u32| json!({"account": a, "mailbox": "Bulk", "limit": limit});
+    let mut cases = vec![
+        Case::new("state.bootstrap", "state.bootstrap", None, json!({})),
+        Case::new("mailbox.list", "mailbox.list", None, json!({"account": a})),
+        Case::new("message.list.20", "message.list", None, list(20)),
+        Case::new("message.list.200", "message.list", None, list(200)),
+        Case::new(
             "message.get.nobody",
             "message.get",
-            json!({"account": a, "id": "Bulk/1", "body": false}),
+            None,
+            get("Bulk/1", false),
         ),
-        (
+        Case::new(
             "message.get.plain",
             "message.get",
-            json!({"account": a, "id": "Bulk/1", "body": true}),
+            None,
+            get("Bulk/1", true),
         ),
-        (
+        Case::new(
             "message.get.html",
             "message.get",
-            json!({"account": a, "id": "Bulk/16", "body": true}),
+            None,
+            get("Bulk/16", true),
         ),
-        (
+        Case::new(
             "message.html",
             "message.html",
+            None,
             json!({"account": a, "id": "Bulk/16"}),
         ),
-        (
+        Case::new(
             "message.get.10mib",
             "message.get",
-            json!({"account": a, "id": "inbox/900001", "body": true}),
+            None,
+            get("inbox/900001", true),
         ),
-        (
+        Case::new(
             "message.search.common",
             "message.search",
-            json!({"account": a, "query": "body:concrete", "limit": 100}),
+            None,
+            search("body:concrete"),
         ),
-        (
+        Case::new(
             "message.search.rare",
             "message.search",
-            json!({"account": a, "query": "body:zolvertrix", "limit": 100}),
+            None,
+            search("body:zolvertrix"),
+        ),
+        Case::new(
+            "message.list_stream",
+            "message.list_stream",
+            Some("message.rows"),
+            bulk.clone(),
+        ),
+        Case::new(
+            "message.list_conversations",
+            "message.list_conversations",
+            Some("message.conversations"),
+            bulk,
         ),
     ];
-    for (label, method, params) in calls {
-        measure(wire, label, method, params, scale, metrics)?;
+    for case in &mut cases {
+        let (warm, _) = case.hit(wire)?;
+        case.runs = runs_for(warm);
     }
-    let bulk = json!({"account": a, "mailbox": "Bulk"});
-    measure_stream(
-        wire,
-        "message.list_stream",
-        "message.list_stream",
-        "message.rows",
-        bulk.clone(),
-        scale,
-        metrics,
-    )?;
-    measure_stream(
-        wire,
-        "message.list_conversations",
-        "message.list_conversations",
-        "message.conversations",
-        bulk,
-        scale,
-        metrics,
-    )?;
+    let rounds = cases.iter().map(|c| c.runs).max().unwrap_or(0);
+    for round in 0..rounds {
+        calibrate(calib, 1)?;
+        for case in &mut cases {
+            if round * case.runs / rounds == (round + 1) * case.runs / rounds {
+                continue;
+            }
+            let cpu0 = daemon_cpu_ms()?;
+            let (took, first) = case.hit(wire)?;
+            case.cpu.push(daemon_cpu_ms()? - cpu0);
+            case.latency.push(took);
+            case.ttfc.extend(first);
+        }
+    }
+    for case in cases {
+        case.push(scale, metrics);
+    }
     Ok(())
 }
 
@@ -1094,7 +1118,13 @@ const CLI_RUNS: usize = 20;
 /// The one-shot commands a user types most, each timed end to end (process
 /// start to exit, output to `/dev/null`), then run once more through a
 /// counting proxy for its daemon round trips.
-fn cli(mp: &Path, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) -> Result<()> {
+fn cli(
+    mp: &Path,
+    paths: &Paths,
+    scale: &str,
+    metrics: &mut Vec<Metric>,
+    calib: &mut Vec<f64>,
+) -> Result<()> {
     let commands: Vec<(&str, Vec<&str>)> = vec![
         ("version", vec!["--version"]),
         (
@@ -1162,22 +1192,28 @@ fn cli(mp: &Path, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) -> Resu
         }
         Ok(took)
     };
-    for (label, args) in &commands {
+    for (_, args) in &commands {
         invoke(args, true)?;
-        let (mut samples, mut own, mut daemon) = (Vec::new(), Vec::new(), Vec::new());
-        for _ in 0..CLI_RUNS {
+    }
+    // Round robin with a calibration sample per round, as for the methods.
+    let mut runs = vec![(Vec::new(), Vec::new(), Vec::new()); commands.len()];
+    for _ in 0..CLI_RUNS {
+        calibrate(calib, 1)?;
+        for ((_, args), (samples, own, daemon)) in commands.iter().zip(&mut runs) {
             let (own0, daemon0) = (children_cpu_ms(), daemon_cpu_ms()?);
             samples.push(ms(invoke(args, false)?));
             own.push(children_cpu_ms() - own0);
             daemon.push(daemon_cpu_ms()? - daemon0);
         }
-        metrics.push(dist(&format!("cli.{label}.wall"), scale, "ms", &samples));
-        metrics.push(dist(&format!("cli.{label}.cpu"), scale, "ms", &own));
+    }
+    for ((label, _), (samples, own, daemon)) in commands.iter().zip(&runs) {
+        metrics.push(dist(&format!("cli.{label}.wall"), scale, "ms", samples));
+        metrics.push(dist(&format!("cli.{label}.cpu"), scale, "ms", own));
         metrics.push(dist(
             &format!("cli.{label}.daemon_cpu"),
             scale,
             "ms",
-            &daemon,
+            daemon,
         ));
     }
 
@@ -1228,7 +1264,13 @@ fn cli(mp: &Path, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) -> Resu
 /// Warm reads while a thread of this process ingests rows into `alpha/Bulk`
 /// through the sync's own [`ingest_message`], the way a sync pass writes.
 /// Last in the run, so its extra rows touch no other metric.
-fn writer(wire: &mut Wire, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) -> Result<()> {
+fn writer(
+    wire: &mut Wire,
+    paths: &Paths,
+    scale: &str,
+    metrics: &mut Vec<Metric>,
+    calib: &mut Vec<f64>,
+) -> Result<()> {
     use mailypoppins::ingest::{ingest_message, IngestInput};
     use mailypoppins::parse::FetchedEmail;
     use mailypoppins::store::{BlobStore, Store};
@@ -1297,10 +1339,15 @@ fn writer(wire: &mut Wire, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>
             json!({"account": "alpha", "mailbox": "Bulk", "limit": 20}),
         ),
     ];
+    // Round robin with a calibration sample per round, as for the methods.
+    let mut samples = vec![Vec::with_capacity(WARM_RUNS); reads.len()];
     let mut outcome = Ok(());
-    for (label, method, params) in reads {
-        let mut samples = Vec::with_capacity(WARM_RUNS);
-        for _ in 0..WARM_RUNS {
+    'rounds: for _ in 0..WARM_RUNS {
+        if let Err(e) = calibrate(calib, 1) {
+            outcome = Err(e);
+            break;
+        }
+        for ((label, method, params), samples) in reads.iter().zip(&mut samples) {
             match wire.call(method, params.clone()) {
                 Ok(a) if a.result.is_ok() => samples.push(ms(a.elapsed)),
                 Ok(a) => {
@@ -1308,19 +1355,21 @@ fn writer(wire: &mut Wire, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>
                         "{label} under a writer refused: {:?}",
                         a.result.err()
                     ));
-                    break;
+                    break 'rounds;
                 }
                 Err(e) => {
                     outcome = Err(e);
-                    break;
+                    break 'rounds;
                 }
             }
         }
+    }
+    for ((label, _, _), samples) in reads.iter().zip(&samples) {
         metrics.push(dist(
             &format!("writer.{label}.latency"),
             scale,
             "ms",
-            &samples,
+            samples,
         ));
     }
     let rows = written.load(Ordering::SeqCst) as f64;
@@ -1608,11 +1657,16 @@ mod tui {
             metrics.push(dist("tui.requests_per_move", scale, "requests", &requests));
             metrics.push(dist("tui.bytes_per_move", scale, "B", &bytes));
         } else {
-            // Per move, the CPU of this process and of the daemon together.
+            // Per move, the CPU of this process and of the daemon together,
+            // with a calibration sample every ten moves and draws.
             let mut cpus = Vec::with_capacity(down + up);
+            let mut calib = Vec::new();
             let mut moves = |c: char, n: usize, app: &mut App| -> Result<Vec<f64>> {
                 let mut samples = Vec::with_capacity(n);
-                for _ in 0..n {
+                for i in 0..n {
+                    if i % 10 == 0 {
+                        calibrate(&mut calib, 1)?;
+                    }
                     let cpu0 = clock_ms(libc::CLOCK_PROCESS_CPUTIME_ID)? + daemon_cpu_ms()?;
                     let t = Instant::now();
                     press(app, c);
@@ -1627,7 +1681,10 @@ mod tui {
             let downs = moves('j', down, &mut app)?;
             let ups = moves('k', up, &mut app)?;
             let (mut draws, mut draw_cpus) = (Vec::new(), Vec::new());
-            for _ in 0..WARM_RUNS {
+            for i in 0..WARM_RUNS {
+                if i % 10 == 0 {
+                    calibrate(&mut calib, 1)?;
+                }
                 let cpu0 = clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)?;
                 let t = Instant::now();
                 terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
@@ -1642,6 +1699,7 @@ mod tui {
             metrics.push(dist("tui.move_down", scale, "ms", &downs));
             metrics.push(dist("tui.move_up", scale, "ms", &ups));
             metrics.push(dist("tui.draw_only", scale, "ms", &draws));
+            metrics.push(dist(&format!("{CALIB}tui"), scale, "ms", &calib));
         }
         if app.list_index + up != down {
             bail!(
@@ -1686,41 +1744,37 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
             None => only_after.push(new),
         }
     }
-    // How much slower the machine itself ran for the second file, per scale:
-    // the ratio of the calibration p50s, 1 when either file lacks one.
-    let speed: BTreeMap<String, f64> = rows
-        .iter()
-        .filter(|(o, _)| o.name == CALIB)
-        .filter_map(|(o, n)| Some((o.scale.clone(), n.headline()? / o.headline()?)))
-        .filter(|(_, r)| r.is_finite() && *r > 0.0)
-        .collect();
-    let ratio = |m: &Metric| -> f64 {
-        let r = speed.get(&m.scale).copied().unwrap_or(1.0);
-        match m.unit.as_str() {
-            _ if m.name == CALIB => 1.0,
-            "ms" => r,
-            "rows/s" => 1.0 / r,
-            _ => 1.0,
-        }
-    };
-    let change = |old: &Metric, new: &Metric, r: f64| -> f64 {
+    // How much slower the machine itself ran for the second file, per phase
+    // and scale: the ratio of the calibration p50s. It is a warning only:
+    // the daemon runs on other cores than the calibration, so dividing by it
+    // made the spread between baseline runs larger, not smaller.
+    let is_calib = |m: &Metric| m.name.starts_with(CALIB);
+    let change = |old: &Metric, new: &Metric| -> f64 {
         match (old.headline(), new.headline()) {
-            (Some(o), Some(n)) if o != 0.0 => (n / r - o) / o * 100.0,
+            (Some(o), Some(n)) if o != 0.0 => (n - o) / o * 100.0,
             (Some(o), Some(n)) if o == n => 0.0,
             _ => f64::NAN,
         }
     };
-    let normalised = |old: &Metric, new: &Metric| change(old, new, ratio(new));
-    rows.sort_by(|x, y| {
-        let (cx, cy) = (normalised(&x.0, &x.1).abs(), normalised(&y.0, &y.1).abs());
-        cy.total_cmp(&cx).then_with(|| x.0.name.cmp(&y.0.name))
-    });
-    for (scale, r) in &speed {
+    let mut unsteady = false;
+    for (old, new) in rows.iter().filter(|(o, _)| is_calib(o)) {
+        let c = change(old, new);
+        unsteady |= c.abs() > threshold;
         println!(
-            "calibration {scale}: the machine ran {:+.1}% for the second file; \"norm\" divides it out",
-            (r - 1.0) * 100.0
+            "calibration {} {}: the machine ran {c:+.1}% for the second file",
+            &old.name[CALIB.len()..],
+            old.scale
         );
     }
+    if unsteady {
+        println!(
+            "warning: a calibration moved by more than {threshold}%, so the machine was under a different load; re-run before trusting a time"
+        );
+    }
+    rows.sort_by(|x, y| {
+        let (cx, cy) = (change(&x.0, &x.1).abs(), change(&y.0, &y.1).abs());
+        cy.total_cmp(&cx).then_with(|| x.0.name.cmp(&y.0.name))
+    });
     let fmt = |v: Option<f64>| v.map_or_else(|| "-".to_string(), |v| format!("{v:.3}"));
     let width = rows
         .iter()
@@ -1729,38 +1783,35 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
         .unwrap_or(6)
         .max(6);
     println!(
-        "{:<width$}  {:>5}  {:>9}  {:>12}  {:>12}  {:>8}  {:>8}  {:>12}  {:>12}  flag",
-        "metric", "scale", "unit", "before", "after", "change", "norm", "p95 before", "p95 after"
+        "{:<width$}  {:>5}  {:>9}  {:>12}  {:>12}  {:>8}  {:>12}  {:>12}  flag",
+        "metric", "scale", "unit", "before", "after", "change", "p95 before", "p95 after"
     );
     let mut moved = 0;
     for (old, new) in &rows {
-        let (c, norm) = (change(old, new, 1.0), normalised(old, new));
-        let flag = if old.name == CALIB {
+        let c = change(old, new);
+        let flag = if is_calib(old) {
             "calibration"
         } else if old.noisy || new.noisy || is_noisy(&noisy, new) {
             "noisy"
-        } else if norm.abs() > threshold {
+        } else if c.abs() > threshold {
             moved += 1;
             "MOVED"
         } else {
             ""
         };
-        let pct = |c: f64| {
-            if c.is_nan() {
-                "-".to_string()
-            } else {
-                format!("{c:+.1}%")
-            }
+        let pct = if c.is_nan() {
+            "-".to_string()
+        } else {
+            format!("{c:+.1}%")
         };
         println!(
-            "{:<width$}  {:>5}  {:>9}  {:>12}  {:>12}  {:>8}  {:>8}  {:>12}  {:>12}  {flag}",
+            "{:<width$}  {:>5}  {:>9}  {:>12}  {:>12}  {:>8}  {:>12}  {:>12}  {flag}",
             old.name,
             old.scale,
             old.unit,
             fmt(old.headline()),
             fmt(new.headline()),
-            pct(c),
-            pct(norm),
+            pct,
             fmt(old.p95),
             fmt(new.p95),
         );
@@ -1777,7 +1828,7 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
         println!("{name:<width$}  {scale:>5}  only in {}", before.display());
     }
     println!(
-        "\n{} metrics compared, {moved} moved by more than {threshold}% after calibration (noisy ones excluded)",
+        "\n{} metrics compared, {moved} moved by more than {threshold}% (noisy ones excluded)",
         rows.len()
     );
     Ok(())
