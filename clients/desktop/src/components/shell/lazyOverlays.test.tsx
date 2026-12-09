@@ -38,10 +38,11 @@ describe("the dialogs that load on demand", () => {
     await user.keyboard("Add account");
     gates.palette.open();
 
-    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
-    // The replay types one key per render, each filtering the palette: in
-    // jsdom that takes longer than waitFor's one-second default.
+    // The held module is only transformed once the gate opens, and the replay
+    // types one key per render, each filtering the palette: in jsdom on a
+    // loaded machine either takes longer than the one-second default.
     const replay = { timeout: 10_000 };
+    const dialog = await screen.findByRole("dialog", { name: "Command palette" }, replay);
     await waitFor(() => expect(within(dialog).getByRole("combobox")).toHaveValue("Add account"), replay);
     await waitFor(() => {
       const first = dialog.querySelector("[data-testid='palette-item']");
