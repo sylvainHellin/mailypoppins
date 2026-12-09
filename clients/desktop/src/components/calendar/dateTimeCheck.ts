@@ -13,6 +13,11 @@ function fieldName(el: HTMLInputElement): string {
   return el.getAttribute("aria-label") || label || el.dataset.field || "A date";
 }
 
+/** Whether the WebView's time fields show an AM/PM part: a twelve-hour clock in the window's locale. */
+function twelveHour(): boolean {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 === true;
+}
+
 /**
  * The first date or time field under `root` the user left half typed, as the
  * sentence the dialog's alert shows, or null when every one is whole or empty.
@@ -21,7 +26,12 @@ export function incompleteDateTime(root: ParentNode | null): string | null {
   const fields = root?.querySelectorAll<HTMLInputElement>('input[type="datetime-local"], input[type="date"]') ?? [];
   for (const el of fields) {
     if (el.disabled || !el.validity.badInput) continue;
-    const parts = el.type === "date" ? "the day, the month and the year" : "the day, the month, the year, the hour, the minutes and AM or PM";
+    const parts =
+      el.type === "date"
+        ? "the day, the month and the year"
+        : twelveHour()
+          ? "the day, the month, the year, the hour, the minutes and AM or PM"
+          : "the day, the month, the year, the hour and the minutes";
     return `${fieldName(el)} is incomplete: enter ${parts}`;
   }
   return null;
