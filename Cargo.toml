@@ -169,6 +169,13 @@ native-tls = "0.2"
 # the test that reads back what the IMAP dial set on its socket (PERSO-394).
 socket2 = { version = "0.6", features = ["all"] }
 
+# The performance harness lives beside the script that drives it
+# (`scripts/bench/run.sh`); an example, so it reads the TUI's `App` and the
+# ingest API without the measured `mp` binary depending on any of it.
+[[example]]
+name = "perfbench"
+path = "scripts/bench/perfbench.rs"
+
 # Line tables keep file:line in backtraces but drop full debug info: test binaries
 # shrink several-fold, and cargo never deletes stale ones from target/debug.
 [profile.dev]
