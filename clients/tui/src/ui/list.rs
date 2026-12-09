@@ -1,4 +1,4 @@
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table, TableState};
@@ -520,12 +520,28 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
     } else {
         format!(" {} ({}) ", app.active_label(), narrowings.join(", "))
     };
-    let block = Block::default()
+    let mut block = Block::default()
         .title(title)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(border_style)
         .style(Style::default().bg(theme::active().bg));
+    // The jump-to-date and attach prompts name their keys on the pane's
+    // bottom border (PERSO-403), as the search overlay does: the bar below
+    // names none while a text input holds the keyboard, and the prompt's own
+    // row is the typed text's.
+    let prompt_keys = if app.note_prompt.is_some() {
+        None
+    } else if app.jump_date_input.is_some() {
+        Some(" Enter: go | Esc: cancel ")
+    } else if app.attach_file_input.is_some() {
+        Some(" Enter: attach | Esc: cancel ")
+    } else {
+        None
+    };
+    if let Some(keys) = prompt_keys {
+        block = block.title_bottom(Line::from(keys).alignment(Alignment::Center));
+    }
 
     let inner = block.inner(area);
     frame.render_widget(block, area);

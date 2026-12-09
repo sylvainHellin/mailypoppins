@@ -994,6 +994,31 @@ pub fn golden_drafts_view_attach_prompt() {
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
+/// The two inline prompts over the list name the keys that confirm and
+/// cancel them (PERSO-403), as the Calendar's jump prompt and every overlay
+/// do: the bar below names no key while a text input holds the keyboard.
+#[test]
+fn the_inline_prompts_name_enter_and_esc() {
+    for (name, mut app, keys) in [
+        (
+            "jump-to-date",
+            mail_view_jump_date_prompt_app(),
+            "Enter: go | Esc: cancel",
+        ),
+        (
+            "attach",
+            drafts_view_attach_prompt_app(),
+            "Enter: attach | Esc: cancel",
+        ),
+    ] {
+        let text = text_rows(&render_buffer(&mut app, WIDTH, HEIGHT));
+        assert!(
+            text.contains(keys),
+            "the {name} prompt does not say {keys:?}:\n{text}"
+        );
+    }
+}
+
 /// The help overlay floating over the dimmed mail view. Rendered straight
 /// through `ui::view` with `Overlay::Help` set, exactly as the event loop
 /// leaves the state after `?`; no event loop is needed.
