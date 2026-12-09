@@ -16,7 +16,9 @@
     "test:e2e": "node scripts/e2e.ts",
     "gen:keymap": "node scripts/gen-keymap.ts",
     "gen:types": "cd ../.. && cargo test -p mp-protocol --features ts --test ts_bindings -- --ignored export_bindings && cd clients/desktop/src-tauri && cargo test --lib ts_bindings::export_bindings -- --ignored",
-    "contrast": "node scripts/contrast.ts"
+    "contrast": "node scripts/contrast.ts",
+    "perf": "node scripts/perf/run.ts",
+    "perf:compare": "node scripts/perf/compare.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

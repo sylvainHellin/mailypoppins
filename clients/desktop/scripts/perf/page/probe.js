@@ -1,0 +1,370 @@
+// The harness's instruments, run in the page before the app
+// (Page.addScriptToEvaluateOnNewDocument, ahead of fixture-gen.js), top
+// frame only. Exposes `window.__perf`, which scripts/perf/run.ts drives.
+//
+// "After the frame" is a task posted from a requestAnimationFrame callback:
+// it runs once the frame that callback belongs to was produced, which is the
+// first moment the change it waited for is on screen.
+
+(() => {
+  if (window.top !== window) return;
+
+  const now = () => performance.now();
+  const afterFrame = (cb) =>
+    requestAnimationFrame(() => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => cb(now());
+      ch.port2.postMessage(0);
+    });
+
+  const ROW = '[role="option"][data-row-id]';
+  const CURSOR = '[data-cursor="true"]';
+  const enc = new TextEncoder();
+
+  const P = {
+    longtasks: [],
+    paints: {},
+    commits: 0,
+    renders: 0,
+    counting: false,
+    commitsAtCount: 0,
+    lastCommitAt: 0,
+    onCommit: null,
+    calls: { inflight: 0, started: 0, lastEnd: 0, log: null, fixtureMs: 0, open: new Map() },
+    list: null,
+    orderOf: null,
+    order: [],
+    firstRowDom: null,
+    firstRowPaint: null,
+    backend: null,
+    m: null,
+  };
+  window.__perf = P;
+
+  // Long tasks and paint entries, buffered from the navigation on.
+  try {
+    new PerformanceObserver((l) => {
+      for (const e of l.getEntries()) P.longtasks.push([e.startTime, e.duration]);
+    }).observe({ type: "longtask", buffered: true });
+  } catch {
+    P.longtasks = null;
+  }
+  new PerformanceObserver((l) => {
+    for (const e of l.getEntries()) P.paints[e.name] = e.startTime;
+  }).observe({ type: "paint", buffered: true });
+
+  // React's DevTools hook: react-dom registers with it and reports every
+  // commit, production builds included. A render is a function, class or
+  // forwardRef fiber that mounted or did work in the commit; subtrees the
+  // commit did not touch (the child is the alternate's child) are skipped.
+  const KINDS = new Set([0, 1, 11, 15]);
+  function rendered(fiber) {
+    let n = 0;
+    const stack = [fiber];
+    while (stack.length) {
+      const f = stack.pop();
+      const alt = f.alternate;
+      if (KINDS.has(f.tag) && (alt === null || (f.flags & 1) !== 0)) n++;
+      let c = f.child;
+      if (c !== null && !(alt !== null && alt.child === c)) {
+        while (c !== null) {
+          stack.push(c);
+          c = c.sibling;
+        }
+      }
+    }
+    return n;
+  }
+  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    renderers: new Map(),
+    supportsFiber: true,
+    isDisabled: false,
+    inject(renderer) {
+      const id = this.renderers.size + 1;
+      this.renderers.set(id, renderer);
+      return id;
+    },
+    checkDCE() {},
+    onScheduleFiberRoot() {},
+    onCommitFiberUnmount() {},
+    onPostCommitFiberRoot() {},
+    onCommitFiberRoot(_id, root) {
+      P.commits++;
+      P.lastCommitAt = now();
+      if (P.counting) P.renders += rendered(root.current);
+      if (P.onCommit) P.onCommit();
+    },
+  };
+
+  // The fixture backend's invokes: in flight, the inbox listing the app last
+  // received (the order j and k walk), and in counting mode each answer's
+  // command and JSON size, which stands in for the bytes over the IPC.
+  const observer = {
+    start(cmd) {
+      P.calls.inflight++;
+      P.calls.started++;
+      const open = P.calls.open.get(cmd) ?? [];
+      open.push(now());
+      P.calls.open.set(cmd, open);
+    },
+    end(cmd, result) {
+      const t = now();
+      P.calls.inflight--;
+      P.calls.lastEnd = t;
+      const began = P.calls.open.get(cmd)?.shift();
+      if (began !== undefined) P.calls.fixtureMs += t - began;
+      if (cmd === "list_messages" && result && result.account === "work" && result.mailbox === "inbox" && Array.isArray(result.rows)) {
+        P.list = result;
+      }
+      if (P.calls.log) {
+        let bytes = 0;
+        try {
+          const s = JSON.stringify(result);
+          bytes = s === undefined ? 0 : enc.encode(s).length;
+        } catch {
+          bytes = -1;
+        }
+        P.calls.log.push([cmd, bytes]);
+      }
+    },
+  };
+  P.attach = (backend) => {
+    P.backend = backend;
+    backend.mock.callObserver = observer;
+  };
+
+  /** The row ids of the inbox in list order: a conversation is its latest member's row. */
+  P.rowOrder = () => {
+    if (P.orderOf !== P.list) {
+      P.orderOf = P.list;
+      P.order = (P.list?.rows ?? []).map((r) => String(r.latest ? r.latest.id : r.id));
+    }
+    return P.order;
+  };
+
+  // The first message row in the DOM, and the frame that shows it.
+  const firstRow = new MutationObserver((recs) => {
+    for (const r of recs) {
+      for (const n of r.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.matches(ROW) || n.querySelector(ROW)) {
+          firstRow.disconnect();
+          P.firstRowDom = now();
+          afterFrame((t) => (P.firstRowPaint = t));
+          return;
+        }
+      }
+    }
+  });
+  firstRow.observe(document, { childList: true, subtree: true });
+
+  const lt = (from, to) => {
+    const xs = (P.longtasks ?? []).filter(([s]) => s >= from && s < to);
+    return { count: xs.length, total: xs.reduce((a, [, d]) => a + d, 0), blocking: xs.reduce((a, [, d]) => a + Math.max(0, d - 50), 0) };
+  };
+  P.longtasksBetween = lt;
+
+  /**
+   * Resolves once the first row is painted, no invoke is in flight and no
+   * long task ran for `quietMs`: interactive is the later of the first row's
+   * frame and the end of the last long task before that quiet window.
+   */
+  P.waitStartup = (quietMs, timeoutMs) =>
+    new Promise((resolve, reject) => {
+      const t0 = now();
+      const tick = () => {
+        const t = now();
+        if (P.firstRowPaint !== null && P.calls.inflight === 0) {
+          const lastEnd = (P.longtasks ?? []).reduce((m, [s, d]) => Math.max(m, s + d), 0);
+          const interactive = Math.max(lastEnd, P.firstRowPaint, P.calls.lastEnd);
+          if (t - interactive >= quietMs) {
+            const marks = Object.fromEntries(performance.getEntriesByType("mark").map((e) => [e.name, e.startTime]));
+            return resolve({
+              fixtureStart: marks["perf:fixture-start"] ?? null,
+              fixtureReady: marks["perf:fixture-ready"] ?? null,
+              fcp: P.paints["first-contentful-paint"] ?? null,
+              firstRowDom: P.firstRowDom,
+              firstRowPaint: P.firstRowPaint,
+              interactive,
+              longtasks: P.longtasks === null ? null : lt(0, interactive),
+              commits: P.commits,
+              fixtureInvokeMs: P.calls.fixtureMs,
+              rows: P.list?.rows.length ?? null,
+            });
+          }
+        }
+        if (t - t0 > timeoutMs) {
+          return reject(
+            new Error(
+              `startup did not settle in ${timeoutMs} ms: first row painted ${P.firstRowPaint}, invokes in flight ${P.calls.inflight}, ` +
+                `list rows ${P.list?.rows.length ?? "none"}, commits ${P.commits}`,
+            ),
+          );
+        }
+        setTimeout(tick, 50);
+      };
+      tick();
+    });
+
+  const readerFrame = () => document.getElementById("mp-reader-scroll")?.querySelector('iframe[data-slot="reader-frame"]') ?? null;
+
+  /**
+   * Arms the watch for the next key press: `steps` rows down (negative: up)
+   * from the cursor, or `to` "first" or "last". Settles when the cursor row
+   * is the target in a painted frame and, with `reader`, when the reader's
+   * frame for the target's subject loaded and was painted visible.
+   */
+  P.arm = (o) => {
+    const order = P.rowOrder();
+    const cur = document.querySelector(`${ROW}${CURSOR}`);
+    const curId = cur?.getAttribute("data-row-id") ?? null;
+    let target;
+    if (o.to === "first") target = order[0];
+    else if (o.to === "last") target = order[order.length - 1];
+    else {
+      const i = curId === null ? -1 : order.indexOf(curId);
+      target = order[Math.max(0, Math.min(order.length - 1, i + o.steps))];
+    }
+    const subject = window.__perfSubjects?.[target] ?? null;
+    const frameAt = readerFrame();
+    const m = { o, target, subject, from: curId, seen: curId, keyFirst: null, keyLast: null, keys: 0, cursorDom: null, cursorFrame: null, readerLoad: null, readerShown: null };
+    let resolve;
+    m.done = new Promise((r) => (resolve = r));
+    const finish = () => {
+      if (m.cursorFrame !== null && (!o.reader || m.readerShown !== null)) resolve();
+    };
+    const onKey = (e) => {
+      if (m.keyFirst === null) m.keyFirst = e.timeStamp;
+      m.keyLast = e.timeStamp;
+      m.keys++;
+    };
+    const loaded = new WeakSet();
+    const tryReader = () => {
+      if (!o.reader || m.cursorDom === null || m.readerLoad !== null) return;
+      const f = readerFrame();
+      if (!f || f === frameAt || !loaded.has(f) || (subject !== null && !f.title.endsWith(`: ${subject}`))) return;
+      m.readerLoad = now();
+      const shown = () => !f.classList.contains("invisible");
+      const paint = () =>
+        afterFrame((t) => {
+          m.readerShown = t;
+          finish();
+        });
+      if (shown()) paint();
+      else {
+        const fo = new MutationObserver(() => {
+          if (shown()) {
+            fo.disconnect();
+            paint();
+          }
+        });
+        fo.observe(f, { attributes: true, attributeFilter: ["class"] });
+        m.cleanups.push(() => fo.disconnect());
+      }
+    };
+    const onLoad = (e) => {
+      const f = e.target;
+      if (f instanceof HTMLIFrameElement && f.dataset.slot === "reader-frame") {
+        loaded.add(f);
+        tryReader();
+      }
+    };
+    const check = (el) => {
+      if (m.cursorDom !== null || !el.hasAttribute("data-row-id") || el.getAttribute("data-cursor") !== "true") return;
+      m.seen = el.getAttribute("data-row-id");
+      if (m.seen !== target) return;
+      m.cursorDom = now();
+      afterFrame((t) => {
+        m.cursorFrame = t;
+        tryReader();
+        finish();
+      });
+    };
+    const mo = new MutationObserver((recs) => {
+      for (const r of recs) {
+        if (r.type === "attributes") check(r.target);
+        else
+          for (const n of r.addedNodes) {
+            if (n.nodeType !== 1) continue;
+            if (n.matches(CURSOR)) check(n);
+            else {
+              const c = n.querySelector(CURSOR);
+              if (c) check(c);
+            }
+          }
+      }
+    });
+    mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-cursor"] });
+    window.addEventListener("keydown", onKey, true);
+    document.addEventListener("load", onLoad, true);
+    m.cleanups = [() => mo.disconnect(), () => window.removeEventListener("keydown", onKey, true), () => document.removeEventListener("load", onLoad, true)];
+    P.m = m;
+    return { target, from: curId, subject, already: curId === target, rows: order.length };
+  };
+
+  /** The armed watch's timestamps, once it settled or after `timeoutMs`. */
+  P.wait = async (timeoutMs) => {
+    const m = P.m;
+    let timer;
+    const timedOut = await Promise.race([m.done.then(() => false), new Promise((r) => (timer = setTimeout(() => r(true), timeoutMs)))]);
+    clearTimeout(timer);
+    for (const c of m.cleanups) c();
+    P.m = null;
+    const { keyFirst, keyLast, keys, cursorDom, cursorFrame, readerLoad, readerShown, target, seen, from } = m;
+    return { timedOut, keyFirst, keyLast, keys, cursorDom, cursorFrame, readerLoad, readerShown, target, seen, from };
+  };
+
+  /** Resolves once no invoke is in flight across two painted frames: the move's trailing work is done. */
+  P.settle = () =>
+    new Promise((resolve) => {
+      const tick = () => {
+        if (P.calls.inflight !== 0) return void setTimeout(tick, 5);
+        afterFrame(() => afterFrame(() => (P.calls.inflight === 0 ? resolve() : tick())));
+      };
+      tick();
+    });
+
+  /** Counting mode: renders per commit and each invoke's answer size; off returns what it counted. */
+  P.count = (on) => {
+    if (on) {
+      P.counting = true;
+      P.renders = 0;
+      P.commitsAtCount = P.commits;
+      P.fixtureMsAtCount = P.calls.fixtureMs;
+      P.calls.log = [];
+      return null;
+    }
+    const out = { commits: P.commits - P.commitsAtCount, renders: P.renders, calls: P.calls.log, fixtureMs: P.calls.fixtureMs - P.fixtureMsAtCount };
+    P.counting = false;
+    P.calls.log = null;
+    return out;
+  };
+
+  /**
+   * One daemon event that stales the inbox's counts and listing, as a
+   * flag change elsewhere would: resolves when the refetches it caused are
+   * answered and committed and nothing moved for `quietMs`, with the time
+   * from the event to the frame after the last commit.
+   */
+  P.invalidate = (quietMs, timeoutMs) =>
+    new Promise((resolve) => {
+      const t0 = now();
+      const commits0 = P.commits;
+      const started0 = P.calls.started;
+      let lastPaint = null;
+      P.onCommit = () => afterFrame((t) => (lastPaint = t));
+      P.backend.emitEnvelope("state.invalidate", { resource: "mailbox:work/inbox", scope: { query: "counts" } });
+      const tick = () => {
+        const t = now();
+        const calls = P.calls.started - started0;
+        const settled = P.calls.inflight === 0 && t - Math.max(P.lastCommitAt, P.calls.lastEnd, t0) >= quietMs && (P.commits === commits0 || lastPaint !== null);
+        if (settled || t - t0 > timeoutMs) {
+          P.onCommit = null;
+          resolve({ timedOut: !settled, ms: (lastPaint ?? Math.max(P.calls.lastEnd, t0)) - t0, commits: P.commits - commits0, calls });
+        } else setTimeout(tick, 25);
+      };
+      setTimeout(tick, 25);
+    });
+
+  P.domNodes = () => document.getElementsByTagName("*").length;
+})();
