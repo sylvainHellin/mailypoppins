@@ -1139,26 +1139,33 @@ fn date_sort_for(date: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// The newest `date_sort` among the rows the store holds for `account` outside
-/// its Sent mailbox, or `None` for an account with no such rows yet
-/// (PERSO-172).
+/// The newest `date_sort` among the rows the store holds for `account`, or
+/// `None` for an account with no rows yet (PERSO-172); before the account's
+/// first completed sync, the rows of its Sent mailbox are left out
+/// (PERSO-368).
 ///
 /// The floor [`arrived_after`] measures an inserted message against, so a sync
 /// that downloads old mail (a Graph backlog drain, a first sync) does not
 /// announce it as new. Account-wide rather than per mailbox, because an inbox
 /// kept at zero holds no rows and would otherwise silence every arrival into
-/// it. The Sent mailbox is left out because the outbox files its copy there
-/// whether or not the account has synced (PERSO-368): a rebuilt store drains
-/// its outbox before its first sync, and that copy, dated today, would make
-/// the whole inbox backlog of the first sync look new. What the owner sent
-/// says nothing about what he has seen arrive anyway. A store that cannot
-/// answer reads as `None`, the quiet side: a missed notification is the
-/// cheaper mistake next to a hundred old messages announced as new.
+/// it, and an account whose only held mail is what it sent still has a floor.
+///
+/// The outbox files its Sent copy whether or not the account has synced: a
+/// rebuilt store drains its outbox before its first sync, and that copy,
+/// dated when its mail was queued, would make every inbox message of the
+/// first sync dated after it look new. Until a pass has recorded a cursor
+/// for the account (a `sync_cursors` row, which a rebuild drops with the
+/// messages), the Sent rows are therefore no floor, and a store holding only
+/// them reads as empty, as a first sync should. A store that cannot answer
+/// reads as `None`, the quiet side: a missed notification is the cheaper
+/// mistake next to a hundred old messages announced as new.
 pub fn newest_held_date(store: &Store, account: &str) -> Option<i64> {
     store
         .conn()
         .query_row(
-            "SELECT MAX(date_sort) FROM messages WHERE account = ?1 AND mailbox <> ?2",
+            "SELECT MAX(date_sort) FROM messages
+             WHERE account = ?1
+               AND (mailbox <> ?2 OR EXISTS (SELECT 1 FROM sync_cursors WHERE account = ?1))",
             [account, crate::outbox::SENT_ROLE],
             |row| row.get::<_, Option<i64>>(0),
         )

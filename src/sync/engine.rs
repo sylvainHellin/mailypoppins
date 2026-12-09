@@ -510,11 +510,11 @@ async fn run_pass<B: SyncBackend>(
     // What "new" means for the notification (#0009, PERSO-186), read once
     // before the pass so a target ingested earlier does not move the bar:
     // the top each mailbox's cursor recorded, for a backend whose UIDs grow
-    // with arrival, and the newest date the account held outside its Sent
-    // mailbox, for one that drains by id (PERSO-172, PERSO-368). A mailbox
-    // with no cursor has no top, and the Sent copy a rebuilt store's outbox
-    // files before its first sync sets no floor, so a first sync announces
-    // nothing under either.
+    // with arrival, and the newest date the account held, for one that
+    // drains by id (PERSO-172). A mailbox with no cursor has no top, and an
+    // account with no cursor takes no floor from its Sent mailbox, where a
+    // rebuilt store's outbox files its copy before the first sync
+    // (PERSO-368), so a first sync announces nothing under either.
     let new_mail = backend.new_mail();
     let prior_tops: Vec<Option<i64>> = match new_mail {
         NewMail::AboveTop => targets

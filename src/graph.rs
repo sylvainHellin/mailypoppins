@@ -5088,7 +5088,9 @@ mod tests {
     }
 
     /// A quick pass that downloads `messages` as new arrivals in `target`:
-    /// a change set naming them, so nothing held is listed or pruned.
+    /// a change set naming them, so nothing held is listed or pruned. The
+    /// folder has no identity, so the pass records no cursor: a test that
+    /// needs one (the PERSO-368 floor) syncs a [`whole_folder`] first.
     fn sync_window(
         store: &crate::store::Store,
         blobs: &crate::store::BlobStore,
@@ -5796,6 +5798,34 @@ mod tests {
             announced.is_empty(),
             "the inbox's first sync announced {announced:?}"
         );
+    }
+
+    /// PERSO-368 review: an account that has synced and holds mail only in
+    /// Sent, its inbox kept at zero and nothing archived. Once a sync has
+    /// completed, the Sent rows are the floor like any other, so the next
+    /// inbox arrival dated after them is announced.
+    #[test]
+    fn a_synced_account_holding_only_sent_mail_announces_an_arrival() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(tmp.path().join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(tmp.path().join("blobs"));
+        let sent = sync_target(MailboxRole::Sent, "Sent Items");
+        let mine = vec![received("<mine@x>", "2026-08-06T10:00:00Z")];
+        let view = whole_folder(&mine);
+        assert_eq!(
+            sync_folder(&store, &blobs, &sent, view, Some(7), mine).saved,
+            1
+        );
+
+        let inbox = sync_target(MailboxRole::Inbox, "Inbox");
+        let arrival = vec![received("<new@x>", "2026-08-06T10:05:00Z")];
+        let result = sync_window(&store, &blobs, &inbox, arrival);
+        let announced: Vec<&str> = result
+            .new_inbox_mail
+            .iter()
+            .map(|m| m.subject.as_str())
+            .collect();
+        assert_eq!(announced, ["<new@x>"]);
     }
 
     /// PERSO-335: a message newer than everything the account held, which

@@ -544,9 +544,9 @@ pub enum NewMail {
     /// under the top is older mail a wider pass reached. A mailbox with no
     /// cursor yet (a first sync) and a renumbered one announce nothing.
     AboveTop,
-    /// Only a row dated after everything the account held outside its Sent
-    /// mailbox when the pass began ([`crate::ingest::arrived_after`],
-    /// PERSO-172, PERSO-368): a backend that
+    /// Only a row dated after everything the account held when the pass
+    /// began, its Sent mailbox left out until a pass has recorded a cursor
+    /// ([`crate::ingest::arrived_after`], PERSO-172, PERSO-368): a backend that
     /// drains a backlog by id, newest first, inserts mail that is old to its
     /// owner, and a first sync announces nothing.
     NewerThanHeld,
