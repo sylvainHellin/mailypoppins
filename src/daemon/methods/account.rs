@@ -33,6 +33,7 @@ use mp_protocol::account::{AccountCredential, AccountCredentials, TokenState};
 use mp_protocol::{ErrorCode, RpcError};
 
 use crate::config::{AccountConfig, AuthMethod};
+use crate::daemon::config::ConfigState;
 use crate::store::schema;
 
 use super::super::dispatch::{
@@ -121,10 +122,19 @@ impl Method for AccountCredentialsMethod {
                     vec![configured_account(&snapshot.accounts, &name)?.clone()]
                 }
             };
-            let backend = snapshot.config.secrets_backend;
-            let answer = tokio::task::spawn_blocking(move || credentials(backend, &accounts))
-                .await
-                .map_err(|e| DomainError::internal(format!("the credentials task {e}")))??;
+            // With no account, or no configuration to trust, there is no
+            // secret to ask about, and opening a backend here would pin the
+            // default one until a restart, whatever the configuration later
+            // names (PERSO-365), the rule `open_secrets_backend` keeps at
+            // startup and on a reload.
+            let answer = if accounts.is_empty() || snapshot.state != ConfigState::Ok {
+                AccountCredentials { accounts: vec![] }
+            } else {
+                let backend = snapshot.config.secrets_backend;
+                tokio::task::spawn_blocking(move || credentials(backend, &accounts))
+                    .await
+                    .map_err(|e| DomainError::internal(format!("the credentials task {e}")))??
+            };
             let answer = serde_json::to_value(answer).map_err(|e| {
                 DomainError::internal(format!("serialising account.credentials: {e}"))
             })?;

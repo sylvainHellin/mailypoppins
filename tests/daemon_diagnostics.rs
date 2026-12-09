@@ -2208,6 +2208,47 @@ fn a_reset_that_goes_through_chooses_no_secrets_backend_with_an_invalid_configur
     a_reset_that_goes_through_chooses_no_secrets_backend(Some("accounts = [[[\n"));
 }
 
+/// `account.credentials` with no account, which `mp config show` sends,
+/// chooses no secrets backend on a daemon with no configuration, or one that
+/// does not load: it has no account to read secrets for, where it opened the
+/// encrypted file of the default configuration and the daemon then refused a
+/// first configuration naming the keyring until a restart (PERSO-365).
+/// `config` is the `config.toml` the daemon starts over, `None` for no file.
+fn a_credentials_read_chooses_no_secrets_backend(config: Option<&str>) {
+    let tmp = tempfile::tempdir().expect("a temporary diagnostics root");
+    if let Some(config) = config {
+        fs::write(tmp.path().join("config.toml"), config).expect("write config.toml");
+    }
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[]);
+    assert_eq!(takes_the_keyring_backend(tmp.path()), json!({"ok": true}));
+
+    let answer = block_on(async {
+        let mut conn = client(tmp.path()).await;
+        call(&mut conn, "account.credentials", json!({})).await
+    });
+    assert_eq!(answer, json!({"accounts": []}), "no account, no credential");
+    assert_eq!(
+        takes_the_keyring_backend(tmp.path()),
+        json!({"ok": true}),
+        "a credentials read with no account opened no backend"
+    );
+    assert!(
+        !tmp.path().join("secrets.enc").exists(),
+        "and wrote no secrets file"
+    );
+    daemon.stop();
+}
+
+#[test]
+fn a_credentials_read_chooses_no_secrets_backend_with_no_configuration() {
+    a_credentials_read_chooses_no_secrets_backend(None);
+}
+
+#[test]
+fn a_credentials_read_chooses_no_secrets_backend_with_an_invalid_configuration() {
+    a_credentials_read_chooses_no_secrets_backend(Some("accounts = [[[\n"));
+}
+
 /// A reset refused for its parameters does nothing at all: it removes
 /// nothing, so the login gate is told nothing, and a daemon that holds a
 /// refusal neither writes `login-holds.json` again nor puts its key into a
