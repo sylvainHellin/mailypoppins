@@ -26,6 +26,7 @@ import { editIssue, submitEdit } from "@/app/eventChange";
 import { IMIP_PREFIX } from "@/app/calendar";
 import { describeRecurrence, NO_REPEAT, patternLabel, REPEAT_PATTERNS, repeatLabel, WEEKDAYS, type RepeatFields, type RepeatPattern } from "@/app/recurrence";
 import { AvailabilityGrid } from "@/components/calendar/AvailabilityGrid";
+import { incompleteDateTime } from "@/components/calendar/dateTimeCheck";
 import { useDispatch } from "@/app/store";
 import type { EventDialog, EventFields } from "@/app/state";
 
@@ -119,6 +120,11 @@ export function NewEventDialog({ dialog, onOpenChange }: NewEventDialogProps) {
 
   const submit = async () => {
     if (!dialog || !fields || busy) return;
+    const incomplete = incompleteDateTime(formRef.current);
+    if (incomplete) {
+      setError(incomplete);
+      return;
+    }
     setAttempted(true);
     setBusy(true);
     const refused = edit ? await submitEdit(dispatch, { ...dialog, fields }) : await submitEvent(dispatch, { ...dialog, fields });
@@ -263,6 +269,7 @@ export function NewEventDialog({ dialog, onOpenChange }: NewEventDialogProps) {
         <form
           ref={formRef}
           aria-label={edit ? "Edit event" : "New event"}
+          noValidate
           className="flex min-h-0 flex-col gap-2"
           onKeyDown={onKeyDown}
           onBlur={onBlur}

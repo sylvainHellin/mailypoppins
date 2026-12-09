@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
+import { halfTyped } from "@/test/dates";
 import { GRAPH_RSVP_REFUSAL, mock, SEND_FAIL_REASON, settleInvite } from "@/test/tauri-mock";
 
 const callsOf = (cmd: string) => mock.calls.filter((c) => c.cmd === cmd).map((c) => c.args);
@@ -89,6 +90,15 @@ describe("the New invitation form", () => {
     expect(alertOf(dialog)).toHaveTextContent("An invitation needs at least one recipient in To or Cc");
     expect(callsOf("send_invite")).toEqual([]);
     expect(within(dialog).getByLabelText("Subject")).toHaveValue("Kick-off");
+  });
+
+  it("names a Start typed only in part instead of the WebView's \"Invalid value\" (PERSO-387)", async () => {
+    const { user, dialog } = await openForm();
+    await fill(user, dialog, { to: "robin@example.com", subject: "Kick-off", duration: "1h" });
+    halfTyped(within(dialog).getByLabelText("Start"));
+    await user.click(within(dialog).getByRole("button", { name: /Send invitation/ }));
+    expect(alertOf(dialog)).toHaveTextContent(/^Start is incomplete: enter the day, the month, the year, the hour, the minutes/);
+    expect(callsOf("send_invite")).toEqual([]);
   });
 
   it("shows any other refusal verbatim and stays open", async () => {

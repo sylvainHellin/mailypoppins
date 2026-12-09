@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
+import { halfTyped } from "@/test/dates";
 import {
   emitEnvelope,
   IMIP_PROPOSAL_REFUSAL,
@@ -396,6 +397,17 @@ describe("V and the respond choice in the Calendar view", () => {
     ]);
     act(() => void settleRsvp());
     expect(await screen.findByText("Replied tentative to Design review, proposing a new time")).toBeInTheDocument();
+  });
+
+  it("a proposed start typed only in part is named, not sent as no proposal (PERSO-387)", async () => {
+    const { user } = await openCalendar();
+    await user.keyboard("V");
+    const dialog = await screen.findByRole("dialog", { name: "RSVP" });
+    await user.keyboard("t");
+    halfTyped(await within(dialog).findByLabelText("Proposed start"));
+    await user.click(within(dialog).getByRole("button", { name: /^Send Tentative/ }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(/^Proposed start is incomplete: enter the day, the month, the year, the hour, the minutes/);
+    expect(callsOf("event_respond")).toEqual([]);
   });
 
   it("an invitation mail's event offers no proposed time, and the daemon refuses one by mail", async () => {

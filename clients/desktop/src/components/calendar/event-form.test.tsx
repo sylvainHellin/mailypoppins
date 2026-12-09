@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
+import { halfTyped } from "@/test/dates";
 import { emit, mock, settleEventCreate } from "@/test/tauri-mock";
 import { createdText, eventParams, eventProblem, writableCalendars } from "@/app/eventForm";
 import type { CalendarInfo, EventWriteResult } from "@/protocol/types";
@@ -186,6 +187,17 @@ describe("the event form", () => {
     const [first, second] = callsOf("event_create") as { params: { transaction_id?: string } }[];
     expect(first.params.transaction_id).toBeUndefined();
     expect(second.params.transaction_id).toBe("mp-fixture-1");
+  });
+
+  it("names an all-day Last day typed only in part instead of the WebView's \"Invalid value\" (PERSO-387)", async () => {
+    const { user, dialog } = await openForm();
+    await user.type(within(dialog).getByLabelText("Title"), "Offsite");
+    await user.click(within(dialog).getByRole("checkbox", { name: "All day" }));
+    // An empty last day means one day, so the button stays enabled.
+    halfTyped(within(dialog).getByLabelText("Last day"));
+    await user.click(within(dialog).getByRole("button", { name: /Create event/ }));
+    expect(alertOf(dialog)).toHaveTextContent("Last day is incomplete: enter the day, the month and the year");
+    expect(callsOf("event_create")).toEqual([]);
   });
 
   it("a create the daemon restarted under opens the form again with Retry", async () => {

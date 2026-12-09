@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { RESPONSE_LABEL, rsvpProblem, sendRsvp } from "@/app/rsvp";
 import { localZone } from "@/app/eventForm";
+import { incompleteDateTime } from "@/components/calendar/dateTimeCheck";
 import { useDispatch } from "@/app/store";
 import { RSVP_RESPONSES, type RsvpDialog as RsvpDialogState, type RsvpResponse } from "@/app/state";
 
@@ -60,6 +61,10 @@ export function RsvpDialog({ dialog, onOpenChange }: RsvpDialogProps) {
   const [sendResponse, setSendResponse] = useState(true);
   const [proposedStart, setProposedStart] = useState("");
   const [proposedEnd, setProposedEnd] = useState("");
+  // A proposed time typed only in part reads as empty, so the answer would
+  // go without it; the send names the field instead (PERSO-387).
+  const proposalRef = useRef<HTMLFieldSetElement>(null);
+  const [incomplete, setIncomplete] = useState<string | null>(null);
   const open = dialog !== null;
 
   useEffect(() => {
@@ -68,6 +73,7 @@ export function RsvpDialog({ dialog, onOpenChange }: RsvpDialogProps) {
     setSendResponse(true);
     setProposedStart("");
     setProposedEnd("");
+    setIncomplete(null);
   }, [dialog]);
 
   const latest = useRef({ dialog, selected, comment, sendResponse, proposedStart, proposedEnd });
@@ -75,6 +81,7 @@ export function RsvpDialog({ dialog, onOpenChange }: RsvpDialogProps) {
 
   const proposing = !!dialog?.propose && RSVP_RESPONSES[selected] !== "accept";
   const problem = rsvpProblem({ server: !!dialog?.server, sendResponse, proposing, proposedStart, comment });
+  const shown = problem ?? (proposing ? incomplete : null);
 
   /** The answer `response` with what the fields hold, unless the proposal or the comment would tell nobody. */
   const sendNow = (response: RsvpResponse) => {
@@ -82,6 +89,11 @@ export function RsvpDialog({ dialog, onOpenChange }: RsvpDialogProps) {
     if (!d) return;
     const offering = d.propose && response !== "accept";
     if (rsvpProblem({ server: d.server, sendResponse: tell, proposing: offering, proposedStart: from, comment: c })) return;
+    const half = offering ? incompleteDateTime(proposalRef.current) : null;
+    if (half) {
+      setIncomplete(half);
+      return;
+    }
     const start = offering ? from.trim() : "";
     const proposedTime = start ? { start, end: to.trim() || undefined, zone: localZone() } : null;
     void sendRsvp(dispatch, d, response, { comment: c, sendResponse: d.server ? tell : null, proposedTime });
@@ -179,7 +191,7 @@ export function RsvpDialog({ dialog, onOpenChange }: RsvpDialogProps) {
           />
         </label>
         {proposing ? (
-          <fieldset data-slot="rsvp-propose" className="flex flex-col gap-1 text-sm">
+          <fieldset ref={proposalRef} data-slot="rsvp-propose" className="flex flex-col gap-1 text-sm">
             <legend className="text-muted-foreground">Propose a new time (optional)</legend>
             <div className="flex gap-2">
               <label className="flex flex-1 flex-col gap-1">
@@ -189,7 +201,10 @@ export function RsvpDialog({ dialog, onOpenChange }: RsvpDialogProps) {
                   type="datetime-local"
                   aria-label="Proposed start"
                   value={proposedStart}
-                  onChange={(e) => setProposedStart(e.currentTarget.value)}
+                  onChange={(e) => {
+                    setProposedStart(e.currentTarget.value);
+                    setIncomplete(null);
+                  }}
                 />
               </label>
               <label className="flex flex-1 flex-col gap-1">
@@ -199,7 +214,10 @@ export function RsvpDialog({ dialog, onOpenChange }: RsvpDialogProps) {
                   type="datetime-local"
                   aria-label="Proposed end"
                   value={proposedEnd}
-                  onChange={(e) => setProposedEnd(e.currentTarget.value)}
+                  onChange={(e) => {
+                    setProposedEnd(e.currentTarget.value);
+                    setIncomplete(null);
+                  }}
                 />
               </label>
             </div>
@@ -219,9 +237,9 @@ export function RsvpDialog({ dialog, onOpenChange }: RsvpDialogProps) {
         ) : (
           <p className="text-xs text-muted-foreground">The answer goes to the organizer as a reply mail.</p>
         )}
-        {problem ? (
+        {shown ? (
           <p role="alert" data-slot="rsvp-problem" className="text-xs text-destructive">
-            {problem}
+            {shown}
           </p>
         ) : null}
         <DialogFooter>

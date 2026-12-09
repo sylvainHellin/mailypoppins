@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { submitInvite } from "@/app/invite";
+import { incompleteDateTime } from "@/components/calendar/dateTimeCheck";
 import { useAppState, useDispatch } from "@/app/store";
 import type { InviteDialog } from "@/app/state";
 
@@ -56,6 +57,11 @@ export function NewInvitationDialog({ dialog, onOpenChange }: NewInvitationDialo
 
   const submit = async () => {
     if (!account || busy || refusal) return;
+    const incomplete = incompleteDateTime(formRef.current);
+    if (incomplete) {
+      setError(incomplete);
+      return;
+    }
     setBusy(true);
     const refused = await submitInvite(dispatch, account, {
       subject: fields.subject,
@@ -128,6 +134,7 @@ export function NewInvitationDialog({ dialog, onOpenChange }: NewInvitationDialo
         <form
           ref={formRef}
           aria-label="New invitation"
+          noValidate
           className="flex flex-col gap-2"
           onKeyDown={onKeyDown}
           onSubmit={(e) => {
