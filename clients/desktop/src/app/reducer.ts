@@ -92,6 +92,7 @@ import {
   emptyLoadable,
   emptyReader,
   expandable,
+  fileStem,
   filteredDrafts,
   filteredRows,
   isRunning,
@@ -108,6 +109,7 @@ import {
   markStale,
   NO_MARKS,
   PALETTE_RECENT_MAX,
+  placeDrafts,
   readerKey,
   targetKey,
   type AccountWizard,
@@ -712,7 +714,7 @@ export function visibleItems(s: AppState): ListItem[] {
   }
   const list = s.messages.data;
   if (list?.kind === "drafts") {
-    return filteredDrafts(list, s.filter, s.notedOnly).map((d) => ({ kind: "draft", id: d.id }));
+    return filteredDrafts(list, s.filter, s.notedOnly, s.draftPlaces).map((d) => ({ kind: "draft", id: d.id }));
   }
   if (list?.kind === "conversations") {
     return conversationEntries(list, s.expanded, s.filter, s.notedOnly).map((e): ListItem => {
@@ -1211,6 +1213,25 @@ function composeEmbedded(s: AppState, account: string, draftId: string, path: st
 }
 
 /**
+ * The row of the shown Drafts list that names the file an embedded editor
+ * saved, once the draft's id no longer resolves (PERSO-382): a save that
+ * broke the frontmatter drops the `id:` the listing knew the draft by, and
+ * the watcher announces the file under its stem, as an invalid row. Null
+ * while the id still resolves, when no row has the file's path or stem, or
+ * when the selection is another draft.
+ */
+function renamedDraft(s: AppState, c: { account: string; draftId: string; path: string }): string | null {
+  const list = s.messages.data;
+  if (!draftsShown(s) || list?.account !== c.account || s.selection.account !== c.account) return null;
+  const rows = draftItems(list);
+  if (rows.some((d) => d.id === c.draftId)) return null;
+  const row = rows.find((d) => d.path === c.path) ?? rows.find((d) => d.id === fileStem(c.path));
+  const sel = s.selection.draft;
+  if (!row || (sel !== null && sel !== c.draftId && sel !== row.id)) return null;
+  return row.id;
+}
+
+/**
  * The exit frame of an embedded session. Code 0 ends it: the reader shows
  * the draft's summary, or the selection when that is the draft already; a
  * received message's rendition has nothing to summarise, so the reader shows
@@ -1227,9 +1248,12 @@ function composeExited(s: AppState, a: Extract<Action, { type: "compose_exited" 
     if (c.view) return toList(composeForget(s, key));
     const compose = { ...s.compose };
     delete compose[key];
-    const selected = draftsShown(s) && s.selection.account === a.account && s.selection.draft === a.draftId;
+    // A save that broke the frontmatter renamed the draft: its row is the file's now (PERSO-382).
+    const renamed = renamedDraft(s, c);
+    const next = renamed ? setListSelection(s, { ...listSelection(s), draft: renamed }) : s;
+    const selected = draftsShown(next) && next.selection.account === a.account && next.selection.draft === (renamed ?? a.draftId);
     const composeShown = s.composeShown === key && selected ? null : s.composeShown;
-    return toList({ ...s, compose, composeShown });
+    return toList({ ...next, compose, composeShown });
   }
   const status: ComposeSession["status"] =
     a.code !== null && a.signal === null ? { kind: "exited", code: a.code } : { kind: "crashed", code: a.code, signal: a.signal };
@@ -1482,7 +1506,11 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
         const id = parts[1] ?? "";
         let next = staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === "drafts");
         if (next.selection.account === account && next.selection.draft === id) {
-          next = { ...next, selection: { ...next.selection, draft: null } };
+          // A save that broke the frontmatter removes the draft too: the
+          // next listing selects its file again, as an invalid row (PERSO-382).
+          const list = next.messages.data;
+          const path = list?.account === account ? draftItems(list).find((d) => d.id === id)?.path : undefined;
+          next = { ...next, selection: { ...next.selection, draft: null }, draftFollow: path ? { account, path } : null };
         }
         // The file is gone: nothing is left to edit, and no summary to show.
         // A running embedded editor stays, pane and all: the watcher also
@@ -1811,10 +1839,18 @@ function reverify(s: AppState, list: MessageList): AppState {
   const sel = listSelection(s);
   if (list.kind === "conversations") return reverifyConversations(s, list);
   if (list.kind === "drafts") {
-    if (sel.draft && !draftItems(list).some((d) => d.id === sel.draft)) {
-      return setListSelection(s, { ...sel, draft: null });
+    // The removed draft's file, under the name this listing gives it (PERSO-382).
+    const follow = s.draftFollow?.account === list.account ? s.draftFollow : null;
+    const t = follow ? { ...s, draftFollow: null } : s;
+    const rows = draftItems(list);
+    if (sel.draft === null && follow) {
+      const row = rows.find((d) => d.path === follow.path);
+      return row ? setListSelection(t, { ...sel, draft: row.id }) : t;
     }
-    return s;
+    if (sel.draft && !rows.some((d) => d.id === sel.draft)) {
+      return setListSelection(t, { ...sel, draft: null });
+    }
+    return t;
   }
   if (!sel.message || sel.message.verified) return s;
   const want = sel.message;
@@ -1974,7 +2010,8 @@ function reduce(s: AppState, a: Action): AppState {
       // state change or another draft's save reloads a list that did not move.
       const answer = overlayPending(s, a.list);
       const list = s.messages.data !== null && sameJson(s.messages.data, answer) ? s.messages.data : answer;
-      const next = { ...s, messages: { ...loaded(s.messages, a.gen, list), key: s.messages.key } };
+      const draftPlaces = placeDrafts(s.draftPlaces, s.messages.data, list);
+      const next = { ...s, draftPlaces, messages: { ...loaded(s.messages, a.gen, list), key: s.messages.key } };
       return pickTopRow(pruneMarks(reverify(next, list), list));
     }
     case "messages_failed":

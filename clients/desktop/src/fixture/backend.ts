@@ -1662,6 +1662,23 @@ export function simulateReminder(): CalendarReminder {
   return reminder;
 }
 
+/**
+ * A save broke the frontmatter of draft `id`: the listing skips its file, as
+ * the daemon's watcher does. The watcher announces an unparseable file by its
+ * stem, so a draft whose `id:` was another name is removed under that name
+ * first (`state.remove`), then reported invalid under the stem.
+ */
+export function simulateDraftInvalid(account: string, id: string, error: string): void {
+  const listing = draftsOf(account);
+  const at = listing.drafts.findIndex((d) => d.id === id);
+  if (at < 0) throw new Error(`no fixture draft ${account}/${id}`);
+  const [gone] = listing.drafts.splice(at, 1);
+  listing.skipped.push({ path: gone.path, error });
+  const stem = stemOf(gone.path);
+  if (stem !== id) emitEnvelope("state.remove", { resource: `draft:${account}/${id}` });
+  emitEnvelope("draft.invalid", { account, id: stem, path: gone.path, diagnostics: [{ line: null, message: error }] });
+}
+
 export function simulateSignatureChanged(): void {
   mock.signatures.signatures.work = `${mock.signatures.signatures.work.replace(/\n+$/, "")}\n${SIGNATURE_EDIT_LINE}`;
   emitEnvelope("signature.changed", { name: "work", path: signaturePath("work") });

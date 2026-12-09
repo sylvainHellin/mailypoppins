@@ -6,7 +6,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
-import { emitEnvelope, mock, requestClose } from "@/test/tauri-mock";
+import { emitEnvelope, mock, requestClose, simulateDraftInvalid } from "@/test/tauri-mock";
 import { terms } from "@/test/xterm-fake";
 
 vi.mock("@xterm/xterm", () => import("@/test/xterm-fake"));
@@ -239,6 +239,36 @@ describe("the exit", () => {
     act(() => mock.terminal.exit(1, { code: 1, signal: null }));
     await waitFor(() => expect(line()).toHaveAttribute("data-status", "exited"));
     expect(focusedPanes()).toEqual(["reader"]);
+  });
+
+  it("0 after a save that broke the frontmatter keeps the row in its place, selected as the invalid file (PERSO-382)", async () => {
+    // A draft whose `id:` is not its file stem, second of three.
+    const seed = () => {
+      nvim();
+      mock.drafts.work.drafts.splice(1, 0, {
+        ...mock.drafts.work.drafts[0],
+        id: "e6e30f29c08caafa",
+        selector: "mp://work/drafts/e6e30f29c08caafa",
+        path: "/fixture/work/drafts/mp-test-perso-382.md",
+        subject: "mp test PERSO-382",
+      });
+    };
+    const { user } = renderApp(1400, seed);
+    await shellReady();
+    await editDraftEmbedded(user, "j");
+    expect(selectedRow()).toBe("e6e30f29c08caafa");
+    act(() => simulateDraftInvalid("work", "e6e30f29c08caafa", "duplicated mapping key attachments"));
+    await waitFor(() => expect(rowOf("mp-test-perso-382")).not.toBeNull());
+    const exitAt = mock.calls.length;
+    act(() => mock.terminal.exit(1, { code: 0, signal: null }));
+    await waitFor(() => expect(banner()).toBeEmptyDOMElement());
+    const ids = () => [...document.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("data-draft-id"));
+    await waitFor(() => expect(selectedRow()).toBe("mp-test-perso-382"));
+    expect(ids()).toEqual(["angebot-antwort", "mp-test-perso-382", "offsite-note"]);
+    expect(await within(reader()).findByText("This draft does not parse")).toBeInTheDocument();
+    // Nothing asks the daemon for the id it dropped once the editor closed.
+    const byGoneId = () => mock.calls.slice(exitAt).filter((c) => c.args?.id === "e6e30f29c08caafa" && /^draft_(preview|validate|attachments)/.test(c.cmd));
+    expect(byGoneId()).toEqual([]);
   });
 
   it("0 on a draft that is gone shows the previous message", async () => {

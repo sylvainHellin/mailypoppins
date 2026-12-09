@@ -522,6 +522,9 @@ Every settle re-reads the Drafts list; a draft that went out also leaves it thro
 A row of the Drafts list shows its status as a pill (`draft`, `approved`) next to the ready mark, a pencil badge while the editor has it open, and a "sending" badge while a send of this window is sending it.
 A file the listing skipped because it does not parse is a row too, named by its file stem, with an `invalid` pill; its diagnostic is the row's `title` on hover and part of its accessible name.
 So a draft whose save broke its frontmatter stays in the list, selected, rather than disappearing.
+Such a save drops the `id:` the listing knew the draft by: the watcher sends `state.remove` of that id, then `draft.invalid` under the file stem.
+The removal of the selected draft remembers its path (`state.draftFollow`), and the next listing selects the row with that path again; the editor's exit with 0 does the same when the id no longer resolves, so the reader shows the invalid row's "This draft does not parse" and asks the daemon nothing by the dropped id.
+The invalid row takes the place its draft held, after the row that preceded it (`state.draftPlaces`), and keeps it while the file does not parse; a file that was never a listed draft joins the invalid rows at the end.
 `d` on such a row asks the usual confirmation, whose detail names the file, and calls `draft_discard` with the stem, which the daemon's `draft.discard` takes as the id and retires like any draft; a marked batch discards it beside the drafts that parse.
 Enter on a draft opens its preview in the reader ([reader.md](reader.md), "Drafts and server-only hits").
 

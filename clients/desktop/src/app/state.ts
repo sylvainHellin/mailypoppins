@@ -1028,6 +1028,20 @@ export type AppState = {
    */
   draftRevs: { epoch: number; of: Record<string, number>; seen: Record<string, string> };
   /**
+   * Where each account's invalid Drafts rows stand (PERSO-382), by file
+   * path: after the row with this id, or first when null. A file that a
+   * save broke stays where its draft stood, instead of joining the invalid
+   * rows at the end; it keeps that place while it does not parse.
+   */
+  draftPlaces: DraftPlaces;
+  /**
+   * The file of the selected draft the watcher removed (PERSO-382): a save
+   * that broke the frontmatter drops the draft's `id:`, and the next Drafts
+   * listing names the file by its stem instead. That listing selects the
+   * row with this path again, if nothing else was selected meanwhile.
+   */
+  draftFollow: { account: string; path: string } | null;
+  /**
    * How many `message.body_fetched` events named each message, by
    * `readerKey` (PERSO-205): the daemon's fetch of an evicted body is over,
    * so a reader showing its "being fetched" sentence keys on this and reads
@@ -1334,6 +1348,8 @@ export function initialState(prefs: Prefs = DEFAULT_PREFS): AppState {
     terminalFont: { family: null, size: null },
     draftHtml: null,
     draftRevs: { epoch: 0, of: {}, seen: {} },
+    draftPlaces: {},
+    draftFollow: null,
     bodyRevs: {},
     bootstrap: null,
     accounts: emptyLoadable(),
@@ -1651,14 +1667,60 @@ export function expandedMember(s: AppState, account: string, rowId: number): Thr
  */
 export type DraftItem = DraftEntry & { diagnostic: string | null };
 
-function fileStem(path: string): string {
+/** By account, then by file path: the id of the row an invalid row follows, or null for first (`AppState.draftPlaces`). */
+export type DraftPlaces = Readonly<Record<string, Readonly<Record<string, string | null>>>>;
+
+export function fileStem(path: string): string {
   const name = path.split(/[\\/]/).pop() ?? path;
   return name.replace(/\.md$/i, "");
 }
 
-/** Every row of a Drafts listing: the drafts, then the files that do not parse. */
-export function draftItems(list: MessageList | null): DraftItem[] {
+/**
+ * Every row of a Drafts listing: the drafts, then the files that do not
+ * parse, except those `places` puts back where their draft stood (PERSO-382).
+ */
+export function draftItems(list: MessageList | null, places?: DraftPlaces): DraftItem[] {
   if (!list || list.kind !== "drafts") return [];
+  const rows = unplacedDraftItems(list);
+  const placed = places?.[list.account];
+  if (!placed) return rows;
+  const out = rows.filter((d) => !(d.status === "invalid" && d.path in placed));
+  for (const d of rows) {
+    if (d.status !== "invalid" || !(d.path in placed)) continue;
+    const after = placed[d.path];
+    const at = after === null ? 0 : out.findIndex((r) => r.id === after) + 1;
+    if (after !== null && at === 0) out.push(d);
+    else out.splice(at, 0, d);
+  }
+  return out;
+}
+
+/**
+ * The places of a Drafts listing's invalid rows once `list` replaces
+ * `before` (PERSO-382): a file that was a draft of `before` stays after the
+ * row it followed there; a file still invalid keeps its place; a file that
+ * parses again leaves the map.
+ */
+export function placeDrafts(places: DraftPlaces, before: MessageList | null, list: MessageList): DraftPlaces {
+  if (list.kind !== "drafts") return places;
+  const kept = places[list.account] ?? {};
+  const shown = before?.kind === "drafts" && before.account === list.account ? draftItems(before, places) : [];
+  const next: Record<string, string | null> = {};
+  for (const k of list.listing.skipped) {
+    if (k.path in kept) {
+      next[k.path] = kept[k.path];
+      continue;
+    }
+    const i = shown.findIndex((d) => d.path === k.path && d.status !== "invalid");
+    if (i >= 0) next[k.path] = i === 0 ? null : shown[i - 1].id;
+  }
+  if (JSON.stringify(next) === JSON.stringify(kept)) return places;
+  const all = { ...places, [list.account]: next };
+  if (Object.keys(next).length === 0) delete all[list.account];
+  return all;
+}
+
+function unplacedDraftItems(list: Extract<MessageList, { kind: "drafts" }>): DraftItem[] {
   const listed = list.listing.drafts.map((d) => ({ ...d, diagnostic: null }));
   const ids = new Set(listed.map((d) => d.id));
   const skipped = list.listing.skipped.flatMap((k): DraftItem[] => {
@@ -1684,8 +1746,8 @@ export function draftItems(list: MessageList | null): DraftItem[] {
   return [...listed, ...skipped];
 }
 
-export function filteredDrafts(list: MessageList | null, filter: string, notedOnly = false): DraftItem[] {
-  const all = notedOnly ? draftItems(list).filter((d) => d.note !== undefined) : draftItems(list);
+export function filteredDrafts(list: MessageList | null, filter: string, notedOnly = false, places?: DraftPlaces): DraftItem[] {
+  const all = notedOnly ? draftItems(list, places).filter((d) => d.note !== undefined) : draftItems(list, places);
   const f = filter.trim().toLowerCase();
   return f ? all.filter((d) => `${d.subject ?? ""} ${d.to ?? ""}`.toLowerCase().includes(f)) : all;
 }

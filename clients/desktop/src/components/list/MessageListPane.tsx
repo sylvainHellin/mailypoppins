@@ -40,7 +40,7 @@ export function MessageListPane() {
   const list = s.messages.data;
   const f = s.filter.trim();
   const rows = filteredRows(list, s.filter, s.notedOnly);
-  const drafts = filteredDrafts(list, s.filter, s.notedOnly);
+  const drafts = filteredDrafts(list, s.filter, s.notedOnly, s.draftPlaces);
   // A conversation list (ticket 0142) shows its headers and, under each expanded
   // one, its members: one sequence, every line of the same fixed height.
   const entries = list?.kind === "conversations" ? conversationEntries(list, s.expanded, s.filter, s.notedOnly) : [];
