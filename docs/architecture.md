@@ -294,12 +294,14 @@ A message with no `Message-ID` header gets a deterministic `sha256-<hex16>@local
 
 ### Threading
 
-Ingest gives a new row its `thread_id` once (`resolve_thread_id` in `src/ingest.rs`), and an existing row keeps the one it has.
+Ingest gives a new row its `thread_id` (`resolve_thread_id` in `src/ingest.rs`), and an existing row keeps the one it has unless a later copy of its message merges its thread (below).
 The headers are the primary signal: the thread of the nearest ancestor that `In-Reply-To` and then `References` (last entry first) name and the account holds.
 An IMAP row reads them from its raw bytes; a Graph row has none, so its download asks for the two MAPI properties behind them and for the message's `conversationId`, and hands them to ingest as `ingest::ThreadHints` (PERSO-147).
 The headers come first so one conversation threads the same whatever backend brought each message: a Graph inbox copy, an IMAP copy of the same mail elsewhere and the outbox's own Sent row agree on `Message-ID`s, and only the rows of a Graph or a Gmail account carry a server conversation id.
 The secondary signal is `messages.conversation_id`: when the headers name nothing stored, the row joins the thread of the oldest row of its account sharing its conversation, which is what threads a parent stored after its reply.
 With neither, the row roots a thread at its own `Message-ID`.
+A message is stored once per folder that lists it, and a copy stored before the parent its headers name follows the conversation or roots its own thread; the copy that follows the headers merges every thread an earlier copy of its `Message-ID` sits in into its parent's, on a Graph account as on IMAP (PERSO-363), so the folder a pass reaches first does not decide the thread.
+The merge moves whole threads, as the re-thread does, and only those an earlier copy sits in: a row that shares the reply's conversation from a thread no copy of the reply is in stays there.
 On an IMAP server that is not Gmail a parent that arrives after its reply still roots its own thread, since nothing scans stored replies for a newly arrived parent.
 
 An IMAP server that offers `X-GM-EXT-1` is Gmail, and its rows carry Gmail's thread id as their conversation (PERSO-211).
@@ -311,8 +313,7 @@ The id is read off the `FETCH` that carries the bytes, so a flag update the serv
 The id travels beside the bytes as `FetchedMessage::conversation_id` and reaches ingest as a `ThreadHints` holding nothing else, the headers still coming from the bytes.
 A server that does not offer the extension is sent the commands it was sent before and its rows keep a `NULL` conversation.
 Gmail lists one message in several folders, All Mail beside the Inbox or Sent, and each listing is a row of its own with the same thread id.
-The listings of a message whose headers name no stored row, or name a parent of its own Gmail thread, land in one thread whichever folder a pass reaches first.
-A message whose headers name a parent Gmail files in another thread is not covered: a listing stored before that parent follows the id and one stored after it follows the headers, so its listings can sit in two threads, depending on the order the folders are synced in.
+The listings of a message land in one thread whichever folder a pass reaches first, a message whose headers name a parent Gmail files in another thread included.
 
 Whether a server is Gmail is what its own post-LOGIN `CAPABILITY` said.
 The session pool reads it once per connection, keeps it on the session (`ImapStream::offers_gmail`) and records the last answer per server and user; a session opened outside the pool sends no `CAPABILITY` and takes that record, which is `false` until a pooled connection has reported, so no server is sent a Gmail fetch item before it has offered the extension.

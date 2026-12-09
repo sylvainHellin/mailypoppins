@@ -691,11 +691,19 @@ fn ingest_in_tx(
     }
 
     // 2. Thread assignment: an existing row keeps the thread it was put in,
-    //    a new one inherits from its parent and otherwise starts its own.
+    //    a new one inherits from its parent, taking its earlier copies along
+    //    (PERSO-363), and otherwise starts its own.
     let thread_id = match existing.as_ref().and_then(|(_, thread)| thread.clone()) {
         Some(thread) => thread,
-        None => resolve_thread_id(tx, input.account, in_reply_to, references, conversation_id)?
-            .unwrap_or_else(|| message_id.to_string()),
+        None => resolve_thread_id(
+            tx,
+            input.account,
+            message_id,
+            in_reply_to,
+            references,
+            conversation_id,
+        )?
+        .unwrap_or_else(|| message_id.to_string()),
     };
     // A row that keeps its thread was not threaded by the conversation id
     // this ingest brings. An ingest handed the raw bytes beside a
@@ -951,14 +959,36 @@ fn load_blob_refs(tx: &Transaction<'_>, row_id: i64) -> Result<Vec<BlobHash>> {
 /// The conversation is what threads a parent that arrives after its reply:
 /// the parent's headers name nothing stored, the reply already sits in a
 /// thread, and they share a conversation.
+///
+/// A message is stored once per folder that lists it, and a copy stored
+/// before the parent its headers name could only follow the conversation or
+/// root a thread of its own (PERSO-363), Gmail's thread id and Exchange's
+/// `conversationId` both being free to file a reply apart from its parent.
+/// The copy that follows the headers therefore takes every thread an earlier
+/// copy of `message_id` sits in into its parent's, as the re-thread merges a
+/// row's old thread ([`rethread_with`]), so the folder a pass reaches first
+/// no longer decides the thread. The merge moves only the threads the
+/// message's own copies sit in: a stranger that shares the reply's
+/// conversation from a thread no copy is in stays where it is.
 fn resolve_thread_id(
     tx: &Transaction<'_>,
     account: &str,
+    message_id: &str,
     in_reply_to: &Option<String>,
     references: &Option<String>,
     conversation_id: Option<&str>,
 ) -> Result<Option<String>> {
     if let Some(thread) = thread_from_headers(tx, account, in_reply_to, references)? {
+        tx.execute(
+            "UPDATE messages SET thread_id = ?3
+             WHERE account = ?1 AND thread_id IN (
+                 SELECT thread_id FROM messages
+                 WHERE account = ?1 AND message_id = ?2
+                   AND thread_id IS NOT NULL AND thread_id <> ?3
+             )",
+            (account, message_id, thread.as_str()),
+        )
+        .context("merging the threads of a message's earlier copies")?;
         return Ok(Some(thread));
     }
     thread_from_conversation(tx, account, conversation_id, None)
@@ -4862,6 +4892,42 @@ Content-Transfer-Encoding: base64\r\n\r\n{pdf}\r\n\
             .unwrap();
             assert_eq!(outcome.thread_id, thread_of(&fx, parent));
             assert_eq!(conversation_of(&fx, outcome.row_id).as_deref(), Some("C"));
+        }
+
+        /// PERSO-363, on Graph rows: a reply whose headers name a parent of
+        /// another conversation, its inbox copy stored before that parent
+        /// and its archive copy after it. The inbox copy roots a thread of
+        /// its own; the archive copy follows the headers, and takes that
+        /// thread along into the parent's, so the message sits in one.
+        #[test]
+        fn a_copy_that_follows_the_headers_takes_the_earlier_copies_along() {
+            let fx = fixture();
+            let graph_row = |mailbox: &str, mid: &str, hints: ThreadHints| -> i64 {
+                let mut e = email(mid);
+                e.message_id = Some(mid.into());
+                ingest_message_threaded(
+                    &fx.store,
+                    &fx.blobs,
+                    &IngestInput {
+                        account: "acct",
+                        mailbox,
+                        uid: graph_uid(mid),
+                        email: &e,
+                        raw: None,
+                    },
+                    &RebindPolicy::Always,
+                    Some(&hints),
+                )
+                .unwrap()
+                .row_id
+            };
+            let in_inbox = graph_row("inbox", "<r@x>", hint(Some("<p@x>"), "C2"));
+            let parent = graph_row("archive", "<p@x>", hint(None, "C1"));
+            assert_ne!(thread_of(&fx, in_inbox), thread_of(&fx, parent));
+
+            let archived = graph_row("archive", "<r@x>", hint(Some("<p@x>"), "C2"));
+            assert_eq!(thread_of(&fx, archived), thread_of(&fx, parent));
+            assert_eq!(thread_of(&fx, in_inbox), thread_of(&fx, parent));
         }
 
         /// The raw bytes win over hints, and a row without hints stays `NULL`.

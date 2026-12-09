@@ -344,10 +344,8 @@ fn a_message_gmail_names_no_thread_for_threads_by_its_headers_alone() {
 /// second one, and the reply's All Mail listing joined the parent's: one
 /// message in two conversations.
 ///
-/// This holds for a parent of the reply's Gmail thread, and for a message
-/// whose headers name nothing stored. A reply whose headers name a parent
-/// Gmail files in another thread is not covered: its listing stored before
-/// that parent follows the id and the ones stored after it the headers.
+/// A reply whose headers name a parent Gmail files in another thread is
+/// covered by the merge the next test pins.
 #[test]
 fn the_listings_of_a_reply_and_of_a_parent_in_its_gmail_thread_are_one_thread() {
     let account = Account::gmail();
@@ -379,6 +377,43 @@ fn the_listings_of_a_reply_and_of_a_parent_in_its_gmail_thread_are_one_thread() 
             (thread.clone(), Some("9".to_string())),
             "{id} in {mailbox}"
         );
+    }
+}
+
+/// PERSO-363: a reply whose headers name a parent Gmail files in a thread
+/// of its own, listed in the Inbox and in All Mail, the parent in All Mail
+/// only. Whichever folder a pass reaches first, every listing of both lands
+/// in one thread: a listing stored before the parent roots the reply's
+/// thread by its Gmail id, and the listing stored after it, which follows
+/// the headers, takes that thread along into the parent's.
+#[test]
+fn a_reply_gmail_files_apart_from_its_parent_is_one_thread_in_either_folder_order() {
+    let all_mail = || SyncTarget::new(MailboxRole::Archive, "[Gmail]/All Mail");
+    for inbox_first in [true, false] {
+        let account = Account::gmail();
+        let reply = (
+            "reply",
+            "In-Reply-To: <parent@example.com>\r\nReferences: <parent@example.com>\r\n",
+            Some(20),
+        );
+        account.hold("INBOX", &[reply]);
+        account.hold("[Gmail]/All Mail", &[("parent", "", Some(10)), reply]);
+        let targets = if inbox_first {
+            [inbox(), all_mail()]
+        } else {
+            [all_mail(), inbox()]
+        };
+        account.sync_as("thrid", &targets);
+
+        let thread = account.row("archive", "parent").0;
+        for (mailbox, id) in [("inbox", "reply"), ("archive", "reply")] {
+            assert_eq!(
+                account.row(mailbox, id).0,
+                thread,
+                "{id} in {mailbox}, inbox first: {inbox_first}"
+            );
+        }
+        assert_eq!(account.conversation("reply").as_deref(), Some("20"));
     }
 }
 
