@@ -1684,7 +1684,9 @@ export function breakDraft(account: string, id: string, error: string): () => vo
   const at = listing.drafts.findIndex((d) => d.id === id);
   if (at < 0) throw new Error(`no fixture draft ${account}/${id}`);
   const [gone] = listing.drafts.splice(at, 1);
+  // The daemon lists its skipped files by path (`store::drafts::scan`).
   listing.skipped.push({ path: gone.path, error });
+  listing.skipped.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
   const stem = stemOf(gone.path);
   return () => {
     if (stem !== id) emitEnvelope("state.remove", { resource: `draft:${account}/${id}` });

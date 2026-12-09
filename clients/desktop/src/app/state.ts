@@ -1685,12 +1685,22 @@ export function draftItems(list: MessageList | null, places?: DraftPlaces): Draf
   const placed = places?.[list.account];
   if (!placed) return rows;
   const out = rows.filter((d) => !(d.status === "invalid" && d.path in placed));
-  for (const d of rows) {
-    if (d.status !== "invalid" || !(d.path in placed)) continue;
-    const after = placed[d.path];
-    const at = after === null ? 0 : out.findIndex((r) => r.id === after) + 1;
-    if (after !== null && at === 0) out.push(d);
-    else out.splice(at, 0, d);
+  // A row placed after another placed row waits for that one; a row whose
+  // row is gone joins the end.
+  let waiting = rows.filter((d) => d.status === "invalid" && d.path in placed);
+  while (waiting.length > 0) {
+    const still: DraftItem[] = [];
+    for (const d of waiting) {
+      const after = placed[d.path];
+      const at = after === null ? 0 : out.findIndex((r) => r.id === after) + 1;
+      if (after !== null && at === 0) still.push(d);
+      else out.splice(at, 0, d);
+    }
+    if (still.length === waiting.length) {
+      out.push(...still);
+      break;
+    }
+    waiting = still;
   }
   return out;
 }

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
-import { emitEnvelope, mock, MOCK_HOME } from "@/test/tauri-mock";
+import { emitEnvelope, mock, MOCK_HOME, simulateDraftInvalid } from "@/test/tauri-mock";
 import { draftName, fwdSubject, normalizeRecipients } from "@/app/compose";
 
 const callsOf = (cmd: string) => mock.calls.filter((c) => c.cmd === cmd).map((c) => c.args);
@@ -304,6 +304,31 @@ describe("the Drafts count", () => {
     expect(within(pane).getByText("8 drafts (1 invalid)")).toBeInTheDocument();
     const sidebar = () => document.querySelector<HTMLElement>('[data-mailbox="work/drafts"]');
     await waitFor(() => expect(sidebar()?.getAttribute("aria-label")).toMatch(/^Drafts, 8 drafts\b/));
+  });
+});
+
+describe("an invalid row's place", () => {
+  it("two neighbouring drafts that break one after the other both keep their places (PERSO-382)", async () => {
+    // z.md lists before a.md, whose path the skipped files sort first by.
+    const seed = () => {
+      const [first] = mock.drafts.work.drafts;
+      mock.drafts.work.drafts.splice(
+        1,
+        0,
+        { ...first, id: "zeta", selector: "mp://work/drafts/zeta", path: "/fixture/work/drafts/z.md", subject: "Zeta" },
+        { ...first, id: "alpha", selector: "mp://work/drafts/alpha", path: "/fixture/work/drafts/a.md", subject: "Alpha" },
+      );
+    };
+    const { user } = renderApp(1400, seed);
+    await shellReady();
+    const list = await drafts(user);
+    const ids = () => within(list).getAllByRole("option").map((o) => o.getAttribute("data-draft-id"));
+    await waitFor(() => expect(ids()).toEqual(["angebot-antwort", "zeta", "alpha", "offsite-note"]));
+    act(() => simulateDraftInvalid("work", "zeta", "line 1: bad"));
+    await waitFor(() => expect(ids()).toEqual(["angebot-antwort", "z", "alpha", "offsite-note"]));
+    act(() => simulateDraftInvalid("work", "alpha", "line 1: bad"));
+    await waitFor(() => expect(ids()).toContain("a"));
+    expect(ids()).toEqual(["angebot-antwort", "z", "a", "offsite-note"]);
   });
 });
 
