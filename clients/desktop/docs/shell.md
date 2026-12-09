@@ -525,7 +525,8 @@ So a draft whose save broke its frontmatter stays in the list, selected, rather 
 Such a save drops the `id:` the listing knew the draft by: the watcher sends `state.remove` of that id, then `draft.invalid` under the file stem.
 The removal of the selected draft remembers its path (`state.draftFollow`), and the next listing selects the row with that path again; the editor's exit with 0 does the same when the id no longer resolves, so the reader shows the invalid row's "This draft does not parse" and asks the daemon nothing by the dropped id.
 The invalid row takes the place its draft held, after the row that preceded it (`state.draftPlaces`), and keeps it while the file does not parse; a file that was never a listed draft joins the invalid rows at the end.
-The list header counts the invalid rows as the sidebar's `draft_count` does, and says how many there are: "8 drafts (1 invalid)".
+The list header counts the files that do not parse as the sidebar's `draft_count` does, and says how many there are: "8 drafts (1 invalid)".
+A broken file whose stem is a listed draft's id gets no row, since that id names the draft; the header counts it as "not listed": "8 drafts (1 invalid, 1 not listed)".
 `d` on such a row asks the usual confirmation, whose detail names the file, and calls `draft_discard` with the stem, which the daemon's `draft.discard` takes as the id and retires like any draft; a marked batch discards it beside the drafts that parse.
 Enter on a draft opens its preview in the reader ([reader.md](reader.md), "Drafts and server-only hits").
 

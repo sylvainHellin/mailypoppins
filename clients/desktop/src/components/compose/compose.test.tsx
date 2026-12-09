@@ -305,6 +305,25 @@ describe("the Drafts count", () => {
     const sidebar = () => document.querySelector<HTMLElement>('[data-mailbox="work/drafts"]');
     await waitFor(() => expect(sidebar()?.getAttribute("aria-label")).toMatch(/^Drafts, 8 drafts\b/));
   });
+
+  it("counts a broken file whose stem is a valid draft's id, which the list does not show, in the header as in the sidebar", async () => {
+    // other.md holds the draft `broken`; broken.md does not parse.
+    const seed = () => {
+      const [first] = mock.drafts.work.drafts;
+      mock.drafts.work.drafts.push({ ...first, id: "broken", selector: "mp://work/drafts/broken", path: "/fixture/work/drafts/other.md" });
+      brokenDraft();
+    };
+    const { user } = renderApp(1400, seed);
+    await shellReady();
+    const list = await drafts(user);
+    await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(3));
+    // The only row named `broken` is the valid draft: the file's ambiguous id gets no row.
+    expect(within(list).getAllByRole("option").filter((o) => o.getAttribute("data-draft-id") === "broken")).toHaveLength(1);
+    const sidebar = () => document.querySelector<HTMLElement>('[data-mailbox="work/drafts"]');
+    await waitFor(() => expect(sidebar()?.getAttribute("aria-label")).toMatch(/^Drafts, 4 drafts\b/));
+    const pane = screen.getByRole("region", { name: "Message list" });
+    expect(within(pane).getByText("4 drafts (1 invalid, 1 not listed)")).toBeInTheDocument();
+  });
 });
 
 describe("an invalid row's place", () => {

@@ -183,13 +183,19 @@ export function MessageListPane() {
   const draftKey = (id: string) => targetKey({ account: account ?? "", draft: id });
   const sending = sendingKeys(s);
 
-  // The Drafts total counts its invalid rows, as the list and the sidebar do (PERSO-383).
-  const allDrafts = list?.kind === "drafts" ? draftItems(list) : [];
-  const invalid = allDrafts.filter((d) => d.status === "invalid").length;
+  // The Drafts total counts every file that does not parse, as the sidebar
+  // does (PERSO-383); one whose stem is a listed draft's id has no row, since
+  // that id would act on the draft, so it is counted as not listed.
+  const skipped = list?.kind === "drafts" ? list.listing.skipped.length : 0;
+  const unlisted = list?.kind === "drafts" ? skipped - draftItems(list).filter((d) => d.status === "invalid").length : 0;
   const total =
-    list?.kind === "messages" || list?.kind === "conversations" ? list.total : list?.kind === "drafts" ? allDrafts.length : null;
-  const noun =
-    list?.kind === "drafts" ? (invalid > 0 ? `drafts (${invalid} invalid)` : "drafts") : list?.kind === "conversations" ? "conversations" : "messages";
+    list?.kind === "messages" || list?.kind === "conversations"
+      ? list.total
+      : list?.kind === "drafts"
+        ? list.listing.drafts.length + skipped
+        : null;
+  const invalidNote = skipped > 0 ? ` (${skipped} invalid${unlisted > 0 ? `, ${unlisted} not listed` : ""})` : "";
+  const noun = list?.kind === "drafts" ? `drafts${invalidNote}` : list?.kind === "conversations" ? "conversations" : "messages";
   const search = s.search;
   const query = s.filter.trim();
 
