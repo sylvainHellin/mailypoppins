@@ -4220,3 +4220,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - When `:wq` breaks a draft's frontmatter, the embedded editor's exit can reach the reducer before the drafts watcher's `draft.changed`; the cached row still holds the old id, and a preview mounted on it asks the daemon for a draft it dropped (-32602). Find the row by its path after a fresh Drafts read, never by its old id or stem: a stem fallback picks an unrelated draft whose id happens to equal the old stem.
 - A list answer is stale only relative to what the follow waits for: a Drafts read sent before the save can still land after the exit and consume a pending follow, so the follow stores the list generation it waits for.
 - The browser-preview fixture must order skipped drafts as `store::drafts::scan` does (by path), or ordering tests pass against an order the daemon never produces.
+
+## A notification floor and a thread merge both reach further than the bug (2026-12-10, PERSO-368, PERSO-363)
+
+- Leaving Sent out of Graph's "newer than held" floor fixed the rebuilt store but silenced an account that holds nothing but Sent mail; gate the exclusion on whether the account has synced (a `sync_cursors` row) rather than on which mailbox a row is in. The `sync_window` test helper writes no `sync_cursors` row; use `sync_folder` with an identity for a synced baseline.
+- Moving a whole thread when one copy resolves its parent drags along every unrelated message the server grouped with it, and a reused Message-ID merges two conversations; move only the message's own copies and the replies whose `In-Reply-To` names it, walking down the chain.
+- Folder order matters twice: the reply can arrive before its parent in the same batch, so the parent's arrival gathers the stored replies that name it.
