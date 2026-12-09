@@ -391,10 +391,13 @@ impl DraftsFolder for ImapDraftsFolder {
                         ),
                     )
                 })?;
+            // The answer that carries the bytes: a flag update of the same
+            // copy the server sent unasked (RFC 3501 7.4.2) may come first
+            // and carries none (PERSO-364).
             Ok(fetched
                 .iter()
-                .find(|msg| msg.uid == Some(uid))
-                .and_then(|msg| msg.body())
+                .filter(|msg| msg.uid == Some(uid))
+                .find_map(|msg| msg.body())
                 .map(<[u8]>::to_vec))
         }
         .await;
@@ -686,6 +689,37 @@ mod tests {
         let mut session = scripted(&[STORED]);
         let dropped = futures::executor::block_on(claim_on(&mut session, &[120]));
         assert!(dropped.as_ref().map_or(true, Vec::is_empty), "{dropped:?}");
+    }
+
+    /// A flag update the server sends unasked ahead of the draft's bytes
+    /// (RFC 3501 7.4.2), as Gmail does when another client touches the
+    /// copy, is not the answer: the fetch still reads the bytes the server
+    /// holds (PERSO-364).
+    #[tokio::test]
+    async fn a_flag_update_ahead_of_the_bytes_is_not_the_drafts_answer() {
+        use crate::imap_client::fake_imap::{LoginPolicy, RejectingImapServer};
+        let raw = b"Message-ID: <draft@example.com>\r\nSubject: a draft\r\n\r\nthe body\r\n";
+        let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+        server.set_folders(Vec::new());
+        server.set_mail("Drafts", 5, vec![(1, raw.to_vec())]);
+        server.set_flags("Drafts", 1, &["\\Draft"]);
+        server.report_flags_of(&[1], true);
+        let mut folder = ImapDraftsFolder::new(ImapConfig {
+            account: format!("drafts-{}", server.port()),
+            host: "127.0.0.1".into(),
+            port: server.port(),
+            username: format!("drafts-{}@example.com", server.port()),
+            password: "drafts".into(),
+            accept_invalid_certs: true,
+            fetch_concurrency: 1,
+            body_fetch_deadline_secs: 30,
+        });
+        folder.select("Drafts").await.expect("selected");
+        assert_eq!(
+            folder.fetch(1).await.expect("fetched"),
+            Some(raw.to_vec()),
+            "the copy's bytes, not the flag update before them"
+        );
     }
 
     /// The listing asks for the linking headers by name, so the draft source

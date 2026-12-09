@@ -205,9 +205,13 @@ where
     let mut stubs = Vec::new();
     for msg in fetched.iter() {
         let Some(uid) = msg.uid else { continue };
+        // A FETCH without the headers asked for is one the server sent
+        // unasked, a flag update of any message of the folder (RFC 3501
+        // 7.4.2), and no hit (PERSO-364).
+        let Some(header) = msg.header() else { continue };
         // The same parse the full message gets, so `date` and `message_id`
         // are the values the output carries.
-        let (date, mid) = match parse_rfc822_to_fetched_email(msg.header().unwrap_or_default()) {
+        let (date, mid) = match parse_rfc822_to_fetched_email(header) {
             Some(email) => (email.date, email.message_id),
             None => ("(unknown date)".to_string(), None),
         };
@@ -2353,6 +2357,66 @@ mod tests {
         .await;
         let turns = super::super::scripted::after_login(&turns);
         (result, turns)
+    }
+
+    /// A flag update the server sends unasked inside the stubs' answer
+    /// (RFC 3501 7.4.2), before or after them, names a message the search
+    /// did not match and carries no headers: it is no hit (PERSO-364).
+    #[tokio::test]
+    async fn a_flag_update_sent_unasked_is_no_search_hit() {
+        use super::super::fake_imap::{LoginPolicy, RejectingImapServer};
+        for first in [true, false] {
+            let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+            server.set_folders(Vec::new());
+            server.set_mail(
+                "INBOX",
+                7,
+                ["one", "two", "three"]
+                    .iter()
+                    .zip(1u32..)
+                    .map(|(id, uid)| {
+                        let raw = format!(
+                            "Message-ID: <{id}@example.com>\r\nDate: Mon, 7 Dec 2026 10:00:00 \
+                             +0000\r\nSubject: about {id}\r\n\r\nthe body of {id}\r\n"
+                        );
+                        (uid, raw.into_bytes())
+                    })
+                    .collect(),
+            );
+            server.report_flags_of(&[3], first);
+            let mut pooled = super::super::checkout(&crate::config::ImapConfig {
+                account: format!("stubs-{}", server.port()),
+                host: "127.0.0.1".into(),
+                port: server.port(),
+                username: format!("stubs-{}@example.com", server.port()),
+                password: "stubs".into(),
+                accept_invalid_certs: true,
+                fetch_concurrency: 1,
+                body_fetch_deadline_secs: 30,
+            })
+            .await
+            .expect("logged in");
+            let found = search_stubs_on_session(
+                pooled.session(),
+                "SUBJECT \"one\"",
+                None,
+                "INBOX",
+                10,
+                crate::server_search::SearchOrder::Newest,
+            )
+            .await
+            .expect("searched");
+            let hits: Vec<(u32, Option<String>)> = found
+                .stubs
+                .iter()
+                .map(|stub| (stub.key, stub.message_id.clone()))
+                .collect();
+            assert_eq!(
+                hits,
+                vec![(1, Some("<one@example.com>".to_string()))],
+                "the update came first: {first}"
+            );
+        }
     }
 
     /// PERSO-214: RFC 3501 allows only 7-bit text in a quoted string, so a
