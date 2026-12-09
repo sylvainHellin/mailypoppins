@@ -149,11 +149,7 @@ impl Session {
             client_kind: request.client_kind,
             capabilities: agreed_capabilities(&request, &offered),
         });
-        info!(
-            "[daemon] a {} client completed initialize at protocol version {}",
-            negotiated.client_kind.as_str(),
-            negotiated.protocol
-        );
+        info!("{}", initialize_line(&request, negotiated.protocol));
 
         Ok(json!({
             "daemon": {"version": state.meta.app_version},
@@ -182,6 +178,9 @@ const INVALID_PARAMS: i32 = -32602;
 /// The `initialize` params, once they have been checked for shape.
 struct InitializeParams {
     client_kind: ClientKind,
+    /// The client's own build version, which only the log reads; a client
+    /// that sends none still connects.
+    client_version: Option<String>,
     data_dir: String,
     config_dir: String,
     protocol_min: u32,
@@ -196,6 +195,10 @@ impl InitializeParams {
         // branches on the caller may not be handed a fourth.
         let client_kind = ClientKind::from_wire(&string_at(params, "/client/type")?)
             .ok_or_else(|| invalid_params("/client/type"))?;
+        let client_version = params
+            .pointer("/client/version")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let data_dir = string_at(params, "/identity/data_dir")?;
         let config_dir = string_at(params, "/identity/config_dir")?;
         let protocol_min = number_at(params, "/protocol/min")?;
@@ -212,6 +215,7 @@ impl InitializeParams {
             .unwrap_or_default();
         Ok(InitializeParams {
             client_kind,
+            client_version,
             data_dir,
             config_dir,
             protocol_min,
@@ -220,6 +224,18 @@ impl InitializeParams {
             optional,
         })
     }
+}
+
+/// The log line of a completed handshake.
+///
+/// It names the client's build when the client sent one, so a desktop app or
+/// a CLI left over from an older install shows in the log.
+fn initialize_line(request: &InitializeParams, protocol: u32) -> String {
+    let version = request.client_version.as_deref().unwrap_or("unknown");
+    format!(
+        "[daemon] a {} client completed initialize at protocol version {protocol}, client version {version}",
+        request.client_kind.as_str(),
+    )
 }
 
 /// The capabilities in effect on a connection: those the client asked for and
@@ -764,6 +780,37 @@ mod tests {
         assert_eq!(error.code, ErrorCode::CapabilityMissing.code());
         let data = error.data.expect("capability_missing carries data");
         assert_eq!(data["missing"], json!(["message.list_conversations"]));
+    }
+
+    /// The log line of a handshake names the build that connected, so a
+    /// desktop app or a CLI left over from an older install shows in the log
+    /// (PERSO-358).
+    #[test]
+    fn the_initialize_line_names_the_client_version() {
+        let request = InitializeParams::parse(&params(1, 1, &[])).expect("parses");
+        assert_eq!(
+            initialize_line(&request, 1),
+            "[daemon] a tui client completed initialize at protocol version 1, client version 0.9.0"
+        );
+    }
+
+    /// A client that sends no version still connects, and the line says the
+    /// version is unknown.
+    #[test]
+    fn a_client_without_a_version_connects_and_the_line_says_so() {
+        let mut params = params(1, 1, &[]);
+        params["client"]
+            .as_object_mut()
+            .expect("client object")
+            .remove("version");
+        let request = InitializeParams::parse(&params).expect("parses");
+        assert_eq!(
+            initialize_line(&request, 1),
+            "[daemon] a tui client completed initialize at protocol version 1, client version unknown"
+        );
+        Session::new(1)
+            .initialize(&params, &state())
+            .expect("a client without a version still connects");
     }
 
     #[test]
