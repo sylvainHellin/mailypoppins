@@ -57,6 +57,13 @@ fn find_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
 /// finding the first `>` matches browser behaviour and cannot be abused to
 /// swallow the tag.
 fn insert_at_document_start(html: &str, tag: &str) -> String {
+    let insert = document_start(html);
+    format!("{}{}{}", &html[..insert], tag, &html[insert..])
+}
+
+/// The byte offset [`insert_at_document_start`] writes at: just past a
+/// leading doctype, else 0.
+fn document_start(html: &str) -> usize {
     let ws_len = html.len()
         - html
             .trim_start_matches(|c: char| c.is_ascii_whitespace())
@@ -64,13 +71,12 @@ fn insert_at_document_start(html: &str, tag: &str) -> String {
     let rest = &html[ws_len..];
     if rest.len() >= 9 && rest.as_bytes()[..9].eq_ignore_ascii_case(b"<!doctype") {
         if let Some(gt) = rest.find('>') {
-            let insert = ws_len + gt + 1;
-            return format!("{}{}{}", &html[..insert], tag, &html[insert..]);
+            return ws_len + gt + 1;
         }
         // Doctype never closed: the tokenizer consumes the rest of the input
         // as (bogus) doctype, so nothing renders; prepending is still safe.
     }
-    format!("{}{}", tag, html)
+    0
 }
 
 /// The UTF-8 declaration of a rendition: the one [`ensure_utf8_charset`]
@@ -78,54 +84,105 @@ fn insert_at_document_start(html: &str, tag: &str) -> String {
 /// policy for a mail whose own meta tags it had to write as text.
 const UTF8_META: &str = r#"<meta charset="UTF-8">"#;
 
-/// Ensure an HTML string declares UTF-8 charset.
+/// How far into a file a browser looks for its charset declaration: past
+/// these bytes a declaration is not read, and a file opened with no header
+/// to name its encoding is decoded by guess.
+const CHARSET_PRESCAN_BYTES: usize = 1024;
+
+/// A charset declaration a mail may carry, in either form a browser reads:
+/// `<meta charset=..>`, or `<meta http-equiv="Content-Type" content=..>`,
+/// the value quoted either way or not at all.
+fn charset_meta_regex() -> &'static regex::Regex {
+    use std::sync::OnceLock;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?i)<meta\s+(?:charset\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>/]+)|http-equiv\s*=\s*(?:"Content-Type"|'Content-Type'|Content-Type)\s+content\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))\s*/?>"#,
+        )
+        .expect("static charset meta regex")
+    })
+}
+
+/// Ensure an HTML string declares UTF-8 charset, where a browser reads it.
 ///
 /// `mailparse` already decodes bodies to UTF-8, but the original HTML may
 /// still carry a different charset declaration (e.g. `charset=iso-8859-1`).
 /// If the browser honours that stale declaration, or defaults to latin-1 when
-/// none is declared, it misrenders non-ASCII characters. This *replaces* any
-/// existing charset with UTF-8, or inserts one if none is present.
+/// none is declared, it misrenders non-ASCII characters. Every declaration of
+/// the mail is therefore dropped and one UTF-8 declaration written: in place
+/// of the mail's first, else right after its first `<head>`, else in a
+/// `<head>` after its `<html ...>` tag, else at the very start.
+///
+/// A browser reads a declaration within the first [`CHARSET_PRESCAN_BYTES`]
+/// of the file only, and the sender chooses what stands before that place: a
+/// long doctype, a comment, a long `<html>` tag. When the declaration would
+/// end past that limit once [`inject_csp_meta`] has put its policy ahead of
+/// it, it goes to the very start instead, after a doctype short enough to
+/// leave room for both, else ahead of it (PERSO-366). Rendered again, it
+/// stays where it is: the policy a previous render wrote ahead of it is not
+/// counted twice.
+///
+/// Offsets come from `find_ascii_ci` (valid in the text itself), never from a
+/// lowercased copy. The head-finding is spoofable via a `<head>` inside a
+/// comment or attribute value; for the charset the worst case is mojibake,
+/// not a security hole, so simplicity wins here (unlike `inject_csp_meta`).
 pub fn ensure_utf8_charset(html: &str) -> String {
-    use regex::Regex;
-
     let meta = UTF8_META;
+    let charset = charset_meta_regex();
+    // The first declaration has nothing removed ahead of it, so its offset
+    // holds in the text without the declarations as well.
+    let first = charset.find(html).map(|found| found.start());
+    let html = charset.replace_all(html, "");
 
-    // Replace <meta charset="..."> (HTML5 form)
-    let re_meta = Regex::new(r#"(?i)<meta\s+charset\s*=\s*"[^"]*"\s*/?>"#).unwrap();
-    if re_meta.is_match(html) {
-        return re_meta.replace(html, meta).into_owned();
-    }
-
-    // Replace <meta http-equiv="Content-Type" content="text/html; charset=...">
-    let re_http =
-        Regex::new(r#"(?i)<meta\s+http-equiv\s*=\s*"Content-Type"\s+content\s*=\s*"[^"]*"\s*/?>"#)
-            .unwrap();
-    if re_http.is_match(html) {
-        return re_http.replace(html, meta).into_owned();
-    }
-
-    // No charset declaration found -- inject one. Offsets come from
-    // `find_ascii_ci` (valid in `html` itself), never from a lowercased copy.
-    // Note this head-finding is still spoofable via a `<head>` inside a
-    // comment or attribute value; for the charset the worst case is mojibake,
-    // not a security hole, so simplicity wins here (unlike `inject_csp_meta`).
-    if let Some(pos) = find_ascii_ci(html, "<head>") {
-        let insert = pos + "<head>".len();
-        format!("{}{}{}", &html[..insert], meta, &html[insert..])
+    let wrapped = format!("<head>{meta}</head>");
+    let (insert, tag) = if let Some(at) = first {
+        (at, meta)
+    } else if let Some(pos) = find_ascii_ci(&html, "<head>") {
+        (pos + "<head>".len(), meta)
     } else if let Some(tag_end) =
-        find_ascii_ci(html, "<html").and_then(|pos| html[pos..].find('>').map(|i| pos + i + 1))
+        find_ascii_ci(&html, "<html").and_then(|pos| html[pos..].find('>').map(|i| pos + i + 1))
     {
-        format!(
-            "{}<head>{}</head>{}",
-            &html[..tag_end],
-            meta,
-            &html[tag_end..]
-        )
+        (tag_end, wrapped.as_str())
     } else {
         // No <head>, and either no <html> or an unclosed one (in which case
         // the browser consumes the rest as attributes and renders nothing).
-        format!("{}{}", meta, html)
-    }
+        (0, meta)
+    };
+
+    // Where the declaration ends once `inject_csp_meta` has removed every
+    // policy tag ahead of it and written its own, of either setting.
+    let policies_ahead: usize = csp_meta_regex()
+        .find_iter(&html[..insert])
+        .map(|found| found.len())
+        .sum();
+    let declaration_end = insert + tag.find(meta).unwrap_or(0) + meta.len();
+    let read = declaration_end.saturating_sub(policies_ahead) + longest_csp_meta_len()
+        <= CHARSET_PRESCAN_BYTES;
+    let (insert, tag) = if read {
+        (insert, tag)
+    } else {
+        let start = document_start(&html);
+        if start + longest_csp_meta_len() + meta.len() <= CHARSET_PRESCAN_BYTES {
+            (start, meta)
+        } else {
+            (0, meta)
+        }
+    };
+    format!("{}{}{}", &html[..insert], tag, &html[insert..])
+}
+
+/// The policy tag [`inject_csp_meta`] writes, under `remote_images` or not.
+fn csp_meta_tag(remote_images: bool) -> String {
+    format!(
+        r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
+        csp_policy(remote_images)
+    )
+}
+
+/// The length of the longer of the two policy tags, which is the room
+/// [`ensure_utf8_charset`] keeps ahead of its declaration.
+fn longest_csp_meta_len() -> usize {
+    csp_meta_tag(true).len().max(csp_meta_tag(false).len())
 }
 
 /// The Content-Security-Policy a browser rendition is shown under, as the
@@ -189,10 +246,7 @@ pub fn csp_policy(remote_images: bool) -> &'static str {
 /// gets a UTF-8 declaration after the policy, both ahead of everything the
 /// mail holds.
 pub fn inject_csp_meta(html: &str, remote_images: bool) -> String {
-    let meta = format!(
-        r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
-        csp_policy(remote_images)
-    );
+    let meta = csp_meta_tag(remote_images);
     let html = match strip_refresh_and_csp_meta(html) {
         MetaStripped::TagsGone(html) => html,
         // Every `<meta` of this mail is text now, and with them the UTF-8
@@ -4812,6 +4866,59 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     fn test_ensure_utf8_charset_bare_fragment() {
         let result = ensure_utf8_charset("<div>hello</div>");
         assert!(result.starts_with(r#"<meta charset="UTF-8">"#), "{result}");
+    }
+
+    /// A browser looks for a charset declaration in the first 1024 bytes
+    /// only, and the sender chooses what stands before the mail's own `<head>`
+    /// or charset tag: a rendition whose declaration would sit past them
+    /// carries it at its very start instead, after a doctype, in either
+    /// setting, and none of the mail's own (PERSO-366).
+    #[test]
+    fn test_a_rendition_declares_utf8_within_1024_bytes_whatever_the_mail_starts_with() {
+        const TEXT: &str = "<p>Grüße aus München</p>";
+        let comment = format!("<!-- {} -->", "x".repeat(2_000));
+        let mails = [
+            format!("{comment}<html><head><title>t</title></head><body>{TEXT}</body></html>"),
+            format!(
+                r#"<!DOCTYPE html>{comment}<html><head><meta charset="iso-8859-1"></head><body>{TEXT}</body></html>"#
+            ),
+            format!(
+                r#"<html lang="{}"><head><meta http-equiv="Content-Type" content="text/html; charset=windows-1252"></head><body>{TEXT}</body></html>"#,
+                "x".repeat(2_000)
+            ),
+            format!(r#"{comment}<html><body>{TEXT}</body></html>"#),
+            format!(
+                r#"<!DOCTYPE html PUBLIC "{}"><html><head></head><body>{TEXT}</body></html>"#,
+                "x".repeat(2_000)
+            ),
+            format!(
+                r#"<html><head><meta charset=utf-8><meta http-equiv=content-type content='text/html; charset=iso-8859-1'></head><body>{TEXT}</body></html>"#
+            ),
+        ];
+        for mail in &mails {
+            for remote_images in [false, true] {
+                let result = inject_csp_meta(&ensure_utf8_charset(mail), remote_images);
+                let at = result.find(UTF8_DECLARATION).expect(&result);
+                assert!(at + UTF8_DECLARATION.len() <= 1024, "at {at}: {result}");
+                assert_eq!(
+                    result.to_ascii_lowercase().matches("charset").count(),
+                    1,
+                    "the mail's own declaration is gone: {result}"
+                );
+                assert!(result.contains(TEXT), "{result}");
+                assert_eq!(
+                    inject_csp_meta(&ensure_utf8_charset(&result), remote_images),
+                    result,
+                    "rendered again, nothing moves"
+                );
+            }
+        }
+        // A short doctype stays first, so the mail keeps its layout mode.
+        let result = ensure_utf8_charset(&mails[1]);
+        assert!(
+            result.starts_with(&format!("<!DOCTYPE html>{UTF8_DECLARATION}<!--")),
+            "{result}"
+        );
     }
 
     // -----------------------------------------------------------------
