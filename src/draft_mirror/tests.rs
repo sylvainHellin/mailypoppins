@@ -998,6 +998,25 @@ fn a_conflict_copy_whose_original_stays_is_still_a_conflict() {
     assert!(fx.row(&copy_id).is_none(), "never pushed");
 }
 
+/// A conflict copy whose original is missing but not retired, as a file
+/// removed for a moment by an editor's save is, stays a conflict through the
+/// drain's scan and a reconcile (PERSO-395).
+#[test]
+fn a_conflict_copy_whose_original_is_missing_but_not_retired_is_still_a_conflict() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    let copy_bytes = std::fs::read(&copy_path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 0);
+    assert_eq!(reconciled(&fx, &mut folder).promoted, 0);
+    assert_eq!(std::fs::read(&copy_path).unwrap(), copy_bytes, "untouched");
+    let copy = find_local("tum", &copy_id).unwrap();
+    assert_eq!(copy.draft.frontmatter.conflict_of.as_deref(), Some("d1"));
+    assert!(fx.row(&copy_id).is_none(), "never pushed");
+}
+
 /// A copy sent or deleted in another client takes the draft with it, once two
 /// reconciles in a row have missed it: the file moves to `drafts/.retired/`
 /// under a name that says why.
