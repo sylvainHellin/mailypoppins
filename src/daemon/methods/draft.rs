@@ -622,6 +622,7 @@ fn html(
             selector: Selector::for_draft(&account.name, &row.id).to_string(),
             html: rendition,
             bytes: bytes as u64,
+            remote_images,
         },
     )
 }

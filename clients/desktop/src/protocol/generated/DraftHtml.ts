@@ -37,4 +37,12 @@ html: string,
 /**
  * The UTF-8 length of `html`.
  */
-bytes: number, };
+bytes: number,
+/**
+ * `[reader] remote_images` as the daemon applied it to this rendition,
+ * from the same configuration snapshot, as
+ * [`crate::rendition::MessageHtml::remote_images`] is (PERSO-386).
+ * Absent from an older daemon's answer, which decodes as false, the
+ * strict policy.
+ */
+remote_images: boolean, };

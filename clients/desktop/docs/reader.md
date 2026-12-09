@@ -53,9 +53,11 @@ The key moves one directive of the reader policy: `img-src data:` becomes `img-s
 Scripts, remote stylesheets, fonts, frames, forms and `http:` images stay blocked in both settings.
 Each image fetched tells its sender the time and the reader's IP address.
 
-The app asks the daemon's `config.get` for the key at every reader request (`reader::remote_images`): the setting the daemon loaded, which its own renditions follow, the file `tb` opens among them, so the reader and that file apply one policy (PERSO-386).
+The reader serves each rendition under the policy the daemon names in its answer, the `remote_images` member of `message.html`, `message.materialise_html` or `draft.html` (`reader::applied_remote_images`), for the header, the served meta and the bridge alike (PERSO-386).
+The daemon reads that member from the snapshot it wrote the rendition's tag under, which the file `tb` opens follows too, so the reader and that file apply one policy and a reload between two calls cannot make the header and the markup disagree.
 An edited file reaches the next message opened once the daemon has reloaded it, without a restart; a file the daemon refuses leaves its previous setting in force.
-A daemon that does not answer `config.get` is the strict policy, with a warning in the log, and the reader still shows the message.
+An answer without the member comes from a daemon older than it and is the strict policy: a newer app against an older daemon blocks remote images whatever the file holds, until the daemon is upgraded.
+A search hit the server alone holds has no daemon rendition, so the app asks the daemon's `config.get` for the key when it opens one in the browser (`reader::remote_images`); a daemon that does not answer is the strict policy there, with a warning in the log.
 Fixture mode keeps the strict policy whatever the file holds.
 A stored message opened in the browser is the file the daemon's `message.materialise_html` wrote (`attachments::html_open_on`), so the daemon's live configuration decides there: the edit applies at its next reload, and a reload the daemon refuses keeps its previous configuration.
 The key is set in `config.toml` only: Settings, the toolbar and the palette have no control for it.
@@ -69,7 +71,7 @@ The daemon strips a copy of either of its tags that a sender wrote, and a copy t
 The text rendition, a failure response and a rendition with neither daemon meta keep the strict policy.
 
 The browser renditions follow the key too.
-The daemon writes `html_open`'s file under its own configuration, and `hit_html_open` and `draft_html_open` write theirs under the app's reading.
+The daemon writes `html_open`'s file under its own configuration, `draft_html_open` writes its file under the policy `draft.html` names, and `hit_html_open` writes its file under the key `config.get` serves.
 
 ## Text mode
 

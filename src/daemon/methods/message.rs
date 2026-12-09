@@ -2560,8 +2560,10 @@ pub fn register_handles(
 /// answers.
 ///
 /// `remote_images` is `[reader] remote_images` of the live configuration,
-/// which chooses the policy of the HTML rendition ([`html_rendition`]); the
-/// other kinds carry no policy and ignore it.
+/// which chooses the policy of the HTML rendition ([`html_rendition`]), and
+/// `message.materialise_html`'s answer carries it as `remote_images`, as
+/// `message.html`'s does (PERSO-386); the other kinds carry no policy and
+/// ignore it.
 pub(super) fn materialise(
     params: &Value,
     accounts: &[AccountConfig],
@@ -2595,7 +2597,11 @@ pub(super) fn materialise(
         HandleKind::Markdown => 0o444,
         _ => 0o644,
     };
-    write_handle(handles, kind, &name, &filename, &bytes, &pinned, mode)
+    let mut answer = write_handle(handles, kind, &name, &filename, &bytes, &pinned, mode)?;
+    if kind == HandleKind::Html {
+        answer["remote_images"] = Value::Bool(remote_images);
+    }
+    Ok(answer)
 }
 
 /// The store's own Markdown view of one message, and the blob it read.
@@ -2817,6 +2823,11 @@ fn html_rendition(
 /// markup is `-32602`, the refusal `message.materialise_html` answers for the
 /// same row. The rendition's blobs are not pinned: nothing outlives the call,
 /// so there is nothing for a retention sweep to pull out from under.
+///
+/// `remote_images` is `[reader] remote_images` of the one configuration
+/// snapshot the call read; the answer carries it beside the rendition written
+/// under it, so a client serving the string under its own header applies the
+/// policy the markup has (PERSO-386).
 pub fn html(
     params: &Value,
     accounts: &[AccountConfig],
@@ -2830,11 +2841,11 @@ pub fn html(
     let blobs = BlobStore::new(crate::config::blobs_dir(&name));
     let row = address(params, &store, &name)?;
     let (rendition, _pinned) = html_rendition(&store, &blobs, row.id, remote_images)?;
-    inline_html(&name, row.id, rendition)
+    inline_html(&name, row.id, rendition, remote_images)
 }
 
-/// Wrap a rendition as `message.html`'s answer, or refuse one over
-/// [`mp_protocol::rendition::MAX_INLINE_HTML_BYTES`].
+/// Wrap a rendition written under `remote_images` as `message.html`'s answer,
+/// or refuse one over [`mp_protocol::rendition::MAX_INLINE_HTML_BYTES`].
 ///
 /// The refusal is `frame_too_large` (`-32004`) rather than a code of its own:
 /// the condition is the one that code names, an answer too large for the frame
@@ -2842,7 +2853,12 @@ pub fn html(
 /// `data` is the `{limit, seen}` every `frame_too_large` carries plus
 /// `fallback`, the method that serves the same bytes as a file, which is what
 /// tells a client this refusal apart from one the transport made.
-fn inline_html(account: &str, row_id: i64, rendition: String) -> Result<Value, RpcError> {
+fn inline_html(
+    account: &str,
+    row_id: i64,
+    rendition: String,
+    remote_images: bool,
+) -> Result<Value, RpcError> {
     use mp_protocol::rendition::{
         InlineHtmlRefusal, MessageHtml, HTML_FALLBACK_METHOD, MAX_INLINE_HTML_BYTES,
     };
@@ -2871,6 +2887,7 @@ fn inline_html(account: &str, row_id: i64, rendition: String) -> Result<Value, R
         row_id,
         bytes: bytes as u64,
         html: rendition,
+        remote_images,
     };
     serde_json::to_value(answer)
         .map_err(|e| internal(format!("serialising the rendition of {account}: {e}")))
@@ -3108,14 +3125,15 @@ mod tests {
         use mp_protocol::rendition::{InlineHtmlRefusal, MessageHtml, MAX_INLINE_HTML_BYTES};
 
         let at_limit = "a".repeat(MAX_INLINE_HTML_BYTES);
-        let answer = inline_html("alpha", 7, at_limit.clone()).expect("at the limit is inline");
+        let answer =
+            inline_html("alpha", 7, at_limit.clone(), false).expect("at the limit is inline");
         let answer: MessageHtml = serde_json::from_value(answer).expect("decodes");
         assert_eq!(answer.bytes, MAX_INLINE_HTML_BYTES as u64);
         assert_eq!(answer.row_id, 7);
         assert!(answer.html == at_limit);
 
         let over = "a".repeat(MAX_INLINE_HTML_BYTES + 1);
-        let refused = inline_html("alpha", 7, over).expect_err("one byte over is refused");
+        let refused = inline_html("alpha", 7, over, false).expect_err("one byte over is refused");
         assert_eq!(refused.code, mp_protocol::ErrorCode::FrameTooLarge.code());
         let data: InlineHtmlRefusal =
             serde_json::from_value(refused.data.expect("carries data")).expect("decodes");

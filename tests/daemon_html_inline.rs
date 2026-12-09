@@ -497,3 +497,85 @@ async fn the_reader_setting_lets_https_images_load_from_the_next_reload() {
     )
     .await;
 }
+
+/// A rendition names the policy it was written under, `remote_images`, read
+/// from the one snapshot it was rendered from (PERSO-386): the loaded
+/// configuration, never `config.toml` as it stands. A client serving the
+/// rendition under its own header follows this value, so a reload between
+/// two of its calls cannot make the header and the markup disagree.
+#[tokio::test]
+async fn a_rendition_reports_the_policy_of_the_loaded_configuration_not_the_file() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    let row_id = slice.row_id("inbox", CID_UID);
+    let address = json!({"account": fixture::ACCOUNT, "row_id": row_id});
+    let config = slice.root().join("config.toml");
+    let write_config = |remote_images: bool| {
+        fs::write(
+            &config,
+            format!(
+                "{}\n[reader]\nremote_images = {remote_images}\n",
+                fixture::CONFIG
+            ),
+        )
+        .unwrap_or_else(|e| panic!("write {}: {e}", config.display()));
+    };
+
+    // The file says on, the loaded snapshot still says off.
+    write_config(true);
+    let strict = call(&mut conn, METHOD, address.clone()).await;
+    assert_eq!(
+        strict["remote_images"],
+        json!(false),
+        "message.html reports the loaded policy, off until a reload"
+    );
+    let strict_html = strict["html"].as_str().expect("html is a string");
+    assert!(
+        strict_html.starts_with(STRICT_META),
+        "and renders under it, got {:?}",
+        strict_html.chars().take(200).collect::<String>()
+    );
+    let handle = call(&mut conn, "message.materialise_html", address.clone()).await;
+    assert_eq!(
+        handle["remote_images"],
+        json!(false),
+        "the file path reports the policy too"
+    );
+    call(
+        &mut conn,
+        "message.release_handle",
+        json!({"handle": handle["handle"]}),
+    )
+    .await;
+
+    // Loaded on, then the file taken back to off without a reload.
+    call(&mut conn, "config.reload", json!({})).await;
+    write_config(false);
+    let permissive = call(&mut conn, METHOD, address.clone()).await;
+    assert_eq!(
+        permissive["remote_images"],
+        json!(true),
+        "message.html reports the loaded policy, on since the reload"
+    );
+    let permissive_html = permissive["html"].as_str().expect("html is a string");
+    assert!(
+        permissive_html.starts_with(REMOTE_IMAGES_META),
+        "and renders under it, got {:?}",
+        permissive_html.chars().take(200).collect::<String>()
+    );
+    let typed: MessageHtml =
+        serde_json::from_value(permissive.clone()).expect("the answer is a MessageHtml");
+    assert!(typed.remote_images, "the typed answer carries it");
+    let handle = call(&mut conn, "message.materialise_html", address).await;
+    assert_eq!(
+        handle["remote_images"],
+        json!(true),
+        "the file path reports the policy too"
+    );
+    call(
+        &mut conn,
+        "message.release_handle",
+        json!({"handle": handle["handle"]}),
+    )
+    .await;
+}

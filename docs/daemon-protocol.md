@@ -627,7 +627,7 @@ A client cannot read an account's blob store, so the daemon writes the bytes it 
 | method | kind | params | result |
 |---|---|---|---|
 | `message.materialise_attachment` | client_integration | `{account, row_id\|id\|selector, mailbox?, part}` or `{account, hit: {message_id, mailbox}, part}` | `{handle, path, name, bytes, expires_at}` |
-| `message.materialise_html` | client_integration | `{account, row_id\|id\|selector, mailbox?}` | `{handle, path, name, bytes, expires_at}` |
+| `message.materialise_html` | client_integration | `{account, row_id\|id\|selector, mailbox?}` | `{handle, path, name, bytes, expires_at, remote_images}` |
 | `message.materialise_markdown` | client_integration | `{account, row_id\|id\|selector, mailbox?}` or `{account, hit: {message_id, mailbox}}` | `{handle, path, name, bytes, expires_at}` |
 | `message.materialise_eml` | client_integration | `{account, row_id\|id\|selector, mailbox?}` or `{account, hit: {message_id, mailbox}}` | `{handle, path, name, bytes, expires_at}` |
 | `message.release_handle` | query | `{handle}` | `{}` |
@@ -704,15 +704,17 @@ Those last three are one answer on purpose: all of them mean "you are not holdin
 
 | method | kind | params | result |
 |---|---|---|---|
-| `message.html` | query | `{account, row_id\|id\|selector, mailbox?}` | `{account, row_id, html, bytes}` |
+| `message.html` | query | `{account, row_id\|id\|selector, mailbox?}` | `{account, row_id, html, bytes, remote_images}` |
 
 `html` is the browser rendition `message.materialise_html` writes to its file, byte for byte: the sender's markup with its charset forced to UTF-8, the `Content-Security-Policy` meta tag prepended, `<meta http-equiv="refresh">` stripped, and every `cid:` image the raw message resolves inlined as a `data:` URI.
 The tag's policy is `mp_core::parse::csp_policy`'s: `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'`, and with `[reader] remote_images = true` in the configuration the same text with `img-src data: https:` (PERSO-352), so `https:` images load and `http:` ones stay blocked.
 The daemon reads the key from its live configuration at each call, for `message.html`, `message.materialise_html` and `draft.html` alike, so a `config.reload` reaches the next rendition, and `config.get` serves it as `config.reader.remote_images`, the value those renditions follow, for a client that writes or serves a rendition of its own (PERSO-386).
+Each of the three answers carries `remote_images`, the policy that rendition was written under, read from the same configuration snapshot as its tag: a client that serves the rendition under a header of its own takes the header's policy from this member, so a reload between two calls cannot make the header and the tag disagree.
+A daemon older than the member answers without it, and a client reads that as `false`: a newer desktop app against an older daemon blocks remote images whatever the configuration says, and the policy reaches the reader again once the daemon is upgraded.
 A reload the daemon refuses keeps its previous configuration, this key with it, until the file loads again.
 A client that shows `html` under a policy of its own, a response header for one, has to allow what the tag allows, since a browser enforces both.
 The TUI writes a draft's `html` to its file as it came, so the daemon's reading decides; markup no daemon rendition exists for, a server-only search hit's, a client hardens itself with `inject_csp_meta` under the key as `config.toml` holds it at that call, strict when the file does not load.
-The desktop app asks `config.get` for the key at each request, for its reader frame and for the draft or the search hit it opens in the browser, so the reader and `tb` follow one setting and an edit reaches both at the next `config.reload`; a stored message it opens in the browser is the file `message.materialise_html` wrote, so the daemon's reading decides there.
+The desktop app serves its reader frame, and writes the draft it opens in the browser, under the `remote_images` of the answer it renders, and asks `config.get` for the key only for a search hit it opens in the browser, so the reader and `tb` follow one setting and an edit reaches both at the next `config.reload`; a stored message it opens in the browser is the file `message.materialise_html` wrote, so the daemon's reading decides there.
 No client decides from a copy of the configuration it kept.
 The refresh stripping is a defence in depth, not a guarantee: CSP has no directive that governs navigation, so a client that displays `html` must still refuse any top-level navigation away from it itself.
 The daemon builds both answers with one function, and `tests/daemon_html_inline.rs` compares them on a message with a `cid:` image.
@@ -909,7 +911,7 @@ It is declared in `DRAFT_HEADERS_METHOD_SPECS`, an array of its own for the reas
 All three answer the list as the file has it afterwards, refuse a draft that will not parse with `-32010`, and are declared in `DRAFT_ATTACHMENT_METHOD_SPECS`, an array of their own for the reason `DRAFT_FROM_MESSAGE_METHOD_SPECS` is one.
 
 **`draft.html` is the draft as it would be sent, for a browser.**
-`DraftHtml` is `{account, id, selector, html, bytes}`, where `html` is the `text/html` part `send.draft` would send, built by `send::draft_html_body`, the function the SMTP bytes and the Graph body are both built by: the Markdown body through the send renderer with the `[email]` font, the signature the body already carries (#0099) and no send-time one, and the quoted original of a reply or a forward taken from the companion `.html` beside the draft (PERSO-136).
+`DraftHtml` is `{account, id, selector, html, bytes, remote_images}`, where `html` is the `text/html` part `send.draft` would send, built by `send::draft_html_body`, the function the SMTP bytes and the Graph body are both built by: the Markdown body through the send renderer with the `[email]` font, the signature the body already carries (#0099) and no send-time one, and the quoted original of a reply or a forward taken from the companion `.html` beside the draft (PERSO-136).
 It is then hardened as `message.html` is, with a UTF-8 charset and the `Content-Security-Policy` meta tag after the doctype (ahead of it when the quote nests meta tags past the stripping's pass limit), because the quote is a sender's markup; `cid:` references in it stay as they are, since the sent message carries no part for them either.
 The status is not checked, so a `draft` previews as well as an `approved` one, and nothing validates the recipients.
 A file that will not parse is `-32010`, and a rendition over 8 MiB is `-32004 frame_too_large` with `{limit, seen}` and no `fallback`, since no file path serves a draft's rendition.
@@ -2212,3 +2214,6 @@ The TypeScript binding `clients/desktop/src/protocol/generated/RejectedLogin.ts`
 PERSO-257 added one member to a `config.get` account, additively: `caldav`, the `[accounts.caldav]` table or `null`; no field was renamed or dropped, and `tests/daemon_config.rs` pins the account at thirteen keys.
 `mp config show` prints a CalDAV account's `[caldav]` lines, or the field its table lacks; the desktop's `ConfigAccount` gained the member (binding `gui/ConfigAccount.ts`, new `gui/ConfigCaldav.ts`) and its Settings card shows the CalDAV login.
 An edit to it counts as an update of the account at a reload.
+
+PERSO-386 added `remote_images` to three answers, one member each, additively: `message.html` (`mp_protocol::rendition::MessageHtml`), `message.materialise_html` and `draft.html` (`mp_protocol::draft::DraftHtml`) name the `[reader] remote_images` policy their rendition was written under, read from the snapshot that wrote its tag.
+An answer from an older daemon decodes as `false`, the strict policy, and no field was renamed or dropped; the TypeScript bindings `MessageHtml.ts` and `DraftHtml.ts` moved with it.

@@ -285,6 +285,13 @@ pub struct DraftHtml {
     pub html: String,
     /// The UTF-8 length of `html`.
     pub bytes: u64,
+    /// `[reader] remote_images` as the daemon applied it to this rendition,
+    /// from the same configuration snapshot, as
+    /// [`crate::rendition::MessageHtml::remote_images`] is (PERSO-386).
+    /// Absent from an older daemon's answer, which decodes as false, the
+    /// strict policy.
+    #[serde(default)]
+    pub remote_images: bool,
 }
 
 /// One entry of a draft's `attachments:` list (#0131).

@@ -18,17 +18,19 @@
 //! `[reader] remote_images = true` in `config.toml` lets an HTML rendition
 //! load images over `https:` (PERSO-352): `csp_policy(true)`, whose `img-src`
 //! is `data: https:`, where `csp_policy(false)`, the strict policy, has
-//! `data:` alone. The app asks the daemon's `config.get` for the key at
-//! every request ([`remote_images`]): the setting the daemon loaded, which
-//! its own renditions follow, the file `tb` opens among them, so the reader
-//! and that file agree, and an edited file reaches both at the next
-//! `config.reload` (PERSO-386). A daemon that does not answer, or fixture
-//! mode, is the strict policy. A reload between that call and the rendition
-//! may make the daemon's meta differ from the app's reading for one message,
-//! so [`with_bridge`] takes a rendition carrying either of the daemon's two
-//! tags and replaces every copy of both with the app's policy: such a moment
-//! costs neither the bridge nor that policy, and a copy of either tag that
-//! the daemon's stripping let through would go the same way.
+//! `data:` alone. The policy of a response is the one the daemon applied to
+//! the rendition it serves, which `message.html`, `message.materialise_html`
+//! and `draft.html` answer as `remote_images` beside the markup, read from
+//! the same configuration snapshot (PERSO-386): the header, the served meta
+//! and the bridge follow that one value, so a `config.reload` between two
+//! calls cannot leave the header wider than the markup, and the reader and
+//! the file `tb` opens follow one setting, an edit reaching both at the next
+//! `config.reload`. An answer without the field, from a daemon older than
+//! it, and fixture mode are the strict policy: such a daemon needs upgrading
+//! before the reader loads remote images. [`with_bridge`] still takes a
+//! rendition carrying either of the daemon's two tags and replaces every
+//! copy of both with the served policy, so a copy of either tag that the
+//! daemon's stripping let through costs neither the bridge nor that policy.
 //!
 //! An HTML rendition is served under that policy plus one
 //! `script-src 'nonce-…'` source, a nonce drawn afresh for every response
@@ -69,14 +71,15 @@ use tauri::http::{header, Response, StatusCode};
 use crate::error::{rpc_code, Addressing, GuiError};
 use crate::session::Door;
 
-/// `[reader] remote_images` as the daemon loaded it, for one reader response
-/// or one browser rendition written through `door` (PERSO-352): whether a
-/// mail's HTML may load images over `https:`. It is the setting the daemon
-/// writes its own renditions under, the file `tb` opens among them, so the
-/// reader and that file apply one policy, and an edit of `config.toml`
-/// reaches both at the next `config.reload` (PERSO-386). False in fixture
-/// mode, and when the daemon does not answer: the strict policy needs no
-/// configuration.
+/// `[reader] remote_images` as the daemon loaded it, for a browser rendition
+/// the app hardens itself from markup no daemon rendition carries a policy
+/// for, a server-only search hit's (PERSO-352): whether a mail's HTML may
+/// load images over `https:`. It is the setting the daemon writes its own
+/// renditions under, so that file and the daemon's agree, and an edit of
+/// `config.toml` reaches both at the next `config.reload` (PERSO-386). False
+/// in fixture mode, and when the daemon does not answer: the strict policy
+/// needs no configuration. A daemon rendition names its own policy instead
+/// ([`applied_remote_images`]).
 pub fn remote_images(door: &Door) -> bool {
     match door {
         Door::Fixture(_) => false,
@@ -95,6 +98,17 @@ pub fn remote_images(door: &Door) -> bool {
 fn served_remote_images(answer: &Value) -> bool {
     answer
         .pointer("/config/reader/remote_images")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// The policy a daemon rendition was written under, the `remote_images` of
+/// a `message.html`, `message.materialise_html` or `draft.html` answer
+/// (PERSO-386); false when the answer does not carry it as a boolean, which
+/// is what a daemon older than the field answers.
+pub fn applied_remote_images(answer: &Value) -> bool {
+    answer
+        .get("remote_images")
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
@@ -174,10 +188,10 @@ fn daemon_meta(remote_images: bool) -> &'static str {
 /// daemon meta would block the bridge. The served meta is no weaker than the
 /// header.
 ///
-/// Which of the two tags the rendition carries decides nothing: the daemon
-/// wrote it after its own reading of `[reader] remote_images`, which may
-/// differ from the caller's, so both are markers and both are replaced, and the
-/// served policy is the caller's `remote_images` alone. The two tags cannot
+/// Which of the two tags the rendition carries decides nothing: the markup
+/// is the sender's as much as the daemon's, so both are markers and both are
+/// replaced, and the served policy is the caller's `remote_images` alone, the
+/// value the daemon's answer named beside the markup. The two tags cannot
 /// overlap, and the served one holds neither, so replacing one after the
 /// other leaves no copy behind.
 ///
@@ -346,20 +360,31 @@ fn escape_html(s: &str) -> String {
 /// What one reader URL resolves to.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rendered {
-    Html(String),
+    /// A daemon rendition, and the policy the daemon wrote it under
+    /// ([`applied_remote_images`]), which the response serves it under.
+    Html { html: String, remote_images: bool },
     /// No markup: the stored plain text.
     Text(Option<String>),
+}
+
+impl Rendered {
+    /// The HTML rendition a daemon answer carries, under the policy the
+    /// same answer names.
+    fn of_answer(answer: &Value) -> Rendered {
+        Rendered::Html {
+            html: answer["html"].as_str().unwrap_or_default().to_string(),
+            remote_images: applied_remote_images(answer),
+        }
+    }
 }
 
 /// Fetch the rendition, with the two fallbacks.
 pub fn render(door: &Door, account: &str, row_id: i64) -> Result<Rendered, GuiError> {
     let params = json!({"account": account, "row_id": row_id});
     match door.call_within("message.html", params.clone(), HTML_BUDGET) {
-        Ok(answer) => Ok(Rendered::Html(
-            answer["html"].as_str().unwrap_or_default().to_string(),
-        )),
+        Ok(answer) => Ok(Rendered::of_answer(&answer)),
         Err(e) => match rpc_code(&format!("{e:#}")) {
-            Some(-32004) => materialised(door, &params).map(Rendered::Html),
+            Some(-32004) => materialised(door, &params),
             // No markup: the stored plain text, what `message_text` answers.
             Some(-32602) => crate::commands::message_text_on(door, account, row_id)
                 .map(|text| Rendered::Text(text.body)),
@@ -378,13 +403,13 @@ pub fn render_draft(door: &Door, account: &str, id: &str) -> Result<Rendered, Gu
             HTML_BUDGET,
         )
         .map_err(|e| GuiError::from_call(&e, Addressing::Resource))?;
-    Ok(Rendered::Html(
-        answer["html"].as_str().unwrap_or_default().to_string(),
-    ))
+    Ok(Rendered::of_answer(&answer))
 }
 
-/// The over-8-MiB route: write the file, read it, release the handle.
-fn materialised(door: &Door, params: &Value) -> Result<String, GuiError> {
+/// The over-8-MiB route: write the file, read it, release the handle. The
+/// handle's answer names the policy the file was written under, as
+/// `message.html`'s does.
+fn materialised(door: &Door, params: &Value) -> Result<Rendered, GuiError> {
     let m = door
         .call_within("message.materialise_html", params.clone(), HTML_BUDGET)
         .map_err(|e| GuiError::from_call(&e, Addressing::Resource))?;
@@ -397,7 +422,13 @@ fn materialised(door: &Door, params: &Value) -> Result<String, GuiError> {
     ) {
         tracing::warn!("[reader] releasing the rendition handle failed: {e:#}");
     }
-    read.map_err(|e| GuiError::internal(format!("reading the materialised rendition {path}: {e}")))
+    let html = read.map_err(|e| {
+        GuiError::internal(format!("reading the materialised rendition {path}: {e}"))
+    })?;
+    Ok(Rendered::Html {
+        html,
+        remote_images: applied_remote_images(&m),
+    })
 }
 
 /// The response for a message without markup: [`text_document`] with the
@@ -482,26 +513,24 @@ pub fn respond(method: &str, path: &str, door: Result<Door, GuiError>) -> Respon
         Ok(target) => target,
         Err(Malformed(why)) => return failure(StatusCode::BAD_REQUEST, &why),
     };
-    let remote_images = door.as_ref().is_ok_and(remote_images);
     let rendered = door.and_then(|door| match &target {
         Target::Message { account, row_id } => render(&door, account, *row_id),
         Target::Draft { account, id } => render_draft(&door, account, id),
     });
-    answer(path, rendered, remote_images)
+    answer(path, rendered)
 }
 
 /// The response for one fetched rendition, or for the failure to fetch it.
 /// The header is the strict policy, or [`message_csp`] under the response's
-/// own nonce when the bridge is in, never a policy the message carries;
-/// `remote_images`, the daemon's setting of the key, reaches an HTML rendition
-/// alone.
-fn answer(
-    path: &str,
-    rendered: Result<Rendered, GuiError>,
-    remote_images: bool,
-) -> Response<Vec<u8>> {
+/// own nonce when the bridge is in, never a policy the message carries; an
+/// HTML rendition alone is served under the `remote_images` the daemon wrote
+/// it under.
+fn answer(path: &str, rendered: Result<Rendered, GuiError>) -> Response<Vec<u8>> {
     match rendered {
-        Ok(Rendered::Html(html)) => html_document(&html, remote_images),
+        Ok(Rendered::Html {
+            html,
+            remote_images,
+        }) => html_document(&html, remote_images),
         Ok(Rendered::Text(body)) => text_response(body.as_deref()),
         Err(e) => {
             let status = match &e {
@@ -705,7 +734,13 @@ mod tests {
         // Whichever value the daemon read when it wrote its meta.
         for daemon_setting in [false, true] {
             let html = daemon_rendition(daemon_setting);
-            let response = answer("/work/1", Ok(Rendered::Html(html)), true);
+            let response = answer(
+                "/work/1",
+                Ok(Rendered::Html {
+                    html,
+                    remote_images: true,
+                }),
+            );
             let policy = header_csp(&response);
             let nonce = policy_nonce(&policy).expect("a nonce in the header");
             assert_eq!(
@@ -748,7 +783,13 @@ mod tests {
             format!("{planted}{}{image}{planted}", daemon_meta(false)),
         ] {
             let metas = html.matches("Content-Security-Policy").count();
-            let response = answer("/work/1", Ok(Rendered::Html(html.clone())), false);
+            let response = answer(
+                "/work/1",
+                Ok(Rendered::Html {
+                    html: html.clone(),
+                    remote_images: false,
+                }),
+            );
             let policy = header_csp(&response);
             let nonce = policy_nonce(&policy).expect("a nonce: the bridge is in");
             assert_eq!(
@@ -777,7 +818,7 @@ mod tests {
     #[test]
     fn the_key_reaches_a_daemon_rendition_and_no_other_response() {
         // The text rendition holds no sender markup.
-        let text = answer("/work/1", Ok(Rendered::Text(Some("plain".into()))), true);
+        let text = answer("/work/1", Ok(Rendered::Text(Some("plain".into()))));
         let policy = header_csp(&text);
         let nonce = policy_nonce(&policy).expect("a nonce in the header");
         assert_eq!(policy, format!("{DAEMON_CSP}; script-src 'nonce-{nonce}'"));
@@ -785,15 +826,62 @@ mod tests {
         assert_eq!(body.matches(&served_meta(&nonce)).count(), 1);
         assert!(!body.contains("https:"), "{body}");
         // Neither does a failure.
-        let failed = answer("/work/1", Err(GuiError::unavailable("down")), true);
+        let failed = answer("/work/1", Err(GuiError::unavailable("down")));
         assert_eq!(header_csp(&failed), DAEMON_CSP);
         // A rendition that is not the daemon's comes as it is, under the
         // strict policy and without the bridge.
         let html = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\">\
                     <img src=\"https://t.example/p.gif\">";
-        let response = answer("/work/1", Ok(Rendered::Html(html.to_string())), true);
+        let response = answer(
+            "/work/1",
+            Ok(Rendered::Html {
+                html: html.to_string(),
+                remote_images: true,
+            }),
+        );
         assert_eq!(header_csp(&response), DAEMON_CSP);
         assert_eq!(body_of(response), html);
+    }
+
+    /// A rendition is served under the policy its own answer names, the one
+    /// the daemon wrote it under (PERSO-386), header and served meta alike:
+    /// a daemon that wrote it strictly is served strictly whatever the
+    /// app's configuration says, and an answer without the field, from a
+    /// daemon older than it, is the strict policy.
+    #[test]
+    fn a_rendition_is_served_under_the_policy_its_answer_names() {
+        let html = format!("{}<p>hi</p>", daemon_meta(false));
+        for (answer, expected) in [
+            (json!({"html": html, "remote_images": true}), true),
+            (json!({"html": html, "remote_images": false}), false),
+            (json!({"html": html}), false),
+            (json!({"html": html, "remote_images": "yes"}), false),
+        ] {
+            assert_eq!(applied_remote_images(&answer), expected, "{answer}");
+            let rendered = Rendered::of_answer(&answer);
+            assert_eq!(
+                rendered,
+                Rendered::Html {
+                    html: html.clone(),
+                    remote_images: expected,
+                }
+            );
+            let response = answer_of(rendered);
+            let header = header_csp(&response);
+            let nonce = policy_nonce(&header).expect("a nonce in the header");
+            assert_eq!(header, message_csp(&nonce, expected), "{answer}");
+            let body = body_of(response);
+            assert_eq!(
+                body.matches(&csp_meta(&message_csp(&nonce, expected)))
+                    .count(),
+                1,
+                "{body}"
+            );
+        }
+
+        fn answer_of(rendered: Rendered) -> Response<Vec<u8>> {
+            answer("/work/1", Ok(rendered))
+        }
     }
 
     /// The key is the daemon's, as `config.get` serves it, whatever
@@ -936,7 +1024,13 @@ mod tests {
              http-equiv=Content-Security-Policy>{}<html><body><img src=\"https://t.example/p.gif\"></body></html>",
             daemon_meta(false)
         );
-        let response = answer("/work/1", Ok(Rendered::Html(html)), false);
+        let response = answer(
+            "/work/1",
+            Ok(Rendered::Html {
+                html,
+                remote_images: false,
+            }),
+        );
         assert_eq!(response.status(), StatusCode::OK);
         let policy = header_csp(&response);
         let nonce = policy_nonce(&policy).expect("a nonce");
@@ -954,7 +1048,13 @@ mod tests {
                 daemon_meta(false)
             ),
         ] {
-            let response = answer("/work/1", Ok(Rendered::Html(html)), false);
+            let response = answer(
+                "/work/1",
+                Ok(Rendered::Html {
+                    html,
+                    remote_images: false,
+                }),
+            );
             let policy = header_csp(&response);
             match policy_nonce(&policy) {
                 // The daemon's meta is there: the bridge's policy.
@@ -1089,7 +1189,13 @@ mod tests {
             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\"><p>x</p>",
         ] {
             assert_eq!(with_bridge(html, "AAECAwQFBgcICQoLDA0ODw==", false), None);
-            let response = answer("/work/1", Ok(Rendered::Html(html.to_string())), false);
+            let response = answer(
+                "/work/1",
+                Ok(Rendered::Html {
+                    html: html.to_string(),
+                    remote_images: false,
+                }),
+            );
             assert_eq!(header_csp(&response), DAEMON_CSP, "no script source");
             let body = String::from_utf8(response.into_body()).expect("utf-8");
             assert_eq!(body, html, "served as it came");

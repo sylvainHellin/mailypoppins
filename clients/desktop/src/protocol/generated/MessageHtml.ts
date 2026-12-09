@@ -22,4 +22,14 @@ html: string,
  * The UTF-8 length of `html`, which is the `bytes` the file path reports
  * for the same rendition.
  */
-bytes: number, };
+bytes: number,
+/**
+ * `[reader] remote_images` as the daemon applied it to this rendition,
+ * read from the same configuration snapshot (PERSO-386): true when the
+ * `Content-Security-Policy` meta tag lets images load over `https:`.
+ * A client that serves `html` under a policy header of its own takes
+ * this value rather than asking `config.get` in a second call, which a
+ * `config.reload` could answer differently. A daemon older than the
+ * field sends none, which decodes as false, the strict policy.
+ */
+remote_images: boolean, };

@@ -558,8 +558,8 @@ pub fn draft_rendition_path(cache_dir: &Path, id: &str) -> PathBuf {
 /// with the signature the body carries and the quoted original, already
 /// hardened; the charset and CSP tags go on again, as for a hit, since they
 /// are idempotent and the browser has no header to lean on, the CSP tag under
-/// the app's own reading of `[reader] remote_images`, which replaces the
-/// daemon's when the two differ.
+/// the policy the answer names ([`crate::reader::applied_remote_images`]),
+/// the one the daemon wrote the rendition under (PERSO-386).
 pub fn draft_html_open_on(
     door: &Door,
     cache_dir: &Path,
@@ -580,7 +580,7 @@ pub fn draft_html_open_on(
     let path = draft_rendition_path(cache_dir, id);
     let page = mp_core::parse::inject_csp_meta(
         &mp_core::parse::ensure_utf8_charset(html),
-        crate::reader::remote_images(door),
+        crate::reader::applied_remote_images(&answer),
     );
     write_private(cache_dir, &path, page.as_bytes())?;
     open_file(door, &path)?;

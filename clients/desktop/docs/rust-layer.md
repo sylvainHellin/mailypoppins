@@ -846,7 +846,7 @@ On unix `renditions/` and each `hit-<hash>/` are 0700, tightened if found wider 
 Each write first removes the renditions older than a day.
 
 A draft has no row either, and its HTML is the one its send would build: `draft.html {account, id}` answers it inline, with the signature the body carries, the configured font and the quoted original a reply keeps, already hardened (PERSO-136).
-`draft_html_open` writes it the way `hit_html_open` writes a hit, the charset and CSP tags put on again since they are idempotent and the CSP tag under the app's reading of the key, which replaces the daemon's tag when the two differ, to `<app cache>/renditions/draft-<id>/message.html`, the id kept to ASCII letters, digits, `-` and `_` (anything else `_`), as the TUI's `tb` names it, so a second open of the same draft rewrites one file.
+`draft_html_open` writes it the way `hit_html_open` writes a hit, the charset and CSP tags put on again since they are idempotent and the CSP tag under the policy the answer names (`reader::applied_remote_images`), the one the daemon wrote its own tag under, to `<app cache>/renditions/draft-<id>/message.html`, the id kept to ASCII letters, digits, `-` and `_` (anything else `_`), as the TUI's `tb` names it, so a second open of the same draft rewrites one file.
 A draft that will not parse is `-32010`, `protocol`, and one that is gone `-32602`, `not_found`; the frontend says "Draft preview failed: <why>".
 
 A draft's attachments are the paths its `attachments:` frontmatter lists, and the daemon reads and rewrites them (#0131), so no command here writes the file:
@@ -915,9 +915,9 @@ The frontend keeps each awaited operation's last report (`progress` in the model
 A draft's preview, after `tt` (the Markdown shows first), loads `mpmsg://localhost/<account>/drafts/<id>` (`reader::draft_url`, spelled the same by the frontend's `draftReaderUrl`), which the scheme answers with `draft.html`'s `html` under the same policy and bridge as a message (PERSO-136).
 The iframe loads that URL with `sandbox="allow-popups allow-scripts"` and never `allow-same-origin`; the plan's section "Reading HTML bodies" explains both.
 The frontend side, the bridge, the refused-link notice and the guard's verification in a real webview are in [reader.md](reader.md).
-The header is built from `mp_core::parse::csp_policy`, `[reader] remote_images` as the daemon loaded it and a nonce, never from a policy read out of the message: a sender can hide a meta-looking policy inside the doctype, ahead of the daemon's tag, and a header may carry `report-uri`.
+The header is built from `mp_core::parse::csp_policy`, the `[reader] remote_images` policy the daemon's answer names and a nonce, never from a policy read out of the message: a sender can hide a meta-looking policy inside the doctype, ahead of the daemon's tag, and a header may carry `report-uri`.
 A response that carries the bridge, an HTML rendition or the text one, gets `reader::message_csp(nonce, remote_images)`, which is `csp_policy(remote_images)` plus `script-src 'nonce-<n>'`, with a nonce drawn for that response alone: 16 bytes from `getrandom`, standard base64.
-For an HTML rendition `remote_images` is `reader::remote_images(door)`: `[reader] remote_images` as the daemon's `config.get` serves it at each request, the setting its own renditions follow (PERSO-386), and false when the daemon does not answer or the door is the fixture's ([reader.md](reader.md), "Remote images").
+For an HTML rendition `remote_images` is the policy the daemon's answer names (`reader::applied_remote_images`), the `remote_images` member of `message.html`, `message.materialise_html` or `draft.html`, read by the daemon from the snapshot that wrote the rendition's tag (PERSO-386); an answer without it, from an older daemon, and the fixture's answers are false ([reader.md](reader.md), "Remote images").
 For the text rendition it is always false.
 Every other response carries the strict policy, `csp_policy(false)`, alone.
 The scheme answers:

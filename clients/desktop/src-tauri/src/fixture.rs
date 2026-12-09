@@ -2661,7 +2661,13 @@ impl State {
             let bytes = format!("fixture attachment {name}\n").into_bytes();
             (name, bytes)
         };
-        self.write_handle(&name, &bytes)
+        let mut answer = self.write_handle(&name, &bytes)?;
+        if method == "message.materialise_html" {
+            // The policy the rendition was written under, as the daemon
+            // answers it (PERSO-386): fixture mode's is the strict one.
+            answer["remote_images"] = json!(false);
+        }
+        Ok(answer)
     }
 
     /// One materialised file under `<root>/handles/<handle>/`, answered as
@@ -3350,6 +3356,7 @@ impl State {
                     selector: entry.selector.clone(),
                     bytes: html.len() as u64,
                     html,
+                    remote_images: false,
                 };
                 Ok((serde_json::to_value(answer)?, Vec::new()))
             }
@@ -4897,7 +4904,10 @@ impl Fixture {
                     return Err(refused(method, -32602, "the message has no HTML part"));
                 };
                 let html = rendition(body);
-                Ok(json!({"account": account, "row_id": row_id, "bytes": html.len(), "html": html}))
+                Ok(json!({
+                    "account": account, "row_id": row_id, "bytes": html.len(), "html": html,
+                    "remote_images": false,
+                }))
             }
             "message.materialise_attachment"
             | "message.materialise_html"
