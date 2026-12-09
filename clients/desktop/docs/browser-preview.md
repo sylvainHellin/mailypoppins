@@ -49,6 +49,7 @@ mpFixture.settleEventChange()                    // the oldest event_update, eve
 mpFixture.reportDeviceCode(); mpFixture.settleSignIn()
 mpFixture.simulateInvite(false)                  // invite_update; true for invite_cancel
 mpFixture.simulateSignatureChanged()
+mpFixture.simulateDraftInvalid("home", "<draft id>", "<parse error>")   // a save broke that draft's frontmatter (PERSO-382)
 mpFixture.mock.picked = "/home/fixture/Documents/report.pdf"   // what the next Browse answers
 ```
 
