@@ -64,6 +64,18 @@ describe("the bundle's size budget", () => {
     ]);
   });
 
+  it("fails a build whose index.html loads or preloads a chunk dist/ does not hold, rather than measure nothing", () => {
+    const stale = html.replace("index-A1.js", "index-Z9.js");
+    const missing = dist({ "index.html": stale, "assets/index-A1.js": `import"./vendor-B2.js";`, "assets/vendor-B2.js": "" });
+    expect(() => measureDist(missing)).toThrow(/assets\/index-Z9\.js/);
+    const run = spawnSync(process.execPath, [script, "--dist", missing], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(/cannot measure the bundle .*assets\/index-Z9\.js/);
+
+    const preload = dist({ "index.html": html, "assets/index-A1.js": `console.log(1);` });
+    expect(() => measureDist(preload)).toThrow(/assets\/vendor-B2\.js/);
+  });
+
   it("makes the build fail when the entry outgrows the budget", () => {
     // Random bytes, hex: gzip cannot shrink them below half.
     const big = `console.log("${randomBytes(BUDGET.entry.gzip).toString("hex")}");`;

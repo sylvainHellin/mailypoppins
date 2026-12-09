@@ -62,6 +62,9 @@ export function measureDist(dir: string): Measure {
   if (!entry) throw new Error(`${join(dir, "index.html")} loads no module script`);
   // What index.html preloads loads before the paint as well.
   const queue = [entry, ...tag(/<link\b[^>]*\brel="modulepreload"[^>]*\bhref="([^"]+)"/g)];
+  // A name dist/ does not hold (a stale index.html, a base path) would sum to 0 B and pass.
+  const absent = queue.filter((file) => !files.includes(file));
+  if (absent.length > 0) throw new Error(`${join(dir, "index.html")} loads ${absent.join(", ")}, which dist/ does not hold`);
   const prePaint = new Set<string>();
   while (queue.length > 0) {
     const file = queue.shift() as string;
