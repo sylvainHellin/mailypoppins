@@ -301,19 +301,10 @@ pub fn search_hit_attachment_files(app: &mut App) -> Option<crate::app::Attachme
 /// attachments use. `stem` keys the directory: the row id for a stored
 /// message, the hit's position for one that is not stored.
 ///
-/// `[reader] remote_images` (PERSO-352), which lets the file's policy load
-/// `https:` images, is read from `config.toml` at this call, strict when the
-/// file does not load: the TUI's own copy of the configuration is as old as
-/// its start or its last `sc`, and a policy must not outlive an edit that
-/// took the key back.
-fn html_temp_file(html: &str, stem: &str) -> Result<PathBuf> {
-    let remote_images = match mp_core::config::load_global_config() {
-        Ok(config) => config.reader.remote_images,
-        Err(e) => {
-            log::warn!("[actions] config.toml does not load; remote images stay blocked: {e:#}");
-            false
-        }
-    };
+/// `remote_images` is `[reader] remote_images` (PERSO-352), which lets the
+/// file's policy load `https:` images, as the daemon serves it
+/// ([`commands::served_remote_images`]).
+fn html_temp_file(html: &str, stem: &str, remote_images: bool) -> Result<PathBuf> {
     // The browser reads the file with no HTTP headers to lean on: without a
     // charset it guesses latin-1 and breaks umlauts, and without a CSP a
     // hostile email runs scripts and loads tracking pixels (both pre-#0037
@@ -418,9 +409,13 @@ pub fn html_rendition_for_draft(app: &mut App, id: &str) -> Option<PathBuf> {
 
 /// [`html_rendition_for_row`] over markup already in hand, which is the
 /// server-search hit that resolved to no row, hardened here since no daemon
-/// rendition exists for it ([`html_temp_file`]).
+/// rendition exists for it ([`html_temp_file`]), under `[reader]
+/// remote_images` as the daemon's `config.get` serves it, the setting the
+/// daemon's own renditions follow, and the strict policy when the daemon does
+/// not answer (PERSO-407).
 pub fn html_rendition(app: &mut App, html: &str, stem: &str) -> Option<PathBuf> {
-    match html_temp_file(html, stem) {
+    let remote_images = commands::served_remote_images(&daemon_door(app));
+    match html_temp_file(html, stem, remote_images) {
         Ok(path) => Some(path),
         Err(e) => {
             app.set_visible_status(format!("Open failed: {e:#}"), StatusLevel::Error);
@@ -3212,6 +3207,67 @@ mod tests {
                 })),
                 other => Err(anyhow::anyhow!("unexpected {other}")),
             }
+        }
+    }
+
+    /// A session whose `config.get` serves `[reader] remote_images` as the
+    /// daemon loaded it, or refuses when it holds `None`.
+    struct PolicyDoor {
+        remote_images: Option<bool>,
+    }
+
+    impl super::super::queries::Queries for PolicyDoor {
+        fn call(&self, method: &str, _params: Value) -> anyhow::Result<Value> {
+            match (method, self.remote_images) {
+                ("config.get", Some(on)) => Ok(json!({
+                    "state": "ok",
+                    "config": {"reader": {"remote_images": on}},
+                })),
+                (other, _) => Err(anyhow::anyhow!("unexpected {other}")),
+            }
+        }
+    }
+
+    /// A server-only hit's browser file takes `[reader] remote_images` from
+    /// the daemon's `config.get`, as the desktop's does, never from
+    /// `config.toml` as it stands (PERSO-407), and blocks remote images when
+    /// the daemon does not answer.
+    #[test]
+    fn a_hit_rendition_follows_the_policy_the_daemon_serves_not_the_file() {
+        let _data = mp_core::config::test_env::TestDataDir::new();
+        let home = tempfile::tempdir().unwrap();
+        let config = mp_core::config::test_env::ConfigDirOverride::new(home.path());
+        config.set_config_dir(home.path());
+        for (served, file) in [(Some(true), false), (Some(false), true), (None, true)] {
+            std::fs::write(
+                home.path().join("config.toml"),
+                format!("[reader]\nremote_images = {file}\n"),
+            )
+            .unwrap();
+            let mut app = App::default_for_tests();
+            app.session = Some(crate::session::Session::serving(move || PolicyDoor {
+                remote_images: served,
+            }));
+            let path = html_rendition(
+                &mut app,
+                "<p>hi</p><img src=\"https://t.example/p.gif\">",
+                "hit-policy",
+            )
+            .expect("the rendition is written");
+            let page = std::fs::read_to_string(&path).unwrap();
+            let expected = served.unwrap_or(false);
+            assert!(
+                page.contains(&format!(
+                    "content=\"{}\"",
+                    mp_core::parse::csp_policy(expected)
+                )),
+                "daemon {served:?}, file {file}: {page}"
+            );
+            assert_eq!(
+                page.contains("img-src data: https:"),
+                expected,
+                "daemon {served:?}, file {file}: {page}"
+            );
         }
     }
 

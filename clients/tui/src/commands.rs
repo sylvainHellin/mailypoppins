@@ -162,7 +162,11 @@ pub fn route(action: &Action) -> ActionRoute {
         }
         Action::SearchResultExport => ActionRoute::Daemon(&["message.materialise_eml"]),
         Action::SearchResultArchive => ActionRoute::Daemon(&["message.archive"]),
-        Action::SearchResultOpenInBrowser => ActionRoute::Daemon(&["message.materialise_html"]),
+        // A hit the store holds is the daemon's file; a server-only hit's
+        // markup is hardened here under the policy `config.get` serves.
+        Action::SearchResultOpenInBrowser => {
+            ActionRoute::Daemon(&["message.materialise_html", "config.get"])
+        }
         Action::OpenHtmlInBrowser(_) => {
             ActionRoute::ClientOnly("the system browser, over an already-materialised path")
         }
@@ -1441,6 +1445,23 @@ pub fn html_rendition(
         .as_str()
         .map(PathBuf::from)
         .ok_or_else(|| "the rendition was materialised without a path".to_string())
+}
+
+/// `[reader] remote_images` as the daemon loaded it, the setting its own
+/// renditions follow, served by `config.get` (PERSO-407); false, the strict
+/// policy, when the daemon does not answer or the answer does not carry it
+/// as a boolean.
+pub fn served_remote_images(commands: &dyn Queries) -> bool {
+    match commands.call("config.get", json!({})) {
+        Ok(answer) => answer
+            .pointer("/config/reader/remote_images")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        Err(e) => {
+            log::warn!("[commands] config.get failed; remote images stay blocked: {e:#}");
+            false
+        }
+    }
 }
 
 /// The HTML part `send.draft` would send for one draft, as a browser
