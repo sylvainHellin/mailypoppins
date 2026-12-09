@@ -193,11 +193,10 @@ send_hold_secs = 20`} />
       </p>
       <p>
         Like <code>[email]</code>, the table is top-level, not under <code>[[accounts]]</code>.
-        The desktop app reads the key each time it shows a mail, and the TUI each time it opens
-        in the browser a search result only the server holds, so a saved edit applies to the next
-        one. A mail or a draft the TUI opens in the browser, and a mail the desktop app opens
+        A mail the desktop app shows or opens in the browser, and a mail or a draft the TUI opens
         there, follow the daemon, which takes the edit at its next reload and keeps its previous
-        setting when it refuses the file.
+        setting when it refuses the file. The TUI reads the key itself only when it opens in the
+        browser a search result only the server holds, so a saved edit applies to the next one.
       </p>
       <ConfigExample code={`[reader]
 remote_images = true`} />

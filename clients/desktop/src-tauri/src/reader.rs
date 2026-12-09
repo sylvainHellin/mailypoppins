@@ -7,8 +7,8 @@
 //! The plan's reader rule (.agents/plans/native-gui.md, "Reading HTML bodies"):
 //! the document carries the reader policy as its `Content-Security-Policy`
 //! response header, and the app CSP stays strict. The header is built from
-//! `mp_core::parse::csp_policy`, the app's own reading of the configuration
-//! and a nonce, never from a value read out of the message: a sender can hide a
+//! `mp_core::parse::csp_policy`, the daemon's loaded configuration and a
+//! nonce, never from a value read out of the message: a sender can hide a
 //! meta-looking string inside the doctype, ahead of the daemon's own tag, and
 //! a header (unlike a meta) may carry `report-uri`, which would turn every
 //! blocked remote image into a violation report to the sender. A browser
@@ -18,18 +18,17 @@
 //! `[reader] remote_images = true` in `config.toml` lets an HTML rendition
 //! load images over `https:` (PERSO-352): `csp_policy(true)`, whose `img-src`
 //! is `data: https:`, where `csp_policy(false)`, the strict policy, has
-//! `data:` alone. The app reads the key from the file itself for every
-//! request ([`remote_images`]), as `handoff.rs` reads `[agent]`, since the
-//! daemon's `config.get` does not serve it; an edited file reaches the next
-//! message, and a file that does not load or fixture mode is the strict
-//! policy. It reads the file's text each time and loads it only when the
-//! text has changed, so a warning about the file is logged once per text.
-//! The daemon writes its meta after its own live configuration, which
-//! may for a moment differ from the app's reading, so [`with_bridge`] takes a
-//! rendition carrying either of the daemon's two tags and replaces every copy
-//! of both with the app's policy: such a moment costs neither the bridge nor
-//! that policy, and a copy of either tag that the daemon's stripping let
-//! through would go the same way.
+//! `data:` alone. The app asks the daemon's `config.get` for the key at
+//! every request ([`remote_images`]): the setting the daemon loaded, which
+//! its own renditions follow, the file `tb` opens among them, so the reader
+//! and that file agree, and an edited file reaches both at the next
+//! `config.reload` (PERSO-386). A daemon that does not answer, or fixture
+//! mode, is the strict policy. A reload between that call and the rendition
+//! may make the daemon's meta differ from the app's reading for one message,
+//! so [`with_bridge`] takes a rendition carrying either of the daemon's two
+//! tags and replaces every copy of both with the app's policy: such a moment
+//! costs neither the bridge nor that policy, and a copy of either tag that
+//! the daemon's stripping let through would go the same way.
 //!
 //! An HTML rendition is served under that policy plus one
 //! `script-src 'nonce-…'` source, a nonce drawn afresh for every response
@@ -59,7 +58,7 @@
 //! A draft has no such fallback: over 8 MiB, a draft that does not parse or
 //! one that is gone is the failure page.
 
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -70,65 +69,34 @@ use tauri::http::{header, Response, StatusCode};
 use crate::error::{rpc_code, Addressing, GuiError};
 use crate::session::Door;
 
-/// `[reader] remote_images` as the app reads it for one reader response or
-/// one browser rendition written through `door` (PERSO-352): whether a
-/// mail's HTML may load images over `https:`. False in fixture mode, which
-/// reads no `config.toml`.
+/// `[reader] remote_images` as the daemon loaded it, for one reader response
+/// or one browser rendition written through `door` (PERSO-352): whether a
+/// mail's HTML may load images over `https:`. It is the setting the daemon
+/// writes its own renditions under, the file `tb` opens among them, so the
+/// reader and that file apply one policy, and an edit of `config.toml`
+/// reaches both at the next `config.reload` (PERSO-386). False in fixture
+/// mode, and when the daemon does not answer: the strict policy needs no
+/// configuration.
 pub fn remote_images(door: &Door) -> bool {
     match door {
         Door::Fixture(_) => false,
-        Door::Daemon(_) => configured_remote_images(),
+        Door::Daemon(_) => match door.call_within("config.get", json!({}), TEXT_BUDGET) {
+            Ok(answer) => served_remote_images(&answer),
+            Err(e) => {
+                tracing::warn!("[reader] config.get failed ({e:#}); remote images stay blocked");
+                false
+            }
+        },
     }
 }
 
-/// How many texts of `config.toml` [`configured_remote_images`] has loaded.
-#[cfg(test)]
-static CONFIG_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// `[reader] remote_images` of `config.toml` as the file stands now, so an
-/// edit reaches the next call without a restart. False when the file does
-/// not load: the strict policy needs no configuration, and the reader works
-/// without one.
-///
-/// The file's text is read at every call and loaded
-/// (`mp_core::config::parse_global_config`) only when it differs from the
-/// text the last answer came from, so the warnings about a file, its unknown
-/// keys or the reason it does not load, reach the log once per text and not
-/// at every opened message. The answer always belongs to the text just read:
-/// nothing but the text is compared, so no modification time or length can
-/// keep a key the file no longer holds.
-fn configured_remote_images() -> bool {
-    /// The text the last answer came from, None for a file that could not be
-    /// read, and that answer.
-    static LAST: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
-    let path = mp_core::config::config_path();
-    let text = std::fs::read_to_string(&path);
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((from, key)) = last.as_ref() {
-        if from.as_deref() == text.as_deref().ok() {
-            return *key;
-        }
-    }
-    #[cfg(test)]
-    CONFIG_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let loaded = match &text {
-        Ok(content) => mp_core::config::parse_global_config(content, &path),
-        Err(e) => Err(anyhow::anyhow!("reading {}: {e}", path.display())),
-    };
-    let key = match loaded {
-        Ok((config, warnings)) => {
-            for warning in warnings {
-                tracing::warn!("{}: {warning}", path.display());
-            }
-            config.reader.remote_images
-        }
-        Err(e) => {
-            tracing::warn!("[reader] config.toml did not load ({e:#}); remote images stay blocked");
-            false
-        }
-    };
-    *last = Some((text.ok(), key));
-    key
+/// `config.reader.remote_images` of a `config.get` answer, false when the
+/// answer does not carry it as a boolean.
+fn served_remote_images(answer: &Value) -> bool {
+    answer
+        .pointer("/config/reader/remote_images")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// The reader frame's only script, minified by hand and admitted by the
@@ -525,7 +493,7 @@ pub fn respond(method: &str, path: &str, door: Result<Door, GuiError>) -> Respon
 /// The response for one fetched rendition, or for the failure to fetch it.
 /// The header is the strict policy, or [`message_csp`] under the response's
 /// own nonce when the bridge is in, never a policy the message carries;
-/// `remote_images`, the app's reading of the key, reaches an HTML rendition
+/// `remote_images`, the daemon's setting of the key, reaches an HTML rendition
 /// alone.
 fn answer(
     path: &str,
@@ -557,7 +525,6 @@ fn answer(
 mod tests {
     use super::*;
     use crate::fixture::Fixture;
-    use crate::test_support::EnvVar;
     use std::sync::Arc;
 
     fn fixture_door() -> Door {
@@ -586,15 +553,6 @@ mod tests {
     /// The response's body.
     fn body_of(response: Response<Vec<u8>>) -> String {
         String::from_utf8(response.into_body()).expect("utf-8")
-    }
-
-    /// A fresh directory that is the configuration directory for the life of
-    /// the guard, and the `config.toml` in it, not written yet. The caller
-    /// holds `env_lock`.
-    fn config_of_its_own(tag: &str) -> (EnvVar, std::path::PathBuf) {
-        let dir = crate::test_support::scratch_dir(tag);
-        let guard = EnvVar::set("MAILYPOPPINS_CONFIG_DIR", dir.to_str());
-        (guard, dir.join("config.toml"))
     }
 
     #[test]
@@ -838,28 +796,30 @@ mod tests {
         assert_eq!(body_of(response), html);
     }
 
+    /// The key is the daemon's, as `config.get` serves it, whatever
+    /// `config.toml` says since the last reload (PERSO-386), and the strict
+    /// policy when the answer does not carry it.
     #[test]
-    fn the_key_is_read_from_config_toml_at_each_call_and_is_off_when_it_does_not_load() {
-        let _lock = crate::test_support::env_lock();
-        let (_config, file) = config_of_its_own("reader-remote-images");
-        assert!(!configured_remote_images(), "no file");
-        for (content, expected) in [
-            ("[reader]\nremote_images = true\n", true),
-            ("[reader]\nremote_images = false\n", false),
-            ("[reader]\n", false),
-            ("", false),
-            ("[reader]\nremote_images = true\n", true),
-            // A file that does not parse.
-            ("[reader\nremote_images = true\n", false),
-            ("[reader]\nremote_images = \"yes\"\n", false),
+    fn the_key_is_the_one_config_get_serves_and_is_off_when_it_is_not_there() {
+        for (answer, expected) in [
+            (json!({"config": {"reader": {"remote_images": true}}}), true),
+            (
+                json!({"config": {"reader": {"remote_images": false}}}),
+                false,
+            ),
+            (json!({"config": {"reader": {}}}), false),
+            // A daemon from before PERSO-386 serves no `reader`.
+            (json!({"config": {"theme": "dark"}}), false),
+            (
+                json!({"config": {"reader": {"remote_images": "yes"}}}),
+                false,
+            ),
+            (json!({}), false),
         ] {
-            std::fs::write(&file, content).expect("config.toml");
-            assert_eq!(configured_remote_images(), expected, "{content:?}");
+            assert_eq!(served_remote_images(&answer), expected, "{answer}");
         }
 
-        // Fixture mode reads no file: the strict policy, whatever it says.
-        std::fs::write(&file, "[reader]\nremote_images = true\n").expect("config.toml");
-        assert!(configured_remote_images());
+        // Fixture mode asks nothing: the strict policy.
         assert!(!remote_images(&fixture_door()));
         let (response, body, nonce) = served("/work/1001");
         assert_eq!(
@@ -867,42 +827,6 @@ mod tests {
             format!("{DAEMON_CSP}; script-src 'nonce-{nonce}'")
         );
         assert!(body.contains(&served_meta(&nonce)), "{body}");
-        let _ = std::fs::remove_dir_all(file.parent().expect("the scratch directory"));
-    }
-
-    #[test]
-    fn the_config_is_loaded_once_per_text_of_the_file_and_again_when_the_text_changes() {
-        let _lock = crate::test_support::env_lock();
-        let (_config, file) = config_of_its_own("reader-config-cache");
-        let loads = || CONFIG_LOADS.load(std::sync::atomic::Ordering::SeqCst);
-        // Each text is asked for three times, as three opened messages, and
-        // loaded for the first alone. The unknown key is a warning every
-        // load of the file says again.
-        let expect = |content: Option<&str>, key: bool| {
-            match content {
-                Some(content) => std::fs::write(&file, content).expect("config.toml"),
-                None => std::fs::remove_file(&file).expect("config.toml removed"),
-            }
-            let before = loads();
-            for _ in 0..3 {
-                assert_eq!(configured_remote_images(), key, "{content:?}");
-            }
-            assert_eq!(loads() - before, 1, "{content:?}: one load for three calls");
-        };
-        let on = "[reader]\nremote_images = true \nremote_imagez = 1\n";
-        // As long as `on`, and written within the same moment: a file whose
-        // size and time say nothing of the change.
-        let off = "[reader]\nremote_images = false\nremote_imagez = 1\n";
-        assert_eq!(on.len(), off.len());
-        expect(Some(on), true);
-        expect(Some(off), false);
-        expect(Some(on), true);
-        // The file stops loading: it no longer parses, then it is gone.
-        expect(Some("[reader\nremote_images = true\n"), false);
-        expect(Some(on), true);
-        expect(None, false);
-        expect(Some(on), true);
-        let _ = std::fs::remove_dir_all(file.parent().expect("the scratch directory"));
     }
 
     #[test]

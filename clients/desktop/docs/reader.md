@@ -53,11 +53,9 @@ The key moves one directive of the reader policy: `img-src data:` becomes `img-s
 Scripts, remote stylesheets, fonts, frames, forms and `http:` images stay blocked in both settings.
 Each image fetched tells its sender the time and the reader's IP address.
 
-The app reads the key from `config.toml` itself at every reader request (`reader::remote_images`), as it reads `[agent]`, since the daemon's `config.get` does not serve it.
-An edited file reaches the next message opened, without a restart.
-A file that does not load is the strict policy, with a warning in the log, and the reader still shows the message.
-Each request reads the file's text and loads it (`mp_core::config::parse_global_config`) only when the text differs from the one the last answer came from.
-A warning about the file, an unknown key or the reason it does not load, therefore reaches `mp-desktop.log` once per text of the file, and the answer always belongs to the text just read.
+The app asks the daemon's `config.get` for the key at every reader request (`reader::remote_images`): the setting the daemon loaded, which its own renditions follow, the file `tb` opens among them, so the reader and that file apply one policy (PERSO-386).
+An edited file reaches the next message opened once the daemon has reloaded it, without a restart; a file the daemon refuses leaves its previous setting in force.
+A daemon that does not answer `config.get` is the strict policy, with a warning in the log, and the reader still shows the message.
 Fixture mode keeps the strict policy whatever the file holds.
 A stored message opened in the browser is the file the daemon's `message.materialise_html` wrote (`attachments::html_open_on`), so the daemon's live configuration decides there: the edit applies at its next reload, and a reload the daemon refuses keeps its previous configuration.
 The key is set in `config.toml` only: Settings, the toolbar and the palette have no control for it.

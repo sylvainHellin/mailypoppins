@@ -840,7 +840,7 @@ type SavedAttachments = {
 
 A server-only search hit's markup is the hit's own `html_body`, so its browser rendition is written here rather than by the daemon.
 `hit_html_open` writes it with `mp_core::parse::ensure_utf8_charset` and `inject_csp_meta`, as the TUI's `html_temp_file` does, to `<app cache>/renditions/hit-<hash>/message.html`, one directory per markup, and opens it.
-The tag's policy is the one `reader::remote_images(door)` gives: the app's own reading of `[reader] remote_images`, and the strict policy in fixture mode ([reader.md](reader.md), "Remote images").
+The tag's policy is the one `reader::remote_images(door)` gives: `[reader] remote_images` as the daemon's `config.get` serves it, and the strict policy in fixture mode ([reader.md](reader.md), "Remote images").
 The app cache is Tauri's `app_cache_dir`, `~/Library/Caches/dev.mailypoppins.desktop/` on macOS; the fixture uses `cache/` under its run directory.
 On unix `renditions/` and each `hit-<hash>/` are 0700, tightened if found wider (`mp_core::config::create_private_dir_all`), and `message.html` is 0600, as the daemon's handles and the TUI's temp files are.
 Each write first removes the renditions older than a day.
@@ -915,9 +915,9 @@ The frontend keeps each awaited operation's last report (`progress` in the model
 A draft's preview, after `tt` (the Markdown shows first), loads `mpmsg://localhost/<account>/drafts/<id>` (`reader::draft_url`, spelled the same by the frontend's `draftReaderUrl`), which the scheme answers with `draft.html`'s `html` under the same policy and bridge as a message (PERSO-136).
 The iframe loads that URL with `sandbox="allow-popups allow-scripts"` and never `allow-same-origin`; the plan's section "Reading HTML bodies" explains both.
 The frontend side, the bridge, the refused-link notice and the guard's verification in a real webview are in [reader.md](reader.md).
-The header is built from `mp_core::parse::csp_policy`, the app's reading of `[reader] remote_images` and a nonce, never from a policy read out of the message: a sender can hide a meta-looking policy inside the doctype, ahead of the daemon's tag, and a header may carry `report-uri`.
+The header is built from `mp_core::parse::csp_policy`, `[reader] remote_images` as the daemon loaded it and a nonce, never from a policy read out of the message: a sender can hide a meta-looking policy inside the doctype, ahead of the daemon's tag, and a header may carry `report-uri`.
 A response that carries the bridge, an HTML rendition or the text one, gets `reader::message_csp(nonce, remote_images)`, which is `csp_policy(remote_images)` plus `script-src 'nonce-<n>'`, with a nonce drawn for that response alone: 16 bytes from `getrandom`, standard base64.
-For an HTML rendition `remote_images` is `reader::remote_images(door)`: `[reader] remote_images` of `config.toml`, whose text is read at each request and loaded with `mp_core::config::parse_global_config` when it differs from the last one read, so the file's warnings are logged once per text, and false when the file does not load or the door is the fixture's ([reader.md](reader.md), "Remote images").
+For an HTML rendition `remote_images` is `reader::remote_images(door)`: `[reader] remote_images` as the daemon's `config.get` serves it at each request, the setting its own renditions follow (PERSO-386), and false when the daemon does not answer or the door is the fixture's ([reader.md](reader.md), "Remote images").
 For the text rendition it is always false.
 Every other response carries the strict policy, `csp_policy(false)`, alone.
 The scheme answers:

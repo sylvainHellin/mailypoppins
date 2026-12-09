@@ -517,7 +517,7 @@ fn sweep_renditions(cache_dir: &Path, now: SystemTime) {
 /// Open a server-only hit's markup in the browser (the TUI's search `b` on
 /// an unresolved hit): the charset and CSP tags added, as the TUI's
 /// `html_temp_file` does, written under `cache_dir`. The tag's policy
-/// follows `[reader] remote_images` as the app reads it
+/// follows `[reader] remote_images` as the daemon loaded it
 /// ([`crate::reader::remote_images`]).
 pub fn hit_html_open_on(door: &Door, cache_dir: &Path, html: &str) -> Result<OpenedFile, GuiError> {
     sweep_renditions(cache_dir, SystemTime::now());
@@ -1203,7 +1203,7 @@ mod tests {
 
     #[test]
     fn a_browser_rendition_in_fixture_mode_carries_the_strict_policy() {
-        // Fixture mode reads no `config.toml` (`reader::remote_images`), so a
+        // Fixture mode asks no daemon for the key (`reader::remote_images`), so a
         // hit's file and a draft's block remote images.
         let (door, _fixture) = fixture_door();
         let cache = scratch("strict-csp");

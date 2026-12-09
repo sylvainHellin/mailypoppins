@@ -380,6 +380,12 @@ pub fn effective_config(config: &GlobalConfig) -> Value {
             "include_signature": config.email.include_signature,
             "send_hold_secs": config.email.send_hold_secs,
         },
+        // The policy the daemon writes its renditions under, so a reader
+        // that applies a policy of its own follows the same snapshot
+        // (PERSO-386).
+        "reader": {
+            "remote_images": config.reader.remote_images,
+        },
         "retention": retention_json(
             &RetentionPolicy::resolve(&config.retention, &RetentionConfig::default())
                 .unwrap_or_default(),
@@ -1007,6 +1013,24 @@ mod tests {
         assert_eq!(json["accounts"][0]["imap"]["password"], json!(REDACTED));
         assert_eq!(json["accounts"][0]["oauth2"], Value::Null);
         assert_eq!(json["accounts"][0]["mailboxes"]["extra"], json!([]));
+    }
+
+    /// `[reader] remote_images` is served as the daemon loaded it, the
+    /// setting its renditions are written under, so the desktop reader
+    /// applies the policy the file `tb` opens carries, and not its own reading
+    /// of a `config.toml` edited since the last reload (PERSO-386).
+    #[test]
+    fn the_effective_config_carries_the_reader_policy_the_renditions_follow() {
+        let config = parse("[[accounts]]\nname = \"alpha\"\n");
+        assert_eq!(
+            effective_config(&config)["reader"],
+            json!({"remote_images": false})
+        );
+        let config = parse("[reader]\nremote_images = true\n\n[[accounts]]\nname = \"alpha\"\n");
+        assert_eq!(
+            effective_config(&config)["reader"],
+            json!({"remote_images": true})
+        );
     }
 
     /// A syntax error reports the 1-based line of the offending token; a

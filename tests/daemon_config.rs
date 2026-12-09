@@ -353,10 +353,11 @@ const CONFIG_METHODS: [&str; 10] = [
 const GET_KEYS: [&str; 4] = ["config", "path", "revision", "state"];
 
 /// The keys of the `config` object inside it.
-const CONFIG_KEYS: [&str; 6] = [
+const CONFIG_KEYS: [&str; 7] = [
     "accounts",
     "email",
     "notifications",
+    "reader",
     "retention",
     "secrets_backend",
     "theme",
