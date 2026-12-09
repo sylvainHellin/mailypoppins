@@ -312,9 +312,21 @@ pub fn probe_socket(path: &Path) -> SocketProbe {
 pub fn remove_stale_socket(path: &Path) -> Result<()> {
     match probe_socket(path) {
         SocketProbe::Stale => {
-            fs::remove_file(path)
-                .with_context(|| format!("removing the stale socket {}", path.display()))?;
-            debug!("[daemon] removed the stale socket {}", path.display());
+            match fs::remove_file(path) {
+                Ok(()) => debug!("[daemon] removed the stale socket {}", path.display()),
+                // A daemon on its way out refuses connections before it
+                // unlinks its own socket: it won the race to the same end.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    debug!(
+                        "[daemon] the stale socket {} went by itself",
+                        path.display()
+                    );
+                }
+                Err(e) => {
+                    return Err(e)
+                        .with_context(|| format!("removing the stale socket {}", path.display()))
+                }
+            }
             Ok(())
         }
         SocketProbe::Live => bail!(
