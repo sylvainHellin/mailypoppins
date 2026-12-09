@@ -1,9 +1,10 @@
 // `pnpm perf:compare A.json B.json`: every metric of two harness results,
 // before and after, with the change in percent, largest increase first.
-// A metric either result marks noisy is flagged; one present in only one
-// result is listed after the table.
+// A metric either result or the current noisy.ts marks noisy is flagged;
+// one present in only one result is listed after the table.
 
 import { readFileSync } from "node:fs";
+import { NOISY } from "./noisy.ts";
 import { headline, metricKey, type Metric, type Result } from "./stats.ts";
 
 const [a, b] = process.argv.slice(2);
@@ -26,7 +27,8 @@ for (const [k, mb] of ib) {
   const x = headline(mb);
   const y = headline(ma);
   const change = x === y ? 0 : x === 0 ? Infinity * Math.sign(y) : ((y - x) / Math.abs(x)) * 100;
-  rows.push({ name: mb.name, scale: String(mb.scale ?? "-"), unit: mb.unit, before: x, after: y, change, noisy: !!(mb.noisy || ma.noisy) });
+  const noisy = !!(mb.noisy || ma.noisy || NOISY.some(([re]) => re.test(mb.name)));
+  rows.push({ name: mb.name, scale: String(mb.scale ?? "-"), unit: mb.unit, before: x, after: y, change, noisy });
 }
 rows.sort((p, q) => q.change - p.change || p.name.localeCompare(q.name));
 
