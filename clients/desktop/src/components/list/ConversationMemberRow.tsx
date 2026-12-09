@@ -5,7 +5,7 @@ import { shortDate } from "@/components/list/format";
 import { readableSender, senderAddress, senderName } from "@/lib/mailbox";
 import { MarkBox, NoteGlyph, PendingMark } from "@/components/list/RowControls";
 import { NOTE_LABEL } from "@/app/notes";
-import { ROW_HEIGHT } from "@/components/list/useWindow";
+import { rowStyle } from "@/components/list/useWindow";
 
 export type ConversationMemberRowProps = {
   threadId: string;
@@ -23,6 +23,8 @@ export type ConversationMemberRowProps = {
   tabStop: boolean;
   position: number;
   setSize: number;
+  /** Mounted outside the window, the cursor row scrolled away: laid out at its own offset. */
+  pinned?: boolean;
   onSelect: (threadId: string, member: string) => void;
   onOpen: (threadId: string, member: string) => void;
   onMark: (member: ThreadMessage, range: boolean) => void;
@@ -57,6 +59,7 @@ export const ConversationMemberRow = memo(function ConversationMemberRow({
   tabStop,
   position,
   setSize,
+  pinned,
   onSelect,
   onOpen,
   onMark,
@@ -100,7 +103,7 @@ export const ConversationMemberRow = memo(function ConversationMemberRow({
       data-last={last || undefined}
       data-row-id={draft === null ? member.id : undefined}
       data-draft-id={draft ?? undefined}
-      style={{ height: ROW_HEIGHT }}
+      style={rowStyle(position, pinned)}
       onClick={onClick}
       onDoubleClick={() => onOpen(threadId, memberKey)}
       className={`group flex cursor-default flex-col justify-center gap-0.5 border-b py-0 pr-3 pl-12 text-sm shadow-[inset_2px_0_0_var(--color-framing)] outline-none select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring ${

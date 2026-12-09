@@ -5,7 +5,7 @@ import { shortDate } from "@/components/list/format";
 import { senderName } from "@/lib/mailbox";
 import { FlagToggle, MarkBox, NoteGlyph, PendingMark, UnreadToggle } from "@/components/list/RowControls";
 import { NOTE_LABEL } from "@/app/notes";
-import { ROW_HEIGHT } from "@/components/list/useWindow";
+import { rowStyle } from "@/components/list/useWindow";
 
 export type MessageRowProps = {
   row: MessageListRow;
@@ -22,6 +22,8 @@ export type MessageRowProps = {
   /** 1-based, with the list's length: the set is complete only unwindowed. */
   position: number;
   setSize: number;
+  /** Mounted outside the window, the cursor row scrolled away: laid out at its own offset. */
+  pinned?: boolean;
   onSelect: (row: MessageListRow) => void;
   onOpen: (row: MessageListRow) => void;
   /** Cmd/Ctrl+click or the box toggles the mark; Shift marks the range. */
@@ -40,6 +42,7 @@ export const MessageRow = memo(function MessageRow({
   tabStop,
   position,
   setSize,
+  pinned,
   onSelect,
   onOpen,
   onMark,
@@ -80,7 +83,7 @@ export const MessageRow = memo(function MessageRow({
       data-marked={marked || undefined}
       data-pending={pending || undefined}
       data-row-id={row.id}
-      style={{ height: ROW_HEIGHT }}
+      style={rowStyle(position, pinned)}
       onClick={onClick}
       onDoubleClick={() => onOpen(row)}
       className={`group flex cursor-default flex-col justify-center gap-0.5 border-b border-border px-3 text-sm outline-none select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring ${

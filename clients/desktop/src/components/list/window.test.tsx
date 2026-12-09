@@ -1,0 +1,240 @@
+// The windowed message list: only the rows in and near the viewport are
+// mounted, whatever the mailbox's size, and every list behaviour holds
+// across rows that are not: the moves and jumps with the focus on the
+// cursor row and that row in view, the marks, the scrollbar's full height,
+// a wheel scroll, a refetch and the screen-reader positions.
+//
+// jsdom lays nothing out: the scroll box answers a client height of 0, which
+// the window reads as its 800 px fallback, and setting `scrollTop` fires no
+// scroll event, so a test that scrolls dispatches the event itself.
+
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import App from "@/App";
+import { initialState } from "@/app/state";
+import { ROW_HEIGHT } from "@/components/list/useWindow";
+import { renderApp, shellReady } from "@/test/render";
+import { setWidth } from "@/test/setup";
+import { CANNED_THREAD, emitEnvelope, mock, resetMock } from "@/test/tauri-mock";
+
+const N = 300;
+const VIEWPORT = 800;
+/** More than a window holds: 800 / 64 visible rows and the overscan on each side. */
+const MOUNT_BOUND = 60;
+
+type Row = (typeof mock.rows)["work"]["inbox"][number];
+
+/**
+ * `n` rows of `work/inbox`, an hour apart back from `newest`, subject
+ * `Message <i>` with i from 1; `keep` keeps the fixture's rows after them.
+ */
+function bigInbox(n: number, newest = Date.UTC(2026, 10, 30, 12, 0, 0), keep = false): void {
+  const proto = mock.rows.work.inbox[0];
+  const rows: Row[] = [];
+  let t = newest;
+  for (let i = 1; i <= n; i++) {
+    t -= 3_600_000;
+    const d = new Date(t).toISOString().slice(0, 19);
+    rows.push({
+      ...proto,
+      id: 50_000 + i,
+      uid: 50_000 + i,
+      message_id: `<window-${i}@fixture.example>`,
+      selector: `mp://work/inbox/window-${i}@fixture.example`,
+      from: `Sender ${i} <sender${i}@example.com>`,
+      subject: `Message ${i}`,
+      date_sort: d,
+      date_display: d,
+      flags: { seen: true, answered: false, forwarded: false, flagged: false },
+      has_attachments: false,
+      is_invite: false,
+    } as Row);
+  }
+  mock.rows.work.inbox = keep ? [...rows, ...mock.rows.work.inbox] : rows;
+}
+
+const listbox = () => screen.getByRole("listbox", { name: "Inbox messages" });
+const scrollBox = () => listbox().parentElement as HTMLElement;
+const options = () => [...listbox().querySelectorAll<HTMLElement>('[role="option"]')];
+const cursorRow = () => listbox().querySelector<HTMLElement>('[role="option"][data-cursor="true"]');
+const pos = (el: Element | null) => Number(el?.getAttribute("aria-posinset"));
+
+/** The listbox's height as the scrollbar sees it: its padding and every child's set height. */
+function totalHeight(): number {
+  const box = listbox();
+  const px = (v: string) => (v ? parseFloat(v) : 0);
+  let h = px(box.style.paddingTop) + px(box.style.paddingBottom);
+  // A pinned row is out of the flow and adds nothing.
+  for (const c of box.children) if ((c as HTMLElement).style.position !== "absolute") h += px((c as HTMLElement).style.height);
+  return h;
+}
+
+/** The cursor row lies inside the scroll box's viewport. */
+function inView(row: HTMLElement | null): boolean {
+  const top = (pos(row) - 1) * ROW_HEIGHT;
+  const st = scrollBox().scrollTop;
+  return top >= st && top + ROW_HEIGHT <= st + VIEWPORT;
+}
+
+async function bigApp() {
+  const app = renderApp(1400, () => bigInbox(N));
+  await shellReady();
+  await waitFor(() => expect(screen.getByText(`${N} messages`)).toBeInTheDocument());
+  return app;
+}
+
+describe("the windowed message list", () => {
+  it("mounts a bounded slice of a long list, with the full height and every row's position in the set", async () => {
+    await bigApp();
+    expect(options().length).toBeGreaterThan(10);
+    expect(options().length).toBeLessThanOrEqual(MOUNT_BOUND);
+    expect(totalHeight()).toBe(N * ROW_HEIGHT);
+    expect(options().map(pos)).toEqual(options().map((_, i) => i + 1));
+    for (const o of options()) expect(o).toHaveAttribute("aria-setsize", String(N));
+  });
+
+  it("G and gg move the cursor to the last and first row, keep the focus on it and show it", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("j");
+    await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+
+    await user.keyboard("G");
+    await waitFor(() => expect(pos(cursorRow())).toBe(N));
+    expect(cursorRow()).toHaveAccessibleName(new RegExp(`Message ${N},`));
+    await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+    expect(inView(cursorRow())).toBe(true);
+    expect(options().length).toBeLessThanOrEqual(MOUNT_BOUND);
+    expect(totalHeight()).toBe(N * ROW_HEIGHT);
+
+    await user.keyboard("gg");
+    await waitFor(() => expect(pos(cursorRow())).toBe(1));
+    await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+    expect(inView(cursorRow())).toBe(true);
+    expect(scrollBox().scrollTop).toBe(0);
+  });
+
+  it("j and k cross the window's edge with the cursor row mounted, focused and in view", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("j".repeat(30));
+    await waitFor(() => expect(pos(cursorRow())).toBe(30));
+    await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+    expect(inView(cursorRow())).toBe(true);
+    // Nearest: the row sits on the viewport's bottom edge.
+    expect(scrollBox().scrollTop).toBe(30 * ROW_HEIGHT - VIEWPORT);
+    expect(options().length).toBeLessThanOrEqual(MOUNT_BOUND);
+
+    await user.keyboard("G");
+    await waitFor(() => expect(pos(cursorRow())).toBe(N));
+    await user.keyboard("k".repeat(10));
+    await waitFor(() => expect(pos(cursorRow())).toBe(N - 10));
+    await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+    expect(inView(cursorRow())).toBe(true);
+    // Moving up inside the viewport does not scroll; past its top edge it scrolls by the rows crossed.
+    expect(scrollBox().scrollTop).toBe(N * ROW_HEIGHT - VIEWPORT);
+    await user.keyboard("k".repeat(10));
+    await waitFor(() => expect(pos(cursorRow())).toBe(N - 20));
+    expect(scrollBox().scrollTop).toBe((N - 21) * ROW_HEIGHT);
+    expect(document.activeElement).toBe(cursorRow());
+  });
+
+  it("a page move lands on the row a page further, mounted and focused", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("j");
+    await user.keyboard("{PageDown}{PageDown}{PageDown}");
+    await waitFor(() => expect(pos(cursorRow())).toBeGreaterThan(20));
+    await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+    expect(inView(cursorRow())).toBe(true);
+  });
+
+  it("marks a range across rows that are not mounted", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("j");
+    await user.keyboard("v");
+    await user.keyboard("G");
+    await waitFor(() => expect(pos(cursorRow())).toBe(N));
+    await user.keyboard("{Shift>}");
+    await user.click(cursorRow()!);
+    await user.keyboard("{/Shift}");
+    await waitFor(() => expect(screen.getByText(`${N} marked`)).toBeInTheDocument());
+    // aria-selected names the marks on every mounted row, the last one too.
+    for (const o of options()) expect(o).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("a wheel scroll mounts the rows it shows and keeps the focused cursor row mounted", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("j");
+    await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+    const focused = cursorRow();
+    act(() => {
+      scrollBox().scrollTop = 150 * ROW_HEIGHT;
+      fireEvent.scroll(scrollBox());
+    });
+    await waitFor(() => expect(screen.getByRole("option", { name: /Message 151,/ })).toBeInTheDocument());
+    expect(screen.getByRole("option", { name: /Message 160,/ })).toBeInTheDocument();
+    expect(options().length).toBeLessThanOrEqual(MOUNT_BOUND);
+    expect(totalHeight()).toBe(N * ROW_HEIGHT);
+    // The focused row stays the same node, so the focus stays on the list.
+    expect(cursorRow()).toBe(focused);
+    expect(document.activeElement).toBe(focused);
+    // The scroll is the user's: no re-render pulls it back to the cursor.
+    expect(scrollBox().scrollTop).toBe(150 * ROW_HEIGHT);
+    // The next move goes on from the cursor and brings it back into view.
+    await user.keyboard("j");
+    await waitFor(() => expect(pos(cursorRow())).toBe(2));
+    await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+    expect(inView(cursorRow())).toBe(true);
+  });
+
+  it("expands and collapses a conversation at the end of a long list, the height and positions following", async () => {
+    // Every account by conversation; the generated rows are newer than the
+    // fixture's, so the fixture's conversations, the canned thread among them, come last.
+    resetMock();
+    bigInbox(N, Date.UTC(2030, 0, 1), true);
+    setWidth(1400);
+    const user = userEvent.setup();
+    render(<App initial={initialState()} />);
+    await shellReady();
+    const conversations = N + 8;
+    await waitFor(() => expect(screen.getByText(`${conversations} conversations`)).toBeInTheDocument());
+    expect(options().length).toBeLessThanOrEqual(MOUNT_BOUND);
+
+    await user.keyboard("j");
+    await user.keyboard("G");
+    await waitFor(() => expect(pos(cursorRow())).toBe(conversations));
+    const offsite = () => listbox().querySelector<HTMLElement>(`[role="option"][data-thread-id="${CANNED_THREAD}"]`);
+    for (let i = 0; i < 8 && cursorRow() !== offsite(); i++) await user.keyboard("k");
+    expect(cursorRow()).toBe(offsite());
+    const at = pos(offsite());
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(listbox().querySelectorAll('[role="option"][data-member]')).toHaveLength(4));
+    expect(offsite()).toHaveAttribute("aria-expanded", "true");
+    expect(document.activeElement).toBe(offsite());
+    expect(totalHeight()).toBe((conversations + 4) * ROW_HEIGHT);
+    const members = [...listbox().querySelectorAll('[role="option"][data-member]')];
+    expect(members.map(pos)).toEqual([at + 1, at + 2, at + 3, at + 4]);
+    for (const o of options()) expect(o).toHaveAttribute("aria-setsize", String(conversations + 4));
+
+    await user.keyboard("h");
+    await waitFor(() => expect(listbox().querySelectorAll('[role="option"][data-member]')).toHaveLength(0));
+    expect(document.activeElement).toBe(offsite());
+    expect(totalHeight()).toBe(conversations * ROW_HEIGHT);
+    expect(inView(offsite())).toBe(true);
+  });
+
+  it("keeps the selection and the scroll position across a refetch of the list", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("G");
+    await user.keyboard("k".repeat(5));
+    await waitFor(() => expect(pos(cursorRow())).toBe(N - 5));
+    const top = scrollBox().scrollTop;
+    const lists = mock.calls.filter((c) => c.cmd === "list_messages").length;
+    act(() => emitEnvelope("state.invalidate", { resource: "mailbox:work/inbox", scope: {} }));
+    await waitFor(() => expect(mock.calls.filter((c) => c.cmd === "list_messages").length).toBeGreaterThan(lists));
+    await waitFor(() => expect(pos(cursorRow())).toBe(N - 5));
+    expect(cursorRow()).toHaveAccessibleName(new RegExp(`Message ${N - 5},`));
+    expect(scrollBox().scrollTop).toBe(top);
+    expect(document.activeElement).toBe(cursorRow());
+  });
+});

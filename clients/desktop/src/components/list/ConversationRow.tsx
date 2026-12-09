@@ -5,7 +5,7 @@ import { shortDate } from "@/components/list/format";
 import { senderName } from "@/lib/mailbox";
 import { FlagToggle, MarkBox, NoteGlyph, PendingMark, UnreadToggle } from "@/components/list/RowControls";
 import { NOTE_LABEL } from "@/app/notes";
-import { ROW_HEIGHT } from "@/components/list/useWindow";
+import { rowStyle } from "@/components/list/useWindow";
 
 export type ConversationRowProps = {
   row: Conversation;
@@ -24,6 +24,8 @@ export type ConversationRowProps = {
   /** 1-based, with the visible sequence's length, members included. */
   position: number;
   setSize: number;
+  /** Mounted outside the window, the cursor row scrolled away: laid out at its own offset. */
+  pinned?: boolean;
   onSelect: (threadId: string) => void;
   onOpen: (threadId: string) => void;
   onMark: (threadId: string, range: boolean) => void;
@@ -59,6 +61,7 @@ export const ConversationRow = memo(function ConversationRow({
   tabStop,
   position,
   setSize,
+  pinned,
   onSelect,
   onOpen,
   onMark,
@@ -108,7 +111,7 @@ export const ConversationRow = memo(function ConversationRow({
       data-open={open || undefined}
       data-thread-id={row.thread_id}
       data-row-id={latest.id}
-      style={{ height: ROW_HEIGHT }}
+      style={rowStyle(position, pinned)}
       onClick={onClick}
       onDoubleClick={() => onOpen(row.thread_id)}
       className={`group flex cursor-default flex-col justify-center gap-0.5 border-b border-border px-3 text-sm outline-none select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring ${

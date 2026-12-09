@@ -7,7 +7,7 @@ import type { DraftSyncState } from "@/protocol/generated";
 import { shortDate } from "@/components/list/format";
 import { MarkBox, NoteGlyph, PendingMark } from "@/components/list/RowControls";
 import { NOTE_LABEL } from "@/app/notes";
-import { ROW_HEIGHT } from "@/components/list/useWindow";
+import { rowStyle } from "@/components/list/useWindow";
 
 export type DraftRowProps = {
   draft: DraftItem;
@@ -25,6 +25,8 @@ export type DraftRowProps = {
   /** 1-based, with the list's length. */
   position: number;
   setSize: number;
+  /** Mounted outside the window, the cursor row scrolled away: laid out at its own offset. */
+  pinned?: boolean;
   onSelect: (id: string) => void;
   onMark: (id: string, range: boolean) => void;
 };
@@ -55,7 +57,7 @@ export function draftSyncLabel(state: DraftSyncState | undefined): { word: strin
  * `invalid` badge for a file that does not parse (why in its title and its
  * name), whether the editor has it open, and whether it is being sent. Pure.
  */
-export const DraftRow = memo(function DraftRow({ draft, editing, cursor, marked, anyMarked, pending, sending = false, tabStop, position, setSize, onSelect, onMark }: DraftRowProps) {
+export const DraftRow = memo(function DraftRow({ draft, editing, cursor, marked, anyMarked, pending, sending = false, tabStop, position, setSize, pinned, onSelect, onMark }: DraftRowProps) {
   const invalid = draft.diagnostic !== null || !draft.valid;
   const subject = draft.subject || (invalid ? draft.id : "(no subject)");
   const to = draft.to || "(no recipient)";
@@ -83,7 +85,7 @@ export const DraftRow = memo(function DraftRow({ draft, editing, cursor, marked,
       data-sending={sending || undefined}
       data-draft-id={draft.id}
       title={invalid ? (draft.diagnostic ?? "The file does not parse") : undefined}
-      style={{ height: ROW_HEIGHT }}
+      style={rowStyle(position, pinned)}
       onClick={onClick}
       className={`group flex cursor-default flex-col justify-center gap-0.5 border-b border-border px-3 text-sm outline-none select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring ${
         cursor ? "bg-selection text-selection-foreground" : marked ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"

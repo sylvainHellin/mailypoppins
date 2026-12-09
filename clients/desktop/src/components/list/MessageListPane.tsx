@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import { Server, Search, SlidersHorizontal, StickyNote, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,7 +7,7 @@ import { ConversationMemberRow } from "@/components/list/ConversationMemberRow";
 import { ConversationRow } from "@/components/list/ConversationRow";
 import { DraftRow } from "@/components/list/DraftRow";
 import { MessageRow } from "@/components/list/MessageRow";
-import { revealRow, useWindow, WINDOW_FROM } from "@/components/list/useWindow";
+import { useWindow } from "@/components/list/useWindow";
 import { SearchOrderButton } from "@/components/search/SearchOrderButton";
 import { SearchResults } from "@/components/search/SearchResults";
 import { SearchStatusBar } from "@/components/search/SearchStatusBar";
@@ -40,13 +40,20 @@ export function MessageListPane() {
 
   const list = s.messages.data;
   const f = s.filter.trim();
-  const rows = filteredRows(list, s.filter, s.notedOnly);
-  const drafts = filteredDrafts(list, s.filter, s.notedOnly, s.draftPlaces);
+  // Each of these walks every row: a render that changes neither the list nor
+  // its narrowing (a move, a mark, a reader load) reuses them.
+  const rows = useMemo(() => filteredRows(list, s.filter, s.notedOnly), [list, s.filter, s.notedOnly]);
+  const drafts = useMemo(
+    () => filteredDrafts(list, s.filter, s.notedOnly, s.draftPlaces),
+    [list, s.filter, s.notedOnly, s.draftPlaces],
+  );
   // A conversation list (ticket 0142) shows its headers and, under each expanded
   // one, its members: one sequence, every line of the same fixed height.
-  const entries = list?.kind === "conversations" ? conversationEntries(list, s.expanded, s.filter, s.notedOnly) : [];
+  const entries = useMemo(
+    () => (list?.kind === "conversations" ? conversationEntries(list, s.expanded, s.filter, s.notedOnly) : []),
+    [list, s.expanded, s.filter, s.notedOnly],
+  );
   const count = list?.kind === "drafts" ? drafts.length : list?.kind === "conversations" ? entries.length : rows.length;
-  const win = useWindow(scrollRef, count);
 
   const account = s.selection.account;
   const label =
@@ -55,23 +62,25 @@ export function MessageListPane() {
     "Mailbox";
 
   const sel = s.selection.message;
-  const selectedIndex =
-    list?.kind === "drafts"
-      ? drafts.findIndex((d) => d.id === s.selection.draft)
-      : list?.kind === "conversations"
-        ? entries.findIndex((e) => entryAtCursor(e, s.selection.conversation))
-        : sel
-        ? rows.findIndex((r) => r.message_id === sel.message_id && r.selector === sel.selector)
-        : -1;
+  const selDraft = s.selection.draft;
+  const selConversation = s.selection.conversation;
+  const selectedIndex = useMemo(
+    () =>
+      list?.kind === "drafts"
+        ? drafts.findIndex((d) => d.id === selDraft)
+        : list?.kind === "conversations"
+          ? entries.findIndex((e) => entryAtCursor(e, selConversation))
+          : sel
+            ? rows.findIndex((r) => r.message_id === sel.message_id && r.selector === sel.selector)
+            : -1,
+    [list?.kind, drafts, entries, rows, sel, selDraft, selConversation],
+  );
   const tabIndexRow = selectedIndex >= 0 ? selectedIndex : 0;
 
-  // Keep the selected row mounted and in view when the keyboard moves it.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || selectedIndex < 0) return;
-    if (count >= WINDOW_FROM) revealRow(el, selectedIndex);
-    else el.querySelector<HTMLElement>('[data-cursor="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [selectedIndex, count, s.focusSeq]);
+  const search = s.search;
+  // The window shows the selected row whenever a move, a jump or a refocus
+  // (`focusSeq`) lands on it; the box holds the search results instead while a search shows.
+  const win = useWindow(scrollRef, count, selectedIndex, s.focusSeq, !search && !!list && count > 0);
 
   const onSelect = useCallback(
     (row: MessageListRow) =>
@@ -196,8 +205,114 @@ export function MessageListPane() {
         : null;
   const invalidNote = skipped > 0 ? ` (${skipped} invalid${unlisted > 0 ? `, ${unlisted} not listed` : ""})` : "";
   const noun = list?.kind === "drafts" ? `drafts${invalidNote}` : list?.kind === "conversations" ? "conversations" : "messages";
-  const search = s.search;
   const query = s.filter.trim();
+
+  /** The row at index `at` of the shown list; `pinned` lays it out of the window's flow. */
+  const rowAt = (at: number, pinned: boolean): ReactNode => {
+    if (list?.kind === "drafts") {
+      const d = drafts[at];
+      return (
+        <DraftRow
+          key={d.id}
+          draft={d}
+          editing={draftKey(d.id) in s.compose}
+          cursor={d.id === s.selection.draft}
+          marked={s.marked.keys.has(draftKey(d.id))}
+          anyMarked={anyMarked}
+          pending={draftKey(d.id) in s.pending}
+          sending={sending.has(draftKey(d.id))}
+          tabStop={at === tabIndexRow}
+          position={at + 1}
+          setSize={count}
+          pinned={pinned}
+          onSelect={onSelectDraft}
+          onMark={onMarkDraft}
+        />
+      );
+    }
+    if (list?.kind === "conversations") {
+      const e = entries[at];
+      if (e.kind === "header") {
+        const r = e.row;
+        return (
+          <ConversationRow
+            key={`h:${r.thread_id}`}
+            row={r}
+            expanded={e.expanded}
+            expandable={expandable(r)}
+            cursor={at === selectedIndex}
+            marked={s.marked.keys.has(threadKey(account ?? "", r.thread_id))}
+            anyMarked={anyMarked}
+            pending={r.member_ids.some((id) => rowKey(id) in s.pending)}
+            tabStop={at === tabIndexRow}
+            position={at + 1}
+            setSize={count}
+            pinned={pinned}
+            onSelect={onSelectConversation}
+            onOpen={onOpenConversation}
+            onMark={onMarkConversation}
+            onToggleExpand={onToggleExpand}
+            onToggleFlag={onToggleFlagConversation}
+            onToggleRead={onToggleReadConversation}
+          />
+        );
+      }
+      const m = e.member;
+      const key = m.draft_id ? draftKey(m.draft_id) : rowKey(m.id);
+      const next = entries[at + 1];
+      return (
+        <ConversationMemberRow
+          key={`m:${e.thread_id}:${memberKey(m)}`}
+          threadId={e.thread_id}
+          member={m}
+          memberKey={memberKey(m)}
+          mailboxLabel={mailboxLabel(m.mailbox)}
+          last={next?.kind !== "member" || next.thread_id !== e.thread_id}
+          cursor={at === selectedIndex}
+          marked={s.marked.keys.has(key)}
+          anyMarked={anyMarked}
+          pending={key in s.pending}
+          tabStop={at === tabIndexRow}
+          position={at + 1}
+          setSize={count}
+          pinned={pinned}
+          onSelect={onSelectMember}
+          onOpen={onOpenMember}
+          onMark={onMarkMember}
+        />
+      );
+    }
+    const r = rows[at];
+    return (
+      <MessageRow
+        key={r.id}
+        row={r}
+        cursor={at === selectedIndex}
+        marked={s.marked.keys.has(rowKey(r.id))}
+        anyMarked={anyMarked}
+        pending={rowKey(r.id) in s.pending}
+        tabStop={at === tabIndexRow}
+        position={at + 1}
+        setSize={count}
+        pinned={pinned}
+        onSelect={onSelect}
+        onOpen={onOpen}
+        onMark={onMark}
+        onToggleFlag={onToggleFlag}
+        onToggleRead={onToggleRead}
+      />
+    );
+  };
+
+  // The window's rows, and the cursor row when a scroll took the window away
+  // from it: the roving tab stop, which may hold the focus, never unmounts.
+  const shown: ReactNode[] = [];
+  if (list && count > 0) {
+    const pinnedAt = tabIndexRow < count && (tabIndexRow < win.start || tabIndexRow >= win.end) ? tabIndexRow : -1;
+    if (pinnedAt >= 0 && pinnedAt < win.start) shown.push(rowAt(pinnedAt, true));
+    for (let at = win.start; at < win.end; at++) shown.push(rowAt(at, false));
+    if (pinnedAt >= win.end) shown.push(rowAt(pinnedAt, true));
+  }
 
   return (
     <section
@@ -320,95 +435,10 @@ export function MessageListPane() {
             role="listbox"
             aria-multiselectable="true"
             aria-label={`${label} messages`}
+            className="relative"
             style={{ paddingTop: win.padTop, paddingBottom: win.padBottom }}
           >
-            {list.kind === "drafts"
-              ? drafts.slice(win.start, win.end).map((d, i) => (
-                  <DraftRow
-                    key={d.id}
-                    draft={d}
-                    editing={draftKey(d.id) in s.compose}
-                    cursor={d.id === s.selection.draft}
-                    marked={s.marked.keys.has(draftKey(d.id))}
-                    anyMarked={anyMarked}
-                    pending={draftKey(d.id) in s.pending}
-                    sending={sending.has(draftKey(d.id))}
-                    tabStop={win.start + i === tabIndexRow}
-                    position={win.start + i + 1}
-                    setSize={count}
-                    onSelect={onSelectDraft}
-                    onMark={onMarkDraft}
-                  />
-                ))
-              : list.kind === "conversations"
-                ? entries.slice(win.start, win.end).map((e, i) => {
-                    const at = win.start + i;
-                    if (e.kind === "header") {
-                      const r = e.row;
-                      return (
-                        <ConversationRow
-                          key={`h:${r.thread_id}`}
-                          row={r}
-                          expanded={e.expanded}
-                          expandable={expandable(r)}
-                          cursor={at === selectedIndex}
-                          marked={s.marked.keys.has(threadKey(account ?? "", r.thread_id))}
-                          anyMarked={anyMarked}
-                          pending={r.member_ids.some((id) => rowKey(id) in s.pending)}
-                          tabStop={at === tabIndexRow}
-                          position={at + 1}
-                          setSize={count}
-                          onSelect={onSelectConversation}
-                          onOpen={onOpenConversation}
-                          onMark={onMarkConversation}
-                          onToggleExpand={onToggleExpand}
-                          onToggleFlag={onToggleFlagConversation}
-                          onToggleRead={onToggleReadConversation}
-                        />
-                      );
-                    }
-                    const m = e.member;
-                    const key = m.draft_id ? draftKey(m.draft_id) : rowKey(m.id);
-                    const next = entries[at + 1];
-                    return (
-                      <ConversationMemberRow
-                        key={`m:${e.thread_id}:${memberKey(m)}`}
-                        threadId={e.thread_id}
-                        member={m}
-                        memberKey={memberKey(m)}
-                        mailboxLabel={mailboxLabel(m.mailbox)}
-                        last={next?.kind !== "member" || next.thread_id !== e.thread_id}
-                        cursor={at === selectedIndex}
-                        marked={s.marked.keys.has(key)}
-                        anyMarked={anyMarked}
-                        pending={key in s.pending}
-                        tabStop={at === tabIndexRow}
-                        position={at + 1}
-                        setSize={count}
-                        onSelect={onSelectMember}
-                        onOpen={onOpenMember}
-                        onMark={onMarkMember}
-                      />
-                    );
-                  })
-                : rows.slice(win.start, win.end).map((r, i) => (
-                  <MessageRow
-                    key={r.id}
-                    row={r}
-                    cursor={win.start + i === selectedIndex}
-                    marked={s.marked.keys.has(rowKey(r.id))}
-                    anyMarked={anyMarked}
-                    pending={rowKey(r.id) in s.pending}
-                    tabStop={win.start + i === tabIndexRow}
-                    position={win.start + i + 1}
-                    setSize={count}
-                    onSelect={onSelect}
-                    onOpen={onOpen}
-                    onMark={onMark}
-                    onToggleFlag={onToggleFlag}
-                    onToggleRead={onToggleRead}
-                  />
-                ))}
+            {shown}
           </div>
         )}
       </div>

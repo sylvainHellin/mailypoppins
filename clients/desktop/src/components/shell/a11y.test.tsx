@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import type { Dispatch } from "react";
-import { windowFor, WINDOW_FROM } from "@/components/list/useWindow";
+import { windowFor } from "@/components/list/useWindow";
 import { describe, expect, it } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
 import { emitEnvelope, fixtures, mock } from "@/test/tauri-mock";
@@ -38,9 +38,11 @@ describe("accessibility primitives", () => {
     for (const o of rows) expect(o).toHaveAttribute("aria-setsize", String(rows.length));
   });
 
-  it("mounts every row: windowing is off in M1", () => {
-    expect(WINDOW_FROM).toBe(Number.POSITIVE_INFINITY);
-    expect(windowFor(5000, 40_000, 800)).toEqual({ start: 0, end: 5000, padTop: 0, padBottom: 0 });
+  it("mounts the viewport's rows and the overscan, under padding for the rest", () => {
+    // Row 625 is the first in view, 13 rows fill 800 px, 10 more on each side.
+    expect(windowFor(5000, 40_000, 800)).toEqual({ start: 615, end: 648, padTop: 615 * 64, padBottom: (5000 - 648) * 64 });
+    // A short list mounts every row.
+    expect(windowFor(8, 0, 800)).toEqual({ start: 0, end: 8, padTop: 0, padBottom: 0 });
   });
 
   it("keeps one tab stop per list (roving tabindex)", async () => {
