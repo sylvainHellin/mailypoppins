@@ -222,6 +222,46 @@ fn clock_ms(clock: libc::clockid_t) -> Result<f64> {
     Ok(ts.tv_sec as f64 * 1000.0 + ts.tv_nsec as f64 / 1e6)
 }
 
+/// The calibration metric: how long this machine took, on the thread CPU
+/// clock, for a fixed workload run at each phase boundary of a scale.
+const CALIB: &str = "machine.calib.cpu";
+
+/// Five runs of a fixed single-thread workload shaped like the daemon's own
+/// (a random walk over 4 MiB, then JSON encoding and decoding of 2 000 rows),
+/// in thread CPU ms. The CPU clock still stretches when the shared machine
+/// lowers its clock or loads the other hyperthread of a core; `compare`
+/// divides the time metrics of each run by this to take that out.
+fn calibrate(samples: &mut Vec<f64>) -> Result<()> {
+    for _ in 0..5 {
+        let cpu0 = clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)?;
+        let mut table = vec![0u64; 1 << 19];
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..400_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let i = (x as usize) & (table.len() - 1);
+            table[i] = table[i].wrapping_add(x);
+        }
+        let rows: Vec<Value> = (0..2_000)
+            .map(|i| {
+                json!({
+                    "id": format!("Bulk/{i}"),
+                    "subject": format!("calibration row {i} for the east core pour"),
+                    "from": "Calibration <calib@fixture.invalid>",
+                    "flags": ["seen"],
+                    "size": table[i],
+                })
+            })
+            .collect();
+        let text = serde_json::to_vec(&rows)?;
+        let back: Vec<Value> = serde_json::from_slice(&text)?;
+        std::hint::black_box(back);
+        samples.push(clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)? - cpu0);
+    }
+    Ok(())
+}
+
 /// CPU time the daemon has used, every thread and exited ones included, in
 /// ms: its process CPU clock, exact to the nanosecond.
 fn daemon_cpu_ms() -> Result<f64> {
@@ -710,20 +750,17 @@ fn run(
             );
         }
         let root = work.join(scale);
-        if root.exists() {
-            std::fs::remove_dir_all(&root)?;
-        }
-        std::fs::create_dir_all(work)?;
-        let status = Command::new("cp")
-            .arg("-a")
-            .arg(&source)
-            .arg(&root)
-            .status()?;
-        if !status.success() {
-            bail!("copying {} failed", source.display());
-        }
+        let mut calib = Vec::new();
+        let mut phase = |label: &str| -> Result<()> {
+            let at = began.elapsed().as_secs_f64();
+            eprintln!("[perfbench] {at:>6.1}s {scale}: {label}");
+            calibrate(&mut calib)
+        };
+        phase("mirror the fixture")?;
+        mirror_fixture(&source, &root, false)
+            .with_context(|| format!("mirroring {}", source.display()))?;
         let paths = Paths::of(&root);
-        eprintln!("[perfbench] {scale}: cold start");
+        phase("cold start")?;
         cold_start(mp, &paths, scale, &mut metrics)?;
 
         let mut daemon = Daemon::spawn(mp, &paths)?;
@@ -737,14 +774,14 @@ fn run(
                 Duration::from_secs(120),
             )?;
         }
-        eprintln!("[perfbench] {scale}: daemon methods");
+        phase("daemon methods")?;
         methods(&mut wire, scale, &mut metrics)?;
-        eprintln!("[perfbench] {scale}: cli");
+        phase("cli")?;
         cli(mp, &paths, scale, &mut metrics)?;
-        eprintln!("[perfbench] {scale}: tui");
+        phase("tui")?;
         tui_pass(&paths, scale, false, &mut metrics)?;
         tui_pass(&paths, scale, true, &mut metrics)?;
-        eprintln!("[perfbench] {scale}: reads under a writer");
+        phase("reads under a writer")?;
         writer(&mut wire, &paths, scale, &mut metrics)?;
         metrics.push(value(
             "daemon.peak_rss",
@@ -754,7 +791,8 @@ fn run(
         ));
         drop(wire);
         daemon.stop()?;
-        std::fs::remove_dir_all(&root)?;
+        phase("done")?;
+        metrics.push(dist(CALIB, scale, "ms", &calib));
     }
     for m in &mut metrics {
         m.noisy = is_noisy(&noisy, m);
@@ -798,23 +836,76 @@ fn run(
     Ok(())
 }
 
+/// Make the work root an exact mirror of the fixture. Every file under a
+/// `blobs` directory is a hard link to the fixture's own: a blob is
+/// content-addressed, written by a rename and removed by an unlink, never
+/// changed in place, so the fixture stays intact. The links are kept from one
+/// run to the next, since making or removing the 50k fixture's ~66k of them
+/// costs 10 s each on a busy disk; the store and the config, which a run
+/// writes, are copied afresh, and whatever the last run added is removed.
+fn mirror_fixture(from: &Path, to: &Path, in_blobs: bool) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::create_dir_all(to)?;
+    std::fs::set_permissions(to, std::fs::metadata(from)?.permissions())?;
+    let mut stale = std::collections::HashSet::new();
+    for entry in std::fs::read_dir(to)? {
+        stale.insert(entry?.file_name());
+    }
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        stale.remove(&entry.file_name());
+        let (src, dst) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            mirror_fixture(&src, &dst, in_blobs || entry.file_name() == "blobs")?;
+        } else if kind.is_file() && in_blobs {
+            match std::fs::symlink_metadata(&dst) {
+                Ok(have) if have.ino() == entry.metadata()?.ino() => continue,
+                Ok(_) => std::fs::remove_file(&dst)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            std::fs::hard_link(&src, &dst)?;
+        } else if kind.is_file() {
+            std::fs::copy(&src, &dst)?;
+        } else {
+            bail!("{} is neither a file nor a directory", src.display());
+        }
+    }
+    for name in stale {
+        let path = to.join(name);
+        if std::fs::symlink_metadata(&path)?.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
 /// Spawn to the first answered handshake, and to the first answered listing
 /// of the big mailbox, five times over; the page cache stays warm, so this is
 /// the process and the store open, not the disk.
 fn cold_start(mp: &Path, paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) -> Result<()> {
     let (mut hello, mut first) = (Vec::new(), Vec::new());
-    for _ in 0..5 {
+    // The first start after the copy ran 8 s at 5k and 25 s at 50k against
+    // under 0.5 s and 2 s for the next ones (fresh copy still being written
+    // back, the binary out of the page cache): it is discarded as a warm-up.
+    for round in 0..6 {
         let began = Instant::now();
         let mut daemon = Daemon::spawn(mp, paths)?;
         let mut wire = daemon.handshake(Duration::from_secs(60))?;
-        hello.push(ms(began.elapsed()));
+        let handshake = ms(began.elapsed());
         until_ok(
             &mut wire,
             "message.list",
             &json!({"account": "alpha", "mailbox": "Bulk", "limit": 20}),
             Duration::from_secs(120),
         )?;
-        first.push(ms(began.elapsed()));
+        if round > 0 {
+            hello.push(handshake);
+            first.push(ms(began.elapsed()));
+        }
         drop(wire);
         daemon.stop()?;
     }
@@ -1595,17 +1686,41 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
             None => only_after.push(new),
         }
     }
-    let change = |old: &Metric, new: &Metric| -> f64 {
+    // How much slower the machine itself ran for the second file, per scale:
+    // the ratio of the calibration p50s, 1 when either file lacks one.
+    let speed: BTreeMap<String, f64> = rows
+        .iter()
+        .filter(|(o, _)| o.name == CALIB)
+        .filter_map(|(o, n)| Some((o.scale.clone(), n.headline()? / o.headline()?)))
+        .filter(|(_, r)| r.is_finite() && *r > 0.0)
+        .collect();
+    let ratio = |m: &Metric| -> f64 {
+        let r = speed.get(&m.scale).copied().unwrap_or(1.0);
+        match m.unit.as_str() {
+            _ if m.name == CALIB => 1.0,
+            "ms" => r,
+            "rows/s" => 1.0 / r,
+            _ => 1.0,
+        }
+    };
+    let change = |old: &Metric, new: &Metric, r: f64| -> f64 {
         match (old.headline(), new.headline()) {
-            (Some(o), Some(n)) if o != 0.0 => (n - o) / o * 100.0,
+            (Some(o), Some(n)) if o != 0.0 => (n / r - o) / o * 100.0,
             (Some(o), Some(n)) if o == n => 0.0,
             _ => f64::NAN,
         }
     };
+    let normalised = |old: &Metric, new: &Metric| change(old, new, ratio(new));
     rows.sort_by(|x, y| {
-        let (cx, cy) = (change(&x.0, &x.1).abs(), change(&y.0, &y.1).abs());
+        let (cx, cy) = (normalised(&x.0, &x.1).abs(), normalised(&y.0, &y.1).abs());
         cy.total_cmp(&cx).then_with(|| x.0.name.cmp(&y.0.name))
     });
+    for (scale, r) in &speed {
+        println!(
+            "calibration {scale}: the machine ran {:+.1}% for the second file; \"norm\" divides it out",
+            (r - 1.0) * 100.0
+        );
+    }
     let fmt = |v: Option<f64>| v.map_or_else(|| "-".to_string(), |v| format!("{v:.3}"));
     let width = rows
         .iter()
@@ -1614,33 +1729,38 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
         .unwrap_or(6)
         .max(6);
     println!(
-        "{:<width$}  {:>5}  {:>9}  {:>12}  {:>12}  {:>8}  {:>12}  {:>12}  flag",
-        "metric", "scale", "unit", "before", "after", "change", "p95 before", "p95 after"
+        "{:<width$}  {:>5}  {:>9}  {:>12}  {:>12}  {:>8}  {:>8}  {:>12}  {:>12}  flag",
+        "metric", "scale", "unit", "before", "after", "change", "norm", "p95 before", "p95 after"
     );
     let mut moved = 0;
     for (old, new) in &rows {
-        let c = change(old, new);
-        let flag = if old.noisy || new.noisy || is_noisy(&noisy, new) {
+        let (c, norm) = (change(old, new, 1.0), normalised(old, new));
+        let flag = if old.name == CALIB {
+            "calibration"
+        } else if old.noisy || new.noisy || is_noisy(&noisy, new) {
             "noisy"
-        } else if c.abs() > threshold {
+        } else if norm.abs() > threshold {
             moved += 1;
             "MOVED"
         } else {
             ""
         };
-        let pct = if c.is_nan() {
-            "-".to_string()
-        } else {
-            format!("{c:+.1}%")
+        let pct = |c: f64| {
+            if c.is_nan() {
+                "-".to_string()
+            } else {
+                format!("{c:+.1}%")
+            }
         };
         println!(
-            "{:<width$}  {:>5}  {:>9}  {:>12}  {:>12}  {:>8}  {:>12}  {:>12}  {flag}",
+            "{:<width$}  {:>5}  {:>9}  {:>12}  {:>12}  {:>8}  {:>8}  {:>12}  {:>12}  {flag}",
             old.name,
             old.scale,
             old.unit,
             fmt(old.headline()),
             fmt(new.headline()),
-            pct,
+            pct(c),
+            pct(norm),
             fmt(old.p95),
             fmt(new.p95),
         );
@@ -1657,7 +1777,7 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
         println!("{name:<width$}  {scale:>5}  only in {}", before.display());
     }
     println!(
-        "\n{} metrics compared, {moved} moved by more than {threshold}% (noisy ones excluded)",
+        "\n{} metrics compared, {moved} moved by more than {threshold}% after calibration (noisy ones excluded)",
         rows.len()
     );
     Ok(())
