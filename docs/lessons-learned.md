@@ -4214,3 +4214,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - `String.prototype.lastIndexOf` reads a negative start as 0, so the line start before a caret at 0 is found at index 1 when the text begins with a newline: guard the caret at 0 before searching from `start - 1`.
 - Vite moves the modules that the entry and the lazy chunks share into chunks of their own (the store, the dialog primitives, the button), and `index.html` loads them with `modulepreload` before the first paint. A budget on the entry chunk alone misses that weight, so `scripts/check-bundle.ts` also sums every chunk that `index.html` names.
 - The browser preview's mode refuses `vite build`, and `fixtureGuard` refuses any `src/fixture` module in a build, both to keep the fixture backend out of a shipped bundle. To check the lazy chunks in a production bundle, call Vite's `build()` with `configFile: false`, the preview's `@/lib/tauri` alias and an `outDir` outside the repo, from `clients/desktop`, and serve the output with a static server.
+
+## The editor's exit can beat the watcher's report of the same save (2026-12-10, PERSO-382)
+
+- When `:wq` breaks a draft's frontmatter, the embedded editor's exit can reach the reducer before the drafts watcher's `draft.changed`; the cached row still holds the old id, and a preview mounted on it asks the daemon for a draft it dropped (-32602). Find the row by its path after a fresh Drafts read, never by its old id or stem: a stem fallback picks an unrelated draft whose id happens to equal the old stem.
+- A list answer is stale only relative to what the follow waits for: a Drafts read sent before the save can still land after the exit and consume a pending follow, so the follow stores the list generation it waits for.
+- The browser-preview fixture must order skipped drafts as `store::drafts::scan` does (by path), or ordering tests pass against an order the daemon never produces.
