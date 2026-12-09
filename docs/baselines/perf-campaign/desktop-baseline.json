@@ -1,0 +1,1424 @@
+{
+  "harness": "clients/desktop/scripts/perf/run.ts",
+  "started": "2026-12-09T23:07:34.651Z",
+  "git": {
+    "sha": "11fb8220",
+    "dirty": false
+  },
+  "machine": {
+    "host": "sylvain-home-server",
+    "cpus": "AMD Ryzen 7 PRO 8845HS w/ Radeon 780M Graphics",
+    "cores": 16,
+    "memory_gb": 29,
+    "load_avg": [
+      21.39,
+      20.89,
+      28.69
+    ],
+    "node": "v22.23.0",
+    "browser": "HeadlessChrome/159.0.8154.6"
+  },
+  "details": {
+    "commands@1000": {
+      "per_move": {
+        "message_html_meta": {
+          "calls": 1,
+          "bytes": 437
+        },
+        "note_get": {
+          "calls": 1,
+          "bytes": 13
+        }
+      },
+      "per_invalidate": {
+        "list_messages": {
+          "calls": 1,
+          "bytes": 498332
+        },
+        "list_mailboxes": {
+          "calls": 1,
+          "bytes": 623
+        }
+      }
+    },
+    "commands@10000": {
+      "per_move": {
+        "message_html_meta": {
+          "calls": 1,
+          "bytes": 436
+        },
+        "note_get": {
+          "calls": 1,
+          "bytes": 13
+        }
+      },
+      "per_invalidate": {
+        "list_messages": {
+          "calls": 1,
+          "bytes": 4844153
+        },
+        "list_mailboxes": {
+          "calls": 1,
+          "bytes": 628
+        }
+      }
+    },
+    "commands@50000": {
+      "per_move": {
+        "message_html_meta": {
+          "calls": 1,
+          "bytes": 453
+        },
+        "note_get": {
+          "calls": 1,
+          "bytes": 13
+        }
+      },
+      "per_invalidate": {
+        "list_messages": {
+          "calls": 1,
+          "bytes": 24357309
+        },
+        "list_mailboxes": {
+          "calls": 1,
+          "bytes": 628
+        }
+      }
+    },
+    "bundle_chunks": [
+      {
+        "file": "assets/index-CMASaTO1.js",
+        "raw": 1051175,
+        "gzip": 311795
+      },
+      {
+        "file": "assets/TerminalPane-FICO0Z7I.js",
+        "raw": 480615,
+        "gzip": 123775
+      },
+      {
+        "file": "assets/index-vYXJzI_T.css",
+        "raw": 91729,
+        "gzip": 15266
+      },
+      {
+        "file": "assets/TerminalPane-KblWQTmS.css",
+        "raw": 4135,
+        "gzip": 1132
+      },
+      {
+        "file": "index.html",
+        "raw": 459,
+        "gzip": 291
+      }
+    ],
+    "config": {
+      "scales": [
+        1000,
+        10000,
+        50000
+      ],
+      "seed": 20261209,
+      "viewport": [
+        1440,
+        900
+      ],
+      "burst_gap_ms": 16,
+      "plans": {
+        "1000": {
+          "runs": 5,
+          "gestureRuns": 5,
+          "down": 100,
+          "up": 30,
+          "burst": 30,
+          "jumps": 5,
+          "invalidations": 3
+        },
+        "10000": {
+          "runs": 5,
+          "gestureRuns": 5,
+          "down": 10,
+          "up": 5,
+          "burst": 10,
+          "jumps": 1,
+          "invalidations": 2
+        },
+        "50000": {
+          "runs": 5,
+          "gestureRuns": 1,
+          "down": 3,
+          "up": 2,
+          "burst": 0,
+          "jumps": 1,
+          "invalidations": 1
+        }
+      }
+    },
+    "duration_s": 591
+  },
+  "failures": [],
+  "metrics": [
+    {
+      "name": "bundle.chunk.raw assets/index.js",
+      "scale": null,
+      "unit": "B",
+      "value": 1051175
+    },
+    {
+      "name": "bundle.chunk.gzip assets/index.js",
+      "scale": null,
+      "unit": "B",
+      "value": 311795
+    },
+    {
+      "name": "bundle.chunk.raw assets/TerminalPane.js",
+      "scale": null,
+      "unit": "B",
+      "value": 480615
+    },
+    {
+      "name": "bundle.chunk.gzip assets/TerminalPane.js",
+      "scale": null,
+      "unit": "B",
+      "value": 123775
+    },
+    {
+      "name": "bundle.chunk.raw assets/index.css",
+      "scale": null,
+      "unit": "B",
+      "value": 91729
+    },
+    {
+      "name": "bundle.chunk.gzip assets/index.css",
+      "scale": null,
+      "unit": "B",
+      "value": 15266
+    },
+    {
+      "name": "bundle.chunk.raw assets/TerminalPane.css",
+      "scale": null,
+      "unit": "B",
+      "value": 4135
+    },
+    {
+      "name": "bundle.chunk.gzip assets/TerminalPane.css",
+      "scale": null,
+      "unit": "B",
+      "value": 1132
+    },
+    {
+      "name": "bundle.chunk.raw index.html",
+      "scale": null,
+      "unit": "B",
+      "value": 459
+    },
+    {
+      "name": "bundle.chunk.gzip index.html",
+      "scale": null,
+      "unit": "B",
+      "value": 291
+    },
+    {
+      "name": "bundle.total.raw",
+      "scale": null,
+      "unit": "B",
+      "value": 1628113
+    },
+    {
+      "name": "bundle.total.gzip",
+      "scale": null,
+      "unit": "B",
+      "value": 452259
+    },
+    {
+      "name": "bundle.before_first_paint.raw",
+      "scale": null,
+      "unit": "B",
+      "value": 1143363
+    },
+    {
+      "name": "bundle.before_first_paint.gzip",
+      "scale": null,
+      "unit": "B",
+      "value": 327352
+    },
+    {
+      "name": "bundle.chunks",
+      "scale": null,
+      "unit": "count",
+      "value": 5
+    },
+    {
+      "name": "calibration",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 453.5,
+      "p95": 771.6,
+      "n": 10,
+      "noisy": "measures the host's load by design; 79.1% raw spread over 3 runs"
+    },
+    {
+      "name": "startup.fixture_gen",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 15.6,
+      "p95": 21.28,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 60.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.fcp",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 204,
+      "p95": 231.2,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 14.1% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.first_row_dom",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 349.1,
+      "p95": 517.3,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 42.1% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.first_row_paint",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 445.7,
+      "p95": 663.3,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 31.3% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.interactive",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 445.7,
+      "p95": 663.3,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 31.3% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.fixture_invoke",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 138,
+      "p95": 213.3,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 67.3% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.react_commits",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 4,
+      "p95": 4,
+      "n": 5
+    },
+    {
+      "name": "startup.list_rows",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 589,
+      "p95": 589,
+      "n": 5
+    },
+    {
+      "name": "startup.longtasks.count",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 3,
+      "p95": 4,
+      "n": 5,
+      "noisy": "1 000-row tasks sit near the 50 ms long-task threshold, so the count flips with host load; 66.7% raw spread over 3 runs"
+    },
+    {
+      "name": "startup.longtasks.total",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 282,
+      "p95": 514.6,
+      "n": 5,
+      "noisy": "1 000-row tasks sit near the 50 ms long-task threshold, so the count flips with host load; 59.8% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.script",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 267.8,
+      "p95": 418,
+      "n": 5
+    },
+    {
+      "name": "startup.layout",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 34.315,
+      "p95": 56.009,
+      "n": 5
+    },
+    {
+      "name": "startup.style",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 39.78,
+      "p95": 61.548,
+      "n": 5
+    },
+    {
+      "name": "startup.task",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 382.9,
+      "p95": 596.1,
+      "n": 5
+    },
+    {
+      "name": "load.dom_nodes",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 10408,
+      "p95": 10408,
+      "n": 5
+    },
+    {
+      "name": "load.js_heap",
+      "scale": 1000,
+      "unit": "MB",
+      "p50": 12.312,
+      "p95": 12.314,
+      "n": 5
+    },
+    {
+      "name": "selection.first_j.cursor_frame",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 151,
+      "p95": 196.7,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 13.5% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.first_j.reader_shown",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 199.7,
+      "p95": 273.1,
+      "n": 5
+    },
+    {
+      "name": "selection.down.cursor_frame",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 98.4,
+      "p95": 172.8,
+      "n": 500,
+      "noisy": "timing on a shared host whose load moved within and between runs; 11.3% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down.reader_shown",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 139.5,
+      "p95": 244.4,
+      "n": 500,
+      "noisy": "timing on a shared host whose load moved within and between runs; 10.9% calibrated spread over 3 runs"
+    },
+    {
+      "name": "react.commits_per_move",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 5,
+      "p95": 5,
+      "n": 500
+    },
+    {
+      "name": "react.renders_per_move",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 1164,
+      "p95": 1190,
+      "n": 500
+    },
+    {
+      "name": "ipc.invokes_per_move",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 2,
+      "p95": 2,
+      "n": 500
+    },
+    {
+      "name": "ipc.bytes_per_move",
+      "scale": 1000,
+      "unit": "B",
+      "p50": 438.5,
+      "p95": 505.3,
+      "n": 500
+    },
+    {
+      "name": "selection.fixture_invoke_per_move",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 0.2,
+      "p95": 0.4,
+      "n": 500,
+      "noisy": "a fraction of a millisecond, at the browser timer's 0.1 ms resolution; 19.4% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down100.longtasks.count",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 64,
+      "p95": 201.8,
+      "n": 5,
+      "noisy": "1 000-row tasks sit near the 50 ms long-task threshold, so the count flips with host load; 354.7% raw spread over 3 runs"
+    },
+    {
+      "name": "selection.down100.longtasks.total",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 3436,
+      "p95": 14234,
+      "n": 5,
+      "noisy": "1 000-row tasks sit near the 50 ms long-task threshold, so the count flips with host load; 273.7% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down100.script",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 2151.1,
+      "p95": 2936.8,
+      "n": 5
+    },
+    {
+      "name": "selection.down100.layout",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 145.8,
+      "p95": 190.3,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 17.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down100.style",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 9057,
+      "p95": 13050.9,
+      "n": 5
+    },
+    {
+      "name": "selection.down100.wall",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 15615.9,
+      "p95": 21585.5,
+      "n": 5
+    },
+    {
+      "name": "selection.up.cursor_frame",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 93.9,
+      "p95": 158.3,
+      "n": 150,
+      "noisy": "timing on a shared host whose load moved within and between runs; 11.0% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.up.reader_shown",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 136,
+      "p95": 232.3,
+      "n": 150
+    },
+    {
+      "name": "selection.burst30.reader_shown",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 2516.7,
+      "p95": 3960.7,
+      "n": 5
+    },
+    {
+      "name": "selection.burst30.after_last_key",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 2044,
+      "p95": 3485.8,
+      "n": 5
+    },
+    {
+      "name": "jump.G.cursor_frame",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 104.7,
+      "p95": 173.2,
+      "n": 25
+    },
+    {
+      "name": "jump.G.reader_shown",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 144.2,
+      "p95": 252.9,
+      "n": 25
+    },
+    {
+      "name": "jump.gg.cursor_frame",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 108.2,
+      "p95": 174.7,
+      "n": 25
+    },
+    {
+      "name": "jump.gg.reader_shown",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 148.1,
+      "p95": 249.9,
+      "n": 25
+    },
+    {
+      "name": "invalidate.consistent",
+      "scale": 1000,
+      "unit": "ms",
+      "p50": 32.3,
+      "p95": 37.23,
+      "n": 15,
+      "noisy": "timing on a shared host whose load moved within and between runs; 18.1% calibrated spread over 3 runs"
+    },
+    {
+      "name": "invalidate.react_commits",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 3,
+      "p95": 3,
+      "n": 15
+    },
+    {
+      "name": "invalidate.react_renders",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 800,
+      "p95": 800,
+      "n": 15
+    },
+    {
+      "name": "ipc.invokes_per_invalidate",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 2,
+      "p95": 2,
+      "n": 15
+    },
+    {
+      "name": "ipc.bytes_per_invalidate",
+      "scale": 1000,
+      "unit": "B",
+      "p50": 498955,
+      "p95": 498955,
+      "n": 15
+    },
+    {
+      "name": "final.dom_nodes",
+      "scale": 1000,
+      "unit": "count",
+      "p50": 10479,
+      "p95": 10479,
+      "n": 5
+    },
+    {
+      "name": "runs.completed",
+      "scale": 1000,
+      "unit": "count",
+      "value": 5
+    },
+    {
+      "name": "calibration",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 568.4,
+      "p95": 804.2,
+      "n": 10,
+      "noisy": "measures the host's load by design; 74.6% raw spread over 3 runs"
+    },
+    {
+      "name": "startup.fixture_gen",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 134.3,
+      "p95": 228,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 11.9% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.fcp",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 416,
+      "p95": 524,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 31.9% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.first_row_dom",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 2309.1,
+      "p95": 2930.5,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 31.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.first_row_paint",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 3352.7,
+      "p95": 4212.2,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 22.7% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.interactive",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 3352.7,
+      "p95": 4212.2,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 22.7% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.fixture_invoke",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 712.2,
+      "p95": 1014.2,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 13.5% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.react_commits",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 4,
+      "p95": 4,
+      "n": 5
+    },
+    {
+      "name": "startup.list_rows",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 5718,
+      "p95": 5718,
+      "n": 5
+    },
+    {
+      "name": "startup.longtasks.count",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 4,
+      "p95": 4.8,
+      "n": 5
+    },
+    {
+      "name": "startup.longtasks.total",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 3215,
+      "p95": 4009,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 24.0% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.script",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 2172.8,
+      "p95": 2519.6,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 31.0% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.layout",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 478.7,
+      "p95": 565.9,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 35.0% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.style",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 382.4,
+      "p95": 501.9,
+      "n": 5
+    },
+    {
+      "name": "startup.task",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 3236.5,
+      "p95": 3854,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 21.9% calibrated spread over 3 runs"
+    },
+    {
+      "name": "load.dom_nodes",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 99692,
+      "p95": 99692,
+      "n": 5
+    },
+    {
+      "name": "load.js_heap",
+      "scale": 10000,
+      "unit": "MB",
+      "p50": 62.105,
+      "p95": 62.125,
+      "n": 5
+    },
+    {
+      "name": "selection.first_j.cursor_frame",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 1192.3,
+      "p95": 1275.4,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 21.1% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.first_j.reader_shown",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 1745,
+      "p95": 1824.2,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 21.8% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down.cursor_frame",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 1146.8,
+      "p95": 1478.6,
+      "n": 50,
+      "noisy": "timing on a shared host whose load moved within and between runs; 23.0% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down.reader_shown",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 1687.5,
+      "p95": 2127.6,
+      "n": 50,
+      "noisy": "timing on a shared host whose load moved within and between runs; 25.3% calibrated spread over 3 runs"
+    },
+    {
+      "name": "react.commits_per_move",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 5,
+      "p95": 5,
+      "n": 50
+    },
+    {
+      "name": "react.renders_per_move",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 1164,
+      "p95": 1186,
+      "n": 50
+    },
+    {
+      "name": "ipc.invokes_per_move",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 2,
+      "p95": 2,
+      "n": 50
+    },
+    {
+      "name": "ipc.bytes_per_move",
+      "scale": 10000,
+      "unit": "B",
+      "p50": 442.5,
+      "p95": 523,
+      "n": 50
+    },
+    {
+      "name": "selection.fixture_invoke_per_move",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 0.3,
+      "p95": 0.5,
+      "n": 50,
+      "noisy": "a fraction of a millisecond, at the browser timer's 0.1 ms resolution; 43.3% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down10.longtasks.count",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 40,
+      "p95": 40,
+      "n": 5
+    },
+    {
+      "name": "selection.down10.longtasks.total",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 16002,
+      "p95": 19711,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 18.4% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down10.script",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 1218.2,
+      "p95": 1564.5,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 21.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down10.layout",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 92.224,
+      "p95": 107.4,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 24.8% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down10.style",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 12309.7,
+      "p95": 15052.4,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 18.2% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down10.wall",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 16232.1,
+      "p95": 20081,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 18.4% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.up.cursor_frame",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 961.7,
+      "p95": 1337.7,
+      "n": 25
+    },
+    {
+      "name": "selection.up.reader_shown",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 1540.6,
+      "p95": 1943,
+      "n": 25,
+      "noisy": "timing on a shared host whose load moved within and between runs; 14.9% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.burst10.reader_shown",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 10305.2,
+      "p95": 11949.1,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 40.8% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.burst10.after_last_key",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 10156.5,
+      "p95": 11800.6,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 40.8% calibrated spread over 3 runs"
+    },
+    {
+      "name": "jump.G.cursor_frame",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 1019.7,
+      "p95": 1289.4,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 24.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "jump.G.reader_shown",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 1475.5,
+      "p95": 1895.7,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 16.5% calibrated spread over 3 runs"
+    },
+    {
+      "name": "jump.gg.cursor_frame",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 950.5,
+      "p95": 1347.9,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 12.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "jump.gg.reader_shown",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 1415.4,
+      "p95": 1989.7,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 10.3% calibrated spread over 3 runs"
+    },
+    {
+      "name": "invalidate.consistent",
+      "scale": 10000,
+      "unit": "ms",
+      "p50": 265.4,
+      "p95": 307.5,
+      "n": 10,
+      "noisy": "timing on a shared host whose load moved within and between runs; 29.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "invalidate.react_commits",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 3,
+      "p95": 3,
+      "n": 10
+    },
+    {
+      "name": "invalidate.react_renders",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 800,
+      "p95": 800,
+      "n": 10
+    },
+    {
+      "name": "ipc.invokes_per_invalidate",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 2,
+      "p95": 2,
+      "n": 10
+    },
+    {
+      "name": "ipc.bytes_per_invalidate",
+      "scale": 10000,
+      "unit": "B",
+      "p50": 4844781,
+      "p95": 4844781,
+      "n": 10
+    },
+    {
+      "name": "final.dom_nodes",
+      "scale": 10000,
+      "unit": "count",
+      "p50": 99763,
+      "p95": 99763,
+      "n": 5
+    },
+    {
+      "name": "runs.completed",
+      "scale": 10000,
+      "unit": "count",
+      "value": 5
+    },
+    {
+      "name": "calibration",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 560.3,
+      "p95": 631.2,
+      "n": 10,
+      "noisy": "measures the host's load by design; 27.5% raw spread over 3 runs"
+    },
+    {
+      "name": "startup.fixture_gen",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 455.6,
+      "p95": 587.9,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 33.2% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.fcp",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 912,
+      "p95": 1386.4,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 19.3% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.first_row_dom",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 8809,
+      "p95": 10407.2,
+      "n": 5
+    },
+    {
+      "name": "startup.first_row_paint",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 14036.2,
+      "p95": 16702.4,
+      "n": 5
+    },
+    {
+      "name": "startup.interactive",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 14036.2,
+      "p95": 16702.4,
+      "n": 5
+    },
+    {
+      "name": "startup.fixture_invoke",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 2242.3,
+      "p95": 3857.5,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 20.7% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.react_commits",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 4,
+      "p95": 4,
+      "n": 5
+    },
+    {
+      "name": "startup.list_rows",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 28746,
+      "p95": 28746,
+      "n": 5
+    },
+    {
+      "name": "startup.longtasks.count",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 4,
+      "p95": 5.6,
+      "n": 5
+    },
+    {
+      "name": "startup.longtasks.total",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 13869,
+      "p95": 16475.4,
+      "n": 5
+    },
+    {
+      "name": "startup.script",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 8539,
+      "p95": 9749.1,
+      "n": 5
+    },
+    {
+      "name": "startup.layout",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 1904.2,
+      "p95": 2809.2,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 17.7% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.style",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 1696.9,
+      "p95": 1838.3,
+      "n": 5,
+      "noisy": "timing on a shared host whose load moved within and between runs; 25.9% calibrated spread over 3 runs"
+    },
+    {
+      "name": "startup.task",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 13693.9,
+      "p95": 15729.5,
+      "n": 5
+    },
+    {
+      "name": "load.dom_nodes",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 499949,
+      "p95": 499949,
+      "n": 5
+    },
+    {
+      "name": "load.js_heap",
+      "scale": 50000,
+      "unit": "MB",
+      "p50": 284.8,
+      "p95": 284.8,
+      "n": 5
+    },
+    {
+      "name": "selection.first_j.cursor_frame",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 4652.9,
+      "p95": 5104.9,
+      "n": 5
+    },
+    {
+      "name": "selection.first_j.reader_shown",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 6901.4,
+      "p95": 8014.4,
+      "n": 5
+    },
+    {
+      "name": "selection.down.cursor_frame",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 3927.7,
+      "p95": null,
+      "n": 3,
+      "noisy": "3 sample(s): the 50 000-row gestures run on one page; 104.4% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down.reader_shown",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 5821.5,
+      "p95": null,
+      "n": 3,
+      "noisy": "3 sample(s): the 50 000-row gestures run on one page; 103.5% calibrated spread over 3 runs"
+    },
+    {
+      "name": "react.commits_per_move",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 5,
+      "p95": null,
+      "n": 3
+    },
+    {
+      "name": "react.renders_per_move",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 1165,
+      "p95": null,
+      "n": 3
+    },
+    {
+      "name": "ipc.invokes_per_move",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 2,
+      "p95": null,
+      "n": 3
+    },
+    {
+      "name": "ipc.bytes_per_move",
+      "scale": 50000,
+      "unit": "B",
+      "p50": 460,
+      "p95": null,
+      "n": 3
+    },
+    {
+      "name": "selection.fixture_invoke_per_move",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 0.3,
+      "p95": null,
+      "n": 3,
+      "noisy": "a fraction of a millisecond, at the browser timer's 0.1 ms resolution; 69.9% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down3.longtasks.count",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 14,
+      "p95": null,
+      "n": 1,
+      "noisy": "1 sample(s): the 50 000-row gestures run on one page; 16.7% raw spread over 3 runs"
+    },
+    {
+      "name": "selection.down3.longtasks.total",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 17748,
+      "p95": null,
+      "n": 1,
+      "noisy": "1 sample(s): the 50 000-row gestures run on one page; 100.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down3.script",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 1387.3,
+      "p95": null,
+      "n": 1,
+      "noisy": "1 sample(s): the 50 000-row gestures run on one page; 61.7% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down3.layout",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 99.861,
+      "p95": null,
+      "n": 1,
+      "noisy": "1 sample(s): the 50 000-row gestures run on one page; 67.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down3.style",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 13180.4,
+      "p95": null,
+      "n": 1,
+      "noisy": "1 sample(s): the 50 000-row gestures run on one page; 103.4% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.down3.wall",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 17882.8,
+      "p95": null,
+      "n": 1,
+      "noisy": "1 sample(s): the 50 000-row gestures run on one page; 101.0% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.up.cursor_frame",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 4556.4,
+      "p95": null,
+      "n": 2,
+      "noisy": "2 sample(s): the 50 000-row gestures run on one page; 78.8% calibrated spread over 3 runs"
+    },
+    {
+      "name": "selection.up.reader_shown",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 6818.1,
+      "p95": null,
+      "n": 2,
+      "noisy": "2 sample(s): the 50 000-row gestures run on one page; 75.4% calibrated spread over 3 runs"
+    },
+    {
+      "name": "jump.G.cursor_frame",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 5524.5,
+      "p95": null,
+      "n": 1,
+      "noisy": "1 sample(s): the 50 000-row gestures run on one page; 16.6% calibrated spread over 3 runs"
+    },
+    {
+      "name": "jump.G.reader_shown",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 7829.1,
+      "p95": null,
+      "n": 1,
+      "noisy": "1 sample(s): the 50 000-row gestures run on one page; 17.1% calibrated spread over 3 runs"
+    },
+    {
+      "name": "jump.gg.cursor_frame",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 4920.1,
+      "p95": null,
+      "n": 1
+    },
+    {
+      "name": "jump.gg.reader_shown",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 7171.4,
+      "p95": null,
+      "n": 1
+    },
+    {
+      "name": "invalidate.consistent",
+      "scale": 50000,
+      "unit": "ms",
+      "p50": 1130.5,
+      "p95": 1213.3,
+      "n": 5
+    },
+    {
+      "name": "invalidate.react_commits",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 3,
+      "p95": 3,
+      "n": 5
+    },
+    {
+      "name": "invalidate.react_renders",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 800,
+      "p95": 800,
+      "n": 5
+    },
+    {
+      "name": "ipc.invokes_per_invalidate",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 2,
+      "p95": 2,
+      "n": 5
+    },
+    {
+      "name": "ipc.bytes_per_invalidate",
+      "scale": 50000,
+      "unit": "B",
+      "p50": 24357937,
+      "p95": 24357937,
+      "n": 5
+    },
+    {
+      "name": "final.dom_nodes",
+      "scale": 50000,
+      "unit": "count",
+      "p50": 500020,
+      "p95": 500020,
+      "n": 5
+    },
+    {
+      "name": "runs.completed",
+      "scale": 50000,
+      "unit": "count",
+      "value": 5
+    }
+  ]
+}
