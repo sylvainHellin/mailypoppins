@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { formatSize } from "@/components/list/format";
+import { InlineTag } from "@/components/attachments/InlineTag";
 import { attachPath, exportTo, openItem, pickPath, saveParts } from "@/app/attachments";
 import { useAppState, useDispatch } from "@/app/store";
 import type { AttachmentDialog as Dialogs, AttachmentItem, AttachmentOwner } from "@/app/state";
@@ -73,15 +74,6 @@ function BrowseButton({
       Browse…
     </Button>
   );
-}
-
-/** The tag an inline image of the body carries after the real attachments (PERSO-165). */
-export function InlineTag({ item }: { item: AttachmentItem }) {
-  return item.inline ? (
-    <span data-slot="inline-tag" className="shrink-0 text-xs text-muted-foreground group-data-selected/button:text-selection-foreground">
-      inline
-    </span>
-  ) : null;
 }
 
 function Size({ item }: { item: AttachmentItem }) {

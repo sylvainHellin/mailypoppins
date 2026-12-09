@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { formatSize } from "@/components/list/format";
 import { readableRecipients, readableSender } from "@/lib/mailbox";
 import { messageItems, openItem } from "@/app/attachments";
-import { InlineTag } from "@/components/attachments/AttachmentsDialog";
+import { InlineTag } from "@/components/attachments/InlineTag";
 import { useDispatch } from "@/app/store";
 import type { MessageMeta } from "@/lib/gui-types";
 
