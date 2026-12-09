@@ -6,7 +6,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
-import { emitEnvelope, mock, requestClose, simulateDraftInvalid } from "@/test/tauri-mock";
+import { breakDraft, emitEnvelope, mock, requestClose, simulateDraftInvalid } from "@/test/tauri-mock";
 import { terms } from "@/test/xterm-fake";
 
 vi.mock("@xterm/xterm", () => import("@/test/xterm-fake"));
@@ -267,6 +267,39 @@ describe("the exit", () => {
     expect(ids()).toEqual(["angebot-antwort", "mp-test-perso-382", "offsite-note"]);
     expect(await within(reader()).findByText("This draft does not parse")).toBeInTheDocument();
     // Nothing asks the daemon for the id it dropped once the editor closed.
+    const byGoneId = () => mock.calls.slice(exitAt).filter((c) => c.args?.id === "e6e30f29c08caafa" && /^draft_(preview|validate|attachments)/.test(c.cmd));
+    expect(byGoneId()).toEqual([]);
+  });
+
+  it("0 that comes before the watcher's news of the broken save reads Drafts again and selects the file by its path (PERSO-382)", async () => {
+    const seed = () => {
+      nvim();
+      mock.drafts.work.drafts.splice(1, 0, {
+        ...mock.drafts.work.drafts[0],
+        id: "e6e30f29c08caafa",
+        selector: "mp://work/drafts/e6e30f29c08caafa",
+        path: "/fixture/work/drafts/mp-test-perso-382.md",
+        subject: "mp test PERSO-382",
+      });
+    };
+    const { user } = renderApp(1400, seed);
+    await shellReady();
+    await editDraftEmbedded(user, "j");
+    expect(selectedRow()).toBe("e6e30f29c08caafa");
+    // `:wq` wrote the broken file; the editor exits before the watcher speaks.
+    const announce = breakDraft("work", "e6e30f29c08caafa", "duplicated mapping key attachments");
+    const exitAt = mock.calls.length;
+    act(() => mock.terminal.exit(1, { code: 0, signal: null }));
+    await waitFor(() => expect(banner()).toBeEmptyDOMElement());
+    const ids = () => [...document.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("data-draft-id"));
+    await waitFor(() => expect(selectedRow()).toBe("mp-test-perso-382"));
+    expect(ids()).toEqual(["angebot-antwort", "mp-test-perso-382", "offsite-note"]);
+    expect(await within(reader()).findByText("This draft does not parse")).toBeInTheDocument();
+    const announcedAt = mock.calls.length;
+    act(() => announce());
+    await waitFor(() => expect(mock.calls.slice(announcedAt).filter((c) => c.cmd === "list_messages" && c.args?.mailbox === "drafts")).not.toEqual([]));
+    expect(selectedRow()).toBe("mp-test-perso-382");
+    expect(ids()).toEqual(["angebot-antwort", "mp-test-perso-382", "offsite-note"]);
     const byGoneId = () => mock.calls.slice(exitAt).filter((c) => c.args?.id === "e6e30f29c08caafa" && /^draft_(preview|validate|attachments)/.test(c.cmd));
     expect(byGoneId()).toEqual([]);
   });

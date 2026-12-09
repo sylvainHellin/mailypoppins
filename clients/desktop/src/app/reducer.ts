@@ -1250,8 +1250,17 @@ function composeExited(s: AppState, a: Extract<Action, { type: "compose_exited" 
     delete compose[key];
     // A save that broke the frontmatter renamed the draft: its row is the file's now (PERSO-382).
     const renamed = renamedDraft(s, c);
-    const next = renamed ? setListSelection(s, { ...listSelection(s), draft: renamed }) : s;
-    const selected = draftsShown(next) && next.selection.account === a.account && next.selection.draft === (renamed ?? a.draftId);
+    let next = renamed ? setListSelection(s, { ...listSelection(s), draft: renamed }) : s;
+    const inDrafts = draftsShown(next) && next.selection.account === a.account;
+    const selected = inDrafts && next.selection.draft === (renamed ?? a.draftId);
+    if (selected && !renamed) {
+      // The editor can exit before the watcher reports the save, while the
+      // list still names the draft by an id the daemon may have dropped:
+      // Drafts is read again, and its row is found by path before the reader
+      // previews it (PERSO-382).
+      const path = draftItems(next.messages.data).find((d) => d.id === a.draftId)?.path ?? c.path;
+      next = { ...staleListIf(next, (acct, m) => acct === a.account && m === "drafts"), draftFollow: { account: a.account, path } };
+    }
     const composeShown = s.composeShown === key && selected ? null : s.composeShown;
     return toList({ ...next, compose, composeShown });
   }
@@ -1843,9 +1852,9 @@ function reverify(s: AppState, list: MessageList): AppState {
     const follow = s.draftFollow?.account === list.account ? s.draftFollow : null;
     const t = follow ? { ...s, draftFollow: null } : s;
     const rows = draftItems(list);
-    if (sel.draft === null && follow) {
+    if (follow && (sel.draft === null || !rows.some((d) => d.id === sel.draft))) {
       const row = rows.find((d) => d.path === follow.path);
-      return row ? setListSelection(t, { ...sel, draft: row.id }) : t;
+      return row || sel.draft !== null ? setListSelection(t, { ...sel, draft: row?.id ?? null }) : t;
     }
     if (sel.draft && !rows.some((d) => d.id === sel.draft)) {
       return setListSelection(t, { ...sel, draft: null });

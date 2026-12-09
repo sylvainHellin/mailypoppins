@@ -114,7 +114,10 @@ export function ReaderPane() {
   const dispatch = useDispatch();
   const focused = usePaneFocused("reader");
   const { account, message, draft } = s.selection;
-  const draftRow = draft ? filteredDrafts(s.messages.data, "").find((d) => d.id === draft) : undefined;
+  const listed = draft ? filteredDrafts(s.messages.data, "").find((d) => d.id === draft) : undefined;
+  // The row an editor just closed on waits for Drafts to be read again: its
+  // id may be one the daemon dropped (PERSO-382).
+  const draftRow = listed && !(s.draftFollow?.account === account && s.draftFollow.path === listed.path) ? listed : undefined;
   const serverHit = s.search && s.selection.hit ? s.search.hits.find((h) => h.key === s.selection.hit) : undefined;
   const key = account && message ? readerKey(account, message.row_id) : null;
   const ready = key !== null && s.reader.key === key && s.reader.meta !== null;

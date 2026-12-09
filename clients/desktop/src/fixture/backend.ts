@@ -1671,14 +1671,25 @@ export function simulateReminder(): CalendarReminder {
  * first (`state.remove`), then reported invalid under the stem.
  */
 export function simulateDraftInvalid(account: string, id: string, error: string): void {
+  breakDraft(account, id, error)();
+}
+
+/**
+ * `simulateDraftInvalid` before the watcher reacts: the listing already
+ * skips the file and no longer knows `id`, and the returned function sends
+ * the watcher's events, so a test can close the editor in between.
+ */
+export function breakDraft(account: string, id: string, error: string): () => void {
   const listing = draftsOf(account);
   const at = listing.drafts.findIndex((d) => d.id === id);
   if (at < 0) throw new Error(`no fixture draft ${account}/${id}`);
   const [gone] = listing.drafts.splice(at, 1);
   listing.skipped.push({ path: gone.path, error });
   const stem = stemOf(gone.path);
-  if (stem !== id) emitEnvelope("state.remove", { resource: `draft:${account}/${id}` });
-  emitEnvelope("draft.invalid", { account, id: stem, path: gone.path, diagnostics: [{ line: null, message: error }] });
+  return () => {
+    if (stem !== id) emitEnvelope("state.remove", { resource: `draft:${account}/${id}` });
+    emitEnvelope("draft.invalid", { account, id: stem, path: gone.path, diagnostics: [{ line: null, message: error }] });
+  };
 }
 
 export function simulateSignatureChanged(): void {
