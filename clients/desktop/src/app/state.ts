@@ -1038,9 +1038,11 @@ export type AppState = {
    * The file of the selected draft the watcher removed (PERSO-382): a save
    * that broke the frontmatter drops the draft's `id:`, and the next Drafts
    * listing names the file by its stem instead. That listing selects the
-   * row with this path again, if nothing else was selected meanwhile.
+   * row with this path again, if nothing else was selected meanwhile; `gen`
+   * is the Drafts read it waits for, so an older answer still in flight,
+   * which names the dropped id, neither selects nor ends it.
    */
-  draftFollow: { account: string; path: string } | null;
+  draftFollow: { account: string; path: string; gen: number } | null;
   /**
    * How many `message.body_fetched` events named each message, by
    * `readerKey` (PERSO-205): the daemon's fetch of an evicted body is over,

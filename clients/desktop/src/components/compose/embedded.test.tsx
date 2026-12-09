@@ -304,6 +304,47 @@ describe("the exit", () => {
     expect(byGoneId()).toEqual([]);
   });
 
+  it("0 while a Drafts read from before the broken save is in flight still selects the file by its path (PERSO-382)", async () => {
+    const seed = () => {
+      nvim();
+      mock.drafts.work.drafts.splice(1, 0, {
+        ...mock.drafts.work.drafts[0],
+        id: "e6e30f29c08caafa",
+        selector: "mp://work/drafts/e6e30f29c08caafa",
+        path: "/fixture/work/drafts/mp-test-perso-382.md",
+        subject: "mp test PERSO-382",
+      });
+    };
+    const { user } = renderApp(1400, seed);
+    await shellReady();
+    await editDraftEmbedded(user, "j");
+    expect(selectedRow()).toBe("e6e30f29c08caafa");
+    // An earlier `:w` reloads Drafts; its answer, still naming the old id, is held.
+    const draftReads = () => mock.calls.filter((c) => c.cmd === "list_messages" && c.args?.mailbox === "drafts").length;
+    const before = draftReads();
+    let open = () => {};
+    mock.gates.set("list_messages", new Promise<void>((r) => (open = r)));
+    act(() => emitEnvelope("draft.changed", { account: "work", id: "e6e30f29c08caafa", path: "/fixture/work/drafts/mp-test-perso-382.md" }));
+    await waitFor(() => expect(draftReads()).toBe(before + 1));
+    // `:wq` wrote the broken file and the editor exits before that answer lands.
+    breakDraft("work", "e6e30f29c08caafa", "duplicated mapping key attachments");
+    // The exit's own read is slower still: the old answer lands first.
+    let openNewer = () => {};
+    mock.gates.set("list_messages", new Promise<void>((r) => (openNewer = r)));
+    const exitAt = mock.calls.length;
+    act(() => mock.terminal.exit(1, { code: 0, signal: null }));
+    await waitFor(() => expect(banner()).toBeEmptyDOMElement());
+    await waitFor(() => expect(draftReads()).toBe(before + 2));
+    await act(async () => open());
+    await act(async () => openNewer());
+    const ids = () => [...document.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("data-draft-id"));
+    await waitFor(() => expect(ids()).toEqual(["angebot-antwort", "mp-test-perso-382", "offsite-note"]));
+    await waitFor(() => expect(selectedRow()).toBe("mp-test-perso-382"));
+    expect(await within(reader()).findByText("This draft does not parse")).toBeInTheDocument();
+    const byGoneId = () => mock.calls.slice(exitAt).filter((c) => c.args?.id === "e6e30f29c08caafa" && /^draft_(preview|validate|attachments)/.test(c.cmd));
+    expect(byGoneId()).toEqual([]);
+  });
+
   it("0 after the edited file was removed selects nothing, not a draft whose id is that file's stem", async () => {
     // old.md holds the draft `edited`; other.md, an unrelated draft, holds `old`.
     const seed = () => {

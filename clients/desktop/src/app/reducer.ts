@@ -1258,7 +1258,8 @@ function composeExited(s: AppState, a: Extract<Action, { type: "compose_exited" 
       // Drafts is read again, and its row is found by path before the reader
       // previews it (PERSO-382).
       const path = draftItems(next.messages.data).find((d) => d.id === a.draftId)?.path ?? c.path;
-      next = { ...staleListIf(next, (acct, m) => acct === a.account && m === "drafts"), draftFollow: { account: a.account, path } };
+      next = staleListIf(next, (acct, m) => acct === a.account && m === "drafts");
+      next = { ...next, draftFollow: { account: a.account, path, gen: next.messages.gen } };
     }
     // The file is gone and nothing else is selected: no summary to show.
     const gone = inDrafts && next.selection.draft === null && !draftItems(next.messages.data).some((d) => d.id === a.draftId || d.path === c.path);
@@ -1520,7 +1521,7 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
           // next listing selects its file again, as an invalid row (PERSO-382).
           const list = next.messages.data;
           const path = list?.account === account ? draftItems(list).find((d) => d.id === id)?.path : undefined;
-          next = { ...next, selection: { ...next.selection, draft: null }, draftFollow: path ? { account, path } : null };
+          next = { ...next, selection: { ...next.selection, draft: null }, draftFollow: path ? { account, path, gen: next.messages.gen } : null };
         }
         // The file is gone: nothing is left to edit, and no summary to show.
         // A running embedded editor stays, pane and all: the watcher also
@@ -1850,7 +1851,9 @@ function reverify(s: AppState, list: MessageList): AppState {
   if (list.kind === "conversations") return reverifyConversations(s, list);
   if (list.kind === "drafts") {
     // The removed draft's file, under the name this listing gives it (PERSO-382).
-    const follow = s.draftFollow?.account === list.account ? s.draftFollow : null;
+    // An answer to a read sent before the file broke still names the old id:
+    // the follow waits for one at least as new as the reload it asked for.
+    const follow = s.draftFollow?.account === list.account && s.messages.loadedGen >= s.draftFollow.gen ? s.draftFollow : null;
     const t = follow ? { ...s, draftFollow: null } : s;
     const rows = draftItems(list);
     if (follow && (sel.draft === null || !rows.some((d) => d.id === sel.draft))) {
