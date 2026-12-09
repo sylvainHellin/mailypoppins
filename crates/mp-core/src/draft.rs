@@ -469,6 +469,12 @@ pub fn mark_conflict_copy(path: &Path, id: &str, conflict_of: &str) -> Result<()
     )
 }
 
+/// Make the conflict copy at `path` a draft of its own (PERSO-395): its
+/// `conflict_of:` emptied, every other byte kept.
+pub fn clear_conflict_of(path: &Path) -> Result<()> {
+    rewrite_frontmatter_scalars_at(path, &[("conflict_of", FieldWrite::ClearIfPresent)])
+}
+
 /// A draft file's text with its `bcc:` emptied, for a carrier that must not
 /// hold the blind copies (#0143): the key stays, so [`set_draft_bcc`] puts the
 /// value back on the same line.

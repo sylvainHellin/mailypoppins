@@ -252,11 +252,19 @@ pub async fn delete<F: DraftsFolder>(
 /// edit queues it at once. Returns how many were queued.
 ///
 /// It also prunes the account's retired drafts past their 30 days, mirror or
-/// not, since every drain point passes here.
+/// not, since every drain point passes here, and first makes a conflict copy
+/// whose original went a draft of its own, which then owes its first push
+/// (PERSO-395, [`super::reconcile::promote_orphaned_copies`]).
 pub fn enqueue_owed(store: &Store, account: &AccountConfig) -> Result<usize> {
     super::prune_retired(&account.name, std::time::SystemTime::now());
     if !mirror_enabled(account) {
         return Ok(0);
+    }
+    if let Err(e) = super::reconcile::promote_orphaned_copies(&account.name) {
+        warn!(
+            "[drafts] promoting the orphaned conflict copies of {}: {e:#}",
+            account.name
+        );
     }
     let rows = draft_sync::load(store, &account.name)?;
     let now = crate::outbox::unix_now();

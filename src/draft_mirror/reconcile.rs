@@ -46,7 +46,9 @@
 //! `drafts/.retired/` and deleted. A draft retired because its copy went is
 //! no tombstone: a copy under its `Message-ID` that comes back brings the
 //! draft back. A copy no file links to is imported: a draft the other
-//! machine's mp pushed, or one started in another client.
+//! machine's mp pushed, or one started in another client. A conflict copy
+//! whose original went is made a draft of its own last
+//! ([`promote_orphaned_copies`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -75,6 +77,8 @@ pub struct ReconcileReport {
     pub deleted: usize,
     /// Rows written for a draft whose copy already was its file.
     pub recovered: usize,
+    /// Conflict copies made drafts of their own because their original went.
+    pub promoted: usize,
 }
 
 /// One message of the folder, by what its header says.
@@ -237,6 +241,101 @@ fn scanned_id(text: &str) -> Option<String> {
         .find_map(|line| line.strip_prefix("id:"))
         .map(|value| value.trim().trim_matches(['"', '\'']).trim().to_string())
         .filter(|id| !id.is_empty())
+}
+
+/// Make every conflict copy of `account` whose original went a draft of its
+/// own (PERSO-395): its `conflict_of` cleared and the original's name taken
+/// when free, so the next scan pushes it like any draft. Returns how many.
+///
+/// The original went when no file at the top level of the drafts directory
+/// carries its id and `drafts/.retired/` holds it: deleted, discarded or sent
+/// here, or retired because its server copy went. A file missing for a moment
+/// (an editor's save) or half typed is no retirement, so its copy stays.
+pub(crate) fn promote_orphaned_copies(account: &str) -> Result<usize> {
+    let copies: Vec<LocalDraft> = local_drafts(account)
+        .into_iter()
+        .filter(|local| local.draft.frontmatter.conflict_of.is_some())
+        .collect();
+    if copies.is_empty() {
+        return Ok(0);
+    }
+    let present = present_ids(account);
+    let retired: HashSet<String> = retired(account)
+        .into_iter()
+        .filter_map(|draft| draft.id)
+        .collect();
+    let mut promoted = 0;
+    for copy in &copies {
+        let original = copy.draft.frontmatter.conflict_of.as_deref().unwrap_or("");
+        if present.contains(original) || !retired.contains(original) {
+            continue;
+        }
+        if let Some(path) = promote(copy)? {
+            info!(
+                "[drafts] {original} is gone; its conflict copy {} is now the draft {}",
+                copy.id,
+                path.display()
+            );
+            promoted += 1;
+        }
+    }
+    Ok(promoted)
+}
+
+/// Write the conflict copy `copy` without its `conflict_of`, under its
+/// original's name when it has a conflict name ([`original_name`]) and that
+/// name is free, else the first free one beside it, and remove the copy.
+/// A copy saved since it was read is left as it is, `None`, for the next
+/// scan. `Some` is where the draft now is.
+fn promote(copy: &LocalDraft) -> Result<Option<PathBuf>> {
+    let renamed = original_name(&copy.path);
+    let target = renamed.clone().unwrap_or_else(|| copy.path.clone());
+    let staging = staging_path(&target);
+    std::fs::write(&staging, &copy.bytes)
+        .with_context(|| format!("copying {} aside", copy.path.display()))?;
+    crate::draft::clear_conflict_of(&staging)?;
+    let moved = || {
+        std::fs::read(&copy.path)
+            .map(|bytes| file_hash(&bytes))
+            .ok()
+            .as_deref()
+            != Some(copy.hash.as_str())
+    };
+    if moved() {
+        std::fs::remove_file(&staging).ok();
+        return Ok(None);
+    }
+    if renamed.is_none() {
+        std::fs::rename(&staging, &copy.path)
+            .with_context(|| format!("rewriting {}", copy.path.display()))?;
+        return Ok(Some(copy.path.clone()));
+    }
+    let placed = place_new(&staging, &target)?;
+    if moved() {
+        std::fs::remove_file(&placed).ok();
+        return Ok(None);
+    }
+    std::fs::remove_file(&copy.path)
+        .with_context(|| format!("removing {}", copy.path.display()))?;
+    let companion = copy.path.with_extension("html");
+    let placed_companion = placed.with_extension("html");
+    if companion.exists() && !placed_companion.exists() {
+        std::fs::rename(&companion, &placed_companion).ok();
+    }
+    Ok(Some(placed))
+}
+
+/// The name of the draft a conflict copy at `path` was written beside, as
+/// [`conflict_path`] named it: `<stem>.md` for `<stem>.conflict.md` and
+/// `<stem>.conflict-<n>.md`, `None` for any other name.
+fn original_name(path: &Path) -> Option<PathBuf> {
+    let stem = path.file_stem()?.to_string_lossy();
+    let (base, rest) = stem.rsplit_once(".conflict")?;
+    let counted = rest
+        .strip_prefix('-')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    (!base.is_empty() && (rest.is_empty() || counted))
+        .then(|| path.with_file_name(format!("{base}.md")))
 }
 
 /// Reconcile `mirror`'s account against `folder`.
@@ -546,6 +645,10 @@ pub async fn reconcile<F: DraftsFolder>(
         folder.delete(&doomed).await?;
         report.deleted += doomed.len();
     }
+    report.promoted = promote_orphaned_copies(&account).unwrap_or_else(|e| {
+        warn!("[drafts] promoting the orphaned conflict copies of {account}: {e:#}");
+        0
+    });
     if report != ReconcileReport::default() {
         info!("[drafts] reconciled {account} against {mailbox}: {report:?}");
     } else {

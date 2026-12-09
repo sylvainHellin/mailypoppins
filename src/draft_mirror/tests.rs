@@ -896,6 +896,108 @@ fn an_edit_on_both_sides_keeps_the_local_text_as_a_conflict_copy() {
     );
 }
 
+/// The draft `angebot` (`d1`) edited here and on the server, reconciled into
+/// the server's text and `angebot.conflict.md` holding the local one:
+/// returns the draft's path, the conflict copy's path and the copy's id.
+fn edited_on_both_sides(fx: &Fixture, folder: &mut FakeFolder) -> (PathBuf, PathBuf, String) {
+    let path = fx.write("angebot", "d1", "", "Original");
+    block_on(push::push(&fx.mirror(1), folder, "d1")).unwrap();
+    let mid = mid_of(&path);
+    folder.remove(folder.live()[0].uid);
+    folder.put(&outlook_copy(
+        &mid,
+        "robin@example.com",
+        "Angebot",
+        "<p>Server text</p>",
+    ));
+    let local = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("Original", "Local text");
+    std::fs::write(&path, &local).unwrap();
+    assert_eq!(reconciled(fx, folder).conflicts, 1);
+    let copy_path = path.with_file_name("angebot.conflict.md");
+    let copy_id = crate::draft::parse_email_draft(&copy_path)
+        .unwrap()
+        .frontmatter
+        .id
+        .unwrap();
+    (path, copy_path, copy_id)
+}
+
+/// A conflict copy now at `path` as a draft of its own: no `conflict_of`,
+/// the local text, its own id.
+fn assert_promoted(path: &std::path::Path, copy_id: &str) {
+    let promoted = find_local("tum", copy_id).expect("the copy is still a draft");
+    assert_eq!(promoted.path, path, "it takes the original's name");
+    assert_eq!(promoted.draft.frontmatter.conflict_of, None);
+    assert!(promoted.draft.body_markdown.contains("Local text"));
+}
+
+/// A conflict copy whose original is deleted here stops being a conflict
+/// (PERSO-395): the drain's scan clears its `conflict_of`, gives it the
+/// original's free name and queues its push, which puts the local text on
+/// the server.
+#[test]
+fn a_conflict_copy_whose_original_is_deleted_here_is_promoted_and_pushed() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    crate::draft::retire_draft_files(&path).unwrap();
+
+    assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 1);
+    assert!(!copy_path.exists());
+    assert_promoted(&path, &copy_id);
+    block_on(push::push(&fx.mirror(9001), &mut folder, &copy_id)).unwrap();
+    assert!(fx.row(&copy_id).is_some());
+    assert!(folder
+        .live()
+        .iter()
+        .any(|copy| String::from_utf8_lossy(&copy.raw).contains("Local text")));
+    assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 0);
+}
+
+/// A conflict copy whose original went from the server, so that the
+/// reconcile retired the original, is promoted by that same reconcile and
+/// pushed (PERSO-395).
+#[test]
+fn a_conflict_copy_whose_original_left_the_server_is_promoted_and_pushed() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    folder.remove(folder.live()[0].uid);
+
+    assert_eq!(reconciled(&fx, &mut folder).retired, 0, "missed once");
+    assert!(copy_path.exists(), "still a conflict while the original is");
+    let report = reconciled(&fx, &mut folder);
+    assert_eq!((report.retired, report.promoted), (1, 1), "{report:?}");
+    assert!(!copy_path.exists());
+    assert_promoted(&path, &copy_id);
+    assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 1);
+    block_on(push::push(&fx.mirror(9001), &mut folder, &copy_id)).unwrap();
+    assert_eq!(folder.live().len(), 1);
+    assert!(String::from_utf8_lossy(&folder.live()[0].raw).contains("Local text"));
+}
+
+/// A conflict copy whose original is still a draft stays a conflict under
+/// its own name and is never pushed, however often the reconcile and the
+/// drain's scan run (PERSO-395).
+#[test]
+fn a_conflict_copy_whose_original_stays_is_still_a_conflict() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+
+    for _ in 0..2 {
+        assert_eq!(reconciled(&fx, &mut folder).promoted, 0);
+        assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 0);
+    }
+    assert!(path.exists());
+    let copy = find_local("tum", &copy_id).unwrap();
+    assert_eq!(copy.path, copy_path);
+    assert_eq!(copy.draft.frontmatter.conflict_of.as_deref(), Some("d1"));
+    assert!(fx.row(&copy_id).is_none(), "never pushed");
+}
+
 /// A copy sent or deleted in another client takes the draft with it, once two
 /// reconciles in a row have missed it: the file moves to `drafts/.retired/`
 /// under a name that says why.
@@ -3040,6 +3142,60 @@ fn a_graph_copy_gone_retires_the_draft_and_a_discard_removes_the_copy() {
     ))
     .unwrap();
     assert!(graph.drafts().is_empty(), "{:?}", graph.log);
+}
+
+/// On Graph too, a conflict copy whose original went is promoted and pushed
+/// (PERSO-395): the original deleted here, by the drain's scan, or removed
+/// in Outlook, by the reconcile that retires it.
+#[test]
+fn a_graph_conflict_copy_whose_original_went_is_promoted_and_pushed() {
+    for deleted_here in [true, false] {
+        let fx = graph_fixture();
+        let path = fx.write("angebot", "d1", "", "Server text");
+        let mut graph = FakeGraph::default();
+        block_on(push::push(
+            &fx.mirror(1),
+            &mut on_graph(&fx.store, &mut graph),
+            "d1",
+        ))
+        .unwrap();
+        let copy_path = fx.write(
+            "angebot.conflict",
+            "d-copy",
+            "conflict_of: d1\n",
+            "Local text",
+        );
+        assert_eq!(graph_reconciled(&fx, &mut graph).promoted, 0);
+        assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 0);
+
+        if deleted_here {
+            crate::draft::retire_draft_files(&path).unwrap();
+        } else {
+            let id = graph.drafts()[0].id.clone();
+            graph.drop_item(&id);
+            assert_eq!(graph_reconciled(&fx, &mut graph).promoted, 0, "one miss");
+            let report = graph_reconciled(&fx, &mut graph);
+            assert_eq!((report.retired, report.promoted), (1, 1), "{report:?}");
+        }
+        assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 1);
+        assert!(!copy_path.exists());
+        assert_promoted(&path, "d-copy");
+        block_on(push::push(
+            &fx.mirror(2),
+            &mut on_graph(&fx.store, &mut graph),
+            "d-copy",
+        ))
+        .unwrap();
+        assert!(fx.row("d-copy").is_some());
+        assert!(
+            graph
+                .drafts()
+                .iter()
+                .any(|d| String::from_utf8_lossy(&d.raw).contains("Local text")),
+            "{:?}",
+            graph.log
+        );
+    }
 }
 
 fn graph_guard(

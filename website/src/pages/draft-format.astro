@@ -20,7 +20,7 @@ const frontmatterFields = [
   { command: 'in_reply_to', description: 'Message-ID of the message this draft answers. Written by mp reply; on send, the source is marked answered.' },
   { command: 'forwarded_from', description: 'Message-ID of the message this draft forwards. Written by mp forward; on send, the source is marked forwarded.' },
   { command: 'server_message_id', description: 'Message-ID of the draft\'s copies in the server Drafts folder. Written by the daemon when it creates the draft, or at the first push of a file written by hand; leave it alone.' },
-  { command: 'conflict_of', description: 'Id of the draft this file is a conflict copy of. Written by the daemon; such a file is never pushed, and removing the line keeps it as a draft of its own.' },
+  { command: 'conflict_of', description: 'Id of the draft this file is a conflict copy of. Written by the daemon; such a file is never pushed, and removing the line keeps it as a draft of its own. The daemon removes it itself once that draft is deleted, sent or retired.' },
 ];
 
 const basicDraft = `---
@@ -216,7 +216,10 @@ Email body here.`;
         The Drafts list shows where each draft stands: synced, pending (a push is owed),
         conflict, or failed (the server refused the push; mp tries again fifteen minutes later,
         or at once after the next save).
-        A conflict copy (<code>conflict_of</code>) is never pushed, and neither is a sent draft.
+        A conflict copy (<code>conflict_of</code>) is never pushed while its draft is there, and
+        a sent draft never is. Once that draft is deleted, sent or moved to
+        <code>drafts/.retired/</code>, the copy loses its <code>conflict_of</code>, takes the
+        draft's file name when it is free, and is pushed as a draft of its own.
       </p>
       <p>
         A draft you approve on one machine is approved on your other machine too, as long as
