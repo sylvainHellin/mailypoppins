@@ -219,7 +219,9 @@ Email body here.`;
         A conflict copy (<code>conflict_of</code>) is never pushed while its draft is there, and
         a sent draft never is. Once that draft is deleted, sent or moved to
         <code>drafts/.retired/</code>, the copy loses its <code>conflict_of</code>, takes the
-        draft's file name when it is free, and is pushed as a draft of its own.
+        draft's file name when it is free, and is pushed as a draft of its own. An editor that
+        still had the copy open and saves it again brings it back as a conflict copy of that new
+        draft.
       </p>
       <p>
         A draft you approve on one machine is approved on your other machine too, as long as

@@ -271,14 +271,19 @@ fn scanned_id(text: &str) -> Option<String> {
 /// carries its id and `drafts/.retired/` holds it: deleted, discarded or sent
 /// here, or retired because its server copy went. A file missing for a moment
 /// (an editor's save) or half typed is no retirement, so its copy stays.
+///
+/// A copy whose id a draft already holds is that draft's conflict copy saved
+/// again since its promotion, by an editor that still had it open: it takes
+/// a fresh id and the draft as its `conflict_of`, rather than become a second
+/// draft with the same id.
 pub(crate) fn promote_orphaned_copies(account: &str) -> Result<usize> {
-    let copies: Vec<LocalDraft> = local_drafts(account)
+    let (copies, drafts): (Vec<LocalDraft>, Vec<LocalDraft>) = local_drafts(account)
         .into_iter()
-        .filter(|local| local.draft.frontmatter.conflict_of.is_some())
-        .collect();
+        .partition(|local| local.draft.frontmatter.conflict_of.is_some());
     if copies.is_empty() {
         return Ok(0);
     }
+    let mut drafted: HashSet<String> = drafts.into_iter().map(|draft| draft.id).collect();
     let present = present_ids(account);
     let retired: HashSet<String> = retired(account)
         .into_iter()
@@ -286,6 +291,16 @@ pub(crate) fn promote_orphaned_copies(account: &str) -> Result<usize> {
         .collect();
     let mut promoted = 0;
     for copy in &copies {
+        if drafted.contains(&copy.id) {
+            let id = crate::store::drafts::new_id();
+            crate::draft::mark_conflict_copy(&copy.path, &id, &copy.id)?;
+            info!(
+                "[drafts] {} holds the id of the draft {}; it is now its conflict copy {id}",
+                copy.path.display(),
+                copy.id
+            );
+            continue;
+        }
         let original = copy.draft.frontmatter.conflict_of.as_deref().unwrap_or("");
         if present.contains(original) || !retired.contains(original) {
             continue;
@@ -296,6 +311,7 @@ pub(crate) fn promote_orphaned_copies(account: &str) -> Result<usize> {
                 copy.id,
                 path.display()
             );
+            drafted.insert(copy.id.clone());
             promoted += 1;
         }
     }

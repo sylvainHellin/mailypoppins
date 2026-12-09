@@ -1087,6 +1087,38 @@ fn a_promoted_copy_never_takes_a_name_whose_html_is_left() {
     );
 }
 
+/// A conflict copy an editor saves again after it was promoted, still
+/// holding the promoted draft's id, becomes a conflict copy of that draft
+/// under a fresh id, never a second draft with the same id (PERSO-395).
+#[test]
+fn a_conflict_copy_saved_again_after_its_promotion_is_a_conflict_of_the_draft() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    let stale = std::fs::read_to_string(&copy_path)
+        .unwrap()
+        .replace("Local text", "Local text, saved again");
+    crate::draft::retire_draft_files(&path).unwrap();
+    assert_eq!(push::enqueue_owed(&fx.store, &fx.account).unwrap(), 1);
+    std::fs::write(&copy_path, &stale).unwrap();
+
+    push::enqueue_owed(&fx.store, &fx.account).unwrap();
+    assert_eq!(reconciled(&fx, &mut folder).promoted, 0);
+    assert_promoted(&path, &copy_id);
+    let locals = local_drafts("tum");
+    assert_eq!(locals.len(), 2, "{locals:?}");
+    let folded = locals.iter().find(|local| local.path == copy_path).unwrap();
+    assert_ne!(folded.id, copy_id, "a fresh id");
+    assert_eq!(
+        folded.draft.frontmatter.conflict_of.as_deref(),
+        Some(copy_id.as_str())
+    );
+    assert!(folded
+        .draft
+        .body_markdown
+        .contains("Local text, saved again"));
+}
+
 /// A conflict copy whose original is missing but not retired, as a file
 /// removed for a moment by an editor's save is, stays a conflict through the
 /// drain's scan and a reconcile (PERSO-395).

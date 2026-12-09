@@ -407,6 +407,7 @@ After every sync body the runtime runs the reconcile (`draft_mirror::reconcile`)
 A pull re-hashes the file just before its rename and skips a draft saved since it was read; a pull also waits for an open outbox row or an armed undo-send hold.
 An absence acts only when two reconciles in a row see it (`draft_absence`): a copy missing from the listing retires its draft into `drafts/.retired/` as `<name>.copy-gone.md`, which is no tombstone and comes back with its copy, and a row whose file is missing from `drafts/` (a line scan of every file's `id:` counts a draft whose YAML is half typed) keeps the copy in `.retired/` and deletes it.
 A conflict copy whose original is in `.retired/` and no longer in `drafts/` is promoted, by the reconcile and by `enqueue_owed` alike (`reconcile::promote_orphaned_copies`, PERSO-395): staged with its `conflict_of` cleared, placed at the original's name or the first free one beside it, and the copy removed unless it was saved meanwhile.
+A conflict copy holding the id of a draft in `drafts/`, which is the promoted copy saved again by an editor that still had it open, takes a fresh id and that draft as its `conflict_of` instead, so no two files carry one id.
 The watcher derives each draft's `server` member from the mirror state the runtime hands it after every drain and reconcile.
 
 The push, the reconcile and the send guard run against a `DraftsFolder` (`draft_mirror::folder`), IMAP's over the pool or Graph's (`draft_mirror::graph_folder`, PERSO-182), and are the same code for both.
