@@ -89,18 +89,263 @@ const UTF8_META: &str = r#"<meta charset="UTF-8">"#;
 /// to name its encoding is decoded by guess.
 const CHARSET_PRESCAN_BYTES: usize = 1024;
 
-/// A charset declaration a mail may carry, in either form a browser reads:
-/// `<meta charset=..>`, or `<meta http-equiv="Content-Type" content=..>`,
-/// the value quoted either way or not at all.
-fn charset_meta_regex() -> &'static regex::Regex {
-    use std::sync::OnceLock;
-    static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(
-            r#"(?i)<meta\s+(?:charset\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>/]+)|http-equiv\s*=\s*(?:"Content-Type"|'Content-Type'|Content-Type)\s+content\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))\s*/?>"#,
-        )
-        .expect("static charset meta regex")
-    })
+/// The two readers of a document's markup a browser runs on a file it opens
+/// with no header to name the encoding ([`CharsetMarkup`]).
+#[derive(Clone, Copy, PartialEq)]
+enum MarkupReader {
+    /// The encoding prescan: it skips comments and reads every other tag,
+    /// the text of a `<title>`, `<style>` or `<script>` included.
+    Prescan,
+    /// The tokenizer behind the document tree: the text of a `<title>`,
+    /// `<style>`, `<script>` and the like is text up to its end tag,
+    /// whatever `<!--` it holds, and a comment also ends at `--!>`.
+    Tokenizer,
+}
+
+/// The elements whose content the tokenizer reads as text up to their end
+/// tag, `plaintext` aside, which runs to the end of the document. A
+/// `<script>`'s escaped states are not followed: its text is taken to end at
+/// the first `</script`, which leaves more of the document read as markup,
+/// never less, except past a `<!--<script>` nesting.
+const RAW_TEXT_ELEMENTS: [&str; 9] = [
+    "title", "textarea", "style", "script", "xmp", "iframe", "noembed", "noframes", "noscript",
+];
+
+/// What [`ensure_utf8_charset`] needs to know of a document's markup, as
+/// both a browser's readers see it ([`MarkupReader`]): a charset declaration
+/// either one reads, where the first both read starts, and where a `<head>`
+/// or `<html>` start tag both read ends.
+struct CharsetMarkup {
+    /// The byte ranges of the declarations, in order and not overlapping.
+    declarations: Vec<(usize, usize)>,
+    /// Where the first declaration both readers read starts.
+    first_declaration: Option<usize>,
+    /// One past the `>` of the first `<head>` start tag.
+    head_end: Option<usize>,
+    /// One past the `>` of the first `<html>` start tag.
+    html_end: Option<usize>,
+}
+
+impl CharsetMarkup {
+    fn read(html: &str) -> Self {
+        let prescan = read_markup(html, MarkupReader::Prescan);
+        let tokenizer = read_markup(html, MarkupReader::Tokenizer);
+        let both = |tokenizer: &[(usize, usize)], prescan: &[(usize, usize)]| {
+            tokenizer
+                .iter()
+                .find(|tag| prescan.binary_search(tag).is_ok())
+                .copied()
+        };
+        let first_declaration =
+            both(&tokenizer.declarations, &prescan.declarations).map(|(start, _)| start);
+        let head_end = both(&tokenizer.heads, &prescan.heads).map(|(_, end)| end);
+        let html_end = both(&tokenizer.htmls, &prescan.htmls).map(|(_, end)| end);
+        let mut declarations = prescan.declarations;
+        declarations.extend(tokenizer.declarations);
+        declarations.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(declarations.len());
+        for (start, end) in declarations {
+            match merged.last_mut() {
+                Some(last) if start < last.1 => last.1 = last.1.max(end),
+                _ => merged.push((start, end)),
+            }
+        }
+        Self {
+            declarations: merged,
+            first_declaration,
+            head_end,
+            html_end,
+        }
+    }
+
+    /// `html` without the declarations, and where `at` in it is now.
+    fn strip(&self, html: &str, mut at: Option<usize>) -> (String, Option<usize>) {
+        let mut stripped = String::with_capacity(html.len());
+        let mut copied = 0;
+        let mut removed = 0;
+        let place = at;
+        for &(start, end) in &self.declarations {
+            stripped.push_str(&html[copied..start]);
+            copied = end;
+            if let Some(place) = place {
+                if end <= place {
+                    removed += end - start;
+                } else if start < place {
+                    // A tag made whole around the place: it goes, and the
+                    // place moves to where it started.
+                    removed += place - start;
+                }
+            }
+        }
+        stripped.push_str(&html[copied..]);
+        if let Some(place) = &mut at {
+            *place -= removed;
+        }
+        (stripped, at)
+    }
+}
+
+/// What one [`MarkupReader`] finds in a document: the charset declarations,
+/// and the `<head>` and `<html>` start tags, each as its byte range, in
+/// order. A tag counts only once its `>` is read: one the document leaves
+/// open is no tag to a browser.
+#[derive(Default)]
+struct MarkupRead {
+    declarations: Vec<(usize, usize)>,
+    heads: Vec<(usize, usize)>,
+    htmls: Vec<(usize, usize)>,
+}
+
+/// Walk `html` from tag to tag as `reader` does, never into a comment or,
+/// for the tokenizer, the text of a [`RAW_TEXT_ELEMENTS`] element, and
+/// never into another tag's attribute value.
+fn read_markup(html: &str, reader: MarkupReader) -> MarkupRead {
+    let b = html.as_bytes();
+    let mut read = MarkupRead::default();
+    let mut i = 0;
+    while let Some(off) = b[i..].iter().position(|&c| c == b'<') {
+        let start = i + off;
+        let rest = &b[start..];
+        if rest.starts_with(b"<!--") {
+            // A comment ends at the first `-->` whose dashes may be those
+            // that opened it (`<!-->`, `<!--->`), and for the tokenizer at
+            // `--!>` as well.
+            let dashes = find_ascii_ci(&html[start + 2..], "-->").map(|p| start + 2 + p + 3);
+            let bang = match reader {
+                MarkupReader::Tokenizer => {
+                    find_ascii_ci(&html[start + 4..], "--!>").map(|p| start + 4 + p + 4)
+                }
+                MarkupReader::Prescan => None,
+            };
+            i = dashes.into_iter().chain(bang).min().unwrap_or(b.len());
+            continue;
+        }
+        let end_tag = rest.get(1) == Some(&b'/');
+        let name_start = start + 1 + usize::from(end_tag);
+        if !b.get(name_start).is_some_and(u8::is_ascii_alphabetic) {
+            if matches!(rest.get(1), Some(b'!' | b'?' | b'/')) {
+                // A doctype, or what both readers skip as a bogus comment.
+                i = b[start..]
+                    .iter()
+                    .position(|&c| c == b'>')
+                    .map_or(b.len(), |p| start + p + 1);
+            } else {
+                i = start + 1; // a `<` that is text
+            }
+            continue;
+        }
+        let mut name_end = name_start;
+        while name_end < b.len()
+            && !is_html_whitespace(b[name_end])
+            && !matches!(b[name_end], b'/' | b'>')
+        {
+            name_end += 1;
+        }
+        let name = &html[name_start..name_end];
+        let (Some(end), declares) = read_tag_attrs(html, name_end) else {
+            break; // the tag runs to the end of the document
+        };
+        i = end;
+        if end_tag {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("meta") {
+            if declares {
+                read.declarations.push((start, end));
+            }
+        } else if name.eq_ignore_ascii_case("head") {
+            read.heads.push((start, end));
+        } else if name.eq_ignore_ascii_case("html") {
+            read.htmls.push((start, end));
+        } else if reader == MarkupReader::Tokenizer {
+            if name.eq_ignore_ascii_case("plaintext") {
+                break;
+            }
+            if RAW_TEXT_ELEMENTS
+                .iter()
+                .any(|raw| name.eq_ignore_ascii_case(raw))
+            {
+                i = raw_text_end(html, end, name);
+            }
+        }
+    }
+    read
+}
+
+/// Where the text of a raw-text element named `name` that starts at `i`
+/// ends: at its end tag, `</name` followed by whitespace, `/` or `>`, else
+/// at the end of the document.
+fn raw_text_end(html: &str, mut i: usize, name: &str) -> usize {
+    let b = html.as_bytes();
+    while let Some(off) = find_ascii_ci(&html[i..], "</") {
+        let at = i + off;
+        let after = at + 2 + name.len();
+        if b.len() >= after
+            && b[at + 2..after].eq_ignore_ascii_case(name.as_bytes())
+            && b.get(after)
+                .is_none_or(|&c| is_html_whitespace(c) || matches!(c, b'/' | b'>'))
+        {
+            return at;
+        }
+        i = at + 2;
+    }
+    b.len()
+}
+
+/// Walk the attributes of a tag from `i` (just past its name) as both
+/// readers do ([`scan_meta_attrs`] describes the states) and return the
+/// index one past its `>`, `None` when the document ends first, and whether
+/// it declares a charset: a `charset` attribute, or an `http-equiv` that
+/// reads `Content-Type`.
+fn read_tag_attrs(html: &str, mut i: usize) -> (Option<usize>, bool) {
+    let b = html.as_bytes();
+    let ws = is_html_whitespace;
+    let mut declares = false;
+    loop {
+        while i < b.len() && (ws(b[i]) || b[i] == b'/') {
+            i += 1;
+        }
+        match b.get(i) {
+            None => return (None, false),
+            Some(b'>') => return (Some(i + 1), declares),
+            _ => {}
+        }
+        let name_start = i;
+        i += 1;
+        while i < b.len() && !ws(b[i]) && !matches!(b[i], b'/' | b'>' | b'=') {
+            i += 1;
+        }
+        let name = &html[name_start..i];
+        while i < b.len() && ws(b[i]) {
+            i += 1;
+        }
+        if b.get(i) != Some(&b'=') {
+            continue;
+        }
+        i += 1;
+        while i < b.len() && ws(b[i]) {
+            i += 1;
+        }
+        let value = match b.get(i) {
+            Some(&q @ (b'"' | b'\'')) => {
+                let start = i + 1;
+                let Some(close) = b[start..].iter().position(|&c| c == q) else {
+                    return (None, false);
+                };
+                i = start + close + 1;
+                &html[start..start + close]
+            }
+            _ => {
+                let start = i;
+                while i < b.len() && !ws(b[i]) && b[i] != b'>' {
+                    i += 1;
+                }
+                &html[start..i]
+            }
+        };
+        declares |= name.eq_ignore_ascii_case("charset")
+            || (name.eq_ignore_ascii_case("http-equiv") && is_keyword(value, "content-type"));
+    }
 }
 
 /// Ensure an HTML string declares UTF-8 charset, where a browser reads it.
@@ -110,8 +355,18 @@ fn charset_meta_regex() -> &'static regex::Regex {
 /// If the browser honours that stale declaration, or defaults to latin-1 when
 /// none is declared, it misrenders non-ASCII characters. Every declaration of
 /// the mail is therefore dropped and one UTF-8 declaration written: in place
-/// of the mail's first, else right after its first `<head>`, else in a
-/// `<head>` after its `<html ...>` tag, else at the very start.
+/// of the mail's first one both readers read, else right after its first
+/// `<head>`, else in a `<head>` after its `<html ...>` tag, else at the very
+/// start, after a doctype.
+///
+/// A declaration is a `<meta>` tag either reader of the browser reads
+/// ([`MarkupReader`]) with a `charset` attribute or an `http-equiv` of
+/// `Content-Type`, in any order, case or quoting. One inside a comment both
+/// readers skip stays as it stands, and so does a `<head>` or `<html>` there
+/// or in an attribute value: neither is taken for the place to write the
+/// declaration, which would leave it unread. Removing a declaration joins
+/// the text around it, which can make a tag split around it whole, so the
+/// removal repeats, at most [`META_STRIP_PASSES`] times.
 ///
 /// A browser reads a declaration within the first [`CHARSET_PRESCAN_BYTES`]
 /// of the file only, and the sender chooses what stands before that place: a
@@ -121,32 +376,29 @@ fn charset_meta_regex() -> &'static regex::Regex {
 /// leave room for both, else ahead of it (PERSO-366). Rendered again, it
 /// stays where it is: the policy a previous render wrote ahead of it is not
 /// counted twice.
-///
-/// Offsets come from `find_ascii_ci` (valid in the text itself), never from a
-/// lowercased copy. The head-finding is spoofable via a `<head>` inside a
-/// comment or attribute value; for the charset the worst case is mojibake,
-/// not a security hole, so simplicity wins here (unlike `inject_csp_meta`).
 pub fn ensure_utf8_charset(html: &str) -> String {
     let meta = UTF8_META;
-    let charset = charset_meta_regex();
-    // The first declaration has nothing removed ahead of it, so its offset
-    // holds in the text without the declarations as well.
-    let first = charset.find(html).map(|found| found.start());
-    let html = charset.replace_all(html, "");
+    let mut html = std::borrow::Cow::Borrowed(html);
+    let mut markup = CharsetMarkup::read(&html);
+    let mut first = markup.first_declaration;
+    for _ in 0..META_STRIP_PASSES {
+        if markup.declarations.is_empty() {
+            break;
+        }
+        let (stripped, place) = markup.strip(&html, first);
+        (html, first) = (std::borrow::Cow::Owned(stripped), place);
+        markup = CharsetMarkup::read(&html);
+    }
 
     let wrapped = format!("<head>{meta}</head>");
     let (insert, tag) = if let Some(at) = first {
         (at, meta)
-    } else if let Some(pos) = find_ascii_ci(&html, "<head>") {
-        (pos + "<head>".len(), meta)
-    } else if let Some(tag_end) =
-        find_ascii_ci(&html, "<html").and_then(|pos| html[pos..].find('>').map(|i| pos + i + 1))
-    {
-        (tag_end, wrapped.as_str())
+    } else if let Some(at) = markup.head_end {
+        (at, meta)
+    } else if let Some(at) = markup.html_end {
+        (at, wrapped.as_str())
     } else {
-        // No <head>, and either no <html> or an unclosed one (in which case
-        // the browser consumes the rest as attributes and renders nothing).
-        (0, meta)
+        (document_start(&html), meta)
     };
 
     // Where the declaration ends once `inject_csp_meta` has removed every
@@ -574,8 +826,14 @@ fn scan_meta_attrs(html: &str, mut i: usize, memo: &mut MetaScanMemo) -> (usize,
 /// and each of those tags has an unquoted value of its own that ends at the
 /// same place, so decoding each of them whole costs the square of the size.
 fn is_refresh(value: &str) -> bool {
+    is_keyword(value, "refresh")
+}
+
+/// Whether an attribute value is `keyword` as a browser reads it, the way
+/// [`is_refresh`] reads it.
+fn is_keyword(value: &str, keyword: &str) -> bool {
     let mut chars = decoded_chars(value).skip_while(|c| c.is_whitespace());
-    "refresh".chars().all(|keyword| {
+    keyword.chars().all(|keyword| {
         chars
             .next()
             .is_some_and(|c| c.eq_ignore_ascii_case(&keyword))
@@ -4918,6 +5176,84 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         assert!(
             result.starts_with(&format!("<!DOCTYPE html>{UTF8_DECLARATION}<!--")),
             "{result}"
+        );
+    }
+
+    /// A declaration, a `<head>` or an `<html>` the browser does not read as
+    /// a tag, inside a comment or an attribute value, is left as it stands
+    /// and takes neither the mail's real declaration with it nor the UTF-8
+    /// one into it; a declaration either of the browser's readers takes for
+    /// a tag goes (PERSO-366).
+    #[test]
+    fn test_ensure_utf8_charset_reads_only_the_tags_a_browser_reads() {
+        let cases = [
+            // A commented-out declaration ahead of the real one.
+            (
+                r#"<!-- <meta charset=windows-1252> --><html><head><meta charset="utf-8"></head><body>Grüße</body></html>"#,
+                r#"<!-- <meta charset=windows-1252> --><html><head><meta charset="UTF-8"></head><body>Grüße</body></html>"#,
+            ),
+            // A commented-out `<head>`, and a declaration in title text,
+            // which the encoding prescan reads.
+            (
+                "<!-- <head> --><html><head><title><meta charset=x></title></head><body>Grüße</body></html>",
+                r#"<!-- <head> --><html><head><meta charset="UTF-8"><title></title></head><body>Grüße</body></html>"#,
+            ),
+            // A `<!--` in style text is no comment to the tokenizer, which
+            // reads the declaration after `</style>`.
+            (
+                "<html><head><style><!-- </style><meta charset=windows-1252> --></style></head><body>Grüße</body></html>",
+                r#"<html><head><meta charset="UTF-8"><style><!-- </style> --></style></head><body>Grüße</body></html>"#,
+            ),
+            // No `<head>`, one inside an attribute value.
+            (
+                r#"<html data-x="<head>"><body>Grüße</body></html>"#,
+                r#"<html data-x="<head>"><head><meta charset="UTF-8"></head><body>Grüße</body></html>"#,
+            ),
+            // No `<head>` and no `<html>`, one inside a comment.
+            (
+                "<!-- <head> --><p>Grüße</p>",
+                r#"<meta charset="UTF-8"><!-- <head> --><p>Grüße</p>"#,
+            ),
+            // A doctype stays first; the commented declaration stays text.
+            (
+                "<!DOCTYPE html><!-- <meta charset=windows-1252> --><p>Grüße</p>",
+                r#"<!DOCTYPE html><meta charset="UTF-8"><!-- <meta charset=windows-1252> --><p>Grüße</p>"#,
+            ),
+        ];
+        for (mail, expected) in cases {
+            assert_eq!(ensure_utf8_charset(mail), expected, "{mail}");
+            assert_eq!(ensure_utf8_charset(expected), expected, "{mail}");
+        }
+    }
+
+    /// A declaration counts whatever the order, case or quoting of its
+    /// attributes and whatever else it carries, as a browser reads it
+    /// (PERSO-366).
+    #[test]
+    fn test_ensure_utf8_charset_drops_a_declaration_in_any_attribute_order() {
+        let declarations = [
+            r#"<meta content="text/html; charset=windows-1252" http-equiv="Content-Type">"#,
+            "<META CONTENT='text/html; charset=iso-8859-1' HTTP-EQUIV='CONTENT-TYPE' />",
+            "<meta http-equiv=content-type content=text/html;charset=iso-8859-1>",
+            r#"<meta name="x" charset="iso-8859-1">"#,
+            "<meta\ncharset=iso-8859-1\n/>",
+            r#"<meta http-equiv="&#67;ontent-Type" content="text/html; charset=iso-8859-1">"#,
+        ];
+        for declaration in declarations {
+            let mail = format!(
+                "<html><head>{declaration}<title>t</title></head><body>Grüße</body></html>"
+            );
+            assert_eq!(
+                ensure_utf8_charset(&mail),
+                r#"<html><head><meta charset="UTF-8"><title>t</title></head><body>Grüße</body></html>"#,
+                "{declaration}"
+            );
+        }
+        // A meta that declares nothing stays.
+        let mail = r#"<html><head><meta name="viewport" content="width=device-width"><meta http-equiv="X-UA-Compatible" content="IE=edge"></head></html>"#;
+        assert_eq!(
+            ensure_utf8_charset(mail),
+            r#"<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width"><meta http-equiv="X-UA-Compatible" content="IE=edge"></head></html>"#
         );
     }
 
