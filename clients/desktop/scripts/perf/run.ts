@@ -15,7 +15,7 @@ import { cpus, hostname, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
 import { bundleMetrics } from "./bundle-size.ts";
 import { launch, Page, type Cdp } from "./cdp.ts";
-import { NOISY } from "./noisy.ts";
+import { noisyReason } from "./noisy.ts";
 import { serve } from "./serve.ts";
 import { sampled, single, type Metric, type Result } from "./stats.ts";
 
@@ -179,6 +179,55 @@ async function gesture(page: Page, arm: Record<string, unknown>, press: () => Pr
 
 const ms = (a: number | null, b: number | null) => (a === null || b === null ? null : b - a);
 
+/**
+ * A fixed workload of the same kinds as the app's (building rows, style
+ * recalc and layout over them, sorting and JSON), in milliseconds. On a
+ * shared host the CPU share a run gets moves every time by up to 2x, so
+ * `perf:compare` rescales the timings of two results by the ratio of their
+ * calibration medians; the workload never changes, so neither does its
+ * expected time.
+ */
+const CALIBRATION = `(() => {
+  const style = document.createElement("style");
+  style.textContent = ".c0 .r { padding: 1px 4px; } .c1 .r { padding: 2px 3px; } .r b { font-weight: 600; }";
+  document.head.appendChild(style);
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const t0 = performance.now();
+  let h = 0;
+  for (let i = 0; i < 3000; i++) {
+    const r = document.createElement("div");
+    r.className = "r";
+    r.innerHTML = "<span>Sender " + i + "</span><b>Subject " + ((i * 7) % 113) + "</b><i>" + i + "</i>";
+    root.appendChild(r);
+  }
+  for (let k = 0; k < 20; k++) {
+    root.className = "c" + (k % 2);
+    root.style.width = 600 + k + "px";
+    h += root.offsetHeight;
+  }
+  const a = [];
+  for (let i = 0; i < 200000; i++) a.push((i * 2654435761) % 1000003);
+  a.sort((x, y) => x - y);
+  h += JSON.parse(JSON.stringify(a.slice(0, 50000))).length;
+  const t = performance.now() - t0;
+  root.remove();
+  style.remove();
+  return h > 0 ? t : -1;
+})()`;
+
+/** The median of three calibration passes, in a page of its own so the app page's counters stay clean. */
+async function calibrate(cdp: Cdp): Promise<number> {
+  const page = await Page.open(cdp, WIDTH, HEIGHT);
+  try {
+    const t: number[] = [];
+    for (let i = 0; i < 3; i++) t.push(await page.eval<number>(CALIBRATION));
+    return t.sort((x, y) => x - y)[1];
+  } finally {
+    await page.close();
+  }
+}
+
 type Ctx = { cdp: Cdp; url: string; browserPid: number; details: Record<string, unknown>; failures: Result["failures"] };
 
 async function oneRun(
@@ -189,6 +238,7 @@ async function oneRun(
   acc: Acc,
   commands: Tallies,
 ): Promise<void> {
+  acc.add("calibration", "ms", await calibrate(ctx.cdp));
   const page = await Page.open(ctx.cdp, WIDTH, HEIGHT);
   let crashed: Error | null = null;
   const offCrash = ctx.cdp.on("Inspector.targetCrashed", (_p, sid) => {
@@ -277,6 +327,8 @@ async function oneRun(
       await page.eval("__perf.settle()");
     }
     acc.add("final.dom_nodes", "count", await page.eval<number>("__perf.domNodes()"));
+    // Again at the end, as the host's load may have changed over the page's gestures.
+    acc.add("calibration", "ms", await calibrate(ctx.cdp));
   } finally {
     offCrash();
     await page.close();
@@ -444,7 +496,7 @@ async function main(): Promise<void> {
   }
 
   for (const m of metrics) {
-    const why = NOISY.find(([re]) => re.test(m.name))?.[1];
+    const why = noisyReason(m);
     if (why) m.noisy = why;
   }
   details.bundle_chunks = bundle.chunks;

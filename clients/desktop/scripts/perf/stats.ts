@@ -41,3 +41,15 @@ export function single(name: string, scale: number | null, unit: string, value: 
 export const headline = (m: Metric): number => ("p50" in m ? m.p50 : m.value);
 
 export const metricKey = (m: { name: string; scale: number | null }) => `${m.name}@${m.scale ?? "-"}`;
+
+/**
+ * A timing in units of the run's calibration workload at the same scale
+ * (`calibration`, see run.ts), which takes out the CPU share the host gave
+ * the run; null for a metric that is not a timing or a result without the
+ * calibration.
+ */
+export function calibrated(r: Result, m: Metric): number | null {
+  if (m.unit !== "ms" || m.name === "calibration") return null;
+  const cal = r.metrics.find((c) => c.name === "calibration" && c.scale === m.scale);
+  return cal && headline(cal) > 0 ? headline(m) / headline(cal) : null;
+}
