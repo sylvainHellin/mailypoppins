@@ -29,7 +29,7 @@
 //! inside the 0700 runtime directory, and the next materialisation clears them.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -260,7 +260,7 @@ pub fn handle_dir(id: &HandleId) -> PathBuf {
 /// Remove one handle's directory, tolerating a directory that is already gone.
 pub fn remove_handle_dir(id: &HandleId) {
     let dir = handle_dir(id);
-    match std::fs::remove_dir_all(&dir) {
+    match remove_tree(&dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => warn!("[daemon] could not remove {}: {e}", dir.display()),
@@ -277,13 +277,53 @@ pub fn remove_handle_dir(id: &HandleId) {
 /// removes can still belong to anyone.
 pub fn remove_leftover_handles() {
     let dir = super::runtime::runtime_dir().join(HANDLES_DIR);
-    match std::fs::remove_dir_all(&dir) {
+    match remove_tree(&dir) {
         Ok(()) => info!(
             "[daemon] removed the handles a previous daemon left in {}",
             dir.display()
         ),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => warn!("[daemon] could not remove {}: {e}", dir.display()),
+    }
+}
+
+/// Remove `dir` and everything under it, read-only folders included.
+///
+/// The daemon writes its handle directories 0700, but what lands in them is
+/// the user's: an archive unpacked beside the attachment it came in can leave
+/// a 0555 folder, whose entries no `remove_dir_all` may unlink, and every
+/// daemon start then warned that it could not remove `runtime/handles`
+/// (PERSO-372). On a refusal the tree's folders are made writable for their
+/// owner and the removal runs once more.
+fn remove_tree(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            make_folders_writable(dir);
+            std::fs::remove_dir_all(dir)
+        }
+        other => other,
+    }
+}
+
+/// Give the owner full rights on `dir` and every folder under it, following
+/// no symbolic link, so nothing outside the tree changes; a folder that cannot
+/// be changed is left for the removal to report.
+fn make_folders_writable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return;
+    };
+    if !meta.is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode() | 0o700;
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode));
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        make_folders_writable(&entry.path());
     }
 }
 
@@ -327,6 +367,32 @@ mod tests {
         reap(&table, now);
         assert!(!table.release(&dead.id), "the expired one was collected");
         assert!(table.release(&live.id), "the live one was not");
+    }
+
+    /// A handle directory holding a read-only folder with a file in it, as an
+    /// archive unpacked beside the attachment it came in leaves, is removed
+    /// all the same, where every daemon start warned that it could not remove
+    /// `runtime/handles` (PERSO-372).
+    #[test]
+    fn a_read_only_folder_inside_a_handle_directory_is_removed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("a temporary root");
+        let handles = tmp.path().join(HANDLES_DIR);
+        let folder = handles.join("277d6acb").join("Jury Session 1");
+        std::fs::create_dir_all(&folder).expect("the folder");
+        std::fs::write(folder.join("notes.txt"), b"unpacked").expect("a file in it");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))
+            .expect("a read-only folder");
+
+        let removed = remove_tree(&handles);
+        if handles.exists() {
+            // Leave nothing the temporary directory cannot remove either.
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))
+                .expect("the folder as it was");
+        }
+        removed.expect("the tree is removed");
+        assert!(!handles.exists(), "nothing is left");
     }
 
     /// A zero or negative override is the default rather than a table whose
