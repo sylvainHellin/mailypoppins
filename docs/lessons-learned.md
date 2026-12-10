@@ -4241,3 +4241,10 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A test of a race window needs its hook inside the window. The first test saved through a hook that fired before the rename, where the old code's first check already caught the save, so it passed on the old logic too; only a second seam after the take, ported into the old code for one run (`the save is lost: ["Local text"]`), showed the window closed.
 - A file a crash leaves taken aside is the user's text: the reconcile's start puts it back when the name is free, keeps it as a conflict copy when another file holds the name, and drops it only when that file has the same bytes.
 - Lineage that has to survive a store rebuild lives in the draft's frontmatter (`replaces:`), not in the store; it travels in the carrier on IMAP and Graph and is never written into the sent message.
+
+## A test that shares process-wide state needs its own key, and a silence test must start after the bootstrap (2026-12-10, PERSO-402, PERSO-405, PERSO-406, PERSO-403)
+
+- The TUI's uid index is process-wide and keyed by account and mailbox: a remove-delta test that lists a shared account can have its uid table replaced by another test's listing mid-test. Give such a test an account of its own.
+- The drafts watcher announces the drafts already on disk a poll and a debounce after it starts; a test asserting silence waits for that announcement first, or it catches the bootstrap and flakes.
+- Concurrent saves in the login gate wait for the lock instead of racing the file; a save kept waiting gives up until the retry rather than dropping a row.
+- A border hint and the key dispatcher must read the same source (`app.text_input()`), or an overlay over an armed prompt shows keys that do nothing; a golden frame with the overlay open catches the divergence.
