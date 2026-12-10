@@ -5,7 +5,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
-import { closeNote, mock } from "@/test/tauri-mock";
+import { closeNote, invoke, mock } from "@/test/tauri-mock";
 import { GUI_ENTRIES, paletteEntries } from "@/keymap/catalog";
 import { terms } from "@/test/xterm-fake";
 
@@ -194,6 +194,27 @@ describe("the notes list and the hand-off", () => {
     const back = await screen.findByRole("dialog", { name: "Notes" });
     await waitFor(() => expect(within(back).getAllByRole("option")).toHaveLength(1));
     expect(callsOf("note_set").slice(-1)[0]).toEqual({ params: { account: "work", text: "Invite the team to the offsite" } });
+  });
+
+  it("a reopened list names the presets at once, while the daemon's presets are read again", async () => {
+    const { user, list } = await withNotes();
+    await waitFor(() => expect(list).toHaveTextContent("Summarize"));
+    await user.keyboard("q");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Notes" })).toBeNull());
+    // The second read of the presets does not answer: the labels shown are
+    // the ones the last opening read, not the bare keys.
+    const real = invoke.getMockImplementation()!;
+    invoke.mockImplementation((cmd, args) => (cmd === "note_presets" ? new Promise(() => {}) : real(cmd, args)));
+    try {
+      await user.keyboard("N");
+      const again = await screen.findByRole("dialog", { name: "Notes" });
+      const rows = within(again).getByRole("listbox", { name: "Notes" });
+      expect(rows).toHaveTextContent("Summarize");
+      expect(rows).toHaveTextContent("Review");
+      expect(rows).not.toHaveTextContent("Preset s");
+    } finally {
+      invoke.mockImplementation(real);
+    }
   });
 
   it("e edits the cursor note, Enter opens its mail, and y copies the batch prompt", async () => {

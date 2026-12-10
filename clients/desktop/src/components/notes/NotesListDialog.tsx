@@ -18,6 +18,9 @@ import type { Note, NotePreset } from "@/protocol/types";
 
 export type NotesListDialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
 
+/** The presets the daemon last listed, the labels a new opening starts with. */
+let lastPresets: NotePreset[] = [];
+
 /** Where the cursor goes when `id` leaves `notes`: the next row, else the one before. */
 export function cursorAfterDrop(notes: readonly Note[], id: string): string | null {
   const at = notes.findIndex((n) => n.id === id);
@@ -39,14 +42,16 @@ export function NotesListDialog({ open, onOpenChange }: NotesListDialogProps) {
   const data = loadable.data;
   const notes = data ?? [];
   const [cursor, setCursor] = useState<string | null>(null);
-  const [presets, setPresets] = useState<NotePreset[]>([]);
+  const [presets, setPresets] = useState<NotePreset[]>(lastPresets);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const latest = useRef({ cursor, notes, busy, state });
   latest.current = { cursor, notes, busy, state };
 
-  // A new opening starts on the first row, with the labels of the presets.
+  // A new opening starts on the first row, with the labels of the presets:
+  // the last opening's at once (the closed list is unmounted, lazy.tsx),
+  // then the daemon's, read again.
   useEffect(() => {
     setCursor(latest.current.notes[0]?.id ?? null);
     setBusy(false);
@@ -55,7 +60,10 @@ export function NotesListDialog({ open, onOpenChange }: NotesListDialogProps) {
     let live = true;
     cmd
       .notePresets()
-      .then((p) => live && setPresets(p.presets))
+      .then((p) => {
+        lastPresets = p.presets;
+        if (live) setPresets(p.presets);
+      })
       .catch(() => {});
     return () => {
       live = false;
