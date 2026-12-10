@@ -2640,6 +2640,101 @@ mod counts {
         Ok(())
     }
 
+    /// Flag toggles of one row, each queued (`settle: false`, no server).
+    const FLAG_CHANGES: u64 = 20;
+    /// How long a watcher hears nothing before its events are all in: the
+    /// counts events come from a debounced pass after the write.
+    const EVENTS_QUIET: Duration = Duration::from_millis(1500);
+
+    /// What a flag change costs on its write path and what it tells another
+    /// client (D3b, design U3): `message.set_flag` on one row, toggled
+    /// [`FLAG_CHANGES`] times, with its store opens, prepares and latency per
+    /// call, and the bytes of every `state.event` a second, bootstrapped
+    /// client hears, per change.
+    fn flag_changes(wire: &mut Wire, paths: &Paths, metrics: &mut Vec<Metric>) -> Result<()> {
+        let mut watcher = Wire::open(&paths.socket(), paths)?;
+        if let Err(e) = watcher.call("state.bootstrap", json!({}))?.result {
+            bail!("state.bootstrap refused: {e}");
+        }
+        let heard = |watcher: &mut Wire| -> Result<(u64, BTreeMap<String, u64>)> {
+            watcher.writer.set_read_timeout(Some(EVENTS_QUIET))?;
+            let (mut bytes, mut kinds) = (0, BTreeMap::new());
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match watcher.reader.read_until(b'\n', &mut buf) {
+                    Ok(0) => bail!("the daemon closed the watcher"),
+                    Ok(n) => {
+                        let frame: Value = serde_json::from_slice(&buf)?;
+                        if frame["method"] == "state.event" {
+                            bytes += n as u64;
+                            let kind = frame["params"]["kind"].as_str().unwrap_or("?");
+                            *kinds.entry(kind.to_string()).or_insert(0) += 1;
+                        }
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        break
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            watcher
+                .writer
+                .set_read_timeout(Some(Duration::from_secs(120)))?;
+            Ok((bytes, kinds))
+        };
+        heard(&mut watcher)?;
+        let toggle = |wire: &mut Wire, i: u64| -> Result<Answer> {
+            let answer = wire.call(
+                "message.set_flag",
+                json!({"account": "alpha", "id": "Bulk/16", "flagged": i % 2 == 0, "settle": false}),
+            )?;
+            if let Err(e) = &answer.result {
+                bail!("message.set_flag refused: {e}");
+            }
+            Ok(answer)
+        };
+        // Two warm calls, which leave the row as it was.
+        toggle(wire, 0)?;
+        toggle(wire, 1)?;
+        heard(&mut watcher)?;
+        let before = counters::snapshot();
+        let mut latency = Vec::new();
+        for i in 0..FLAG_CHANGES {
+            latency.push(ms(toggle(wire, i)?.elapsed));
+        }
+        let delta = counters::snapshot().since(&before);
+        report_sites("message.set_flag", &delta);
+        let (bytes, kinds) = heard(&mut watcher)?;
+        eprintln!("[perfbench counts] the watcher heard {kinds:?} ({bytes} bytes) over {FLAG_CHANGES} flag changes");
+        let per = |n: u64| n as f64 / FLAG_CHANGES as f64;
+        metrics.push(value(
+            "counts.message.set_flag.store_opens",
+            "",
+            "opens",
+            per(delta.opens),
+        ));
+        metrics.push(value(
+            "counts.message.set_flag.prepares",
+            "",
+            "stmts",
+            per(delta.prepares),
+        ));
+        metrics.push(dist("counts.message.set_flag", "", "ms", &latency));
+        metrics.push(value(
+            "event.bytes_per_flag_change",
+            "",
+            "bytes",
+            per(bytes),
+        ));
+        Ok(())
+    }
+
     pub fn main() -> Result<()> {
         if !counters::COUNTING {
             bail!("this build cannot count: mp-core's test-support is off");
@@ -2727,6 +2822,7 @@ mod counts {
             metrics.push(per_call(case.label, "store_opens", "opens", delta.opens));
             metrics.push(per_call(case.label, "prepares", "stmts", delta.prepares));
         }
+        flag_changes(&mut wire, &paths, &mut metrics)?;
         let (all, main) = store_fds(std::process::id(), &paths)?;
         eprintln!("[perfbench counts] store descriptors before the parallel rounds: {all} ({main} on the databases)");
         let before = counters::snapshot();
