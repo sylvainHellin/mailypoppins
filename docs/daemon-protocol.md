@@ -1284,17 +1284,16 @@ message.list_window {account, mailbox, view?, anchor, before?, after?}
     "from": "Ivana <ivana@example.com>",
     "to": "alice@example.com",
     "subject": "Re: Obermeyer Center steering meeting",
-    "date_sort": "2026-07-02T11:57:30",
     "date_display": "Thu, 2 Jul 2026 13:57:30 +0200",
-    "flags": {"seen": true, "answered": true, "forwarded": false, "flagged": false},
-    "has_attachments": false,
-    "is_invite": false
+    "flags": {"seen": true, "answered": true}
   }, {"id": 3140, "...": "..."}]
 }
 ```
 
 The answer is `mp_protocol::listing::MessageListWindow` and the request `MessageListWindowParams`; the fixtures `message.list_window.{request,response}.json` hold both in full.
 `account` and `mailbox` are refused as `message.list` refuses them, and the answer echoes the resolved mailbox id.
+An account that is not configured is `-32005` (`account_unknown`), "no account named <name> is configured", with `data: {"account": name}`; a configured account without a store to read is `-32006` (`account_not_ready`) with `data: {"account", "state"}`.
+A mailbox that is not one of the account's listable mailboxes (the sidebar's, Drafts excepted) is `-32602`, "'<mailbox>' is not a mailbox of <account> (known: ...)", naming every mailbox it could have been.
 
 The rows are a slice of `message.list`'s order, `date_sort DESC, id DESC`.
 `anchor` names a gap between two rows: `before` rows are read above it and `after` rows below it, so the row just below the gap, the anchor's own row when it names one, is `rows[anchor_index]`.
@@ -1302,7 +1301,7 @@ It is an object with exactly one of these members:
 
 - `{"edge": "start"}` is the top and `{"edge": "end"}` the bottom.
 - `{"id": i64, "ord"?: [i64, i64]}` is just above row `id`, a `ListRow.id` of an earlier answer. When the mailbox no longer holds that row, the gap is the place `ord` names, the `ord` the row had, so a view stays where the row was; without `ord` it is the top.
-- `{"date": "YYYY-MM-DD"}` is just above the newest row stamped at or before the last second of that UTC day. Rows stored without a stamp sort below every dated row, so a day before every dated row puts the gap above them rather than at the end.
+- `{"date": "YYYY-MM-DD"}` is just above the newest row whose `ord[0]` is at or before the last second of that day in UTC, `23:59:59Z`. The day is a UTC day, the one `message.list`'s `date_sort` text starts with; a client that means a day of its own time zone converts it first. Rows stored without a stamp sort below every dated row, so a day before every dated row puts the gap above them rather than at the end.
 - `{"position": u64}` is just above the row at that index of the order; a position at or past `total` is the end.
 - `{"after": cursor}` and `{"before": cursor}` hand back a cursor of an earlier answer. Both spellings name the same gap; the request's own `before` and `after` say which way to read.
 
@@ -1320,17 +1319,31 @@ A cursor of another account or mailbox, one that does not decode, an empty one o
 `position` is the index of `rows[0]` in the order, or of the anchor's gap when no row was read, so the rows are entries `position` to `position + rows.len() - 1` of the whole listing.
 `at_start` says nothing is above `rows[0]` and `at_end` that nothing is below the last row.
 `as_of` is the daemon's state revision, the one `state.event` carries, read before the rows: a change whose event is at or below it is in the rows.
-A change whose event is above it may be in them as well, since the store is read after the revision, so a client that applies such an event to a window applies it as a repeat-safe edit.
+A change whose event is above it may be in them as well, since the store is read after the revision.
+A client holding a window therefore drops every event at or below `as_of` and applies every later one as a repeat-safe edit: an insert of a row it holds is an update, a removal of a row it lacks is nothing.
 There is no `filtered_total` yet: the answer windows the whole mailbox, and `total` is the count of the rows the cursors walk.
 
-A row is `mp_protocol::listing::ListRow`: `message.list`'s row without `message_id`, `cc`, `reply_to`, `bcc` and `selector`, which only a reading pane shows, and with `key` and `ord`.
+Every number of the answer is an integer a double holds exactly (at most `2^53` in magnitude), so a JavaScript client reads it and sends it back unchanged: `id` is a store rowid, `uid` a server uid, `total`, `position` and `anchor_index` are counts, `as_of` a revision counter, and `ord` is bounded as below.
+Only a store edited by hand to hold a rowid above `2^53` breaks this.
+
+A row is `mp_protocol::listing::ListRow`: `message.list`'s row without `message_id`, `cc`, `reply_to`, `bcc`, `selector` and `date_sort`, with `key` and `ord`, and with every member that is `false` or absent left out.
+The members a row always carries are `id`, `uid`, `key`, `ord`, `from`, `to`, `subject`, `date_display` and `flags`; `from`, `to`, `subject` and `date_display` are `""` when the message carried no such header.
+`id` is as `message.list`'s, a row key for this store and session; `uid` is the server's uid of the message within the mailbox.
 `key` is the last segment of the row's selector, already percent-encoded, with the `/<uid>` of a row whose mailbox holds a twin under the same `Message-ID` (PERSO-244).
 The row's selector is the answer's `selector_prefix` followed by its `key`; a client joins the two daemon-issued parts and nothing else, and still never builds a selector from a `Message-ID` of its own.
-`ord` is the row's place in the order, `[date, id]`: the integer stamp the mailbox sorts by, or `-9007199254740992` (`-2^53`) for a row stored without one, and the row id.
-A row is above another when its `ord` is the greater pair, compared member by member; `date_sort` is the text to show and not the order, since a leap-second date sorts below the `:59` of the same minute although its text is the greater.
-`note` is as `message.list`'s.
+The twins that decide a `key` are read from the whole mailbox just after the rows, outside the rows' snapshot, as a `message.list` with a limit reads them, so a twin stored between the two reads can already shape a `key`.
+`ord` is the row's place in the order, `[date, id]`: the integer stamp the mailbox sorts by and the row id.
+A row is above another when its `ord` is the greater pair, compared member by member.
+`ord[0]` is the `Date:` header's instant in unix seconds, UTC, the instant `message.list`'s `date_sort` spells; a client shows the date by formatting `ord[0]` in its own time zone.
+Two values carry no date to show: `0`, a `Date:` header the daemon could not parse (for which `message.list`'s `date_sort` is `""`), and `-9007199254740992` (`-2^53`, `mp_protocol::listing::ORD_UNDATED`), a row stored without a stamp, which sorts below every dated row; a client that wants a date for such a row parses `date_display`.
+A `Date:` header with a leap second (`23:59:60`) is stamped on the second before it, so its `ord[0]` reads one second earlier than its header.
+`date_display` is the `Date:` header as the store holds it, `""` when the message carried none.
+`flags` holds the axes `seen`, `answered`, `forwarded` and `flagged`, each only when set, so a row with no flag set carries `{}` and an absent axis is `false`.
+`has_attachments` and `is_invite` are sent only when `true`, and `note` only when the message has one, as `message.list`'s `note`; an absent member reads as `false` or no note.
+The `list.patch` events a later build publishes for windows carry their rows in this same `ListRow` shape.
 
-`filter` and `view: "conversations"` are `-32602`, each refusal naming the member, until the daemon serves them; `view` is `"messages"` when absent.
+`filter` is `-32602`, naming the member: this build windows a whole mailbox.
+`view` is `"messages"` when absent, and `view: "conversations"` is `-32602` naming the view; a window of conversations is a method of its own, not a view of this one.
 Every other member is refused as an unknown parameter.
 
 ### The streamed listing
