@@ -164,8 +164,8 @@
 //! - **A pooled connection returns to the pool on drop**, and the pool hands
 //!   out exactly `size` of them, clamped to at least 1.
 //! - **`DEFAULT_READ_POOL_SIZE` is 4**, the number
-//!   `docs/baselines/decisions/read-pool.md` settled on once every daemon
-//!   read used the pool, and the writer connection is not one of them.
+//!   `docs/baselines/decisions/read-pool.md` settled on for the read methods
+//!   that use the pool, and the writer connection is not one of them.
 //! - **The socket-level surface for the environment opt-in is
 //!   `mp daemon status --json`**, whose `accounts` array is already documented
 //!   in `tests/daemon_lifecycle.rs` as
