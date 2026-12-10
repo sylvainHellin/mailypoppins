@@ -782,6 +782,10 @@ pub struct PreviewBody {
     /// the whole body; one at a time, so a held key reads the row it stops
     /// on rather than every row it passes.
     in_flight: Option<(BodyKey, bool)>,
+    /// Whether the reader shows the quoted runs in full (PERSO-429). Each
+    /// message opens with them folded: the flag drops when the key moves to
+    /// another message, and holds across a re-read of the same one.
+    quotes_open: bool,
 }
 
 /// The recipients of an expanded conversation member, as the headers pane
@@ -802,6 +806,18 @@ impl PreviewBody {
     /// wrapped-line memo pairs this with the pane width to detect a rebuild.
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch
+    }
+
+    /// Whether the reader shows the quoted runs of this body in full.
+    pub(crate) fn quotes_open(&self) -> bool {
+        self.quotes_open
+    }
+
+    /// Unfold every quoted run of this body, or fold them again, bumping the
+    /// content stamp so the reader re-wraps.
+    pub(crate) fn toggle_quotes(&mut self) {
+        self.quotes_open = !self.quotes_open;
+        self.epoch = self.epoch.wrapping_add(1);
     }
 
     /// True when the memo already answers for `key`.
@@ -855,6 +871,13 @@ impl PreviewBody {
     ) {
         if self.key != key || self.text != text || self.truncated != truncated {
             self.epoch = self.epoch.wrapping_add(1);
+        }
+        let same_message = match (&self.key, &key) {
+            (Some((a, e, _)), Some((b, f, _))) => (a, e) == (b, f),
+            _ => false,
+        };
+        if !same_message {
+            self.quotes_open = false;
         }
         self.key = key;
         self.text = text;

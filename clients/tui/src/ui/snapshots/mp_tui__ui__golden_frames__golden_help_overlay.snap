@@ -40,7 +40,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 34 |│        Switch to Calendar view                                                                        Space a        │
 35 |│        message (list, headers, body) ────────────────────────────────────────────────────────────────────────        │
 36 |│        Next / previous message                                                                          J / K        │
-37 |╰────                                                                                                  1-33/157    ────╯
+37 |╰────                                                                                                  1-33/158    ────╯
 38 |
 39 |  HELP                                                                                j/k Scroll  / Filter  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==

@@ -24,7 +24,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 18 |    New draft                                                             cn
 19 |    Manage signatures                                                     cs
 20 |    Go to mailboxes (sidebar)                                             gm
-21 |                                                                    1-17/157
+21 |                                                                    1-17/158
 22 |
 23 |  HELP                                        j/k Scroll  / Filter  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==

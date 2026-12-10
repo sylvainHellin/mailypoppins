@@ -171,8 +171,11 @@ pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
         // Drop the signature sentinel comments (#0106) so they never show in
         // the preview; `wrap_and_style_body` draws the quote marker as a rule.
         let body = mp_core::draft::strip_signature_sentinels(app.preview_body.text());
-        let lines = wrap_and_style_body(&body, rest.width as usize);
+        let lines = wrap_and_style_body(&body, rest.width as usize, app.preview_body.quotes_open());
         app.preview_lines.fill(epoch, rest.width, lines);
+        if let Some(row) = app.preview_lines.take_place() {
+            app.preview_scroll = u16::try_from(row).unwrap_or(u16::MAX);
+        }
     }
 
     // Render just the scrolled window. The lines are pre-wrapped (one `Line`
@@ -231,6 +234,11 @@ pub(crate) struct PreviewLinesCache {
     epoch: u64,
     width: u16,
     lines: Vec<Line<'static>>,
+    /// The body line each row came from ([`WrappedBody`]).
+    sources: Vec<usize>,
+    /// The body line the top row showed when the quoted runs were folded or
+    /// unfolded (PERSO-429), kept until the refill puts the scroll back on it.
+    anchor: Option<usize>,
 }
 
 impl PreviewLinesCache {
@@ -241,10 +249,31 @@ impl PreviewLinesCache {
     }
 
     /// Replace the cached product wholesale.
-    fn fill(&mut self, epoch: u64, width: u16, lines: Vec<Line<'static>>) {
+    fn fill(&mut self, epoch: u64, width: u16, body: WrappedBody) {
         self.epoch = epoch;
         self.width = width;
-        self.lines = lines;
+        self.lines = body.lines;
+        self.sources = body.sources;
+    }
+
+    /// Note the body line the row `scroll` shows, so the next refill can
+    /// scroll back to it: the quoted runs are about to fold or unfold and
+    /// every row below a run moves.
+    pub(crate) fn keep_place(&mut self, scroll: usize) {
+        self.anchor = self
+            .sources
+            .get(scroll.min(self.sources.len().saturating_sub(1)))
+            .copied();
+    }
+
+    /// The scroll that shows the kept body line at the top, taken once: the
+    /// first row of the last line at or above it, which is the fold row when
+    /// the line went into a folded run.
+    fn take_place(&mut self) -> Option<usize> {
+        let line = self.anchor.take()?;
+        let after = self.sources.partition_point(|&s| s <= line);
+        let source = *self.sources.get(after.checked_sub(1)?)?;
+        Some(self.sources.partition_point(|&s| s < source))
     }
 
     /// The `height` rows starting at `scroll`, cloned. The lines are
@@ -742,165 +771,288 @@ fn parse_list_item(line: &str) -> Option<(String, &str)> {
     None
 }
 
-fn wrap_and_style_body(body: &str, width: usize) -> Vec<Line<'static>> {
-    let mut result: Vec<Line> = Vec::new();
-    let mut in_code_block = false;
+/// The fewest `>` lines a quoted run needs before the reader folds it.
+const QUOTE_FOLD_MIN: usize = 3;
 
-    for line in body.lines() {
-        // The quote boundary of a reply/forward draft, new or legacy
-        // (PERSO-114). It carries no signature; the signature is the body text
-        // above it.
-        if mp_core::draft::is_quote_marker_line(line) {
-            result.push(Line::from(Span::styled(
-                "  -- quoted message --".to_string(),
-                Style::default().fg(theme::active().text_faint),
-            )));
+/// A quoted run of body lines the reader folds into one line (PERSO-429):
+/// the body lines `start..end`, `quoted` of them `>` lines. The run opens at
+/// its attribution line when one stands directly above the first `>` line,
+/// and closes on its last `>` line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct QuoteRun {
+    start: usize,
+    end: usize,
+    quoted: usize,
+}
+
+fn is_fence(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("```") || trimmed.starts_with("~~~")
+}
+
+fn is_quoted(line: &str) -> bool {
+    line.trim_start().starts_with('>')
+}
+
+/// The quoted runs of `lines` long enough to fold, in order.
+///
+/// A run starts at an attribution line ("On ... wrote:", "Am ... schrieb
+/// ...:") directly followed by a `>` line, or at a `>` line, and takes every
+/// `>` line after it, nested ones (`> >`) included. Blank lines between two
+/// `>` lines join them into one run; anything else ends it. A run folds only
+/// with [`QUOTE_FOLD_MIN`] `>` lines or more, so a line or two quoted inside
+/// prose stays in place. Lines inside a code fence are code, never quotes.
+fn quote_runs(lines: &[&str]) -> Vec<QuoteRun> {
+    let mut runs = Vec::new();
+    let mut in_code = false;
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if is_fence(line) {
+            in_code = !in_code;
+            i += 1;
             continue;
         }
-
-        let trimmed = line.trim();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_code_block = !in_code_block;
-            result.push(Line::from(Span::styled(
-                line.to_string(),
-                Style::default().fg(theme::active().text_faint),
-            )));
+        let attribution = !is_quoted(line)
+            && is_attribution(line.trim())
+            && lines.get(i + 1).is_some_and(|next| is_quoted(next));
+        if in_code || !(attribution || is_quoted(line)) {
+            i += 1;
             continue;
         }
-
-        if in_code_block {
-            result.push(Line::from(Span::styled(
-                line.to_string(),
-                Style::default()
-                    .fg(theme::active().code)
-                    .bg(theme::active().surface),
-            )));
-            continue;
-        }
-
-        let (depth, content) = parse_quote_depth(line);
-
-        if depth == 0 {
-            if is_horizontal_rule(content) {
-                let rule: String = "\u{2500}".repeat(width.min(40));
-                result.push(Line::from(Span::styled(
-                    rule,
-                    Style::default().fg(theme::active().text_faint),
-                )));
-                continue;
-            }
-
-            if let Some((level, heading_text)) = parse_heading(content) {
-                let style = match level {
-                    1 => Style::default()
-                        .fg(theme::active().heading)
-                        .add_modifier(Modifier::BOLD),
-                    2 => Style::default()
-                        .fg(theme::active().accent)
-                        .add_modifier(Modifier::BOLD),
-                    _ => Style::default()
-                        .fg(theme::active().accent_alt)
-                        .add_modifier(Modifier::BOLD),
-                };
-                for wrapped in word_wrap(heading_text, width) {
-                    result.push(Line::from(parse_inline_markdown(&wrapped, style)));
-                }
-                continue;
-            }
-
-            if let Some((prefix, item_content)) = parse_list_item(content) {
-                let prefix_width = prefix.chars().count();
-                let text_width = width.saturating_sub(prefix_width);
-                let base_style = Style::default().fg(theme::active().text);
-                if text_width < 5 {
-                    let mut spans = vec![Span::styled(
-                        prefix,
-                        Style::default().fg(theme::active().accent),
-                    )];
-                    spans.extend(parse_inline_markdown(item_content, base_style));
-                    result.push(Line::from(spans));
+        let start = i;
+        let mut j = if attribution { i + 1 } else { i };
+        let mut end = j;
+        let mut quoted = 0;
+        while j < lines.len() {
+            if is_quoted(lines[j]) {
+                quoted += 1;
+                j += 1;
+                end = j;
+            } else if lines[j].trim().is_empty() {
+                let next = (j..lines.len())
+                    .find(|&k| !lines[k].trim().is_empty())
+                    .unwrap_or(lines.len());
+                if next < lines.len() && is_quoted(lines[next]) {
+                    j = next;
                 } else {
-                    let wrapped_lines = word_wrap(item_content, text_width);
-                    for (i, wrapped) in wrapped_lines.iter().enumerate() {
-                        let line_prefix = if i == 0 {
-                            prefix.clone()
-                        } else {
-                            " ".repeat(prefix_width)
-                        };
-                        let mut spans = vec![Span::styled(
-                            line_prefix,
-                            Style::default().fg(theme::active().accent),
-                        )];
-                        spans.extend(parse_inline_markdown(wrapped, base_style));
-                        result.push(Line::from(spans));
-                    }
-                }
-                continue;
-            }
-
-            if is_attribution(content.trim()) {
-                let style = Style::default()
-                    .fg(theme::active().text_muted)
-                    .add_modifier(Modifier::ITALIC);
-                for wrapped in word_wrap(content, width) {
-                    result.push(Line::from(Span::styled(wrapped, style)));
+                    break;
                 }
             } else {
-                let base_style = Style::default().fg(theme::active().text);
-                for wrapped in word_wrap(content, width) {
-                    result.push(Line::from(parse_inline_markdown(&wrapped, base_style)));
-                }
+                break;
             }
-        } else {
-            let prefix = "\u{2502} ".repeat(depth);
-            let prefix_width = depth * 2;
-            let text_width = width.saturating_sub(prefix_width);
+        }
+        if quoted >= QUOTE_FOLD_MIN {
+            runs.push(QuoteRun { start, end, quoted });
+        }
+        i = end;
+    }
+    runs
+}
 
-            let is_attr = is_attribution(content.trim());
-            let text_style = if is_attr {
-                Style::default()
-                    .fg(theme::active().text_muted)
-                    .add_modifier(Modifier::ITALIC)
-            } else {
-                match depth {
-                    1 => Style::default().fg(theme::active().text_faint),
-                    _ => Style::default().fg(theme::active().surface),
-                }
+/// The body as the reader draws it: one [`Line`] per screen row, and for
+/// each row the body line it came from (a folded run names its first line),
+/// so the reader keeps its place when the quoted runs fold or unfold.
+pub(crate) struct WrappedBody {
+    lines: Vec<Line<'static>>,
+    sources: Vec<usize>,
+}
+
+/// Wrap and style `body` to `width`, the quoted runs of [`quote_runs`]
+/// folded into one faint `▸ N quoted lines` row each unless `quotes_open`.
+fn wrap_and_style_body(body: &str, width: usize, quotes_open: bool) -> WrappedBody {
+    let lines: Vec<&str> = body.lines().collect();
+    let runs = if quotes_open {
+        Vec::new()
+    } else {
+        quote_runs(&lines)
+    };
+    let mut runs = runs.into_iter().peekable();
+    let mut out = WrappedBody {
+        lines: Vec::new(),
+        sources: Vec::new(),
+    };
+    let mut in_code_block = false;
+    let mut i = 0;
+    while i < lines.len() {
+        if let Some(run) = runs.next_if(|run| run.start == i) {
+            let faint = Style::default().fg(theme::active().text_faint);
+            out.lines.push(Line::from(vec![
+                Span::styled(format!("{} ", glyphs::FOLDED.rich), faint),
+                Span::styled(format!("{} quoted lines", run.quoted), faint),
+            ]));
+            out.sources.push(i);
+            i = run.end;
+            continue;
+        }
+        push_body_line(lines[i], width, &mut in_code_block, &mut out.lines);
+        out.sources.resize(out.lines.len(), i);
+        i += 1;
+    }
+    out
+}
+
+/// Append the rows of one body `line` to `result`, wrapped to `width`;
+/// `in_code_block` carries the code-fence state from line to line.
+fn push_body_line(
+    line: &str,
+    width: usize,
+    in_code_block: &mut bool,
+    result: &mut Vec<Line<'static>>,
+) {
+    // The quote boundary of a reply/forward draft, new or legacy
+    // (PERSO-114). It carries no signature; the signature is the body text
+    // above it.
+    if mp_core::draft::is_quote_marker_line(line) {
+        result.push(Line::from(Span::styled(
+            "  -- quoted message --".to_string(),
+            Style::default().fg(theme::active().text_faint),
+        )));
+        return;
+    }
+
+    if is_fence(line) {
+        *in_code_block = !*in_code_block;
+        result.push(Line::from(Span::styled(
+            line.to_string(),
+            Style::default().fg(theme::active().text_faint),
+        )));
+        return;
+    }
+
+    if *in_code_block {
+        result.push(Line::from(Span::styled(
+            line.to_string(),
+            Style::default()
+                .fg(theme::active().code)
+                .bg(theme::active().surface),
+        )));
+        return;
+    }
+
+    let (depth, content) = parse_quote_depth(line);
+
+    if depth == 0 {
+        if is_horizontal_rule(content) {
+            let rule: String = "\u{2500}".repeat(width.min(40));
+            result.push(Line::from(Span::styled(
+                rule,
+                Style::default().fg(theme::active().text_faint),
+            )));
+            return;
+        }
+
+        if let Some((level, heading_text)) = parse_heading(content) {
+            let style = match level {
+                1 => Style::default()
+                    .fg(theme::active().heading)
+                    .add_modifier(Modifier::BOLD),
+                2 => Style::default()
+                    .fg(theme::active().accent)
+                    .add_modifier(Modifier::BOLD),
+                _ => Style::default()
+                    .fg(theme::active().accent_alt)
+                    .add_modifier(Modifier::BOLD),
             };
+            for wrapped in word_wrap(heading_text, width) {
+                result.push(Line::from(parse_inline_markdown(&wrapped, style)));
+            }
+            return;
+        }
 
+        if let Some((prefix, item_content)) = parse_list_item(content) {
+            let prefix_width = prefix.chars().count();
+            let text_width = width.saturating_sub(prefix_width);
+            let base_style = Style::default().fg(theme::active().text);
             if text_width < 5 {
                 let mut spans = vec![Span::styled(
                     prefix,
                     Style::default().fg(theme::active().accent),
                 )];
-                if is_attr {
-                    spans.push(Span::styled(content.to_string(), text_style));
-                } else {
-                    spans.extend(parse_inline_markdown(content, text_style));
-                }
+                spans.extend(parse_inline_markdown(item_content, base_style));
                 result.push(Line::from(spans));
             } else {
-                for wrapped in word_wrap(content, text_width) {
+                let wrapped_lines = word_wrap(item_content, text_width);
+                for (i, wrapped) in wrapped_lines.iter().enumerate() {
+                    let line_prefix = if i == 0 {
+                        prefix.clone()
+                    } else {
+                        " ".repeat(prefix_width)
+                    };
                     let mut spans = vec![Span::styled(
-                        prefix.clone(),
+                        line_prefix,
                         Style::default().fg(theme::active().accent),
                     )];
-                    if is_attr {
-                        spans.push(Span::styled(wrapped, text_style));
-                    } else {
-                        spans.extend(parse_inline_markdown(&wrapped, text_style));
-                    }
+                    spans.extend(parse_inline_markdown(wrapped, base_style));
                     result.push(Line::from(spans));
                 }
             }
+            return;
+        }
+
+        if is_attribution(content.trim()) {
+            let style = Style::default()
+                .fg(theme::active().text_muted)
+                .add_modifier(Modifier::ITALIC);
+            for wrapped in word_wrap(content, width) {
+                result.push(Line::from(Span::styled(wrapped, style)));
+            }
+        } else {
+            let base_style = Style::default().fg(theme::active().text);
+            for wrapped in word_wrap(content, width) {
+                result.push(Line::from(parse_inline_markdown(&wrapped, base_style)));
+            }
+        }
+    } else {
+        let prefix = "\u{2502} ".repeat(depth);
+        let prefix_width = depth * 2;
+        let text_width = width.saturating_sub(prefix_width);
+
+        let is_attr = is_attribution(content.trim());
+        let text_style = if is_attr {
+            Style::default()
+                .fg(theme::active().text_muted)
+                .add_modifier(Modifier::ITALIC)
+        } else {
+            match depth {
+                1 => Style::default().fg(theme::active().text_faint),
+                _ => Style::default().fg(theme::active().surface),
+            }
+        };
+
+        if text_width < 5 {
+            let mut spans = vec![Span::styled(
+                prefix,
+                Style::default().fg(theme::active().accent),
+            )];
+            if is_attr {
+                spans.push(Span::styled(content.to_string(), text_style));
+            } else {
+                spans.extend(parse_inline_markdown(content, text_style));
+            }
+            result.push(Line::from(spans));
+        } else {
+            for wrapped in word_wrap(content, text_width) {
+                let mut spans = vec![Span::styled(
+                    prefix.clone(),
+                    Style::default().fg(theme::active().accent),
+                )];
+                if is_attr {
+                    spans.push(Span::styled(wrapped, text_style));
+                } else {
+                    spans.extend(parse_inline_markdown(&wrapped, text_style));
+                }
+                result.push(Line::from(spans));
+            }
         }
     }
-
-    result
 }
 
+/// Whether `line` introduces a quote: "On ... wrote:" or the German
+/// "Am ... schrieb ...:".
 fn is_attribution(line: &str) -> bool {
-    line.starts_with("On ") && line.ends_with("wrote:")
+    (line.starts_with("On ") && line.ends_with("wrote:"))
+        || (line.starts_with("Am ") && line.contains(" schrieb ") && line.ends_with(':'))
 }
 
 fn word_wrap(text: &str, width: usize) -> Vec<String> {
@@ -1121,7 +1273,7 @@ mod preview_cache_tests {
     #[test]
     fn wrapped_lines_are_owned_and_respect_the_width() {
         let body = "the quick brown fox jumps over the lazy dog";
-        let lines = wrap_and_style_body(body, 10);
+        let lines = wrap_and_style_body(body, 10, false).lines;
         assert!(lines.len() > 1, "a long line wraps to several rows");
         for line in &lines {
             let width: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
@@ -1138,7 +1290,8 @@ mod preview_cache_tests {
             mp_core::draft::LEGACY_QUOTE_MARKER,
         ] {
             let body = format!("My reply\n{marker}\n> quoted");
-            let rows: Vec<String> = wrap_and_style_body(&body, 40)
+            let rows: Vec<String> = wrap_and_style_body(&body, 40, false)
+                .lines
                 .iter()
                 .map(line_text)
                 .collect();
@@ -1151,8 +1304,8 @@ mod preview_cache_tests {
     #[test]
     fn cache_hits_only_on_matching_epoch_and_width() {
         let mut cache = PreviewLinesCache::default();
-        let lines = wrap_and_style_body("hello world", 40);
-        let n = lines.len();
+        let lines = wrap_and_style_body("hello world", 40, false);
+        let n = lines.lines.len();
         cache.fill(7, 40, lines);
 
         assert!(cache.holds(7, 40), "same key hits");
@@ -1170,8 +1323,8 @@ mod preview_cache_tests {
             .map(|i| format!("line {i}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let lines = wrap_and_style_body(&body, 40);
-        assert_eq!(lines.len(), 10, "ten short lines, one row each");
+        let lines = wrap_and_style_body(&body, 40, false);
+        assert_eq!(lines.lines.len(), 10, "ten short lines, one row each");
         cache.fill(1, 40, lines);
 
         let window = cache.visible_slice(2, 3);
@@ -1183,6 +1336,174 @@ mod preview_cache_tests {
         assert!(cache.visible_slice(50, 5).is_empty());
         // A window taller than what remains is clamped to the remainder.
         assert_eq!(cache.visible_slice(8, 10).len(), 2);
+    }
+}
+
+/// The quoted-lines fold (PERSO-429): which runs fold, and how a folded run
+/// is drawn.
+#[cfg(test)]
+mod quote_fold_tests {
+    use super::event_card_tests::line_text;
+    use super::*;
+
+    fn runs(body: &str) -> Vec<QuoteRun> {
+        quote_runs(&body.lines().collect::<Vec<_>>())
+    }
+
+    fn rows(body: &str, open: bool) -> Vec<String> {
+        wrap_and_style_body(body, 80, open)
+            .lines
+            .iter()
+            .map(line_text)
+            .collect()
+    }
+
+    const REPLY: &str = "Sounds good, see you then.\n\
+        \n\
+        On Tue, 8 Dec 2026 at 10:00, Alice <alice@example.com> wrote:\n\
+        > Hi Bob,\n\
+        > could we move the meeting\n\
+        > to Thursday?\n\
+        >\n\
+        > Best,\n\
+        > Alice";
+
+    #[test]
+    fn an_attribution_and_six_quoted_lines_fold_into_one_line() {
+        assert_eq!(
+            runs(REPLY),
+            vec![QuoteRun {
+                start: 2,
+                end: 9,
+                quoted: 6
+            }]
+        );
+        let rows = rows(REPLY, false);
+        assert_eq!(
+            rows,
+            ["Sounds good, see you then.", "", "\u{25B8} 6 quoted lines"],
+            "{rows:?}"
+        );
+        let fold = &wrap_and_style_body(REPLY, 80, false).lines[2];
+        for span in &fold.spans {
+            assert_eq!(span.style.fg, Some(theme::active().text_faint), "{fold:?}");
+        }
+    }
+
+    #[test]
+    fn open_quotes_show_every_line() {
+        let rows = rows(REPLY, true);
+        assert_eq!(rows.len(), 9, "{rows:?}");
+        assert!(rows[2].starts_with("On Tue"), "{rows:?}");
+        assert!(rows.iter().any(|r| r.contains("to Thursday?")), "{rows:?}");
+        assert!(!rows.iter().any(|r| r.contains('\u{25B8}')), "{rows:?}");
+    }
+
+    #[test]
+    fn fewer_than_three_quoted_lines_never_fold() {
+        assert!(runs("Before\n> one line\nAfter").is_empty());
+        assert!(runs("Before\n> one\n> two\nAfter").is_empty());
+        assert!(runs("On Mon, Bob wrote:\n> one\n> two").is_empty());
+        assert_eq!(
+            runs("Before\n> one\n> two\n> three\nAfter"),
+            vec![QuoteRun {
+                start: 1,
+                end: 4,
+                quoted: 3
+            }]
+        );
+        assert_eq!(
+            rows("Before\n> one\n> two\n> three\nAfter", false),
+            ["Before", "\u{25B8} 3 quoted lines", "After"]
+        );
+    }
+
+    #[test]
+    fn nested_quotes_belong_to_the_same_run() {
+        let body = "Reply\n> outer\n> > inner one\n>> inner two\n> outer again";
+        assert_eq!(
+            runs(body),
+            vec![QuoteRun {
+                start: 1,
+                end: 5,
+                quoted: 4
+            }]
+        );
+    }
+
+    /// A blank line between two `>` blocks joins them into one run; blank
+    /// lines after the last `>` line stay outside it.
+    #[test]
+    fn a_blank_line_between_quoted_blocks_joins_them() {
+        let body = "Reply\n> a\n> b\n\n> c\n\nAfter";
+        assert_eq!(
+            runs(body),
+            vec![QuoteRun {
+                start: 1,
+                end: 5,
+                quoted: 3
+            }]
+        );
+        assert_eq!(
+            rows(body, false),
+            ["Reply", "\u{25B8} 3 quoted lines", "", "After"]
+        );
+    }
+
+    /// Prose between two quoted blocks parts them: each block is its own
+    /// run, folded only when it is long enough.
+    #[test]
+    fn prose_between_quoted_blocks_parts_them() {
+        let body = "> a\n> b\n> c\nmy answer\n> d\nend";
+        assert_eq!(
+            runs(body),
+            vec![QuoteRun {
+                start: 0,
+                end: 3,
+                quoted: 3
+            }]
+        );
+    }
+
+    #[test]
+    fn the_german_attribution_starts_a_run() {
+        let body =
+            "Danke!\nAm 3. Dez. 2026 um 10:00 schrieb Anna Muster <anna@example.de>:\n> a\n> b\n> c";
+        assert_eq!(
+            runs(body),
+            vec![QuoteRun {
+                start: 1,
+                end: 5,
+                quoted: 3
+            }]
+        );
+        assert!(is_attribution(
+            "Am Mi., 3. Dez. 2026 um 10:00 Uhr schrieb Anna <anna@example.de>:"
+        ));
+        assert!(!is_attribution("Am Ende schrieb er nichts."));
+    }
+
+    /// An attribution not followed by a `>` line is prose: it never folds
+    /// and is not counted.
+    #[test]
+    fn an_attribution_without_quoted_lines_is_not_a_run() {
+        assert!(runs("On Mon, Bob wrote:\n\n> a\n> b\n> c")[0].start == 2);
+    }
+
+    /// A `>` inside a code fence is code, not a quote.
+    #[test]
+    fn quoted_lines_inside_a_code_fence_do_not_fold() {
+        assert!(runs("```\n> a\n> b\n> c\n```").is_empty());
+    }
+
+    /// Every row names the body line it came from, a folded run its first
+    /// line, so the reader can keep its place across the toggle.
+    #[test]
+    fn each_row_names_its_source_line() {
+        let folded = wrap_and_style_body(REPLY, 80, false);
+        assert_eq!(folded.sources, [0, 1, 2]);
+        let open = wrap_and_style_body(REPLY, 80, true);
+        assert_eq!(open.sources, (0..9).collect::<Vec<_>>());
     }
 }
 
@@ -1392,5 +1713,93 @@ mod reader_tests {
             assert!(text.contains(pill), "{focus:?}:\n{text}");
             assert!(text.contains(&subject), "{focus:?}:\n{text}");
         }
+    }
+
+    /// A reply whose quote runs past the reader's height.
+    fn long_reply() -> String {
+        let quoted: Vec<String> = (1..=30).map(|i| format!("> quoted {i}")).collect();
+        format!(
+            "Thanks, agreed.\n\nOn Tue, 8 Dec 2026 at 10:00, Alice <alice@example.com> wrote:\n{}\n\nSigned",
+            quoted.join("\n")
+        )
+    }
+
+    /// `T` in the body shows the quoted lines and folds them again; each
+    /// press refills the wrap memo (PERSO-429).
+    #[test]
+    fn t_unfolds_and_folds_the_quoted_lines() {
+        let mut app = app_reading(&long_reply());
+        app.focus = Focus::Preview;
+        let text = rows(&draw_reader(&mut app, 100, 50)).join("\n");
+        assert!(text.contains("\u{25B8} 30 quoted lines"), "{text}");
+        assert!(!text.contains("quoted 1"), "{text}");
+        let folded = app.preview_lines.line_count();
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('T')));
+        assert!(app.preview_body.quotes_open());
+        let text = rows(&draw_reader(&mut app, 100, 50)).join("\n");
+        assert!(
+            text.contains("quoted 1") && text.contains("alice@example.com"),
+            "{text}"
+        );
+        assert!(!text.contains('\u{25B8}'), "{text}");
+        assert_eq!(app.preview_lines.line_count(), folded + 30);
+        assert_eq!(app.preview_lines.cached_epoch(), app.preview_body.epoch());
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('T')));
+        let text = rows(&draw_reader(&mut app, 100, 50)).join("\n");
+        assert!(text.contains("\u{25B8} 30 quoted lines"), "{text}");
+        assert_eq!(app.preview_lines.line_count(), folded);
+    }
+
+    /// The fold keeps the reader's place: the line at the top before the
+    /// toggle is at the top after it, and a line that went into a folded
+    /// run gives way to its fold row.
+    #[test]
+    fn the_toggle_keeps_the_line_at_the_top() {
+        let mut app = app_reading(&long_reply());
+        app.focus = Focus::Preview;
+        draw_reader(&mut app, 100, 50);
+        // Folded: 0 thanks, 1 blank, 2 fold, 3 blank, 4 Signed.
+        app.preview_scroll = 4;
+        app.handle_key(KeyEvent::from(KeyCode::Char('T')));
+        draw_reader(&mut app, 100, 50);
+        assert_eq!(app.preview_scroll, 34, "Signed stays on top");
+
+        app.preview_scroll = 10;
+        app.handle_key(KeyEvent::from(KeyCode::Char('T')));
+        draw_reader(&mut app, 100, 50);
+        assert_eq!(
+            app.preview_scroll, 2,
+            "the fold row takes the quoted line's place"
+        );
+
+        // Scrolled past the end: no panic, the last row.
+        app.preview_scroll = 500;
+        app.handle_key(KeyEvent::from(KeyCode::Char('T')));
+        draw_reader(&mut app, 100, 50);
+        assert_eq!(app.preview_scroll, 34);
+    }
+
+    /// Each message opens folded: the unfolded state drops when another
+    /// message opens, and holds while the same one is re-read.
+    #[test]
+    fn another_message_opens_folded() {
+        let mut app = app_reading(&long_reply());
+        app.focus = Focus::Preview;
+        app.handle_key(KeyEvent::from(KeyCode::Char('T')));
+        assert!(app.preview_body.quotes_open());
+        app.prime_preview_body(long_reply());
+        assert!(app.preview_body.quotes_open(), "a re-read keeps it open");
+
+        let mut second = entry();
+        second.msg = Some(MessageRef::new(2));
+        app.emails = Arc::new(vec![entry(), second]);
+        app.visible = vec![0, 1];
+        app.list_index = 1;
+        app.prime_preview_body(long_reply());
+        assert!(!app.preview_body.quotes_open());
+        let text = rows(&draw_reader(&mut app, 100, 50)).join("\n");
+        assert!(text.contains("\u{25B8} 30 quoted lines"), "{text}");
     }
 }

@@ -437,6 +437,8 @@ pub enum KeyAction {
     PreviewHalfDown,
     PreviewHalfUp,
     PreviewToList,
+    /// `T`: fold or unfold every quoted run of the open message (PERSO-429).
+    ToggleQuotes,
     /// Hand-dispatched (overlay-internal input). The resolver never returns it.
     Manual,
 }
@@ -2101,6 +2103,14 @@ pub static KEYMAP: &[KeyBinding] = &[
         "",
         false,
     ),
+    b(
+        "T",
+        Chord::Char('T'),
+        KeyCtx::Preview,
+        KeyAction::ToggleQuotes,
+        "Fold / unfold quoted lines",
+        false,
+    ),
     // -- ACTIVITY LOG (overlay-internal; hand-dispatched) -----------------
     manual("j/k", KeyCtx::Activity, "Scroll line by line", true),
     manual("d/u", KeyCtx::Activity, "Half-page down / up", false),
@@ -2541,6 +2551,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The quoted-lines fold (PERSO-429) is a reader key the help overlay
+    /// and the palette both list.
+    #[test]
+    fn the_quote_fold_key_is_in_the_body_help_and_the_palette() {
+        let sections = help_sections();
+        let body = sections
+            .iter()
+            .find(|(title, _)| *title == "BODY")
+            .expect("a BODY section");
+        assert!(
+            body.1.contains(&("T", "Fold / unfold quoted lines")),
+            "{:?}",
+            body.1
+        );
+        assert!(
+            palette_actions()
+                .iter()
+                .any(|(action, _)| *action == KeyAction::ToggleQuotes),
+            "the palette lists the fold"
+        );
     }
 
     #[test]

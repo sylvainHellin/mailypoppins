@@ -6,7 +6,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                        󰀒 fixture  2 
 01 |
 02 |╭                                                                             ─╮
-03 |│      : commands  › ▏                                          92 of 92     │
+03 |│      : commands  › ▏                                          93 of 93     │
 04 |│                                                                              │
 05 |│▎  ────────────────────────────────────────────────────────────────────────   │
 06 |│                                                                              │

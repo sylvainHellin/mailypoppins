@@ -190,7 +190,8 @@
     "title": "BODY",
     "bindings": [
       { "key": "j/k", "action": "Scroll line by line" },
-      { "key": "Ctrl+d / Ctrl+u", "action": "Half-page down / up" }
+      { "key": "Ctrl+d / Ctrl+u", "action": "Half-page down / up" },
+      { "key": "T", "action": "Fold / unfold quoted lines" }
     ]
   },
   {

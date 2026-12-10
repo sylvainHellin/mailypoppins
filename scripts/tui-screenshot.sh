@@ -13,8 +13,9 @@
 # MP_TUI_SCREENSHOT_FRAME another frame than the mail view (contacts,
 # calendar, calendar-week, conversation for the mail view in an open
 # conversation, palette for the command palette with a query typed, help
-# for the help overlay, or leader and contacts-leader for the mail and the
-# contacts view with the g leader pending), MP_TUI_SCREENSHOT_DEPTH a reduced
+# for the help overlay, leader and contacts-leader for the mail and the
+# contacts view with the g leader pending, or quoted and quoted-open for a
+# reply whose quoted letter is folded or shown), MP_TUI_SCREENSHOT_DEPTH a reduced
 # colour depth (256, or none for NO_COLOR).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"

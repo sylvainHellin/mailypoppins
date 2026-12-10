@@ -45,6 +45,27 @@ Dawes, Tomes, Mousley, Grubbs Fidelity Fiduciary Bank
 17 Cherry Tree Lane, London
 ";
 
+/// Jane's reply in the frames `quoted` and `quoted-open`: a short answer
+/// over the letter it quotes, which the reader folds (PERSO-429).
+const KITE_REPLY: &str = "Dear Mary,
+
+Michael found some string in the nursery cupboard, so we only need the
+tail. Could you bring the blue ribbon on Saturday?
+
+Love,
+Jane
+
+On Sat, 28 Nov 2026 at 16:12, Mary Poppins <mary@poppins.example> wrote:
+> Dear Jane,
+>
+> the kite needs a new tail before the fair, and probably some string.
+> Ask Michael to look in the nursery cupboard; I believe the old ball
+> of string is behind the spinning top.
+>
+> Practically perfect in every way,
+> Mary
+";
+
 /// The frame: an account with a few mailboxes, a busy inbox, the cursor on an
 /// unread letter whose body shows on the right.
 fn demo_app() -> App {
@@ -406,6 +427,18 @@ fn frame_app() -> App {
             app.overlay =
                 super::super::app::Overlay::Palette(super::super::app::CommandPalette::new());
             app.handle_key(crossterm::event::KeyCode::Char('s').into());
+            app
+        }
+        // The mail view on Jane's reply, the body focused, its quoted
+        // letter folded or, after `T`, shown (PERSO-429).
+        "quoted" | "quoted-open" => {
+            let mut app = demo_app();
+            app.list_index = 3;
+            app.prime_preview_body(KITE_REPLY);
+            app.focus = super::super::app::Focus::Preview;
+            if frame == "quoted-open" {
+                app.handle_key(crossterm::event::KeyCode::Char('T').into());
+            }
             app
         }
         // The help overlay over the mail view.

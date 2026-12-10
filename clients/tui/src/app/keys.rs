@@ -468,6 +468,12 @@ impl App {
                 self.pending_prefix = None;
                 self.focus = Focus::List;
             }
+            A::ToggleQuotes => {
+                self.pending_prefix = None;
+                self.preview_lines
+                    .keep_place(usize::from(self.preview_scroll));
+                self.preview_body.toggle_quotes();
+            }
             // -- Contacts view (#0033) ---------------------------------------
             A::ContactsDown => {
                 self.pending_prefix = None;

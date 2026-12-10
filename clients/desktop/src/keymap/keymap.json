@@ -607,6 +607,10 @@
       {
         "key": "Ctrl+d / Ctrl+u",
         "action": "Half-page down / up"
+      },
+      {
+        "key": "T",
+        "action": "Fold / unfold quoted lines"
       }
     ]
   },

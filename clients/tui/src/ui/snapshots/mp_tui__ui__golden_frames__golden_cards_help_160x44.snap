@@ -44,7 +44,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 38 |│                      │     Open in editor (mail read-only)                                                                      e                            │
 39 |│                      │     Reply                                                                                                r                            │
 40 |│                      │     Archive                                                                                              a                            │
-41 |╰──────────────────────╯                                                                                                   1-37/157    ────────────────────────╯
+41 |╰──────────────────────╯                                                                                                   1-37/158    ────────────────────────╯
 42 |
 43 |  HELP                                                                                                                        j/k Scroll  / Filter  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
