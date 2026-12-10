@@ -6528,6 +6528,46 @@ mod smtp_durability_tests {
         auth: &'static [u8],
         rcpt: &'static [u8],
     ) -> (u16, std::sync::Arc<AtomicUsize>) {
+        smtp_server_greeting_when(move || tokio::time::sleep(delay), auth, rcpt).await
+    }
+
+    /// [`smtp_server`], greeting each connection only once the test sends
+    /// `true` on the returned gate: a greeting late for as long as the test
+    /// needs, with no time to race.
+    async fn smtp_server_greeting_on_release(
+        auth: &'static [u8],
+        rcpt: &'static [u8],
+    ) -> (
+        u16,
+        std::sync::Arc<AtomicUsize>,
+        tokio::sync::watch::Sender<bool>,
+    ) {
+        let (release, gate) = tokio::sync::watch::channel(false);
+        let (port, logins) = smtp_server_greeting_when(
+            move || {
+                let mut gate = gate.clone();
+                async move {
+                    let _ = gate.wait_for(|released| *released).await;
+                }
+            },
+            auth,
+            rcpt,
+        )
+        .await;
+        (port, logins, release)
+    }
+
+    /// [`smtp_server`], greeting each connection once the future `greet`
+    /// makes for it is done.
+    async fn smtp_server_greeting_when<G, F>(
+        greet: G,
+        auth: &'static [u8],
+        rcpt: &'static [u8],
+    ) -> (u16, std::sync::Arc<AtomicUsize>)
+    where
+        G: Fn() -> F + Send + 'static,
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -6539,10 +6579,11 @@ mod smtp_durability_tests {
                     return;
                 };
                 let logins = counted.clone();
+                let greeting = greet();
                 tokio::spawn(async move {
                     let (read, mut write) = stream.into_split();
                     let mut lines = BufReader::new(read);
-                    tokio::time::sleep(delay).await;
+                    greeting.await;
                     let _ = write.write_all(b"220 fake ESMTP\r\n").await;
                     let mut line = String::new();
                     loop {
@@ -6851,8 +6892,7 @@ mod smtp_durability_tests {
     #[tokio::test]
     async fn a_slow_greeting_past_the_deadline_holds_the_imap_login_of_a_shared_password() {
         use crate::login_gate::{self, login_rejected, Login};
-        let (port, logins) = smtp_server_greeting_after(
-            std::time::Duration::from_millis(800),
+        let (port, logins, greet) = smtp_server_greeting_on_release(
             b"535 5.7.8 Authentication credentials invalid\r\n",
             b"250 OK\r\n",
         )
@@ -6875,13 +6915,21 @@ mod smtp_durability_tests {
                 .await
             })
         };
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let waiting = std::time::Instant::now();
+        while login_gate::in_a_row_for_test(&smtp, &config.password) < 2 {
+            assert!(
+                waiting.elapsed() < std::time::Duration::from_secs(30),
+                "the deadline counts the unanswered login as a step"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         assert_eq!(logins.load(Ordering::SeqCst), 0, "AUTH is not sent yet");
         let held = login_gate::dial(&imap, &config.password)
             .err()
             .expect("the IMAP login of the shared password is held, not sent");
         assert!(held.from_list());
 
+        greet.send(true).expect("the server waits to greet");
         let sent = sending.await.expect("the send ran");
         let err = sent.expect_err("the server refused the login");
         assert!(login_rejected(&err).is_some(), "{err:#}");
