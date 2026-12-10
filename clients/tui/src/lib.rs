@@ -22,6 +22,8 @@ mod notes_tests;
 #[cfg(test)]
 mod opening_tests;
 pub mod prefs;
+#[cfg(test)]
+mod preview_tests;
 pub mod queries;
 pub mod session;
 #[cfg(test)]
@@ -57,6 +59,11 @@ pub const MAX_COALESCED_EVENTS: usize = 64;
 /// the paint for a noticeable time. 50 ms is about three frames at 60 Hz and
 /// well under the ~100 ms at which input stops feeling immediate.
 pub const COALESCE_BUDGET: Duration = Duration::from_millis(50);
+
+/// The input poll's step while a preview read is on its way (T1): short, so
+/// the body is painted within a few milliseconds of landing, and only for as
+/// long as the read is out.
+const PREVIEW_POLL: Duration = Duration::from_millis(4);
 
 /// Machine-readable dump of the TUI keymap (`mp dump-keys`), used to
 /// regenerate the website key table from the single `KEYMAP` source.
@@ -224,8 +231,12 @@ fn run_loop(
     // completion is never swallowed. The spinner keeps a slow tick of its own
     // while `bg_count > 0`.
     let mut dirty = true;
+    let mut last_tick = Instant::now();
     while app.running {
         if dirty {
+            // The step before the frame sends the preview's read and lands
+            // any that came back (T1); the draw itself reads nothing.
+            ui::prepare(&mut app);
             // One paint is one `[TIMING] tui_draw` start/done pair in the log
             // file (#0108). That is the instrument the preview-latency plan
             // measures against: `rg '\[TIMING\] tui_draw'` over
@@ -238,7 +249,14 @@ fn run_loop(
             dirty = false;
         }
 
-        if let Some(msg) = event::poll_event()? {
+        // A preview read on its way is waited for in short steps, so its
+        // answer is painted as it lands rather than on the next idle tick.
+        let wait = if app.preview_pending() {
+            PREVIEW_POLL
+        } else {
+            event::TICK_RATE.saturating_sub(last_tick.elapsed())
+        };
+        if let Some(msg) = event::poll_event_within(wait)? {
             // Drain whatever else is already queued before painting (#0108).
             //
             // A held `j` repeats faster than one loop iteration costs, so the
@@ -285,7 +303,8 @@ fn run_loop(
             }
             // Any input -- keypress or resize -- can change what is shown.
             dirty = true;
-        } else {
+        } else if last_tick.elapsed() >= event::TICK_RATE {
+            last_tick = Instant::now();
             let status_ticks_before = app.status_ticks;
             app.tick_status();
             if app.status_ticks != status_ticks_before {
@@ -296,6 +315,12 @@ fn run_loop(
                 app.bg_spin_tick = app.bg_spin_tick.wrapping_add(1);
                 dirty = true;
             }
+        }
+
+        // A preview read that came back is painted, and one for a row the
+        // cursor has left makes way for the read of the row it is on now.
+        if app.take_preview_answers() {
+            dirty = true;
         }
 
         // The event form's availability rows (PERSO-255) follow its query,

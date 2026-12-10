@@ -100,10 +100,16 @@ pub struct App {
     pub preview_scroll: u16,
     pub selection: HashSet<EntryKey>,
     pub email_cache: Vec<Option<Arc<Vec<EmailEntry>>>>,
-    /// The body behind the preview pane, loaded from the blob store on
-    /// selection and memoised (#0038 scope item 5). Refreshed by
-    /// [`App::refresh_preview_body`] at the top of the render pass.
+    /// The body behind the preview pane, read on selection and memoised
+    /// (#0038 scope item 5). Refreshed by [`App::refresh_preview_body`] in
+    /// the step before a frame.
     pub preview_body: PreviewBody,
+    /// The preview reads' answers, sent by the session thread and landed by
+    /// [`App::take_preview_answers`].
+    preview_answers: (
+        std::sync::mpsc::Sender<PreviewAnswer>,
+        std::sync::mpsc::Receiver<PreviewAnswer>,
+    ),
     /// The parsed invite behind the preview pane's event card, memoised the
     /// same way (#0038 scope item 6). See [`PreviewInvite`].
     pub preview_invite: PreviewInvite,
@@ -345,6 +351,21 @@ thread_local! {
     pub static PREVIEW_QUERY_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The most bytes of a body the preview pane asks for (T1): far more than a
+/// pane shows, so its scroll never runs short, and a 10 MiB message costs a
+/// cursor move this much rather than the whole of it. The reader, focused or
+/// zoomed, reads the whole body.
+pub const PREVIEW_BODY_LIMIT: usize = 64 * 1024;
+
+/// One preview read come back: the key it was sent for, whether the row is
+/// a conversation member (whose recipients the headers pane needs), and what
+/// it read, `None` for a refusal the log has already explained.
+struct PreviewAnswer {
+    key: BodyKey,
+    member: bool,
+    preview: Option<mp_client::queries::MessagePreview>,
+}
+
 /// Open the preview-query timing span, the one place that names it.
 ///
 /// The log prefix is exactly `[TIMING] tui_preview_query`, beside the existing
@@ -450,6 +471,7 @@ impl App {
             selection: HashSet::new(),
             email_cache: Vec::new(),
             preview_body: PreviewBody::default(),
+            preview_answers: std::sync::mpsc::channel(),
             preview_invite: PreviewInvite::default(),
             preview_lines: Default::default(),
             search_query: String::new(),
@@ -546,6 +568,7 @@ impl App {
             selection: HashSet::new(),
             email_cache: Vec::new(),
             preview_body: PreviewBody::default(),
+            preview_answers: std::sync::mpsc::channel(),
             preview_invite: PreviewInvite::default(),
             preview_lines: Default::default(),
             search_query: String::new(),
@@ -1804,18 +1827,19 @@ impl App {
         ))
     }
 
-    /// Refresh the preview body memo, reading one blob (or one draft file)
-    /// when the cursor, the account or the list generation moved under it.
+    /// Refresh the preview body memo when the cursor, the account or the list
+    /// generation moved under it.
     ///
-    /// Called once at the top of the render pass, which is the only place that
-    /// knows a body is about to be shown and still holds `&mut App`. A frame
-    /// on an unchanged selection does no work at all.
+    /// Called from [`crate::ui::prepare`], the step before a frame, never
+    /// from the draw. A frame on an unchanged selection does no work at all.
     ///
-    /// The two arms are the two things a row can be. A received message's body
-    /// is a blob keyed by its store row; a draft's is the markdown in the file
-    /// the index points at, read straight through and handed to the same
-    /// wrapper the message body goes through, so the pane renders both the
-    /// same way.
+    /// The two arms are the two things a row can be. A received message's
+    /// body is sent for as one `message.get` capped at
+    /// [`PREVIEW_BODY_LIMIT`] (the whole body when the reader is focused) and
+    /// lands through [`Self::take_preview_answers`]; this returns without
+    /// waiting. A draft's is the markdown in the file the index points at,
+    /// read straight through and handed to the same wrapper the message body
+    /// goes through, so the pane renders both the same way.
     pub fn refresh_preview_body(&mut self) {
         // A parse-skipped draft (#0080) has no body to load: it is the file
         // the index could not read. The preview shows the filename and the
@@ -1832,8 +1856,59 @@ impl App {
             return;
         }
         let key = self.preview_body_key();
-        if self.preview_body.holds(&key) {
+        let full = self.preview_reads_whole_body();
+        if self.preview_body.holds(&key) && !(full && self.preview_body.truncated()) {
             return;
+        }
+        let Some(wanted) = key.clone() else {
+            self.preview_body.fill(None, String::new());
+            return;
+        };
+        // A read on its way is waited for, whichever row it is for: the
+        // session answers in order, so a second read would only queue behind
+        // it, and once it lands the step before the next frame asks for
+        // whatever the cursor is on by then. A held key thus reads the row it
+        // stops on, not every row it passes.
+        if self.preview_body.in_flight().is_some() {
+            if !self.preview_body.shows_row_of(&wanted) {
+                self.preview_body.fill(None, String::new());
+            }
+            return;
+        }
+        // Everything below is the preview query itself. The span sits here
+        // rather than around the whole refresh so that the log counts reads,
+        // not frames -- a memo hit returns above and emits nothing, so a
+        // cursor move produces exactly one `[TIMING] tui_preview_query`
+        // start/done pair (#0118 P0-U5); for a message the pair closes when
+        // the answer comes back.
+        let span = preview_query_span(format!(
+            "{}/{}",
+            self.current_local_mailbox_key()
+                .unwrap_or_else(|| self.active_server_mailbox()),
+            match &wanted.1 {
+                EntryKey::Msg(msg) => msg.to_string(),
+                EntryKey::Draft(id) => format!("draft {id}"),
+            }
+        ));
+        let msg = match &wanted.1 {
+            // A draft is a small file the daemon names and this side reads.
+            EntryKey::Draft(id) => {
+                let text = self.draft_body(id).unwrap_or_default();
+                self.preview_body.fill(key, text);
+                return;
+            }
+            EntryKey::Msg(msg) => *msg,
+        };
+        let Some(session) = self.session.as_ref() else {
+            log::warn!("[queries] no daemon session: {msg} has no body to preview");
+            self.preview_body.fill(key, String::new());
+            return;
+        };
+        // Leaving the row blanks the pane until its own body lands, so the
+        // body of the row before is never shown under this one; a re-read of
+        // the same row keeps its text meanwhile.
+        if !self.preview_body.shows_row_of(&wanted) {
+            self.preview_body.fill(None, String::new());
         }
         // An expanded conversation member's thread row carries no recipients,
         // so its body read keeps the ones its `message.get` answers for the
@@ -1841,47 +1916,84 @@ impl App {
         let member = self
             .selected_email()
             .is_some_and(|e| e.member_mailbox().is_some() && e.msg.is_some());
-        if let (true, Some((_, EntryKey::Msg(msg), _))) = (member, &key) {
-            let msg = *msg;
-            let _span = preview_query_span(format!(
-                "{}/{msg}",
-                self.current_local_mailbox_key()
-                    .unwrap_or_else(|| self.active_server_mailbox()),
-            ));
-            let preview = self.message_preview(msg).unwrap_or_default();
-            let text = preview.reading_text().unwrap_or_default();
-            let recipients = MemberRecipients {
-                to: first_recipient_name(preview.to.as_deref().unwrap_or_default()),
-                cc: preview.cc,
-            };
-            self.preview_body.fill_member(key, text, Some(recipients));
-            return;
-        }
-        let text = match &key {
-            // Everything below the memo check is the preview query itself: one
-            // store open plus one blob (or one draft file) read. The span sits
-            // here rather than around the whole refresh so that the log counts
-            // reads, not frames -- a memo hit returns above and emits nothing,
-            // so a cursor move produces exactly one `[TIMING]
-            // tui_preview_query` start/done pair (#0118 P0-U5).
-            Some((_, entry, _)) => {
-                let _span = preview_query_span(format!(
-                    "{}/{}",
-                    self.current_local_mailbox_key()
-                        .unwrap_or_else(|| self.active_server_mailbox()),
-                    match entry {
-                        EntryKey::Msg(msg) => msg.to_string(),
-                        EntryKey::Draft(id) => format!("draft {id}"),
-                    }
-                ));
-                match entry {
-                    EntryKey::Msg(msg) => self.message_body(*msg).unwrap_or_default(),
-                    EntryKey::Draft(id) => self.draft_body(id).unwrap_or_default(),
-                }
+        let account = self.account_config.name.clone();
+        let params = mp_client::queries::MessagePreview::params(
+            &account,
+            msg.row_id(),
+            (!full).then_some(PREVIEW_BODY_LIMIT),
+        );
+        let answers = self.preview_answers.0.clone();
+        let answer_key = wanted.clone();
+        session.dispatch("message.get", params, move |answer| {
+            let _span = span;
+            let preview = answer
+                .map(|answer| mp_client::queries::MessagePreview::from_answer(&answer))
+                .map_err(|e| log::warn!("[queries] {msg} of {account} has no body to preview: {e}"))
+                .ok();
+            let _ = answers.send(PreviewAnswer {
+                key: answer_key,
+                member,
+                preview,
+            });
+        });
+        self.preview_body.sent(wanted, full);
+    }
+
+    /// Whether the preview must read the whole body rather than its head:
+    /// the reader is focused or zoomed, which scrolls to the end.
+    fn preview_reads_whole_body(&self) -> bool {
+        self.focus == Focus::Preview || self.zoomed_pane() == Some(Focus::Preview)
+    }
+
+    /// Land the preview reads that have come back: an answer for the row
+    /// under the cursor fills the pane, one for a row the cursor has left (or
+    /// an older list generation) is dropped. `true` when any came back, so
+    /// the loop paints and the step before the frame reads what is now
+    /// wanted.
+    pub fn take_preview_answers(&mut self) -> bool {
+        let mut any = false;
+        while let Ok(answer) = self.preview_answers.1.try_recv() {
+            any = true;
+            self.preview_body.answered();
+            let key = self.preview_body_key();
+            if key.as_ref() != Some(&answer.key) {
+                continue;
             }
-            None => String::new(),
-        };
-        self.preview_body.fill(key, text);
+            let preview = answer.preview.unwrap_or_default();
+            let recipients = answer.member.then(|| MemberRecipients {
+                to: first_recipient_name(preview.to.as_deref().unwrap_or_default()),
+                cc: preview.cc.clone(),
+            });
+            let text = preview.reading_text().unwrap_or_default();
+            self.preview_body
+                .land(key, text, recipients, preview.truncated);
+        }
+        any
+    }
+
+    /// Whether a preview read is on its way, which the loop waits on with a
+    /// short poll so its answer is painted at once.
+    pub fn preview_pending(&self) -> bool {
+        self.preview_body.in_flight().is_some()
+    }
+
+    /// Bring the preview up to date and wait for its read to land, for tests
+    /// and the bench, which look at the pane right after a step.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn settle_preview(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            self.take_preview_answers();
+            self.refresh_preview_body();
+            if !self.preview_pending() {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the preview read never came back"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// Refresh the preview invite memo, reading and parsing one ics blob when
@@ -1939,39 +2051,6 @@ impl App {
         let queries = self.queries()?;
         super::queries::message_ics(queries, &account, msg).unwrap_or_else(|e| {
             log::warn!("[queries] decoding the ics of {msg} of {account}: {e:#}");
-            None
-        })
-    }
-
-    /// Read one message body for the preview memo (P5-U4).
-    ///
-    /// One `message.get` on the session the `App` holds, which is the
-    /// per-cursor-move read `.agents/plans/preview-latency.md` measures: the memo
-    /// above it means a frame on an unchanged selection issues nothing at all,
-    /// and a move issues exactly one call.
-    ///
-    /// `None` means the row is gone or the daemon refused it, which the preview
-    /// shows as an empty body and the log explains, exactly as a stale
-    /// reference has always behaved.
-    pub(crate) fn message_body(&self, msg: MessageRef) -> Option<String> {
-        let account = self.account_config.name.clone();
-        let queries = self.queries()?;
-        super::queries::message_body(queries, &account, msg).unwrap_or_else(|e| {
-            log::warn!("[queries] previewing {msg} of {account}: {e:#}");
-            None
-        })
-    }
-
-    /// Read one row's body and recipients for the preview memo of a
-    /// conversation member, through the one `message.get` a body read sends.
-    pub(crate) fn message_preview(
-        &self,
-        msg: MessageRef,
-    ) -> Option<mp_client::queries::MessagePreview> {
-        let account = self.account_config.name.clone();
-        let queries = self.queries()?;
-        super::queries::message_preview(queries, &account, msg).unwrap_or_else(|e| {
-            log::warn!("[queries] previewing {msg} of {account}: {e:#}");
             None
         })
     }

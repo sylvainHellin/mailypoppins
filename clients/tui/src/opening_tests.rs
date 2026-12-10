@@ -138,6 +138,8 @@ fn queued(app: &App, wanted: impl Fn(&Action) -> bool) -> bool {
 fn drawn(app: &mut App) -> String {
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).expect("a terminal");
+    crate::ui::prepare(app);
+    app.settle_preview();
     terminal
         .draw(|frame| crate::ui::view(app, frame))
         .expect("a frame");

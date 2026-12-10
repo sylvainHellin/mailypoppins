@@ -91,8 +91,18 @@ pub fn frame_snapshot(app: &mut App, width: u16, height: u16) -> String {
 }
 
 /// Render `app` through [`super::view`] on a `TestBackend` and return the
-/// buffer, for a test that reads a colour the style runs do not record.
+/// buffer, for a test that reads a colour the style runs do not record. The
+/// step before the frame runs first and its preview read is waited for, so
+/// the frame is the one the loop paints once the body has landed.
 pub fn render_buffer(app: &mut App, width: u16, height: u16) -> Buffer {
+    super::prepare(app);
+    app.settle_preview();
+    draw_only(app, width, height)
+}
+
+/// Draw one frame of `app` without the step before it, for a test that pins
+/// what the draw alone does.
+pub fn draw_only(app: &mut App, width: u16, height: u16) -> Buffer {
     pin_theme();
     // The layout branches on the app's own idea of the terminal size (the
     // real one gets it from the resize handler), so it must match the backend.

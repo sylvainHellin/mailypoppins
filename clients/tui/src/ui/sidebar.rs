@@ -548,6 +548,8 @@ mod tests {
         app.terminal_width = width;
         app.show_activity_log = true;
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        crate::ui::prepare(app);
+        app.settle_preview();
         terminal.draw(|frame| crate::ui::view(app, frame)).unwrap();
         let buffer = terminal.backend().buffer().clone();
         (0..buffer.area.height)

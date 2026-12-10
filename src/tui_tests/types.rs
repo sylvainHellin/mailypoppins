@@ -536,7 +536,7 @@ fn the_list_loads_with_every_body_blob_missing() {
     );
 
     let mut app = app_on_inbox();
-    app.refresh_preview_body();
+    app.settle_preview();
     let text = app.preview_body.text();
     assert!(
         text.starts_with("(The body of this message is not available locally"),
@@ -609,7 +609,7 @@ fn an_evicted_body_the_server_holds_does_not_hold_the_preview() {
     };
 
     let started = std::time::Instant::now();
-    app.refresh_preview_body();
+    app.settle_preview();
     let waited = started.elapsed();
     gate.add_permits(1);
     assert!(
@@ -638,7 +638,7 @@ fn settled_preview(app: &mut App, row_id: i64, done: impl Fn(&str) -> bool) -> S
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         app.on_body_fetched("alice", row_id);
-        app.refresh_preview_body();
+        app.settle_preview();
         let text = app.preview_body.text().to_string();
         if done(&text) || std::time::Instant::now() > deadline {
             return text;
@@ -677,7 +677,7 @@ fn an_offline_preview_asks_the_server_once_per_message() {
 
     for index in [0, 1] {
         app.list_index = index;
-        app.refresh_preview_body();
+        app.settle_preview();
         let row_id = app.selected_email().and_then(|e| e.msg).unwrap().row_id();
         let text = settled_preview(&mut app, row_id, |text| text.contains("did not send"));
         assert!(text.contains("network is unreachable"), "{text}");
@@ -685,7 +685,7 @@ fn an_offline_preview_asks_the_server_once_per_message() {
     for _ in 0..3 {
         for index in [0, 1] {
             app.list_index = index;
-            app.refresh_preview_body();
+            app.settle_preview();
             let text = app.preview_body.text();
             assert!(text.contains("network is unreachable"), "{text}");
         }
@@ -710,16 +710,16 @@ fn the_preview_loads_the_body_of_the_selected_message() {
     );
 
     let mut app = app_on_inbox();
-    app.refresh_preview_body();
+    app.settle_preview();
     assert_eq!(app.preview_body.text(), "body of newest");
 
     app.list_index = 1;
-    app.refresh_preview_body();
+    app.settle_preview();
     assert_eq!(app.preview_body.text(), "body of older");
 
     // A frame that changes nothing re-reads nothing, and shows the same
     // body: the memo answers from its key.
-    app.refresh_preview_body();
+    app.settle_preview();
     assert_eq!(app.preview_body.text(), "body of older");
 }
 
@@ -748,12 +748,12 @@ fn the_preview_query_span_is_entered_once_per_body_build() {
     let mut app = app_on_inbox();
     let before = spans();
 
-    app.refresh_preview_body();
+    app.settle_preview();
     assert_eq!(app.preview_body.text(), "body of newest");
     assert_eq!(spans() - before, 1, "the first paint on a row is one query");
 
-    app.refresh_preview_body();
-    app.refresh_preview_body();
+    app.settle_preview();
+    app.settle_preview();
     assert_eq!(
         spans() - before,
         1,
@@ -761,7 +761,7 @@ fn the_preview_query_span_is_entered_once_per_body_build() {
     );
 
     app.list_index = 1;
-    app.refresh_preview_body();
+    app.settle_preview();
     assert_eq!(app.preview_body.text(), "body of older");
     assert_eq!(spans() - before, 2, "one cursor move, one span");
 }
@@ -780,7 +780,7 @@ fn the_preview_body_follows_a_reingest() {
     );
 
     let mut app = app_on_inbox();
-    app.refresh_preview_body();
+    app.settle_preview();
     assert_eq!(app.preview_body.text(), "body of subject");
 
     let mut rewritten = fixture_email("subject", "Mon, 01 Jan 2024 12:00:00 +0000", false);
@@ -798,7 +798,7 @@ fn the_preview_body_follows_a_reingest() {
     };
     crate::tui::bg::handle_bg_result(&mut app, loaded);
 
-    app.refresh_preview_body();
+    app.settle_preview();
     assert_eq!(app.preview_body.text(), "a corrected body");
 }
 

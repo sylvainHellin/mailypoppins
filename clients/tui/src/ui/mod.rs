@@ -120,7 +120,24 @@ pub fn list_rows_built() -> usize {
     list::rows_built()
 }
 
-/// Render the entire UI from the current app state.
+/// Bring the preview's memos up to date, the step before a frame.
+///
+/// The preview body is not carried by the list entry; it is read for the
+/// selected message only (#0038 scope item 5). Its read is sent here and
+/// lands on a later step, so neither this nor the draw waits on a body, and
+/// an answer for a row the cursor has left is dropped (T1). An unchanged
+/// selection costs a key comparison. The note and the invite behind the
+/// event card are memoised beside it (#0038 scope item 6); the invite costs
+/// nothing for a message that is not one.
+pub fn prepare(app: &mut App) {
+    app.take_preview_answers();
+    app.refresh_preview_body();
+    app.refresh_preview_note();
+    app.refresh_preview_invite();
+}
+
+/// Render the entire UI from the current app state. It reads nothing from
+/// the daemon: [`prepare`] is the step before it that does.
 pub fn view(app: &mut App, frame: &mut Frame) {
     // The outer frame (painted themes only) is drawn first, and from here on
     // `area` is its inside: no pane, popup or overlay dim ever touches it.
@@ -129,16 +146,6 @@ pub fn view(app: &mut App, frame: &mut Frame) {
     // split with 78 columns inside the frame, and the key handler's own
     // narrow-tier check (`terminal_width < 80`) agrees with the layout.
     let area = render_outer_frame(frame, frame.area(), theme::active());
-
-    // The preview body is not carried by the list entry; it is read from the
-    // blob store for the selected message only (#0038 scope item 5). This is
-    // the one place that holds `&mut App` immediately before a frame, so it is
-    // where the memo is brought up to date. An unchanged selection costs a
-    // key comparison. The invite behind the event card is memoised beside it
-    // (#0038 scope item 6) and costs nothing for a message that is not one.
-    app.refresh_preview_body();
-    app.refresh_preview_note();
-    app.refresh_preview_invite();
 
     // Bottom row: the herdr-style mode/hint bar (#0032), one line without a
     // box, so every row above it is a pane's. The former status bar is gone:

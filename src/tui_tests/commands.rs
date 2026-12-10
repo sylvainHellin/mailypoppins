@@ -780,6 +780,8 @@ fn activity_pane(app: &mut App) -> String {
     let mut terminal = ratatui::Terminal::new(backend).expect("a terminal");
     app.terminal_width = WIDTH;
     app.terminal_height = HEIGHT;
+    crate::tui::ui::prepare(app);
+    app.settle_preview();
     terminal
         .draw(|frame| crate::tui::ui::view(app, frame))
         .expect("a frame");

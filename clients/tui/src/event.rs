@@ -5,16 +5,18 @@ use crossterm::event::{self, Event, KeyEventKind};
 
 use super::app::Message;
 
-const TICK_RATE: Duration = Duration::from_millis(250);
+/// The idle tick: how long the loop waits for input when nothing else is
+/// due, and the period of the status and spinner ticks.
+pub const TICK_RATE: Duration = Duration::from_millis(250);
 
-/// Wait up to the tick rate for one terminal event and convert it to an app
+/// Wait up to `timeout` for one terminal event and convert it to an app
 /// message.
 ///
-/// `Ok(None)` means either that nothing arrived within the tick or that what
-/// arrived is an event we do not model (a mouse move, a focus change, a
-/// paste); the caller treats both as "idle tick".
-pub fn poll_event() -> Result<Option<Message>> {
-    next_event(TICK_RATE)
+/// `Ok(None)` means either that nothing arrived in time or that what arrived
+/// is an event we do not model (a mouse move, a focus change, a paste); the
+/// caller treats both as "idle".
+pub fn poll_event_within(timeout: Duration) -> Result<Option<Message>> {
+    next_event(timeout)
 }
 
 /// Take one *already queued* terminal event, without waiting (#0108).

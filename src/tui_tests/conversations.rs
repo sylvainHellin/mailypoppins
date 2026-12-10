@@ -389,6 +389,8 @@ fn zoomed_list_lines(app: &mut App) -> Vec<String> {
     let mut terminal = ratatui::Terminal::new(backend).expect("a terminal");
     app.terminal_width = WIDTH;
     app.terminal_height = HEIGHT;
+    crate::tui::ui::prepare(app);
+    app.settle_preview();
     terminal
         .draw(|frame| crate::tui::ui::view(app, frame))
         .expect("a frame");
@@ -829,7 +831,7 @@ fn a_member_from_another_mailbox_previews_without_switching_mailbox() {
     fx.key(crossterm::event::KeyCode::Enter);
     assert_eq!(fx.app.focus, Focus::Preview);
     assert_eq!(fx.app.active_mailbox, inbox, "no mailbox switch");
-    fx.app.refresh_preview_body();
+    fx.app.settle_preview();
     assert!(
         fx.app.preview_body.text().contains(FIRST_REPLY),
         "the preview is the sent reply: {:?}",

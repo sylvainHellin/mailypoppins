@@ -750,9 +750,10 @@ pub(crate) type BodyKey = (usize, EntryKey, u64);
 /// eager load this ticket removed wearing a different hat. Moving the cursor
 /// costs one blob read; moving it back costs another.
 ///
-/// It is refreshed from [`crate::app::App::refresh_preview_body`] at the top of the
-/// render pass, where `&mut App` is available, so the renderer itself stays a
-/// pure function of state and needs no interior mutability.
+/// It is refreshed from [`crate::app::App::refresh_preview_body`] in
+/// [`crate::ui::prepare`], the step before a frame, which sends the read and
+/// returns; the answer lands on a later step. The renderer itself stays a pure
+/// function of state, reads nothing and needs no interior mutability.
 #[derive(Debug, Default, Clone)]
 pub struct PreviewBody {
     key: Option<BodyKey>,
@@ -769,6 +770,16 @@ pub struct PreviewBody {
     /// conversation member, whose thread row carries none (PERSO-146); `None`
     /// for every other row and whenever the key moves.
     recipients: Option<MemberRecipients>,
+    /// Whether `text` is the head of a longer body, cut at the preview's cap
+    /// ([`crate::app::PREVIEW_BODY_LIMIT`]).
+    truncated: bool,
+    /// Set when the daemon says the body changed under the key (a fetched
+    /// evicted body): the text stays on screen until the read again lands.
+    stale: bool,
+    /// The read on its way, by the key it is for and whether it asked for
+    /// the whole body; one at a time, so a held key reads the row it stops
+    /// on rather than every row it passes.
+    in_flight: Option<(BodyKey, bool)>,
 }
 
 /// The recipients of an expanded conversation member, as the headers pane
@@ -793,32 +804,61 @@ impl PreviewBody {
 
     /// True when the memo already answers for `key`.
     pub(crate) fn holds(&self, key: &Option<BodyKey>) -> bool {
-        &self.key == key
+        &self.key == key && !self.stale
+    }
+
+    /// Whether the text is the head of a longer body.
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// Whether the text belongs to the row of `key`, maybe from an older
+    /// list generation: a re-read of that row keeps it on screen meanwhile.
+    pub(crate) fn shows_row_of(&self, key: &BodyKey) -> bool {
+        self.key
+            .as_ref()
+            .is_some_and(|(account, entry, _)| (account, entry) == (&key.0, &key.1))
+    }
+
+    /// The read on its way, if any.
+    pub(crate) fn in_flight(&self) -> Option<&(BodyKey, bool)> {
+        self.in_flight.as_ref()
+    }
+
+    /// Note a read sent for `key`, of the whole body when `full`.
+    pub(crate) fn sent(&mut self, key: BodyKey, full: bool) {
+        self.in_flight = Some((key, full));
+    }
+
+    /// Note the read on its way has answered, whatever it answered.
+    pub(crate) fn answered(&mut self) {
+        self.in_flight = None;
     }
 
     /// Park `text` as the body for `key`, bumping the content stamp when either
     /// the key or the text moved. Called every frame on the skip-draft and
     /// primed paths, so it must not bump on an unchanged refill.
     pub(crate) fn fill(&mut self, key: Option<BodyKey>, text: String) {
-        if self.key != key || self.text != text {
-            self.epoch = self.epoch.wrapping_add(1);
-        }
-        if self.key != key {
-            self.recipients = None;
-        }
-        self.key = key;
-        self.text = text;
+        self.land(key, text, None, false);
     }
 
-    /// [`Self::fill`], with the recipients of a conversation member.
-    pub(crate) fn fill_member(
+    /// [`Self::fill`] with what a read answered: the recipients of a
+    /// conversation member, and whether the body was cut.
+    pub(crate) fn land(
         &mut self,
         key: Option<BodyKey>,
         text: String,
         recipients: Option<MemberRecipients>,
+        truncated: bool,
     ) {
-        self.fill(key, text);
+        if self.key != key || self.text != text || self.truncated != truncated {
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+        self.key = key;
+        self.text = text;
         self.recipients = recipients;
+        self.truncated = truncated;
+        self.stale = false;
     }
 
     /// The member recipients the memo holds for `key`, if it holds any.
@@ -826,13 +866,13 @@ impl PreviewBody {
         self.recipients.as_ref().filter(|_| &self.key == key)
     }
 
-    /// Let go of the body when it is the one of the store row `row_id` of
-    /// the account at `account_index`, so the next frame reads it again; any
-    /// other body stays.
+    /// Mark the body stale when it is the one of the store row `row_id` of
+    /// the account at `account_index`, so the step before the next frame
+    /// reads it again while the pane keeps showing it; any other body stays.
     pub(crate) fn forget_message(&mut self, account_index: usize, row_id: i64) {
         if let Some((index, EntryKey::Msg(msg), _)) = &self.key {
             if *index == account_index && msg.row_id() == row_id {
-                self.key = None;
+                self.stale = true;
             }
         }
     }

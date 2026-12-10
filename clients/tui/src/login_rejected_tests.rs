@@ -160,6 +160,8 @@ fn drawn(app: &mut App) -> String {
     app.terminal_width = 140;
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).expect("a terminal");
+    crate::ui::prepare(app);
+    app.settle_preview();
     terminal
         .draw(|frame| crate::ui::view(app, frame))
         .expect("a frame");
