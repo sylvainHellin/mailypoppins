@@ -788,7 +788,7 @@ fn run(
                 &mut wire,
                 "mailbox.list",
                 &json!({"account": account}),
-                Duration::from_secs(120),
+                OPEN_LIMIT,
             )?;
         }
         phase("daemon methods");
@@ -944,6 +944,11 @@ fn sync_file(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+/// How long a fresh daemon may take to open a store: its first open runs
+/// `PRAGMA integrity_check` over the whole file, about 2 s for the 50k store
+/// on an idle machine but over 120 s when other jobs held every CPU.
+const OPEN_LIMIT: Duration = Duration::from_secs(600);
+
 /// Spawn to the first answered handshake, and to the first answered listing
 /// of the big mailbox, six times over with the first discarded; the page
 /// cache stays warm, so this is the process and the store open, not the disk.
@@ -968,7 +973,7 @@ fn cold_start(
             &mut wire,
             "message.list",
             &json!({"account": "alpha", "mailbox": "Bulk", "limit": 20}),
-            Duration::from_secs(120),
+            OPEN_LIMIT,
         )?;
         if round > 0 {
             hello.push(handshake);
