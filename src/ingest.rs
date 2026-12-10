@@ -673,7 +673,10 @@ pub fn restore_body(store: &Store, blobs: &BlobStore, row_id: i64, body: &str) -
     }
     // The file first, as ingest writes it: a file with no row is an orphan a
     // rebuild reclaims, a row with no file a hole the read path degrades.
-    blobs.write(body.as_bytes())?;
+    // The read that sent the reader here may have found a file whose bytes
+    // no longer hash to its name, so the stored file is compared, not only
+    // its length.
+    blobs.repair(body.as_bytes())?;
     let tx = store
         .conn()
         .unchecked_transaction()

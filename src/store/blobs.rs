@@ -145,11 +145,14 @@ impl BlobStore {
 
     /// Store `bytes` and return their hash.
     ///
-    /// Dedup checks the file already under the name: one that holds exactly
-    /// `bytes` ([`holds_exactly`]) returns the same hash and is not touched,
-    /// so writing identical bytes twice touches the disk once. Any other file
-    /// under the name (truncated, flipped, unreadable) is corrupt and is
-    /// replaced, so a write of the right bytes repairs it. The write itself
+    /// Dedup checks the file already under the name from its metadata alone:
+    /// a regular file of `bytes`' length returns the same hash and is not
+    /// touched, so writing identical bytes twice touches the disk once and a
+    /// message ingested again costs a `stat` per blob, whatever its size.
+    /// A file of another length (truncated, grown, emptied) or anything but
+    /// a file is corrupt and is replaced. A file of the right length whose
+    /// bytes changed is trusted here; [`BlobStore::read`] finds it by its
+    /// hash and [`BlobStore::repair`] replaces it. The write itself
     /// goes to a `.tmp` sibling in the destination directory (same
     /// filesystem, so the rename is atomic) and is fsynced before the rename,
     /// so a crash mid-write can never leave a truncated blob under its final,
@@ -159,7 +162,18 @@ impl BlobStore {
     /// transaction that writes the row holding the hash.
     pub fn write(&self, bytes: &[u8]) -> Result<BlobHash> {
         let hash = BlobHash::of(bytes);
-        self.write_hashed(&hash, bytes)?;
+        self.write_hashed(&hash, bytes, Trust::Length)?;
+        Ok(hash)
+    }
+
+    /// [`BlobStore::write`] for a caller that has seen the stored blob fail
+    /// [`BlobStore::read`]: the file under the name is kept only when it
+    /// holds exactly `bytes` ([`holds_exactly`]), so one of the right length
+    /// whose bytes changed is replaced too. It reads the stored file once,
+    /// which is why the ingest path does not ask for it.
+    pub fn repair(&self, bytes: &[u8]) -> Result<BlobHash> {
+        let hash = BlobHash::of(bytes);
+        self.write_hashed(&hash, bytes, Trust::Content)?;
         Ok(hash)
     }
 
@@ -188,7 +202,7 @@ impl BlobStore {
         }
 
         let mut outcomes: Vec<Option<Result<()>>> = (0..items.len()).map(|_| None).collect();
-        let write_one = |i: usize| self.write_hashed(&hashes[i], items[i]);
+        let write_one = |i: usize| self.write_hashed(&hashes[i], items[i], Trust::Length);
         let writers = distinct.len().min(MAX_WRITERS);
         if writers <= 1 {
             for &i in &distinct {
@@ -253,12 +267,17 @@ impl BlobStore {
     }
 
     /// Write `bytes`, whose hash is `hash`, unless the file under the name
-    /// already holds them.
-    fn write_hashed(&self, hash: &BlobHash, bytes: &[u8]) -> Result<()> {
+    /// already holds them, as far as `trust` checks.
+    fn write_hashed(&self, hash: &BlobHash, bytes: &[u8], trust: Trust) -> Result<()> {
         let mut span = TimingSpan::with_context("blob_write", format!("{} bytes", bytes.len()));
 
         let final_path = self.path_for(hash);
-        if holds_exactly(&final_path, bytes) {
+        let stored = match trust {
+            Trust::Length => fs::metadata(&final_path)
+                .is_ok_and(|meta| meta.is_file() && meta.len() == bytes.len() as u64),
+            Trust::Content => holds_exactly(&final_path, bytes),
+        };
+        if stored {
             span.mark("deduped");
             return Ok(());
         }
@@ -416,6 +435,16 @@ impl Unreferenced {
             }
         }
     }
+}
+
+/// What a write checks of a file already under a blob's name before it keeps
+/// it.
+#[derive(Clone, Copy)]
+enum Trust {
+    /// A regular file of the blob's length, from its metadata: a `stat`.
+    Length,
+    /// The file's bytes, compared with the blob's ([`holds_exactly`]).
+    Content,
 }
 
 /// Whether the file at `path` holds exactly `bytes`.
@@ -588,19 +617,18 @@ mod tests {
         );
     }
 
-    /// A file under the blob's name whose bytes no longer hash to it, of the
-    /// same length (a flipped byte) or shorter (a truncation), is replaced by
-    /// a write of the right bytes instead of being trusted as a dedup hit.
+    /// A file under the blob's name of another length than its bytes (a
+    /// truncation, an emptied file, a file that grew) is replaced by a write
+    /// of the right bytes instead of being trusted as a dedup hit.
     #[test]
-    fn writing_the_right_bytes_repairs_a_corrupt_blob() {
+    fn a_write_replaces_a_blob_file_shorter_or_longer_than_its_bytes() {
         let (_dir, blobs, _store) = fixture();
         let bytes = b"trustworthy bytes";
         let hash = blobs.write(bytes).unwrap();
         let path = blobs.path_for(&hash);
 
-        let mut flipped = bytes.to_vec();
-        flipped[3] ^= 0x20;
-        for corrupt in [flipped, bytes[..5].to_vec(), Vec::new()] {
+        let longer = [&bytes[..], b" and then some"].concat();
+        for corrupt in [bytes[..5].to_vec(), Vec::new(), longer] {
             fs::write(&path, &corrupt).unwrap();
             assert!(blobs.read(&hash).is_err(), "the corruption must be visible");
 
@@ -612,6 +640,88 @@ mod tests {
             );
             assert_eq!(count_blob_files(blobs.root()), 1, "no temp file is left");
         }
+    }
+
+    /// A file of the blob's length whose bytes changed (a flipped byte)
+    /// passes a write's length check and is left for the read to find; a
+    /// repair, which the callers that saw that read fail use, replaces it.
+    #[test]
+    fn a_repair_replaces_a_corrupt_blob_of_the_same_length() {
+        let (_dir, blobs, _store) = fixture();
+        let bytes = b"trustworthy bytes";
+        let hash = blobs.write(bytes).unwrap();
+        let path = blobs.path_for(&hash);
+        let mut flipped = bytes.to_vec();
+        flipped[3] ^= 0x20;
+        fs::write(&path, &flipped).unwrap();
+
+        assert_eq!(blobs.write(bytes).unwrap(), hash);
+        assert!(
+            blobs.read(&hash).is_err(),
+            "the write trusted the file's length, the read still finds the flip"
+        );
+        assert_eq!(blobs.repair(bytes).unwrap(), hash);
+        assert_eq!(blobs.read(&hash).unwrap(), bytes, "the repair replaced it");
+        assert_eq!(count_blob_files(blobs.root()), 1, "no temp file is left");
+
+        // A repair of a sound blob leaves the file alone.
+        let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(blobs.repair(bytes).unwrap(), hash);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
+    }
+
+    /// This thread's `rchar` (`/proc/thread-self/io`), the bytes its `read`
+    /// calls returned, and the length of the counter's own text, which one
+    /// `read` returned and the next count includes.
+    #[cfg(target_os = "linux")]
+    fn thread_rchar() -> (u64, u64) {
+        use std::io::Read;
+        let mut file = fs::File::open("/proc/thread-self/io").unwrap();
+        let mut text = [0u8; 4096];
+        let n = file.read(&mut text).unwrap();
+        let rchar = std::str::from_utf8(&text[..n])
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("rchar:"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        (rchar, n as u64)
+    }
+
+    /// The bytes this thread read while `f` ran, as the kernel counts them.
+    #[cfg(target_os = "linux")]
+    fn bytes_read_by(f: impl FnOnce()) -> u64 {
+        let (before, own) = thread_rchar();
+        f();
+        let (after, _) = thread_rchar();
+        after - before - own
+    }
+
+    /// A write that finds its blob stored reads none of the file: a message
+    /// ingested again (Gmail's All Mail beside its folder, a server-side
+    /// move, a mailbox whose UIDVALIDITY changed) costs a `stat` per blob,
+    /// whatever the size of its attachments.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_write_that_finds_its_blob_stored_reads_none_of_it() {
+        let (_dir, blobs, _store) = fixture();
+        let bytes = vec![7u8; 1 << 20];
+        let hash = blobs.write(&bytes).unwrap();
+
+        let read = bytes_read_by(|| assert_eq!(blobs.write(&bytes).unwrap(), hash));
+        assert_eq!(read, 0, "a dedup hit of write read {read} bytes");
+        // Two copies of one blob are one write, which runs on this thread.
+        let read = bytes_read_by(|| {
+            for written in blobs.write_many(&[&bytes, &bytes]) {
+                assert_eq!(written.unwrap(), hash);
+            }
+        });
+        assert_eq!(read, 0, "a dedup hit of write_many read {read} bytes");
+        // The counter sees a read of the blob.
+        let read = bytes_read_by(|| assert_eq!(blobs.read(&hash).unwrap(), bytes));
+        assert!(read >= bytes.len() as u64, "read counted {read} bytes");
     }
 
     /// A batch comes back in its own order, one hash per item, and bytes

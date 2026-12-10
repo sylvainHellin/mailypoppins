@@ -649,6 +649,34 @@ The body the retention sweep evicts.\r\n";
         assert!(daemon.announced().is_empty(), "nothing to announce");
     }
 
+    /// A body file corrupted on disk to the length of the body, which an
+    /// ingest's dedup check (the length) would trust, is replaced when the
+    /// message is opened: the read finds the hash mismatch, the body is read
+    /// back from the raw message, and its restore compares the stored file
+    /// byte for byte ([`BlobStore::repair`]).
+    #[tokio::test]
+    async fn a_body_corrupted_on_disk_is_replaced_when_the_message_is_opened() {
+        let fx = evicted(true);
+        let (fetcher, downloads) = offline();
+        let daemon = Daemon::over(fetcher);
+        assert_eq!(fx.get(&daemon).await["body"], json!(BODY));
+        let blobs = BlobStore::new(crate::config::blobs_dir("tum"));
+        let hash = BlobHash::parse(&fx.body_hash).expect("a hash");
+        let mut flipped = BODY.as_bytes().to_vec();
+        flipped[4] ^= 0x20;
+        std::fs::write(blobs.path_for(&hash), &flipped).expect("corrupts the body");
+        assert!(blobs.read(&hash).is_err(), "the corruption is visible");
+
+        let shown = fx.get(&daemon).await;
+        assert_eq!(shown["body"], json!(BODY), "{shown}");
+        assert_eq!(
+            blobs.read(&hash).expect("the body file reads again"),
+            BODY.as_bytes()
+        );
+        assert_eq!(fx.stored(), (true, 1), "one reference, as before");
+        assert_eq!(downloads.load(Ordering::SeqCst), 0, "no server leg");
+    }
+
     /// A row with no blob to read its body back from (a Graph message sent as
     /// plain text keeps no HTML) asks the server for that one message, once,
     /// without holding the answer: `message.get` says the body is on its way,

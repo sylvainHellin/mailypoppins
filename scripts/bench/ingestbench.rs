@@ -15,7 +15,8 @@
 //! share the per-message `COMMIT` statements take (SQLite profile events),
 //! the blob files the run left per message, and what a write that finds its
 //! blob stored costs in microseconds per blob, beside the hash and the stat
-//! it is made of or replaced.
+//! it is made of or replaced, and the bytes such a hit reads per blob when
+//! every message is staged again for a second mailbox.
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::CStr;
@@ -227,6 +228,49 @@ fn dedup_costs(blobs: &BlobStore, emails: &[(FetchedEmail, Vec<u8>)]) -> (f64, f
     (write, hash, per_us(start))
 }
 
+/// The process's `rchar` (`/proc/self/io`, every thread's `read` calls, the
+/// blob writers' included) and the length of the counter's own text, which
+/// the next count includes.
+fn process_rchar() -> (u64, u64) {
+    use std::io::Read;
+    let mut text = [0u8; 4096];
+    let n = std::fs::File::open("/proc/self/io")
+        .and_then(|mut file| file.read(&mut text))
+        .unwrap_or(0);
+    let rchar = std::str::from_utf8(&text[..n])
+        .unwrap_or("")
+        .lines()
+        .find_map(|l| l.strip_prefix("rchar:"))
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
+    (rchar, n as u64)
+}
+
+/// The bytes read per blob file when every message is staged again, as an
+/// ingest of the same messages into a second mailbox stages them (Gmail's
+/// All Mail): every blob is a dedup hit.
+fn dedup_read_bytes(blobs: &BlobStore, emails: &[(FetchedEmail, Vec<u8>)]) -> f64 {
+    let inputs: Vec<IngestInput<'_>> = emails
+        .iter()
+        .enumerate()
+        .map(|(k, (email, raw))| IngestInput {
+            account: "acct",
+            mailbox: "All",
+            uid: k as i64 + 1,
+            email,
+            raw: Some(raw),
+        })
+        .collect();
+    let (before, own) = process_rchar();
+    let staged: Vec<_> = stage_blobs(blobs, &inputs)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    let (after, _) = process_rchar();
+    drop(staged);
+    (after - before - own) as f64 / (3 * emails.len()) as f64
+}
+
 fn main() {
     let dir = PathBuf::from(arg("--dir", None));
     let blobs_dir = PathBuf::from(arg("--blobs", Some(&dir.join("blobs").to_string_lossy())));
@@ -276,10 +320,11 @@ fn main() {
     let per_ms = |ns: u64| ns as f64 / messages as f64 / 1e6;
     let files = count_files(&blobs_dir);
     let (write_us, hash_us, stat_us) = dedup_costs(&blobs, &emails);
+    let read_bytes = dedup_read_bytes(&blobs, &emails);
     println!(
         "messages={messages} rows={rows} ms_per_msg={:.2} commit_ms_per_msg={:.2} \
          commit_share={:.1}% blob_files_per_msg={:.2} dedup_write_us={write_us:.1} \
-         hash_us={hash_us:.1} stat_us={stat_us:.1}",
+         hash_us={hash_us:.1} stat_us={stat_us:.1} dedup_read_bytes={read_bytes:.0}",
         per_ms(total_ns),
         per_ms(commit_ns),
         100.0 * commit_ns as f64 / total_ns as f64,
