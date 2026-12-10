@@ -193,7 +193,10 @@ export function ReaderBody({ htmlUrl, bodyRev = 0, subject, label = "Message bod
         sandbox={READER_SANDBOX}
         referrerPolicy="no-referrer"
         title={title}
-        onLoad={() => setShown((cur) => (cur && cur.epoch === shown.epoch && cur.target === shown.target ? { ...cur, loaded: true } : cur))}
+        onLoad={() =>
+          // Revealed in the load's own task, so the next frame can paint it.
+          flushSync(() => setShown((cur) => (cur && cur.epoch === shown.epoch && cur.target === shown.target ? { ...cur, loaded: true } : cur)))
+        }
         className={`absolute inset-0 size-full border-0 bg-reader-canvas ${visible ? "" : "invisible"}`}
       />
     </div>

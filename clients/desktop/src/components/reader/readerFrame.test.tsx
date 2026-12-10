@@ -85,6 +85,18 @@ describe("the reader frame across messages", () => {
     }
   });
 
+  it("shows a message in the task its document loaded in, so the next frame paints it", async () => {
+    const { user } = renderApp();
+    await shellReady();
+    await press(user, "j");
+    let shownInLoad = false;
+    act(() => {
+      frame()!.dispatchEvent(new Event("load"));
+      shownInLoad = !frame()!.classList.contains("invisible");
+    });
+    expect(shownInLoad).toBe(true);
+  });
+
   it("starts the next message at the top of the reader", async () => {
     const { user } = renderApp();
     await shellReady();
