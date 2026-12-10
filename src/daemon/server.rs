@@ -1605,6 +1605,72 @@ mod tests {
         );
     }
 
+    /// PERSO-390: an account whose stored listing lacks the archive
+    /// `config.toml` names reads as `ok` and opening while its runtime opens,
+    /// since a read of that store would warn and a health report must never
+    /// wait on a store still opening; once the runtime serves, the check
+    /// reads the store and warns naming the folder.
+    #[tokio::test]
+    async fn an_unlisted_configured_folder_warns_only_once_the_account_serves() {
+        use super::super::config::ConfigState;
+        use mp_protocol::diagnostic::CheckStatus;
+        let _data = crate::config::test_env::TestDataDir::new();
+        let account = "alpha";
+        std::fs::create_dir_all(crate::config::account_dir(account)).unwrap();
+        let store = crate::store::Store::open(crate::config::store_path(account)).unwrap();
+        let listing = ["INBOX", "Sent"].map(crate::catalogue::ListedFolder::named);
+        crate::catalogue::listing::replace(&store, account, &listing).unwrap();
+        drop(store);
+        let cfg = crate::config::AccountConfig {
+            name: account.to_string(),
+            mailboxes: crate::config::MailboxesConfig {
+                archive: Some(crate::config::MailboxMapping {
+                    server: "Archive".to_string(),
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let state = state_with_one_account(account);
+        state.config.install(
+            ConfigState::Ok,
+            crate::config::GlobalConfig {
+                accounts: vec![cfg.clone()],
+                ..Default::default()
+            },
+        );
+        let alpha = |state: &DaemonState| {
+            state
+                .diagnostics
+                .checks()
+                .into_iter()
+                .find(|check| check.name == "account:alpha")
+                .map(|check| (check.status, check.detail))
+        };
+
+        assert_eq!(
+            alpha(&state),
+            Some((CheckStatus::Ok, "opening its store".to_string())),
+            "an opening account's store is not read"
+        );
+
+        let quiet: super::super::runtime::account::DrainHook =
+            Arc::new(|_ctx| futures::FutureExt::boxed(async { String::new() }));
+        let hooks = super::super::runtime::account::TickHooks {
+            outbox: Arc::clone(&quiet),
+            mutations: quiet,
+            body: Arc::new(|_ctx| futures::FutureExt::boxed(async { Ok(()) })),
+        };
+        let lock_dir = tempfile::tempdir().unwrap();
+        let runtime = AccountRuntime::start_at_with_hooks(lock_dir.path(), cfg, 1, hooks).unwrap();
+        state.runtimes.insert(Arc::new(runtime));
+        assert_eq!(state.runtimes.health_of(account), RuntimeHealth::Ready);
+
+        let (status, detail) = alpha(&state).expect("a configured account has a check");
+        assert_eq!(status, CheckStatus::Warn, "{detail}");
+        assert!(detail.contains("the archive folder 'Archive'"), "{detail}");
+    }
+
     /// A tick whose body fails, so the commit path is exercised without an
     /// IMAP server: the hooks are injected, and the failure is what makes the
     /// committed severity distinguishable from a default.
