@@ -808,26 +808,35 @@ fn additive_tables() -> Vec<(&'static str, String)> {
 /// last bumped, on the terms of [`ensure_additive_indexes`]: additive,
 /// idempotent, and looked up before it is written, so an open of a store that
 /// has them writes nothing.
+///
+/// The names of every table and trigger are read in one statement, since an
+/// open runs this on each write call and one lookup per name cost a query
+/// each (D3b fix pass).
 pub fn ensure_additive_tables(conn: &Connection) -> Result<()> {
+    let present = table_and_trigger_names(conn)?;
     for (name, sql) in additive_tables() {
-        let present: bool = conn
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM sqlite_master
-                                WHERE type IN ('table', 'trigger') AND name = ?1)",
-                [name],
-                |row| row.get(0),
-            )
-            .with_context(|| format!("looking up the {name} table"))?;
-        if !present {
+        if !present.contains(name) {
             conn.execute_batch(&sql)
                 .with_context(|| format!("creating the {name} table"))?;
         }
     }
-    super::mailbox_totals::ensure(conn)?;
+    super::mailbox_totals::ensure(conn, &present)?;
     crate::catalogue::listing::ensure_columns(conn)?;
     super::draft_sync::ensure_columns(conn)?;
     super::graph_draft_versions::ensure_columns(conn)?;
     super::calendar::ensure_columns(conn)
+}
+
+/// The names of the tables and triggers `conn` holds.
+fn table_and_trigger_names(conn: &Connection) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger')")
+        .context("looking up the tables and triggers")?;
+    let names = stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()
+        .context("reading the tables and triggers")?;
+    Ok(names)
 }
 
 /// Clear the arrival marks of `0` a pre-fix build persisted, once per file.

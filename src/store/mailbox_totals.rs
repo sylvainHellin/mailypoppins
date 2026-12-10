@@ -10,6 +10,8 @@
 //! from a partial set. The triggers run in the transaction of the write that
 //! fires them, which keeps each count equal to `COUNT(*)` at every commit.
 
+use std::collections::HashSet;
+
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 
@@ -25,17 +27,10 @@ const TRIGGERS: [&str; 3] = [
 ];
 
 /// Create the table, its triggers and its counts when any of them is
-/// missing; nothing is written on a store that has all four.
-pub fn ensure(conn: &Connection) -> Result<()> {
-    let present: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE (type = 'table' AND name = ?1) \
-             OR (type = 'trigger' AND name IN (?2, ?3, ?4))",
-            [TABLE, TRIGGERS[0], TRIGGERS[1], TRIGGERS[2]],
-            |row| row.get(0),
-        )
-        .context("looking up the mailbox totals")?;
-    if present == 4 {
+/// missing from `present`, the names of the tables and triggers the store
+/// holds; nothing is written on a store that has all four.
+pub fn ensure(conn: &Connection, present: &HashSet<String>) -> Result<()> {
+    if present.contains(TABLE) && TRIGGERS.iter().all(|name| present.contains(*name)) {
         return Ok(());
     }
     let [insert, delete, moved] = TRIGGERS;
@@ -149,7 +144,7 @@ mod tests {
 
         conn.execute_batch("DROP TRIGGER mailbox_totals_move")
             .unwrap();
-        ensure(conn).unwrap();
+        crate::store::schema::ensure_additive_tables(conn).unwrap();
         conn.execute("UPDATE messages SET mailbox = 'inbox' WHERE uid = 1", [])
             .unwrap();
         for mailbox in ["inbox", "later"] {
