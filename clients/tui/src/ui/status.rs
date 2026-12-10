@@ -10,8 +10,10 @@ use ratatui::Frame;
 
 use super::super::app::{
     hint_bindings, view_switch_bindings, width_tier, App, KeyAction, KeyCtx, Overlay, Tier, View,
+    KEYMAP,
 };
 use super::super::{glyphs, theme};
+use super::preview::has_quote_runs;
 use super::util::display_width;
 use super::widgets;
 
@@ -48,13 +50,15 @@ type Hint = (&'static str, Cow<'static, str>);
 
 /// One pill of the status line, and its rank: on a line too short for
 /// every pill, the highest ranks give way first, the mode pill (rank 0)
-/// never.
+/// never. A pill that `yields` repeats what a card already shows, so it
+/// gives way before any key hint does.
 struct StatusPill {
     text: String,
     fill: Color,
     fg: Color,
     bold: bool,
     rank: u8,
+    yields: bool,
 }
 
 impl StatusPill {
@@ -67,6 +71,15 @@ impl StatusPill {
             fg,
             bold,
             rank,
+            yields: false,
+        }
+    }
+
+    /// The pill, giving way before any key hint.
+    fn yielding(self) -> Self {
+        Self {
+            yields: true,
+            ..self
         }
     }
 
@@ -222,6 +235,14 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
                 }
             }
         }
+        // The quote fold, last and so among the first to give way, while
+        // the open message has a quoted run to fold.
+        if ctx == KeyCtx::Preview && has_quote_runs(app.preview_body.text()) {
+            let fold = KEYMAP
+                .iter()
+                .find(|kb| kb.ctx == KeyCtx::Preview && kb.action == KeyAction::ToggleQuotes);
+            hs.extend(fold.map(|kb| (kb.keys, Cow::Borrowed("Quotes"))));
+        }
         (mode_label(app, ctx), hs)
     };
 
@@ -245,17 +266,21 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
             let text = format!(" {at} of {total} ");
             pills.push(StatusPill::new(text, t.soft, t.text, 6));
         }
+        // The list position, which the list card's foot shows too: it gives
+        // way before any key hint.
         if !app.visible.is_empty() {
             let text = format!(" {}/{} ", app.list_index + 1, app.visible.len());
-            pills.push(StatusPill::new(text, t.soft, t.text, 5));
+            pills.push(StatusPill::new(text, t.soft, t.text, 5).yielding());
         }
     }
     if app.view == View::Calendar {
-        // The week the grid shows, the first to give way: on the wide tier
-        // the week card's title names it too (figure cards-03).
+        // The week the grid shows, the first to give way, before any key
+        // hint too: on the wide tier the week card's title names it
+        // (figure cards-03).
         let cv = &app.calendar_view;
         let week = cv.layout.days(cv.anchor).0.iso_week().week();
-        pills.push(StatusPill::new(format!(" week {week} "), t.soft, t.text, 5));
+        let pill = StatusPill::new(format!(" week {week} "), t.soft, t.text, 5);
+        pills.push(pill.yielding());
         // The shown invitations still waiting for an answer, none at zero;
         // they give way before the sync state.
         let waiting = to_answer(app);
@@ -303,6 +328,23 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         used += width;
         kept[i] = true;
     }
+    // Whole `keys` + label pairs give way where the line is too short for
+    // them all, never a clipped one (#0078, PERSO-429): the most telling
+    // stay ([`HINT_PRIORITY`]), the others go from the end of the line, and
+    // the ones kept stand in their own order. The help overlay (`?`) and
+    // the palette (`:`) still list every binding, so nothing left out here
+    // is unreachable. Before any hint goes, the pills that repeat a card
+    // give way: one shows only beside every hint.
+    let room = |used: usize| total.saturating_sub(used + PILL_GAP + view_width);
+    let mut kept_hints = hints_that_fit(&hints, room(used));
+    if kept_hints.contains(&false) && kept.iter().zip(&pills).any(|(k, p)| *k && p.yields) {
+        for (keep, pill) in kept.iter_mut().zip(&pills) {
+            *keep &= !pill.yields;
+        }
+        let shown: Vec<usize> = (0..pills.len()).filter(|&i| kept[i]).collect();
+        used = shown.iter().map(|&i| pills[i].width()).sum::<usize>() + shown.len() - 1;
+        kept_hints = hints_that_fit(&hints, room(used));
+    }
     let mut spans: Vec<Span> = Vec::with_capacity(pills.len() * 4 + hints.len() * 4 + 4);
     for (i, pill) in pills.into_iter().enumerate().filter(|(i, _)| kept[*i]) {
         if i > 0 {
@@ -311,17 +353,13 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         spans.extend(widgets::pill(pill.text, pill.fill, pill.fg, pill.bold));
     }
 
-    // Whole `keys` + label pairs give way where the line is too short for
-    // them all, never a clipped one (#0078, PERSO-429): the most telling
-    // stay ([`HINT_PRIORITY`]), the others go from the end of the line, and
-    // the ones kept stand in their own order. The help overlay (`?`) and
-    // the palette (`:`) still list every binding, so nothing left out here
-    // is unreachable.
-    let room = total.saturating_sub(used + PILL_GAP + view_width);
-    let kept = hints_that_fit(&hints, room);
     let mut right: Vec<Span> = Vec::with_capacity(hints.len() * 4 + 4);
     let mut right_width = 0;
-    for (keys, label) in hints.iter().zip(&kept).filter_map(|(h, k)| k.then_some(h)) {
+    for (keys, label) in hints
+        .iter()
+        .zip(&kept_hints)
+        .filter_map(|(h, k)| k.then_some(h))
+    {
         if right_width > 0 {
             right_width += 2;
             right.push(Span::raw("  "));
@@ -489,6 +527,11 @@ mod tests {
     fn hint_row(app: &mut App) -> String {
         hint_row_at(app, gf::WIDTH)
     }
+
+    /// A terminal wide enough for every hint of the mail and calendar
+    /// fixtures, where the pills that repeat a card (the list position,
+    /// the week) stand beside them.
+    const WIDE: u16 = 160;
 
     /// The status line on a terminal of `width` columns: the last row of
     /// the screen, each pill cap as `[` or `]`.
@@ -670,7 +713,7 @@ mod tests {
     fn the_status_line_draws_its_pills_and_right_aligns_the_hints() {
         let t = crate::theme::active();
         let mut app = gf::mail_fixture();
-        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let buffer = render_buffer(&mut app, WIDE, gf::HEIGHT);
         let y = gf::HEIGHT - 1;
         let cell = |x: u16| &buffer[(x, y)];
         // ` [ MAIL ] [ I Inbox ] [ 1/5 ]`, x from 1.
@@ -698,7 +741,7 @@ mod tests {
                 assert_eq!(c.modifier.contains(Modifier::BOLD), bold, "{text:?} weight");
             }
         }
-        let w = gf::WIDTH;
+        let w = WIDE;
         assert_eq!(cell(w - 1).symbol(), " ", "a margin cell at the edge");
         assert_eq!(cell(w - 2).symbol(), "s", "`Views` ends one cell in");
         let space = w - 2 - display_width(VIEW_KEYS) as u16 + 1;
@@ -713,12 +756,12 @@ mod tests {
     #[test]
     fn the_position_pill_follows_the_cursor_in_the_mail_view() {
         let mut app = gf::mail_fixture();
-        assert!(hint_row(&mut app).contains("[ 1/5 ]"));
+        assert!(hint_row_at(&mut app, WIDE).contains("[ 1/5 ]"));
         app.handle_key(KeyEvent::from(KeyCode::Char('j')));
         app.handle_key(KeyEvent::from(KeyCode::Char('j')));
-        assert!(hint_row(&mut app).contains("[ 3/5 ]"));
+        assert!(hint_row_at(&mut app, WIDE).contains("[ 3/5 ]"));
         for mut app in [gf::contacts_fixture(), gf::calendar_fixture()] {
-            let row = hint_row(&mut app);
+            let row = hint_row_at(&mut app, WIDE);
             assert!(!row.contains("/5 ]"), "{row}");
         }
     }
@@ -770,8 +813,8 @@ mod tests {
         assert!(hint_row(&mut app).contains("[ 3 of 3 ]"));
     }
 
-    /// The conversation pill gives way first, before the list position and
-    /// the mailbox.
+    /// The conversation pill gives way before the mailbox. The list
+    /// position gives way to the hints before either.
     #[test]
     fn the_conversation_pill_gives_way_before_the_mailbox() {
         let mut app = gf::mail_fixture();
@@ -793,7 +836,6 @@ mod tests {
         for row in &rows {
             if row.contains("[ 3 of 5 ]") {
                 assert!(row.contains(" Inbox ]"), "{row}");
-                assert!(row.contains("[ 1/5 ]"), "{row}");
             }
         }
     }
@@ -914,7 +956,7 @@ mod tests {
     #[test]
     fn the_calendar_counts_the_weeks_invitations_to_answer() {
         let t = crate::theme::active();
-        let buffer = render_buffer(&mut week_with_invitations(1), gf::WIDTH, gf::HEIGHT);
+        let buffer = render_buffer(&mut week_with_invitations(1), WIDE, gf::HEIGHT);
         let row = gf::row_text(&buffer, gf::HEIGHT - 1);
         let week = row.find("[ week 32 ]").expect(&row);
         let at = row.find(&to_answer(1)).expect(&row);
@@ -923,11 +965,11 @@ mod tests {
         let cell = &buffer[(x, gf::HEIGHT - 1)];
         assert_eq!((cell.bg, cell.fg), (t.signal, t.ink), "{row}");
 
-        let row = hint_row(&mut week_with_invitations(0));
+        let row = hint_row_at(&mut week_with_invitations(0), WIDE);
         assert!(row.contains("[ week 32 ]"), "{row}");
         assert!(!row.contains("to answer"), "{row}");
 
-        let row = hint_row(&mut week_with_invitations(3));
+        let row = hint_row_at(&mut week_with_invitations(3), WIDE);
         assert!(row.contains(&to_answer(3)), "{row}");
     }
 
@@ -947,13 +989,13 @@ mod tests {
     #[test]
     fn the_week_pill_follows_h_and_l() {
         let mut app = gf::calendar_week_app();
-        assert!(hint_row(&mut app).contains("[ week 32 ]"));
+        assert!(hint_row_at(&mut app, WIDE).contains("[ week 32 ]"));
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
-        let row = hint_row(&mut app);
+        let row = hint_row_at(&mut app, WIDE);
         assert!(row.contains("[ week 33 ]"), "{row}");
         app.handle_key(KeyEvent::from(KeyCode::Char('h')));
         app.handle_key(KeyEvent::from(KeyCode::Char('h')));
-        let row = hint_row(&mut app);
+        let row = hint_row_at(&mut app, WIDE);
         assert!(row.contains("[ week 31 ]"), "{row}");
     }
 
@@ -990,7 +1032,7 @@ mod tests {
             }
         }
         assert!(answer_alone && sync_alone, "each pill gives way on its own");
-        let full = hint_row_at(&mut app, 160);
+        let full = hint_row_at(&mut app, 200);
         assert!(full.contains("[ week 32 ]"), "{full}");
         let row = hint_row_at(&mut app, 80);
         assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
@@ -1430,5 +1472,74 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('/')));
         let row = hint_row(&mut app);
         assert_eq!(hints_of(&row).trim(), "Enter Keep  Esc Clear", "{row}");
+    }
+
+    /// The list position repeats the list card's foot, so it gives way
+    /// before any key hint: at 160 columns the open conversation keeps its
+    /// `3 of 3` pill without it, and one column more brings `Esc Back` back.
+    #[test]
+    fn the_list_position_gives_way_before_a_hint() {
+        let mut app = gf::conversation_app();
+        let row = hint_row_at(&mut app, 160);
+        assert!(row.contains("[ 3 of 3 ]"), "{row}");
+        assert!(!row.contains("/8 ]"), "the position gives way: {row}");
+        let row = hint_row_at(&mut app, 161);
+        assert!(row.contains("[ 3 of 3 ]"), "{row}");
+        assert!(hints_of(&row).contains("Esc Back  : Palette"), "{row}");
+        assert!(!row.contains("/8 ]"), "{row}");
+    }
+
+    /// The week pill repeats the week card's title, so it gives way before
+    /// any key hint, while the to-answer pill stays: at 140 columns every
+    /// hint of the 160-column line stands.
+    #[test]
+    fn the_week_pill_gives_way_before_a_hint() {
+        let mut app = gf::calendar_week_app();
+        let full = hint_row_at(&mut app, 160);
+        assert!(full.contains("[ week 32 ]"), "{full}");
+        let row = hint_row_at(&mut app, 140);
+        assert!(!row.contains("week 32"), "{row}");
+        assert!(row.contains(&to_answer(3)), "{row}");
+        assert_eq!(hints_of(&row).trim(), hints_of(&full).trim(), "{row}");
+    }
+
+    /// The icon of a pill stands one cell from its text, as in the mockup.
+    #[test]
+    fn a_pill_icon_stands_one_space_from_its_text() {
+        let row = hint_row(&mut gf::calendar_week_app());
+        let icon = glyphs::INVITE.rich;
+        assert!(row.contains(&format!("[ {icon} 3 to answer ]")), "{row}");
+        let row = hint_row(&mut gf::mail_fixture());
+        assert!(
+            row.contains(&format!("[ {} Inbox ]", glyphs::MAILBOX_INBOX.rich)),
+            "{row}"
+        );
+    }
+
+    /// A body whose reply quotes the letter it answers, past the fold.
+    const QUOTING: &str = "Sounds good.\n\nOn Monday, Ada wrote:\n> one\n> two\n> three\n> four\n";
+
+    /// `T Quotes` stands on the reader's line while its message has a quoted
+    /// run to fold, folded or open; not on a body without one, nor while
+    /// the list has focus.
+    #[test]
+    fn the_reader_hints_the_quote_fold_over_a_quoted_run() {
+        use crate::app::Focus;
+        let mut app = gf::mail_fixture();
+        app.focus = Focus::Preview;
+        app.prime_preview_body(QUOTING);
+        let row = hint_row_at(&mut app, 220);
+        assert!(hints_of(&row).contains("T Quotes"), "{row}");
+        app.handle_key(KeyEvent::from(KeyCode::Char('T')));
+        let row = hint_row_at(&mut app, 220);
+        assert!(hints_of(&row).contains("T Quotes"), "open: {row}");
+        app.focus = Focus::List;
+        let row = hint_row_at(&mut app, 220);
+        assert!(!row.contains("Quotes"), "list focus: {row}");
+        let mut app = gf::mail_fixture();
+        app.focus = Focus::Preview;
+        app.prime_preview_body("No quote here.\n> one line\n");
+        let row = hint_row_at(&mut app, 220);
+        assert!(!row.contains("Quotes"), "nothing to fold: {row}");
     }
 }

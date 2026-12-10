@@ -18,10 +18,10 @@ expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 12 |                         │ 10:00│               │▎󰃭 Jour fixe                 │               │▎󰃭 Jour fixe   │               │               │                │
 13 |╭ calendars · 3 shown ─╮ │      │               │▎10:00 11:00   ▎󰃭 PhD        │               │▎10:00 11:00   │               │               │                │
 14 |│                      │ │ 11:00│               │               ▎Kolloquium   │               │               │               │               │                │
-15 |│ 󰄲 Calendar           │ │      │               │               ▎10:30 12:00  │               │               │               │               │                │
-16 |│ 󰄲 Holidays           │ │ 12:00│               │                             │               │               │               │               │                │
-17 |│ 󰄱 Birthdays          │ │      │               │                             │               │               │               │               │                │
-18 |│ 󰄲 Invitations        │ │ 13:00│               │                             │               │               │               │               │                │
+15 |│ 󰄴 Calendar           │ │      │               │               ▎10:30 12:00  │               │               │               │               │                │
+16 |│ 󰄴 Holidays           │ │ 12:00│               │                             │               │               │               │               │                │
+17 |│ 󰄰 Birthdays          │ │      │               │                             │               │               │               │               │                │
+18 |│ 󰄴 Invitations        │ │ 13:00│               │                             │               │               │               │               │                │
 19 |│                      │ │      │               │                             │               │               │               │               │                │
 20 |╰──────────────────────╯ │ 14:00│               │                             │               │               │▎Abgesagter Te…│               │                │
 21 |                         │      │               │                             │               │               │▎14:00         │               │                │

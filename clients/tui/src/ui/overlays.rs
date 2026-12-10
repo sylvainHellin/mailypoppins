@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use ratatui::layout::{Alignment, Constraint, Direction, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -53,7 +55,11 @@ pub(super) fn render_rsvp_overlay(overlay: &RsvpOverlay, frame: &mut Frame, area
     let choices = ["Accept", "Tentative", "Decline"];
     for (i, label) in choices.iter().enumerate() {
         let chosen = i == overlay.selected;
-        let marker = if chosen { "\u{25b6} " } else { "  " };
+        let marker = if chosen {
+            format!("{} ", glyphs::CHOSEN.get())
+        } else {
+            "  ".to_string()
+        };
         let style = if overlay.row == RsvpRow::Choice(i) {
             focused
         } else if chosen {
@@ -1475,9 +1481,9 @@ pub(super) fn render_signatures_overlay(
     } else {
         for (i, name) in overlay.names.iter().enumerate() {
             let marker = if overlay.default.as_deref() == Some(name.as_str()) {
-                "\u{2605} "
+                format!("{} ", glyphs::DEFAULT_MARK.get())
             } else {
-                "  "
+                "  ".to_string()
             };
             let label = format!("{marker}{name}");
             let style = if i == overlay.selected && overlay.mode == SignaturesMode::Browse {
@@ -1766,7 +1772,11 @@ fn thread_line(entry: &ThreadEntry, cursor: bool, width: usize) -> Line<'static>
         (" ", Style::default())
     };
 
-    let caret = if entry.current { "\u{25b8} " } else { "  " };
+    let caret = if entry.current {
+        format!("{} ", glyphs::CURRENT.get())
+    } else {
+        "  ".to_string()
+    };
 
     let text_style = if cursor {
         Style::default()
@@ -1820,11 +1830,33 @@ pub(super) fn render_persistent_error(error: &PersistentError, frame: &mut Frame
     }
 }
 
+/// One help row: the keys, merged when two bindings share it, and what they do.
+pub(super) type HelpRow = (Cow<'static, str>, &'static str);
+
 /// Help-overlay sections, derived from the single `KEYMAP` source of truth
 /// (#0032). The former hand-kept copy lived here; it now delegates so the help
-/// overlay, the hint bar, and the website table cannot drift apart.
-pub(super) fn help_sections() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
+/// overlay, the hint bar, and the website table cannot drift apart. Two
+/// single keys for the same binding in one section share a row, `: / Ctrl+p`
+/// as `Enter / n` reads in the keymap; a row that already names a pair of
+/// keys keeps its own.
+pub(super) fn help_sections() -> Vec<(&'static str, Vec<HelpRow>)> {
+    let single = |keys: &str| !keys.contains(" / ");
     crate::app::help_sections()
+        .into_iter()
+        .map(|(title, entries)| {
+            let mut rows: Vec<HelpRow> = Vec::new();
+            for (keys, desc) in entries {
+                let twin = rows
+                    .iter_mut()
+                    .find(|(k, d)| *d == desc && single(k) && single(keys));
+                match twin {
+                    Some((k, _)) => *k = Cow::Owned(format!("{k} / {keys}")),
+                    None => rows.push((Cow::Borrowed(keys), desc)),
+                }
+            }
+            (title, rows)
+        })
+        .collect()
 }
 
 /// The cells between a binding's description and its keys on a help row.

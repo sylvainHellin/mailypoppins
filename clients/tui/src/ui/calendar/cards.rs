@@ -97,9 +97,9 @@ fn render_calendars_card(app: &App, frame: &mut Frame, area: Rect) {
                 .and_then(parse_hex)
                 .unwrap_or(t.accent);
             let (glyph, fg) = if calendar.visible {
-                (glyphs::CHECKBOX_CHECKED.get(), t.text)
+                (glyphs::CHECKBOX_CHECKED_OUTLINE.get(), t.text)
             } else {
-                (glyphs::CHECKBOX_BLANK.get(), t.text_muted)
+                (glyphs::CHECKBOX_BLANK_CIRCLE.get(), t.text_muted)
             };
             Line::from(vec![
                 Span::styled(format!("{glyph} "), Style::default().fg(colour)),

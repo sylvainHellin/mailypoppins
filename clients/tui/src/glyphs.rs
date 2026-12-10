@@ -204,6 +204,9 @@ pub const CHECKBOX_CHECKED_OUTLINE: Glyph = Glyph::nerd("\u{f0134}", "\u{2611}")
 pub const CHECKBOX_CHECKED: Glyph = Glyph::nerd("\u{f0132}", "\u{2611}");
 /// An unselected row of the list or the save picker.
 pub const CHECKBOX_BLANK: Glyph = Glyph::nerd("\u{f0131}", "\u{2610}");
+/// A hidden calendar in the cards design, the round blank beside
+/// [`CHECKBOX_CHECKED_OUTLINE`].
+pub const CHECKBOX_BLANK_CIRCLE: Glyph = Glyph::nerd("\u{f0130}", "\u{2610}");
 
 // Mailboxes in the sidebar: the folder name stands alone without them.
 
@@ -266,6 +269,14 @@ pub const SEPARATOR: Glyph = Glyph::unicode("\u{B7}");
 pub const RUNS_ON: Glyph = Glyph::unicode("\u{2193}");
 /// The waiting calendar reminders of the status line (PERSO-255).
 pub const REMINDER: Glyph = Glyph::unicode("\u{25F7}");
+/// An account alert in the sidebar: a rejected login, messages not downloaded.
+pub const WARNING: Glyph = Glyph::unicode("\u{26A0}");
+/// The default signature in the signatures overlay.
+pub const DEFAULT_MARK: Glyph = Glyph::unicode("\u{2605}");
+/// The chosen answer in the RSVP overlay.
+pub const CHOSEN: Glyph = Glyph::unicode("\u{25B6}");
+/// The open message in the thread overlay.
+pub const CURRENT: Glyph = Glyph::unicode("\u{25B8}");
 
 /// Every glyph by name, for the tests and the plain-glyph switch.
 pub const ALL: &[(&str, Glyph)] = &[
@@ -287,6 +298,7 @@ pub const ALL: &[(&str, Glyph)] = &[
     ("CHECKBOX_CHECKED_OUTLINE", CHECKBOX_CHECKED_OUTLINE),
     ("CHECKBOX_CHECKED", CHECKBOX_CHECKED),
     ("CHECKBOX_BLANK", CHECKBOX_BLANK),
+    ("CHECKBOX_BLANK_CIRCLE", CHECKBOX_BLANK_CIRCLE),
     ("MAILBOX_INBOX", MAILBOX_INBOX),
     ("MAILBOX_SENT", MAILBOX_SENT),
     ("MAILBOX_ARCHIVE", MAILBOX_ARCHIVE),
@@ -314,6 +326,10 @@ pub const ALL: &[(&str, Glyph)] = &[
     ("SEPARATOR", SEPARATOR),
     ("RUNS_ON", RUNS_ON),
     ("REMINDER", REMINDER),
+    ("WARNING", WARNING),
+    ("DEFAULT_MARK", DEFAULT_MARK),
+    ("CHOSEN", CHOSEN),
+    ("CURRENT", CURRENT),
 ];
 
 #[cfg(test)]

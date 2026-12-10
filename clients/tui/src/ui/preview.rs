@@ -863,6 +863,12 @@ fn quote_runs(lines: &[&str]) -> Vec<QuoteRun> {
     runs
 }
 
+/// Whether `body` has a quoted run the reader folds, which `T` folds and
+/// opens.
+pub(crate) fn has_quote_runs(body: &str) -> bool {
+    !quote_runs(&body.lines().collect::<Vec<_>>()).is_empty()
+}
+
 /// The body as the reader draws it: one [`Line`] per screen row, and for
 /// each row the body line it came from (a folded run names its first line),
 /// so the reader keeps its place when the quoted runs fold or unfold.

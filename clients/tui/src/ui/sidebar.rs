@@ -50,7 +50,7 @@ pub(super) fn account_alerts(app: &App) -> Vec<Alert> {
     let mut alerts = Vec::new();
     if let Some(login) = app.login_rejected(app.active_account) {
         alerts.push(Alert {
-            headline: "\u{26a0} login rejected".to_string(),
+            headline: format!("{} login rejected", glyphs::WARNING.get()),
             reason: mp_core::mp_command::login_rejected_detail(
                 &acct.account_config.name,
                 login,
@@ -77,9 +77,9 @@ pub(super) fn account_alerts(app: &App) -> Vec<Alert> {
     if let Some(first) = acct.given_up.first() {
         let count = acct.given_up.len();
         let headline = if count == 1 {
-            "\u{26a0} 1 message not downloaded".to_string()
+            format!("{} 1 message not downloaded", glyphs::WARNING.get())
         } else {
-            format!("\u{26a0} {count} messages not downloaded")
+            format!("{} {count} messages not downloaded", glyphs::WARNING.get())
         };
         let mut reason = mp_client::format::given_up_brief(first, chrono::Local::now());
         if count > 1 {

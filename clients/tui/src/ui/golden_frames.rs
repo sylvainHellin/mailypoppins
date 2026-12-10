@@ -748,12 +748,14 @@ pub fn calendar_fixture() -> App {
     cancelled.cancelled = true;
     cancelled.own_response = "accepted".into();
 
+    // The holidays in the mockup's lilac, the others without a colour of
+    // their own, so the accent (figure cards-03).
     let calendar =
         |account: &str, id: &str, name: &str, is_default: bool, visible: bool| CalendarInfo {
             account: account.into(),
             id: id.into(),
             name: name.into(),
-            color: None,
+            color: (id == "cal-holidays").then(|| "#D7A2E8".to_string()),
             is_default,
             can_edit: id != IMIP_CALENDAR_ID,
             visible,

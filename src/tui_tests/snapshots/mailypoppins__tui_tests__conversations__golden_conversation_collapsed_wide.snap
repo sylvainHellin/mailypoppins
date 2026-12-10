@@ -42,9 +42,9 @@ expression: wide
 36 |│                                                                                                                      │
 37 |╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────── 1/2 ╯
 38 |
-39 |  MAIL ZOOM   󰚇 Inbox   1/2        j/k Navigate  v Select  Enter Read  r Reply  a Archive  : Palette  Space Views
+39 |  MAIL ZOOM   󰚇 Inbox      j/k Navigate  v Select  Enter Read  r Reply  a Archive  d Delete  : Palette  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@95..100
 02 |bold@3..10
 05 |bg:surface@1..4 bg:surface+bold@4..20 bg:surface@20..119
-39 |bold@2..13 bold@41..44 bold@55..56 bold@65..70 bold@77..78 bold@86..87 bold@97..98 bold@108..113
+39 |bold@2..13 bold@31..34 bold@45..46 bold@55..60 bold@67..68 bold@76..77 bold@87..88 bold@97..98 bold@108..113

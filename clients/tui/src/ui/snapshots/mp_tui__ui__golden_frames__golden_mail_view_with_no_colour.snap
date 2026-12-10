@@ -42,7 +42,7 @@ expression: snapshot
 36 |│                                        │ │                                                                           │
 37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
 38 |
-39 |  MAIL   󰚇 Inbox   1/5             j/k Navigate  v Select  Enter Read  r Reply  a Archive  : Palette  Space Views
+39 |  MAIL   󰚇 Inbox           j/k Navigate  v Select  Enter Read  r Reply  a Archive  d Delete  : Palette  Space Views
 == depth runs (rev, bold; a fill off the canvas and the focus and signal foregrounds, by slot) ==
 00 |bold@1..2 rev+bold@2..10 bold@10..11 rev@13..25 rev@28..40 bold@106..113 bold@114..115 rev+bold@115..118 bold@118..119
 04 |rev@1..4 rev+bold@4..9 rev@9..39 rev+bold@39..40 rev@40..41 bold@45..78 bold@79..80 bold@81..83
@@ -65,4 +65,4 @@ expression: snapshot
 26 |bold@0..1 bold@41..42
 27 |bold@0..1 bold@41..42
 28 |bold@0..37 bold@40..42 bold@45..47
-39 |bold@1..2 rev+bold@2..8 bold@8..9 rev@11..20 rev@23..28 bold@41..44 bold@55..56 bold@65..70 bold@77..78 bold@86..87 bold@97..98 bold@108..113
+39 |bold@1..2 rev+bold@2..8 bold@8..9 rev@11..20 bold@31..34 bold@45..46 bold@55..60 bold@67..68 bold@76..77 bold@87..88 bold@97..98 bold@108..113

@@ -1565,6 +1565,7 @@ mod tests {
     use super::super::golden_frames::{
         calendar_event, calendar_fixture, calendar_week_app, render_buffer, timed,
     };
+    use super::parse_hex;
 
     /// The frozen week with one event in each state the grid draws apart:
     /// a tentative one on the Wednesday and a declined one on the Thursday
@@ -1922,7 +1923,8 @@ mod tests {
     }
 
     /// The calendars card counts the calendars shown in its title and lists
-    /// each one behind a checkbox, a blank one for a hidden calendar.
+    /// each one behind a round check mark in its own colour (figure
+    /// cards-03), a blank one for a hidden calendar.
     #[test]
     fn the_calendars_card_counts_the_shown_calendars() {
         let mut app = calendar_week_app();
@@ -1936,15 +1938,21 @@ mod tests {
         );
         let shown = find(&buf, "Holidays").unwrap_or_else(|| panic!("{text}"));
         assert!(shown.0 < 24, "{text}");
-        assert_eq!(
-            buf[(shown.0 - 2, shown.1)].symbol(),
-            glyphs::CHECKBOX_CHECKED.rich
+        let mark = &buf[(shown.0 - 2, shown.1)];
+        assert_eq!(mark.symbol(), glyphs::CHECKBOX_CHECKED_OUTLINE.rich);
+        let lilac = app.calendar_view.calendars[1].color.as_deref();
+        assert_eq!(Some(mark.fg), lilac.and_then(parse_hex), "{lilac:?}");
+        // The row above, the main calendar, has none and takes the accent.
+        assert_ne!(
+            buf[(shown.0 - 2, shown.1 - 1)].fg,
+            mark.fg,
+            "each calendar in its own colour"
         );
         let hidden = find(&buf, "Birthdays").unwrap_or_else(|| panic!("{text}"));
         assert!(hidden.0 < 24, "{text}");
         assert_eq!(
             buf[(hidden.0 - 2, hidden.1)].symbol(),
-            glyphs::CHECKBOX_BLANK.rich
+            glyphs::CHECKBOX_BLANK_CIRCLE.rich
         );
         assert_eq!(
             buf[(hidden.0 - 2, hidden.1)].fg,

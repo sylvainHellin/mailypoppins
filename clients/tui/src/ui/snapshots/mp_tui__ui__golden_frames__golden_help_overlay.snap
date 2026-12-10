@@ -13,34 +13,34 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 07 |│ 󰄼 A    Cycle focus forward                                                                                Tab        │
 08 |│        Cycle focus backward                                                                         Shift+Tab        │
 09 |│        Toggle this help                                                                                     ?        │
-10 |╰────    Command palette (run an action by name)                                                              :        │
-11 |         Command palette (run an action by name)                                                         Ctrl+p    ────┤
-12 |╭  I    Zoom / unzoom the focused pane                                                                       z        │
-13 |│        Toggle activity log                                                                                  !        │
-14 |│ thi    Calendar reminders (snooze, dismiss, open)                                                           R        │
-15 |│▎ P    Send current draft (approve + send)                                                                  x        │
-16 |│   A    Notes for the agent (every account)                                                                  N        │
-17 |│ las    Search all mail (sender, subject, body)                                                             ff        │
-18 |│  s    New draft                                                                                           cn        │
-19 |│   T    Manage signatures                                                                                   cs        │
-20 |│   b    Go to mailboxes (sidebar)                                                                           gm    n   │
-21 |│        Go to message list                                                                                  gl        │
-22 |│        Go to reader (body)                                                                                 gr        │
-23 |│        Go to mailbox (fuzzy picker)                                                                        gf        │
-24 |│        Switch account                                                                                      ga        │
-25 |│        Quick sync                                                                                          ss        │
-26 |│        Full sync                                                                                           sS        │
-27 |│        Cancel the running sync                                                                             sx        │
-28 |╰────    Activity log overlay                                                                                sl        │
-29 |         Open config.toml in $EDITOR                                                                         sc        │
-30 |╭ Act    Open log file in $EDITOR                                                                            sf        │
-31 |│        Blocked senders (unblock one)                                                                       sb        │
-32 |│ No     Switch to Mail view                                                                            Space m        │
-33 |│        Switch to Contacts view                                                                        Space c        │
-34 |│        Switch to Calendar view                                                                        Space a        │
-35 |│        message (list, headers, body) ────────────────────────────────────────────────────────────────────────        │
-36 |│        Next / previous message                                                                          J / K        │
-37 |╰────                                                                                                  1-33/158    ────╯
+10 |╰────    Command palette (run an action by name)                                                     : / Ctrl+p        │
+11 |         Zoom / unzoom the focused pane                                                                       z    ────┤
+12 |╭  I    Toggle activity log                                                                                  !        │
+13 |│        Calendar reminders (snooze, dismiss, open)                                                           R        │
+14 |│ thi    Send current draft (approve + send)                                                                  x        │
+15 |│▎ P    Notes for the agent (every account)                                                                  N        │
+16 |│   A    Search all mail (sender, subject, body)                                                             ff        │
+17 |│ las    New draft                                                                                           cn        │
+18 |│  s    Manage signatures                                                                                   cs        │
+19 |│   T    Go to mailboxes (sidebar)                                                                           gm        │
+20 |│   b    Go to message list                                                                                  gl    n   │
+21 |│        Go to reader (body)                                                                                 gr        │
+22 |│        Go to mailbox (fuzzy picker)                                                                        gf        │
+23 |│        Switch account                                                                                      ga        │
+24 |│        Quick sync                                                                                          ss        │
+25 |│        Full sync                                                                                           sS        │
+26 |│        Cancel the running sync                                                                             sx        │
+27 |│        Activity log overlay                                                                                sl        │
+28 |╰────    Open config.toml in $EDITOR                                                                         sc        │
+29 |         Open log file in $EDITOR                                                                            sf        │
+30 |╭ Act    Blocked senders (unblock one)                                                                       sb        │
+31 |│        Switch to Mail view                                                                            Space m        │
+32 |│ No     Switch to Contacts view                                                                        Space c        │
+33 |│        Switch to Calendar view                                                                        Space a        │
+34 |│        message (list, headers, body) ────────────────────────────────────────────────────────────────────────        │
+35 |│        Next / previous message                                                                          J / K        │
+36 |│        Read (focus the body pane)                                                                       Enter        │
+37 |╰────                                                                                                  1-33/156    ────╯
 38 |
 39 |  HELP                                                                                j/k Scroll  / Filter  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
@@ -52,13 +52,13 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 07 |bold@108..111
 08 |bold@102..111
 09 |bold@110..111
-10 |bold@110..111
-11 |bold@105..111
+10 |bold@101..111
+11 |bold@110..111
 12 |bold@3..5 bold@110..111
 13 |bold@110..111
 14 |bold@110..111
 15 |bg:surface@1..4 bg:surface+bold@4..5 bold@110..111
-16 |bold@110..111
+16 |bold@109..111
 17 |bold@109..111
 18 |bold@4..5 bold@109..111
 19 |bold@109..111
@@ -73,9 +73,9 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 28 |bold@109..111
 29 |bold@109..111
 30 |bold@109..111
-31 |bold@109..111
+31 |bold@104..111
 32 |bold@104..111
 33 |bold@104..111
-34 |bold@104..111
+35 |bold@106..111
 36 |bold@106..111
 39 |bold@2..8 bold@88..91 bold@100..101 bold@110..113

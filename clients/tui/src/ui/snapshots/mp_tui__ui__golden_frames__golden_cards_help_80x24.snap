@@ -13,18 +13,18 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 07 |    Cycle focus forward                                                  Tab
 08 |    Cycle focus backward                                           Shift+Tab
 09 |    Toggle this help                                                       ?
-10 |    Command palette (run an action by name)                                :
-11 |    Command palette (run an action by name)                           Ctrl+p
-12 |    Zoom / unzoom the focused pane                                         z
-13 |    Toggle activity log                                                    !
-14 |    Calendar reminders (snooze, dismiss, open)                             R
-15 |    Send current draft (approve + send)                                    x
-16 |    Notes for the agent (every account)                                    N
-17 |    Search all mail (sender, subject, body)                               ff
-18 |    New draft                                                             cn
-19 |    Manage signatures                                                     cs
-20 |    Go to mailboxes (sidebar)                                             gm
-21 |                                                                    1-17/158
+10 |    Command palette (run an action by name)                       : / Ctrl+p
+11 |    Zoom / unzoom the focused pane                                         z
+12 |    Toggle activity log                                                    !
+13 |    Calendar reminders (snooze, dismiss, open)                             R
+14 |    Send current draft (approve + send)                                    x
+15 |    Notes for the agent (every account)                                    N
+16 |    Search all mail (sender, subject, body)                               ff
+17 |    New draft                                                             cn
+18 |    Manage signatures                                                     cs
+19 |    Go to mailboxes (sidebar)                                             gm
+20 |    Go to message list                                                    gl
+21 |                                                                    1-17/156
 22 |
 23 |  HELP                                        j/k Scroll  / Filter  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
@@ -35,13 +35,13 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 07 |bold@73..76
 08 |bold@67..76
 09 |bold@75..76
-10 |bold@75..76
-11 |bold@70..76
+10 |bold@66..76
+11 |bold@75..76
 12 |bold@75..76
 13 |bold@75..76
 14 |bold@75..76
 15 |bold@75..76
-16 |bold@75..76
+16 |bold@74..76
 17 |bold@74..76
 18 |bold@74..76
 19 |bold@74..76

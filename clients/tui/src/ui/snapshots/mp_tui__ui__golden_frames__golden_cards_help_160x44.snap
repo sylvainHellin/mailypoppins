@@ -13,38 +13,38 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 07 |│ 󰄼 Archive            │     Cycle focus forward                                                                                Tab                            │
 08 |│                      │     Cycle focus backward                                                                         Shift+Tab                            │
 09 |│                      │     Toggle this help                                                                                     ?                            │
-10 |│                      │     Command palette (run an action by name)                                                              :                            │
-11 |│                      │     Command palette (run an action by name)                                                         Ctrl+p    ────────────────────────┤
-12 |│                      │     Zoom / unzoom the focused pane                                                                       z                            │
-13 |│                      │     Toggle activity log                                                                                  !                            │
-14 |│                      │     Calendar reminders (snooze, dismiss, open)                                                           R                            │
-15 |│                      │     Send current draft (approve + send)                                                                  x                            │
-16 |│                      │     Notes for the agent (every account)                                                                  N    0:00+02:00              │
-17 |│                      │     Search all mail (sender, subject, body)                                                             ff                            │
-18 |│                      │     New draft                                                                                           cn                            │
-19 |│                      │     Manage signatures                                                                                   cs                            │
-20 |╰──────────────────────╯     Go to mailboxes (sidebar)                                                                           gm    hange (no Graph in      │
-21 |                             Go to message list                                                                                  gl                            │
-22 |╭ Activity ────────────╮     Go to reader (body)                                                                                 gr                            │
-23 |│                      │     Go to mailbox (fuzzy picker)                                                                        gf                            │
-24 |│ No activity yet      │     Switch account                                                                                      ga                            │
-25 |│                      │     Quick sync                                                                                          ss                            │
-26 |│                      │     Full sync                                                                                           sS                            │
-27 |│                      │     Cancel the running sync                                                                             sx                            │
-28 |│                      │     Activity log overlay                                                                                sl                            │
-29 |│                      │     Open config.toml in $EDITOR                                                                         sc                            │
-30 |│                      │     Open log file in $EDITOR                                                                            sf                            │
-31 |│                      │     Blocked senders (unblock one)                                                                       sb                            │
-32 |│                      │     Switch to Mail view                                                                            Space m                            │
-33 |│                      │     Switch to Contacts view                                                                        Space c                            │
-34 |│                      │     Switch to Calendar view                                                                        Space a                            │
-35 |│                      │     message (list, headers, body) ────────────────────────────────────────────────────────────────────────                            │
-36 |│                      │     Next / previous message                                                                          J / K                            │
-37 |│                      │     Read (focus the body pane)                                                                       Enter                            │
-38 |│                      │     Open in editor (mail read-only)                                                                      e                            │
-39 |│                      │     Reply                                                                                                r                            │
-40 |│                      │     Archive                                                                                              a                            │
-41 |╰──────────────────────╯                                                                                                   1-37/158    ────────────────────────╯
+10 |│                      │     Command palette (run an action by name)                                                     : / Ctrl+p                            │
+11 |│                      │     Zoom / unzoom the focused pane                                                                       z    ────────────────────────┤
+12 |│                      │     Toggle activity log                                                                                  !                            │
+13 |│                      │     Calendar reminders (snooze, dismiss, open)                                                           R                            │
+14 |│                      │     Send current draft (approve + send)                                                                  x                            │
+15 |│                      │     Notes for the agent (every account)                                                                  N                            │
+16 |│                      │     Search all mail (sender, subject, body)                                                             ff    0:00+02:00              │
+17 |│                      │     New draft                                                                                           cn                            │
+18 |│                      │     Manage signatures                                                                                   cs                            │
+19 |│                      │     Go to mailboxes (sidebar)                                                                           gm                            │
+20 |╰──────────────────────╯     Go to message list                                                                                  gl    hange (no Graph in      │
+21 |                             Go to reader (body)                                                                                 gr                            │
+22 |╭ Activity ────────────╮     Go to mailbox (fuzzy picker)                                                                        gf                            │
+23 |│                      │     Switch account                                                                                      ga                            │
+24 |│ No activity yet      │     Quick sync                                                                                          ss                            │
+25 |│                      │     Full sync                                                                                           sS                            │
+26 |│                      │     Cancel the running sync                                                                             sx                            │
+27 |│                      │     Activity log overlay                                                                                sl                            │
+28 |│                      │     Open config.toml in $EDITOR                                                                         sc                            │
+29 |│                      │     Open log file in $EDITOR                                                                            sf                            │
+30 |│                      │     Blocked senders (unblock one)                                                                       sb                            │
+31 |│                      │     Switch to Mail view                                                                            Space m                            │
+32 |│                      │     Switch to Contacts view                                                                        Space c                            │
+33 |│                      │     Switch to Calendar view                                                                        Space a                            │
+34 |│                      │     message (list, headers, body) ────────────────────────────────────────────────────────────────────────                            │
+35 |│                      │     Next / previous message                                                                          J / K                            │
+36 |│                      │     Read (focus the body pane)                                                                       Enter                            │
+37 |│                      │     Open in editor (mail read-only)                                                                      e                            │
+38 |│                      │     Reply                                                                                           r / cr                            │
+39 |│                      │     Archive                                                                                              a                            │
+40 |│                      │     Delete                                                                                               d                            │
+41 |╰──────────────────────╯                                                                                                   1-37/156    ────────────────────────╯
 42 |
 43 |  HELP                                                                                                                        j/k Scroll  / Filter  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
@@ -56,13 +56,13 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 07 |bold@128..131
 08 |bold@122..131
 09 |bold@130..131
-10 |bold@130..131
-11 |bold@125..131
+10 |bold@121..131
+11 |bold@130..131
 12 |bold@130..131
 13 |bold@130..131
 14 |bold@130..131
 15 |bold@130..131
-16 |bold@130..131
+16 |bold@129..131
 17 |bold@129..131
 18 |bold@129..131
 19 |bold@129..131
@@ -77,13 +77,13 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 28 |bold@129..131
 29 |bold@129..131
 30 |bold@129..131
-31 |bold@129..131
+31 |bold@124..131
 32 |bold@124..131
 33 |bold@124..131
-34 |bold@124..131
+35 |bold@126..131
 36 |bold@126..131
-37 |bold@126..131
-38 |bold@130..131
+37 |bold@130..131
+38 |bold@125..131
 39 |bold@130..131
 40 |bold@130..131
 43 |bold@2..8 bold@128..131 bold@140..141 bold@150..153
@@ -120,8 +120,8 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 31 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160
 32 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160
 33 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160
-34 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160
-35 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:#2e4d7c+bg:panel_bg@59..131 fg:border+bg:bg@159..160
+34 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:#2e4d7c+bg:panel_bg@59..131 fg:border+bg:bg@159..160
+35 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160
 36 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160
 37 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160
 38 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160

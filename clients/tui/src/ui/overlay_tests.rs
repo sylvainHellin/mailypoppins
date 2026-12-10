@@ -421,6 +421,19 @@ fn a_narrow_help_row_cuts_the_description_with_an_ellipsis() {
     assert!(text.contains('\u{2026}'), "{text:?}");
 }
 
+/// Two keys of one binding share its help row, as `Enter / n` does: the
+/// command palette is listed once, on `:` and `Ctrl+p`.
+#[test]
+fn the_help_lists_the_palette_once_with_both_keys() {
+    let buffer = render_buffer(&mut help_overlay_app(), 160, 44);
+    let rows: Vec<String> = (0..44)
+        .map(|y| row_text(&buffer, y))
+        .filter(|row| row.contains("Command palette"))
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert!(rows[0].contains(": / Ctrl+p"), "{rows:#?}");
+}
+
 /// The cell holding the first character of `needle` on the screen.
 fn find_text(buffer: &Buffer, needle: &str) -> (u16, u16) {
     let area = *buffer.area();
