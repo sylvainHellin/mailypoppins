@@ -217,6 +217,52 @@ fn conversations_draw_the_same_frame_windowed() {
     }
 }
 
+/// Date groups (PERSO-429): a list three days to the day from the frame's
+/// Friday back, so every group from `today` to `older` has its heading, and
+/// a window's edge falls on a heading, under one and between two groups as
+/// the cursor walks the list; a frame still builds no more lines than the
+/// pane shows.
+#[test]
+fn date_groups_draw_the_same_frame_windowed() {
+    let rows = 200;
+    let grouped = |cursor: usize| {
+        let friday = chrono::NaiveDate::from_ymd_opt(2026, 7, 31).unwrap();
+        let entries = (0..rows)
+            .map(|i| {
+                let day = friday - chrono::Days::new(i as u64 / 3);
+                email(
+                    i as i64 + 1,
+                    &format!("Sender Number {i} <s{i}@example.org>"),
+                    &format!("Subject line of message {i}"),
+                    &day.format("%Y-%m-%d").to_string(),
+                    i % 3 == 0,
+                    false,
+                    false,
+                )
+            })
+            .collect();
+        with_entries(entries, cursor)
+    };
+    let labels = ["today", "yesterday", "this week", "last week", "older"];
+    let mut seen = [false; 5];
+    let mut cursors: Vec<usize> = (0..80).collect();
+    cursors.extend([rows / 2, rows - 1]);
+    for cursor in cursors {
+        let mut app = grouped(cursor);
+        assert_same_frame(&mut app, 200, 50, &format!("cursor on row {cursor}"));
+        let text = text_rows(&render_buffer(&mut app, 200, 50));
+        assert_eq!(
+            super::list_rows_built(),
+            usize::from(app.list_viewport_rows),
+            "cursor on {cursor}: a frame builds the lines the pane shows"
+        );
+        for (label, seen) in labels.iter().zip(seen.iter_mut()) {
+            *seen |= text.contains(&format!("{label} \u{2500}"));
+        }
+    }
+    assert_eq!(seen, [true; 5], "every group's heading shows on some page");
+}
+
 /// A search narrows the list: the window is over the hits, not the mailbox.
 #[test]
 fn a_search_result_list_draws_the_same_frame_windowed() {

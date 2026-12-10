@@ -17,10 +17,10 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |
 12 |╭  Inbox (flagged)  2 unread ──────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│▎  Anna Weber      Re: Sta…        Mon │ │ Danke, sieht gut aus.                                                     │
-15 |│   TUM Newsletter  Wochenr…     24 Jul │ │                                                                           │
-16 |│                                        │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
-17 |│                                        │ │                                                                           │
+14 |│ this week ──────────────────────────── │ │ Danke, sieht gut aus.                                                     │
+15 |│▎  Anna Weber      Re: Sta…        Mon │ │                                                                           │
+16 |│ last week ──────────────────────────── │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
+17 |│   TUM Newsletter  Wochenr…     24 Jul │ │                                                                           │
 18 |│                                        │ │                                                                           │
 19 |│                                        │ │                                                                           │
 20 |│                                        │ │                                                                           │
@@ -50,6 +50,6 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |bold@45..52
 07 |bold@45..52
 12 |bold@3..20 bold@22..23
-14 |bg:surface@1..41
+15 |bg:surface@1..41
 16 |bg:surface+fg:selection@73..79
 39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

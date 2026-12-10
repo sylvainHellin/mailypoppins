@@ -17,13 +17,13 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 11 |
 12 |╭  Inbox  2 unread ─────────────────────────────╭ Command palette ─────────────────────────────────────────╮─────────────────────────────────────────────────╮
 13 |│                                                 │> █                                                       │                                                 │
-14 |│▎ Planung Muller     Einladung: Baust… 󰃭       │Quit                                                      │                                                 │
-15 |│   Anna Weber         Re: Statusbericht KW…      │Cycle focus forward                                       │0:00+02:00                                       │
-16 |│  scanner@example.n… Scan 2026-07-26 (3…       │Cycle focus backward                                      │                                                 │
-17 |│   TUM Newsletter     Wochenrückblick: seh…    24│Toggle this help                                          │                                                 │
-18 |│   buchhaltung@examp… Rechnung 2026-0714      21│Zoom / unzoom the focused pane                            │                                                 │
-19 |│                                                 │Toggle activity log                                       │hange (no Graph in v1). Press V to respond.      │
-20 |│                                                 │Calendar reminders (snooze, dismiss, open)                │                                                 │
+14 |│ this week ──────────────────────────────────────│Quit                                                      │                                                 │
+15 |│▎ Planung Muller     Einladung: Baust… 󰃭       │Cycle focus forward                                       │0:00+02:00                                       │
+16 |│   Anna Weber         Re: Statusbericht KW…      │Cycle focus backward                                      │                                                 │
+17 |│ last week ──────────────────────────────────────│Toggle this help                                          │                                                 │
+18 |│  scanner@example.n… Scan 2026-07-26 (3…       │Zoom / unzoom the focused pane                            │                                                 │
+19 |│   TUM Newsletter     Wochenrückblick: seh…    24│Toggle activity log                                       │hange (no Graph in v1). Press V to respond.      │
+20 |│   buchhaltung@examp… Rechnung 2026-0714      21│Calendar reminders (snooze, dismiss, open)                │                                                 │
 21 |│                                                 │Send current draft (approve + send)                       │─────────────────────────────────────────────────╯
 22 |│                                                 │Notes for the agent (every account)                       │
 23 |│                                                 │Search all mail (sender, subject, body)                   │─────────────────────────────────────────────────╮
@@ -55,8 +55,9 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 07 |bold@59..66
 08 |bold@59..68
 12 |bold@3..10 bold@12..13
-14 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..50 bg:surface@51..55
-16 |bold@4..22
+14 |bg:surface@51..55
+15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..50
+18 |bold@4..22
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..56 fg:border+bg:bg@57..59 fg:text_muted+bg:bg@59..66 fg:border+bg:bg@66..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
@@ -69,10 +70,10 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 10 |fg:border+bg:bg@0..56 fg:border+bg:bg@57..160
 12 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..12 fg:unread+bg:bg@12..13 fg:text_muted+bg:bg@13..20 fg:border_focused+bg:bg@20..110 fg:border+bg:bg@110..160
 13 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
-14 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
+14 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@12..50 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 15 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 16 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
-17 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
+17 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@12..50 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 18 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 19 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 20 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160

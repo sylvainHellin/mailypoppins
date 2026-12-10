@@ -17,13 +17,13 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |
 12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│▎ Planung Muller  Einla… 󰃭        Tue │ │ Bauprojekt Ubergabe                                                       │
-15 |│   Anna Weber      Re: Statu…╭──────────────────────────────────────────────────────────╮3T10:30:00+02:00             │
-16 |│  scanner@exampl… Scan 20… │Block sender                                     esc close│                             │
-17 |│   TUM Newsletter  Wochenrüc…│robin@company.example  this address                       │                             │
-18 |│   buchhaltung@ex… Rechnun… │@company.example       not offered                        │                             │
-19 |│                             │Not offered: your own domain.                             │to Exchange (no Graph in     │
-20 |│                             │                                                          │                             │
+14 |│ this week ──────────────────────────── │ │ Bauprojekt Ubergabe                                                       │
+15 |│▎ Planung Muller  Einla… 󰃭 ╭──────────────────────────────────────────────────────────╮3T10:30:00+02:00             │
+16 |│   Anna Weber      Re: Statu…│Block sender                                     esc close│                             │
+17 |│ last week ──────────────────│robin@company.example  this address                       │                             │
+18 |│  scanner@exampl… Scan 20… │@company.example       not offered                        │                             │
+19 |│   TUM Newsletter  Wochenrüc…│Not offered: your own domain.                             │to Exchange (no Graph in     │
+20 |│   buchhaltung@ex… Rechnun… │                                                          │                             │
 21 |│                             │Its mail in every account's Inbox moves to Junk,          │                             │
 22 |│                             │now and as it arrives. Unblock it with s b.               │─────────────────────────────╯
 23 |│                             │                                                          │
@@ -51,6 +51,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 07 |bold@45..52
 08 |bold@45..54
 12 |bold@3..10 bold@12..13
-14 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@45..64
-16 |bold@4..19 bold@31..43 bold@79..89
+14 |bold@45..64
+15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..30
+16 |bold@31..43 bold@79..89
 17 |bg:surface@31..52
+18 |bold@4..19

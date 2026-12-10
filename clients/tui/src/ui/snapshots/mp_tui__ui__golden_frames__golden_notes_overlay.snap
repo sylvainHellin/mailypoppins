@@ -17,13 +17,13 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |
 12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│▎ Planung ╭──────────────────────────────────────────────────────────────────────────────────────────────╮           │
-15 |│   Anna Web│Notes for the agent                                                                  esc close│           │
-16 |│  scanner@│ work  New email  ·  Ask Anna for the slides of Thursday                                     │           │
-17 |│   TUM News│ work  Subject of m3@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
-18 |│   buchhalt│ work  Subject of m2@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
-19 |│           │ work  Subject of m1@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │aph in     │
-20 |│           │                                                                                              │           │
+14 |│ this week ╭──────────────────────────────────────────────────────────────────────────────────────────────╮           │
+15 |│▎ Planung │Notes for the agent                                                                  esc close│           │
+16 |│   Anna Web│ work  New email  ·  Ask Anna for the slides of Thursday                                     │           │
+17 |│ last week │ work  Subject of m3@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
+18 |│  scanner@│ work  Subject of m2@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
+19 |│   TUM News│ work  Subject of m1@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │aph in     │
+20 |│   buchhalt│                                                                                              │           │
 21 |│           │From Stefan Fuchs <s.fuchs@example.org>                                                       │           │
 22 |│           │Reply: Yes for Tuesday, ask for the agenda                                                    │───────────╯
 23 |│           │Result: Drafted a reply: mp://work/drafts/d-tuesday                                           │
@@ -51,8 +51,6 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 07 |bold@45..52
 08 |bold@45..54
 12 |bold@3..10 bold@12..13
-14 |bg:surface@1..4 bg:surface+bold@4..12
-15 |bold@13..32 bold@97..107
-16 |bold@4..12
-18 |bg:surface@15..93
+15 |bg:surface@1..4 bg:surface+bold@4..12 bold@13..32 bold@97..107
+18 |bold@4..12 bg:surface@15..93
 39 |bold@2..9 bold@63..66 bold@77..82 bold@89..90 bold@106..113

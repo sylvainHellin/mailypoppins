@@ -18,13 +18,13 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
 14 |│ date: last week█                       │ │ Bauprojekt Ubergabe                                                       │
-15 |│▎ Planung Muller  Einla… 󰃭        Tue │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
-16 |│   Anna Weber      Re: Statu…       Mon │ │ Where: Raum 2.14, Arcisstrasse                                            │
-17 |│  scanner@exampl… Scan 20…        Sun │ │ Organizer: planung@example.org                                            │
-18 |│   TUM Newsletter  Wochenrüc…    24 Jul │ │ Your RSVP: No response yet                                                │
-19 |│   buchhaltung@ex… Rechnun…     21 Jul │ │ RSVP is emailed to the organizer; not synced to Exchange (no Graph in     │
-20 |│                                        │ │ v1). Press V to respond.                                                  │
-21 |│                                        │ │                                                                           │
+15 |│ this week ──────────────────────────── │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
+16 |│▎ Planung Muller  Einla… 󰃭        Tue │ │ Where: Raum 2.14, Arcisstrasse                                            │
+17 |│   Anna Weber      Re: Statu…       Mon │ │ Organizer: planung@example.org                                            │
+18 |│ last week ──────────────────────────── │ │ Your RSVP: No response yet                                                │
+19 |│  scanner@exampl… Scan 20…        Sun │ │ RSVP is emailed to the organizer; not synced to Exchange (no Graph in     │
+20 |│   TUM Newsletter  Wochenrüc…    24 Jul │ │ v1). Press V to respond.                                                  │
+21 |│   buchhaltung@ex… Rechnun…     21 Jul │ │                                                                           │
 22 |│                                        │ ╰───────────────────────────────────────────────────────────────────────────╯
 23 |│                                        │
 24 |│                                        │ ╭ Body ─────────────────────────────────────────────────────────────────────╮
@@ -52,8 +52,9 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 08 |bold@45..54
 12 |bold@3..10 bold@12..13
 14 |bold@45..64
-15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@45..51
-16 |bold@45..52
-17 |bold@4..19 bold@45..56
+15 |bold@45..51
+16 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@45..52
+17 |bold@45..56
 18 |bold@45..56
+19 |bold@4..19
 28 |bg:surface+fg:selection@73..79

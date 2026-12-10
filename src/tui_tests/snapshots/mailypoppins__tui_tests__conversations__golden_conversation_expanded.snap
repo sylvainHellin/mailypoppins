@@ -17,14 +17,14 @@ expression: frame
 11 |
 12 |╭  Inbox  ─────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│  Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ │ Hallo Ivana,                                                              │
-15 |│▎    ├ Draft       Drafts      5 Jan 24 │ │                                                                           │
-16 |│     ├ Me          Sent        4 Jan 24 │ │ der Bericht folgt morgen.                                                 │
-17 |│    ├ Ivana Petr… Inbox       3 Jan 24 │ │                                                                           │
-18 |│     ├ Me          Sent        2 Jan 24 │ │                                                                           │
-19 |│    └ Ivana Petr… Inbox       1 Jan 24 │ │                                                                           │
-20 |│   Bot             Wochenber…  2 Jan 24 │ │                                                                           │
-21 |│                                        │ │                                                                           │
+14 |│ older ──────────────────────────────── │ │ Hallo Ivana,                                                              │
+15 |│  Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ │                                                                           │
+16 |│▎    ├ Draft       Drafts      5 Jan 24 │ │ der Bericht folgt morgen.                                                 │
+17 |│     ├ Me          Sent        4 Jan 24 │ │                                                                           │
+18 |│    ├ Ivana Petr… Inbox       3 Jan 24 │ │                                                                           │
+19 |│     ├ Me          Sent        2 Jan 24 │ │                                                                           │
+20 |│    └ Ivana Petr… Inbox       1 Jan 24 │ │                                                                           │
+21 |│   Bot             Wochenber…  2 Jan 24 │ │                                                                           │
 22 |│                                        │ │                                                                           │
 23 |│                                        │ │                                                                           │
 24 |│                                        │ │                                                                           │
@@ -50,8 +50,8 @@ expression: frame
 06 |bold@45..52
 07 |bold@45..52
 12 |bold@3..10
-14 |bold@4..17
-15 |bg:surface@1..41
-17 |bold@8..19
-19 |bold@8..19
+15 |bold@4..17
+16 |bg:surface@1..41
+18 |bold@8..19
+20 |bold@8..19
 39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

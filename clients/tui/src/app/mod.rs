@@ -1,6 +1,7 @@
 mod availability;
 mod bootstrap;
 mod calendar;
+mod date_group;
 mod event_form;
 pub(crate) mod jump_date;
 mod keymap;
@@ -13,6 +14,7 @@ pub use availability::{Availability, FreeBusyKey, AVAILABILITY_DEBOUNCE, AVAILAB
 #[cfg(any(test, feature = "test-support"))]
 pub use calendar::test_clock;
 pub use calendar::{calendar_now, day_part, DayPart};
+pub use date_group::{date_group, DateGroup};
 pub use event_form::{EventCalendarChoice, EventEdit, EventForm, EventFormRow, RepeatPattern};
 pub use keymap::{
     dump_json, dump_markdown, help_sections, hint_bindings, leader_is_view_agnostic,
@@ -86,10 +88,10 @@ pub struct App {
     /// reassignment of `emails` must call `rebuild_visible`.
     pub visible: Vec<usize>,
     pub list_index: usize,
-    /// Message rows the email list pane showed on the last paint (the pane's
-    /// inner height minus the column header), written by the renderer so the
-    /// paging keys (`Ctrl+d`/`Ctrl+u`, `PgDn`/`PgUp`) move by what the user
-    /// actually sees. `0` until the first paint.
+    /// Lines the email list pane showed on the last paint, its rows and the
+    /// date headings between them (the pane's inner height), written by the
+    /// renderer so the paging keys (`Ctrl+d`/`Ctrl+u`, `PgDn`/`PgUp`) move by
+    /// what the user actually sees. `0` until the first paint.
     pub list_viewport_rows: u16,
     /// The armed leader prefix, if any. Two leaders exist (#0033 follow-up):
     /// `' '` (Space) arms the view switcher (`Space m/c/a`), `'g'` arms the

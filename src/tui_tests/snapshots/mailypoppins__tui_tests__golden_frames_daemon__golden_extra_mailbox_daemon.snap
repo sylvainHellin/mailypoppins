@@ -18,13 +18,13 @@ expression: frame
 12 |
 13 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
 14 |│                                        │ │                                                                           │
-15 |│▎ Planung Muller  Einla… 󰃭        Tue │ │ Bauprojekt Ubergabe                                                       │
-16 |│   Anna Weber      Re: Statu…       Mon │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
-17 |│  scanner@exampl… Scan 20…        Sun │ │ Where: Raum 2.14, Arcisstrasse                                            │
-18 |│   TUM Newsletter  Wochenrüc…    24 Jul │ │ Organizer: planung@example.org                                            │
-19 |│   buchhaltung@ex… Rechnun…     21 Jul │ │ Your RSVP: No response yet                                                │
-20 |│                                        │ │ RSVP is emailed to the organizer; not synced to Exchange (no Graph in     │
-21 |│                                        │ │ v1). Press V to respond.                                                  │
+15 |│ this week ──────────────────────────── │ │ Bauprojekt Ubergabe                                                       │
+16 |│▎ Planung Muller  Einla… 󰃭        Tue │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
+17 |│   Anna Weber      Re: Statu…       Mon │ │ Where: Raum 2.14, Arcisstrasse                                            │
+18 |│ last week ──────────────────────────── │ │ Organizer: planung@example.org                                            │
+19 |│  scanner@exampl… Scan 20…        Sun │ │ Your RSVP: No response yet                                                │
+20 |│   TUM Newsletter  Wochenrüc…    24 Jul │ │ RSVP is emailed to the organizer; not synced to Exchange (no Graph in     │
+21 |│   buchhaltung@ex… Rechnun…     21 Jul │ │ v1). Press V to respond.                                                  │
 22 |│                                        │ │                                                                           │
 23 |│                                        │ ╰───────────────────────────────────────────────────────────────────────────╯
 24 |│                                        │
@@ -51,9 +51,9 @@ expression: frame
 07 |bold@45..52
 08 |bold@45..54
 13 |bold@3..10 bold@12..13
-15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@45..64
-16 |bold@45..51
-17 |bold@4..19 bold@45..52
+15 |bold@45..64
+16 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@45..51
+17 |bold@45..52
 18 |bold@45..56
-19 |bold@45..56
+19 |bold@4..19 bold@45..56
 39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

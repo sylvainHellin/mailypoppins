@@ -7,14 +7,14 @@ expression: wide
 01 |
 02 |╭  Inbox  ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 03 |│                                                                                                                      │
-04 |│  Alice Martin, I… 4 Re: Frage zum Bericht                                                               󰏫  4 Jan 24 │
-05 |│▎    ├ Draft          Drafts                                                                                 5 Jan 24 │
-06 |│     ├ Me             Sent                                                                                   4 Jan 24 │
-07 |│    ├ Ivana Petrova  Inbox                                                                                  3 Jan 24 │
-08 |│     ├ Me             Sent                                                                                   2 Jan 24 │
-09 |│    └ Ivana Petrova  Inbox                                                                                  1 Jan 24 │
-10 |│   Bot                Wochenbericht                                                                          2 Jan 24 │
-11 |│                                                                                                                      │
+04 |│ older ────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+05 |│  Alice Martin, I… 4 Re: Frage zum Bericht                                                               󰏫  4 Jan 24 │
+06 |│▎    ├ Draft          Drafts                                                                                 5 Jan 24 │
+07 |│     ├ Me             Sent                                                                                   4 Jan 24 │
+08 |│    ├ Ivana Petrova  Inbox                                                                                  3 Jan 24 │
+09 |│     ├ Me             Sent                                                                                   2 Jan 24 │
+10 |│    └ Ivana Petrova  Inbox                                                                                  1 Jan 24 │
+11 |│   Bot                Wochenbericht                                                                          2 Jan 24 │
 12 |│                                                                                                                      │
 13 |│                                                                                                                      │
 14 |│                                                                                                                      │
@@ -46,8 +46,8 @@ expression: wide
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@95..100
 02 |bold@3..10
-04 |bold@4..20
-05 |bg:surface@1..119
-07 |bold@8..21
-09 |bold@8..21
+05 |bold@4..20
+06 |bg:surface@1..119
+08 |bold@8..21
+10 |bold@8..21
 39 |bold@2..13 bold@43..46 bold@57..58 bold@67..72 bold@84..89 bold@96..97 bold@108..113

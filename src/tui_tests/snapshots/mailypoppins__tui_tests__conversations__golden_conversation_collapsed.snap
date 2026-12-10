@@ -17,9 +17,9 @@ expression: frame
 11 |
 12 |╭  Inbox  ─────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│▎ Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ │ Text von Re: Frage zum Bericht (<follow-up@example.com>)                  │
-15 |│   Bot             Wochenber…  2 Jan 24 │ │                                                                           │
-16 |│                                        │ │                                                                           │
+14 |│ older ──────────────────────────────── │ │ Text von Re: Frage zum Bericht (<follow-up@example.com>)                  │
+15 |│▎ Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ │                                                                           │
+16 |│   Bot             Wochenber…  2 Jan 24 │ │                                                                           │
 17 |│                                        │ │                                                                           │
 18 |│                                        │ │                                                                           │
 19 |│                                        │ │                                                                           │
@@ -50,5 +50,5 @@ expression: frame
 06 |bold@45..52
 07 |bold@45..52
 12 |bold@3..10
-14 |bg:surface@1..4 bg:surface+bold@4..17 bg:surface@17..41
+15 |bg:surface@1..4 bg:surface+bold@4..17 bg:surface@17..41
 39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

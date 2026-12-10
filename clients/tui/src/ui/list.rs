@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
 use super::super::app::{
-    extract_display_name, App, EmailEntry, Focus, NotePrompt, NoteStage, TextInput, Tz,
+    extract_display_name, App, DateGroup, EmailEntry, Focus, NotePrompt, NoteStage, TextInput, Tz,
 };
 use super::super::glyphs;
 use super::super::theme;
@@ -523,7 +523,7 @@ pub(super) fn note_prompt_line(prompt: &NotePrompt, width: usize, choices: bool)
 }
 
 thread_local! {
-    /// The rows the last frame drawn on this thread built, read back by
+    /// The lines the last frame drawn on this thread built, read back by
     /// [`rows_built`].
     static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -535,25 +535,97 @@ thread_local! {
     pub(super) static FULL_BUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// How many list rows the last frame drawn on this thread built: at most the
-/// rows the pane shows, whatever the length of the list (the harness's
-/// `tui.rows_built_per_frame` and the tests read it).
+/// How many list lines the last frame drawn on this thread built, its rows
+/// and the date headings between them: at most the lines the pane shows,
+/// whatever the length of the list (the harness's `tui.rows_built_per_frame`
+/// and the tests read it).
 pub(super) fn rows_built() -> usize {
     ROWS_BUILT.get()
 }
 
-/// The rows `start..end` of a list of `len` a pane of `shown` rows draws with
-/// the cursor on `cursor`: the first page until the cursor passes it, then
-/// the page that ends on the cursor, which is where the table, scrolling from
-/// its top to keep the selected row in view, puts them.
-fn list_window(cursor: usize, len: usize, shown: u16) -> (usize, usize) {
+/// One line of the list pane (PERSO-429): the heading of the date group the
+/// row below it opens, or a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListLine {
+    Heading(DateGroup),
+    Row(usize),
+}
+
+/// The lines a pane of `shown` lines draws of a list of `len` rows with the
+/// cursor on `cursor`, `heading` naming the group a row opens: the first
+/// page until the cursor passes it, then the page that ends on the cursor's
+/// row, where a table scrolling to keep the selected row in view puts them.
+/// It walks back from the cursor over one page, so its cost is the pane's
+/// height whatever the length of the list.
+fn list_window(
+    cursor: usize,
+    len: usize,
+    shown: u16,
+    heading: impl Fn(usize) -> Option<DateGroup>,
+) -> Vec<ListLine> {
     let shown = usize::from(shown);
     if len == 0 || shown == 0 {
-        return (0, 0);
+        return Vec::new();
     }
     let selected = cursor.min(len - 1);
-    let start = (selected + 1).saturating_sub(shown);
-    (start, (start + shown).min(len))
+    // The page ending on the cursor, bottom up.
+    let mut lines = Vec::with_capacity(shown);
+    let mut row = selected;
+    let top = loop {
+        lines.push(ListLine::Row(row));
+        if lines.len() == shown {
+            break false;
+        }
+        if let Some(group) = heading(row) {
+            lines.push(ListLine::Heading(group));
+            if lines.len() == shown {
+                break row == 0;
+            }
+        }
+        if row == 0 {
+            break true;
+        }
+        row -= 1;
+    };
+    lines.reverse();
+    if top {
+        // The cursor is on the first page: fill it down past the cursor.
+        for row in selected + 1..len {
+            if lines.len() == shown {
+                break;
+            }
+            if let Some(group) = heading(row) {
+                lines.push(ListLine::Heading(group));
+            }
+            if lines.len() < shown {
+                lines.push(ListLine::Row(row));
+            }
+        }
+    }
+    lines
+}
+
+/// A date group's heading line (PERSO-429): its label in `text_faint` at the
+/// rows' first column, then a rule in `border` to the content's right edge.
+fn draw_heading(buf: &mut Buffer, area: Rect, y: u16, group: DateGroup) {
+    let theme = theme::active();
+    let width = usize::from(area.width);
+    let (after, _) = buf.set_stringn(
+        area.x,
+        y,
+        group.label(),
+        width,
+        Style::default().fg(theme.text_faint),
+    );
+    let right = area.x + area.width;
+    if after + 1 < right {
+        buf.set_string(
+            after + 1,
+            y,
+            "\u{2500}".repeat(usize::from(right - after - 1)),
+            Style::default().fg(theme.border),
+        );
+    }
 }
 
 pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
@@ -632,8 +704,8 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
     } else {
         (None, inner)
     };
-    // The paging keys read this back; the table's column header takes a row.
-    // The paging keys read this back: the rows have no header above them.
+    // The paging keys read this back: the lines the pane shows, rows and
+    // date headings alike, with no column header above them.
     app.list_viewport_rows = list_area.height;
 
     if let (Some(search_rect), Some(prompt)) = (search_area, app.note_prompt.as_ref()) {
@@ -697,7 +769,27 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
     }
 
     let has_selection = !app.selection.is_empty();
-    let (start, end) = list_window(app.list_index, app.visible.len(), app.list_viewport_rows);
+    let now = crate::app::calendar_now();
+    let zone = app.calendar_view.zone;
+    let lines = list_window(
+        app.list_index,
+        app.visible.len(),
+        app.list_viewport_rows,
+        |row| app.list_heading(row, now, zone),
+    );
+    // The rows drawn, `start..end`, and the heading lines between them.
+    let drawn: Vec<usize> = lines
+        .iter()
+        .filter_map(|line| match *line {
+            ListLine::Row(row) => Some(row),
+            ListLine::Heading(_) => None,
+        })
+        .collect();
+    let (start, end) = match (drawn.first(), drawn.last()) {
+        (Some(&start), Some(&last)) => (start, last + 1),
+        _ => (0, 0),
+    };
+    let headings = lines.len() - drawn.len();
     // The rows built: the page drawn, or in a test every row of the list,
     // the build before the windowed one, of which the same page is drawn.
     let (first, last) = (start, end);
@@ -717,22 +809,26 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
     let mut places = places(&window);
     places.truncate(last - first);
 
-    let now = crate::app::calendar_now();
-    let zone = app.calendar_view.zone;
     let rows: Vec<RowSpec> = window
         .iter()
         .zip(&places)
         .map(|(&email, &place)| row_spec(app, email, place, has_selection, now, zone))
         .collect();
-    ROWS_BUILT.set(rows.len());
+    ROWS_BUILT.set(rows.len() + headings);
 
     let cols = Columns::new(list_area.width, app.terminal_width < NARROW_TERMINAL);
     let buf = frame.buffer_mut();
-    for (index, row) in (first..).zip(&rows) {
-        if !(start..end).contains(&index) {
+    for (y, line) in (list_area.y..).zip(&lines) {
+        let index = match *line {
+            ListLine::Heading(group) => {
+                draw_heading(buf, list_area, y, group);
+                continue;
+            }
+            ListLine::Row(index) => index,
+        };
+        let Some(row) = rows.get(index - first) else {
             continue;
-        }
-        let y = list_area.y + (index - start) as u16;
+        };
         let cursor = match (index == app.list_index, focused) {
             (false, _) => RowCursor::Off,
             (true, true) => RowCursor::Focused,
@@ -827,6 +923,7 @@ pub(super) fn render_note_presets(prompt: &NotePrompt, frame: &mut Frame, area: 
 mod card_frame_tests {
     use std::sync::Arc;
 
+    use crossterm::event::{KeyCode, KeyEvent};
     use ratatui::buffer::Buffer;
 
     use super::super::golden_frames::{mail_fixture, render_buffer, text_rows, HEIGHT, WIDTH};
@@ -931,7 +1028,148 @@ mod card_frame_tests {
         assert_eq!(buffer[(px + 1, py)].fg, theme::active().text_faint);
         assert!(py > y, "in the bottom border");
         let (_, row) = in_list(&buffer, "Planung");
-        assert_eq!(row, y + 2, "the first row right under the top padding");
+        assert_eq!(row, y + 3, "the first row under its group's heading");
+    }
+
+    /// The fixture's frame is Friday 31 July 2026: the 28th and the 27th are
+    /// this week, the 26th, the 24th and the 21st last week. A heading line
+    /// stands above the first row of each group, the label in `text_faint`
+    /// at the rows' first column and a rule in `border` to the card's
+    /// content edge, and none inside a group.
+    #[test]
+    fn a_heading_line_opens_each_date_group() {
+        let mut app = mail_fixture();
+        let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
+        let theme = theme::active();
+        let (_, title) = at(&buffer, "unread");
+        let (hx, hy) = in_list(&buffer, "this week");
+        assert_eq!(hy, title + 2, "right under the top padding");
+        assert_eq!(buffer[(hx, hy)].fg, theme.text_faint);
+        let rule = hx + "this week".len() as u16 + 1;
+        assert_eq!(buffer[(rule, hy)].symbol(), "\u{2500}");
+        assert_eq!(buffer[(rule, hy)].fg, theme.border);
+        let bar = bar_on(&buffer, hy + 1).expect("the cursor on the first row");
+        assert_eq!(hx, bar + 1, "the label stands where the row's marker does");
+        let edge = (rule..buffer.area().width)
+            .take_while(|&x| buffer[(x, hy)].symbol() == "\u{2500}")
+            .last()
+            .unwrap();
+        assert_eq!(
+            buffer[(edge + 2, hy)].symbol(),
+            "\u{2502}",
+            "the rule ends at the padding before the right border"
+        );
+        let (_, first) = in_list(&buffer, "Planung");
+        assert_eq!(first, hy + 1);
+        let (_, second) = in_list(&buffer, "Re: Sta");
+        assert_eq!(second, first + 1, "no heading inside a group");
+        let (lx, ly) = in_list(&buffer, "last week");
+        assert_eq!((lx, ly), (hx, second + 1));
+        let rows: Vec<u16> = (ly + 1..ly + 4).collect();
+        for y in &rows {
+            assert!(
+                !row_text_of(&buffer, *y).contains("week"),
+                "no heading inside last week:\n{}",
+                text_rows(&buffer)
+            );
+        }
+        assert_eq!(
+            text_rows(&buffer).matches("week \u{2500}").count(),
+            2,
+            "two groups, two headings"
+        );
+    }
+
+    fn row_text_of(buffer: &Buffer, y: u16) -> String {
+        (0..buffer.area().width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect()
+    }
+
+    /// The cursor moving down from the last row of a group crosses the
+    /// heading below it and lands on the group's first message.
+    #[test]
+    fn the_cursor_steps_over_a_heading_onto_the_next_message() {
+        let mut app = mail_fixture();
+        app.list_index = 1;
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        assert_eq!(app.list_index, 2, "the third message, not the heading");
+        let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
+        let (_, heading) = in_list(&buffer, "last week");
+        assert!(
+            bar_on(&buffer, heading + 1).is_some(),
+            "the cursor under the heading"
+        );
+        assert!(
+            bar_on(&buffer, heading).is_none(),
+            "the heading takes no cursor"
+        );
+        assert_eq!(in_list(&buffer, "scanner").1, heading + 1);
+        let (px, py) = at(&buffer, " 3/5 ");
+        assert_eq!(buffer[(px + 1, py)].fg, theme::active().text_faint);
+        assert!(
+            !text_rows(&buffer).contains("/7"),
+            "the position counts messages, not heading lines"
+        );
+    }
+
+    /// A page down in a list of several groups, longer than the pane, keeps
+    /// the cursor's row on screen: the window counts the heading lines.
+    #[test]
+    fn a_page_down_across_headings_shows_the_cursor_row() {
+        use chrono::TimeZone;
+        let _now = crate::app::test_clock::PinnedNow::set(
+            Utc.with_ymd_and_hms(2026, 7, 31, 12, 0, 0).unwrap(),
+        );
+        let days = [
+            "2026-07-31",
+            "2026-07-30",
+            "2026-07-28",
+            "2026-07-22",
+            "2026-06-02",
+        ];
+        let entries = (0..60)
+            .map(|i| {
+                super::super::golden_frames::email(
+                    i as i64 + 1,
+                    &format!("Sender {i:02} <s{i}@example.org>"),
+                    &format!("Message number {i:02}"),
+                    days[i / 12],
+                    true,
+                    false,
+                    false,
+                )
+            })
+            .collect();
+        let mut app = mail_fixture();
+        app.emails = Arc::new(entries);
+        app.email_cache = vec![Some(Arc::clone(&app.emails)), None, None, None];
+        app.rebuild_visible();
+        app.list_index = 0;
+        render_buffer(&mut app, WIDTH, HEIGHT);
+        let page = KeyEvent::from(KeyCode::PageDown);
+        for _ in 0..3 {
+            app.handle_key(page);
+            let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
+            let sender = format!("Sender {:02}", app.list_index);
+            let (_, y) = in_list(&buffer, &sender);
+            assert!(
+                bar_on(&buffer, y).is_some(),
+                "cursor on {}, its row shown with the bar:\n{}",
+                app.list_index,
+                text_rows(&buffer)
+            );
+            let shown = format!(" {}/60 ", app.list_index + 1);
+            at(&buffer, &shown);
+            let text = text_rows(&buffer);
+            assert!(
+                ["today", "yesterday", "this week", "last week", "older"]
+                    .iter()
+                    .any(|label| text.contains(&format!("{label} \u{2500}"))),
+                "a page with a heading line:\n{text}"
+            );
+        }
+        assert!(app.list_index > 30, "three pages moved {}", app.list_index);
     }
 
     /// A flagged letter shows the flag in the `flag` slot before its date,
@@ -1015,7 +1253,7 @@ mod row_tests {
         "Europe/Berlin".parse().unwrap()
     }
 
-    /// Wednesday 10 December 2026, 15:00 in Berlin.
+    /// Thursday 10 December 2026, 15:00 in Berlin.
     fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, 10, 14, 0, 0).unwrap()
     }

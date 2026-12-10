@@ -205,10 +205,32 @@ impl App {
         }
     }
 
-    /// Advance the list cursor by `step`, clamped to the last visible row.
-    fn move_list_cursor_down(&mut self, step: usize) {
+    /// The row `lines` lines below the cursor (`down`) or above it, clamped
+    /// to the list: each date heading crossed takes a line as a row does
+    /// (PERSO-429), so a page key moves by the messages a page shows. It
+    /// moves at least one row, past a heading the page has no room for.
+    fn list_row_lines_away(&self, lines: usize, down: bool) -> usize {
+        let now = super::calendar_now();
+        let zone = self.calendar_view.zone;
         let last = self.visible.len().saturating_sub(1);
-        self.list_index = self.list_index.saturating_add(step).min(last);
+        let cursor = self.list_index.min(last);
+        let (mut row, mut used) = (cursor, 0);
+        while used < lines {
+            let next = match down {
+                true if row < last => row + 1,
+                false if row > 0 => row - 1,
+                _ => break,
+            };
+            // The heading of the lower of the two rows stands between them.
+            let heading = self.list_heading(row.max(next), now, zone).is_some();
+            let cost = 1 + usize::from(heading);
+            if used + cost > lines && row != cursor {
+                break;
+            }
+            used += cost;
+            row = next;
+        }
+        row
     }
 
     /// The shared MESSAGE context, live whenever a reading pane (List, Headers,
@@ -673,20 +695,21 @@ impl App {
             }
             A::ListHalfDown => {
                 self.pending_prefix = None;
-                self.move_list_cursor_down((self.list_page_rows() / 2).max(1));
+                let lines = (self.list_page_rows() / 2).max(1);
+                self.list_index = self.list_row_lines_away(lines, true);
             }
             A::ListHalfUp => {
                 self.pending_prefix = None;
-                let step = (self.list_page_rows() / 2).max(1);
-                self.list_index = self.list_index.saturating_sub(step);
+                let lines = (self.list_page_rows() / 2).max(1);
+                self.list_index = self.list_row_lines_away(lines, false);
             }
             A::ListPageDown => {
                 self.pending_prefix = None;
-                self.move_list_cursor_down(self.list_page_rows());
+                self.list_index = self.list_row_lines_away(self.list_page_rows(), true);
             }
             A::ListPageUp => {
                 self.pending_prefix = None;
-                self.list_index = self.list_index.saturating_sub(self.list_page_rows());
+                self.list_index = self.list_row_lines_away(self.list_page_rows(), false);
             }
             A::JumpToDate => {
                 // Reached only with `g` pending (the leader continuation).
@@ -4595,6 +4618,67 @@ mod tests {
         assert_eq!(app.list_index, 0);
         app.handle_key(KeyEvent::from(KeyCode::End));
         assert_eq!(app.list_index, 24);
+    }
+
+    /// With date groups (PERSO-429) a page spans lines, the heading lines
+    /// among them: the paging keys move by the messages a page of lines
+    /// holds, so the cursor lands where the page shown ends.
+    #[test]
+    fn list_paging_counts_the_heading_lines() {
+        use chrono::TimeZone;
+        let _now = crate::app::test_clock::PinnedNow::set(
+            chrono::Utc
+                .with_ymd_and_hms(2026, 12, 10, 14, 0, 0)
+                .unwrap(),
+        );
+        // Today 0-2, yesterday 3-5, this week 6-11, older 12-24: headings
+        // above rows 0, 3, 6 and 12.
+        let emails = (0..25)
+            .map(|i| {
+                let mut e = entry(&format!("Message {i}"), "Alice");
+                e.date_sort = match i {
+                    0..=2 => "2026-12-10T09:00:00",
+                    3..=5 => "2026-12-09T09:00:00",
+                    6..=11 => "2026-12-08T09:00:00",
+                    _ => "2026-11-20T09:00:00",
+                }
+                .to_string();
+                e
+            })
+            .collect();
+        let mut app = app_with_emails(emails);
+        app.calendar_view.zone = "Europe/Berlin".parse().unwrap();
+        app.list_viewport_rows = 10;
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+
+        // Rows 1 and 2, the heading and row 3, rows 4 and 5, the heading and
+        // row 6, rows 7 and 8: ten lines.
+        app.handle_key(KeyEvent::from(KeyCode::PageDown));
+        assert_eq!(app.list_index, 8, "a page of ten lines");
+        // Rows 9 to 11, the heading and row 12, rows 13 to 17.
+        app.handle_key(KeyEvent::from(KeyCode::PageDown));
+        assert_eq!(app.list_index, 17);
+        app.handle_key(KeyEvent::from(KeyCode::PageUp));
+        assert_eq!(app.list_index, 8, "back over the same ten lines");
+        app.handle_key(KeyEvent::from(KeyCode::Home));
+        // Rows 1 and 2, the heading and row 3, row 4: five lines.
+        app.handle_key(ctrl('d'));
+        assert_eq!(app.list_index, 4, "half a page of lines");
+        app.handle_key(ctrl('u'));
+        assert_eq!(app.list_index, 0);
+        for _ in 0..5 {
+            app.handle_key(KeyEvent::from(KeyCode::PageDown));
+        }
+        assert_eq!(app.list_index, 24, "clamped to the last row");
+
+        // A page too short for a heading and its row still moves one row.
+        app.handle_key(KeyEvent::from(KeyCode::Home));
+        app.list_index = 2;
+        app.list_viewport_rows = 2;
+        app.handle_key(ctrl('d'));
+        assert_eq!(app.list_index, 3, "onto the row under the heading");
+        app.handle_key(ctrl('u'));
+        assert_eq!(app.list_index, 2);
     }
 
     /// A Drafts row: no `messages` row behind it, its indexed `id:` instead

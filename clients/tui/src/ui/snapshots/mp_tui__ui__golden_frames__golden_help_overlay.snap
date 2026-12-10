@@ -17,13 +17,13 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |                                   │  !           Toggle activity log               │
 12 |╭  Inbox  2 unread ──────────────│  R           Calendar reminders (snooze, dismis│──────────────────────────────────╮
 13 |│                                  │  x           Send current draft (approve + send│                                  │
-14 |│▎ Planung Muller  Einla… 󰃭      │  N           Notes for the agent (every account│                                  │
-15 |│   Anna Weber      Re: Statu…     │  ff          Search all mail (sender, subject, │-08-03T10:30:00+02:00             │
-16 |│  scanner@exampl… Scan 20…      │  cn          New draft                         │                                  │
-17 |│   TUM Newsletter  Wochenrüc…    2│  cs          Manage signatures                 │                                  │
-18 |│   buchhaltung@ex… Rechnun…     2│  gm          Go to mailboxes (sidebar)         │                                  │
-19 |│                                  │  gl          Go to message list                │nced to Exchange (no Graph in     │
-20 |│                                  │  gr          Go to reader (body)               │                                  │
+14 |│ this week ───────────────────────│  N           Notes for the agent (every account│                                  │
+15 |│▎ Planung Muller  Einla… 󰃭      │  ff          Search all mail (sender, subject, │-08-03T10:30:00+02:00             │
+16 |│   Anna Weber      Re: Statu…     │  cn          New draft                         │                                  │
+17 |│ last week ───────────────────────│  cs          Manage signatures                 │                                  │
+18 |│  scanner@exampl… Scan 20…      │  gm          Go to mailboxes (sidebar)         │                                  │
+19 |│   TUM Newsletter  Wochenrüc…    2│  gl          Go to message list                │nced to Exchange (no Graph in     │
+20 |│   buchhaltung@ex… Rechnun…     2│  gr          Go to reader (body)               │                                  │
 21 |│                                  │  gf          Go to mailbox (fuzzy picker)      │                                  │
 22 |│                                  │  ga          Switch account                    │──────────────────────────────────╯
 23 |│                                  │  ss          Quick sync                        │
@@ -48,7 +48,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 02 |bold@36..44
 04 |bold@4..9
 12 |bold@3..10 bold@12..13
-14 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..35
-16 |bold@4..19
+15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..35
+18 |bold@4..19
 34 |bold@36..67
 39 |bold@2..8

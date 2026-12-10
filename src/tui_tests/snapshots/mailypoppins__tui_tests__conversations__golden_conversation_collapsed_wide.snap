@@ -7,9 +7,9 @@ expression: wide
 01 |
 02 |╭  Inbox  ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 03 |│                                                                                                                      │
-04 |│▎ Alice Martin, I… 4 Re: Frage zum Bericht                                                               󰏫  4 Jan 24 │
-05 |│   Bot                Wochenbericht                                                                          2 Jan 24 │
-06 |│                                                                                                                      │
+04 |│ older ────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+05 |│▎ Alice Martin, I… 4 Re: Frage zum Bericht                                                               󰏫  4 Jan 24 │
+06 |│   Bot                Wochenbericht                                                                          2 Jan 24 │
 07 |│                                                                                                                      │
 08 |│                                                                                                                      │
 09 |│                                                                                                                      │
@@ -46,5 +46,5 @@ expression: wide
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@95..100
 02 |bold@3..10
-04 |bg:surface@1..4 bg:surface+bold@4..20 bg:surface@20..119
+05 |bg:surface@1..4 bg:surface+bold@4..20 bg:surface@20..119
 39 |bold@2..13 bold@43..46 bold@57..58 bold@67..72 bold@84..89 bold@96..97 bold@108..113
