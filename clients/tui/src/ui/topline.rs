@@ -44,7 +44,7 @@ pub(super) fn render_top_line(app: &App, frame: &mut Frame, area: Rect) {
             left.push(Span::raw(" "));
             left_width += 1;
         }
-        let text = format!(" {} {name} ", glyph.rich);
+        let text = format!(" {}{name} ", glyph.lead());
         left_width += display_width(&text) + 2;
         left.extend(if view == app.view {
             widgets::pill(text, t.accent, t.ink, true)
@@ -63,7 +63,10 @@ pub(super) fn render_top_line(app: &App, frame: &mut Frame, area: Rect) {
     let address = mp_core::parse::extract_email_address(&app.account_config.default_from);
     let show_address = area.width >= ADDRESS_MIN_WIDTH && !address.is_empty();
     let room = total.saturating_sub(left_width + 2);
-    let icon_width = display_width(glyphs::ACCOUNT.rich) + 1;
+    // The icon and the space after it, none where the plain set leaves the
+    // icon out.
+    let icon = glyphs::ACCOUNT.lead();
+    let icon_width = display_width(&icon);
     let with_name = icon_width + display_width(name) + 1 + count_width;
     let with_address = with_name + 2 + display_width(&address);
     let (show_name, show_address) = if show_address && with_address <= room {
@@ -75,11 +78,13 @@ pub(super) fn render_top_line(app: &App, frame: &mut Frame, area: Rect) {
     let mut right: Vec<Span> = Vec::with_capacity(8);
     let mut right_width = 0;
     if show_name {
-        right.push(Span::styled(
-            glyphs::ACCOUNT.rich,
-            Style::default().fg(t.text_muted),
-        ));
-        right.push(Span::raw(" "));
+        if !icon.is_empty() {
+            right.push(Span::styled(
+                glyphs::ACCOUNT.get(),
+                Style::default().fg(t.text_muted),
+            ));
+            right.push(Span::raw(" "));
+        }
         right.push(Span::styled(
             name.to_string(),
             Style::default().fg(t.text).add_modifier(Modifier::BOLD),

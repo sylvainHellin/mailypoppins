@@ -13,6 +13,7 @@ use ratatui::style::{Color, Modifier};
 
 use super::golden_frames::{calendar_event, email, mailbox, render_buffer, timed};
 use crate::app::{AccountState, App, MailboxKind, NoteCounts};
+use crate::glyphs;
 use mp_core::sync_health::SyncHealth;
 use mp_protocol::attachment::MessageAttachment;
 use mp_protocol::calendar::CalendarInfo;
@@ -80,10 +81,14 @@ fn demo_app() -> App {
     };
     app.accounts = vec![account];
     app.mailboxes = vec![
-        mailbox("Inbox", "\u{f0687}", MailboxKind::Inbox),
-        mailbox("Drafts", "\u{f03eb}", MailboxKind::Drafts),
-        mailbox("Sent", "\u{f046b}", MailboxKind::Sent),
-        mailbox("Archive", "\u{f013c}", MailboxKind::Archive),
+        mailbox("Inbox", glyphs::MAILBOX_INBOX.get(), MailboxKind::Inbox),
+        mailbox("Drafts", glyphs::DRAFTS.get(), MailboxKind::Drafts),
+        mailbox("Sent", glyphs::MAILBOX_SENT.get(), MailboxKind::Sent),
+        mailbox(
+            "Archive",
+            glyphs::MAILBOX_ARCHIVE.get(),
+            MailboxKind::Archive,
+        ),
     ];
     app.mailbox_counts = vec![12, 2, 366, 1284];
     let rows: [(&str, &str, &str, bool, bool); 12] = [
@@ -527,6 +532,13 @@ fn website_screenshot_html() {
     let _theme = crate::theme::test_theme::PinnedTheme::set(
         crate::theme::Theme::mailypoppins().at_depth(depth),
     );
+    // `$MP_TUI_SCREENSHOT_GLYPHS` names the icon set the way `glyphs` does
+    // in `config.toml`: `plain` for a terminal without a Nerd Font, the Nerd
+    // Font icons when unset (PERSO-429).
+    let set = std::env::var("MP_TUI_SCREENSHOT_GLYPHS").unwrap_or_default();
+    let set = glyphs::GlyphSet::by_name(&set)
+        .unwrap_or_else(|| panic!("MP_TUI_SCREENSHOT_GLYPHS: no glyph set {set:?}"));
+    let _glyphs = glyphs::test_glyphs::PinnedGlyphs::set(set);
     let mut app = frame_app();
     let buffer = render_buffer(&mut app, width, height);
     std::fs::write(&out, html(&buffer, &fonts)).expect("the page is written");

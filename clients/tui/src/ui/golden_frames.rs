@@ -501,10 +501,14 @@ pub fn mail_fixture() -> App {
     app.account_config.name = "fixture".to_string();
 
     app.mailboxes = vec![
-        mailbox("Inbox", "\u{f0687}", MailboxKind::Inbox),
-        mailbox("Drafts", "\u{f03eb}", MailboxKind::Drafts),
-        mailbox("Sent", "\u{f046b}", MailboxKind::Sent),
-        mailbox("Archive", "\u{f013c}", MailboxKind::Archive),
+        mailbox("Inbox", glyphs::MAILBOX_INBOX.get(), MailboxKind::Inbox),
+        mailbox("Drafts", glyphs::DRAFTS.get(), MailboxKind::Drafts),
+        mailbox("Sent", glyphs::MAILBOX_SENT.get(), MailboxKind::Sent),
+        mailbox(
+            "Archive",
+            glyphs::MAILBOX_ARCHIVE.get(),
+            MailboxKind::Archive,
+        ),
     ];
     app.mailbox_counts = vec![5, 2, 41, 128];
     // The two unread letters of the Inbox below, as `mailbox.list` counts them.
@@ -1067,6 +1071,58 @@ pub fn golden_mail_view_with_no_colour() {
         );
     }
     assert_snapshot!(snapshot);
+}
+
+/// A Nerd Font icon: a code point in a private use area.
+#[cfg(test)]
+fn is_private_use(c: char) -> bool {
+    matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
+}
+
+/// With `glyphs = "plain"` no frame draws a Nerd Font icon: the mail view,
+/// an open conversation, the calendar week, the command palette and the
+/// help, at the cards size and on the narrow screen (PERSO-429).
+#[test]
+fn no_plain_frame_draws_a_private_use_glyph() {
+    let _plain = glyphs::test_glyphs::PinnedGlyphs::set(glyphs::GlyphSet::Plain);
+    type Scene = (&'static str, fn() -> App);
+    let scenes: [Scene; 5] = [
+        ("mail", mail_fixture),
+        ("conversation", conversation_app),
+        ("calendar-week", calendar_week_app),
+        ("palette", command_palette_app),
+        ("help", help_overlay_app),
+    ];
+    let mut failures = Vec::new();
+    for (name, build) in scenes {
+        for (width, height) in [CARDS_WIDE, CARDS_NARROW] {
+            let buffer = render_buffer(&mut build(), width, height);
+            for y in 0..height {
+                for x in 0..width {
+                    let symbol = buffer[(x, y)].symbol();
+                    if symbol.chars().any(is_private_use) {
+                        failures.push(format!(
+                            "{name} {width}x{height} at ({x}, {y}): {:?} in {:?}",
+                            symbol,
+                            row_text(&buffer, y).trim_end()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The mail view with `glyphs = "plain"` at the cards size: the pills keep
+/// their fill with a space for each cap, the list's dots and marks are
+/// their Unicode fallbacks, and the sidebar names its mailboxes without
+/// icons.
+#[test]
+pub fn golden_mail_view_with_plain_glyphs() {
+    let _plain = glyphs::test_glyphs::PinnedGlyphs::set(glyphs::GlyphSet::Plain);
+    let (width, height) = CARDS_WIDE;
+    assert_snapshot!(frame_snapshot(&mut mail_fixture(), width, height));
 }
 
 /// The mail view with two rows toggle-selected: adds the checkbox column, the

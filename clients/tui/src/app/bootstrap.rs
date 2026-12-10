@@ -68,6 +68,7 @@ impl App {
         // `OnceLock`, so whichever constructor runs first decides the theme for
         // the process.
         let theme_warning = crate::theme::init(&global_config.theme);
+        let glyphs_warning = crate::glyphs::init(&global_config.glyphs);
 
         let accounts: Vec<AccountState> = bootstrap
             .snapshot
@@ -94,7 +95,7 @@ impl App {
         // no selection and no scroll position to overwrite.
         app.load_from_account(0);
 
-        if let Some(warning) = theme_warning {
+        for warning in [theme_warning, glyphs_warning].into_iter().flatten() {
             app.push_status(warning, StatusLevel::Warning);
         }
 
@@ -379,11 +380,11 @@ pub(super) fn mailbox_info(template: &[MailboxInfo], row: &MailboxRow) -> Mailbo
                 .flatten()
         });
     let icon = match (row.role.as_str(), row.policy, base) {
-        ("trash", ..) => glyphs::MAILBOX_TRASH.rich,
-        ("junk", ..) => glyphs::MAILBOX_JUNK.rich,
+        ("trash", ..) => glyphs::MAILBOX_TRASH.get(),
+        ("junk", ..) => glyphs::MAILBOX_JUNK.get(),
         (_, _, Some(info)) => info.icon,
-        (_, FolderPolicy::StatusOnly, None) => glyphs::MAILBOX_STATUS_ONLY.rich,
-        (_, _, None) => glyphs::MAILBOX_OTHER.rich,
+        (_, FolderPolicy::StatusOnly, None) => glyphs::MAILBOX_STATUS_ONLY.get(),
+        (_, _, None) => glyphs::MAILBOX_OTHER.get(),
     };
     // A daemon that predates the `server` member: the configured mailbox's
     // name, and for a mailbox the config does not describe its label, which is

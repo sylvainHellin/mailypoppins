@@ -22,6 +22,12 @@ pub struct GlobalConfig {
     /// Unknown names warn and fall back to the default.
     #[serde(default)]
     pub theme: String,
+    /// The TUI's icon set: "nerd" (the default) draws Nerd Font icons,
+    /// "plain" draws their Unicode fallbacks for a terminal without a Nerd
+    /// Font and leaves out an icon that has none (PERSO-429). Read once at
+    /// startup; an unknown name warns and falls back to the default.
+    #[serde(default)]
+    pub glyphs: String,
     /// The TUI's system notifications for the new mail (PERSO-186) and the
     /// calendar reminders (PERSO-255) the daemon names it the presenter of,
     /// which it does when no desktop app is connected (macOS: `osascript`,
@@ -4761,6 +4767,7 @@ server = "Projects"
     /// realistic config yields no warning at all.
     const EVERY_KEY: &str = r#"
 theme = "mailypoppins"
+glyphs = "plain"
 notifications = true
 secrets_backend = "keyring"
 
@@ -4856,6 +4863,17 @@ tenant_id = "common"
         assert_eq!(config_warnings(EVERY_KEY), Vec::<String>::new());
         assert!(config_warnings("theme = \"terminal\"\n").is_empty());
         assert!(config_warnings("[[accounts]\nbroken").is_empty());
+    }
+
+    /// The TUI's icon set (PERSO-429) reads as written, and a config without
+    /// the key leaves it empty, which the TUI takes as the Nerd Font set.
+    #[test]
+    fn the_glyphs_key_reads_as_written_and_defaults_to_empty() {
+        let plain: GlobalConfig = toml::from_str("glyphs = \"plain\"\n").unwrap();
+        assert_eq!(plain.glyphs, "plain");
+        let unset: GlobalConfig = toml::from_str("theme = \"terminal\"\n").unwrap();
+        assert_eq!(unset.glyphs, "");
+        assert!(config_warnings("glyphs = \"plain\"\n").is_empty());
     }
 
     /// The override globs (#0141): `*` spans the delimiter, `?` is one

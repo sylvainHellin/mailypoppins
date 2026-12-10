@@ -20,10 +20,10 @@ fn draft_sync_glyph(state: mp_protocol::state::DraftSyncState) -> Option<&'stati
     use mp_protocol::state::DraftSyncState;
     match state {
         DraftSyncState::Local => None,
-        DraftSyncState::Synced => Some(glyphs::SYNC_DONE.rich),
-        DraftSyncState::Pending => Some(glyphs::SYNC_PENDING.rich),
-        DraftSyncState::Conflict => Some(glyphs::SYNC_CONFLICT.rich),
-        DraftSyncState::Failed => Some(glyphs::SYNC_FAILED.rich),
+        DraftSyncState::Synced => Some(glyphs::SYNC_DONE.get()),
+        DraftSyncState::Pending => Some(glyphs::SYNC_PENDING.get()),
+        DraftSyncState::Conflict => Some(glyphs::SYNC_CONFLICT.get()),
+        DraftSyncState::Failed => Some(glyphs::SYNC_FAILED.get()),
     }
 }
 
@@ -186,25 +186,25 @@ fn state_glyphs(email: &EmailEntry) -> Vec<Span<'static>> {
     let theme = theme::active();
     if email.skip.is_some() {
         return vec![Span::styled(
-            glyphs::PARSE_SKIP.rich,
+            glyphs::PARSE_SKIP.get(),
             Style::default().fg(theme.error),
         )];
     }
     let muted = Style::default().fg(theme.text_muted);
     let flag = Style::default().fg(theme.flag);
     [
-        email.is_invite.then_some((glyphs::INVITE.rich, muted)),
-        email.answered.then_some((glyphs::ANSWERED.rich, muted)),
-        email.forwarded.then_some((glyphs::FORWARDED.rich, muted)),
+        email.is_invite.then_some((glyphs::INVITE.get(), muted)),
+        email.answered.then_some((glyphs::ANSWERED.get(), muted)),
+        email.forwarded.then_some((glyphs::FORWARDED.get(), muted)),
         email.note.map(|state| (note_glyph(state).0, muted)),
-        email.flagged.then_some((glyphs::FLAG.rich, flag)),
+        email.flagged.then_some((glyphs::FLAG.get(), flag)),
         email
             .has_attachments
-            .then_some((glyphs::ATTACHMENT.rich, muted)),
+            .then_some((glyphs::ATTACHMENT.get(), muted)),
         email
             .header()
             .is_some_and(|h| h.has_draft)
-            .then_some((glyphs::DRAFTS.rich, muted)),
+            .then_some((glyphs::DRAFTS.get(), muted)),
         email
             .draft_sync
             .and_then(draft_sync_glyph)
@@ -212,6 +212,8 @@ fn state_glyphs(email: &EmailEntry) -> Vec<Span<'static>> {
     ]
     .into_iter()
     .flatten()
+    // A glyph the plain set leaves out (the draft's) takes no column.
+    .filter(|(glyph, _)| !glyph.is_empty())
     .map(|(glyph, style)| Span::styled(glyph, style))
     .collect()
 }
@@ -260,17 +262,17 @@ fn row_spec(
     let marker = if has_selection {
         Some(if selected {
             Span::styled(
-                glyphs::CHECKBOX_CHECKED_OUTLINE.rich,
+                glyphs::CHECKBOX_CHECKED_OUTLINE.get(),
                 Style::default().fg(theme.selection),
             )
         } else {
             Span::styled(
-                glyphs::CHECKBOX_BLANK.rich,
+                glyphs::CHECKBOX_BLANK.get(),
                 Style::default().fg(theme.text_faint),
             )
         })
     } else {
-        unread.then(|| Span::styled(glyphs::UNREAD.rich, Style::default().fg(theme.signal)))
+        unread.then(|| Span::styled(glyphs::UNREAD.get(), Style::default().fg(theme.signal)))
     };
     let over = |own: Color| {
         if email.skip.is_some() {
@@ -356,7 +358,7 @@ pub(super) fn paint_row_cursor(buf: &mut Buffer, fill: Rect, cursor: RowCursor) 
         buf.set_string(
             fill.x,
             fill.y,
-            glyphs::CURSOR_BAR.rich,
+            glyphs::CURSOR_BAR.get(),
             Style::default().fg(theme.signal),
         );
     }
@@ -460,9 +462,9 @@ pub(super) fn note_glyph(state: mp_protocol::note::NoteState) -> (&'static str, 
     use mp_protocol::note::NoteState;
     let theme = theme::active();
     match state {
-        NoteState::Open => (glyphs::NOTE_OPEN.rich, theme.accent),
-        NoteState::HandedOff => (glyphs::NOTE_HANDED_OFF.rich, theme.accent_alt),
-        NoteState::Done => (glyphs::NOTE_DONE.rich, theme.success),
+        NoteState::Open => (glyphs::NOTE_OPEN.get(), theme.accent),
+        NoteState::HandedOff => (glyphs::NOTE_HANDED_OFF.get(), theme.accent_alt),
+        NoteState::Done => (glyphs::NOTE_DONE.get(), theme.success),
     }
 }
 

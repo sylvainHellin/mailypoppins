@@ -412,13 +412,13 @@ fn draw_agent_notes(buf: &mut Buffer, area: Rect, counts: NoteCounts) {
     draw_heading(buf, area.x, heading_y, right, "agent notes");
     let muted = Style::default().fg(theme.text_muted);
     let rows = [
-        (glyphs::NOTE_OPEN.rich, "open", counts.open),
+        (glyphs::NOTE_OPEN.get(), "open", counts.open),
         (
-            glyphs::NOTE_HANDED_OFF.rich,
+            glyphs::NOTE_HANDED_OFF.get(),
             "handed off",
             counts.handed_off,
         ),
-        (glyphs::NOTE_DONE.rich, "done", counts.done),
+        (glyphs::NOTE_DONE.get(), "done", counts.done),
     ];
     for (y, (icon, label, count)) in (heading_y + 1..).zip(rows) {
         let count = count.to_string();

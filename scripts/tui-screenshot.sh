@@ -16,7 +16,8 @@
 # for the help overlay, leader and contacts-leader for the mail and the
 # contacts view with the g leader pending, or quoted and quoted-open for a
 # reply whose quoted letter is folded or shown), MP_TUI_SCREENSHOT_DEPTH a reduced
-# colour depth (256, or none for NO_COLOR).
+# colour depth (256, or none for NO_COLOR), MP_TUI_SCREENSHOT_GLYPHS=plain the
+# plain glyphs of `glyphs = "plain"` for a terminal without a Nerd Font.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 out="${1:-website/public/tui-screenshot.png}"

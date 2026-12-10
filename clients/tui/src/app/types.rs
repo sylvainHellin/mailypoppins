@@ -3482,28 +3482,28 @@ pub fn build_mailboxes(config: &mp_core::config::AccountConfig) -> Vec<MailboxIn
     let mut result = vec![
         MailboxInfo {
             label: "Inbox".to_string(),
-            icon: glyphs::MAILBOX_INBOX.rich,
+            icon: glyphs::MAILBOX_INBOX.get(),
             id: MailboxRole::Inbox.as_str().to_string(),
             kind: MailboxKind::Inbox,
             server_name: config.mailboxes.inbox.as_ref().map(|m| m.server.clone()),
         },
         MailboxInfo {
             label: "Drafts".to_string(),
-            icon: glyphs::DRAFTS.rich,
+            icon: glyphs::DRAFTS.get(),
             id: mp_core::selector::DRAFTS_MAILBOX.to_string(),
             kind: MailboxKind::Drafts,
             server_name: None,
         },
         MailboxInfo {
             label: "Sent".to_string(),
-            icon: glyphs::MAILBOX_SENT.rich,
+            icon: glyphs::MAILBOX_SENT.get(),
             id: MailboxRole::Sent.as_str().to_string(),
             kind: MailboxKind::Sent,
             server_name: config.mailboxes.sent.as_ref().map(|m| m.server.clone()),
         },
         MailboxInfo {
             label: "Archive".to_string(),
-            icon: glyphs::MAILBOX_ARCHIVE.rich,
+            icon: glyphs::MAILBOX_ARCHIVE.get(),
             id: MailboxRole::Archive.as_str().to_string(),
             kind: MailboxKind::Archive,
             server_name: config.mailboxes.archive.as_ref().map(|m| m.server.clone()),
@@ -3514,7 +3514,7 @@ pub fn build_mailboxes(config: &mp_core::config::AccountConfig) -> Vec<MailboxIn
         for m in extras {
             result.push(MailboxInfo {
                 label: m.server.clone(),
-                icon: glyphs::MAILBOX_OTHER.rich,
+                icon: glyphs::MAILBOX_OTHER.get(),
                 id: MailboxRole::Other(m.server.clone()).as_str().to_string(),
                 kind: MailboxKind::Extra,
                 server_name: Some(m.server.clone()),

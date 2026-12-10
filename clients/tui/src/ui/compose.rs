@@ -317,6 +317,7 @@ fn render_suggestions(wizard: &ComposeWizard, frame: &mut Frame, area: Rect) {
         return;
     }
 
+    let markers = !tier_marker(0).is_empty();
     let rows: Vec<Row> = wizard
         .suggestions
         .iter()
@@ -347,24 +348,23 @@ fn render_suggestions(wizard: &ComposeWizard, frame: &mut Frame, area: Rect) {
                 Style::default()
             };
 
-            Row::new(vec![
-                Cell::from(Line::from(Span::styled(marker, marker_style))),
-                Cell::from(Line::from(name)),
-                Cell::from(Line::from(addr)),
-            ])
-            .style(cell_style)
+            let mut cells = Vec::with_capacity(3);
+            if markers {
+                cells.push(Cell::from(Line::from(Span::styled(marker, marker_style))));
+            }
+            cells.push(Cell::from(Line::from(name)));
+            cells.push(Cell::from(Line::from(addr)));
+            Row::new(cells).style(cell_style)
         })
         .collect();
 
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(2),
-            Constraint::Percentage(45),
-            Constraint::Percentage(55),
-        ],
-    )
-    .column_spacing(1);
+    // The plain glyph set has no tier markers: their column goes with them.
+    let mut widths = Vec::with_capacity(3);
+    if markers {
+        widths.push(Constraint::Length(2));
+    }
+    widths.extend([Constraint::Percentage(45), Constraint::Percentage(55)]);
+    let table = Table::new(rows, widths).column_spacing(1);
 
     let mut state = TableState::default();
     state.select(Some(wizard.suggestion_idx));
@@ -373,9 +373,9 @@ fn render_suggestions(wizard: &ComposeWizard, frame: &mut Frame, area: Rect) {
 
 fn tier_marker(tier: u8) -> &'static str {
     match tier {
-        2 => glyphs::RECIPIENT_KNOWN.rich,
-        1 => glyphs::RECIPIENT_SEEN.rich,
-        _ => glyphs::RECIPIENT_ADDRESS.rich,
+        2 => glyphs::RECIPIENT_KNOWN.get(),
+        1 => glyphs::RECIPIENT_SEEN.get(),
+        _ => glyphs::RECIPIENT_ADDRESS.get(),
     }
 }
 

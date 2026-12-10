@@ -359,11 +359,21 @@ fn ready_fixture() -> Bootstrapped {
 /// configured with the hand-built app's accounts ([`hand_accounts`]), so a
 /// frame that shows several is built from a bootstrap that carries several.
 fn same_frame(build: fn() -> App, label: &str) {
+    same_frame_sized(build, label, WIDTH, HEIGHT);
+}
+
+/// [`same_frame`] at the cards design's size, 160x44 (PERSO-429).
+fn cards_same_frame(build: fn() -> App, label: &str) {
+    same_frame_sized(build, label, 160, 44);
+}
+
+/// [`same_frame`] at `width` x `height`.
+fn same_frame_sized(build: fn() -> App, label: &str, width: u16, height: u16) {
     pin_theme();
     let accounts = hand_accounts(&build());
     let fixture = bootstrap_over_accounts(&accounts, true, &TOTALS, &[]);
-    let daemon = fixture.frame(build());
-    let expected = frame_snapshot(&mut build(), WIDTH, HEIGHT);
+    let daemon = frame_snapshot(&mut fixture.variant(build()), width, height);
+    let expected = frame_snapshot(&mut build(), width, height);
     if daemon == expected {
         return;
     }
@@ -389,6 +399,15 @@ fn same_frame(build: fn() -> App, label: &str) {
 #[test]
 fn golden_mail_view_daemon() {
     same_frame(mail_fixture, "mail view");
+}
+
+/// The mail view with `glyphs = "plain"` at the cards size (PERSO-429): the
+/// mailbox icons the bootstrap names are left out as the hand-built ones are.
+#[test]
+fn golden_mail_view_with_plain_glyphs_daemon() {
+    let _plain =
+        crate::tui::glyphs::test_glyphs::PinnedGlyphs::set(crate::tui::glyphs::GlyphSet::Plain);
+    cards_same_frame(mail_fixture, "mail view with plain glyphs");
 }
 
 /// The mail view with two rows toggle-selected.

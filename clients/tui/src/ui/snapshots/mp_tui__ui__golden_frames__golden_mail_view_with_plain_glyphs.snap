@@ -1,0 +1,63 @@
+---
+source: clients/tui/src/ui/golden_frames.rs
+expression: "frame_snapshot(&mut mail_fixture(), width, height)"
+---
+== text 160x44 (trailing spaces trimmed) ==
+00 |   mail     contacts     calendar                                                                                                                 fixture   2
+01 |
+02 |╭ Mail ────────────────╮ ╭   Inbox   2 unread ────────────────────────────────╮ ╭ message ─────────────────────────────────────────────────────────────────────╮
+03 |│                      │ │                                                    │ │                                                                              │
+04 |│ Inbox              2 │ │ this week ──────────────────────────────────────── │ │ Einladung: Baustellenübergabe — 会 議  ✓                                       │
+05 |│ Drafts             2 │ │▎● Planung Muller     Einladung: Bau… ◇ +       Tue │ │                                                                              │
+06 |│ Sent                 │ │   Anna Weber         Re: Statusbericht …       Mon │ │ Planung Muller  planung@example.org                               2026-07-28 │
+07 |│ Archive              │ │ last week ──────────────────────────────────────── │ │ to sylvain@example.org                                                       │
+08 |│                      │ │ ● scanner@example.n… Scan 2026-07-26 … +       Sun │ │                                                                              │
+09 |│                      │ │   TUM Newsletter     Wochenrückblick: s…    24 Jul │ │  + Einladung.ics 2.1 KB                                                      │
+10 |│                      │ │   buchhaltung@examp… Rechnung 2026-07… +    21 Jul │ │                                                                              │
+11 |│                      │ │                                                    │ ├──────────────────────────────────────────────────────────────────────────────┤
+12 |│                      │ │                                                    │ │                                                                              │
+13 |│                      │ │                                                    │ │                                                                              │
+14 |│                      │ │                                                    │ │   ◇ Invitation                                                               │
+15 |│                      │ │                                                    │ │   Bauprojekt Ubergabe                                                        │
+16 |│                      │ │                                                    │ │   When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00              │
+17 |│                      │ │                                                    │ │   Where: Raum 2.14, Arcisstrasse                                             │
+18 |│                      │ │                                                    │ │   Organizer: planung@example.org                                             │
+19 |│                      │ │                                                    │ │   Your RSVP: No response yet                                                 │
+20 |╰──────────────────────╯ │                                                    │ │   RSVP is emailed to the organizer; not synced to Exchange (no Graph in      │
+21 |                         │                                                    │ │   v1). Press V to respond.                                                   │
+22 |╭ Activity ────────────╮ │                                                    │ │                                                                              │
+23 |│                      │ │                                                    │ │                                                                              │
+24 |│ No activity yet      │ │                                                    │ │ Hallo Sylvain,                                                               │
+25 |│                      │ │                                                    │ │                                                                              │
+26 |│                      │ │                                                    │ │ anbei der Plan für die Übergabe.                                             │
+27 |│                      │ │                                                    │ │                                                                              │
+28 |│                      │ │                                                    │ │ │ Bitte bis Freitag bestätigen.                                              │
+29 |│                      │ │                                                    │ │                                                                              │
+30 |│                      │ │                                                    │ │ Grüße                                                                        │
+31 |│                      │ │                                                    │ │                                                                              │
+32 |│                      │ │                                                    │ │                                                                              │
+33 |│                      │ │                                                    │ │                                                                              │
+34 |│                      │ │                                                    │ │                                                                              │
+35 |│                      │ │                                                    │ │                                                                              │
+36 |│                      │ │                                                    │ │                                                                              │
+37 |│                      │ │                                                    │ │                                                                              │
+38 |│                      │ │                                                    │ │                                                                              │
+39 |│                      │ │                                                    │ │                                                                              │
+40 |│                      │ │                                                    │ │                                                                              │
+41 |╰──────────────────────╯ ╰─────────────────────────────────────────────── 1/5 ╯ ╰──────────────────────────────────────────────────────────────────────────────╯
+42 |
+43 |   MAIL      Inbox     1/5        j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back  : Palette  Space Views
+== style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
+00 |bold@2..8 bold@146..153 bold@155..158
+02 |bold@28..35 bold@37..38
+04 |bold@2..7 bold@21..22 bold@82..115 bold@116..117 bold@118..120
+05 |bg:surface@26..29 bg:surface+bold@29..43 bg:surface@43..78
+06 |bold@82..96
+08 |bold@29..47
+14 |bold@84..96
+15 |bold@84..103
+16 |bold@84..90
+17 |bold@84..91
+18 |bold@84..95
+19 |bold@84..95
+43 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@106..107 bold@117..118 bold@127..130 bold@137..138 bold@148..153

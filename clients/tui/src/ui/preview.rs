@@ -147,7 +147,7 @@ pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
     // the ics blob is parsed for the selected message alone (#0038 item 6).
     if let Some(event) = app.preview_invite.event() {
         let is_sent = app.active_kind() == MailboxKind::Sent;
-        let title = format!("{} Invitation", glyphs::INVITE.rich);
+        let title = format!("{}Invitation", glyphs::INVITE.lead());
         rest = render_soft_block(title, event_card_lines(event, is_sent), frame, rest);
     }
 
@@ -891,7 +891,7 @@ fn wrap_and_style_body(body: &str, width: usize, quotes_open: bool) -> WrappedBo
         if let Some(run) = runs.next_if(|run| run.start == i) {
             let faint = Style::default().fg(theme::active().text_faint);
             out.lines.push(Line::from(vec![
-                Span::styled(format!("{} ", glyphs::FOLDED.rich), faint),
+                Span::styled(format!("{} ", glyphs::FOLDED.get()), faint),
                 Span::styled(format!("{} quoted lines", run.quoted), faint),
             ]));
             out.sources.push(i);

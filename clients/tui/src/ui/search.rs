@@ -292,7 +292,7 @@ fn render_search_results_list(app: &App, frame: &mut Frame, area: Rect) {
             let is_cursor = list_focus && i == app.server_search_index;
             let contact = truncate(&readable_sender(&result.entry.from), contact_width);
             let subject_prefix = if result.entry.has_attachments {
-                format!("{} ", glyphs::ATTACHMENT.rich)
+                glyphs::ATTACHMENT.lead()
             } else {
                 String::new()
             };

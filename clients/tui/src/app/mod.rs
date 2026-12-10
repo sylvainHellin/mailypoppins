@@ -424,6 +424,8 @@ impl App {
         // warn (surfaced in the activity log below) and fall back to the
         // default theme instead of failing.
         let theme_warning = super::theme::init(&global_config.theme);
+        // The icon set the same way: once, before the first frame.
+        let glyphs_warning = crate::glyphs::init(&global_config.glyphs);
 
         let accounts: Vec<AccountState> = global_config
             .accounts
@@ -451,6 +453,9 @@ impl App {
         // fills in a beat later, which is the whole point.
 
         if let Some(warning) = theme_warning {
+            app.push_status(warning, StatusLevel::Warning);
+        }
+        if let Some(warning) = glyphs_warning {
             app.push_status(warning, StatusLevel::Warning);
         }
         if let Some(warning) = prefs_warning {

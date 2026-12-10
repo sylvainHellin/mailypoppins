@@ -629,9 +629,9 @@ pub(super) fn render_attachment_picker(picker: &AttachmentPicker, frame: &mut Fr
 
         if is_save {
             let check = if picker.selected_set.contains(&i) {
-                format!("{} ", glyphs::CHECKBOX_CHECKED.rich)
+                format!("{} ", glyphs::CHECKBOX_CHECKED.get())
             } else {
-                format!("{} ", glyphs::CHECKBOX_BLANK.rich)
+                format!("{} ", glyphs::CHECKBOX_BLANK.get())
             };
             let check_style = if picker.selected_set.contains(&i) {
                 Style::default().fg(theme::active().selection)
@@ -1247,10 +1247,13 @@ pub(super) fn render_dir_picker(picker: &DirPicker, frame: &mut Frame, area: Rec
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| dir.display().to_string());
+                let icon = glyphs::DIRECTORY.lead();
                 let display = format!(
-                    "{} {}",
-                    glyphs::DIRECTORY.rich,
-                    truncate(&name, inner_width.saturating_sub(2))
+                    "{icon}{}",
+                    truncate(
+                        &name,
+                        inner_width.saturating_sub(super::util::display_width(&icon))
+                    )
                 );
                 let style = if i + 1 == picker.selected {
                     Style::default()
@@ -1741,22 +1744,22 @@ fn thread_line(entry: &ThreadEntry, cursor: bool, width: usize) -> Line<'static>
     // Status glyph, same precedence as the mail list (#TKT-0051 / #0007).
     let (glyph, glyph_style) = if entry.flagged {
         (
-            glyphs::FLAG.rich,
+            glyphs::FLAG.get(),
             Style::default().fg(theme::active().warning),
         )
     } else if !entry.read {
         (
-            glyphs::UNREAD.rich,
+            glyphs::UNREAD.get(),
             Style::default().fg(theme::active().unread),
         )
     } else if entry.answered {
         (
-            glyphs::ANSWERED.rich,
+            glyphs::ANSWERED.get(),
             Style::default().fg(theme::active().success),
         )
     } else if entry.forwarded {
         (
-            glyphs::FORWARDED.rich,
+            glyphs::FORWARDED.get(),
             Style::default().fg(theme::active().accent_alt),
         )
     } else {

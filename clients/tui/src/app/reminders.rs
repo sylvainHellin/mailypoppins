@@ -71,7 +71,10 @@ impl App {
         self.reminders.push(reminder);
         self.reminders.sort_by(|a, b| a.start.cmp(&b.start));
         self.set_status_level(
-            format!("\u{25f7} Reminder: {line} (R to snooze or dismiss)"),
+            format!(
+                "{}Reminder: {line} (R to snooze or dismiss)",
+                crate::glyphs::REMINDER.lead()
+            ),
             StatusLevel::Warning,
         );
     }

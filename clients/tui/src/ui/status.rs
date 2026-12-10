@@ -260,13 +260,13 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         // they give way before the sync state.
         let waiting = to_answer(app);
         if waiting > 0 {
-            let text = format!(" {} {waiting} to answer ", glyphs::INVITE.rich);
+            let text = format!(" {}{waiting} to answer ", glyphs::INVITE.lead());
             pills.push(StatusPill::new(text, t.signal, t.ink, 4));
         }
     }
     pills.extend(sync_pill(app));
     if !app.reminders.is_empty() {
-        let text = format!(" {} {} (R) ", glyphs::REMINDER.rich, app.reminders.len());
+        let text = format!(" {} {} (R) ", glyphs::REMINDER.get(), app.reminders.len());
         pills.push(StatusPill::new(text, t.signal, t.ink, 2));
     }
 
@@ -417,7 +417,7 @@ fn sync_pill(app: &App) -> Option<StatusPill> {
         SyncHealth::Failed { .. } => (glyphs::SYNC_FAILED, "sync failed".to_string(), t.error),
     };
     Some(StatusPill::new(
-        format!(" {} {label} ", glyph.rich),
+        format!(" {}{label} ", glyph.lead()),
         fill,
         t.ink,
         3,

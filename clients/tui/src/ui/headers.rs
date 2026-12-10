@@ -60,7 +60,7 @@ pub(super) fn header_section(app: &App, width: u16) -> Option<Vec<Line<'static>>
                 lines.push(Line::default());
             }
             let mut row = vec![Span::styled(
-                format!("{:<MEMBER_INDENT$}", glyphs::CURSOR_BAR.rich),
+                format!("{:<MEMBER_INDENT$}", glyphs::CURSOR_BAR.get()),
                 Style::default().fg(theme.signal),
             )];
             row.extend(
@@ -114,7 +114,7 @@ pub(super) fn header_section(app: &App, width: u16) -> Option<Vec<Line<'static>>
         match app.preview_attachments.attachments() {
             Some(list) => lines.extend(attachment_chip_lines(list, width)),
             None => lines.push(Line::from(chip(
-                glyphs::ATTACHMENT.rich.to_string(),
+                glyphs::ATTACHMENT.get().to_string(),
                 None,
                 width,
             ))),
@@ -176,7 +176,7 @@ fn conversation_summary(app: &App, members: &[&EmailEntry], width: usize) -> Lin
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         _ => names.concat(),
     };
-    let separator = glyphs::SEPARATOR.rich;
+    let separator = glyphs::SEPARATOR.get();
     let places = places
         .iter()
         .map(|(label, n)| format!("{n} {label}"))
@@ -284,7 +284,7 @@ pub(super) fn attachment_chip_lines(
     let mut row: Vec<Span<'static>> = Vec::new();
     let mut used = 0usize;
     for attachment in attachments {
-        let name = format!("{} {}", glyphs::ATTACHMENT.rich, attachment.name);
+        let name = format!("{}{}", glyphs::ATTACHMENT.lead(), attachment.name);
         let spans = chip(name, Some(human_size(attachment.size)), width);
         let chip_width: usize = spans.iter().map(|s| display_width(&s.content)).sum();
         if !row.is_empty() && used + 1 + chip_width > width {
@@ -312,9 +312,8 @@ fn chip(name: String, size: Option<String>, width: usize) -> Vec<Span<'static>> 
     let size = size.map(|s| format!(" {s}"));
     let size_width = size.as_deref().map_or(0, display_width);
     let name = truncate(&name, width.saturating_sub(caps + size_width).max(1));
-    let cap = Style::default().fg(theme.soft);
     let mut spans = vec![
-        Span::styled(glyphs::PILL_LEFT.rich, cap),
+        super::widgets::pill_cap(glyphs::PILL_LEFT, theme.soft),
         Span::styled(name, Style::default().fg(theme.text).bg(theme.soft)),
     ];
     if let Some(size) = size {
@@ -323,7 +322,7 @@ fn chip(name: String, size: Option<String>, width: usize) -> Vec<Span<'static>> 
             Style::default().fg(theme.text_muted).bg(theme.soft),
         ));
     }
-    spans.push(Span::styled(glyphs::PILL_RIGHT.rich, cap));
+    spans.push(super::widgets::pill_cap(glyphs::PILL_RIGHT, theme.soft));
     spans
 }
 
@@ -377,7 +376,7 @@ fn folded_row(parts: &[(&str, String)], width: usize) -> Line<'static> {
         let lead = if i == 0 {
             format!("{label} ")
         } else {
-            format!("  {}  {label} ", glyphs::SEPARATOR.rich)
+            format!("  {}  {label} ", glyphs::SEPARATOR.get())
         };
         if display_width(&lead) >= left {
             break;
@@ -488,7 +487,7 @@ impl HeaderFields {
             date_status: match status {
                 Some(status) => format!(
                     "{status}  {}  {}",
-                    glyphs::SEPARATOR.rich,
+                    glyphs::SEPARATOR.get(),
                     email.date_display
                 ),
                 None => email.date_display.clone(),

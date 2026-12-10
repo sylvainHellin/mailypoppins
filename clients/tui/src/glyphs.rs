@@ -1,10 +1,112 @@
 //! Every glyph the TUI draws besides frame lines, each with the plain form a
 //! terminal without a Nerd Font can show instead (PERSO-429).
 //!
-//! The renderers draw [`Glyph::rich`] today; the plain forms are the cards
-//! design's fallbacks (`.sync/tui-redesign/designs/cards/NOTES.md`,
-//! "Glyphs"), where a later switch picks them. A glyph with no plain form
-//! (`None`) is dropped there, because the label beside it stands alone.
+//! The renderers draw [`Glyph::get`], the form of the process-wide
+//! [`GlyphSet`] that `glyphs = "plain"` in `config.toml` selects at startup
+//! ([`init`]). The plain forms are the cards design's fallbacks
+//! (`.sync/tui-redesign/designs/cards/NOTES.md`, "Glyphs"). A glyph with no
+//! plain form (`None`) is left out there, together with the space after it,
+//! because the label beside it stands alone.
+
+use std::sync::OnceLock;
+
+/// Which form of each glyph the TUI draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GlyphSet {
+    /// The Nerd Font icons, the default.
+    #[default]
+    Nerd,
+    /// The plain fallbacks, for a terminal font without Nerd icons.
+    Plain,
+}
+
+/// The values `glyphs` takes in `config.toml`, the default first.
+pub const GLYPH_SET_NAMES: [&str; 2] = ["nerd", "plain"];
+
+impl GlyphSet {
+    /// The set `name` selects; an empty name (the key left out) is the
+    /// default, an unknown one `None`.
+    pub fn by_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "" | "nerd" => Some(Self::Nerd),
+            "plain" => Some(Self::Plain),
+            _ => None,
+        }
+    }
+}
+
+static ACTIVE: OnceLock<GlyphSet> = OnceLock::new();
+
+/// Select the process-wide glyph set by its `config.toml` name. Only the
+/// first call takes effect (the TUI calls this once at startup, before the
+/// first frame, beside `theme::init`). Returns a warning message when the
+/// name is unknown; the Nerd Font icons are drawn instead of failing.
+pub fn init(name: &str) -> Option<String> {
+    match GlyphSet::by_name(name) {
+        Some(set) => {
+            let _ = ACTIVE.set(set);
+            None
+        }
+        None => {
+            let _ = ACTIVE.set(GlyphSet::Nerd);
+            Some(format!(
+                "Unknown glyphs '{}' in config.toml; using '{}'. Available: {}",
+                name,
+                GLYPH_SET_NAMES[0],
+                GLYPH_SET_NAMES.join(", ")
+            ))
+        }
+    }
+}
+
+/// The active glyph set: the Nerd Font icons when [`init`] was never
+/// called (e.g. in tests).
+pub fn active() -> GlyphSet {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(set) = test_glyphs::pinned() {
+        return set;
+    }
+    ACTIVE.get().copied().unwrap_or_default()
+}
+
+/// A glyph set pinned on one test thread over the process-wide one, so a
+/// test draws a frame with plain glyphs without touching the `OnceLock`
+/// every other test reads.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_glyphs {
+    use std::cell::Cell;
+
+    use super::GlyphSet;
+
+    thread_local! {
+        static PINNED: Cell<Option<GlyphSet>> = const { Cell::new(None) };
+    }
+
+    /// The set pinned on this thread, `None` while nothing holds one.
+    pub fn pinned() -> Option<GlyphSet> {
+        PINNED.with(Cell::get)
+    }
+
+    /// Holds [`super::active`] at one set on this thread, restoring the
+    /// previous pin on drop.
+    pub struct PinnedGlyphs {
+        previous: Option<GlyphSet>,
+    }
+
+    impl PinnedGlyphs {
+        pub fn set(set: GlyphSet) -> Self {
+            Self {
+                previous: PINNED.with(|c| c.replace(Some(set))),
+            }
+        }
+    }
+
+    impl Drop for PinnedGlyphs {
+        fn drop(&mut self) {
+            PINNED.with(|c| c.set(self.previous));
+        }
+    }
+}
 
 /// One glyph and its plain fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +137,25 @@ impl Glyph {
         Self {
             rich,
             plain: Some(rich),
+        }
+    }
+
+    /// What the [`active`] set draws: the glyph, its plain form, or `""`
+    /// for a glyph the plain set leaves out.
+    pub fn get(self) -> &'static str {
+        match active() {
+            GlyphSet::Nerd => self.rich,
+            GlyphSet::Plain => self.plain.unwrap_or(""),
+        }
+    }
+
+    /// [`Self::get`] and the space after it, for a glyph before its label;
+    /// nothing at all for a glyph the plain set leaves out, so the label
+    /// takes its place.
+    pub fn lead(self) -> String {
+        match self.get() {
+            "" => String::new(),
+            glyph => format!("{glyph} "),
         }
     }
 }
@@ -199,6 +320,50 @@ pub const ALL: &[(&str, Glyph)] = &[
 mod tests {
     use super::*;
     use unicode_width::UnicodeWidthStr;
+
+    /// `glyphs = "plain"` selects the plain set, a missing key (an empty
+    /// name) the Nerd Font icons, and an unknown value falls back to them
+    /// with a warning that names the value and the choices.
+    #[test]
+    fn the_config_name_selects_the_set() {
+        assert_eq!(GlyphSet::by_name("plain"), Some(GlyphSet::Plain));
+        assert_eq!(GlyphSet::by_name("nerd"), Some(GlyphSet::Nerd));
+        assert_eq!(GlyphSet::by_name(""), Some(GlyphSet::Nerd));
+        assert_eq!(GlyphSet::by_name("ascii"), None);
+        // `init` is a `OnceLock` every test of this binary reads, so it is
+        // only called with names that keep the default, and only its warning
+        // is read.
+        assert_eq!(init(""), None);
+        assert_eq!(init("nerd"), None);
+        let warning = init("ascii").expect("an unknown value warns");
+        assert!(
+            warning.contains("'ascii'") && warning.contains("'nerd'") && warning.contains("plain"),
+            "{warning}"
+        );
+    }
+
+    /// The plain set draws each glyph's fallback and leaves out one with
+    /// none together with its space; the Nerd set draws the icon.
+    #[test]
+    fn get_and_lead_follow_the_pinned_set() {
+        let _plain = test_glyphs::PinnedGlyphs::set(GlyphSet::Plain);
+        assert_eq!(UNREAD.get(), "\u{25CF}");
+        assert_eq!(PILL_LEFT.get(), " ");
+        assert_eq!(CHECK.get(), "v");
+        assert_eq!(MAILBOX_INBOX.get(), "");
+        assert_eq!(ATTACHMENT.lead(), "+ ");
+        assert_eq!(ACCOUNT.lead(), "");
+        {
+            let _nerd = test_glyphs::PinnedGlyphs::set(GlyphSet::Nerd);
+            assert_eq!(MAILBOX_INBOX.get(), "\u{f0687}");
+            assert_eq!(ACCOUNT.lead(), "\u{f0012} ");
+        }
+        assert_eq!(
+            active(),
+            GlyphSet::Plain,
+            "the inner pin restores the outer"
+        );
+    }
 
     /// A Nerd Font icon: a code point in a private use area.
     fn is_private_use(c: char) -> bool {

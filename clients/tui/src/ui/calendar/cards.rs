@@ -97,9 +97,9 @@ fn render_calendars_card(app: &App, frame: &mut Frame, area: Rect) {
                 .and_then(parse_hex)
                 .unwrap_or(t.accent);
             let (glyph, fg) = if calendar.visible {
-                (glyphs::CHECKBOX_CHECKED.rich, t.text)
+                (glyphs::CHECKBOX_CHECKED.get(), t.text)
             } else {
-                (glyphs::CHECKBOX_BLANK.rich, t.text_muted)
+                (glyphs::CHECKBOX_BLANK.get(), t.text_muted)
             };
             Line::from(vec![
                 Span::styled(format!("{glyph} "), Style::default().fg(colour)),
@@ -226,7 +226,7 @@ fn event_rows(app: &App, day: NaiveDate, event: &CalendarEvent, width: usize) ->
         .unwrap_or_else(|| calendar_tag(event, &calendar_names(&cv.calendars)));
     rows.push(Row::Text(Line::from(vec![
         Span::styled(
-            glyphs::CURSOR_BAR.rich,
+            glyphs::CURSOR_BAR.get(),
             Style::default().fg(calendar_colour(app, event)),
         ),
         Span::styled(truncate(&name, width.saturating_sub(1)), text),
@@ -258,7 +258,7 @@ fn event_rows(app: &App, day: NaiveDate, event: &CalendarEvent, width: usize) ->
         for other in overlaps {
             rows.push(Row::Text(Line::from(vec![
                 Span::styled(
-                    glyphs::CURSOR_BAR.rich,
+                    glyphs::CURSOR_BAR.get(),
                     Style::default().fg(calendar_colour(app, other)),
                 ),
                 Span::styled(truncate(&title_of(other), width.saturating_sub(1)), muted),
@@ -300,7 +300,7 @@ fn section(rows: &mut Vec<Row>, name: &str, count: usize) {
     rows.push(Row::Text(Line::from(vec![
         Span::styled(name.to_string(), Style::default().fg(t.text_muted)),
         Span::styled(
-            format!(" {} ", glyphs::SEPARATOR.rich),
+            format!(" {} ", glyphs::SEPARATOR.get()),
             Style::default().fg(t.text_faint),
         ),
         Span::styled(count.to_string(), Style::default().fg(t.text_muted)),

@@ -292,16 +292,25 @@ pub(super) fn focus_style(theme: &Theme) -> Style {
 /// [`glyphs::PILL_RIGHT`] drawn in `fill` on the ground beneath. It takes
 /// two cells more than `text`; `text` carries its own inner spaces.
 pub(super) fn pill(text: String, fill: Color, fg: Color, bold: bool) -> [Span<'static>; 3] {
-    let cap = Style::default().fg(fill);
     let mut body = Style::default().fg(fg).bg(fill);
     if bold {
         body = body.add_modifier(Modifier::BOLD);
     }
     [
-        Span::styled(glyphs::PILL_LEFT.rich, cap),
+        pill_cap(glyphs::PILL_LEFT, fill),
         Span::styled(text, body),
-        Span::styled(glyphs::PILL_RIGHT.rich, cap),
+        pill_cap(glyphs::PILL_RIGHT, fill),
     ]
+}
+
+/// One cap of a pill filled with `fill`: the rounded Nerd Font cap drawn in
+/// `fill` on the ground beneath, or, with `glyphs = "plain"`, a space on
+/// `fill`, so the plain pill is its text padded by one filled cell a side.
+pub(super) fn pill_cap(cap: glyphs::Glyph, fill: Color) -> Span<'static> {
+    match glyphs::active() {
+        glyphs::GlyphSet::Nerd => Span::styled(cap.rich, Style::default().fg(fill)),
+        glyphs::GlyphSet::Plain => Span::styled(cap.get(), Style::default().bg(fill)),
+    }
 }
 
 /// The block every pane is drawn in: a card of the cards design (PERSO-429).
@@ -374,7 +383,7 @@ pub(super) fn card_title(title: &str, after: Vec<Span<'static>>, focused: bool) 
         ));
         if !after.is_empty() {
             spans.push(Span::styled(
-                format!(" {} ", glyphs::SEPARATOR.rich),
+                format!(" {} ", glyphs::SEPARATOR.get()),
                 Style::default().fg(theme.text_faint),
             ));
         }

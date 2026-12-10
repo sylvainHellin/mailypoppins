@@ -459,7 +459,7 @@ fn agenda_lines(
     let bar = || {
         if selected {
             Span::styled(
-                glyphs::CURSOR_BAR.rich,
+                glyphs::CURSOR_BAR.get(),
                 cursor_style().fg(theme::active().signal),
             )
         } else {
@@ -841,7 +841,7 @@ fn render_grid(app: &App, frame: &mut Frame, area: Rect, inner: Rect, days: &[Na
             );
             let line = format!(
                 "{}{}",
-                glyphs::NOW.rich,
+                glyphs::NOW.get(),
                 "\u{2500}".repeat(widths[today].saturating_sub(1) as usize)
             );
             put(frame, xs[today], y, widths[today], &line, orange);
@@ -942,9 +942,9 @@ fn draw_all_day(app: &App, frame: &mut Frame, entry: usize, x: u16, y: u16, widt
 
 fn bar_glyph(state: EventState) -> &'static str {
     if state == EventState::Tentative {
-        glyphs::TENTATIVE_EDGE.rich
+        glyphs::TENTATIVE_EDGE.get()
     } else {
-        glyphs::CURSOR_BAR.rich
+        glyphs::CURSOR_BAR.get()
     }
 }
 
@@ -1007,7 +1007,7 @@ fn draw_event(
         title_style = title_style.add_modifier(Modifier::BOLD);
     }
     let title = if event.own_response == "needs-action" {
-        format!("{} {}", glyphs::INVITE.rich, title_of(event))
+        format!("{}{}", glyphs::INVITE.lead(), title_of(event))
     } else {
         title_of(event)
     };
@@ -1065,7 +1065,7 @@ fn draw_event(
             block.right() - 1,
             block.bottom() - 1,
             1,
-            glyphs::RUNS_ON.rich,
+            glyphs::RUNS_ON.get(),
             ground.fg(t.text_muted).add_modifier(Modifier::BOLD),
         );
     }
@@ -1167,7 +1167,7 @@ fn render_week(app: &App, frame: &mut Frame, area: Rect) {
         // A week the daemon did not answer has no count to give.
         days.push_str(&format!(
             " {} {}",
-            glyphs::SEPARATOR.rich,
+            glyphs::SEPARATOR.get(),
             event_count(week_events(app))
         ));
     }
@@ -1225,7 +1225,7 @@ fn render_selected_strip(app: &App, frame: &mut Frame, area: Rect) {
     ];
     let lead = vec![
         Span::styled(
-            glyphs::CURSOR_BAR.rich,
+            glyphs::CURSOR_BAR.get(),
             Style::default().fg(calendar_colour(app, event)),
         ),
         Span::styled(
