@@ -483,7 +483,7 @@ The outcome is remembered for a minute, so that re-read, and any selection of th
 `wait_for_body: true` (default `false`) makes the answer wait for the fetch instead, which `mp show` sends because a one-shot command has nothing else to show.
 When neither source answers, `body` is `null` and `body_unavailable` carries the sentence a reader shows in its place; both keys are absent from every other record.
 `mp show` prints that sentence, or its "no text body" line for a `null` without one, so collapsing the two would make a message with no text indistinguishable from a body that could not be had.
-`body_limit` (optional, a non-negative integer, else `-32602`) caps the body at that many bytes, for a preview pane that shows a head of it: the TUI's preview asks for 64 KiB, so a cursor move onto a 10 MiB message moves a pane's worth of text.
+`body_limit` (optional, a non-negative integer or `null`, else `-32602`; `null` means no limit) caps the body at that many bytes, for a preview pane that shows a head of it: the TUI's preview asks for 64 KiB, so a cursor move onto a 10 MiB message moves a pane's worth of text.
 The cut is made on the text a reader sees and never splits a character; it ends after the last whole line inside the cap unless that line ends in the first half of it (`mp_core::body::cut_for_preview`).
 A cut body comes with `body_truncated: true`, a key absent from every other record; without `body_limit`, which is every older client and every reader of the whole message, the body is whole.
 

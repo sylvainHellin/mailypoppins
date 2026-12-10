@@ -120,6 +120,16 @@ fn a_body_under_the_limit_is_whole_and_unmarked() {
     assert!(answer.get("body_truncated").is_none(), "{answer}");
 }
 
+/// A `null` limit is no limit: the body is whole and unmarked.
+#[test]
+fn a_null_body_limit_reads_the_whole_body() {
+    let body = "a line well over the limit\n".repeat(1_000);
+    let seeded = seeded(&plain(&body), None);
+    let answer = get(&seeded, json!({"body_limit": null}));
+    assert_eq!(answer["body"].as_str(), Some(body.as_str()));
+    assert!(answer.get("body_truncated").is_none(), "{answer}");
+}
+
 /// One unbroken line of two-byte characters: no newline to fall back to, so
 /// the cut steps back to a character boundary under an odd limit.
 #[test]
