@@ -8,14 +8,21 @@
 //! method of every request line each connection writes. A test asserts the
 //! list, so a failure names the request that should not be there.
 //!
-//! The proxy also reads the client's thread count from `/proc` as its first
-//! request arrives, which is the threads the command started before it had
-//! anything to say to the daemon.
+//! On Linux the proxy also reads the client's thread count from `/proc` as its
+//! first request arrives, which is the threads the command started before it
+//! had anything to say to the daemon.
 //!
 //! The proxy can also play an older daemon: it strips the parameters an older
 //! build ignores from `mailbox.list` before they reach this one, which is what
 //! a daemon that predates them answers. The listing must still print the same
 //! bytes over the requests it took before.
+//!
+//! And it can play a daemon whose combined listing is over the response cap
+//! while each mailbox's own listing fits: it answers a `mailbox.list` that
+//! asks for `messages` with the `frame_too_large` refusal the daemon writes
+//! past the cap, and forwards everything else. Filling a store past 16 MiB
+//! would take tens of megabytes of fixture per run; what the client must do
+//! with the refusal does not depend on how the daemon came to write it.
 
 mod support;
 
@@ -36,10 +43,40 @@ use support::read_fixture as fixture;
 /// What one connection sent: the method of each request line, in order.
 type Trace = Vec<Vec<String>>;
 
+/// Which daemon the proxy shows the client.
+#[derive(Clone, Copy)]
+enum Plays {
+    /// This build's daemon, unchanged.
+    Current,
+    /// A daemon that predates `mailbox.list`'s listing parameters.
+    Older,
+    /// A daemon whose combined listing is over the response cap.
+    OverCap,
+}
+
+/// The `frame_too_large` refusal the daemon writes in place of an answer
+/// over the cap (`encode_capped` in `src/daemon/server.rs`), with the sizes
+/// the 50k fixture's whole-account listing of 34 000 rows reached.
+fn over_cap_refusal(id: &Value) -> String {
+    let cap = mp_protocol::MAX_RESPONSE_BYTES;
+    let seen = 21_723_166;
+    let refusal = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": mp_protocol::ErrorCode::FrameTooLarge.code(),
+            "message": format!("the response is {seen} bytes, over the {cap}-byte response cap"),
+            "data": {"limit": cap, "seen": seen},
+        },
+    });
+    format!("{refusal}\n")
+}
+
 /// A line proxy between the client and the daemon's renamed socket.
 struct Proxy {
     trace: Arc<Mutex<Trace>>,
-    /// The client's thread count at each connection's first request.
+    /// The client's thread count at each connection's first request, where
+    /// the platform tells it.
     threads: Arc<Mutex<Vec<usize>>>,
     stop: Arc<AtomicBool>,
     listen: PathBuf,
@@ -47,9 +84,9 @@ struct Proxy {
 }
 
 impl Proxy {
-    /// Move the daemon's socket aside and listen on its path. `old_daemon`
-    /// strips the parameters an older daemon does not read.
-    fn start(root: &Path, old_daemon: bool) -> Proxy {
+    /// Move the daemon's socket aside and listen on its path, showing the
+    /// client the daemon `plays` names.
+    fn start(root: &Path, plays: Plays) -> Proxy {
         let listen = socket_path(root);
         let real = listen.with_file_name("daemon.real.sock");
         std::fs::rename(&listen, &real).expect("move the daemon socket aside");
@@ -81,7 +118,7 @@ impl Proxy {
                                 peer: peer_pid(&client),
                             },
                             index,
-                            old_daemon,
+                            plays,
                         );
                         downstream(daemon, client);
                     }
@@ -111,6 +148,7 @@ impl Proxy {
 
     /// The client's thread count at each connection's first request, for the
     /// last [`Proxy::run`].
+    #[cfg(target_os = "linux")]
     fn threads(&self) -> Vec<usize> {
         self.threads.lock().unwrap().clone()
     }
@@ -120,12 +158,14 @@ impl Proxy {
 struct Recorders {
     trace: Arc<Mutex<Trace>>,
     threads: Arc<Mutex<Vec<usize>>>,
-    /// The client process, from the socket's peer credentials.
-    peer: libc::pid_t,
+    /// The client process, from the socket's peer credentials, where the
+    /// platform tells it.
+    peer: Option<libc::pid_t>,
 }
 
 /// The pid of the process at the other end of a Unix stream.
-fn peer_pid(stream: &UnixStream) -> libc::pid_t {
+#[cfg(target_os = "linux")]
+fn peer_pid(stream: &UnixStream) -> Option<libc::pid_t> {
     use std::os::fd::AsRawFd;
     let mut cred = libc::ucred {
         pid: 0,
@@ -144,10 +184,17 @@ fn peer_pid(stream: &UnixStream) -> libc::pid_t {
         )
     };
     assert_eq!(rc, 0, "read the client's peer credentials");
-    cred.pid
+    Some(cred.pid)
+}
+
+/// Elsewhere there is no `/proc` to read the count from, so no pid to keep.
+#[cfg(not(target_os = "linux"))]
+fn peer_pid(_stream: &UnixStream) -> Option<libc::pid_t> {
+    None
 }
 
 /// The `Threads:` line of a live process's `/proc` status.
+#[cfg(target_os = "linux")]
 fn thread_count(pid: libc::pid_t) -> usize {
     let status =
         std::fs::read_to_string(format!("/proc/{pid}/status")).expect("the client's status");
@@ -156,6 +203,11 @@ fn thread_count(pid: libc::pid_t) -> usize {
         .find_map(|line| line.strip_prefix("Threads:"))
         .and_then(|n| n.trim().parse().ok())
         .expect("a Threads: line")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn thread_count(_pid: libc::pid_t) -> usize {
+    unreachable!("no peer pid is kept off Linux")
 }
 
 impl Drop for Proxy {
@@ -172,9 +224,12 @@ fn upstream(
     mut daemon: UnixStream,
     record: Recorders,
     index: usize,
-    old_daemon: bool,
+    plays: Plays,
 ) {
     std::thread::spawn(move || {
+        // The client waits for each answer before its next request, so this
+        // pump never writes while the other one does.
+        let mut answer = client.try_clone().expect("a second handle on the client");
         let mut lines = BufReader::new(client);
         let mut line = String::new();
         let mut first = true;
@@ -182,18 +237,35 @@ fn upstream(
             // The client is blocked on this request's answer, so it is alive
             // and has started every thread it starts before talking.
             if std::mem::take(&mut first) {
-                let count = thread_count(record.peer);
-                record.threads.lock().unwrap().push(count);
+                if let Some(pid) = record.peer {
+                    let count = thread_count(pid);
+                    record.threads.lock().unwrap().push(count);
+                }
             }
             let mut request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
             let method = request["method"].as_str().unwrap_or("?").to_string();
-            if old_daemon && method == "mailbox.list" {
-                if let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) {
-                    params.retain(|key, _| key == "account" || key == "ignored");
+            let asks_listings =
+                method == "mailbox.list" && !request["params"]["messages"].is_null();
+            record.trace.lock().unwrap()[index].push(method.clone());
+            match plays {
+                Plays::Older if method == "mailbox.list" => {
+                    if let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) {
+                        params.retain(|key, _| key == "account" || key == "ignored");
+                    }
+                    line = format!("{request}\n");
                 }
-                line = format!("{request}\n");
+                Plays::OverCap if asks_listings => {
+                    if answer
+                        .write_all(over_cap_refusal(&request["id"]).as_bytes())
+                        .is_err()
+                    {
+                        break;
+                    }
+                    line.clear();
+                    continue;
+                }
+                _ => {}
             }
-            record.trace.lock().unwrap()[index].push(method);
             if daemon.write_all(line.as_bytes()).is_err() {
                 break;
             }
@@ -245,7 +317,7 @@ fn methods(trace: &[&[&str]]) -> Trace {
 #[test]
 fn a_listing_is_one_request_after_the_handshake() {
     let root = start();
-    let proxy = Proxy::start(root.daemon.root(), false);
+    let proxy = Proxy::start(root.daemon.root(), Plays::Current);
     for args in [
         &["list-messages", "--mailbox", "sent"][..],
         &["list-messages", "--mailbox", "Team/Reports", "--json"],
@@ -268,7 +340,7 @@ fn a_listing_is_one_request_after_the_handshake() {
 #[test]
 fn an_unknown_mailbox_is_refused_in_the_same_request() {
     let root = start();
-    let proxy = Proxy::start(root.daemon.root(), false);
+    let proxy = Proxy::start(root.daemon.root(), Plays::Current);
     let (out, trace) = proxy.run(&root.daemon, &["list-messages", "--mailbox", "nope"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -310,13 +382,63 @@ fn a_listing_against_an_older_daemon_prints_the_same_bytes() {
     ];
     for (args, expected) in cases {
         let current = {
-            let proxy = Proxy::start(root.daemon.root(), false);
+            let proxy = Proxy::start(root.daemon.root(), Plays::Current);
             proxy.run(&root.daemon, args).0
         };
-        let proxy = Proxy::start(root.daemon.root(), true);
+        let proxy = Proxy::start(root.daemon.root(), Plays::Older);
         let (older, trace) = proxy.run(&root.daemon, args);
         drop(proxy);
         assert_byte_identical(&current, &older);
+        assert_eq!(trace, methods(&[expected]), "mp {args:?}");
+    }
+}
+
+/// A combined listing over the response cap, where each mailbox's own listing
+/// fits, is listed mailbox by mailbox as an older `mp` did: the same bytes and
+/// exit code, one request more than against an older daemon.
+#[test]
+fn a_listing_over_the_response_cap_falls_back_to_one_request_per_mailbox() {
+    let root = start();
+    let cases: [(&[&str], &[&str]); 3] = [
+        (
+            &["list-messages", "--json"],
+            &[
+                "initialize",
+                "mailbox.list",
+                "mailbox.list",
+                "message.list",
+                "message.list",
+                "message.list",
+                "message.list",
+            ],
+        ),
+        (
+            &["list-messages", "-n", "2"],
+            &[
+                "initialize",
+                "mailbox.list",
+                "mailbox.list",
+                "message.list",
+                "message.list",
+                "message.list",
+                "message.list",
+            ],
+        ),
+        (
+            &["list-messages", "--mailbox", "sent"],
+            &["initialize", "mailbox.list", "mailbox.list", "message.list"],
+        ),
+    ];
+    for (args, expected) in cases {
+        let older = {
+            let proxy = Proxy::start(root.daemon.root(), Plays::Older);
+            proxy.run(&root.daemon, args).0
+        };
+        assert!(older.status.success(), "mp {args:?}: {older:?}");
+        let proxy = Proxy::start(root.daemon.root(), Plays::OverCap);
+        let (capped, trace) = proxy.run(&root.daemon, args);
+        drop(proxy);
+        assert_byte_identical(&older, &capped);
         assert_eq!(trace, methods(&[expected]), "mp {args:?}");
     }
 }
@@ -326,7 +448,7 @@ fn a_listing_against_an_older_daemon_prints_the_same_bytes() {
 #[test]
 fn a_show_and_a_local_search_are_one_request_after_the_handshake() {
     let root = start();
-    let proxy = Proxy::start(root.daemon.root(), false);
+    let proxy = Proxy::start(root.daemon.root(), Plays::Current);
     for (args, method) in [
         (&["show", fixture::BERICHT][..], "message.get"),
         (&["search", "--local", "ledger"], "message.search"),
@@ -339,11 +461,13 @@ fn a_show_and_a_local_search_are_one_request_after_the_handshake() {
 
 /// A one-shot read is a few requests on one connection, with nothing to run
 /// in parallel, so it starts no thread besides its own before it talks to the
-/// daemon: no runtime worker per core.
+/// daemon: no runtime worker per core. Linux only: the count comes from
+/// `/proc`.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_one_shot_read_starts_no_thread_before_its_first_request() {
     let root = start();
-    let proxy = Proxy::start(root.daemon.root(), false);
+    let proxy = Proxy::start(root.daemon.root(), Plays::Current);
     for args in [
         &["list-messages", "--mailbox", "sent"][..],
         &["show", fixture::BERICHT],
@@ -363,7 +487,7 @@ fn a_one_shot_read_starts_no_thread_before_its_first_request() {
 #[test]
 fn the_version_and_the_help_open_no_connection() {
     let root = start();
-    let proxy = Proxy::start(root.daemon.root(), false);
+    let proxy = Proxy::start(root.daemon.root(), Plays::Current);
     for args in [&["--version"][..], &["--help"]] {
         let (out, trace) = proxy.run(&root.daemon, args);
         assert!(out.status.success(), "mp {args:?}: {out:?}");

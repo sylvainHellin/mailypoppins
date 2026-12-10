@@ -3026,6 +3026,11 @@ async fn routed_account_list() -> Vec<mailypoppins::daemon::methods::account::Ac
 /// through [`select_mailboxes`] and each mailbox read with its own
 /// `message.list`, so a new `mp` costs such a daemon no request more than the
 /// old one did.
+///
+/// The one answer must fit under the response cap where each `message.list`
+/// had only its own mailbox to fit: a combined listing refused as
+/// `frame_too_large` is asked again the older way, plain `mailbox.list` then
+/// one `message.list` per mailbox, which prints what an older `mp` printed.
 async fn routed_list_messages(
     account: &AccountConfig,
     mailbox: Option<&str>,
@@ -3033,7 +3038,7 @@ async fn routed_list_messages(
     json: bool,
 ) -> Result<()> {
     let mut connection = daemon_connection().await;
-    let mut answer = daemon_try_call(
+    let combined = daemon_try_call(
         &mut connection,
         "mailbox.list",
         serde_json::json!({
@@ -3042,8 +3047,17 @@ async fn routed_list_messages(
             "messages": {"limit": limit},
         }),
     )
-    .await
-    .map_err(|e| refusal(&account.name, e))?;
+    .await;
+    let mut answer = match combined {
+        Err(e) if e.code == mp_protocol::ErrorCode::FrameTooLarge.code() => daemon_try_call(
+            &mut connection,
+            "mailbox.list",
+            mp_client::queries::mailbox_list_params(&account.name),
+        )
+        .await
+        .map_err(|e| refusal(&account.name, e))?,
+        answer => answer.map_err(|e| refusal(&account.name, e))?,
+    };
     let listings = match answer.get_mut("listings").map(serde_json::Value::take) {
         Some(serde_json::Value::Array(listings)) => listings
             .into_iter()

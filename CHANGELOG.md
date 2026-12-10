@@ -120,7 +120,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 - `mp list-messages`, `mp show`, `mp search`, `mp list`, `mp notes list`, `mp calendar list` and `mp blocked` start no thread besides their own: they ran on a runtime with a worker per CPU core, started before the first request, and now reach the daemon sooner, with the same output.
-- `mp list-messages` asks the daemon once after the handshake, where it asked for the mailbox list and then once per mailbox listed: a listing of one mailbox is two requests instead of three and a listing of the whole account two instead of six, with the same output; against an older daemon it asks what it asked before.
+- `mp list-messages` makes one request after the handshake, where it made one for the mailbox list and then one per mailbox listed, with the same output. A whole-account listing too large for one answer while each mailbox fits on its own is asked mailbox by mailbox as before, and against an older daemon it asks what it asked before.
 - Desktop: the message list mounts only the rows in and near view, so a mailbox of 50 000 messages opens and moves its cursor about as fast as one of 1 000; scrolling, the scrollbar, selection and screen readers still see the whole list.
 - Desktop: the reader shows a message read recently without asking the daemon again, reads the next message in the direction of travel while the app is idle, skips the messages a held `j` or `k` passes over, and swaps each message into one frame instead of building a new one, so it keeps pace with the list's cursor.
 - The website's TUI screenshot shows the rounded outer frame of the default theme and made-up mail; `scripts/tui-screenshot.sh` regenerates it from the TUI's own view code (PERSO-187).
