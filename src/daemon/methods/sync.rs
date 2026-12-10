@@ -111,7 +111,9 @@
 //! for that tick to end and then runs a full tick of its own
 //! ([`AccountRuntime::tick_until`]), so it never settles with a quick pass's
 //! outcome. Cancelled while it waits, it settles `cancelled` having run
-//! nothing, and the quick tick runs to its end.
+//! nothing, and the quick tick runs to its end. A `sync.quick` that would
+//! otherwise ride a follow-up bounded below its own `limit` waits that one
+//! out the same way.
 //!
 //! [`AccountRuntime::tick_until`]: crate::daemon::runtime::account::AccountRuntime::tick_until
 
