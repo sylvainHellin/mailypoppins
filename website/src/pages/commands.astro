@@ -125,6 +125,7 @@ const notesCommands = [
   { command: 'mp notes edit <id> [--preset <key>] [--text <text>] [--json]', description: 'Change the preset or the text of a note by its id, keeping the one left out, and open it again' },
   { command: 'mp notes list [--state open|handed_off|done] [--json]', description: 'List the notes, newest first, with the subject of the mail, the instruction and the result; a note whose mail is gone is marked orphaned' },
   { command: 'mp notes export [--handoff] [--id <id>]... [--json]', description: 'Print the batch prompt for the open notes, or for the notes named; --handoff marks the open ones handed off' },
+  { command: 'mp notes send [--json]', description: "Send the open notes to the pi in the hc terminal email, as the TUI's x does, and mark them handed off once it has them; prints how it took them, and --json prints {outcome, ids, batch}" },
   { command: 'mp notes done <selector>|--id <id> --result <text> [--json]', description: 'Close a note with what was done, the line the clients show on the mail' },
   { command: 'mp notes clear <selector>|--id <id>|--done', description: 'Remove a note, or every done note' },
   { command: 'mp notes presets [--json]', description: 'List the presets a note takes, in prompt order' },
@@ -444,23 +445,47 @@ eval "$(mp completions bash)"`} lang="sh" theme={codeTheme} />
         <code>mp notes export --handoff &gt; notes.md</code>.
       </p>
       <p>
+        <code>mp notes send</code> writes that prompt to a batch file and gives the mail agent one
+        line, "Work through the notes in &lt;batch file&gt;.": the pi running in the
+        <code>hc</code> terminal named <code>email</code>, one per machine, which lives until you
+        close it. It prints how the agent took the notes:
+        <code>Sent 2 notes to the agent</code> while it is free,
+        <code>Queued 2 notes for the agent after its turn</code> while it works (typed in and queued
+        as a pi follow-up), <code>Sent 2 notes into the agent's current turn</code> when the line
+        holds a character <code>hc keys</code> cannot type, so it steers the running turn instead,
+        or <code>Started the agent on 2 notes</code> in a new background terminal when none runs.
+        With <code>--json</code> it prints <code>{'{outcome, ids, batch}'}</code>, the outcome one of
+        <code>sent</code>, <code>queued</code>, <code>steered</code> and <code>started</code>. The
+        notes are marked handed off once the agent has them; the command refuses, leaving them open,
+        while the agent waits for an answer, when <code>hc</code> is not on the <code>PATH</code>,
+        or when <code>[agent] harness</code> is not pi.
+      </p>
+      <p>
         In the TUI, <kbd>n</kbd> on a message, a draft or a <kbd>v</kbd> selection opens the note
-        prompt: a preset's letter, or <kbd>Space</kbd> for free text, then <kbd>Enter</kbd>. A glyph
-        after the star shows whether the note is open, handed off or done, <kbd>f</kbd><kbd>N</kbd>
-        keeps the noted mail, and the reading pane shows the note and its result above the body.
-        <kbd>N</kbd> lists every note; there <kbd>x</kbd> hands the open ones to the agent
-        <code>[agent]</code> names (see <a href="/config/#agent">Agent Hand-off</a>) and marks them
-        handed off once it started, and <kbd>y</kbd> copies the prompt instead.
+        prompt: a preset's letter, or <kbd>Space</kbd> for free text, then <kbd>Enter</kbd>. A
+        preset's capital letter, or <kbd>Ctrl</kbd>+<kbd>S</kbd> on the text line, saves the note
+        and sends the open notes to the agent at once. A glyph after the star shows whether the note
+        is open, handed off or done, <kbd>f</kbd><kbd>N</kbd> keeps the noted mail, and the reading
+        pane shows the note and its result above the body. <kbd>N</kbd> lists every note; there
+        <kbd>x</kbd> (Send to agent) sends the open ones to the agent <code>[agent]</code> names
+        (see <a href="/config/#agent">Send to Agent</a>), and <kbd>y</kbd> copies the prompt
+        instead. Inside the Herdr app or the Herdr TUI, <kbd>x</kbd> gives them to the
+        <code>email</code> agent as <code>mp notes send</code> does, and starts one in a pane beside
+        the TUI when none runs; in tmux, WezTerm or a plain terminal it starts a new agent each time.
       </p>
       <p>
         In the desktop app, <kbd>n</kbd> on a message, a draft or the marked rows opens the note
-        prompt with the presets as buttons, a glyph beside the star shows whether a note is open,
-        handed off or done, <kbd>f</kbd><kbd>N</kbd> keeps the noted mail, and the reader shows the
-        note and its result above the body. <kbd>N</kbd> lists every note; there <kbd>x</kbd> hands
-        the open ones to the agent <code>[agent]</code> names, in a terminal panel to the right of the
-        reader that stays until you close it, whatever <code>open_in</code> says, except
-        <code>clipboard</code>, which only copies the prompt, and <code>paseo</code>, which starts a
-        detached <code>paseo run</code>. A note is marked handed off only once its agent started.
+        prompt with the presets as buttons; a preset's capital letter, or <kbd>⌘S</kbd>
+        (or <kbd>Ctrl</kbd>+<kbd>S</kbd>) on the text line, saves the note and sends. A glyph
+        beside the star shows whether a note is open, handed off or done, <kbd>f</kbd><kbd>N</kbd>
+        keeps the noted mail, and the reader shows the note and its result above the body.
+        <kbd>N</kbd> lists every note; there <kbd>x</kbd> sends the open ones to the
+        <code>email</code> agent as the TUI does, started in a new tab of the Herdr app when none
+        runs, or in the background where the app does not run.
+        <code>open_in = "desktop-panel"</code> opens the agent in a terminal panel to the right
+        of the reader instead, <code>clipboard</code> only copies the prompt, and
+        <code>paseo</code> starts a detached <code>paseo run</code>. A note is marked handed off only
+        once its agent has it.
       </p>
     </section>
 

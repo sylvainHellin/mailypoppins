@@ -1,6 +1,6 @@
 # Phase 5 manual key checklist (oracle d)
 
-The twenty `KeyAction::Manual` rows of `KEYMAP`, pressed by hand against a daemon-backed TUI, one row per key.
+The forty-four `KeyAction::Manual` rows of `KEYMAP`, one row per key; a row marked `pass` was pressed by hand against a daemon-backed TUI.
 It is the companion of [pre-daemon/manual-keys.md](pre-daemon/manual-keys.md), which describes what each key does on the pre-daemon binary; this file records what it did after the cutover.
 `tests/phase5_parity_gate.rs::the_phase_five_manual_checklist_is_complete_and_carries_no_failure` parses the table below, so its shape is fixed: one row per `(surface, key)` pair of `mp dump-keys --json`, each present exactly once, with a status of exactly `pass` or `NOT TAKEN (owner-only)`.
 A failing key is not a status this document may carry: it is a bug to fix before the gate closes.
@@ -16,10 +16,10 @@ A failing key is not a status this document may carry: it is a bug to fix before
 - Host: Ubuntu 26.04 LTS, Linux 7.0.0-22-generic, AMD Ryzen 7 PRO 8845HS, 28 GiB RAM, headless: no X11 or Wayland display, no browser, no mail server.
 - `$EDITOR` and the system opener (`open`) were recording stubs that append their argument to a file and exit 0, because a headless host has neither an interactive editor nor a viewer; every other leg of those keys is the product's own.
 
-Seventeen of the twenty pass.
+The walk pressed the twenty rows that existed then, and seventeen of them pass.
 The three that do not are the three whose effect leaves the process: the clipboard, a server-only search hit, and a browser over a message with an HTML part.
 Each says in its own row what a host with a display, a browser and a real account would have to press to close it.
-The result list's `cF` and `te` (PERSO-174), `S` (PERSO-273) and `B` (PERSO-261), the event card's `p`, `Tab` and `m` (PERSO-255) and its `V`, `E`, `D`, `e`, `j/k` and `Esc / q / Enter` (PERSO-270), the activity log's `l` (PERSO-218) and the notes list's nine (PERSO-315) came after this walk; their rows say so and are not taken until the next walk presses them.
+The result list's `cF` and `te` (PERSO-174), `S` (PERSO-273) and `B` (PERSO-261), the event card's `p`, `Tab` and `m` (PERSO-255) and its `V`, `E`, `D`, `e`, `j/k` and `Esc / q / Enter` (PERSO-270), the activity log's `l` (PERSO-218), the notes list's nine (PERSO-315) and the note prompt's `Ctrl+S` (PERSO-428) came after this walk; their rows say so and are not taken until the next walk presses them.
 
 ## The table
 

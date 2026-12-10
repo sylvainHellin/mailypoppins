@@ -2728,7 +2728,7 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
     use super::agent_launch::{self as launch, Place};
     let export = match note_export(app, mp_protocol::note::METHOD_NOTE_EXPORT, None) {
         Ok(export) if export.ids.is_empty() => {
-            app.set_status("No open notes to hand off".to_string());
+            app.set_status("No open notes to send".to_string());
             return Ok(());
         }
         Ok(export) => export,

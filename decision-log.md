@@ -532,9 +532,10 @@ Status: accepted
 ## 2026-11-16 - The agent opens in a Herdr pane beside the TUI and in a terminal panel inside the desktop app
 
 Why: both keep Sylvain in one window; where it opens is a config key (`[agent] open_in`, with tmux, WezTerm, the same terminal, Paseo and clipboard as alternatives), and the agent is a command line per entry with pi the default, started in `~/pi-remote`.
+The desktop's terminal panel is opt-in with `[agent.desktop] open_in = "desktop-panel"`; by default the desktop app sends to the Herdr `email` agent.
 Rejected: opening outside the desktop app; libghostty in place of xterm.js for now (Herdr's app draws libghostty natively with GPUI, while a Tauri web view would need ghostty-web, whose xterm-compatible API keeps a later swap cheap).
 Source: design page 2026-11-16_mail-notes-agent-handoff, comment export.
-Status: accepted
+Status: accepted, amended by the 2026-12-10 entry "The desktop app sends to the Herdr `email` agent by default, and the terminal panel is opt-in"
 
 ## 2026-11-16 - Nothing runs unprompted in the first notes build
 
@@ -864,4 +865,62 @@ Why: Sylvain's pick between the two finalists of the mockup round. cards draws e
 quiet, the frameless design with the focused pane on a raised tone and an orange title, is specified in `docs/tui-design/quiet.md` with the sources of its mockups, so it may later become a second mode beside cards.
 Rejected: quiet as the built design; focus and paper (a single focused column, and a light paper-like design), set aside after the first round; cards with a card fill inset one cell inside the frame (it reads as a double edge).
 Source: Sylvain's answers on the TUI redesign page, 2026-12-10.
+Status: accepted
+
+## 2026-12-10 - The mail agent runs in the hc terminal named `email` (PERSO-428)
+
+Why: Herdr already shows a terminal of that name as an agent, and every client finds the running agent by it with `hc ls --json`.
+Rejected: `mail-agent`.
+Source: design page 2026-12-10_send-to-agent, comment export.
+Status: accepted
+
+## 2026-12-10 - A busy agent gets the notes queued as a follow-up after its turn (PERSO-428)
+
+Why: a send must not derail the work the agent is doing, as with Tidemark; the line is typed with `hc keys` and queued with pi's follow-up key `alt+enter`.
+A line `hc keys` cannot type falls back to `hc send`, which steers it into the current turn.
+Rejected: `hc send` for every send, whose Enter steers a working agent.
+Source: design page 2026-12-10_send-to-agent, comment export.
+Status: accepted
+
+## 2026-12-10 - One agent per machine lives until Sylvain closes it (PERSO-428)
+
+Why: Sylvain resets its context himself with `/new` or `/prune`, and smart compaction handles the rest; a send reaches the agent on the machine the client runs on.
+Rejected: one agent per day; a send to the agent of another machine in the first build.
+Source: design page 2026-12-10_send-to-agent, comment export; the machine scope is Jean-Claude's call, not vetoed on that page.
+Status: accepted
+
+## 2026-12-10 - The desktop app sends to the Herdr `email` agent by default, and the terminal panel is opt-in (PERSO-428)
+
+Why: Sylvain does not use the panel; the desktop sends through hc as the TUI does, and starts the agent in a new Herdr app tab when none runs.
+The panel stays available as `[agent.desktop] open_in = "desktop-panel"`.
+Rejected: keeping the panel as the default.
+Source: design page 2026-12-10_send-to-agent, comment export.
+Status: accepted
+
+## 2026-12-10 - The note prompt of both clients saves the note and sends at once (PERSO-428)
+
+Why: one key sets the note and sends the open notes: Ctrl+S in the TUI, ⌘S or Ctrl+S in the desktop app, and a preset's capital letter in both.
+Rejected: Ctrl+Enter, which the TUI reads as a plain Enter because it asks the terminal for no keyboard enhancement.
+Source: design page 2026-12-10_send-to-agent, comment export.
+Status: accepted
+
+## 2026-12-10 - The routing to the running agent lives in one module of mp-core (PERSO-428)
+
+Why: the TUI, the desktop app and `mp notes send` route through `mp_core::agent_send`, so they reach the agent the same way and one set of tests covers the decisions.
+Rejected: a routing per client.
+Source: Jean-Claude's call, not vetoed on the design page 2026-12-10_send-to-agent.
+Status: accepted
+
+## 2026-12-10 - The batch prompt and the note states stay as they are for the send to the agent (PERSO-428)
+
+Why: the daemon still renders the batch prompt and marks the exported notes handed off; the send only changes how the agent receives the batch file.
+Rejected: a new daemon method or a new note state for a queued send.
+Source: Jean-Claude's call, not vetoed on the design page 2026-12-10_send-to-agent.
+Status: accepted
+
+## 2026-12-10 - The key stays `x`, named "Send to agent" (PERSO-428)
+
+Why: the key is already learned in both clients; the help, the status line and the website name the action "Send to agent".
+Rejected: a new key.
+Source: Jean-Claude's call, not vetoed on the design page 2026-12-10_send-to-agent.
 Status: accepted

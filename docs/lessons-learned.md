@@ -4560,3 +4560,19 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - `fold_listed` opened its own transaction, which failed inside the publisher's read snapshot ("cannot start a transaction within a transaction") and took the flat `list.patch` down with it; it now joins a snapshot already open (`is_autocommit()`), and the publisher reads flat and conversation patches separately, so one failing never drops the other.
 - The keyed fold first spelt its filter as `thread_id IN keys OR (thread_id IS NULL AND message_id IN keys)`, and without statistics the planner walked the whole mailbox off `messages_list` (26 ms per mailbox at 50,000 messages); picking the rows by id from a `UNION ALL` of one `messages_thread_mailbox` and one `messages_message_id` probe per key brings it to 0.03 to 0.4 ms, and `a_conversation_patch_read_probes_its_keys` pins the plan.
 - A sync pass that names more than 200 rows of a mailbox drops them (`ObservationSink::push_listed`), and a dropped row may be a reply that changed a conversation in other mailboxes; the conversation path therefore treats any flat `reset` of the batch as a `reset` of every mailbox of the account rather than reading the rows it kept.
+
+## A running pi takes notes through hc only as typed keys or a steering send (2026-12-10, PERSO-428)
+
+- hc has no paste without Enter: `hc send` types the line and presses Enter, which steers a working pi into its current turn.
+  A follow-up queued after the turn takes the line typed with `hc keys` and then `alt+enter`.
+- `hc keys` types one key per argument and knows only `a` to `z`, `shift+<letter>`, digits, `space` and `/ . , -`, so `agent_send` falls back to the steering `hc send` for a line with any other character.
+- Every `hc` call runs with `HC_TERMINAL_ID` removed from its environment: inside an hc terminal the variable makes hc wrap the text in an `<hc from="tX">` envelope, which pi then reads as another session's report.
+- After its first turn pi reports `done`, not `idle`, so `hc send --if idle` refuses an agent that is free; `agent_send` reads the status from `hc ls --json` itself and queues only for `working`, sending with a plain `hc send` for any other status.
+- `hc send` to an agent that waits for an answer exits 9, while `hc keys` has no such guard, so the queued path reads `hc ls` a second time right before the keys and refuses a `blocked` agent.
+  The code is `crates/mp-core/src/agent_send.rs`.
+
+## The TUI cannot tell Ctrl+Enter from Enter, and a new key row reaches seven files (2026-12-10, PERSO-428)
+
+- The TUI turns on no crossterm keyboard enhancement flags, so Ctrl+Enter arrives as a plain Enter, and the Herdr app remaps Alt besides.
+  Ctrl+S gets through, because raw mode turns XON/XOFF flow control off, which is why the note prompt sends with Ctrl+S.
+- A new help row or golden frame has to land in the `phase5_parity_gate` rows and their count (44 manual rows now), both baseline docs (`docs/baselines/pre-daemon/manual-keys.md`, `docs/baselines/phase5-manual-keys.md`), both key JSONs (`website/src/data/tui-keys.json`, `clients/desktop/src/keymap/keymap.json`) and the daemon golden twin `src/tui_tests/golden_frames_daemon.rs`, or `cargo test --workspace` fails on the one that was missed.

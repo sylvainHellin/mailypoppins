@@ -528,43 +528,70 @@ name = "personal"
 sync = false`} />
     </section>
 
-    <!-- Agent hand-off -->
+    <!-- Send to agent -->
     <section>
-      <h2 id="agent">Agent Hand-off</h2>
+      <h2 id="agent">Send to Agent</h2>
       <p>
-        <kbd>x</kbd> in the notes list (<kbd>N</kbd>), in the TUI and the desktop app, writes the
-        batch prompt to a file under the data directory's <code>notes/</code> and starts the coding
-        agent on it.
-        <code>[agent] default</code> names the command to run, out of <code>[agent.commands]</code>
+        <kbd>x</kbd> in the notes list (<kbd>N</kbd>), in the TUI and the desktop app, and
+        <code>mp notes send</code> write the batch prompt to a file under the data directory's
+        <code>notes/</code> and give it to the coding agent.
+        <code>[agent] harness</code> names the command to run, out of <code>[agent.commands]</code>
         and the built-in <code>pi</code> and <code>claude</code>; in each word <code>{'{batch}'}</code>
         is the batch file and <code>{'{date}'}</code> today's date. <code>cwd</code> is the directory
-        the agent starts in (default <code>~/pi-remote</code>).
+        the agent starts in (default <code>~/pi-remote</code>). A file that still names the harness
+        <code>default</code> reads as before.
       </p>
       <p>
-        <code>open_in</code> says where. In the TUI, <code>auto</code> (the default) splits a pane
-        to the right in the Herdr app, the Herdr TUI, tmux or WezTerm, whichever the TUI runs
-        inside, else runs the agent in the TUI's own terminal until it exits. On a machine the Herdr
-        app shows over ssh, the agent opens in a new tab of the TUI's space instead of a pane; a
-        terminal no app space shows goes on to the next option. <code>herdr-app</code> (the Herdr
-        app), <code>herdr</code> (the Herdr TUI), <code>tmux</code>, <code>wezterm</code> and
-        <code>terminal</code> force one of those, and <code>desktop-panel</code> is
-        <code>auto</code> there, since the TUI has no panel. <code>paseo</code> starts a background
-        <code>paseo run</code> with the prompt as its task; <code>clipboard</code> only copies the
-        prompt and starts no agent.
+        With pi as the harness, the notes go to the mail agent of this machine: the pi in the
+        <code>hc</code> terminal named <code>email</code>, which lives until you close it. A free
+        agent gets the line "Work through the notes in &lt;batch file&gt;." as a new message; a
+        working one gets it typed in and queued as a follow-up after its turn, or steered into the
+        turn when the line holds a character <code>hc keys</code> cannot type; one that waits for an
+        answer is refused, and the notes stay open. When no such agent runs, a new pi starts in a
+        terminal named <code>email</code>. The TUI routes this way inside the Herdr app or the Herdr
+        TUI, and the desktop app for every <code>open_in</code> but <code>desktop-panel</code>,
+        <code>clipboard</code> and <code>paseo</code>. In the TUI,
+        another harness, or no <code>hc</code> on the <code>PATH</code>, starts a new agent each
+        time, as tmux, WezTerm and a plain terminal do.
       </p>
       <p>
-        The desktop app opens the agent in its terminal panel beside the reader for every
-        <code>open_in</code> (<code>auto</code>, <code>desktop-panel</code>,
-        <code>herdr-app</code>, <code>herdr</code>, <code>tmux</code>, <code>wezterm</code> and
-        <code>terminal</code>) except <code>clipboard</code>, which only copies the prompt, and
-        <code>paseo</code>, which starts the same background <code>paseo run</code>. In both, the
-        notes are marked handed off once the agent started; a launch that failed leaves them open and
-        says why, and a copy to the clipboard leaves them open too.
+        <code>open_in</code> says where a new agent opens. In the TUI, <code>auto</code> (the
+        default) splits a pane to the right in the Herdr app, the Herdr TUI, tmux or WezTerm,
+        whichever the TUI runs inside, else runs the agent in the TUI's own terminal until it exits.
+        On a machine the Herdr app shows over ssh, the agent opens in a new tab of the TUI's space
+        instead of a pane; a terminal no app space shows goes on to the next option.
+        <code>herdr-app</code> (the Herdr app), <code>herdr</code> (the Herdr TUI),
+        <code>tmux</code>, <code>wezterm</code> and <code>terminal</code> force one of those, and
+        <code>desktop-panel</code> is <code>auto</code> there, since the TUI has no panel.
+        <code>paseo</code> starts a background <code>paseo run</code> with the prompt as its task;
+        <code>clipboard</code> only copies the prompt and starts no agent.
       </p>
-      <ConfigExample title="Claude in a tmux pane" code={`[agent]
-default = "claude"
-open_in = "tmux"
+      <p>
+        The desktop app starts a new <code>email</code> agent in a new tab of the first Herdr app
+        space on the machine, or in the background where the app does not run.
+        <code>desktop-panel</code> opens the agent in the app's terminal panel beside the reader
+        instead, as does a send that <code>hc</code> cannot route; <code>clipboard</code> only copies
+        the prompt, and <code>paseo</code> starts the same background <code>paseo run</code>. In
+        every client, the notes are marked handed off once the agent has them; a send or a start
+        that failed leaves them open and says why, and a copy to the clipboard leaves them open too.
+      </p>
+      <p>
+        <code>[agent.tui]</code> and <code>[agent.desktop]</code> set <code>harness</code>,
+        <code>open_in</code> or <code>cwd</code> for one client alone; a key they leave out is
+        <code>[agent]</code>'s, and <code>[agent.commands]</code> is shared.
+        <code>mp notes send</code> reads <code>[agent]</code> itself. Since each machine has its own
+        agent, the section belongs in each machine's own <code>config.toml</code>.
+      </p>
+      <ConfigExample title="pi in Herdr, the desktop panel, and Claude in tmux" code={`[agent]
+harness = "pi"
 cwd = "~/notes"
+
+[agent.desktop]
+open_in = "desktop-panel"
+
+[agent.tui]
+harness = "claude"
+open_in = "tmux"
 
 [agent.commands]
 claude = ["claude", "Work through the notes in {batch}."]`} />
