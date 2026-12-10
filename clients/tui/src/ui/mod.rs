@@ -52,6 +52,10 @@ struct LeftColumn {
     activity: Option<ratatui::layout::Rect>,
 }
 
+/// The Activity card's height: four lines of log inside its frame and
+/// padding.
+const ACTIVITY_HEIGHT: u16 = 8;
+
 /// Mailbox rows a capped sidebar still shows, whatever the terminal height.
 const SIDEBAR_MIN_MAILBOX_ROWS: u16 = 3;
 
@@ -77,8 +81,7 @@ fn sidebar_height(app: &App, available: u16, spare: u16) -> u16 {
 fn split_left_column(app: &App, area: ratatui::layout::Rect, sidebar_height: u16) -> LeftColumn {
     let mut constraints = vec![Constraint::Length(sidebar_height), Constraint::Min(0)];
     if app.show_activity_log {
-        // Four lines of log inside the card's frame and padding.
-        constraints.push(Constraint::Length(8));
+        constraints.push(Constraint::Length(ACTIVITY_HEIGHT));
     }
 
     let rows = Layout::default()
@@ -91,6 +94,62 @@ fn split_left_column(app: &App, area: ratatui::layout::Rect, sidebar_height: u16
         sidebar: rows[0],
         middle: rows[1],
         activity: rows.get(2).copied(),
+    }
+}
+
+/// The narrowest terminal that stands the Mail view's sidebar, list and
+/// reader side by side (plan, "Width tiers"); narrower, the sidebar sits
+/// above the list.
+const THREE_COLUMN_MIN_WIDTH: u16 = 150;
+
+/// The sidebar column's width in the three-column layout (NOTES.md: 24,
+/// 64 and the rest at 160 columns).
+const WIDE_SIDEBAR_WIDTH: u16 = 24;
+
+/// The list card's width in the three-column layout.
+const WIDE_LIST_WIDTH: u16 = 64;
+
+/// The cards of the three-column Mail view.
+struct ThreeColumns {
+    sidebar: ratatui::layout::Rect,
+    /// The Activity card at the foot of the sidebar column, when toggled on.
+    activity: Option<ratatui::layout::Rect>,
+    list: ratatui::layout::Rect,
+    reader: ratatui::layout::Rect,
+}
+
+/// Split the content area into the sidebar column, the list and the reader,
+/// one canvas cell apart (cards-08). The sidebar card takes its column's
+/// height, or all of it the Activity card leaves at the foot.
+fn three_columns(app: &App, area: ratatui::layout::Rect) -> ThreeColumns {
+    let columns = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(WIDE_SIDEBAR_WIDTH),
+            Constraint::Length(WIDE_LIST_WIDTH),
+            Constraint::Min(0),
+        ])
+        .spacing(1)
+        .split(area);
+    let (sidebar, activity) = if app.show_activity_log {
+        // Half the column: at 24 cells a refusal naming a draft's line
+        // wraps over eight rows or more, and the card shows an entry whole
+        // (PERSO-359); the sidebar scrolls to its open mailbox (#0141).
+        let height = (columns[0].height / 2).max(ACTIVITY_HEIGHT);
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(0), Constraint::Length(height)])
+            .spacing(1)
+            .split(columns[0]);
+        (rows[0], Some(rows[1]))
+    } else {
+        (columns[0], None)
+    };
+    ThreeColumns {
+        sidebar,
+        activity,
+        list: columns[1],
+        reader: columns[2],
     }
 }
 
@@ -164,7 +223,15 @@ pub fn view(app: &mut App, frame: &mut Frame) {
     let show_right = app.terminal_width >= 80;
     let show_sidebar = app.terminal_width >= 40;
 
-    if show_right {
+    if app.terminal_width >= THREE_COLUMN_MIN_WIDTH && app.view == View::Mail {
+        let wide = three_columns(app, main_area);
+        sidebar::render_sidebar(app, frame, wide.sidebar);
+        if let Some(activity) = wide.activity {
+            sidebar::render_activity_log(app, frame, activity);
+        }
+        list::render_email_list(app, frame, wide.list);
+        preview::render_reader(app, frame, wide.reader);
+    } else if show_right {
         let columns = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
@@ -584,6 +651,115 @@ mod tests {
         let narrow_text: String = (0..16).map(|y| row_text(&narrow, y)).collect();
         assert!(!narrow_text.contains(" Mail "), "39 columns: list alone");
         assert!(narrow_text.contains(" Inbox "), "39 columns: list kept");
+    }
+
+    /// The x of every top-left and top-right card corner on row `y`.
+    fn corners(buffer: &Buffer, y: u16) -> Vec<(u16, &str)> {
+        (0..buffer.area().width)
+            .filter_map(|x| {
+                let symbol = buffer[(x, y)].symbol();
+                matches!(symbol, "╭" | "╮").then_some((x, symbol))
+            })
+            .map(|(x, s)| (x, if s == "╭" { "left" } else { "right" }))
+            .collect()
+    }
+
+    /// At 160 columns the Mail view stands its three cards side by side,
+    /// sidebar 24, list 64 and reader 70 cells, one canvas cell apart.
+    #[test]
+    fn the_wide_mail_view_is_three_cards_of_24_64_and_70() {
+        let (w, h) = gf::CARDS_WIDE;
+        let mut app = gf::mail_fixture();
+        app.show_activity_log = false;
+        let buffer = render_buffer(&mut app, w, h);
+        assert_eq!(
+            corners(&buffer, CARDS_TOP),
+            [
+                (0, "left"),
+                (23, "right"),
+                (25, "left"),
+                (88, "right"),
+                (90, "left"),
+                (159, "right")
+            ],
+            "{}",
+            row_text(&buffer, CARDS_TOP)
+        );
+        let top = row_text(&buffer, CARDS_TOP);
+        assert!(top[..top.find('╮').unwrap()].contains("Mail"), "{top}");
+        assert!(top.contains("Inbox"), "{top}");
+        // Each card runs down to the gap row over the status line.
+        for x in [0, 25, 90] {
+            assert_eq!(buffer[(x, h - 3)].symbol(), "╰", "the card at {x} closes");
+        }
+    }
+
+    /// In the wide layout the Activity card takes the lower half of the
+    /// sidebar column, under the sidebar card, and the list keeps the full
+    /// height.
+    #[test]
+    fn the_wide_activity_card_closes_the_sidebar_column() {
+        let (w, h) = gf::CARDS_WIDE;
+        let mut app = gf::mail_fixture();
+        app.show_activity_log = true;
+        let buffer = render_buffer(&mut app, w, h);
+        let title = (CARDS_TOP..h)
+            .find(|&y| buffer[(0, y)].symbol() == "╭" && row_text(&buffer, y).contains("Activity"))
+            .expect("the Activity card");
+        // The content area runs from row 2 to row h - 3: half its rows.
+        let column = h - 4;
+        assert_eq!(
+            title,
+            h - 3 - (column / 2 - 1),
+            "half the column, closing on the gap row"
+        );
+        let left: String = row_text(&buffer, title).chars().take(24).collect();
+        assert!(left.contains("Activity"), "in the sidebar column: {left}");
+        assert_eq!(
+            buffer[(0, title - 2)].symbol(),
+            "╰",
+            "the sidebar card above"
+        );
+        assert_eq!(buffer[(25, CARDS_TOP)].symbol(), "╭", "the list card");
+        assert_eq!(buffer[(25, h - 3)].symbol(), "╰", "the list runs down");
+    }
+
+    /// A zoom at the wide size still gives the one pane the whole content
+    /// area: the reader card spans the screen.
+    #[test]
+    fn a_zoom_at_the_wide_size_spans_the_screen() {
+        let (w, h) = gf::CARDS_WIDE;
+        let mut app = gf::mail_view_zoomed_preview_app();
+        let buffer = render_buffer(&mut app, w, h);
+        assert_eq!(corners(&buffer, CARDS_TOP), [(0, "left"), (w - 1, "right")]);
+        assert_eq!(buffer[(0, h - 3)].symbol(), "╰");
+    }
+
+    /// Under 150 columns the Mail view keeps the two columns it had: the
+    /// sidebar card above the list card on the left, the reader on the
+    /// right, the left column 35 % of the width.
+    #[test]
+    fn under_150_columns_the_mail_view_keeps_two_columns() {
+        for (w, h) in [(149, 44), (120, 40)] {
+            let mut app = gf::mail_fixture();
+            app.show_activity_log = false;
+            let buffer = render_buffer(&mut app, w, h);
+            let row = corners(&buffer, CARDS_TOP);
+            assert_eq!(row.len(), 4, "two cards at {w}: {row:?}");
+            assert_eq!(row[0], (0, "left"));
+            let left = w * 35 / 100;
+            assert!(
+                row[1].0 + 1 >= left - 1 && row[1].0 < left + 1,
+                "the left column is 35 % at {w}: {row:?}"
+            );
+            let list = (CARDS_TOP + 1..h)
+                .find(|&y| buffer[(0, y)].symbol() == "╭")
+                .expect("a card under the sidebar");
+            assert!(
+                row_text(&buffer, list).contains("Inbox"),
+                "list under sidebar"
+            );
+        }
     }
 
     /// An account with many folders gets a sidebar of at most a third of the

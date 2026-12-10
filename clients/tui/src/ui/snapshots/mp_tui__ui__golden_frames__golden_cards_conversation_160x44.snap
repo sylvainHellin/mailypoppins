@@ -5,96 +5,96 @@ expression: "cards_frame_snapshot(&mut conversation_app(), w, h)"
 == text 160x44 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                        󰀒 fixture  2 
 01 |
-02 |╭ Mail ────────────────────────────────────────────────╮ ╭ message ────────────────────────────────────────────────────────────────────────────────────────────╮
-03 |│                                                      │ │                                                                                                     │
-04 |│ 󰚇 Inbox                                            2 │ │ Re: Statusbericht KW31                                                                              │
-05 |│ 󰏫 Drafts                                           2 │ │                                                                                                     │
-06 |│ 󰑫 Sent                                               │ │ Anna Weber  anna.weber@example.com                                             inbox  ·  2026-07-27 │
-07 |│ 󰄼 Archive                                            │ │ to sylvain@example.org                                                                              │
-08 |│                                                      │ │                                                                                                     │
-09 |│                                                      │ ├─────────────────────────────────────────────────────────────────────────────────────────────────────┤
-10 |╰──────────────────────────────────────────────────────╯ │                                                                                                     │
-11 |                                                         │ Danke, sieht gut aus.                                                                               │
-12 |╭  Inbox  2 unread ──────────────────────────────────╮ │                                                                                                     │
-13 |│                                                      │ │ Ein Punkt bleibt offen: der export-Schritt.                                                         │
-14 |│ this week ────────────────────────────────────────── │ │                                                                                                     │
-15 |│  Planung Muller     Einladung: Baust… 󰃭        Tue │ │                                                                                                     │
-16 |│   Anna Weber, Syl… 3 Re: Statusbericht KW…       Mon │ │                                                                                                     │
-17 |│▎    ├ Anna Weber     Inbox                       Mon │ │                                                                                                     │
-18 |│     ├ Me             Sent                        Sun │ │                                                                                                     │
-19 |│     └ Anna Weber     Inbox                       Sat │ │                                                                                                     │
-20 |│ last week ────────────────────────────────────────── │ │                                                                                                     │
-21 |│  scanner@example.n… Scan 2026-07-26 (3…        Sun │ │                                                                                                     │
-22 |│   Anna Weber, Syl… 2 Wochenrückblick: seh…    24 Jul │ │                                                                                                     │
-23 |│   buchhaltung@examp… Rechnung 2026-0714      21 Jul │ │                                                                                                     │
-24 |│                                                      │ │                                                                                                     │
-25 |│                                                      │ │                                                                                                     │
-26 |│                                                      │ │                                                                                                     │
-27 |│                                                      │ │                                                                                                     │
-28 |│                                                      │ │                                                                                                     │
-29 |│                                                      │ │                                                                                                     │
-30 |│                                                      │ │                                                                                                     │
-31 |│                                                      │ │                                                                                                     │
-32 |╰───────────────────────────────────────────────── 3/8 ╯ │                                                                                                     │
-33 |                                                         │                                                                                                     │
-34 |╭ Activity ────────────────────────────────────────────╮ │                                                                                                     │
-35 |│                                                      │ │                                                                                                     │
-36 |│ No activity yet                                      │ │                                                                                                     │
-37 |│                                                      │ │                                                                                                     │
-38 |│                                                      │ │                                                                                                     │
-39 |│                                                      │ │                                                                                                     │
-40 |│                                                      │ │                                                                                                     │
-41 |╰──────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────╯
+02 |╭ Mail ────────────────╮ ╭  Inbox  2 unread ──────────────────────────────────────────╮ ╭ message ───────────────────────────────────────────────────────────╮
+03 |│                      │ │                                                              │ │                                                                    │
+04 |│ 󰚇 Inbox            2 │ │ this week ────────────────────────────────────────────────── │ │ Re: Statusbericht KW31                                             │
+05 |│ 󰏫 Drafts           2 │ │  Planung Muller     Einladung: Baustellenübe… 󰃭        Tue │ │                                                                    │
+06 |│ 󰑫 Sent               │ │   Anna Weber, Syl… 3 Re: Statusbericht KW31              Mon │ │ Anna Weber  anna.weber@example.com            inbox  ·  2026-07-27 │
+07 |│ 󰄼 Archive            │ │▎    ├ Anna Weber     Inbox                               Mon │ │ to sylvain@example.org                                             │
+08 |│                      │ │     ├ Me             Sent                                Sun │ │                                                                    │
+09 |│                      │ │     └ Anna Weber     Inbox                               Sat │ ├────────────────────────────────────────────────────────────────────┤
+10 |│                      │ │ last week ────────────────────────────────────────────────── │ │                                                                    │
+11 |│                      │ │  scanner@example.n… Scan 2026-07-26 (3 Seiten)         Sun │ │ Danke, sieht gut aus.                                              │
+12 |│                      │ │   Anna Weber, Syl… 2 Wochenrückblick: sehr langer…    24 Jul │ │                                                                    │
+13 |│                      │ │   buchhaltung@examp… Rechnung 2026-0714              21 Jul │ │ Ein Punkt bleibt offen: der export-Schritt.                        │
+14 |│                      │ │                                                              │ │                                                                    │
+15 |│                      │ │                                                              │ │                                                                    │
+16 |│                      │ │                                                              │ │                                                                    │
+17 |│                      │ │                                                              │ │                                                                    │
+18 |│                      │ │                                                              │ │                                                                    │
+19 |│                      │ │                                                              │ │                                                                    │
+20 |╰──────────────────────╯ │                                                              │ │                                                                    │
+21 |                         │                                                              │ │                                                                    │
+22 |╭ Activity ────────────╮ │                                                              │ │                                                                    │
+23 |│                      │ │                                                              │ │                                                                    │
+24 |│ No activity yet      │ │                                                              │ │                                                                    │
+25 |│                      │ │                                                              │ │                                                                    │
+26 |│                      │ │                                                              │ │                                                                    │
+27 |│                      │ │                                                              │ │                                                                    │
+28 |│                      │ │                                                              │ │                                                                    │
+29 |│                      │ │                                                              │ │                                                                    │
+30 |│                      │ │                                                              │ │                                                                    │
+31 |│                      │ │                                                              │ │                                                                    │
+32 |│                      │ │                                                              │ │                                                                    │
+33 |│                      │ │                                                              │ │                                                                    │
+34 |│                      │ │                                                              │ │                                                                    │
+35 |│                      │ │                                                              │ │                                                                    │
+36 |│                      │ │                                                              │ │                                                                    │
+37 |│                      │ │                                                              │ │                                                                    │
+38 |│                      │ │                                                              │ │                                                                    │
+39 |│                      │ │                                                              │ │                                                                    │
+40 |│                      │ │                                                              │ │                                                                    │
+41 |╰──────────────────────╯ ╰───────────────────────────────────────────────────────── 3/8 ╯ ╰────────────────────────────────────────────────────────────────────╯
 42 |
 43 |  MAIL   󰚇 Inbox   3/8                 j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@146..153 bold@155..158
-04 |bold@4..9 bold@53..54 bold@59..81
-06 |bold@59..69
-12 |bold@3..10 bold@12..13
-13 |bg:surface+fg:selection@87..93
-15 |bold@4..18
-17 |bg:surface@1..55
-21 |bold@4..22
+02 |bold@28..35 bold@37..38
+04 |bold@4..9 bold@21..22 bold@92..114
+05 |bold@29..43
+06 |bold@92..102
+07 |bg:surface@26..88
+11 |bold@29..47
+13 |bg:surface+fg:selection@120..126
 43 |bold@2..8 bold@45..48 bold@59..60 bold@69..74 bold@86..91 bold@98..99 bold@108..109 bold@117..118 bold@128..129 bold@138..141 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..56 fg:border+bg:bg@57..59 fg:text_muted+bg:bg@59..66 fg:border+bg:bg@66..160
-03 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-04 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-05 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-06 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-07 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-08 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-09 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..160
-10 |fg:border+bg:bg@0..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-11 |fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-12 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..12 fg:unread+bg:bg@12..13 fg:text_muted+bg:bg@13..20 fg:border_focused+bg:bg@20..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-13 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-14 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@12..54 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-15 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-16 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-17 |fg:border_focused+bg:bg@0..1 fg:text_muted+bg:surface@6..7 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-18 |fg:border_focused+bg:bg@0..1 fg:text_faint+bg:panel_bg@6..7 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-19 |fg:border_focused+bg:bg@0..1 fg:text_faint+bg:panel_bg@6..7 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-20 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@12..54 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-21 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-22 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-23 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-24 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-25 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-26 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-27 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-28 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-29 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-30 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-31 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-32 |fg:border_focused+bg:bg@0..51 fg:text_faint+bg:bg@51..54 fg:border_focused+bg:bg@54..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-33 |fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-34 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..10 fg:border+bg:bg@10..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-35 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-36 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-37 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-38 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-39 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-40 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-41 |fg:border+bg:bg@0..56 fg:border+bg:bg@57..160
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..24 fg:border_focused+bg:bg@25..28 fg:bg+bg:border_focused@28..35 fg:border_focused+bg:bg@35..37 fg:unread+bg:bg@37..38 fg:text_muted+bg:bg@38..45 fg:border_focused+bg:bg@45..89 fg:border+bg:bg@90..92 fg:text_muted+bg:bg@92..99 fg:border+bg:bg@99..160
+03 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+04 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@37..87 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+05 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+06 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+07 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:text_muted+bg:surface@31..32 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+08 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:text_faint+bg:panel_bg@31..32 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+09 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:text_faint+bg:panel_bg@31..32 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..160
+10 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@37..87 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+11 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+12 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+13 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+14 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+15 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+16 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+17 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+18 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+19 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+20 |fg:border+bg:bg@0..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+21 |fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+22 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..10 fg:border+bg:bg@10..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+23 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+24 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+25 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+26 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+27 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+28 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+29 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+30 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+31 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+32 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+33 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+34 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+35 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+36 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+37 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+38 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+39 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+40 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+41 |fg:border+bg:bg@0..24 fg:border_focused+bg:bg@25..84 fg:text_faint+bg:bg@84..87 fg:border_focused+bg:bg@87..89 fg:border+bg:bg@90..160

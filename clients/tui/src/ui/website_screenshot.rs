@@ -337,9 +337,11 @@ fn the_website_frame_shows_the_mailbox_counts() {
         ("Sent", ""),
         ("Archive", ""),
     ] {
-        // What the row holds between the name and the card's right edge.
+        // What the row holds between the name and the card's right edge;
+        // a top border is left out, where the list card names its mailbox.
         let shown = text
             .lines()
+            .filter(|line| !line.contains('\u{256D}'))
             .find_map(|line| line.split_once(&format!(" {label} ")))
             .and_then(|(_, rest)| rest.split('\u{2502}').next())
             .map(str::trim);
