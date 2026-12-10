@@ -4347,3 +4347,8 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A test `Queries` must wrap daemon errors in `mp_client::session::Refused` as the real session does, or `refusal()` reads None and the TUI shows the error chain instead of the daemon's words.
 - A pane that wraps entries must keep the start of an entry taller than the pane, since the start names what failed; test the pane at 80 and 100 columns, not only at the wide size the other tests draw.
 - A draft file that does not parse is addressed by its stem; the daemon's methods refuse it with -32010 and the line that stops it, the code `draft.approve` already used.
+
+## Graph items removed for good still answer (2026-12-10, PERSO-378, PERSO-422)
+
+- Graph `permanentDelete` moves an item to the hidden Purges folder, where its id still answers 200; check the item's `parentFolderId` against the folder it should live in, and read a 403 `ErrorCannotDeleteObject` on delete as already gone.
+- Never `unwrap_or_default()` a fetch: empty bytes parse as a valid blank draft, which then overwrites the local file and dooms the older copy that still holds the text. A fetch that answers None skips the copy; the next pass sees it gone.
