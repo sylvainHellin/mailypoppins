@@ -1525,7 +1525,7 @@ fn yardstick_page() -> Value {
 ///
 /// Row (d) times one beside every lone read, so a busy machine slows the
 /// yardstick as it slows the read, and the lone client's latency is held to a
-/// multiple of it ([`LONE_FACTOR`]) rather than to milliseconds.
+/// multiple of it ([`LONE_FACTOR`]) once past [`LONE_FLOOR`].
 fn yardstick(page: &Value) -> Duration {
     let at = Instant::now();
     for _ in 0..YARDSTICK_TRIPS {
