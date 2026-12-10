@@ -12,7 +12,7 @@ use super::super::app::{App, Focus, MailboxKind};
 use super::super::glyphs;
 use super::super::theme;
 use super::headers;
-use super::widgets::card;
+use super::widgets::card_titled;
 
 /// The reader card of the Mail view (PERSO-429): one card holding the header
 /// section, a rule, and under it the invitation and note blocks and the body.
@@ -22,21 +22,54 @@ use super::widgets::card;
 /// focus, `headers` laying the cursor tone over the header section,
 /// `message` otherwise. `headers_scroll` scrolls the header section and
 /// `preview_scroll` the body, each on its own.
+///
+/// While the cursor stands in an open conversation the card is the
+/// conversation card (cards-02): its title counts the messages, the header
+/// section lists the members before the open one above the open one's
+/// header, and the members after it close the card under a rule of their
+/// own.
 pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
     let theme = theme::active();
     let headers_focused = app.focus == Focus::Headers;
     let focused = headers_focused || app.focus == Focus::Preview;
-    let block = card(
-        if headers_focused {
-            "headers"
-        } else {
-            "message"
-        },
-        focused,
-        None,
-    );
-    let inner = block.inner(area);
+    let rule_colour = if focused {
+        theme.border_focused
+    } else {
+        theme.border
+    };
+    let count = app.open_conversation().map(|(header, ..)| header.count);
+    let name = match (headers_focused, count) {
+        (true, _) => "headers",
+        (false, Some(_)) => "conversation",
+        (false, None) => "message",
+    };
+    let after = count.map_or_else(Vec::new, |count| {
+        vec![Span::styled(
+            format!("{count} messages"),
+            Style::default().fg(theme.text_muted),
+        )]
+    });
+    let block = card_titled(name, after, focused, None);
+    let mut inner = block.inner(area);
     frame.render_widget(block, area);
+
+    // The members after the open one at the foot of the card, under a rule
+    // and a blank row, at most a quarter of the card; the header section and
+    // the body share what is left.
+    let foot = headers::conversation_foot(app, inner.width);
+    if !foot.is_empty() && inner.height >= FOOT_MIN_CARD {
+        let foot_rows = u16::try_from(foot.len())
+            .unwrap_or(u16::MAX)
+            .min((inner.height / 4).max(1));
+        inner.height -= foot_rows + 2;
+        draw_rule(frame, area, inner.bottom(), rule_colour);
+        let foot_area = Rect {
+            y: inner.bottom() + 2,
+            height: foot_rows,
+            ..inner
+        };
+        frame.render_widget(Paragraph::new(foot), foot_area);
+    }
 
     let Some(header) = headers::header_section(app, inner.width) else {
         app.headers_scroll = 0;
@@ -81,22 +114,8 @@ pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
     );
 
     // The rule under the header section meets both sides of the frame.
-    if rule_y < area.bottom().saturating_sub(1) && area.width >= 2 {
-        let colour = if focused {
-            theme.border_focused
-        } else {
-            theme.border
-        };
-        let line = symbols::line::NORMAL;
-        let rule = format!(
-            "{}{}{}",
-            line.vertical_right,
-            line.horizontal.repeat(usize::from(area.width - 2)),
-            line.vertical_left
-        );
-        frame
-            .buffer_mut()
-            .set_string(area.x, rule_y, rule, Style::default().fg(colour));
+    if rule_y < area.bottom().saturating_sub(1) {
+        draw_rule(frame, area, rule_y, rule_colour);
     }
 
     // Under the rule, one blank row, then the invitation and the note as
@@ -163,6 +182,28 @@ pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
         .preview_lines
         .visible_slice(app.preview_scroll as usize, rest.height as usize);
     frame.render_widget(Paragraph::new(visible), rest);
+}
+
+/// The fewest inner rows a reader card needs to give the conversation's
+/// later members a foot block; a shorter card leaves them to the list.
+const FOOT_MIN_CARD: u16 = 12;
+
+/// A rule across the card `area` at row `y` that meets both sides of its
+/// frame.
+fn draw_rule(frame: &mut Frame, area: Rect, y: u16, colour: ratatui::style::Color) {
+    if area.width < 2 {
+        return;
+    }
+    let line = symbols::line::NORMAL;
+    let rule = format!(
+        "{}{}{}",
+        line.vertical_right,
+        line.horizontal.repeat(usize::from(area.width - 2)),
+        line.vertical_left
+    );
+    frame
+        .buffer_mut()
+        .set_string(area.x, y, rule, Style::default().fg(colour));
 }
 
 /// Memoised wrapped/styled preview body (#0093).
@@ -1261,6 +1302,49 @@ mod reader_tests {
             rows_preview.contains('├') && rows_preview.contains('┤'),
             "{rows_preview}"
         );
+    }
+
+    /// While the cursor is in an open conversation the reader is the
+    /// conversation card (cards-02): its title counts the messages, and its
+    /// members run oldest first, one row each, the open one marked with the
+    /// cursor bar, wherever the cursor stands in it.
+    #[test]
+    fn an_open_conversation_lists_its_members_oldest_first() {
+        let bar = glyphs::CURSOR_BAR.rich;
+        for (list_index, open) in [(2, "2026-07-27"), (3, "2026-07-26")] {
+            let mut app = super::super::golden_frames::conversation_app();
+            app.list_index = list_index;
+            app.prime_preview_body("Danke, sieht gut aus.");
+            let buffer = draw_reader(&mut app, 70, 40);
+            let rows = rows(&buffer);
+            assert!(
+                rows[0].contains("conversation") && rows[0].contains("3 messages"),
+                "{:?}",
+                rows[0]
+            );
+            let members: Vec<&String> = rows.iter().filter(|r| r.contains("2026-07-2")).collect();
+            let dates: Vec<&str> = members
+                .iter()
+                .map(|r| &r[r.find("2026-07-2").unwrap()..][..10])
+                .collect();
+            assert_eq!(
+                dates,
+                ["2026-07-25", "2026-07-26", "2026-07-27"],
+                "cursor {list_index}:\n{}",
+                rows.join("\n")
+            );
+            for row in &members {
+                assert_eq!(
+                    row.contains(bar),
+                    row.contains(open),
+                    "only the open member is marked: {row:?}"
+                );
+            }
+            // The own reply is `Me` as a member row, its sender in full as
+            // the open one's header.
+            let own = if list_index == 3 { "Sylvain" } else { "Me" };
+            assert!(members[1].contains(own), "the own reply: {:?}", members[1]);
+        }
     }
 
     /// The invitation sits inside the reader as a soft-tone block, not a

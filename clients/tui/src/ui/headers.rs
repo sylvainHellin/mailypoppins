@@ -47,8 +47,41 @@ pub(super) fn header_section(app: &App, width: u16) -> Option<Vec<Line<'static>>
         .into_iter()
         .map(|row| Line::from(Span::styled(row, subject)))
         .collect();
-    lines.push(Line::default());
-    lines.push(sender_row(&fields.from, &fields.date_status, width));
+    // In an open conversation (cards-02) the subject is the conversation's:
+    // under it who wrote and where the members are, the members before the
+    // open one a row each, then the open one's header indented under them,
+    // its sender row marked with the cursor bar.
+    let indent = match app.open_conversation() {
+        Some((_, members, open)) => {
+            lines.push(conversation_summary(app, &members, width));
+            lines.push(Line::default());
+            lines.extend(members[..open].iter().map(|m| member_row(app, m, width)));
+            if open > 0 {
+                lines.push(Line::default());
+            }
+            let mut row = vec![Span::styled(
+                format!("{:<MEMBER_INDENT$}", glyphs::CURSOR_BAR.rich),
+                Style::default().fg(theme.signal),
+            )];
+            row.extend(
+                sender_row(
+                    &fields.from,
+                    &fields.date_status,
+                    width.saturating_sub(MEMBER_INDENT),
+                )
+                .spans,
+            );
+            lines.push(Line::from(row).style(Style::default().bg(theme.surface)));
+            MEMBER_INDENT
+        }
+        None => {
+            lines.push(Line::default());
+            lines.push(sender_row(&fields.from, &fields.date_status, width));
+            0
+        }
+    };
+    let indented_from = lines.len();
+    let width = width.saturating_sub(indent).max(1);
 
     if unfolded {
         lines.extend(labelled_rows("to", &fields.to, width));
@@ -87,7 +120,109 @@ pub(super) fn header_section(app: &App, width: u16) -> Option<Vec<Line<'static>>
             ))),
         }
     }
+    if indent > 0 {
+        for line in &mut lines[indented_from..] {
+            line.spans.insert(0, Span::raw(" ".repeat(indent)));
+        }
+    }
     Some(lines)
+}
+
+/// How far a conversation's member rows and the open member's header stand
+/// in from the subject: the cursor bar's column and one cell.
+const MEMBER_INDENT: usize = 2;
+
+/// The width of a member row's sender column.
+const MEMBER_SENDER_W: usize = 18;
+
+/// The members after the open one, a row each, which close the
+/// conversation card under its body (cards-02); empty outside an open
+/// conversation or with the newest member open.
+pub(super) fn conversation_foot(app: &App, width: u16) -> Vec<Line<'static>> {
+    let Some((_, members, open)) = app.open_conversation() else {
+        return Vec::new();
+    };
+    members[open + 1..]
+        .iter()
+        .map(|m| member_row(app, m, width.max(1) as usize))
+        .collect()
+}
+
+/// Who wrote in the conversation and where its members are, muted under its
+/// subject: `Anna Weber and me  ·  2 Inbox · 1 Sent`, cut to `width`.
+fn conversation_summary(app: &App, members: &[&EmailEntry], width: usize) -> Line<'static> {
+    let mut names: Vec<String> = Vec::new();
+    let mut me = false;
+    let mut places: Vec<(String, usize)> = Vec::new();
+    for member in members {
+        if member.member_own() || member.draft_id.is_some() {
+            me = true;
+        } else {
+            let name = crate::app::extract_display_name(&member.from);
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let label = app.mailbox_label(member.member_mailbox().unwrap_or_default());
+        match places.iter_mut().find(|(l, _)| *l == label) {
+            Some((_, n)) => *n += 1,
+            None => places.push((label, 1)),
+        }
+    }
+    if me {
+        names.push("me".to_string());
+    }
+    let who = match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    };
+    let separator = glyphs::SEPARATOR.rich;
+    let places = places
+        .iter()
+        .map(|(label, n)| format!("{n} {label}"))
+        .collect::<Vec<_>>()
+        .join(&format!(" {separator} "));
+    let text = format!("{who}  {separator}  {places}");
+    Line::from(Span::styled(
+        truncate(&text, width),
+        Style::default().fg(theme::active().text_muted),
+    ))
+}
+
+/// One member of an open conversation as a row of its card: the sender as
+/// the list names it, the mailbox it lives in with its sidebar icon, a
+/// mirrored draft's server state, and its date at the right edge.
+fn member_row(app: &App, member: &EmailEntry, width: usize) -> Line<'static> {
+    let theme = theme::active();
+    let muted = Style::default().fg(theme.text_muted);
+    let mailbox = member.member_mailbox().unwrap_or_default();
+    let icon = app.mailbox_icon(mailbox);
+    let mut place = if icon.is_empty() {
+        app.mailbox_label(mailbox)
+    } else {
+        format!("{icon} {}", app.mailbox_label(mailbox))
+    };
+    if let Some(sync) = member.draft_sync.and_then(crate::app::draft_sync_word) {
+        place = format!("{place}  {sync}");
+    }
+    let date = &member.date_display;
+    let room = width.saturating_sub(MEMBER_INDENT + display_width(date) + 1);
+    let sender_w = MEMBER_SENDER_W.min(room);
+    let sender = truncate(&super::list::member_sender(member), sender_w);
+    let pad = sender_w.saturating_sub(display_width(&sender));
+    let place = truncate(&place, room.saturating_sub(sender_w + 2));
+    let used = MEMBER_INDENT + sender_w + 2 + display_width(&place);
+    Line::from(vec![
+        Span::raw(" ".repeat(MEMBER_INDENT)),
+        Span::styled(
+            format!("{sender}{}", " ".repeat(pad)),
+            Style::default().fg(theme.text),
+        ),
+        Span::raw("  "),
+        Span::styled(place, muted),
+        Span::raw(" ".repeat(width.saturating_sub(used + display_width(date)))),
+        Span::styled(date.clone(), muted),
+    ])
 }
 
 /// The sender row: the name in bold on the left and its address muted beside

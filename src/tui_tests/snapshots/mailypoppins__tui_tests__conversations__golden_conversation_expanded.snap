@@ -5,24 +5,24 @@ expression: frame
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                     󰀒 alice  alice@example.com
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ conversation · 4 messages ────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
 04 |│ 󰚇 Inbox                                │ │ Re: Frage zum Bericht                                                     │
-05 |│ 󰏫 Drafts                               │ │                                                                           │
-06 |│ 󰑫 Sent                                 │ │ alice@example.com                                    draft  ·  2024-01-05 │
-07 |│ 󰄼 Archive                              │ │ to ivana@example.com                                                      │
-08 |│                                        │ │                                                                           │
-09 |│                                        │ ├───────────────────────────────────────────────────────────────────────────┤
-10 |╰────────────────────────────────────────╯ │                                                                           │
-11 |                                           │ Hallo Ivana,                                                              │
-12 |╭  Inbox  ─────────────────────────────╮ │                                                                           │
-13 |│                                        │ │ der Bericht folgt morgen.                                                 │
+05 |│ 󰏫 Drafts                               │ │ Ivana Petrova and me  ·  2 Inbox · 2 Sent · 1 Drafts                      │
+06 |│ 󰑫 Sent                                 │ │                                                                           │
+07 |│ 󰄼 Archive                              │ │   Ivana Petrova       󰚇 Inbox                                  2024-01-01 │
+08 |│                                        │ │   Me                  󰑫 Sent                                   2024-01-02 │
+09 |│                                        │ │   Ivana Petrova       󰚇 Inbox                                  2024-01-03 │
+10 |╰────────────────────────────────────────╯ │   Me                  󰑫 Sent                                   2024-01-04 │
+11 |                                           │                                                                           │
+12 |╭  Inbox  ─────────────────────────────╮ │ ▎ alice@example.com                                  draft  ·  2024-01-05 │
+13 |│                                        │ │   to ivana@example.com                                                    │
 14 |│ older ──────────────────────────────── │ │                                                                           │
-15 |│  Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ │                                                                           │
+15 |│  Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ ├───────────────────────────────────────────────────────────────────────────┤
 16 |│▎    ├ Draft       Drafts      5 Jan 24 │ │                                                                           │
-17 |│     ├ Me          Sent        4 Jan 24 │ │                                                                           │
+17 |│     ├ Me          Sent        4 Jan 24 │ │ Hallo Ivana,                                                              │
 18 |│    ├ Ivana Petr… Inbox       3 Jan 24 │ │                                                                           │
-19 |│     ├ Me          Sent        2 Jan 24 │ │                                                                           │
+19 |│     ├ Me          Sent        2 Jan 24 │ │ der Bericht folgt morgen.                                                 │
 20 |│    └ Ivana Petr… Inbox       1 Jan 24 │ │                                                                           │
 21 |│   Bot             Wochenber…  2 Jan 24 │ │                                                                           │
 22 |│                                        │ │                                                                           │
@@ -46,8 +46,7 @@ expression: frame
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@95..100
 04 |bold@4..9 bold@45..66
-06 |bold@45..62
-12 |bold@3..10
+12 |bold@3..10 bg:surface@45..47 bg:surface+bold@47..64 bg:surface@64..118
 15 |bold@4..17
 16 |bg:surface@1..41
 18 |bold@8..19

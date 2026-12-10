@@ -1679,6 +1679,43 @@ impl App {
         }
     }
 
+    /// The expanded conversation the cursor stands in, on its header or on
+    /// one of its members, for the reader's conversation card (PERSO-429):
+    /// the header, the member rows oldest first, and which of them is open,
+    /// the cursor's member or, on the header, the member that is the
+    /// header's own message (the newest when none is). `None` on any other
+    /// row and on a collapsed header, whose members are not loaded.
+    pub(crate) fn open_conversation(&self) -> Option<(&ConvHeader, Vec<&EmailEntry>, usize)> {
+        let cursor = *self.visible.get(self.list_index)?;
+        let at = self.cursor_header_index()?;
+        let header_row = self.emails.get(at)?;
+        let header = header_row.header().filter(|h| h.expanded)?;
+        let mut members: Vec<(usize, &EmailEntry)> = self
+            .emails
+            .iter()
+            .enumerate()
+            .skip(at + 1)
+            .take_while(|(_, e)| {
+                e.member_mailbox().is_some() && e.thread_id() == Some(&header.thread_id)
+            })
+            .collect();
+        if members.is_empty() {
+            return None;
+        }
+        // The list holds them newest first; the card reads them in order.
+        members.reverse();
+        let open = members
+            .iter()
+            .position(|&(i, _)| i == cursor)
+            .or_else(|| {
+                members
+                    .iter()
+                    .position(|(_, e)| e.msg.is_some() && e.msg == header_row.msg)
+            })
+            .unwrap_or(members.len() - 1);
+        Some((header, members.into_iter().map(|(_, e)| e).collect(), open))
+    }
+
     /// Rebuild the view after the list changed shape and put the cursor back
     /// on `anchor`.
     fn relist_on(&mut self, anchor: CursorAnchor) {
@@ -1697,6 +1734,15 @@ impl App {
             .find(|mb| mailbox_key(mb) == mailbox)
             .map(|mb| mb.label.clone())
             .unwrap_or_else(|| mailbox.to_string())
+    }
+
+    /// The sidebar's icon for a member's mailbox, empty for one the sidebar
+    /// does not list.
+    pub fn mailbox_icon(&self, mailbox: &str) -> &'static str {
+        self.mailboxes
+            .iter()
+            .find(|mb| mailbox_key(mb) == mailbox)
+            .map_or("", |mb| mb.icon)
     }
 
     /// Whether the cursor row is a draft the Drafts actions apply to: a row of

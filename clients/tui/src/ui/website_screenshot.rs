@@ -305,6 +305,14 @@ fn frame_app() -> App {
             std::mem::forget(super::super::app::test_clock::PinnedNow::set(now));
             super::golden_frames::calendar_week_app()
         }
+        // The mail view in an open conversation, the cursor on its middle
+        // member, so the reader shows members above and below the open one.
+        "conversation" => {
+            let mut app = super::golden_frames::conversation_app();
+            app.list_index = 3;
+            app.prime_preview_body("Passt, ich schicke die Zahlen bis Freitag.");
+            app
+        }
         // The mail view with the `g` leader pending.
         "leader" => {
             let mut app = demo_app();

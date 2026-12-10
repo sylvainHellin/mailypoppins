@@ -5,22 +5,22 @@ expression: "cards_frame_snapshot(&mut conversation_app(), w, h)"
 == text 160x44 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                        󰀒 fixture  2 
 01 |
-02 |╭ Mail ────────────────╮ ╭  Inbox  2 unread ──────────────────────────────────────────╮ ╭ message ───────────────────────────────────────────────────────────╮
+02 |╭ Mail ────────────────╮ ╭  Inbox  2 unread ──────────────────────────────────────────╮ ╭ conversation · 3 messages ─────────────────────────────────────────╮
 03 |│                      │ │                                                              │ │                                                                    │
 04 |│ 󰚇 Inbox            2 │ │ this week ────────────────────────────────────────────────── │ │ Re: Statusbericht KW31                                             │
-05 |│ 󰏫 Drafts           2 │ │  Planung Muller     Einladung: Baustellenübe… 󰃭        Tue │ │                                                                    │
-06 |│ 󰑫 Sent               │ │   Anna Weber, Syl… 3 Re: Statusbericht KW31              Mon │ │ Anna Weber  anna.weber@example.com            inbox  ·  2026-07-27 │
-07 |│ 󰄼 Archive            │ │▎    ├ Anna Weber     Inbox                               Mon │ │ to sylvain@example.org                                             │
-08 |│                      │ │     ├ Me             Sent                                Sun │ │                                                                    │
-09 |│                      │ │     └ Anna Weber     Inbox                               Sat │ ├────────────────────────────────────────────────────────────────────┤
-10 |│                      │ │ last week ────────────────────────────────────────────────── │ │                                                                    │
-11 |│                      │ │  scanner@example.n… Scan 2026-07-26 (3 Seiten)         Sun │ │ Danke, sieht gut aus.                                              │
+05 |│ 󰏫 Drafts           2 │ │  Planung Muller     Einladung: Baustellenübe… 󰃭        Tue │ │ Anna Weber and me  ·  2 Inbox · 1 Sent                             │
+06 |│ 󰑫 Sent               │ │   Anna Weber, Syl… 3 Re: Statusbericht KW31              Mon │ │                                                                    │
+07 |│ 󰄼 Archive            │ │▎    ├ Anna Weber     Inbox                               Mon │ │   Anna Weber          󰚇 Inbox                           2026-07-25 │
+08 |│                      │ │     ├ Me             Sent                                Sun │ │   Me                  󰑫 Sent                            2026-07-26 │
+09 |│                      │ │     └ Anna Weber     Inbox                               Sat │ │                                                                    │
+10 |│                      │ │ last week ────────────────────────────────────────────────── │ │ ▎ Anna Weber  anna.weber@example.com          inbox  ·  2026-07-27 │
+11 |│                      │ │  scanner@example.n… Scan 2026-07-26 (3 Seiten)         Sun │ │   to sylvain@example.org                                           │
 12 |│                      │ │   Anna Weber, Syl… 2 Wochenrückblick: sehr langer…    24 Jul │ │                                                                    │
-13 |│                      │ │   buchhaltung@examp… Rechnung 2026-0714              21 Jul │ │ Ein Punkt bleibt offen: der export-Schritt.                        │
+13 |│                      │ │   buchhaltung@examp… Rechnung 2026-0714              21 Jul │ ├────────────────────────────────────────────────────────────────────┤
 14 |│                      │ │                                                              │ │                                                                    │
-15 |│                      │ │                                                              │ │                                                                    │
+15 |│                      │ │                                                              │ │ Danke, sieht gut aus.                                              │
 16 |│                      │ │                                                              │ │                                                                    │
-17 |│                      │ │                                                              │ │                                                                    │
+17 |│                      │ │                                                              │ │ Ein Punkt bleibt offen: der export-Schritt.                        │
 18 |│                      │ │                                                              │ │                                                                    │
 19 |│                      │ │                                                              │ │                                                                    │
 20 |╰──────────────────────╯ │                                                              │ │                                                                    │
@@ -52,24 +52,24 @@ expression: "cards_frame_snapshot(&mut conversation_app(), w, h)"
 02 |bold@28..35 bold@37..38
 04 |bold@4..9 bold@21..22 bold@92..114
 05 |bold@29..43
-06 |bold@92..102
 07 |bg:surface@26..88
+10 |bg:surface@92..94 bg:surface+bold@94..104 bg:surface@104..158
 11 |bold@29..47
-13 |bg:surface+fg:selection@120..126
+17 |bg:surface+fg:selection@120..126
 43 |bold@2..8 bold@45..48 bold@59..60 bold@69..74 bold@86..91 bold@98..99 bold@108..109 bold@117..118 bold@128..129 bold@138..141 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..24 fg:border_focused+bg:bg@25..28 fg:bg+bg:border_focused@28..35 fg:border_focused+bg:bg@35..37 fg:unread+bg:bg@37..38 fg:text_muted+bg:bg@38..45 fg:border_focused+bg:bg@45..89 fg:border+bg:bg@90..92 fg:text_muted+bg:bg@92..99 fg:border+bg:bg@99..160
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..24 fg:border_focused+bg:bg@25..28 fg:bg+bg:border_focused@28..35 fg:border_focused+bg:bg@35..37 fg:unread+bg:bg@37..38 fg:text_muted+bg:bg@38..45 fg:border_focused+bg:bg@45..89 fg:border+bg:bg@90..92 fg:text_muted+bg:bg@92..104 fg:text_faint+bg:bg@104..107 fg:text_muted+bg:bg@107..117 fg:border+bg:bg@117..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 04 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@37..87 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 05 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 06 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 07 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:text_muted+bg:surface@31..32 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 08 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:text_faint+bg:panel_bg@31..32 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
-09 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:text_faint+bg:panel_bg@31..32 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..160
+09 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:text_faint+bg:panel_bg@31..32 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 10 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@37..87 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 11 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 12 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
-13 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
+13 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..160
 14 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 15 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160
 16 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160

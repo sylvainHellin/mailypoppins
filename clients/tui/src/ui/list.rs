@@ -101,7 +101,7 @@ const DRAFT_SENDER: &str = "Draft";
 /// What an expanded member names as its sender (PERSO-179): [`DRAFT_SENDER`]
 /// for a draft, [`OWN_SENDER`] for the user's own, the sender's display name
 /// otherwise.
-fn member_sender(email: &EmailEntry) -> String {
+pub(super) fn member_sender(email: &EmailEntry) -> String {
     if email.draft_id.is_some() {
         DRAFT_SENDER.to_string()
     } else if email.member_own() {
