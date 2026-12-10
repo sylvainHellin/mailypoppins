@@ -55,9 +55,26 @@ Times run from navigation start.
 - `startup.interactive`: the later of the first row's frame, the last invoke answered, and the end of the last long task, once 500 ms passed with none of them.
 - `startup.fixture_gen`: generating the mailbox (a cost of the harness, inside the startup numbers).
 - `startup.fixture_invoke`: time spent inside fixture `invoke` calls.
+- `startup.fixture_compute`: time the fixture spent computing the answers that started before `interactive` (the `list_messages` listing above all), without the awaits around them.
+- `startup.app_interactive`: the app's own startup, `startup.interactive` less `fixture_gen` and `fixture_compute`, the two costs that exist only on the harness and run on the page's one thread.
+- `startup.shell_paint`: the frame that first shows the sidebar, list and reader panes (`[data-pane=sidebar|list|reader]`) together.
+- `startup.bootstrap_event`: the fixture's `rebootstrapped` event, the bootstrap answer reaching the app.
+- `startup.shell_lead`: `bootstrap_event` less `shell_paint`, positive when the shell was on screen before the bootstrap arrived.
+- `startup.date_formatters`: `Intl.DateTimeFormat` constructions and `Date.prototype.toLocale*String` calls before the first message row is in the DOM (each of those calls builds a formatter).
 - `startup.longtasks.*`: count and total of tasks over 50 ms.
 - `startup.script`, `.layout`, `.style`, `.task`: CPU time from CDP `Performance.getMetrics` (thread ticks).
 - `startup.react_commits`, `startup.list_rows`, `load.dom_nodes`, `load.js_heap` (after a forced garbage collection).
+
+`startup.interactive` grows with the mailbox through the generator and the fixture's listing, not through the app; `startup.app_interactive` is the metric that sees an app change.
+`date_formatters`, `react_commits`, `list_rows` and `longtasks.count` are counts; the rest are timings.
+
+#### Slow-daemon mode
+
+`MP_PERF_DAEMON_DELAY=<ms>` makes the fixture answer like a slow daemon: the `rebootstrapped` event and every daemon command answer by that delay, while the commands the Tauri side answers itself (`subscribe_events`, `connection_status`, `version_info`, `update_status`, `setting_get`, `setting_set`) stay immediate.
+Only the startup is measured, and every startup metric is named `slow<ms>.startup.*`, so it never compares with an immediate-fixture number.
+On the immediate fixture the bootstrap arrives one microtask after `subscribe_events`, which hides whether the app paints anything while it waits; `slow<ms>.startup.shell_lead` shows it.
+
+A metric that is in one result only, such as a new metric against `desktop-baseline.json`, is listed after the table under `only before:` or `only after:` and has no change column.
 
 `node scripts/perf/startup-trace.ts <perf dist> [scales] [runs]` breaks startup down for a unit's findings, outside the scoring: per scale it prints the phases from navigation to the first row, each fixture `invoke` with its start, end and answer bytes, the long tasks with the functions that ran in them, and the cost of parsing the whole `list_messages` answer against a 200-row window.
 A perf build with `--minify false` gives the functions their names.

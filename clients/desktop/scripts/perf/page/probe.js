@@ -30,12 +30,16 @@
     commitsAtCount: 0,
     lastCommitAt: 0,
     onCommit: null,
-    calls: { inflight: 0, started: 0, lastEnd: 0, log: null, fixtureMs: 0, open: new Map() },
+    calls: { inflight: 0, started: 0, lastEnd: 0, log: null, fixtureMs: 0, computeMs: 0, computeLog: [], open: new Map() },
     list: null,
     orderOf: null,
     order: [],
     firstRowDom: null,
     firstRowPaint: null,
+    formatters: 0,
+    formattersAtFirstRow: null,
+    bootstrapAt: null,
+    shellPaint: null,
     backend: null,
     m: null,
   };
@@ -128,6 +132,16 @@
       }
     },
   };
+  // The fixture's own synchronous work on each answer (the generated inbox's
+  // listing above all), which the app's startup time leaves out, and when the
+  // bootstrap event reached the app.
+  observer.computed = (_cmd, ms) => {
+    P.calls.computeMs += ms;
+    P.calls.computeLog.push([now() - ms, ms]);
+  };
+  observer.event = (type) => {
+    if (type === "rebootstrapped" && P.bootstrapAt === null) P.bootstrapAt = now();
+  };
   P.attach = (backend) => {
     P.backend = backend;
     backend.mock.callObserver = observer;
@@ -142,6 +156,38 @@
     return P.order;
   };
 
+  // Date formatters built: each `Intl.DateTimeFormat` and each Date
+  // `toLocale*String` call, which builds one when given a locale or options.
+  {
+    const DTF = Intl.DateTimeFormat;
+    Intl.DateTimeFormat = new Proxy(DTF, {
+      construct(t, a, nt) {
+        P.formatters++;
+        return Reflect.construct(t, a, nt);
+      },
+      apply(t, self, a) {
+        P.formatters++;
+        return Reflect.apply(t, self, a);
+      },
+    });
+    for (const k of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) {
+      const orig = Date.prototype[k];
+      Date.prototype[k] = function (...a) {
+        P.formatters++;
+        return orig.apply(this, a);
+      };
+    }
+  }
+
+  // The shell: the frame that first shows the sidebar, list and reader panes together.
+  const PANES = ['[data-pane="sidebar"]', '[data-pane="list"]', '[data-pane="reader"]'];
+  const shell = new MutationObserver(() => {
+    if (!PANES.every((s) => document.querySelector(s))) return;
+    shell.disconnect();
+    afterFrame((t) => (P.shellPaint = t));
+  });
+  shell.observe(document, { childList: true, subtree: true });
+
   // The first message row in the DOM, and the frame that shows it.
   const firstRow = new MutationObserver((recs) => {
     for (const r of recs) {
@@ -150,6 +196,7 @@
         if (n.matches(ROW) || n.querySelector(ROW)) {
           firstRow.disconnect();
           P.firstRowDom = now();
+          P.formattersAtFirstRow = P.formatters;
           afterFrame((t) => (P.firstRowPaint = t));
           return;
         }
@@ -189,6 +236,10 @@
               longtasks: P.longtasks === null ? null : lt(0, interactive),
               commits: P.commits,
               fixtureInvokeMs: P.calls.fixtureMs,
+              fixtureComputeMs: P.calls.computeLog.reduce((a, [s, d]) => (s < interactive ? a + d : a), 0),
+              bootstrapAt: P.bootstrapAt,
+              shellPaint: P.shellPaint,
+              formatters: P.formattersAtFirstRow,
               rows: P.list?.rows.length ?? null,
             });
           }

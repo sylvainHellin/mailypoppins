@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { conversationListing, invoke, mock, resetMock, retiredOauth2Message, shellWord, threadListing } from "@/fixture/backend";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Channel, conversationListing, invoke, mock, resetMock, retiredOauth2Message, shellWord, threadListing } from "@/fixture/backend";
+import type { GuiEvent } from "@/lib/gui-types";
 
 describe("the fixture's printed mp commands", () => {
   it("quote an account name a shell would split, as the daemon's do (PERSO-199)", () => {
@@ -121,5 +122,58 @@ describe("the performance harness's hooks (scripts/perf/)", () => {
     resetMock();
     expect(mock.callObserver).toBeNull();
     expect(mock.threads).toEqual({});
+  });
+
+  it("tell the call observer how long each answer took to compute, and of each event pushed", async () => {
+    const computed: [string, number][] = [];
+    const events: string[] = [];
+    mock.callObserver = { start: () => {}, end: () => {}, computed: (cmd, ms) => computed.push([cmd, ms]), event: (type) => events.push(type) };
+    await invoke("list_messages", { account: "work", mailbox: "inbox" });
+    await invoke("subscribe_events", { on_event: new Channel<GuiEvent>() });
+    await Promise.resolve();
+    expect(computed.map(([cmd]) => cmd)).toEqual(["list_messages", "subscribe_events"]);
+    expect(computed.every(([, ms]) => ms >= 0)).toBe(true);
+    expect(events).toEqual(["connection", "rebootstrapped"]);
+  });
+});
+
+describe("the fixture's slow daemon (`mock.daemonDelayMs`, scripts/perf/)", () => {
+  beforeEach(() => {
+    resetMock();
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("holds the bootstrap event and the daemon's answers back by the delay, not the Tauri layer's own answers", async () => {
+    mock.daemonDelayMs = 300;
+    const got: string[] = [];
+    const channel = new Channel<GuiEvent>();
+    channel.onmessage = (e) => got.push(e.type);
+    const settled = (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args).then(() => got.push(`answer ${cmd}`));
+    void settled("subscribe_events", { on_event: channel });
+    void settled("connection_status");
+    void settled("setting_get", { key: "theme" });
+    void settled("version_info");
+    void settled("update_status");
+    void settled("list_accounts");
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...got].sort()).toEqual(["answer connection_status", "answer setting_get", "answer subscribe_events", "answer update_status", "answer version_info", "connection"]);
+    await vi.advanceTimersByTimeAsync(299);
+    expect(got).not.toContain("rebootstrapped");
+    expect(got).not.toContain("answer list_accounts");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(got.slice(-2).sort()).toEqual(["answer list_accounts", "rebootstrapped"]);
+  });
+
+  it("is off after a reset: the bootstrap follows the subscription at once", async () => {
+    mock.daemonDelayMs = 300;
+    resetMock();
+    expect(mock.daemonDelayMs).toBe(0);
+    const got: string[] = [];
+    const channel = new Channel<GuiEvent>();
+    channel.onmessage = (e) => got.push(e.type);
+    await invoke("subscribe_events", { on_event: channel });
+    await Promise.resolve();
+    expect(got).toEqual(["connection", "rebootstrapped"]);
   });
 });

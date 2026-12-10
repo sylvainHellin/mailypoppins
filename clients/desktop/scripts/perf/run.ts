@@ -8,6 +8,10 @@
 // (reuse the last builds), MP_PERF_SCRATCH (default /var/tmp/mp-perf-desktop),
 // MP_PERF_CHROME, and MP_PERF_RUNS, _GESTURE_RUNS, _DOWN, _UP, _BURST, _JUMPS,
 // _INVALIDATIONS to override every scale's plan (see PLANS).
+// MP_PERF_DAEMON_DELAY=<ms> runs the slow-daemon mode: the fixture holds the
+// bootstrap event and every daemon answer back by that delay, only the
+// startup is measured, and each startup metric is named `slow<ms>.startup.*`
+// so it never compares with the immediate fixture's.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, openSync, readdirSync, readFileSync, writeFileSync, closeSync } from "node:fs";
@@ -27,6 +31,9 @@ const SEED = 20261209;
 const WIDTH = 1440;
 const HEIGHT = 900;
 const BURST_GAP_MS = 16;
+const DAEMON_DELAY = Number(process.env.MP_PERF_DAEMON_DELAY ?? 0);
+/** The startup metrics' prefix: none on the immediate fixture, `slow<ms>.` on a slow daemon. */
+const STARTUP = DAEMON_DELAY > 0 ? `slow${DAEMON_DELAY}.startup` : "startup";
 
 /**
  * What one scale measures. Every scale loads `runs` fresh pages; the key
@@ -250,7 +257,7 @@ async function oneRun(
   });
   try {
     await page.send("Performance.enable", { timeDomain: "threadTicks" });
-    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mpPerf = ${JSON.stringify({ scale, seed: SEED })};\n${PROBE}\n${GEN}` });
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mpPerf = ${JSON.stringify({ scale, seed: SEED, daemonDelay: DAEMON_DELAY })};\n${PROBE}\n${GEN}` });
     const loaded = new Promise<void>((resolve) => {
       const off = ctx.cdp.on("Page.loadEventFired", (_p, sid) => {
         if (sid === page.sessionId) {
@@ -273,6 +280,10 @@ async function oneRun(
       longtasks: { count: number; total: number; blocking: number } | null;
       commits: number;
       fixtureInvokeMs: number;
+      fixtureComputeMs: number;
+      bootstrapAt: number | null;
+      shellPaint: number | null;
+      formatters: number | null;
       rows: number | null;
     };
     let s: Startup;
@@ -284,23 +295,34 @@ async function oneRun(
     }
     if (s.rows !== null && s.rows < 1) throw new Error("the inbox listed no rows");
     log(`  scale ${scale}: interactive at ${Math.round(s.interactive)} ms, ${s.rows} list rows`);
-    acc.add("startup.fixture_gen", "ms", ms(s.fixtureStart, s.fixtureReady));
-    acc.add("startup.fcp", "ms", s.fcp);
-    acc.add("startup.first_row_dom", "ms", s.firstRowDom);
-    acc.add("startup.first_row_paint", "ms", s.firstRowPaint);
-    acc.add("startup.interactive", "ms", s.interactive);
-    acc.add("startup.fixture_invoke", "ms", s.fixtureInvokeMs);
-    acc.add("startup.react_commits", "count", s.commits);
-    acc.add("startup.list_rows", "count", s.rows);
+    acc.add(`${STARTUP}.fixture_gen`, "ms", ms(s.fixtureStart, s.fixtureReady));
+    acc.add(`${STARTUP}.fcp`, "ms", s.fcp);
+    acc.add(`${STARTUP}.first_row_dom`, "ms", s.firstRowDom);
+    acc.add(`${STARTUP}.first_row_paint`, "ms", s.firstRowPaint);
+    acc.add(`${STARTUP}.interactive`, "ms", s.interactive);
+    acc.add(`${STARTUP}.fixture_invoke`, "ms", s.fixtureInvokeMs);
+    // The app's own startup: interactive less the two costs that exist only on
+    // the harness, the generator and the fixture computing its answers (the
+    // inbox listing above all), both synchronous on the page's one thread.
+    acc.add(`${STARTUP}.fixture_compute`, "ms", s.fixtureComputeMs);
+    acc.add(`${STARTUP}.app_interactive`, "ms", s.interactive - (ms(s.fixtureStart, s.fixtureReady) ?? 0) - s.fixtureComputeMs);
+    acc.add(`${STARTUP}.shell_paint`, "ms", s.shellPaint);
+    acc.add(`${STARTUP}.bootstrap_event`, "ms", s.bootstrapAt);
+    // Positive: the shell was on screen that long before the bootstrap reached the app.
+    acc.add(`${STARTUP}.shell_lead`, "ms", ms(s.shellPaint, s.bootstrapAt));
+    acc.add(`${STARTUP}.date_formatters`, "count", s.formatters);
+    acc.add(`${STARTUP}.react_commits`, "count", s.commits);
+    acc.add(`${STARTUP}.list_rows`, "count", s.rows);
     if (s.longtasks) {
-      acc.add("startup.longtasks.count", "count", s.longtasks.count);
-      acc.add("startup.longtasks.total", "ms", s.longtasks.total);
+      acc.add(`${STARTUP}.longtasks.count`, "count", s.longtasks.count);
+      acc.add(`${STARTUP}.longtasks.total`, "ms", s.longtasks.total);
     }
     const pm0 = await perfMetrics(page);
-    acc.add("startup.script", "ms", pm0.ScriptDuration * 1000);
-    acc.add("startup.layout", "ms", pm0.LayoutDuration * 1000);
-    acc.add("startup.style", "ms", pm0.RecalcStyleDuration * 1000);
-    acc.add("startup.task", "ms", pm0.TaskDuration * 1000);
+    acc.add(`${STARTUP}.script`, "ms", pm0.ScriptDuration * 1000);
+    acc.add(`${STARTUP}.layout`, "ms", pm0.LayoutDuration * 1000);
+    acc.add(`${STARTUP}.style`, "ms", pm0.RecalcStyleDuration * 1000);
+    acc.add(`${STARTUP}.task`, "ms", pm0.TaskDuration * 1000);
+    if (DAEMON_DELAY > 0) return;
     acc.add("load.dom_nodes", "count", await page.eval<number>("__perf.domNodes()"));
     await page.eval("gc()");
     const heap = await page.send<{ usedSize: number }>("Runtime.getHeapUsage");
@@ -505,7 +527,7 @@ async function main(): Promise<void> {
     if (why) m.noisy = why;
   }
   details.bundle_chunks = bundle.chunks;
-  details.config = { scales: SCALES, seed: SEED, viewport: [WIDTH, HEIGHT], burst_gap_ms: BURST_GAP_MS, plans };
+  details.config = { scales: SCALES, seed: SEED, daemon_delay_ms: DAEMON_DELAY, viewport: [WIDTH, HEIGHT], burst_gap_ms: BURST_GAP_MS, plans };
   details.duration_s = Math.round((Date.now() - t0) / 1000);
   const result: Result = {
     harness: "clients/desktop/scripts/perf/run.ts",

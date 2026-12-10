@@ -237,10 +237,26 @@ export const mock = {
   calls: [] as { cmd: string; args: Record<string, unknown> | undefined }[],
   /**
    * Told of each `invoke` as it starts and as its answer is delivered (a
-   * rejection ends with `undefined`): the performance harness counts the
-   * calls in flight and the size of their answers (scripts/perf/).
+   * rejection ends with `undefined`), of how long the fixture's own
+   * synchronous work on an answer took, and of each event pushed on the
+   * channel: the performance harness counts the calls in flight and the size
+   * of their answers, and takes the fixture's work out of the app's startup
+   * time (scripts/perf/).
    */
-  callObserver: null as { start(cmd: string): void; end(cmd: string, result: unknown): void } | null,
+  callObserver: null as {
+    start(cmd: string): void;
+    end(cmd: string, result: unknown): void;
+    computed?(cmd: string, ms: number): void;
+    event?(type: GuiEvent["type"]): void;
+  } | null,
+  /**
+   * A slow daemon, for the performance harness: the bootstrap that follows
+   * `subscribe_events`, and every answer the daemon gives, arrive this many
+   * milliseconds late, while what the Tauri layer answers itself
+   * ({@link TAURI_LOCAL}) and the connection status come at once, as from a
+   * daemon busy at launch. 0 is the usual immediate fixture.
+   */
+  daemonDelayMs: 0,
   /** A conversation's `thread_id` by member Message-ID, beside the canned thread: the harness's generated mailboxes thread their rows. */
   threads: {} as Record<string, string>,
   /** Fail a command with a GuiError-shaped rejection. */
@@ -645,6 +661,7 @@ export function resetMock(): void {
   mock.listeners.clear();
   mock.calls = [];
   mock.callObserver = null;
+  mock.daemonDelayMs = 0;
   mock.threads = {};
   mock.failing.clear();
   mock.rowShift = 0;
@@ -1362,6 +1379,7 @@ export function emitEnvelope(kind: string, payload: unknown): void {
 }
 
 export function emit(event: GuiEvent): void {
+  mock.callObserver?.event?.(event.type);
   mock.channel?.onmessage(event);
 }
 
@@ -2114,11 +2132,14 @@ async function answer(cmd: string, args: Record<string, unknown> = {}): Promise<
     case "subscribe_events": {
       mock.channel = args.on_event as Channel<GuiEvent>;
       const status = mock.connection;
+      // As session.rs: the status at once, then the bootstrap once the daemon answered it.
+      const delay = mock.daemonDelayMs;
+      const bootstrapped = () => emit({ type: "rebootstrapped", cause: "subscribed", bootstrap: clone(mock.bootstrap) });
       queueMicrotask(() => {
         emit({ type: "connection", status });
-        if (status.state === "connected") {
-          emit({ type: "rebootstrapped", cause: "subscribed", bootstrap: clone(mock.bootstrap) });
-        }
+        if (status.state !== "connected") return;
+        if (delay > 0) setTimeout(bootstrapped, delay);
+        else bootstrapped();
       });
       return undefined;
     }
@@ -3377,6 +3398,9 @@ export const REDACTED = "<redacted>";
 /** The fields of a call that carry a password, recorded redacted as fixture.rs records them. */
 const SECRET_ARGS: Record<string, string> = { config_probe: "password", config_set_password: "value" };
 
+/** The startup commands the Tauri layer answers itself, which a slow daemon does not hold back (`mock.daemonDelayMs`). */
+const TAURI_LOCAL = new Set(["subscribe_events", "connection_status", "version_info", "update_status", "setting_get", "setting_set"]);
+
 export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const secret = SECRET_ARGS[cmd];
   const recorded = args !== undefined && secret !== undefined && args[secret] !== undefined ? { ...args, [secret]: REDACTED } : args;
@@ -3385,9 +3409,13 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Pr
   observer?.start(cmd);
   let result: unknown;
   try {
+    if (mock.daemonDelayMs > 0 && !TAURI_LOCAL.has(cmd)) await new Promise((r) => setTimeout(r, mock.daemonDelayMs));
     const failure = mock.failing.get(cmd);
     if (failure !== undefined) throw failure;
-    result = await (terminalAnswer(cmd, args ?? {}) ?? answer(cmd, args));
+    const t0 = performance.now();
+    const answering = terminalAnswer(cmd, args ?? {}) ?? answer(cmd, args);
+    observer?.computed?.(cmd, performance.now() - t0);
+    result = await answering;
     const gate = mock.gates.get(cmd);
     if (gate) {
       mock.gates.delete(cmd);

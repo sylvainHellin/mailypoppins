@@ -1,5 +1,5 @@
 // Runs in the page before the app (Page.addScriptToEvaluateOnNewDocument),
-// after `window.__mpPerf = { scale, seed }`: traps the browser preview's
+// after `window.__mpPerf = { scale, seed, daemonDelay }`: traps the browser preview's
 // `window.mpFixture = backend` and replaces the `work/inbox` rows with a
 // generated mailbox of `scale` rows, deterministic for a seed, threaded
 // through `mock.threads`, with some HTML bodies in `fixtures.html`.
@@ -130,6 +130,8 @@
       Object.assign(v.fixtures.html, g.html);
       window.__perfSubjects = g.subjects;
       window.__perfNextId = 100000 + cfg.scale + 1000;
+      // MP_PERF_DAEMON_DELAY: a daemon that answers late (scripts/perf/run.ts).
+      v.mock.daemonDelayMs = cfg.daemonDelay ?? 0;
       if (window.__perf) window.__perf.attach(v);
       performance.mark("perf:fixture-ready");
     },
