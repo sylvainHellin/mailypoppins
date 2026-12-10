@@ -13,7 +13,7 @@ import { SearchResults } from "@/components/search/SearchResults";
 import { SearchStatusBar } from "@/components/search/SearchStatusBar";
 import { FILTER_INPUT_ID, markOpenRead, runAction, runMutation } from "@/app/actions";
 import { resolveRow } from "@/app/resolve";
-import { useAppState, useDispatch } from "@/app/store";
+import { useAppSelector, useDispatch, useGetState } from "@/app/store";
 import { usePaneFocused } from "@/hooks/use-pane-focused";
 import {
   conversationEntries,
@@ -24,22 +24,52 @@ import {
   filteredRows,
   memberKey,
   refusedWhileOpening,
-  sendingKeys,
+  sendingKeysOf,
   targetKey,
   threadKey,
+  type AppState,
 } from "@/app/state";
 import type { ConversationRow as Conversation, MessageListRow, ThreadMessage } from "@/protocol/types";
 
+/**
+ * What the pane shows: it renders when one of these changes, and a change
+ * elsewhere in the state (a sync's progress, the reader's load) leaves it alone.
+ */
+function listSlice(s: AppState) {
+  const account = s.selection.account;
+  const { data, error } = s.messages;
+  return {
+    list: data,
+    error: data ? null : error,
+    refused: !data && refusedWhileOpening(s, account, error),
+    filter: s.filter,
+    notedOnly: s.notedOnly,
+    draftPlaces: s.draftPlaces,
+    expanded: s.expanded,
+    account,
+    mailbox: s.selection.mailbox,
+    mailboxes: account ? s.mailboxes[account]?.data?.mailboxes : undefined,
+    message: s.selection.message,
+    draft: s.selection.draft,
+    conversation: s.selection.conversation,
+    search: s.search,
+    focusSeq: s.focusSeq,
+    marked: s.marked,
+    compose: s.compose,
+    pending: s.pending,
+    sends: s.sends,
+  };
+}
+
 export function MessageListPane() {
-  const s = useAppState();
+  const s = useAppSelector(listSlice);
+  // The handlers read the state as it is when they run (the row toggles, the flags at the click).
+  const getState = useGetState();
   const dispatch = useDispatch();
   const focused = usePaneFocused("list");
   const scrollRef = useRef<HTMLDivElement>(null);
-  // The row toggles read the flags as they are at the click.
-  const stateRef = useRef(s);
-  stateRef.current = s;
 
-  const list = s.messages.data;
+  const list = s.list;
   const f = s.filter.trim();
   // Each of these walks every row: a render that changes neither the list nor
   // its narrowing (a move, a mark, a reader load) reuses them.
@@ -56,15 +86,15 @@ export function MessageListPane() {
   );
   const count = list?.kind === "drafts" ? drafts.length : list?.kind === "conversations" ? entries.length : rows.length;
 
-  const account = s.selection.account;
+  const account = s.account;
   const label =
-    (account && s.mailboxes[account]?.data?.mailboxes.find((m) => m.slug === s.selection.mailbox)?.label) ??
-    s.selection.mailbox ??
+    s.mailboxes?.find((m) => m.slug === s.mailbox)?.label ??
+    s.mailbox ??
     "Mailbox";
 
-  const sel = s.selection.message;
-  const selDraft = s.selection.draft;
-  const selConversation = s.selection.conversation;
+  const sel = s.message;
+  const selDraft = s.draft;
+  const selConversation = s.conversation;
   const selectedIndex = useMemo(
     () =>
       list?.kind === "drafts"
@@ -116,17 +146,17 @@ export function MessageListPane() {
     [account, mark],
   );
   const onResolveDraft = useCallback(
-    (id: string, keep: "local" | "server") => resolveRow(stateRef.current, dispatch, id, keep),
+    (id: string, keep: "local" | "server") => resolveRow(getState(), dispatch, id, keep),
     [dispatch],
   );
   const onToggleFlag = useCallback(
     (row: MessageListRow) =>
-      account && runMutation("toggle_flag", [{ account, row_id: row.id }], stateRef.current, dispatch, false),
+      account && runMutation("toggle_flag", [{ account, row_id: row.id }], getState(), dispatch, false),
     [account, dispatch],
   );
   const onToggleRead = useCallback(
     (row: MessageListRow) =>
-      account && runMutation("toggle_read", [{ account, row_id: row.id }], stateRef.current, dispatch, false),
+      account && runMutation("toggle_read", [{ account, row_id: row.id }], getState(), dispatch, false),
     [account, dispatch],
   );
   const onSelectConversation = useCallback(
@@ -135,7 +165,7 @@ export function MessageListPane() {
   );
   const onOpenConversation = useCallback(
     (thread_id: string) => {
-      const cur = stateRef.current;
+      const cur = getState();
       const row = cur.messages.data?.kind === "conversations" ? cur.messages.data.rows.find((r) => r.thread_id === thread_id) : undefined;
       if (!row) return;
       // A double-click is Enter: a collapsed conversation of several opens, any other reads.
@@ -150,7 +180,7 @@ export function MessageListPane() {
   );
   const onToggleExpand = useCallback(
     (thread_id: string) =>
-      dispatch({ type: stateRef.current.expanded[thread_id] ? "conversation_collapse" : "conversation_expand", thread_id }),
+      dispatch({ type: getState().expanded[thread_id] ? "conversation_collapse" : "conversation_expand", thread_id }),
     [dispatch],
   );
   const onMarkConversation = useCallback(
@@ -160,12 +190,12 @@ export function MessageListPane() {
   // The toggles on a header act on its members here, as the keys do.
   const onToggleFlagConversation = useCallback(
     (row: Conversation) =>
-      account && runMutation("toggle_flag", row.member_ids.map((row_id) => ({ account, row_id })), stateRef.current, dispatch, false),
+      account && runMutation("toggle_flag", row.member_ids.map((row_id) => ({ account, row_id })), getState(), dispatch, false),
     [account, dispatch],
   );
   const onToggleReadConversation = useCallback(
     (row: Conversation) =>
-      account && runMutation("toggle_read", row.member_ids.map((row_id) => ({ account, row_id })), stateRef.current, dispatch, false),
+      account && runMutation("toggle_read", row.member_ids.map((row_id) => ({ account, row_id })), getState(), dispatch, false),
     [account, dispatch],
   );
   const onSelectMember = useCallback(
@@ -175,7 +205,7 @@ export function MessageListPane() {
   const onOpenMember = useCallback(
     (thread_id: string, member: string) => {
       dispatch({ type: "select_conversation", thread_id, member, focus: "reader" });
-      const m = Object.values(stateRef.current.expanded)
+      const m = Object.values(getState().expanded)
         .flatMap((e) => e.data?.messages ?? [])
         .find((x) => memberKey(x) === member);
       if (m && !m.draft_id) markOpenRead(account ? { account, row_id: m.id } : null, m.flags.seen, dispatch);
@@ -190,12 +220,12 @@ export function MessageListPane() {
   const mailboxLabel = (slug: string) =>
     slug === "drafts"
       ? "Drafts"
-      : ((account && s.mailboxes[account]?.data?.mailboxes.find((m) => m.slug === slug)?.label) ?? slug);
+      : (s.mailboxes?.find((m) => m.slug === slug)?.label ?? slug);
   const markedCount = s.marked.keys.size;
   const anyMarked = markedCount > 0;
   const rowKey = (id: number) => targetKey({ account: account ?? "", row_id: id });
   const draftKey = (id: string) => targetKey({ account: account ?? "", draft: id });
-  const sending = sendingKeys(s);
+  const sending = useMemo(() => sendingKeysOf(s.sends), [s.sends]);
 
   // The Drafts total counts every file that does not parse, as the sidebar
   // does (PERSO-383); one whose stem is a listed draft's id has no row, since
@@ -221,7 +251,7 @@ export function MessageListPane() {
           key={d.id}
           draft={d}
           editing={draftKey(d.id) in s.compose}
-          cursor={d.id === s.selection.draft}
+          cursor={d.id === s.draft}
           marked={s.marked.keys.has(draftKey(d.id))}
           anyMarked={anyMarked}
           pending={draftKey(d.id) in s.pending}
@@ -333,7 +363,7 @@ export function MessageListPane() {
           <h2 className="truncate text-sm font-semibold">{search ? `Search: ${search.query}` : label}</h2>
           {search ? (
             <span className="flex min-w-0 items-center gap-1">
-              <SearchOrderButton search={search} onCycle={() => runAction("cycle_search_order", s, dispatch)} />
+              <SearchOrderButton search={search} onCycle={() => runAction("cycle_search_order", getState(), dispatch)} />
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{`${search.hits.length} results`}</span>
             </span>
           ) : total !== null ? (
@@ -370,7 +400,7 @@ export function MessageListPane() {
             variant="outline"
             aria-label="Search server"
             title="Search server (Shift+Enter)"
-            onClick={() => runAction("search_server", s, dispatch)}
+            onClick={() => runAction("search_server", getState(), dispatch)}
           >
             <Server aria-hidden="true" />
           </Button>
@@ -381,7 +411,7 @@ export function MessageListPane() {
             aria-label="Noted mail only"
             aria-pressed={s.notedOnly}
             title="Show only the mail with a note (f N)"
-            onClick={() => runAction("toggle_noted_only", s, dispatch)}
+            onClick={() => runAction("toggle_noted_only", getState(), dispatch)}
           >
             <StickyNote aria-hidden="true" />
           </Button>
@@ -390,7 +420,7 @@ export function MessageListPane() {
             variant="outline"
             aria-label="Server Search form"
             title="Server Search form: from, to, subject, dates (ff)"
-            onClick={() => runAction("open_server_search", s, dispatch)}
+            onClick={() => runAction("open_server_search", getState(), dispatch)}
           >
             <SlidersHorizontal aria-hidden="true" />
           </Button>
@@ -410,8 +440,8 @@ export function MessageListPane() {
         {search ? (
           <SearchStatusBar
             search={search}
-            onCancel={() => runAction("cancel_search", s, dispatch)}
-            onServer={() => runAction("search_server", s, dispatch)}
+            onCancel={() => runAction("cancel_search", getState(), dispatch)}
+            onServer={() => runAction("search_server", getState(), dispatch)}
             onExit={() => dispatch({ type: "exit_search" })}
           />
         ) : null}
@@ -420,13 +450,13 @@ export function MessageListPane() {
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {search ? (
           <SearchResults search={search} />
-        ) : s.messages.error && !list && refusedWhileOpening(s, account, s.messages.error) ? (
+        ) : s.error && s.refused ? (
           <p role="status" aria-busy="true" className="p-4 text-sm text-muted-foreground">
             Opening {account}: its mail appears once its store is open.
           </p>
-        ) : s.messages.error && !list ? (
+        ) : s.error ? (
           <p role="alert" className="p-4 text-sm text-destructive">
-            The list did not load: {s.messages.error.message}
+            The list did not load: {s.error.message}
           </p>
         ) : !list ? (
           <div aria-busy="true" aria-label="Loading messages" className="flex flex-col gap-2 p-3">

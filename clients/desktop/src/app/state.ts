@@ -1468,7 +1468,12 @@ export function initialState(prefs: Prefs = DEFAULT_PREFS): AppState {
 
 /** The `targetKey` of every draft a send of this window is sending. */
 export function sendingKeys(s: AppState): ReadonlySet<string> {
-  return new Set(s.sends.flatMap((r) => r.drafts.map((draft) => targetKey({ account: r.account, draft }))));
+  return sendingKeysOf(s.sends);
+}
+
+/** The drafts the sends in `sends` are sending, by target key. */
+export function sendingKeysOf(sends: AppState["sends"]): ReadonlySet<string> {
+  return new Set(sends.flatMap((r) => r.drafts.map((draft) => targetKey({ account: r.account, draft }))));
 }
 
 /** The refusal an action on drafts gets while one of them is being sent, else null. */
