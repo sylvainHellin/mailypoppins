@@ -17,8 +17,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |
 12 |╭  Inbox (flagged)  2 unread ──────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│▎  Anna Weber <an… Re: Sta…        Mon │ │ Danke, sieht gut aus.                                                     │
-15 |│   TUM Newsletter… Wochenr…     24 Jul │ │                                                                           │
+14 |│▎  Anna Weber      Re: Sta…        Mon │ │ Danke, sieht gut aus.                                                     │
+15 |│   TUM Newsletter  Wochenr…     24 Jul │ │                                                                           │
 16 |│                                        │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
 17 |│                                        │ │                                                                           │
 18 |│                                        │ │                                                                           │

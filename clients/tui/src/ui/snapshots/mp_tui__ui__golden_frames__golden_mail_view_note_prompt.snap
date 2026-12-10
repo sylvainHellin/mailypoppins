@@ -18,7 +18,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
 14 |│ note: pick a preset, or Space for text │ │ Bauprojekt Ubergabe                                                       │
-15 |│▎ Planung Muller… Einla… 󰃭        Tue │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
+15 |│▎ Planung Muller  Einla… 󰃭        Tue │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
 16 |│ ╭ Note ──────────────────────────────╮ │ │ Where: Raum 2.14, Arcisstrasse                                            │
 17 |│ │r     Reply …                       │ │ │ Organizer: planung@example.org                                            │
 18 |│ │d     Decline …                     │ │ │ Your RSVP: No response yet                                                │
@@ -52,7 +52,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 08 |bold@45..54
 12 |bold@3..10 bold@12..13
 14 |bold@45..64
-15 |bg:surface@1..4 bg:surface+bold@4..19 bg:surface@19..41 bold@45..51
+15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@45..51
 16 |bold@45..52
 17 |bold@45..56
 18 |bold@45..56

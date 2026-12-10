@@ -17,10 +17,10 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 11 |                                                       │  !           Toggle activity log               │
 12 |╭  Inbox  2 unread ──────────────────────────────────│  R           Calendar reminders (snooze, dismis│──────────────────────────────────────────────────────╮
 13 |│                                                      │  x           Send current draft (approve + send│                                                      │
-14 |│▎ Planung Muller <p… Einladung: Baust… 󰃭        Tue │  N           Notes for the agent (every account│                                                      │
-15 |│   Anna Weber <anna.… Re: Statusbericht KW…       Mon │  ff          Search all mail (sender, subject, │T10:30:00+02:00                                       │
+14 |│▎ Planung Muller     Einladung: Baust… 󰃭        Tue │  N           Notes for the agent (every account│                                                      │
+15 |│   Anna Weber         Re: Statusbericht KW…       Mon │  ff          Search all mail (sender, subject, │T10:30:00+02:00                                       │
 16 |│  scanner@example.n… Scan 2026-07-26 (3…        Sun │  cn          New draft                         │                                                      │
-17 |│   TUM Newsletter <n… Wochenrückblick: seh…    24 Jul │  cs          Manage signatures                 │                                                      │
+17 |│   TUM Newsletter     Wochenrückblick: seh…    24 Jul │  cs          Manage signatures                 │                                                      │
 18 |│   buchhaltung@examp… Rechnung 2026-0714      21 Jul │  gm          Go to mailboxes (sidebar)         │                                                      │
 19 |│                                                      │  gl          Go to message list                │o Exchange (no Graph in v1). Press V to respond.      │
 20 |│                                                      │  gr          Go to reader (body)               │                                                      │
@@ -51,7 +51,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 00 |bold@2..10 bold@155..158
 02 |bold@56..64
 12 |bold@3..10 bold@12..13
-14 |bg:surface@1..4 bg:surface+bold@4..22 bg:surface@22..55
+14 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..55
 16 |bold@4..22
 34 |bold@56..87
 43 |bold@2..8

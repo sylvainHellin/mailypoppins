@@ -6,7 +6,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
-use super::super::app::{App, EmailEntry, Focus, NotePrompt, NoteStage, TextInput, Tz};
+use super::super::app::{
+    extract_display_name, App, EmailEntry, Focus, NotePrompt, NoteStage, TextInput, Tz,
+};
 use super::super::glyphs;
 use super::super::theme;
 use super::util::{display_width, truncate};
@@ -99,13 +101,13 @@ const DRAFT_SENDER: &str = "Draft";
 /// What an expanded member names as its sender (PERSO-179): [`DRAFT_SENDER`]
 /// for a draft, [`OWN_SENDER`] for the user's own, the sender's display name
 /// otherwise.
-fn member_sender(email: &EmailEntry) -> &str {
+fn member_sender(email: &EmailEntry) -> String {
     if email.draft_id.is_some() {
-        DRAFT_SENDER
+        DRAFT_SENDER.to_string()
     } else if email.member_own() {
-        OWN_SENDER
+        OWN_SENDER.to_string()
     } else {
-        &email.from
+        extract_display_name(&email.from)
     }
 }
 
@@ -289,7 +291,7 @@ fn row_spec(
     let (branch, sender, count, subject, subject_fg) = match email.member_mailbox() {
         Some(mailbox) => (
             place.branch(),
-            member_sender(email).to_string(),
+            member_sender(email),
             None,
             app.mailbox_label(mailbox),
             if email.member_own() {
@@ -304,7 +306,12 @@ fn row_spec(
                     header.participants.join(", "),
                     Some(format!(" {}", header.count)),
                 ),
-                _ => (email.display_contact(app.active_kind()).to_string(), None),
+                // The display name only, whatever the entry's source left
+                // in the field: a name read off its header stays as it is.
+                _ => (
+                    extract_display_name(email.display_contact(app.active_kind())),
+                    None,
+                ),
             };
             ("", sender, count, email.subject.clone(), subject_fg)
         }
@@ -1078,6 +1085,64 @@ mod row_tests {
         assert!(sender.trim_end().ends_with('\u{2026}'));
         assert_eq!(buf[(3 + 18, 0)].symbol(), " ", "the gap stays blank");
         assert_eq!(buf[(3 + 19, 0)].symbol(), "S", "the subject in its column");
+    }
+
+    /// The sender column shows the display name of a `From` that has one,
+    /// never its address (PERSO-429, the cards design).
+    #[test]
+    fn a_named_sender_shows_its_display_name_only() {
+        let mut e = entry(false, false);
+        e.from = "George Banks <george@banks.example>".into();
+        let row = spec(&e, Place::Alone);
+        assert_eq!(row.sender, "George Banks");
+        let buf = drawn(&row, 66, false, RowCursor::Off);
+        assert!(
+            !cells(&buf, 0, 66).contains('<'),
+            "{:?}",
+            cells(&buf, 0, 66)
+        );
+    }
+
+    /// A `From` that is a bare address shows the address.
+    #[test]
+    fn a_bare_address_sender_shows_the_address() {
+        let mut e = entry(false, false);
+        e.from = "bert@cherry.example".into();
+        assert_eq!(spec(&e, Place::Alone).sender, "bert@cherry.example");
+    }
+
+    /// A quoted display name keeps its comma and drops its quotes, and a
+    /// name already read off its header stays as it is.
+    #[test]
+    fn a_quoted_name_with_a_comma_shows_unquoted_and_whole() {
+        let mut e = entry(false, false);
+        e.from = r#""Banks, George" <george@banks.example>"#.into();
+        assert_eq!(spec(&e, Place::Alone).sender, "Banks, George");
+        e.from = "Banks, George".into();
+        assert_eq!(spec(&e, Place::Alone).sender, "Banks, George");
+    }
+
+    /// A Sent row names its first recipient the same way, and a member row
+    /// its sender.
+    #[test]
+    fn sent_and_member_rows_show_display_names() {
+        crate::theme::init(crate::theme::DEFAULT_THEME_NAME);
+        let mut app = App::default_for_tests();
+        app.mailboxes = crate::app::build_mailboxes(&Default::default());
+        let sent = app
+            .mailboxes
+            .iter()
+            .position(|m| m.kind == crate::app::MailboxKind::Sent)
+            .expect("a Sent mailbox");
+        app.active_mailbox = sent;
+        let mut e = entry(false, false);
+        e.to = r#""Doe, Jane" <jane@x.example>, bob@y.example"#.into();
+        let row = row_spec(&app, &e, Place::Alone, false, now(), zone());
+        assert_eq!(row.sender, "Doe, Jane");
+
+        let mut m = member(false);
+        m.from = "Ivana Petrova <ivana@example.com>".into();
+        assert_eq!(spec(&m, Place::LastMember).sender, "Ivana Petrova");
     }
 
     /// A conversation of several names its participants with the count
