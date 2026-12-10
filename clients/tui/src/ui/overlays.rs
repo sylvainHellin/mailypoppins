@@ -1,20 +1,23 @@
 use ratatui::layout::{Alignment, Constraint, Direction, Flex, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::super::app::{
     AccountPicker, AccountState, App, AttachmentPicker, AttachmentPickerMode, BlockChooser,
     BlockedSendersOverlay, CommandPalette, ConfirmDialog, DirPicker, DirPickerMode, EventForm,
-    EventFormRow, EventRemoveOverlay, EventScopeChooser, MailboxPicker, NotesOverlay,
+    EventFormRow, EventRemoveOverlay, EventScopeChooser, MailboxPicker, NotesOverlay, PaletteRow,
     PersistentError, PickerPurpose, RsvpOverlay, RsvpRow, SignaturesMode, SignaturesOverlay,
     ThreadEntry, ThreadOverlay,
 };
 use super::super::glyphs;
 use super::super::theme;
 use super::util::truncate;
-use super::widgets::{focus_style, modal_stack_areas, render_action_button, render_modal_shell};
+use super::widgets::{
+    centered_modal_rect, focus_style, modal_stack_areas, pill, render_action_button,
+    render_modal_shell, render_panel_edge, render_panel_rule, render_panel_shell, PANEL_RULE,
+};
 
 /// Render the respond overlay (#0029, PERSO-200): Accept / Tentative /
 /// Decline, a comment line, on a tentative or a decline that may propose
@@ -26,14 +29,7 @@ pub(super) fn render_rsvp_overlay(overlay: &RsvpOverlay, frame: &mut Frame, area
         + u16::from(overlay.server)
         + 2 * u16::from(overlay.proposing())
         + u16::from(overlay.error.is_some());
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        60,
-        height,
-        theme::active().accent,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 60, height) else {
         return;
     };
 
@@ -157,14 +153,7 @@ pub(super) fn render_event_form(
     // the problem line, the keys and the two borders.
     let gap = usize::from(wanted > 0);
     let height = (rows.len() + 7 + gap + wanted) as u16;
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        72,
-        height,
-        theme::active().accent,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 72, height) else {
         return;
     };
     let stack = modal_stack_areas(inner, 0, 1);
@@ -334,14 +323,7 @@ pub(super) fn render_event_form(
 /// (PERSO-255): this occurrence, selected by default, or the whole series,
 /// each with its key.
 pub(super) fn render_event_scope(chooser: &EventScopeChooser, frame: &mut Frame, area: Rect) {
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        52,
-        9,
-        theme::active().accent,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 52, 9) else {
         return;
     };
     let stack = modal_stack_areas(inner, 0, 1);
@@ -398,9 +380,9 @@ pub(super) fn render_event_scope(chooser: &EventScopeChooser, frame: &mut Frame,
 /// it tells and takes a comment for them; a delete says it tells nobody.
 /// One opened again after a failure says why under it, wrapped.
 pub(super) fn render_event_remove(overlay: &EventRemoveOverlay, frame: &mut Frame, area: Rect) {
-    // The modal's inner width, as `render_modal_shell` will size it: 60 or
-    // the area less its margin, less the border.
-    let inner_width = 60.min(area.width.saturating_sub(4)).saturating_sub(2) as usize;
+    // The modal's inner width, as `render_modal_shell` will size it: 62 or
+    // the area less its margin, less the padding.
+    let inner_width = 62.min(area.width.saturating_sub(2)).saturating_sub(4) as usize;
     let error = overlay
         .error
         .as_deref()
@@ -412,14 +394,7 @@ pub(super) fn render_event_remove(overlay: &EventRemoveOverlay, frame: &mut Fram
         error.len() as u16 + 1
     };
     let height = if overlay.cancel { 9 } else { 8 } + extra;
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        60,
-        height,
-        theme::active().warning,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 60, height) else {
         return;
     };
     let stack = modal_stack_areas(inner, 0, 1);
@@ -513,14 +488,7 @@ fn wrap_words(text: &str, width: usize, rows: usize) -> Vec<String> {
 }
 
 pub(super) fn render_confirm_dialog(dialog: &ConfirmDialog, frame: &mut Frame, area: Rect) {
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        40,
-        7,
-        theme::active().warning,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 40, 7) else {
         return;
     };
 
@@ -556,14 +524,7 @@ pub(super) fn render_confirm_dialog(dialog: &ConfirmDialog, frame: &mut Frame, a
 
 pub(super) fn render_attachment_picker(picker: &AttachmentPicker, frame: &mut Frame, area: Rect) {
     let file_count = picker.files.len() as u16;
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        50,
-        file_count + 4,
-        theme::active().border_focused,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 50, file_count + 4) else {
         return;
     };
 
@@ -692,14 +653,7 @@ pub(super) fn render_account_picker(
     frame: &mut Frame,
     area: Rect,
 ) {
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        50,
-        accounts.len() as u16 + 4,
-        theme::active().border_focused,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 50, accounts.len() as u16 + 4) else {
         return;
     };
 
@@ -854,14 +808,8 @@ fn render_modal_title(frame: &mut Frame, header: Rect, title: &str) {
 /// block does, and the footer naming what Enter blocks.
 pub(super) fn render_block_chooser(chooser: &BlockChooser, frame: &mut Frame, area: Rect) {
     let refusal = chooser.refused.iter().flatten().next();
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        60,
-        10 + u16::from(refusal.is_some()),
-        theme::active().warning,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 60, 10 + u16::from(refusal.is_some()))
+    else {
         return;
     };
     let stack = modal_stack_areas(inner, 1, 1);
@@ -953,14 +901,7 @@ pub(super) fn render_blocked_senders(
 ) {
     const MAX_ROWS: usize = 15;
     let rows = overlay.entries.len().clamp(1, MAX_ROWS);
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        56,
-        rows as u16 + 4,
-        theme::active().border_focused,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 56, rows as u16 + 4) else {
         return;
     };
     let stack = modal_stack_areas(inner, 1, 1);
@@ -1014,14 +955,8 @@ pub(super) fn render_notes(overlay: &NotesOverlay, frame: &mut Frame, area: Rect
     const MAX_ROWS: usize = 12;
     const DETAIL_ROWS: usize = 4;
     let rows = overlay.notes.len().clamp(1, MAX_ROWS);
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        96,
-        (rows + DETAIL_ROWS) as u16 + 5,
-        theme::active().border_focused,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 96, (rows + DETAIL_ROWS) as u16 + 5)
+    else {
         return;
     };
     let stack = modal_stack_areas(inner, 1, 1);
@@ -1148,7 +1083,7 @@ fn runtime_tag(acct: &crate::app::AccountState) -> Option<&'static str> {
 }
 
 pub(super) fn render_dir_picker(picker: &DirPicker, frame: &mut Frame, area: Rect) {
-    let dialog_width = 60u16.min(area.width.saturating_sub(4));
+    let dialog_width = 62u16.min(area.width.saturating_sub(2));
     let dialog_height = 20u16.min(area.height.saturating_sub(2));
 
     let horizontal = Layout::default()
@@ -1164,7 +1099,6 @@ pub(super) fn render_dir_picker(picker: &DirPicker, frame: &mut Frame, area: Rec
         .split(horizontal[0]);
 
     let dialog_area = vertical[0];
-    frame.render_widget(Clear, dialog_area);
 
     let mode_label = match picker.mode {
         DirPickerMode::Zoxide => "zoxide",
@@ -1172,15 +1106,9 @@ pub(super) fn render_dir_picker(picker: &DirPicker, frame: &mut Frame, area: Rec
     };
     let title = format!(" Save to ({mode_label}) ");
 
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().success))
-        .style(Style::default().bg(theme::active().bg));
-
-    let block_inner = block.inner(dialog_area);
-    frame.render_widget(block, dialog_area);
+    let Some(block_inner) = render_panel_shell(frame, dialog_area, Some(&title)) else {
+        return;
+    };
 
     let inner_width = block_inner.width.saturating_sub(2) as usize;
 
@@ -1336,7 +1264,7 @@ pub(super) fn render_dir_picker(picker: &DirPicker, frame: &mut Frame, area: Rec
 }
 
 pub(super) fn render_mailbox_picker(picker: &MailboxPicker, frame: &mut Frame, area: Rect) {
-    let dialog_width = 40u16.min(area.width.saturating_sub(4));
+    let dialog_width = 42u16.min(area.width.saturating_sub(2));
     let list_len = picker.filtered.len().max(1) as u16;
     let dialog_height = (list_len + 5).min(area.height.saturating_sub(2));
 
@@ -1353,7 +1281,6 @@ pub(super) fn render_mailbox_picker(picker: &MailboxPicker, frame: &mut Frame, a
         .split(horizontal[0]);
 
     let dialog_area = vertical[0];
-    frame.render_widget(Clear, dialog_area);
 
     let jump = matches!(picker.purpose, PickerPurpose::Jump);
     let count = picker.msgs().len();
@@ -1365,15 +1292,9 @@ pub(super) fn render_mailbox_picker(picker: &MailboxPicker, frame: &mut Frame, a
         format!(" Move {count} emails to ")
     };
 
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().border_focused))
-        .style(Style::default().bg(theme::active().bg));
-
-    let block_inner = block.inner(dialog_area);
-    frame.render_widget(block, dialog_area);
+    let Some(block_inner) = render_panel_shell(frame, dialog_area, Some(&title)) else {
+        return;
+    };
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -1449,7 +1370,7 @@ pub(super) fn render_signatures_overlay(
     frame: &mut Frame,
     area: Rect,
 ) {
-    let dialog_width = 70u16.min(area.width.saturating_sub(4));
+    let dialog_width = 72u16.min(area.width.saturating_sub(2));
     let list_len = overlay.names.len().max(1) as u16;
     let dialog_height = (list_len + 5).min(area.height.saturating_sub(2));
 
@@ -1466,17 +1387,10 @@ pub(super) fn render_signatures_overlay(
         .split(horizontal[0]);
 
     let dialog_area = vertical[0];
-    frame.render_widget(Clear, dialog_area);
 
-    let block = Block::default()
-        .title(" Signatures ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().border_focused))
-        .style(Style::default().bg(theme::active().bg));
-
-    let block_inner = block.inner(dialog_area);
-    frame.render_widget(block, dialog_area);
+    let Some(block_inner) = render_panel_shell(frame, dialog_area, Some("Signatures")) else {
+        return;
+    };
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -1568,100 +1482,170 @@ pub(super) fn render_signatures_overlay(
     );
 }
 
-/// Render the command palette (`:` / `Ctrl+p`, #0100): a centred fuzzy finder
-/// over the runnable `KeyAction` catalogue. A query input line on top, the
-/// matching action labels below (cursor row highlighted), and a footer with the
-/// key hints. Modelled on [`render_mailbox_picker`], wider to fit action names.
+/// Render the command palette (`:` / `Ctrl+p`, #0100) as in figure cards-04
+/// (PERSO-429): a 72-wide panel with the `: commands` pill, the query after
+/// an orange chevron and the match count on the query row, a rule under it,
+/// and the matching actions under the heading of their key context, each
+/// with its first matched character orange, bold and underlined and its keys
+/// on the right. The cursor row is the list card's: the `surface` fill
+/// across the panel and the orange bar at its left edge. The list scrolls so
+/// the cursor row stays visible, with its heading above it.
 pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame, area: Rect) {
-    let dialog_width = 60u16.min(area.width.saturating_sub(4));
-    let list_len = palette.filtered.len().max(1) as u16;
-    // Cap the list height so a long catalogue does not overflow a short frame.
-    let list_h = list_len.min(15);
-    let dialog_height = (list_h + 5).min(area.height.saturating_sub(2));
+    /// The panel's rows above the list (padding, query, padding, rule,
+    /// padding) and below it (the padding row the key hints sit in).
+    const CHROME_ROWS: u16 = 6;
+    /// The most list rows the panel grows to, as in the figure.
+    const MAX_LIST_ROWS: u16 = 15;
+    let theme = theme::active();
+    let rows = palette.rows();
+    let list_h = (rows.len().max(1) as u16).min(MAX_LIST_ROWS);
+    let panel = centered_modal_rect(area, 72, list_h + CHROME_ROWS);
+    let Some(inner) = render_panel_shell(frame, panel, None) else {
+        return;
+    };
+    let muted = Style::default().fg(theme.text_muted);
 
-    let horizontal = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(dialog_width)])
-        .flex(Flex::Center)
-        .split(area);
+    // The query row.
+    let count = format!("{} of {}", palette.filtered.len(), palette.entries.len());
+    let mut spans: Vec<Span> = pill(
+        " : commands ".to_string(),
+        theme.border_focused,
+        theme.ink,
+        true,
+    )
+    .to_vec();
+    spans.push(Span::raw(" "));
+    spans.push(Span::styled("\u{203A} ", Style::default().fg(theme.signal)));
+    let used: usize = spans.iter().map(|span| span.width()).sum();
+    let avail = (inner.width as usize).saturating_sub(used + count.chars().count() + 2);
+    spans.push(Span::styled(
+        super::util::scrolled_input_value(&palette.query, avail),
+        Style::default().fg(theme.text),
+    ));
+    spans.push(Span::styled("\u{258F}", Style::default().fg(theme.text)));
+    let query_row = Rect::new(inner.x, inner.y, inner.width, 1);
+    frame.render_widget(Paragraph::new(Line::from(spans)), query_row);
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(count, muted)).alignment(Alignment::Right)),
+        query_row,
+    );
+    if inner.height < 3 {
+        return;
+    }
+    render_panel_rule(frame, Rect::new(panel.x, inner.y + 2, panel.width, 1));
+    render_panel_edge(
+        frame,
+        panel,
+        false,
+        Line::from(Span::styled(
+            "type filter  \u{2191}/\u{2193} nav  Enter run  Esc cancel",
+            muted,
+        ))
+        .alignment(Alignment::Right),
+    );
 
-    let vertical = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(dialog_height)])
-        .flex(Flex::Center)
-        .split(horizontal[0]);
-
-    let dialog_area = vertical[0];
-    frame.render_widget(Clear, dialog_area);
-
-    let block = Block::default()
-        .title(" Command palette ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().border_focused))
-        .style(Style::default().bg(theme::active().bg));
-
-    let block_inner = block.inner(dialog_area);
-    frame.render_widget(block, dialog_area);
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1), // query input
-            Constraint::Min(0),    // action list
-            Constraint::Length(1), // footer
-        ])
-        .split(block_inner);
-
-    // Query input.
-    let avail = (chunks[0].width as usize).saturating_sub(3); // "> " + cursor
-    let value = super::util::scrolled_input_value(&palette.query, avail);
-    let input_spans = vec![
-        Span::styled("> ", Style::default().fg(theme::active().border_focused)),
-        Span::styled(value, Style::default().fg(theme::active().text)),
-        Span::styled(
-            "\u{2588}",
-            Style::default().fg(theme::active().border_focused),
-        ),
-    ];
-    frame.render_widget(Paragraph::new(Line::from(input_spans)), chunks[0]);
-
-    // Action list, scrolled so the cursor row stays visible.
-    let inner_width = block_inner.width.saturating_sub(2) as usize;
-    let rows = chunks[1].height as usize;
-    let mut lines: Vec<Line> = Vec::new();
-    if palette.filtered.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "No matching action",
-            Style::default().fg(theme::active().text_faint),
-        )));
-    } else {
-        let start = palette.selected.saturating_sub(rows.saturating_sub(1));
-        for (pos, &idx) in palette.filtered.iter().enumerate().skip(start).take(rows) {
-            let label = palette.entries[idx].label;
-            let style = if pos == palette.selected {
-                Style::default()
-                    .fg(theme::active().heading)
-                    .bg(theme::active().surface)
-            } else {
-                Style::default().fg(theme::active().text)
-            };
-            lines.push(Line::from(Span::styled(
-                truncate(label, inner_width),
-                style,
-            )));
+    // The list, from the row below the rule's padding row.
+    let list = Rect::new(
+        inner.x,
+        inner.y + 4,
+        inner.width,
+        inner.height.saturating_sub(4),
+    );
+    if list.height == 0 {
+        return;
+    }
+    if rows.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Span::styled("No matching action", muted)),
+            list,
+        );
+        return;
+    }
+    let visible = list.height as usize;
+    let cursor_row = rows
+        .iter()
+        .position(|row| *row == PaletteRow::Entry(palette.selected))
+        .unwrap_or(0);
+    let start = (cursor_row + 1).saturating_sub(visible);
+    let width = list.width as usize;
+    for (offset, row) in rows.iter().skip(start).take(visible).enumerate() {
+        let line_area = Rect::new(list.x, list.y + offset as u16, list.width, 1);
+        match *row {
+            PaletteRow::Heading(group) => {
+                let name = group.palette_heading();
+                let rule = width.saturating_sub(name.chars().count() + 1);
+                let line = Line::from(vec![
+                    Span::styled(format!("{name} "), muted),
+                    Span::styled(
+                        PANEL_RULE.repeat(rule),
+                        Style::default().fg(theme.overlay_rule),
+                    ),
+                ]);
+                frame.render_widget(Paragraph::new(line), line_area);
+            }
+            PaletteRow::Entry(pos) => {
+                let entry = &palette.entries[palette.filtered[pos]];
+                let on_cursor = pos == palette.selected;
+                let keys_w = entry.keys.chars().count();
+                let label_w = width.saturating_sub(keys_w + 2);
+                let label = truncate(entry.label, label_w);
+                let mut text = Style::default().fg(theme.text);
+                if on_cursor {
+                    text = text.add_modifier(Modifier::BOLD);
+                }
+                let line = Line::from(palette_label_spans(&label, &palette.query, text));
+                frame.render_widget(Paragraph::new(line), line_area);
+                frame.render_widget(
+                    Paragraph::new(Line::from(Span::styled(
+                        entry.keys,
+                        Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+                    )))
+                    .alignment(Alignment::Right),
+                    line_area,
+                );
+                if on_cursor {
+                    let fill = Rect::new(panel.x, line_area.y, panel.width, 1);
+                    super::list::paint_row_cursor(
+                        frame.buffer_mut(),
+                        fill,
+                        super::list::RowCursor::Focused,
+                    );
+                }
+            }
         }
     }
-    frame.render_widget(Paragraph::new(lines), chunks[1]);
+}
 
-    // Footer.
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            "type filter  \u{2191}/\u{2193} nav  Enter run  Esc cancel",
-            Style::default().fg(theme::active().text_muted),
-        ))),
-        chunks[2],
-    );
+/// `label` in `style` with its first character matching the query in the
+/// palette's match style: orange, bold and underlined. The matched character
+/// is where the whole query starts in the label, else the first occurrence
+/// of the query's first character; a label holding neither (it matched on
+/// its keys or search text) has none.
+fn palette_label_spans<'a>(label: &str, query: &str, style: Style) -> Vec<Span<'a>> {
+    let chars: Vec<char> = label.chars().collect();
+    let lower: Vec<char> = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
+    let needle: Vec<char> = query
+        .trim()
+        .chars()
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let hit = needle.first().and_then(|first| {
+        lower
+            .windows(needle.len())
+            .position(|window| window == needle.as_slice())
+            .or_else(|| lower.iter().position(|c| c == first))
+    });
+    let Some(hit) = hit else {
+        return vec![Span::styled(label.to_string(), style)];
+    };
+    let match_style = style
+        .fg(theme::active().signal)
+        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+    vec![
+        Span::styled(chars[..hit].iter().collect::<String>(), style),
+        Span::styled(chars[hit].to_string(), match_style),
+        Span::styled(chars[hit + 1..].iter().collect::<String>(), style),
+    ]
 }
 
 /// Render the conversation (threading) overlay opened with `T` (#0008).
@@ -1673,7 +1657,7 @@ pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame
 /// message, Esc closes. The status glyph mirrors the mail list's precedence
 /// (unread, answered, forwarded, read).
 pub(super) fn render_thread_overlay(overlay: &ThreadOverlay, frame: &mut Frame, area: Rect) {
-    let dialog_width = 76u16.min(area.width.saturating_sub(4));
+    let dialog_width = 78u16.min(area.width.saturating_sub(2));
     let list_len = overlay.messages.len().max(1) as u16;
     let dialog_height = (list_len + 5).min(area.height.saturating_sub(2));
 
@@ -1688,21 +1672,19 @@ pub(super) fn render_thread_overlay(overlay: &ThreadOverlay, frame: &mut Frame, 
         .flex(Flex::Center)
         .split(horizontal[0]);
     let dialog_area = vertical[0];
-    frame.render_widget(Clear, dialog_area);
 
     let title = format!(
         " Conversation ({}): {} ",
         overlay.messages.len(),
         overlay.subject
     );
-    let block = Block::default()
-        .title(truncate(&title, dialog_width.saturating_sub(2) as usize))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().border_focused))
-        .style(Style::default().bg(theme::active().bg));
-    let block_inner = block.inner(dialog_area);
-    frame.render_widget(block, dialog_area);
+    let Some(block_inner) = render_panel_shell(
+        frame,
+        dialog_area,
+        Some(&truncate(&title, dialog_width.saturating_sub(6) as usize)),
+    ) else {
+        return;
+    };
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -1784,14 +1766,7 @@ fn thread_line(entry: &ThreadEntry, cursor: bool, width: usize) -> Line<'static>
 
 pub(super) fn render_persistent_error(error: &PersistentError, frame: &mut Frame, area: Rect) {
     let msg_lines = error.message.lines().count() as u16;
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        50,
-        msg_lines + 6,
-        theme::active().error,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 50, msg_lines + 6) else {
         return;
     };
     let inner_width = inner.width as usize;
@@ -1836,7 +1811,7 @@ pub(super) fn help_sections() -> Vec<(&'static str, Vec<(&'static str, &'static 
 }
 
 pub(super) fn render_help_overlay(app: &mut App, frame: &mut Frame, area: Rect) {
-    let help_width = 50u16.min(area.width.saturating_sub(4));
+    let help_width = 52u16.min(area.width.saturating_sub(2));
     let help_height = 42u16.min(area.height.saturating_sub(2));
 
     let horizontal = Layout::default()
@@ -1852,7 +1827,6 @@ pub(super) fn render_help_overlay(app: &mut App, frame: &mut Frame, area: Rect) 
         .split(horizontal[0]);
 
     let help_area = vertical[0];
-    frame.render_widget(Clear, help_area);
 
     let section_line = |title: &str| -> Line {
         Line::from(Span::styled(
@@ -1931,16 +1905,19 @@ pub(super) fn render_help_overlay(app: &mut App, frame: &mut Frame, area: Rect) 
         " /filter  j/k scroll ".to_string()
     };
 
-    let block = Block::default()
-        .title(" Help ")
-        .title_bottom(Line::from(bottom_title).alignment(Alignment::Center))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().accent))
-        .style(Style::default().bg(theme::active().bg));
-
-    let block_inner = block.inner(help_area);
-    frame.render_widget(block, help_area);
+    let Some(block_inner) = render_panel_shell(frame, help_area, Some("Help")) else {
+        return;
+    };
+    render_panel_edge(
+        frame,
+        help_area,
+        false,
+        Line::from(Span::styled(
+            bottom_title,
+            Style::default().fg(theme::active().text_muted),
+        ))
+        .alignment(Alignment::Center),
+    );
 
     let content_area = if filter_bar_height > 0 && block_inner.height >= 2 {
         let chunks = Layout::default()

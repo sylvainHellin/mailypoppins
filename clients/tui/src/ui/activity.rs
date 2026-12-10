@@ -1,16 +1,19 @@
 use ratatui::layout::{Alignment, Constraint, Direction, Flex, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::super::app::{ActivityLevelFilter, App, StatusLevel};
 use super::super::theme;
+use super::widgets::{render_panel_edge, render_panel_shell};
 
 pub(super) fn render_activity_overlay(app: &mut App, frame: &mut Frame, area: Rect) {
-    let overlay_width = (area.width * 8 / 10)
-        .max(40)
-        .min(area.width.saturating_sub(4));
+    // Two columns wider than the frame it had, so the panel's padding leaves
+    // the content its width.
+    let overlay_width = (area.width * 8 / 10 + 2)
+        .max(42)
+        .min(area.width.saturating_sub(2));
     let overlay_height = (area.height * 80 / 100)
         .max(12)
         .min(area.height.saturating_sub(2));
@@ -28,12 +31,6 @@ pub(super) fn render_activity_overlay(app: &mut App, frame: &mut Frame, area: Re
         .split(horizontal[0]);
 
     let overlay_area = vertical[0];
-
-    frame.render_widget(Clear, area);
-    frame.render_widget(
-        Block::default().style(Style::default().bg(theme::active().bg)),
-        area,
-    );
 
     // Build filtered entries: at or above the chosen level, then the text filter
     let filter = app.activity_filter.to_lowercase();
@@ -56,22 +53,28 @@ pub(super) fn render_activity_overlay(app: &mut App, frame: &mut Frame, area: Re
     } else if total == 0 {
         " /filter  l level  Esc: close ".to_string()
     } else {
-        // 61 cells: an 80-column terminal leaves 62 inside the overlay's border.
+        // 61 cells: an 80-column terminal leaves 62 inside the panel's padding.
         " j/k line  d/u page  gg/G ends  /filter  l level  Esc: close ".to_string()
     };
 
-    let border_color = theme::active().accent_alt;
-    let block = Block::default()
-        .title(format!(" Activity Log ({total}) "))
-        .title(Line::from(format!(" Level: {} ", level.label())).alignment(Alignment::Right))
-        .title_bottom(Line::from(bottom_title).alignment(Alignment::Center))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(border_color))
-        .style(Style::default().bg(theme::active().bg));
-
-    let inner = block.inner(overlay_area);
-    frame.render_widget(block, overlay_area);
+    let title = format!("Activity Log ({total})");
+    let Some(inner) = render_panel_shell(frame, overlay_area, Some(&title)) else {
+        return;
+    };
+    let muted = Style::default().fg(theme::active().text_muted);
+    render_panel_edge(
+        frame,
+        overlay_area,
+        true,
+        Line::from(Span::styled(format!("Level: {}", level.label()), muted))
+            .alignment(Alignment::Right),
+    );
+    render_panel_edge(
+        frame,
+        overlay_area,
+        false,
+        Line::from(Span::styled(bottom_title, muted)).alignment(Alignment::Center),
+    );
 
     // Filter bar
     let show_filter_bar = app.activity_filter_active || !app.activity_filter.is_empty();
@@ -338,10 +341,12 @@ mod tests {
 
         let text = overlay_text_at(&mut app, 80, 24);
         let lines: Vec<&str> = text.lines().collect();
-        let title = lines.iter().find(|l| l.contains('\u{256d}')).unwrap();
-        let footer = lines.iter().find(|l| l.contains('\u{2570}')).unwrap();
+        // The panel's top and bottom padding rows, where the frame's titles
+        // sat.
+        let title = lines.iter().find(|l| l.contains("Activity Log")).unwrap();
+        let footer = lines.iter().find(|l| l.contains("Esc: close")).unwrap();
         assert!(title.contains(" Activity Log (2) "), "{text}");
-        assert!(title.contains(" Level: warnings and errors "), "{text}");
+        assert!(title.contains("Level: warnings and errors"), "{text}");
         for key in ["j/k ", "d/u ", "gg/G ", "/filter", "l level", "Esc: close "] {
             assert!(footer.contains(key), "{key} cut from the footer: {footer}");
         }

@@ -3993,7 +3993,8 @@ pub(super) fn refresh_mailbox_picker_filter(picker: &mut MailboxPicker) {
 /// (#0100). Each entry's section, label and keys are scored with
 /// [`command_score`], the desktop palette's scorer, and the matches are listed
 /// best first (ties keep catalogue order), so a query and Enter run the same
-/// action in both clients.
+/// action in both clients, then gathered under their groups. An empty query
+/// lists the catalogue in `KEYMAP` order, which runs section by section.
 pub(super) fn refresh_palette_filter(palette: &mut CommandPalette) {
     if palette.query.is_empty() {
         palette.filtered = (0..palette.entries.len()).collect();
@@ -4009,7 +4010,21 @@ pub(super) fn refresh_palette_filter(palette: &mut CommandPalette) {
         .collect();
     // A stable sort, so equal scores keep catalogue order, as cmdk's does.
     scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-    palette.filtered = scored.into_iter().map(|(i, _)| i).collect();
+    let mut ranked: Vec<usize> = scored.into_iter().map(|(i, _)| i).collect();
+    // The matches under their groups (PERSO-429): the groups in the order of
+    // their best match, each group's matches best first (a stable sort), so
+    // the best match still opens the list and Enter runs what the desktop
+    // palette runs.
+    let mut groups: Vec<super::KeyCtx> = Vec::new();
+    for &i in &ranked {
+        let group = palette.entries[i].group;
+        if !groups.contains(&group) {
+            groups.push(group);
+        }
+    }
+    let entries = &palette.entries;
+    ranked.sort_by_key(|&i| groups.iter().position(|&g| g == entries[i].group));
+    palette.filtered = ranked;
     palette.selected = 0;
 }
 
@@ -4281,7 +4296,7 @@ fn refresh_browser_entries(picker: &mut DirPicker) {
 mod tests {
     use super::super::PersistentError;
     use super::*;
-    use crate::app::{AttachmentPicker, EntryKey};
+    use crate::app::{AttachmentPicker, EntryKey, KeyCtx};
     use std::path::PathBuf;
 
     /// A `MessageRef` derived from the subject, so the same fixture email
@@ -5585,6 +5600,107 @@ mod tests {
             matches!(app.overlay, Overlay::Palette(_)),
             "Ctrl+p opens it too"
         );
+    }
+
+    /// The palette's list as headings and entries (PERSO-429): every listed
+    /// entry once, under the heading of its own group, and each group headed
+    /// exactly once. Returns the headings in list order.
+    fn palette_headings_checked(palette: &CommandPalette) -> Vec<KeyCtx> {
+        use crate::app::PaletteRow;
+        let mut headings = Vec::new();
+        let mut current = None;
+        let mut listed = Vec::new();
+        for row in palette.rows() {
+            match row {
+                PaletteRow::Heading(group) => {
+                    assert!(
+                        !headings.contains(&group),
+                        "{group:?} is headed twice: {:?}",
+                        palette.rows()
+                    );
+                    headings.push(group);
+                    current = Some(group);
+                }
+                PaletteRow::Entry(pos) => {
+                    let entry = &palette.entries[palette.filtered[pos]];
+                    assert_eq!(
+                        Some(entry.group),
+                        current,
+                        "{:?} sits under the wrong heading",
+                        entry.label
+                    );
+                    listed.push(pos);
+                }
+            }
+        }
+        assert_eq!(
+            listed,
+            (0..palette.filtered.len()).collect::<Vec<_>>(),
+            "every match listed once, in cursor order"
+        );
+        headings
+    }
+
+    /// An empty query lists the whole catalogue under one heading per group
+    /// its entries come from (PERSO-429, question 2 option A).
+    #[test]
+    fn command_palette_groups_the_whole_catalogue_under_headings() {
+        let mut app = app_with_emails(sample());
+        app.handle_key(KeyEvent::from(KeyCode::Char(':')));
+        let Overlay::Palette(palette) = &app.overlay else {
+            panic!("`:` should open the palette");
+        };
+        let headings = palette_headings_checked(palette);
+        let groups: HashSet<KeyCtx> = palette.entries.iter().map(|e| e.group).collect();
+        assert_eq!(headings.len(), groups.len(), "one heading per group");
+        assert!(
+            headings.len() >= 3,
+            "the catalogue spans groups: {headings:?}"
+        );
+        assert_eq!(palette.selected, 0);
+    }
+
+    /// A query that matches no entry of some groups drops their headings,
+    /// keeps one for each group with a match, and leaves the cursor on the
+    /// best match, which Enter runs as before the groups.
+    #[test]
+    fn command_palette_keeps_a_heading_only_for_groups_with_matches() {
+        let mut app = app_with_emails(sample());
+        app.handle_key(KeyEvent::from(KeyCode::Char(':')));
+        for c in "move".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        let Overlay::Palette(palette) = &app.overlay else {
+            panic!("the palette stays open while typing");
+        };
+        let headings = palette_headings_checked(palette);
+        let matched: HashSet<KeyCtx> = palette
+            .filtered
+            .iter()
+            .map(|&i| palette.entries[i].group)
+            .collect();
+        let all: HashSet<KeyCtx> = palette.entries.iter().map(|e| e.group).collect();
+        assert_eq!(headings.iter().copied().collect::<HashSet<_>>(), matched);
+        assert!(
+            matched.len() < all.len(),
+            "the query empties some groups: {matched:?}"
+        );
+        let best = palette
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (i, command_score(&e.search, &palette.query)))
+            .fold(
+                (usize::MAX, 0.0),
+                |acc, (i, s)| if s > acc.1 { (i, s) } else { acc },
+            )
+            .0;
+        assert_eq!(
+            palette.filtered.first(),
+            Some(&best),
+            "the best match first"
+        );
+        assert_eq!(palette.selected, 0);
     }
 
     /// A family leader typed into the palette is literal text (it filters, it

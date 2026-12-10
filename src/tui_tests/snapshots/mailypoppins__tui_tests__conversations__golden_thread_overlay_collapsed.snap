@@ -18,17 +18,17 @@ expression: frame
 12 |╭  Inbox  ─────────────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
 14 |│ older ──────────────────────────────── │ │                                                                           │
-15 |│▎ Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ │                                                                           │
-16 |│   Bot             Wo╭ Conversation (4): Re: Frage zum Bericht ─────────────────────────────────╮                     │
-17 |│                     │   2024-01-01  Ivana Petrova  [inbox]                                    │                     │
-18 |│                     │    2024-01-02  Alice Martin  [sent]                                      │                     │
-19 |│                     │▸  2024-01-03  Ivana Petrova  [inbox]                                    │                     │
-20 |│                     │    2024-01-04  Alice Martin  [sent]                                      │                     │
-21 |│                     │                                                                          │                     │
-22 |│                     │                                                                          │                     │
-23 |│                     │j/k nav  Enter open  Esc close                                            │                     │
-24 |│                     ╰──────────────────────────────────────────────────────────────────────────╯                     │
-25 |│                                        │ │                                                                           │
+15 |│▎ Alice Martin… 4                                                                                                    │
+16 |│   Bot                 Conversation (4): Re: Frage zum Bericht                                                      │
+17 |│                         2024-01-01  Ivana Petrova  [inbox]                                                          │
+18 |│                          2024-01-02  Alice Martin  [sent]                                                            │
+19 |│                      ▸  2024-01-03  Ivana Petrova  [inbox]                                                          │
+20 |│                          2024-01-04  Alice Martin  [sent]                                                            │
+21 |│                                                                                                                      │
+22 |│                                                                                                                      │
+23 |│                      j/k nav  Enter open  Esc close                                                                  │
+24 |│                                                                                                                      │
+25 |│                                                                                                                      │
 26 |│                                        │ │                                                                           │
 27 |│                                        │ │                                                                           │
 28 |╰─────────────────────────────────── 1/2 ╯ │                                                                           │
@@ -48,6 +48,7 @@ expression: frame
 04 |bold@4..9 bold@45..66
 06 |bold@45..58
 12 |bold@3..10
-15 |bg:surface@1..4 bg:surface+bold@4..17 bg:surface@17..41
+15 |bg:surface@1..4 bg:surface+bold@4..17 bg:surface@17..19
+16 |bold@24..65
 17 |bold@26..61
 19 |bg:surface@26..61

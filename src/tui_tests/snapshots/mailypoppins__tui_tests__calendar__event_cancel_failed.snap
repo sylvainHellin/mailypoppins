@@ -16,20 +16,20 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 10 |│                 [evoqs/Calendar]       │ │ Attendees   Sylvain <sylvain@example.org>  accepted                       │
 11 |│   10:30-12:00 ? PhD Kolloquium         │ │             Ada <ada@example.org>  tentative                              │
 12 |│                 [perso/Invitations]  … │ │               proposes Mon 2026-08-03 11:00-12:00                         │
-13 |│                                        │ │ Response    ✓ accepted                                                    │
-14 |│ Wed 2026-08-05              ╭──────────────────────────────────────────────────────────╮ar/item/ev-handover          │
-15 |│   all day       Sommerfest  │Cancel the meeting?                                       │                             │
-16 |│                 [evoqs/Holid│                                                          │                             │
-17 |│                             │Baustellenübergabe                                        │                             │
-18 |│ Thu 2026-08-06              │The server sends its 2 attendees the cancellation.        │                             │
-19 |│   all day       Sommerfest  │Comment: Verschoben▏                                      │                             │
-20 |│                 [evoqs/Holid│                                                          │                             │
-21 |│   10:00-11:00 ? Jour fixe   │The daemon restarted before it was confirmed; confirming  │                             │
-22 |│                 [evoqs/Calen│again is safe, and counts as done if it went through      │                             │
-23 |│                             │                                                          │                             │
-24 |│ Fri 2026-08-07              │  Enter cancel the meeting · Esc keep it                  │                             │
-25 |│   14:00-15:00 ✓ Abgesagter T╰──────────────────────────────────────────────────────────╯                             │
-26 |│                 [evoqs/Calendar]       │ │                                                                           │
+13 |│                                                                                                                      │
+14 |│ Wed 2026-08-05                                                                             item/ev-handover          │
+15 |│   all day       Sommerfes    Cancel the meeting?                                                                     │
+16 |│                 [evoqs/Ho                                                                                            │
+17 |│                              Baustellenübergabe                                                                      │
+18 |│ Thu 2026-08-06               The server sends its 2 attendees the cancellation.                                      │
+19 |│   all day       Sommerfes    Comment: Verschoben▏                                                                    │
+20 |│                 [evoqs/Ho                                                                                            │
+21 |│   10:00-11:00 ? Jour fixe    The daemon restarted before it was confirmed; confirming                                │
+22 |│                 [evoqs/Ca    again is safe, and counts as done if it went through                                    │
+23 |│                                                                                                                      │
+24 |│ Fri 2026-08-07                 Enter cancel the meeting · Esc keep it                                                │
+25 |│   14:00-15:00 ✓ Abgesagte                                                                                            │
+26 |│                 [evoqs/Ca                                                                                            │
 27 |│                                        │ │                                                                           │
 28 |│                                        │ │                                                                           │
 29 |│                                        │ │                                                                           │
@@ -57,5 +57,5 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 21 |fg:error@31..87
 22 |fg:error@31..83
 24 |bold@2..16
-25 |strike@3..30
-26 |strike@3..18 strike@34..40
+25 |strike@3..27
+26 |strike@3..18

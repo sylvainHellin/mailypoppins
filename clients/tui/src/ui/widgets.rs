@@ -40,35 +40,89 @@ pub(super) fn dim_background(frame: &mut Frame, area: Rect) {
     }
 }
 
-/// Clear `area`, draw a rounded bordered block filled with `bg`, and return
-/// the inner content `Rect`. Returns `None` when the area is too small to
-/// hold a border. The caller supplies `border_color`/`bg` from the theme so
-/// each overlay keeps its distinguishing accent (warning/error/success/...).
+/// Columns of padding on each side of an overlay panel, inside its fill.
+pub(super) const PANEL_PAD_X: u16 = 2;
+
+/// The box-drawing line a rule on an overlay panel is drawn with.
+pub(super) const PANEL_RULE: &str = "\u{2500}";
+
+/// Draw an overlay panel of the cards design (PERSO-429) on `area` and
+/// return its content `Rect`: a square panel filled with `panel_bg`, no line
+/// frame, 2 columns of padding on each side and a padding row above and
+/// below the content. A margin of 2 columns and 1 row around it is cleared
+/// to the canvas `bg`, so no dimmed backdrop text touches its edge. `title`,
+/// when given, is a pill of the focus colour in the top padding row, where
+/// the frame's title sat. Returns `None` when the area is too small to hold
+/// the padding.
 pub(super) fn render_panel_shell(
     frame: &mut Frame,
     area: Rect,
-    border_color: Color,
-    bg: Color,
+    title: Option<&str>,
 ) -> Option<Rect> {
-    if area.width < 2 || area.height < 2 {
+    if area.width < 2 * PANEL_PAD_X + 1 || area.height < 3 {
         return None;
     }
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(border_color))
-        .style(Style::default().bg(bg));
-    let inner = block.inner(area);
-    frame.render_widget(Clear, area);
-    frame.render_widget(block, area);
+    let theme = super::super::theme::active();
+    let margin = Rect::new(
+        area.x.saturating_sub(PANEL_PAD_X),
+        area.y.saturating_sub(1),
+        area.width + 2 * PANEL_PAD_X,
+        area.height + 2,
+    )
+    .intersection(frame.area());
+    frame.render_widget(Clear, margin);
+    frame
+        .buffer_mut()
+        .set_style(margin, Style::default().bg(theme.bg));
+    frame
+        .buffer_mut()
+        .set_style(area, Style::default().fg(theme.text).bg(theme.panel_bg));
+    let inner = Rect::new(
+        area.x + PANEL_PAD_X,
+        area.y + 1,
+        area.width - 2 * PANEL_PAD_X,
+        area.height - 2,
+    );
+    if let Some(title) = title {
+        let name = title.trim();
+        if !name.is_empty() {
+            let line = Line::from(
+                pill(format!(" {name} "), theme.border_focused, theme.ink, true).to_vec(),
+            );
+            render_panel_edge(frame, area, true, line);
+        }
+    }
     Some(inner)
 }
 
+/// Draw `line` in the top (`top`) or bottom padding row of the panel
+/// `panel`, between its side paddings and with the line's own alignment:
+/// the place a frame's top or bottom title had.
+pub(super) fn render_panel_edge(frame: &mut Frame, panel: Rect, top: bool, line: Line<'_>) {
+    if panel.width <= 2 * PANEL_PAD_X || panel.height == 0 {
+        return;
+    }
+    let y = if top { panel.y } else { panel.bottom() - 1 };
+    let row = Rect::new(panel.x + PANEL_PAD_X, y, panel.width - 2 * PANEL_PAD_X, 1);
+    frame.render_widget(Paragraph::new(line), row);
+}
+
+/// A full-width rule in `overlay_rule` on `row`, the line between parts of
+/// an overlay panel where a frame drew an inner border.
+pub(super) fn render_panel_rule(frame: &mut Frame, row: Rect) {
+    let theme = super::super::theme::active();
+    let rule = PANEL_RULE.repeat(row.width as usize);
+    frame
+        .buffer_mut()
+        .set_string(row.x, row.y, rule, Style::default().fg(theme.overlay_rule));
+}
+
 /// Centered popup rect of at most `popup_w` x `popup_h`, clamped to fit
-/// `area` with a small margin. Mirrors the `Flex::Center` +
-/// `.min(area.width - 4)` dance the overlays used inline.
+/// `area` with a margin of 1 column and 1 row on each side. On a narrow
+/// screen the panel thus keeps the content width a line frame had inside a
+/// 2-column margin, its side padding taking the place of the frame's lines.
 pub(super) fn centered_modal_rect(area: Rect, popup_w: u16, popup_h: u16) -> Rect {
-    let popup_w = popup_w.min(area.width.saturating_sub(4));
+    let popup_w = popup_w.min(area.width.saturating_sub(2));
     let popup_h = popup_h.min(area.height.saturating_sub(2));
 
     let horizontal = Layout::default()
@@ -84,18 +138,18 @@ pub(super) fn centered_modal_rect(area: Rect, popup_w: u16, popup_h: u16) -> Rec
     vertical[0]
 }
 
-/// Compute a centered popup, then draw its shell. Returns the popup rect and
-/// its inner content rect (or `None` if it could not be drawn).
+/// Compute a centered popup, then draw its panel. `popup_w` x `popup_h` is
+/// the size the popup had in its line frame: the panel is two columns wider,
+/// so its padding leaves the content the width the frame left it. Returns the
+/// panel rect and its content rect (or `None` if it could not be drawn).
 pub(super) fn render_modal_shell(
     frame: &mut Frame,
     area: Rect,
     popup_w: u16,
     popup_h: u16,
-    border_color: Color,
-    bg: Color,
 ) -> Option<(Rect, Rect)> {
-    let popup = centered_modal_rect(area, popup_w, popup_h);
-    let inner = render_panel_shell(frame, popup, border_color, bg)?;
+    let popup = centered_modal_rect(area, popup_w.saturating_add(2), popup_h);
+    let inner = render_panel_shell(frame, popup, None)?;
     Some((popup, inner))
 }
 

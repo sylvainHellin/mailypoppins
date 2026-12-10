@@ -19,15 +19,15 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 13 |│                                        │ │                                                                           │
 14 |│ this week ──────────────────────────── │ │   󰃭 Invitation                                                            │
 15 |│▎ Planung Muller  Einla… 󰃭        Tue │ │   Bauprojekt Ubergabe                                                     │
-16 |│   Anna Weber      Re: Statu…       Mon │ │   When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00           │
-17 |│ last week ───────────────────────╭────────────────────────────────────────────────╮                                  │
-18 |│  scanner@exampl… Scan 20…      │Switch account                         esc close│                                  │
-19 |│   TUM Newsletter  Wochenrüc…    2│1  work  current                                │                                  │
-20 |│   buchhaltung@ex… Rechnun…     2│2  home  ●                                      │synced to Exchange (no Graph in   │
-21 |│                                  │3  club                                         │                                  │
-22 |│                                  │j/k nav  1-9 jump  Enter switch  Esc cancel     │                                  │
-23 |│                                  ╰────────────────────────────────────────────────╯                                  │
-24 |│                                        │ │ Hallo Sylvain,                                                            │
+16 |│   Anna Weber      Re: Statu…                                                          08-03T10:30:00+02:00           │
+17 |│ last week ────────────────────                                                                                       │
+18 |│  scanner@exampl… Scan 20…       Switch account                         esc close                                   │
+19 |│   TUM Newsletter  Wochenrüc…      1  work  current                                                                   │
+20 |│   buchhaltung@ex… Rechnun…       2  home  ●                                          ced to Exchange (no Graph in   │
+21 |│                                   3  club                                                                            │
+22 |│                                   j/k nav  1-9 jump  Enter switch  Esc cancel                                        │
+23 |│                                                                                                                      │
+24 |│                                                                                                                      │
 25 |│                                        │ │                                                                           │
 26 |│                                        │ │ anbei der Plan für die Übergabe.                                          │
 27 |│                                        │ │                                                                           │
@@ -50,6 +50,5 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 12 |bold@3..10 bold@12..13
 14 |bold@47..59
 15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@47..66
-16 |bold@47..53
 18 |bold@4..19 bold@36..50 bold@74..84
 20 |bg:surface@39..43

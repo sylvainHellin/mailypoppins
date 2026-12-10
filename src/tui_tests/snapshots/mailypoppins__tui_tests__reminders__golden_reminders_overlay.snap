@@ -18,17 +18,17 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 12 |│                 [perso/Invitations]  … │ │               proposes Mon 2026-08-03 11:00-12:00                         │
 13 |│                                        │ │ Response    ✓ accepted                                                    │
 14 |│ Wed 2026-08-05                         │ │ Link        https://outlook.office.com/calendar/item/ev-handover          │
-15 |│   all day       Sommerfest             │ │                                                                           │
-16 |│                 [evoqs╭──────────────────────────────────────────────────────────────────────╮                       │
-17 |│                       │◷ Reminders                                                           │                       │
-18 |│ Thu 2026-08-06        │                                                                      │                       │
-19 |│   all day       Sommer│▶ LOC Day, all day Thu 6 Aug, Room 2.14                               │                       │
-20 |│                 [evoqs│    evoqs                                                             │                       │
-21 |│   10:00-11:00 ? Jour f│  Holiday, all day Fri 7 Aug, Room 2.14                               │                       │
-22 |│                 [evoqs│    evoqs                                                             │                       │
-23 |│                       │  s snooze 5 min · d dismiss · Enter open · Esc close                 │                       │
-24 |│ Fri 2026-08-07        ╰──────────────────────────────────────────────────────────────────────╯                       │
-25 |│   14:00-15:00 ✓ Abgesagter Termin (ca… │ │                                                                           │
+15 |│   all day       Som                                                                                                  │
+16 |│                 [ev                                                                                                  │
+17 |│                        ◷ Reminders                                                                                   │
+18 |│ Thu 2026-08-06                                                                                                       │
+19 |│   all day       Som    ▶ LOC Day, all day Thu 6 Aug, Room 2.14                                                       │
+20 |│                 [ev        evoqs                                                                                     │
+21 |│   10:00-11:00 ? Jou      Holiday, all day Fri 7 Aug, Room 2.14                                                       │
+22 |│                 [ev        evoqs                                                                                     │
+23 |│                          s snooze 5 min · d dismiss · Enter open · Esc close                                         │
+24 |│ Fri 2026-08-07                                                                                                       │
+25 |│   14:00-15:00 ✓ Abg                                                                                                  │
 26 |│                 [evoqs/Calendar]       │ │                                                                           │
 27 |│                                        │ │                                                                           │
 28 |│                                        │ │                                                                           │
@@ -55,5 +55,5 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 18 |bold@2..16
 19 |bold@25..64
 24 |bold@2..16
-25 |strike@3..40
+25 |strike@3..21
 26 |strike@3..18 strike@34..40

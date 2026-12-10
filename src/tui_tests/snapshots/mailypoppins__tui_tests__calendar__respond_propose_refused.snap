@@ -15,22 +15,22 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 09 |│   10:00-11:00 ? Jour fixe              │ │ Organizer   planung@example.org                                           │
 10 |│                 [evoqs/Calendar]       │ │ Attendees   Sylvain <sylvain@example.org>  accepted                       │
 11 |│   10:30-12:00 ? PhD Kolloquium         │ │             Ada <ada@example.org>  tentative                              │
-12 |│                 [perso/Invitations]  … │ │               proposes Mon 2026-08-03 11:00-12:00                         │
-13 |│                             ╭──────────────────────────────────────────────────────────╮                             │
-14 |│ Wed 2026-08-05              │Jour fixe                                                 │ar/item/ev-handover          │
-15 |│   all day       Sommerfest  │                                                          │                             │
-16 |│                 [evoqs/Holid│  Accept                                                  │                             │
-17 |│                             │  Tentative                                               │                             │
-18 |│ Thu 2026-08-06              │▶ Decline                                                 │                             │
-19 |│   all day       Sommerfest  │  Comment: (none)                                         │                             │
-20 |│                 [evoqs/Holid│  Propose: 2026-08-04T14:00                               │                             │
-21 |│   10:00-11:00 ? Jour fixe   │  Until:   (the event's length)                           │                             │
-22 |│                 [evoqs/Calen│  Send response: [ ] no                                   │                             │
-23 |│                             │  A proposed time needs Send response on                  │                             │
-24 |│ Fri 2026-08-07              │                                                          │                             │
-25 |│   14:00-15:00 ✓ Abgesagter T│  Enter answer · Tab next · Space toggle · Esc cancel     │                             │
-26 |│                 [evoqs/Calen╰──────────────────────────────────────────────────────────╯                             │
-27 |│                                        │ │                                                                           │
+12 |│                 [perso/In                                                                  0                         │
+13 |│                                                                                                                      │
+14 |│ Wed 2026-08-05               Jour fixe                                                     item/ev-handover          │
+15 |│   all day       Sommerfes                                                                                            │
+16 |│                 [evoqs/Ho      Accept                                                                                │
+17 |│                                Tentative                                                                             │
+18 |│ Thu 2026-08-06               ▶ Decline                                                                               │
+19 |│   all day       Sommerfes      Comment: (none)                                                                       │
+20 |│                 [evoqs/Ho      Propose: 2026-08-04T14:00                                                             │
+21 |│   10:00-11:00 ? Jour fixe      Until:   (the event's length)                                                         │
+22 |│                 [evoqs/Ca      Send response: [ ] no                                                                 │
+23 |│                                A proposed time needs Send response on                                                │
+24 |│ Fri 2026-08-07                                                                                                       │
+25 |│   14:00-15:00 ✓ Abgesagte      Enter answer · Tab next · Space toggle · Esc cancel                                   │
+26 |│                 [evoqs/Ca                                                                                            │
+27 |│                                                                                                                      │
 28 |│                                        │ │                                                                           │
 29 |│                                        │ │                                                                           │
 30 |│                                        │ │                                                                           │
@@ -55,5 +55,5 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 22 |bold@31..54
 23 |fg:error@31..71
 24 |bold@2..16
-25 |strike@3..30
+25 |strike@3..27
 26 |strike@3..18

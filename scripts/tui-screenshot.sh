@@ -12,8 +12,9 @@
 # MP_TUI_SCREENSHOT_ROWS the height in rows (the website's is 50),
 # MP_TUI_SCREENSHOT_FRAME another frame than the mail view (contacts,
 # calendar, calendar-week, conversation for the mail view in an open
-# conversation, or leader and contacts-leader for the mail and the contacts
-# view with the g leader pending).
+# conversation, palette for the command palette with a query typed, help
+# for the help overlay, or leader and contacts-leader for the mail and the
+# contacts view with the g leader pending).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 out="${1:-website/public/tui-screenshot.png}"

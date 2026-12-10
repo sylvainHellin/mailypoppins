@@ -12,29 +12,29 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |│ ▎               [evoqs/Calendar]  @ R… │ │ When        Mon 2026-08-03 09:00-10:00                                    │
 07 |│                                        │ │ Where       Raum 2.14                                                     │
 08 |│ Tue 2026-08-04  (today)                │ │ Calendar    evoqs/Calendar                                                │
-09 |│   10:00-11:00 ? Jour fixe              │ │ Organizer   planung@example.org                                           │
-10 |│                 [evoqs╭──────────────────────────────────────────────────────────────────────╮                       │
-11 |│   10:30-12:00 ? PhD Ko│Edit event                                                            │                       │
-12 |│                 [perso│                                                                      │                       │
-13 |│                       │  Calendar     evoqs/Calendar                                         │                       │
-14 |│ Wed 2026-08-05        │  Title        Baustellenübergabe                                     │m/ev-handover          │
-15 |│   all day       Sommer│  All day      [ ]                                                    │                       │
-16 |│                 [evoqs│  Date         2026-08-03                                             │                       │
-17 |│                       │  Start        10:00                                                  │                       │
-18 |│ Thu 2026-08-06        │  End          11:00▏                                                 │                       │
-19 |│   all day       Sommer│  Location     Raum 2.14                                              │                       │
-20 |│                 [evoqs│  Attendees    sylvain@example.org, ada@example.org                   │                       │
-21 |│   10:00-11:00 ? Jour f│  Optional                                                            │                       │
-22 |│                 [evoqs│  Rooms                                                               │                       │
-23 |│                       │  Teams        [ ]                                                    │                       │
-24 |│ Fri 2026-08-07        │  Reminder     none                                                   │                       │
-25 |│   14:00-15:00 ✓ Abgesa│  Show as      ‹ Busy ›                                               │                       │
-26 |│                 [evoqs│  Description  Bitte Helm mitbringen.                                 │                       │
-27 |│                       │                                                                      │                       │
-28 |│                       │  Times in Europe/Berlin                                              │                       │
-29 |│                       │  Enter save · Tab next · Space toggle · ←/→ choose · Esc cancel      │                       │
-30 |│                       ╰──────────────────────────────────────────────────────────────────────╯                       │
-31 |│                                        │ │                                                                           │
+09 |│   10:00-11:00 ? Jou                                                                                                  │
+10 |│                 [ev                                                                                                  │
+11 |│   10:30-12:00 ? PhD    Edit event                                                                                    │
+12 |│                 [pe                                                                                                  │
+13 |│                          Calendar     evoqs/Calendar                                                                 │
+14 |│ Wed 2026-08-05           Title        Baustellenübergabe                                         v-handover          │
+15 |│   all day       Som      All day      [ ]                                                                            │
+16 |│                 [ev      Date         2026-08-03                                                                     │
+17 |│                          Start        10:00                                                                          │
+18 |│ Thu 2026-08-06           End          11:00▏                                                                         │
+19 |│   all day       Som      Location     Raum 2.14                                                                      │
+20 |│                 [ev      Attendees    sylvain@example.org, ada@example.org                                           │
+21 |│   10:00-11:00 ? Jou      Optional                                                                                    │
+22 |│                 [ev      Rooms                                                                                       │
+23 |│                          Teams        [ ]                                                                            │
+24 |│ Fri 2026-08-07           Reminder     none                                                                           │
+25 |│   14:00-15:00 ✓ Abg      Show as      ‹ Busy ›                                                                       │
+26 |│                 [ev      Description  Bitte Helm mitbringen.                                                         │
+27 |│                                                                                                                      │
+28 |│                          Times in Europe/Berlin                                                                      │
+29 |│                          Enter save · Tab next · Space toggle · ←/→ choose · Esc cancel                              │
+30 |│                                                                                                                      │
+31 |│                                                                                                                      │
 32 |│                                        │ │                                                                           │
 33 |│                                        │ │                                                                           │
 34 |│                                        │ │                                                                           │
@@ -54,5 +54,5 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 14 |bold@2..16
 18 |bold@2..16 bold@25..46
 24 |bold@2..16
-25 |strike@3..24
+25 |strike@3..21
 26 |strike@3..18

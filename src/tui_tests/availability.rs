@@ -147,10 +147,10 @@ fn golden_calendar_event_form_availability() {
     );
 }
 
-/// The name column of a row as the frame shows it after the form's left
-/// border: the indent and the 13-wide label column.
+/// The name column of a row as the frame shows it inside the form's
+/// panel: the indent and the 13-wide label column.
 fn name(name: &str) -> String {
-    format!("\u{2502}  {name:<13}")
+    format!("  {name:<13}")
 }
 
 /// The 52 cells of the row `who` names (two per half hour from 07:00).
@@ -161,7 +161,9 @@ fn track(frame: &str, who: &str) -> String {
         .find(|line| line.contains(&prefix))
         .unwrap_or_else(|| panic!("no row for {who:?} in\n{frame}"));
     let at = line.find(&prefix).unwrap() + prefix.len();
-    line[at..].chars().take(52).collect()
+    // The snapshot trims a line's trailing blanks, and on a narrow screen
+    // the row's last free cell and the panel's padding end the line.
+    format!("{:<52}", line[at..].chars().take(52).collect::<String>())
 }
 
 /// The 52 cells of the line marking the chosen time and the event's own
@@ -937,7 +939,7 @@ fn a_long_refusal_is_cut_with_an_ellipsis() {
         .find(|line| line.contains("unavailable: "))
         .unwrap_or_else(|| panic!("no refusal in\n{frame}"));
     assert!(
-        line.contains("unavailable: The free/busy query failed: the server an\u{2026}\u{2502}"),
+        line.contains("unavailable: The free/busy query failed: the server an\u{2026}  "),
         "{line}"
     );
 }

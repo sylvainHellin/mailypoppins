@@ -14,6 +14,8 @@ mod headers;
 mod list;
 #[cfg(test)]
 mod list_window_tests;
+#[cfg(test)]
+mod overlay_tests;
 mod overlays;
 pub mod preview;
 mod reminders;
@@ -387,12 +389,14 @@ fn render_overlays(app: &mut App, frame: &mut Frame, area: ratatui::layout::Rect
     }
 }
 
-/// Draw the which-key popup for the pending family leader (#0092).
+/// Draw the which-key popup for the pending family leader (#0092): a small
+/// overlay panel anchored above the status line, centred, its keys in the
+/// focus colour (PERSO-429).
 fn render_prefix_popup(app: &App, frame: &mut Frame, area: ratatui::layout::Rect) {
-    use ratatui::layout::{Constraint, Direction, Flex, Layout};
+    use ratatui::layout::Rect;
     use ratatui::style::{Modifier, Style};
     use ratatui::text::{Line, Span};
-    use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+    use ratatui::widgets::Paragraph;
 
     let Some(p) = app.pending_prefix() else {
         return;
@@ -414,43 +418,33 @@ fn render_prefix_popup(app: &App, frame: &mut Frame, area: ratatui::layout::Rect
         .map(|(k, d)| key_w.max(k.chars().count()) + 2 + d.chars().count())
         .max()
         .unwrap_or(12);
-    let title = format!(" {} ", App::prefix_family_name(p));
+    let title = App::prefix_family_name(p);
 
-    let width = ((inner_w as u16) + 4)
-        .max(title.chars().count() as u16 + 4)
+    let pad = 2 * widgets::PANEL_PAD_X;
+    let width = (inner_w as u16 + pad)
+        .max(title.chars().count() as u16 + 2 + pad)
         .min(area.width.saturating_sub(2));
-    let height = (rows.len() as u16 + 2).min(area.height.saturating_sub(2));
-
-    let horizontal = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(width)])
-        .flex(Flex::Center)
-        .split(area);
-    let vertical = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(height)])
-        .flex(Flex::Center)
-        .split(horizontal[0]);
-    let popup = vertical[0];
-    frame.render_widget(Clear, popup);
-
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.accent))
-        .style(Style::default().bg(theme.bg));
-    let inner = block.inner(popup);
-    frame.render_widget(block, popup);
+    // The status line is the frame's last row, and the cleared margin takes
+    // one more above it.
+    let height = (rows.len() as u16 + 2).min(area.height.saturating_sub(3));
+    let popup = Rect::new(
+        area.x + (area.width.saturating_sub(width)) / 2,
+        area.bottom().saturating_sub(2 + height),
+        width,
+        height,
+    );
+    let Some(inner) = widgets::render_panel_shell(frame, popup, Some(title)) else {
+        return;
+    };
 
     let lines: Vec<Line> = rows
         .iter()
         .map(|(keys, desc)| {
             Line::from(vec![
                 Span::styled(
-                    format!(" {keys:<key_w$}"),
+                    format!("{keys:<key_w$}"),
                     Style::default()
-                        .fg(theme.accent)
+                        .fg(theme.border_focused)
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(format!("  {desc}"), Style::default().fg(theme.text)),

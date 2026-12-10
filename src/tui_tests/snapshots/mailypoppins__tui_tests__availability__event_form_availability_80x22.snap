@@ -3,33 +3,28 @@ source: src/tui_tests/availability.rs
 expression: frame
 ---
 == text 80x22 (trailing spaces trimmed) ==
-00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                        󰀒 fixture  2 
-01 |    ╭──────────────────────────────────────────────────────────────────────╮
-02 |╭  │New event  ↓ more fields                                              │───╮
-03 |│   │  Calendar     ‹ evoqs/Kalender ›                                     │   │
-04 |│ Mo│  Title        Budget review▏                                         │   │
-05 |│ ▎ │  All day      [ ]                                                    │   │
-06 |│ ▎ │  Date         2026-08-04                                             │   │
-07 |│   │  Start        14:00                                                  │   │
-08 |│ Tu│  End          13:00                                                  │   │
-09 |│   │  Location                                                            │   │
-10 |│   │  Attendees    ada@example.org, someone@gmail.com                     │   │
-11 |│   │  Optional                                                            │   │
-12 |│   │  Rooms        room-1@example.org                                     │   │
-13 |│   │  Teams        [ ]                                                    │   │
-14 |│ We│  Reminder     (the mailbox default; minutes or none)                 │   │
-15 |│   │  Show as      ‹ Busy ›                                               │   │
-16 |│   │  Repeats      ‹ Does not repeat ›                                    │   │
-17 |│   │  Availability +4 more                                                │an │
-18 |│   │  The end comes before the start                                      │   │
-19 |╰───│  Enter create · Tab next · Space toggle · ←/→ choose · Esc cancel    │───╯
-20 |    ╰──────────────────────────────────────────────────────────────────────╯
+00 |
+01 |
+02 |╭    New event  ↓ more fields                                                  ╮
+03 |│      Calendar     ‹ evoqs/Kalender ›                                         │
+04 |│      Title        Budget review▏                                             │
+05 |│      All day      [ ]                                                        │
+06 |│      Date         2026-08-04                                                 │
+07 |│      Start        14:00                                                      │
+08 |│      End          13:00                                                      │
+09 |│      Location                                                                │
+10 |│      Attendees    ada@example.org, someone@gmail.com                         │
+11 |│      Optional                                                                │
+12 |│      Rooms        room-1@example.org                                         │
+13 |│      Teams        [ ]                                                        │
+14 |│      Reminder     (the mailbox default; minutes or none)                     │
+15 |│      Show as      ‹ Busy ›                                                   │
+16 |│      Repeats      ‹ Does not repeat ›                                        │
+17 |│      Availability +4 more                                                    │
+18 |│      The end comes before the start                                          │
+19 |╰      Enter create · Tab next · Space toggle · ←/→ choose · Esc cancel        ╯
+20 |
 21 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-00 |bold@28..40 bold@66..73 bold@75..78
-02 |bold@3..4 bold@5..14
-04 |bold@2..4 bold@5..34
-05 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..4
-06 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..4
-08 |bold@2..4
-14 |bold@2..4
+02 |bold@5..14
+04 |bold@5..34

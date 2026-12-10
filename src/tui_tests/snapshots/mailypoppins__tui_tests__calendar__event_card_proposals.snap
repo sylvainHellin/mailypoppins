@@ -13,26 +13,26 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 07 |│                                        │ │ Where       Raum 2.14                                                     │
 08 |│ Tue 2026-08-04  (today)                │ │ Calendar    evoqs/Calendar                                                │
 09 |│   10:00-11:00 ? Jour fixe              │ │ Organizer   planung@example.org                                           │
-10 |│                 [evoqs/Calendar]       │ │ Attendees   Sylvain <sylvain@example.org>  accepted                       │
-11 |│   10:30-12╭──────────────────────────────────────────────────────────────────────────────────────────────╮           │
-12 |│           │Baustellenübergabe                                                                            │           │
-13 |│           │                                                                                              │           │
-14 |│ Wed 2026-0│When        Mon 2026-08-03 09:00-10:00                                                        │r          │
-15 |│   all day │Where       Raum 2.14                                                                         │           │
-16 |│           │Calendar    evoqs/Calendar                                                                    │           │
-17 |│           │Organizer   sylvain@example.org                                                               │           │
-18 |│ Thu 2026-0│Attendees   Bob <bob@example.org>  accepted                                                   │           │
-19 |│   all day │              proposes Tue 2026-08-04 14:00-15:00                                             │           │
-20 |│           │            Ada <ada@example.org>  tentative                                                  │           │
-21 |│   10:00-11│            ▶ proposes Mon 2026-08-03 11:00-12:00                                             │           │
-22 |│           │Response    ★ organizer                                                                       │           │
-23 |│           │Link        https://outlook.office.com/calendar/item/ev-handover                              │           │
-24 |│ Fri 2026-0│                                                                                              │           │
-25 |│   14:00-15│Bitte Helm mitbringen.                                                                        │           │
-26 |│           │                                                                                              │           │
-27 |│           │  p use this time · Tab next proposal · E edit · D cancel · j/k scroll · Esc close            │           │
-28 |│           ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
-29 |│                                        │ │                                                                           │
+10 |│                                                                                                                      │
+11 |│   10:30                                                                                                              │
+12 |│            Baustellenübergabe                                                                                        │
+13 |│                                                                                                                      │
+14 |│ Wed 202    When        Mon 2026-08-03 09:00-10:00                                                                    │
+15 |│   all d    Where       Raum 2.14                                                                                     │
+16 |│            Calendar    evoqs/Calendar                                                                                │
+17 |│            Organizer   sylvain@example.org                                                                           │
+18 |│ Thu 202    Attendees   Bob <bob@example.org>  accepted                                                               │
+19 |│   all d                  proposes Tue 2026-08-04 14:00-15:00                                                         │
+20 |│                        Ada <ada@example.org>  tentative                                                              │
+21 |│   10:00                ▶ proposes Mon 2026-08-03 11:00-12:00                                                         │
+22 |│            Response    ★ organizer                                                                                   │
+23 |│            Link        https://outlook.office.com/calendar/item/ev-handover                                          │
+24 |│ Fri 202                                                                                                              │
+25 |│   14:00    Bitte Helm mitbringen.                                                                                    │
+26 |│                                                                                                                      │
+27 |│              p use this time · Tab next proposal · E edit · D cancel · j/k scroll · Esc close                        │
+28 |│                                                                                                                      │
+29 |│                                                                                                                      │
 30 |│                                        │ │                                                                           │
 31 |│                                        │ │                                                                           │
 32 |│                                        │ │                                                                           │
@@ -51,9 +51,9 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
 08 |bold@2..25
 12 |bold@13..31
-14 |bold@2..12
-18 |bold@2..12
-24 |bold@2..12
-25 |strike@3..12
-26 |strike@3..12
+14 |bold@2..9
+18 |bold@2..9
+24 |bold@2..9
+25 |strike@3..9
+26 |strike@3..9
 39 |bold@2..9 bold@44..45 bold@61..64 bold@80..81 bold@88..89 bold@98..101 bold@110..113

@@ -17,18 +17,18 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |│   10:30-12:00 ? PhD Kolloquium         │ │             Ada <ada@example.org>  tentative                              │
 12 |│                 [perso/Invitations]  … │ │               proposes Mon 2026-08-03 11:00-12:00                         │
 13 |│                                        │ │ Response    ✓ accepted                                                    │
-14 |│ Wed 2026-08-05                         │ │ Link        https://outlook.office.com/calendar/item/ev-handover          │
-15 |│   all day       Sommerfest  ╭──────────────────────────────────────────────────────────╮                             │
-16 |│                 [evoqs/Holid│PhD Kolloquium                                            │                             │
-17 |│                             │                                                          │                             │
-18 |│ Thu 2026-08-06              │▶ Accept                                                  │                             │
-19 |│   all day       Sommerfest  │  Tentative                                               │                             │
-20 |│                 [evoqs/Holid│  Decline                                                 │                             │
-21 |│   10:00-11:00 ? Jour fixe   │  Comment: (none)                                         │                             │
-22 |│                 [evoqs/Calen│                                                          │                             │
-23 |│                             │  Enter answer · Tab next · Esc cancel                    │                             │
-24 |│ Fri 2026-08-07              ╰──────────────────────────────────────────────────────────╯                             │
-25 |│   14:00-15:00 ✓ Abgesagter Termin (ca… │ │                                                                           │
+14 |│ Wed 2026-08-05                                                                             item/ev-handover          │
+15 |│   all day       Sommerfes                                                                                            │
+16 |│                 [evoqs/Ho    PhD Kolloquium                                                                          │
+17 |│                                                                                                                      │
+18 |│ Thu 2026-08-06               ▶ Accept                                                                                │
+19 |│   all day       Sommerfes      Tentative                                                                             │
+20 |│                 [evoqs/Ho      Decline                                                                               │
+21 |│   10:00-11:00 ? Jour fixe      Comment: (none)                                                                       │
+22 |│                 [evoqs/Ca                                                                                            │
+23 |│                                Enter answer · Tab next · Esc cancel                                                  │
+24 |│ Fri 2026-08-07                                                                                                       │
+25 |│   14:00-15:00 ✓ Abgesagte                                                                                            │
 26 |│                 [evoqs/Calendar]       │ │                                                                           │
 27 |│                                        │ │                                                                           │
 28 |│                                        │ │                                                                           │
@@ -54,5 +54,5 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 16 |bold@31..45
 18 |bold@2..16 bold@31..39
 24 |bold@2..16
-25 |strike@3..40
+25 |strike@3..27
 26 |strike@3..18 strike@34..40

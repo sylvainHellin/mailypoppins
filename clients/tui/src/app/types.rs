@@ -2886,6 +2886,19 @@ pub struct PaletteEntry {
     pub action: super::KeyAction,
     pub label: &'static str,
     pub search: String,
+    /// The section of the row the label comes from ([`super::palette_row`]),
+    /// the group the palette lists the entry under (PERSO-429).
+    pub group: super::KeyCtx,
+    /// That row's keys, shown on the right of the label.
+    pub keys: &'static str,
+}
+
+/// One line of the command palette's list (PERSO-429): a group's heading,
+/// or the entry at a position of [`CommandPalette::filtered`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteRow {
+    Heading(super::KeyCtx),
+    Entry(usize),
 }
 
 /// Scratch state for the command palette overlay (`:` / `Ctrl+p`, #0100).
@@ -2919,10 +2932,15 @@ impl CommandPalette {
     pub fn new() -> Self {
         let entries = super::palette_actions()
             .into_iter()
-            .map(|(action, label)| PaletteEntry {
-                action,
-                label,
-                search: super::palette_match_text(action),
+            .map(|(action, label)| {
+                let row = super::palette_row(action);
+                PaletteEntry {
+                    action,
+                    label,
+                    search: super::palette_match_text(action),
+                    group: row.map_or(super::KeyCtx::Global, |kb| kb.ctx),
+                    keys: row.map_or("", |kb| kb.keys),
+                }
             })
             .collect::<Vec<_>>();
         let filtered = (0..entries.len()).collect();
@@ -2939,6 +2957,22 @@ impl CommandPalette {
         self.filtered
             .get(self.selected)
             .map(|&i| self.entries[i].action)
+    }
+
+    /// The list as the palette draws it: each run of `filtered` entries of
+    /// one group after that group's heading. Only entries take the cursor.
+    pub fn rows(&self) -> Vec<PaletteRow> {
+        let mut rows = Vec::with_capacity(self.filtered.len() * 2);
+        let mut group = None;
+        for (pos, &idx) in self.filtered.iter().enumerate() {
+            let entry_group = self.entries[idx].group;
+            if group != Some(entry_group) {
+                rows.push(PaletteRow::Heading(entry_group));
+                group = Some(entry_group);
+            }
+            rows.push(PaletteRow::Entry(pos));
+        }
+        rows
     }
 }
 

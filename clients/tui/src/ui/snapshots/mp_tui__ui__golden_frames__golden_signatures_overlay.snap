@@ -18,16 +18,16 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 12 |╭  Inbox  2 unread ────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
 14 |│ this week ──────────────────────────── │ │   󰃭 Invitation                                                            │
-15 |│▎ Planung Muller  Einla… 󰃭        Tue │ │   Bauprojekt Ubergabe                                                     │
-16 |│   Anna Weber      Re: S╭ Signatures ────────────────────────────────────────────────────────╮0:30:00+02:00           │
-17 |│ last week ─────────────│Default: work                                                       │                        │
-18 |│  scanner@exampl… Scan │  casual                                                            │                        │
-19 |│   TUM Newsletter  Woche│★ work                                                              │                        │
-20 |│   buchhaltung@ex… Rechn│  work-external                                                     │Exchange (no Graph in   │
-21 |│                        │                                                                    │                        │
-22 |│                        │j/k nav  Enter default  e edit  n new  r rename  d delete  Esc close│                        │
-23 |│                        ╰────────────────────────────────────────────────────────────────────╯                        │
-24 |│                                        │ │ Hallo Sylvain,                                                            │
+15 |│▎ Planung Muller  Ei                                                                                                 │
+16 |│   Anna Weber      Re     Signatures                                                           0:00+02:00           │
+17 |│ last week ──────────    Default: work                                                                                │
+18 |│  scanner@exampl… Sc      casual                                                                                     │
+19 |│   TUM Newsletter  Wo    ★ work                                                                                       │
+20 |│   buchhaltung@ex… Re      work-external                                                         hange (no Graph in   │
+21 |│                                                                                                                      │
+22 |│                         j/k nav  Enter default  e edit  n new  r rename  d delete  Esc close                         │
+23 |│                                                                                                                      │
+24 |│                                                                                                                      │
 25 |│                                        │ │                                                                           │
 26 |│                                        │ │ anbei der Plan für die Übergabe.                                          │
 27 |│                                        │ │                                                                           │
@@ -49,6 +49,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |bold@45..59
 12 |bold@3..10 bold@12..13
 14 |bold@47..59
-15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@47..66
+15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..22
+16 |bold@27..39
 18 |bold@4..19
 19 |bg:surface@26..32

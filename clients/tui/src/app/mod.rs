@@ -18,8 +18,8 @@ pub use date_group::{date_group, DateGroup};
 pub use event_form::{EventCalendarChoice, EventEdit, EventForm, EventFormRow, RepeatPattern};
 pub use keymap::{
     dump_json, dump_markdown, help_sections, hint_bindings, leader_is_view_agnostic,
-    palette_actions, palette_match_text, prefix_continuations, resolve, view_switch_bindings,
-    Chord, Guard, KeyAction, KeyBinding, KeyCtx, KEYMAP,
+    palette_actions, palette_match_text, palette_row, prefix_continuations, resolve,
+    view_switch_bindings, Chord, Guard, KeyAction, KeyBinding, KeyCtx, KEYMAP,
 };
 #[cfg(test)]
 pub(crate) use notes::presets_answer as notes_presets_answer;

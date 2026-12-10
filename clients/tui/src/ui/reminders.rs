@@ -20,14 +20,7 @@ pub(super) fn render_reminders_overlay(
     area: Rect,
 ) {
     let height = (app.reminders.len() as u16).saturating_mul(2) + 5;
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        72,
-        height,
-        theme::active().warning,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 72, height) else {
         return;
     };
     let stack = modal_stack_areas(inner, 2, 1);

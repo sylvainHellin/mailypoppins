@@ -4,23 +4,24 @@
 use ratatui::layout::{Alignment, Constraint, Direction, Flex, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Wrap,
-};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::Frame;
 
 use super::super::app::{App, ComposeField, ComposeMode, ComposeWizard};
 use super::super::glyphs;
 use super::super::theme;
+use super::widgets::{render_panel_edge, render_panel_shell};
 
 pub(super) fn render_compose_wizard(app: &mut App, frame: &mut Frame, area: Rect) {
     let Some(wizard) = app.compose_wizard() else {
         return;
     };
 
-    let overlay_width = (area.width * 7 / 10)
-        .max(50)
-        .min(area.width.saturating_sub(4));
+    // Two columns wider than the frame it had, so the panel's padding leaves
+    // the content its width.
+    let overlay_width = (area.width * 7 / 10 + 2)
+        .max(52)
+        .min(area.width.saturating_sub(2));
     let overlay_height = (area.height * 80 / 100)
         .max(20)
         .min(area.height.saturating_sub(2));
@@ -36,13 +37,6 @@ pub(super) fn render_compose_wizard(app: &mut App, frame: &mut Frame, area: Rect
         .constraints([Constraint::Length(overlay_height)])
         .flex(Flex::Center)
         .split(horizontal[0]);
-
-    // Dim and clear the background like the search overlay does.
-    frame.render_widget(Clear, area);
-    frame.render_widget(
-        Block::default().style(Style::default().bg(theme::active().bg)),
-        area,
-    );
 
     let overlay_area = vertical[0];
 
@@ -78,16 +72,19 @@ pub(super) fn render_compose_wizard(app: &mut App, frame: &mut Frame, area: Rect
         " Tab: next field | Enter: next | Ctrl+g: submit | Esc: cancel ".to_string()
     };
 
-    let block = Block::default()
-        .title(title)
-        .title_bottom(Line::from(hint).alignment(Alignment::Center))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().accent_alt))
-        .style(Style::default().bg(theme::active().bg));
-
-    let inner = block.inner(overlay_area);
-    frame.render_widget(block, overlay_area);
+    let Some(inner) = render_panel_shell(frame, overlay_area, Some(&title)) else {
+        return;
+    };
+    render_panel_edge(
+        frame,
+        overlay_area,
+        false,
+        Line::from(Span::styled(
+            hint,
+            Style::default().fg(theme::active().text_muted),
+        ))
+        .alignment(Alignment::Center),
+    );
 
     // Layout: five field rows (2 lines each = label + input) then suggestions list.
     let chunks = Layout::default()

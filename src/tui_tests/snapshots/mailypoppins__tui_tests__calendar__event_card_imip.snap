@@ -16,20 +16,20 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 10 |│                 [evoqs/Calendar]       │ │ Response    ? needs-action                                                │
 11 |│ ▎ 10:30-12:00 ? PhD Kolloquium         │ │ Mail        Invitation: PhD Kolloquium                                    │
 12 |│ ▎               [perso/Invitations]  … │ │                                                                           │
-13 |│                                        │ │                                                                           │
-14 |│ Wed 2026-0╭──────────────────────────────────────────────────────────────────────────────────────────────╮           │
-15 |│   all day │PhD Kolloquium                                                                                │           │
-16 |│           │                                                                                              │           │
-17 |│           │When        Tue 2026-08-04 10:30-12:00                                                        │           │
-18 |│ Thu 2026-0│Where       Hörsaal 1                                                                         │           │
-19 |│   all day │Calendar    perso/Invitations                                                                 │           │
-20 |│           │Organizer   chair@tum.de                                                                      │           │
-21 |│   10:00-11│Response    ? needs-action                                                                    │           │
-22 |│           │Mail        Invitation: PhD Kolloquium                                                        │           │
-23 |│           │                                                                                              │           │
-24 |│ Fri 2026-0│  V respond · m open the mail · e open the .ics · j/k scroll · Esc close                      │           │
-25 |│   14:00-15╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
-26 |│                 [evoqs/Calendar]       │ │                                                                           │
+13 |│                                                                                                                      │
+14 |│ Wed 202                                                                                                              │
+15 |│   all d    PhD Kolloquium                                                                                            │
+16 |│                                                                                                                      │
+17 |│            When        Tue 2026-08-04 10:30-12:00                                                                    │
+18 |│ Thu 202    Where       Hörsaal 1                                                                                     │
+19 |│   all d    Calendar    perso/Invitations                                                                             │
+20 |│            Organizer   chair@tum.de                                                                                  │
+21 |│   10:00    Response    ? needs-action                                                                                │
+22 |│            Mail        Invitation: PhD Kolloquium                                                                    │
+23 |│                                                                                                                      │
+24 |│ Fri 202      V respond · m open the mail · e open the .ics · j/k scroll · Esc close                                  │
+25 |│   14:00                                                                                                              │
+26 |│                                                                                                                      │
 27 |│                                        │ │                                                                           │
 28 |│                                        │ │                                                                           │
 29 |│                                        │ │                                                                           │
@@ -50,10 +50,10 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 08 |bold@2..25
 11 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
 12 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
-14 |bold@2..12
+14 |bold@2..9
 15 |bold@13..27
-18 |bold@2..12
-24 |bold@2..12
-25 |strike@3..12
-26 |strike@3..18 strike@34..40
+18 |bold@2..9
+24 |bold@2..9
+25 |strike@3..9
+26 |strike@3..9
 39 |bold@2..9 bold@53..54 bold@64..65 bold@81..82 bold@98..101 bold@110..113

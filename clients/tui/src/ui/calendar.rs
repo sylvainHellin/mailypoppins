@@ -1221,14 +1221,7 @@ pub(super) fn render_event_card(app: &mut App, frame: &mut Frame, area: Rect) {
     let width = area.width.saturating_sub(8).clamp(40, 96);
     // The card's lines, the border and the footer, up to the frame.
     let height = (lines.len() as u16 + 4).min(area.height.saturating_sub(4));
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        width,
-        height,
-        theme::active().accent,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, width, height) else {
         return;
     };
     let stack = modal_stack_areas(inner, 0, 1);
@@ -1432,14 +1425,7 @@ pub(super) fn event_lines(
 /// `c`: every calendar with its account and whether it is shown.
 pub(super) fn render_calendars_overlay(overlay: &CalendarsOverlay, frame: &mut Frame, area: Rect) {
     let height = overlay.calendars.len() as u16 + 5;
-    let Some((_, inner)) = render_modal_shell(
-        frame,
-        area,
-        64,
-        height,
-        theme::active().accent,
-        theme::active().panel_bg,
-    ) else {
+    let Some((_, inner)) = render_modal_shell(frame, area, 64, height) else {
         return;
     };
     let stack = modal_stack_areas(inner, 2, 1);

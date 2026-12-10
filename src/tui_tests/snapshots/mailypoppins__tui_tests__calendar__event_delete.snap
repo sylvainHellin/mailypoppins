@@ -18,16 +18,16 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 12 |│                 [perso/Invitations]  … │ │               proposes Mon 2026-08-03 11:00-12:00                         │
 13 |│                                        │ │ Response    ✓ accepted                                                    │
 14 |│ Wed 2026-08-05                         │ │ Link        https://outlook.office.com/calendar/item/ev-handover          │
-15 |│   all day       Sommerfest             │ │                                                                           │
-16 |│                 [evoqs/Holid╭──────────────────────────────────────────────────────────╮                             │
-17 |│                             │Delete the event?                                         │                             │
-18 |│ Thu 2026-08-06              │                                                          │                             │
-19 |│   all day       Sommerfest  │Sommerfest                                                │                             │
-20 |│                 [evoqs/Holid│The server tells nobody.                                  │                             │
-21 |│   10:00-11:00 ? Jour fixe   │                                                          │                             │
-22 |│                 [evoqs/Calen│  y/Enter delete · n/Esc keep it                          │                             │
-23 |│                             ╰──────────────────────────────────────────────────────────╯                             │
-24 |│ Fri 2026-08-07                         │ │                                                                           │
+15 |│   all day       Sommerfes                                                                                            │
+16 |│                 [evoqs/Ho                                                                                            │
+17 |│                              Delete the event?                                                                       │
+18 |│ Thu 2026-08-06                                                                                                       │
+19 |│   all day       Sommerfes    Sommerfest                                                                              │
+20 |│                 [evoqs/Ho    The server tells nobody.                                                                │
+21 |│   10:00-11:00 ? Jour fixe                                                                                            │
+22 |│                 [evoqs/Ca      y/Enter delete · n/Esc keep it                                                        │
+23 |│                                                                                                                      │
+24 |│ Fri 2026-08-07                                                                                                       │
 25 |│   14:00-15:00 ✓ Abgesagter Termin (ca… │ │                                                                           │
 26 |│                 [evoqs/Calendar]       │ │                                                                           │
 27 |│                                        │ │                                                                           │

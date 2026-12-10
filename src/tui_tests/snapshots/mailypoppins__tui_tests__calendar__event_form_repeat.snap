@@ -10,33 +10,33 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 04 |│ Mon 2026-08-03                         │ │ Baustellenübergabe                                                        │
 05 |│ ▎ 09:00-10:00 ✓ Baustellenübergabe     │ │                                                                           │
 06 |│ ▎               [evoqs/Calendar]  @ R… │ │ When        Mon 2026-08-03 09:00-10:00                                    │
-07 |│                                        │ │ Where       Raum 2.14                                                     │
-08 |│ Tue 2026-08-04  (today╭──────────────────────────────────────────────────────────────────────╮                       │
-09 |│   10:00-11:00 ? Jour f│New event                                                             │                       │
-10 |│                 [evoqs│                                                                      │                       │
-11 |│   10:30-12:00 ? PhD Ko│  Calendar     ‹ evoqs/Kalender ›                                     │                       │
-12 |│                 [perso│  Title        Standup                                                │                       │
-13 |│                       │  All day      [ ]                                                    │                       │
-14 |│ Wed 2026-08-05        │  Date         2026-08-04                                             │m/ev-handover          │
-15 |│   all day       Sommer│  Start        09:00                                                  │                       │
-16 |│                 [evoqs│  End          09:15                                                  │                       │
-17 |│                       │  Location                                                            │                       │
-18 |│ Thu 2026-08-06        │  Attendees                                                           │                       │
-19 |│   all day       Sommer│  Optional                                                            │                       │
-20 |│                 [evoqs│  Rooms                                                               │                       │
-21 |│   10:00-11:00 ? Jour f│  Teams        [ ]                                                    │                       │
-22 |│                 [evoqs│  Reminder     (the mailbox default; minutes or none)                 │                       │
-23 |│                       │  Show as      ‹ Busy ›                                               │                       │
-24 |│ Fri 2026-08-07        │  Repeats      ‹ Weekly on Tuesday, Thursday until 2026-09-30 ›       │                       │
-25 |│   14:00-15:00 ✓ Abgesa│  Every        1                                                      │                       │
-26 |│                 [evoqs│  On           Tu, Th                                                 │                       │
-27 |│                       │  Ends         2026-09-30                                             │                       │
-28 |│                       │  Description  (none; Enter edits in $EDITOR)                         │                       │
-29 |│                       │                                                                      │                       │
-30 |│                       │  Times in Europe/Berlin                                              │                       │
-31 |│                       │  Enter create · Tab next · Space toggle · ←/→ choose · Esc cancel    │                       │
-32 |│                       ╰──────────────────────────────────────────────────────────────────────╯                       │
-33 |│                                        │ │                                                                           │
+07 |│                                                                                                                      │
+08 |│ Tue 2026-08-04  (to                                                                                                  │
+09 |│   10:00-11:00 ? Jou    New event                                                                                     │
+10 |│                 [ev                                                                                                  │
+11 |│   10:30-12:00 ? PhD      Calendar     ‹ evoqs/Kalender ›                                                             │
+12 |│                 [pe      Title        Standup                                                                        │
+13 |│                          All day      [ ]                                                                            │
+14 |│ Wed 2026-08-05           Date         2026-08-04                                                 v-handover          │
+15 |│   all day       Som      Start        09:00                                                                          │
+16 |│                 [ev      End          09:15                                                                          │
+17 |│                          Location                                                                                    │
+18 |│ Thu 2026-08-06           Attendees                                                                                   │
+19 |│   all day       Som      Optional                                                                                    │
+20 |│                 [ev      Rooms                                                                                       │
+21 |│   10:00-11:00 ? Jou      Teams        [ ]                                                                            │
+22 |│                 [ev      Reminder     (the mailbox default; minutes or none)                                         │
+23 |│                          Show as      ‹ Busy ›                                                                       │
+24 |│ Fri 2026-08-07           Repeats      ‹ Weekly on Tuesday, Thursday until 2026-09-30 ›                               │
+25 |│   14:00-15:00 ✓ Abg      Every        1                                                                              │
+26 |│                 [ev      On           Tu, Th                                                                         │
+27 |│                          Ends         2026-09-30                                                                     │
+28 |│                          Description  (none; Enter edits in $EDITOR)                                                 │
+29 |│                                                                                                                      │
+30 |│                          Times in Europe/Berlin                                                                      │
+31 |│                          Enter create · Tab next · Space toggle · ←/→ choose · Esc cancel                            │
+32 |│                                                                                                                      │
+33 |│                                                                                                                      │
 34 |│                                        │ │                                                                           │
 35 |│                                        │ │                                                                           │
 36 |│                                        │ │                                                                           │
@@ -49,10 +49,10 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 04 |bold@2..16 bold@45..63
 05 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
 06 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
-08 |bold@2..24
+08 |bold@2..21
 09 |bold@25..34
 14 |bold@2..16
 18 |bold@2..16
 24 |bold@2..16 bold@25..88
-25 |strike@3..24
+25 |strike@3..21
 26 |strike@3..18

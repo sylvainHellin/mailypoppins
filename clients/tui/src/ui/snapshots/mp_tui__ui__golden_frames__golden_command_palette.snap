@@ -12,29 +12,29 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |│ 󰑫 Sent                                 │ │ Planung Muller  planung@example.org                            2026-07-28 │
 07 |│ 󰄼 Archive                              │ │ to sylvain@example.org                                                    │
 08 |│                                        │ │                                                                           │
-09 |│                                        │ │  Einladung.ics 2.1 KB                                                  │
-10 |╰─────────────────────────────╭ Command palette ─────────────────────────────────────────╮                             │
-11 |                              │> █                                                       │─────────────────────────────┤
-12 |╭  Inbox  2 unread ─────────│Quit                                                      │                             │
-13 |│                             │Cycle focus forward                                       │                             │
-14 |│ this week ──────────────────│Cycle focus backward                                      │                             │
-15 |│▎ Planung Muller  Einla… 󰃭 │Toggle this help                                          │                             │
-16 |│   Anna Weber      Re: Statu…│Zoom / unzoom the focused pane                            │-03T10:30:00+02:00           │
-17 |│ last week ──────────────────│Toggle activity log                                       │                             │
-18 |│  scanner@exampl… Scan 20… │Calendar reminders (snooze, dismiss, open)                │                             │
-19 |│   TUM Newsletter  Wochenrüc…│Send current draft (approve + send)                       │                             │
-20 |│   buchhaltung@ex… Rechnun… │Notes for the agent (every account)                       │d to Exchange (no Graph in   │
-21 |│                             │Search all mail (sender, subject, body)                   │                             │
-22 |│                             │New draft                                                 │                             │
-23 |│                             │Manage signatures                                         │                             │
-24 |│                             │Go to mailboxes (sidebar)                                 │                             │
-25 |│                             │Go to message list                                        │                             │
-26 |│                             │Go to reader (body)                                       │                             │
-27 |│                             │Go to mailbox (fuzzy picker)                              │                             │
-28 |╰─────────────────────────────│type filter  ↑/↓ nav  Enter run  Esc cancel               │                             │
-29 |                              ╰──────────────────────────────────────────────────────────╯                             │
-30 |╭ Activity ──────────────────────────────╮ │ Grüße                                                                     │
-31 |│                                        │ │                                                                           │
+09 |│                                                                                                                      │
+10 |╰─────────────────────                                                                                                 │
+11 |                           : commands  › ▏                                          92 of 92    ─────────────────────┤
+12 |╭  Inbox  2 unread ─                                                                                                 │
+13 |│                       ────────────────────────────────────────────────────────────────────────                       │
+14 |│ this week ──────────                                                                                                 │
+15 |│▎ Planung Muller  Ei    global ─────────────────────────────────────────────────────────────                         │
+16 |│   Anna Weber      Re  ▎ Quit                                                               q    0:00+02:00           │
+17 |│ last week ──────────    Cycle focus forward                                              Tab                         │
+18 |│  scanner@exampl… Sc    Cycle focus backward                                       Shift+Tab                         │
+19 |│   TUM Newsletter  Wo    Toggle this help                                                   ?                         │
+20 |│   buchhaltung@ex… Re    Zoom / unzoom the focused pane                                     z    hange (no Graph in   │
+21 |│                         Toggle activity log                                                !                         │
+22 |│                         Calendar reminders (snooze, dismiss, open)                         R                         │
+23 |│                         Send current draft (approve + send)                                x                         │
+24 |│                         Notes for the agent (every account)                                N                         │
+25 |│                         Search all mail (sender, subject, body)                           ff                         │
+26 |│                         New draft                                                         cn                         │
+27 |│                         Manage signatures                                                 cs                         │
+28 |╰─────────────────────    Go to mailboxes (sidebar)                                         gm                         │
+29 |                          Go to message list                                                gl                         │
+30 |╭ Activity ───────────                             type filter  ↑/↓ nav  Enter run  Esc cancel                         │
+31 |│                                                                                                                      │
 32 |│ No activity yet                        │ │                                                                           │
 33 |│                                        │ │                                                                           │
 34 |│                                        │ │                                                                           │
@@ -47,6 +47,20 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 00 |bold@2..10 bold@106..113 bold@115..118
 04 |bold@4..9 bold@39..40 bold@45..78 bold@79..80 bold@81..83
 06 |bold@45..59
-12 |bold@3..10 bold@12..13 bg:surface@31..35
-15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..30
-18 |bold@4..19
+11 |bold@27..39
+12 |bold@3..10 bold@12..13
+15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..22
+16 |bg:surface@24..26 bg:surface+bold@26..30 bg:surface@30..93 bg:surface+bold@93..94 bg:surface@94..96
+17 |bold@91..94
+18 |bold@4..19 bold@85..94
+19 |bold@93..94
+20 |bold@93..94
+21 |bold@93..94
+22 |bold@93..94
+23 |bold@93..94
+24 |bold@93..94
+25 |bold@92..94
+26 |bold@92..94
+27 |bold@92..94
+28 |bold@92..94
+29 |bold@92..94

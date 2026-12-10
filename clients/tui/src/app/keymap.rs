@@ -113,6 +113,17 @@ impl KeyCtx {
         }
     }
 
+    /// The heading the command palette lists this section's actions under
+    /// (PERSO-429): [`Self::group_title`] in lowercase without its
+    /// parenthesis, `message` for `MESSAGE (list, headers, body)`.
+    pub fn palette_heading(self) -> String {
+        let title = self.group_title();
+        title
+            .split_once(" (")
+            .map_or(title, |(name, _)| name)
+            .to_lowercase()
+    }
+
     /// Help-overlay section order (also the hint-bar precedence).
     pub const HELP_ORDER: &'static [KeyCtx] = &[
         KeyCtx::Global,
@@ -2226,6 +2237,16 @@ pub fn palette_actions() -> Vec<(KeyAction, &'static str)> {
     out
 }
 
+/// The `KEYMAP` row the command palette takes `action`'s label from (the
+/// first runnable row with a description, as [`palette_actions`] picks it),
+/// and with it the section the palette lists the action under and the keys
+/// it shows beside the label (PERSO-429).
+pub fn palette_row(action: KeyAction) -> Option<&'static KeyBinding> {
+    KEYMAP
+        .iter()
+        .find(|kb| kb.action == action && !kb.desc.is_empty() && kb.action.palette_runnable())
+}
+
 /// The text the command palette scores a query against for `action`: its
 /// section, label and keys, `"{section} {label} {keys}"`, the value the
 /// desktop palette gives its row (CommandPalette.tsx), so a query ranks the
@@ -2233,10 +2254,7 @@ pub fn palette_actions() -> Vec<(KeyAction, &'static str)> {
 /// [`palette_actions`] takes the label from, and its keys are those of every
 /// row of that section with the same description (`:` and `Ctrl+p`).
 pub fn palette_match_text(action: KeyAction) -> String {
-    let Some(first) = KEYMAP
-        .iter()
-        .find(|kb| kb.action == action && !kb.desc.is_empty() && kb.action.palette_runnable())
-    else {
+    let Some(first) = palette_row(action) else {
         return String::new();
     };
     let keys: Vec<&str> = KEYMAP

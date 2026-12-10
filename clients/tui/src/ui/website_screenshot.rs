@@ -313,6 +313,21 @@ fn frame_app() -> App {
             app.prime_preview_body("Passt, ich schicke die Zahlen bis Freitag.");
             app
         }
+        // The command palette over the mail view, `s` typed so the query,
+        // its matches and the groups left show.
+        "palette" => {
+            let mut app = demo_app();
+            app.overlay =
+                super::super::app::Overlay::Palette(super::super::app::CommandPalette::new());
+            app.handle_key(crossterm::event::KeyCode::Char('s').into());
+            app
+        }
+        // The help overlay over the mail view.
+        "help" => {
+            let mut app = demo_app();
+            app.overlay = super::super::app::Overlay::Help;
+            app
+        }
         // The mail view with the `g` leader pending.
         "leader" => {
             let mut app = demo_app();

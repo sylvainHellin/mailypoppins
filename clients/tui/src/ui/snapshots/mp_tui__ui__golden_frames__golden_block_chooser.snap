@@ -17,18 +17,18 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |                                           ├───────────────────────────────────────────────────────────────────────────┤
 12 |╭  Inbox  2 unread ────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
-14 |│ this week ──────────────────────────── │ │   󰃭 Invitation                                                            │
-15 |│▎ Planung Muller  Einla… 󰃭 ╭──────────────────────────────────────────────────────────╮                             │
-16 |│   Anna Weber      Re: Statu…│Block sender                                     esc close│-03T10:30:00+02:00           │
-17 |│ last week ──────────────────│offers@shop.example  this address                         │                             │
-18 |│  scanner@exampl… Scan 20… │@shop.example        everyone at this domain              │                             │
-19 |│   TUM Newsletter  Wochenrüc…│                                                          │                             │
-20 |│   buchhaltung@ex… Rechnun… │Its mail in every account's Inbox moves to Junk,          │d to Exchange (no Graph in   │
-21 |│                             │now and as it arrives. Unblock it with s b.               │                             │
-22 |│                             │                                                          │                             │
-23 |│                             │j/k choose  Enter block @shop.example  Esc cancel         │                             │
-24 |│                             ╰──────────────────────────────────────────────────────────╯                             │
-25 |│                                        │ │                                                                           │
+14 |│ this week ───────────────                                                                                            │
+15 |│▎ Planung Muller  Einla…                                                                                             │
+16 |│   Anna Weber      Re: Sta    Block sender                                     esc close    T10:30:00+02:00           │
+17 |│ last week ───────────────    offers@shop.example  this address                                                       │
+18 |│  scanner@exampl… Scan 20    @shop.example        everyone at this domain                                            │
+19 |│   TUM Newsletter  Wochenr                                                                                            │
+20 |│   buchhaltung@ex… Rechnun    Its mail in every account's Inbox moves to Junk,              o Exchange (no Graph in   │
+21 |│                              now and as it arrives. Unblock it with s b.                                             │
+22 |│                                                                                                                      │
+23 |│                              j/k choose  Enter block @shop.example  Esc cancel                                       │
+24 |│                                                                                                                      │
+25 |│                                                                                                                      │
 26 |│                                        │ │ anbei der Plan für die Übergabe.                                          │
 27 |│                                        │ │                                                                           │
 28 |╰─────────────────────────────────── 1/5 ╯ │ │ Bitte bis Freitag bestätigen.                                           │
@@ -48,7 +48,6 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 04 |bold@4..9 bold@39..40 bold@45..78 bold@79..80 bold@81..83
 06 |bold@45..59
 12 |bold@3..10 bold@12..13
-14 |bold@47..59
-15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..30
+15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..27
 16 |bold@31..43 bold@79..89
 18 |bold@4..19 bg:surface@31..50

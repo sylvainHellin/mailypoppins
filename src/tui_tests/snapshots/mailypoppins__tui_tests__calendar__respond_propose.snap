@@ -16,21 +16,21 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 10 |│                 [evoqs/Calendar]       │ │ Attendees   Sylvain <sylvain@example.org>  accepted                       │
 11 |│   10:30-12:00 ? PhD Kolloquium         │ │             Ada <ada@example.org>  tentative                              │
 12 |│                 [perso/Invitations]  … │ │               proposes Mon 2026-08-03 11:00-12:00                         │
-13 |│                                        │ │ Response    ✓ accepted                                                    │
-14 |│ Wed 2026-08-05              ╭──────────────────────────────────────────────────────────╮ar/item/ev-handover          │
-15 |│   all day       Sommerfest  │Jour fixe                                                 │                             │
-16 |│                 [evoqs/Holid│                                                          │                             │
-17 |│                             │  Accept                                                  │                             │
-18 |│ Thu 2026-08-06              │  Tentative                                               │                             │
-19 |│   all day       Sommerfest  │▶ Decline                                                 │                             │
-20 |│                 [evoqs/Holid│  Comment: (none)                                         │                             │
-21 |│   10:00-11:00 ? Jour fixe   │  Propose: 2026-08-04T14:00▏                              │                             │
-22 |│                 [evoqs/Calen│  Until:   (the event's length)                           │                             │
-23 |│                             │  Send response: [x] yes                                  │                             │
-24 |│ Fri 2026-08-07              │                                                          │                             │
-25 |│   14:00-15:00 ✓ Abgesagter T│  Enter answer · Tab next · Space toggle · Esc cancel     │                             │
-26 |│                 [evoqs/Calen╰──────────────────────────────────────────────────────────╯                             │
-27 |│                                        │ │                                                                           │
+13 |│                                                                                                                      │
+14 |│ Wed 2026-08-05                                                                             item/ev-handover          │
+15 |│   all day       Sommerfes    Jour fixe                                                                               │
+16 |│                 [evoqs/Ho                                                                                            │
+17 |│                                Accept                                                                                │
+18 |│ Thu 2026-08-06                 Tentative                                                                             │
+19 |│   all day       Sommerfes    ▶ Decline                                                                               │
+20 |│                 [evoqs/Ho      Comment: (none)                                                                       │
+21 |│   10:00-11:00 ? Jour fixe      Propose: 2026-08-04T14:00▏                                                            │
+22 |│                 [evoqs/Ca      Until:   (the event's length)                                                         │
+23 |│                                Send response: [x] yes                                                                │
+24 |│ Fri 2026-08-07                                                                                                       │
+25 |│   14:00-15:00 ✓ Abgesagte      Enter answer · Tab next · Space toggle · Esc cancel                                   │
+26 |│                 [evoqs/Ca                                                                                            │
+27 |│                                                                                                                      │
 28 |│                                        │ │                                                                           │
 29 |│                                        │ │                                                                           │
 30 |│                                        │ │                                                                           │
@@ -56,5 +56,5 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 19 |bold@31..40
 21 |bold@31..59
 24 |bold@2..16
-25 |strike@3..30
+25 |strike@3..27
 26 |strike@3..18
