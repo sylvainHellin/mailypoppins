@@ -17,16 +17,67 @@ export type Store = {
   subscribe: (listener: () => void) => () => void;
 };
 
+/** The events whose updates React renders before the next frame, as its own event priorities sort them. */
+const INPUT_EVENTS = new Set(
+  (
+    "keydown keyup keypress click auxclick dblclick contextmenu mousedown mouseup pointerdown pointerup pointercancel " +
+    "touchstart touchend touchcancel touchmove input change beforeinput submit focusin focusout focus blur " +
+    "copy cut paste compositionstart compositionupdate compositionend dragstart dragend drop drag dragenter dragleave dragover " +
+    "scroll wheel pointermove pointerenter pointerleave pointerover pointerout mousemove mouseenter mouseleave mouseover mouseout " +
+    "select selectionchange toggle resize"
+  ).split(" "),
+);
+
+/**
+ * Whether subscribers learn of a change at once: in a user's input event
+ * (a key, a click, a scroll) or a message another window posted (a key the
+ * reader frame forwards), and in a test's act scope, which renders them when
+ * it ends. A message on a port, such as React's own scheduling task, is no
+ * input: `window.event` is set during it and the promise callbacks it runs.
+ */
+function urgent(): boolean {
+  if ((globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT) return true;
+  const e = typeof window === "undefined" ? undefined : window.event;
+  if (e === undefined) return false;
+  return INPUT_EVENTS.has(e.type) || (e.type === "message" && (e as MessageEvent).source !== null);
+}
+
+/**
+ * A change made outside an event (a daemon answer or envelope) reaches the
+ * subscribers in a task of its own, with every other change made before
+ * it runs: `useSyncExternalStore` renders each notification at once, where
+ * the context this store replaced let React gather such updates into one
+ * render, so notifying each would commit once per answer.
+ */
 export function createStore(initial: AppState): Store {
   let state = initial;
   const listeners = new Set<() => void>();
+  let pending = false;
+  const notify = () => {
+    pending = false;
+    for (const l of [...listeners]) l();
+  };
+  let later: () => void;
+  if (typeof MessageChannel === "function") {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => pending && notify();
+    // Node's port (the tests) would otherwise keep the process alive.
+    (channel.port1 as { unref?: () => void }).unref?.();
+    later = () => channel.port2.postMessage(null);
+  } else {
+    later = () => setTimeout(() => pending && notify(), 0);
+  }
   return {
     get: () => state,
     dispatch: (action) => {
       const next = reducer(state, action);
       if (next === state) return;
       state = next;
-      for (const l of [...listeners]) l();
+      if (urgent()) notify();
+      else if (!pending) {
+        pending = true;
+        later();
+      }
     },
     subscribe: (listener) => {
       listeners.add(listener);
