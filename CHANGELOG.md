@@ -384,6 +384,7 @@ All notable changes to this project are documented in this file.
 - A delete the server refused restores the deleted row when the server reports a flag change before the message's bytes: the fetch of the copy the refusal named read the flag update as the copy, found no Message-ID in it and reported the copy gone from a folder that holds it (PERSO-211).
 - `mp config reset-secrets` on a daemon with no configuration, or with one that does not load, no longer opens the encrypted secrets file, after which the daemon refused a first configuration with `secrets_backend = "keyring"` until a restart (PERSO-309).
 - TUI: the contacts detail pane sets every value one cell past its longest label, so `Interactions` no longer runs into its value (PERSO-361).
+- A command run while the daemon is shutting down starts a fresh daemon and gets its answer. It used to fail with `removing the stale socket ...: No such file or directory` when the old daemon removed its socket in the moment between the new one finding it unresponsive and deleting it.
 
 ### Removed
 - The daemon no longer sends the unused `new_inbox_mail` list on `sync.completed` or in a sync's answer; new-mail notifications come from `mail.arrived` only, so a TUI of 0.12.0 or older shows none against a newer daemon (PERSO-306).

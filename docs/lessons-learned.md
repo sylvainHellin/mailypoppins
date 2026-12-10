@@ -4293,3 +4293,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - Every refusal of a resolve returns before any file is retired or renamed, so a refused resolve never leaves a half-settled pair; the crash window between retiring the original and promoting the copy is covered by the orphaned-copy promotion of the next scan.
 - A conflict copy carries its original's status and can be sent, so every guard the original gets (mid-send, unparseable file) must also be asked of the copy.
 - Report what was dropped only once a file was really retired; an answer naming a draft that is still on disk misleads the user into deleting it again.
+
+## Benchmarking the daemon on a shared machine (2026-12-10)
+
+- SQLite plans two of ingest's lookups by `message_id` on index prefixes that stop before it: `(account, mailbox)` of the unique key for the rebind lookup and `account` of `messages_in_reply_to` for the thread lookup, although `messages_message_id` exists; every insert then scans the mailbox or the account (`EXPLAIN QUERY PLAN` shows it): `mkfixture` writes 5 000 rows in a few minutes but 50 000 in 83 minutes, and a writer inserts 88 rows/s into the 5k store against 9 into the 50k one.
+- Under the load of the other agents on the home server, two separate runs of `scripts/bench/run.sh` on the same commit drift by up to 77% on the machine calibration and by more than 10% on 124 of 130 times; a time is compared with `run.sh --ab`, which runs the old and the new build side by side and scores the ratio within each pair, and only counts (bytes, rows, requests) are compared across runs.
+- A latency probe that stops at the frame that moves the cursor scores a deferred preview as a win, because the move gets cheaper while the content the user waits for arrives later; a probe ends at the frame that shows that content.
