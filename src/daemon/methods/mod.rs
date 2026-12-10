@@ -319,10 +319,13 @@ fn read_store(name: &str) -> Result<crate::store::pool::Reader, RpcError> {
         .map_err(|e| server_error(name, &e))
 }
 
-/// Run `read`, which borrows from a read pool, on tokio's blocking pool and
-/// await its answer: a borrow waits for a free connection up to the pool's
-/// wait, and a wait on the dispatcher's own thread would stall every other
-/// task of the runtime with it.
+/// Run `read`, a read of milliseconds of SQLite or more (a list, a search,
+/// `mailbox.list`, a stream's pages), on tokio's blocking pool and await its
+/// answer, so the work does not hold a runtime worker every other connection
+/// shares. The hop costs about 60 µs, a third of a one-message read, so a read
+/// of a fraction of a millisecond runs inline: a borrow that finds its pool
+/// busy hands the runtime worker on in [`crate::store::pool`]'s checkout
+/// before it waits, wherever it runs.
 ///
 /// `read` resolves its own paths on the worker. A test's override of the data
 /// root is thread-local (`docs/lessons-learned.md`, "The data-root override
