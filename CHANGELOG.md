@@ -9,6 +9,9 @@ All notable changes to this project are documented in this file.
 - A daemon request that finds its account's pooled connections all busy waits for one without holding a thread of the daemon's async runtime, so other connections' requests go on being served during the wait; a request that finds a free connection takes it at once, at the cost it had before. Message lists, searches, `mailbox.list` and the streams run their reads on a blocking thread, so their milliseconds of SQLite do not hold a runtime thread either.
 - While the pool stays busy, `message.fetch` and the server copy of a search hit (its `.eml` export and forward) fail with an error naming the account instead of using a folder guessed from the configured mailboxes, and a move, flag or post-send flag reads its server folder on the store it writes to, at one more prepare per mutation (63).
 
+### Fixed
+- A new body or attachment file is durable before its message row commits: after the rename that puts the file in place, the blob store fsyncs the folder that holds it, and the parent of each fan-out folder the write created, from the parallel write workers. A power cut right after a sync could leave a committed row pointing at a missing file. A blob already stored and a read cost nothing more.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added
