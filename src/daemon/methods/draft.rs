@@ -1857,13 +1857,8 @@ fn sent_copy(account: &str, message_id: &str) -> Option<Selector> {
         return None;
     }
     let store = Store::open(crate::config::store_path(account)).ok()?;
-    // Bracketed first, then bare, as `resolve_received` asks.
-    let key = crate::selector::message_key(message_id);
-    let mut rows =
-        crate::store::read::find_by_message_id(&store, account, &format!("<{key}>")).ok()?;
-    if rows.is_empty() {
-        rows = crate::store::read::find_by_message_id(&store, account, key).ok()?;
-    }
+    // Every copy, stored with angle brackets or without.
+    let rows = crate::store::read::find_by_message_id(&store, account, message_id).ok()?;
     let row = rows
         .iter()
         .find(|row| crate::reconcile::is_sent_copy(&row.mailbox))?;
@@ -1989,6 +1984,41 @@ mod tests {
                 assert_eq!(selector.to_string(), expected, "{source}");
             }
         }
+    }
+
+    /// PERSO-247: the sent copy of a send is found when the store holds it
+    /// without angle brackets beside a received copy stored with them.
+    #[test]
+    fn the_sent_copy_is_found_beside_a_copy_with_the_other_bracketing() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let store = Store::open(crate::config::store_path("work")).unwrap();
+        let blobs = BlobStore::for_account("work");
+        let raw = b"From: me@example.org\r\nTo: ada@example.org\r\nSubject: Sent\r\n\
+            Message-ID: <sent@example.org>\r\nDate: Thu, 19 Nov 2026 10:00:00 +0000\r\n\
+            Content-Type: text/plain\r\n\r\nSent once.\r\n";
+        let email = crate::parse::parse_rfc822_to_fetched_email(raw).unwrap();
+        for mailbox in ["inbox", "sent"] {
+            crate::ingest::ingest_twin(
+                &store,
+                &blobs,
+                &crate::ingest::IngestInput {
+                    account: "work",
+                    mailbox,
+                    uid: 1,
+                    email: &email,
+                    raw: Some(raw),
+                },
+            );
+        }
+        store
+            .conn()
+            .execute(
+                "UPDATE messages SET message_id = 'sent@example.org' WHERE mailbox = 'sent'",
+                [],
+            )
+            .unwrap();
+        let copy = sent_copy("work", "<sent@example.org>").expect("the sent copy");
+        assert_eq!(copy.to_string(), "mp://work/sent/sent@example.org");
     }
 
     /// The already-sent answer labels its time UTC, so a `sent_at` written

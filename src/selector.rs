@@ -49,15 +49,10 @@ impl MessageRowRef for MessageRow {
 pub fn resolve_received(store: &Store, query: &SelectorQuery) -> Result<(MessageRow, Selector)> {
     debug_assert_eq!(query.namespace, Namespace::Received);
     // Ingest stores the header verbatim, brackets and all, while the selector
-    // key is the bare identifier; so both forms are asked, and a copy stored
-    // without brackets beside a twin stored with them is among the rows its
-    // UID narrows (PERSO-248). Both are the same indexed lookup on
-    // `messages_message_id`.
-    let key = message_key(&query.key);
-    let mut rows = read::find_by_message_id(store, &query.account, &format!("<{key}>"))?;
-    rows.extend(read::find_by_message_id(store, &query.account, key)?);
-    rows.sort_by(|a, b| (&a.mailbox, a.uid, a.id).cmp(&(&b.mailbox, b.uid, b.id)));
-    rows.dedup_by_key(|row| row.id);
+    // key is the bare identifier; the lookup asks both forms, so a copy
+    // stored without brackets beside a twin stored with them is among the
+    // rows its UID narrows (PERSO-248).
+    let mut rows = read::find_by_message_id(store, &query.account, &query.key)?;
     // Every copy of the Message-ID is among the rows, so their twins are the
     // mailbox's, asked before any filter narrows them away.
     let twins = Twins::among(rows.iter());

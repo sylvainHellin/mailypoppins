@@ -123,12 +123,13 @@ fn siblings_of(
 ) -> anyhow::Result<Vec<(i64, Option<String>)>> {
     let mut stmt = store.conn().prepare(
         "SELECT uid, graph_id FROM messages
-         WHERE account = ?1 AND mailbox = ?2 AND message_id = ?3 AND id <> ?4",
+         WHERE +account = ?1 AND +mailbox = ?2 AND message_id IN (?3, '<' || ?3 || '>')
+           AND id <> ?4",
     )?;
-    let siblings = stmt.query_map(
-        rusqlite::params![account, row.mailbox, row.message_id, row.id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let key = crate::selector::message_key(&row.message_id);
+    let siblings = stmt.query_map(rusqlite::params![account, row.mailbox, key, row.id], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
     Ok(siblings.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -672,6 +673,39 @@ mod tests {
             "{:?}",
             queued[2].op
         );
+    }
+
+    /// PERSO-247: a twin that stores the `Message-ID` without angle brackets
+    /// is still a sibling the op names, so a stale UID never resolves to it.
+    #[test]
+    fn a_twin_stored_without_brackets_is_a_sibling() {
+        let fx = fixture();
+        let first = fx.ingest_plain("archive", 285, "Copy");
+        let second = fx.ingest_plain("archive", 288, "Copy");
+        fx.store
+            .conn()
+            .execute(
+                "UPDATE messages SET message_id = CASE id WHEN ?1 THEN '<dup@example.com>'
+                    ELSE 'dup@example.com' END WHERE id IN (?1, ?2)",
+                [first, second],
+            )
+            .unwrap();
+
+        queue_flag(
+            &fx.store,
+            "alice",
+            &refs(&[first]),
+            true,
+            "Archive",
+            Runner::Drain,
+        );
+        let queued = pending_ops::queued_ops(&fx.store, "alice").unwrap();
+        match &queued[0].op {
+            ServerOp::SetFlagged {
+                copy: Some(copy), ..
+            } => assert_eq!(copy.siblings, vec![288]),
+            op => panic!("{op:?}"),
+        }
     }
 
     /// A Graph row's op names the item the last listing bound the row to, with

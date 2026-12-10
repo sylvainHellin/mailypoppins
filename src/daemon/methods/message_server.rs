@@ -1943,6 +1943,28 @@ mod tests {
         assert_eq!(held["selector"], "mp://acct/inbox/twice@x/1");
     }
 
+    /// PERSO-247: a fetch asking for the other bracketing of a stored
+    /// `Message-ID` finds the held copy rather than fetching it again.
+    #[test]
+    fn a_held_row_is_found_by_the_other_bracketing() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let store = Store::open(crate::config::store_path("acct")).unwrap();
+        crate::ingest::ingest_twin(
+            &store,
+            &BlobStore::for_account("acct"),
+            &crate::ingest::IngestInput {
+                account: "acct",
+                mailbox: "inbox",
+                uid: 1,
+                email: &email("<twice@x>"),
+                raw: None,
+            },
+        );
+        let held = held_row("acct", "twice@x").unwrap().expect("held");
+        assert_eq!(held["uid"], 1);
+        assert_eq!(held["selector"], "mp://acct/inbox/twice@x");
+    }
+
     /// PERSO-340: a fetch that lands on a copy whose mailbox holds a second
     /// one answers that copy's selector, UID included.
     #[test]

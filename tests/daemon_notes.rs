@@ -948,6 +948,52 @@ async fn a_note_whose_message_is_gone_everywhere_is_orphaned() {
     assert_eq!(got["note"]["orphaned"], json!(true), "{got}");
 }
 
+/// A note on a message the Inbox holds twice, once stored with angle
+/// brackets and once without, names its copy by UID, and that selector reads
+/// the note.
+#[tokio::test]
+async fn a_note_beside_a_twin_stored_without_brackets_names_its_copy_by_uid() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    let set = note(
+        ok(
+            &mut conn,
+            "note.set",
+            json!({"selector": THESIS, "preset": "s"}),
+        )
+        .await,
+    );
+    drop(conn);
+    let slice = slice.restarted(|root| {
+        ingest(
+            root,
+            3,
+            "twin@tum.de",
+            "Stefan Fuchs <stefan.fuchs@tum.de>",
+            "Master Thesis Presentation",
+        );
+        let store = Store::open(store_path(root)).unwrap();
+        store
+            .conn()
+            .execute(
+                "UPDATE messages SET message_id = 'thesis@tum.de' WHERE message_id = '<twin@tum.de>'",
+                [],
+            )
+            .unwrap();
+    });
+    let mut conn = slice.connect().await;
+
+    let listed = listing(ok(&mut conn, "note.list", json!({})).await);
+    let first = "mp://alpha/inbox/thesis@tum.de/1";
+    assert_eq!(
+        listed.notes[0].selector.as_deref(),
+        Some(first),
+        "{listed:?}"
+    );
+    let got = ok(&mut conn, "note.get", json!({"selector": first})).await;
+    assert_eq!(note(got["note"].clone()).id, set.id);
+}
+
 /// An account the configuration no longer names orphans every note on its
 /// mail; the notes stay.
 #[tokio::test]

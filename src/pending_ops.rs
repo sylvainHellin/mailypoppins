@@ -546,9 +546,12 @@ pub fn apply_post_send_flag(
         .immediate_transaction()
         .context("opening the post-send flag transaction")?;
     let ids: Vec<i64> = {
-        let mut stmt =
-            tx.prepare("SELECT id FROM messages WHERE account = ?1 AND message_id = ?2")?;
-        let rows = stmt.query_map(rusqlite::params![account, message_id], |row| row.get(0))?;
+        let mut stmt = tx.prepare(
+            "SELECT id FROM messages
+                 WHERE +account = ?1 AND message_id IN (?2, '<' || ?2 || '>')",
+        )?;
+        let key = crate::selector::message_key(message_id);
+        let rows = stmt.query_map(rusqlite::params![account, key], |row| row.get(0))?;
         rows.collect::<rusqlite::Result<Vec<i64>>>()
             .context("listing the local copies of a sent message's source")?
     };
@@ -4635,6 +4638,35 @@ mod tests {
         assert_eq!(queued.len(), 1, "N mailboxes are one op, not N");
         assert_eq!(queued[0].kind, "set_answered");
         assert_eq!(queued[0].rollback, Rollback::None);
+    }
+
+    /// PERSO-247: the post-send flag reaches a copy that stores the
+    /// `Message-ID` without angle brackets beside one that stores them.
+    #[test]
+    fn a_post_send_flag_writes_a_copy_stored_without_brackets() {
+        let fx = fixture();
+        let inbox = fx.ingest_plain("inbox", 1, "Question");
+        fx.store
+            .conn()
+            .execute(
+                "INSERT INTO messages (account, mailbox, uid, message_id, subject)
+                 SELECT account, 'archive', 99, 'inbox-1@example.com', subject
+                 FROM messages WHERE id = ?1",
+                [inbox],
+            )
+            .unwrap();
+
+        let outcome = apply_post_send_flag(
+            &fx.store,
+            "alice",
+            "<inbox-1@example.com>",
+            true,
+            false,
+            &["INBOX".to_string(), "Archive".to_string()],
+        )
+        .unwrap();
+
+        assert_eq!(outcome.rows, 2);
     }
 
     /// The verb Graph records rides the payload (PERSO-171): a reply to all

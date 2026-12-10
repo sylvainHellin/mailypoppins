@@ -814,6 +814,19 @@ pub fn normalize_message_id_key(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// The lookup [`find_by_message_id`] runs, kept apart so the query-plan test
+/// asserts against the exact SQL. `+account` keeps the planner off the
+/// account indexes, which walk the whole account where `messages_message_id`
+/// answers from a row or two.
+fn find_by_message_id_sql() -> String {
+    let columns = row_columns();
+    format!(
+        "SELECT {columns} FROM messages
+         WHERE +account = ?1 AND message_id IN (?2, '<' || ?2 || '>')
+         ORDER BY mailbox ASC, uid ASC, id ASC"
+    )
+}
+
 /// The rows an account holds for one `Message-ID`, in `(mailbox, uid)` order.
 ///
 /// This is the store-side replacement for the `message_id_index` the TUI used
@@ -821,19 +834,19 @@ pub fn normalize_message_id_key(raw: &str) -> String {
 /// answered by the non-unique `messages_message_id` index at the moment it is
 /// asked. More than one row is normal and not an error, because the same
 /// message can sit in several mailboxes (a copy, an archived original).
+///
+/// Ingest stores the header verbatim, so one message can sit under `<key>` in
+/// one row and under the bare `key` in another; `message_id` is asked in both
+/// forms whichever it is given in, and every copy comes back once, ordered by
+/// mailbox, UID and row id (PERSO-247).
 pub fn find_by_message_id(
     store: &Store,
     account: &str,
     message_id: &str,
 ) -> Result<Vec<MessageRow>> {
-    let columns = row_columns();
-    let sql = format!(
-        "SELECT {columns} FROM messages
-         WHERE account = ?1 AND message_id = ?2
-         ORDER BY mailbox ASC, uid ASC"
-    );
-    let mut stmt = store.conn().prepare(&sql)?;
-    let rows = stmt.query_map((account, message_id), row_from_sql)?;
+    let mut stmt = store.conn().prepare(&find_by_message_id_sql())?;
+    let key = crate::selector::message_key(message_id);
+    let rows = stmt.query_map((account, key), row_from_sql)?;
     let mut out = Vec::new();
     for row in rows {
         out.push(row.context("reading a message row")?);
@@ -907,10 +920,10 @@ pub fn threading_headers_of(
         .conn()
         .query_row(
             "SELECT in_reply_to, references_ FROM messages
-             WHERE account = ?1 AND message_id = ?2
+             WHERE +account = ?1 AND message_id IN (?2, '<' || ?2 || '>')
              ORDER BY (in_reply_to IS NULL AND references_ IS NULL), id
              LIMIT 1",
-            (account, message_id),
+            (account, crate::selector::message_key(message_id)),
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
@@ -1909,6 +1922,61 @@ mod tests {
         assert!(find_by_message_id(&fx.store, "alice", "<nope@x>")
             .unwrap()
             .is_empty());
+    }
+
+    /// PERSO-247: a `Message-ID` asked in either bracketing finds every copy,
+    /// stored with angle brackets or without, and so do its threading
+    /// headers.
+    #[test]
+    fn a_message_id_resolves_in_either_bracketing() {
+        let fx = fixture();
+        let mut e = email("copy", "Mon, 01 Jan 2024 09:00:00 +0000");
+        e.message_id = Some("<shared@example.com>".into());
+        ingest(&fx, "inbox", 1, &e);
+        ingest(&fx, "archive", 7, &e);
+        fx.store
+            .conn()
+            .execute(
+                "UPDATE messages SET message_id = 'shared@example.com' WHERE mailbox = 'archive'",
+                [],
+            )
+            .unwrap();
+
+        for asked in ["<shared@example.com>", "shared@example.com"] {
+            let hits = find_by_message_id(&fx.store, "alice", asked).unwrap();
+            let mailboxes: Vec<&str> = hits.iter().map(|row| row.mailbox.as_str()).collect();
+            assert_eq!(mailboxes, ["archive", "inbox"], "{asked}");
+        }
+        fx.store
+            .conn()
+            .execute("DELETE FROM messages WHERE mailbox = 'inbox'", [])
+            .unwrap();
+        assert!(
+            threading_headers_of(&fx.store, "alice", "<shared@example.com>")
+                .unwrap()
+                .is_some(),
+            "the bare copy answers the bracketed form"
+        );
+
+        let plan: Vec<String> = fx
+            .store
+            .conn()
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                super::find_by_message_id_sql()
+            ))
+            .unwrap()
+            .query_map(("alice", "shared@example.com"), |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let plan = plan.join("\n");
+        assert!(
+            plan.contains("messages_message_id"),
+            "the lookup must use the Message-ID index, got:\n{plan}"
+        );
     }
 
     /// Ingest with raw bytes so `In-Reply-To` / `References` reach the thread

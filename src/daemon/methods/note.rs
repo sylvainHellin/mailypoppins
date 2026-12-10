@@ -620,7 +620,7 @@ pub fn resolve(notes: &mut [Note], accounts: &[AccountConfig]) {
         let Some(store) = store else {
             continue;
         };
-        match copies(store, &note.account, &key) {
+        match crate::store::read::find_by_message_id(store, &note.account, &key) {
             Ok(rows) if rows.is_empty() => note.orphaned = true,
             Ok(rows) => {
                 let hint = note
@@ -644,20 +644,6 @@ pub fn resolve(notes: &mut [Note], accounts: &[AccountConfig]) {
             }
         }
     }
-}
-
-/// Every row `account`'s store holds for the Message-ID `key`, in any
-/// mailbox, under the bracketed form ingest stores or the bare one.
-fn copies(
-    store: &Store,
-    account: &str,
-    key: &str,
-) -> anyhow::Result<Vec<crate::store::read::MessageRow>> {
-    let rows = crate::store::read::find_by_message_id(store, account, &format!("<{key}>"))?;
-    if !rows.is_empty() {
-        return Ok(rows);
-    }
-    crate::store::read::find_by_message_id(store, account, key)
 }
 
 /// A notes-file refusal as the caller's error, a file that will not read or
