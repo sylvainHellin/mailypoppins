@@ -178,6 +178,12 @@ path = "scripts/bench/perfbench.rs"
 # Its own tests (the work-copy sync) run with `cargo test --workspace`.
 test = true
 
+# Wall time per message of the sync's batched ingest, blobs on the disk it is
+# pointed at (`scripts/bench/ingestbench.rs`).
+[[example]]
+name = "ingestbench"
+path = "scripts/bench/ingestbench.rs"
+
 # Line tables keep file:line in backtraces but drop full debug info: test binaries
 # shrink several-fold, and cargo never deletes stale ones from target/debug.
 [profile.dev]
