@@ -1,3 +1,5 @@
+// First, before anything loads react-dom: React's DevTools hook, which counts renders.
+import "@/test/renders";
 import "@testing-library/jest-dom/vitest";
 
 // The Calendar view lays the events out in the local zone, which the
