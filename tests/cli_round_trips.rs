@@ -8,6 +8,10 @@
 //! method of every request line each connection writes. A test asserts the
 //! list, so a failure names the request that should not be there.
 //!
+//! The proxy also reads the client's thread count from `/proc` as its first
+//! request arrives, which is the threads the command started before it had
+//! anything to say to the daemon.
+//!
 //! The proxy can also play an older daemon: it strips the parameters an older
 //! build ignores from `mailbox.list` before they reach this one, which is what
 //! a daemon that predates them answers. The listing must still print the same
@@ -35,6 +39,8 @@ type Trace = Vec<Vec<String>>;
 /// A line proxy between the client and the daemon's renamed socket.
 struct Proxy {
     trace: Arc<Mutex<Trace>>,
+    /// The client's thread count at each connection's first request.
+    threads: Arc<Mutex<Vec<usize>>>,
     stop: Arc<AtomicBool>,
     listen: PathBuf,
     real: PathBuf,
@@ -52,8 +58,9 @@ impl Proxy {
             .set_nonblocking(true)
             .expect("a non-blocking listener");
         let trace = Arc::new(Mutex::new(Trace::new()));
+        let threads = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (t, s, target) = (trace.clone(), stop.clone(), real.clone());
+        let (t, th, s, target) = (trace.clone(), threads.clone(), stop.clone(), real.clone());
         std::thread::spawn(move || {
             while !s.load(Ordering::SeqCst) {
                 match listener.accept() {
@@ -68,7 +75,11 @@ impl Proxy {
                         upstream(
                             client.try_clone().unwrap(),
                             daemon.try_clone().unwrap(),
-                            t.clone(),
+                            Recorders {
+                                trace: t.clone(),
+                                threads: th.clone(),
+                                peer: peer_pid(&client),
+                            },
                             index,
                             old_daemon,
                         );
@@ -80,6 +91,7 @@ impl Proxy {
         });
         Proxy {
             trace,
+            threads,
             stop,
             listen,
             real,
@@ -90,11 +102,60 @@ impl Proxy {
     /// with what every connection it opened sent.
     fn run(&self, daemon: &DaemonFixture, args: &[&str]) -> (Output, Trace) {
         self.trace.lock().unwrap().clear();
+        self.threads.lock().unwrap().clear();
         let out = daemon.mp_routed(args);
         // The pumps finish forwarding after the client exits.
         std::thread::sleep(Duration::from_millis(50));
         (out, self.trace.lock().unwrap().clone())
     }
+
+    /// The client's thread count at each connection's first request, for the
+    /// last [`Proxy::run`].
+    fn threads(&self) -> Vec<usize> {
+        self.threads.lock().unwrap().clone()
+    }
+}
+
+/// Where one connection's pump records what it saw.
+struct Recorders {
+    trace: Arc<Mutex<Trace>>,
+    threads: Arc<Mutex<Vec<usize>>>,
+    /// The client process, from the socket's peer credentials.
+    peer: libc::pid_t,
+}
+
+/// The pid of the process at the other end of a Unix stream.
+fn peer_pid(stream: &UnixStream) -> libc::pid_t {
+    use std::os::fd::AsRawFd;
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `cred` and `len` outlive the call, and `len` is `cred`'s size.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &raw mut len,
+        )
+    };
+    assert_eq!(rc, 0, "read the client's peer credentials");
+    cred.pid
+}
+
+/// The `Threads:` line of a live process's `/proc` status.
+fn thread_count(pid: libc::pid_t) -> usize {
+    let status =
+        std::fs::read_to_string(format!("/proc/{pid}/status")).expect("the client's status");
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Threads:"))
+        .and_then(|n| n.trim().parse().ok())
+        .expect("a Threads: line")
 }
 
 impl Drop for Proxy {
@@ -109,14 +170,21 @@ impl Drop for Proxy {
 fn upstream(
     client: UnixStream,
     mut daemon: UnixStream,
-    trace: Arc<Mutex<Trace>>,
+    record: Recorders,
     index: usize,
     old_daemon: bool,
 ) {
     std::thread::spawn(move || {
         let mut lines = BufReader::new(client);
         let mut line = String::new();
+        let mut first = true;
         while matches!(lines.read_line(&mut line), Ok(n) if n > 0) {
+            // The client is blocked on this request's answer, so it is alive
+            // and has started every thread it starts before talking.
+            if std::mem::take(&mut first) {
+                let count = thread_count(record.peer);
+                record.threads.lock().unwrap().push(count);
+            }
             let mut request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
             let method = request["method"].as_str().unwrap_or("?").to_string();
             if old_daemon && method == "mailbox.list" {
@@ -125,7 +193,7 @@ fn upstream(
                 }
                 line = format!("{request}\n");
             }
-            trace.lock().unwrap()[index].push(method);
+            record.trace.lock().unwrap()[index].push(method);
             if daemon.write_all(line.as_bytes()).is_err() {
                 break;
             }
@@ -266,6 +334,25 @@ fn a_show_and_a_local_search_are_one_request_after_the_handshake() {
         let (out, trace) = proxy.run(&root.daemon, args);
         assert!(out.status.success(), "mp {args:?}: {out:?}");
         assert_eq!(trace, methods(&[&["initialize", method]]), "mp {args:?}");
+    }
+}
+
+/// A one-shot read is a few requests on one connection, with nothing to run
+/// in parallel, so it starts no thread besides its own before it talks to the
+/// daemon: no runtime worker per core.
+#[test]
+fn a_one_shot_read_starts_no_thread_before_its_first_request() {
+    let root = start();
+    let proxy = Proxy::start(root.daemon.root(), false);
+    for args in [
+        &["list-messages", "--mailbox", "sent"][..],
+        &["show", fixture::BERICHT],
+        &["search", "--local", "ledger"],
+        &["list"],
+    ] {
+        let (out, _) = proxy.run(&root.daemon, args);
+        assert!(out.status.success(), "mp {args:?}: {out:?}");
+        assert_eq!(proxy.threads(), [1], "mp {args:?}");
     }
 }
 

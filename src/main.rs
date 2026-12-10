@@ -7483,7 +7483,27 @@ fn main() -> Result<()> {
         eprintln!("{} {e}", "\u{2717}".red());
         std::process::exit(2);
     }
-    tokio::runtime::Builder::new_multi_thread()
+    // A read that is a few requests on one connection has nothing to run in
+    // parallel, so it runs on this thread rather than starting a worker per
+    // core first (one per core on a 12-core host, before the first byte goes
+    // to the socket). Everything else keeps the multi-thread runtime: the
+    // daemon and the TUI need it, and a command that runs engine code here may
+    // reach `block_in_place`, which a current-thread runtime refuses.
+    let one_connection_read = matches!(
+        &cli.command,
+        Some(
+            Commands::ListMessages { .. }
+                | Commands::Show { .. }
+                | Commands::Search { .. }
+                | Commands::List { .. }
+        )
+    );
+    let mut runtime = if one_connection_read {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+    };
+    runtime
         .enable_all()
         .build()
         .context("starting the async runtime")?
