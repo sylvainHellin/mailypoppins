@@ -2160,7 +2160,11 @@ mod tests {
             .err()
             .expect("a busy pool is an error");
         assert_eq!(error.code, -32603, "{}", error.message);
-        assert!(error.message.contains("stayed checked out"), "{}", error.message);
+        assert!(
+            error.message.contains("stayed checked out"),
+            "{}",
+            error.message
+        );
     }
 
     /// A server-search hit from any folder the server lists is fetchable

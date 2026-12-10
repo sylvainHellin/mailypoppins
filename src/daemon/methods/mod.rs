@@ -369,8 +369,7 @@ pub(crate) mod pooled {
     }
 
     pub(crate) fn busy(path: &std::path::Path) -> Busy {
-        let pool =
-            ReadPool::open_with_wait(path, 1, std::time::Duration::from_millis(20)).unwrap();
+        let pool = ReadPool::open_with_wait(path, 1, std::time::Duration::from_millis(20)).unwrap();
         let held = pool.try_get().unwrap();
         Busy {
             _held: held,
