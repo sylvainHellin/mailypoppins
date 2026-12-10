@@ -655,7 +655,7 @@ fn listing(account: &str) -> Result<OutboxListing, RpcError> {
             counts: OutboxCounts::default(),
         });
     }
-    let store = crate::store::Store::open(&path).map_err(|e| server_error(account, &e))?;
+    let store = super::read_store(account)?;
     let blobs = crate::store::BlobStore::for_account(account);
     listing_in(&store, &blobs, account)
 }
@@ -1341,6 +1341,19 @@ async fn retry_row(account: &AccountConfig, row_id: i64) -> anyhow::Result<Outbo
 
 #[cfg(test)]
 mod tests {
+    /// `send.outbox_list` reads the outbox through the runtime's read pool:
+    /// once warm, a call opens no store and prepares no statement.
+    #[test]
+    fn the_outbox_listing_borrows_the_pool_and_prepares_nothing() {
+        let _alice = super::super::pooled::alice();
+        let counts = super::super::pooled::second_run(|| listing("alice").unwrap());
+        assert_eq!(
+            counts,
+            (0, 0),
+            "(opens, prepares) of a warm send.outbox_list"
+        );
+    }
+
     use super::super::super::dispatch::CancelScope;
     use super::*;
 

@@ -2285,7 +2285,7 @@ pub fn unfinished_rows(store: &Store, account: &str) -> Result<Vec<OutboxRow>> {
 }
 
 fn rows_in_states(store: &Store, account: &str, predicate: &str) -> Result<Vec<OutboxRow>> {
-    let mut stmt = store.conn().prepare(&format!(
+    let mut stmt = store.conn().prepare_cached(&format!(
         "SELECT id, account, target_mailbox, message_id, raw_blob, state, attempts,
                 last_error, appended_uid, created, updated, submission_started_at,
                 envelope
