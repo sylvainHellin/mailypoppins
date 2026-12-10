@@ -244,6 +244,7 @@
 mod support;
 
 use std::fs;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::OnceLock;
@@ -399,7 +400,7 @@ impl Slice {
 
     /// The pre-daemon binary over the same root: the definition of parity.
     fn oracle(&self, args: &[&str]) -> Output {
-        oracle(args, self.root())
+        validate_names_skipped_files(args, self.root(), oracle(args, self.root()))
     }
 
     /// Run both binaries over a pristine fixture, compare them, and run
@@ -493,6 +494,61 @@ impl Slice {
     fn drafts_dir(&self, account: &str) -> PathBuf {
         fixture::drafts_dir(self.root(), account)
     }
+}
+
+/// The oracle's `mp validate` of a whole account with each draft file that
+/// does not parse named as today's binary names it.
+///
+/// The pre-daemon binary left such a file out of `mp validate`, and answered
+/// "No drafts to validate" when it was the only one; since PERSO-298 the run
+/// prints `✗ <path> - <parse error>` for each after the reports, counts it
+/// as invalid and exits 1. This takes that deliberate change out of a parity
+/// row the way `todays_frontmatter_refusals` does.
+fn validate_names_skipped_files(args: &[&str], root: &Path, mut out: Output) -> Output {
+    let (account, rest) = match args {
+        ["-A", account, rest @ ..] => (*account, rest),
+        rest => (fixture::ACCOUNT, rest),
+    };
+    if rest != ["validate"] {
+        return out;
+    }
+    let (_, _, skipped) =
+        mailypoppins::store::drafts::index_dir_parsed(&fixture::drafts_dir(root, account));
+    if skipped.is_empty() {
+        return out;
+    }
+    let named: String = skipped
+        .iter()
+        .map(|skip| format!("\u{2717} {} - {}\n", skip.path.display(), skip.error))
+        .collect();
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let summary = Regex::new(r"(?m)^\nValidation complete: (\d+) valid, (\d+) invalid\n\z")
+        .expect("the summary pattern compiles");
+    out.stdout = if let Some(found) = summary.captures(&stdout) {
+        let invalid: usize = found[2].parse().expect("a count");
+        let start = found.get(0).expect("the whole match").start();
+        format!(
+            "{}{named}\nValidation complete: {} valid, {} invalid\n",
+            &stdout[..start],
+            &found[1],
+            invalid + skipped.len()
+        )
+    } else {
+        assert_eq!(
+            stdout,
+            format!("No drafts to validate for {account}\n"),
+            "the oracle's `mp validate` ends in its summary or names no draft"
+        );
+        format!(
+            "{named}\nValidation complete: 0 valid, {} invalid\n",
+            skipped.len()
+        )
+    }
+    .into_bytes();
+    if out.status.success() {
+        out.status = std::process::ExitStatus::from_raw(1 << 8);
+    }
+    out
 }
 
 /// Bound every await, so a daemon that stops answering fails the test rather
