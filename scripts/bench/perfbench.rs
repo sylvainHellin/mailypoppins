@@ -1133,7 +1133,7 @@ impl Case {
             }
             (self.req_bytes, self.resp_bytes) = (answer.req_bytes, answer.resp_bytes);
             if let Ok(result) = &answer.result {
-                self.rows = ["messages", "hits"]
+                self.rows = ["messages", "hits", "rows"]
                     .iter()
                     .find_map(|key| result.get(key)?.as_array())
                     .map(|rows| rows.len() as u64);
@@ -1234,6 +1234,13 @@ fn method_cases() -> Vec<Case> {
         Case::new("mailbox.list", "mailbox.list", None, json!({"account": a})),
         Case::new("message.list.20", "message.list", None, list(20)).expecting(20),
         Case::new("message.list.200", "message.list", None, list(200)).expecting(200),
+        Case::new(
+            "message.list_window.200",
+            "message.list_window",
+            None,
+            json!({"account": a, "mailbox": "Bulk", "anchor": {"edge": "start"}, "after": 200}),
+        )
+        .expecting(200),
         Case::new(
             "message.get.nobody",
             "message.get",
