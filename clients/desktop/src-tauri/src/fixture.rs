@@ -2661,13 +2661,7 @@ impl State {
             let bytes = format!("fixture attachment {name}\n").into_bytes();
             (name, bytes)
         };
-        let mut answer = self.write_handle(&name, &bytes)?;
-        if method == "message.materialise_html" {
-            // The policy the rendition was written under, as the daemon
-            // answers it (PERSO-386): fixture mode's is the strict one.
-            answer["remote_images"] = json!(false);
-        }
-        Ok(answer)
+        self.write_handle(&name, &bytes)
     }
 
     /// One materialised file under `<root>/handles/<handle>/`, answered as

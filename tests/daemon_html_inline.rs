@@ -536,10 +536,11 @@ async fn a_rendition_reports_the_policy_of_the_loaded_configuration_not_the_file
         strict_html.chars().take(200).collect::<String>()
     );
     let handle = call(&mut conn, "message.materialise_html", address.clone()).await;
-    assert_eq!(
-        handle["remote_images"],
-        json!(false),
-        "the file path reports the policy too"
+    let file = materialised_html(&handle);
+    assert!(
+        file.starts_with(STRICT_META),
+        "the file path renders under the loaded policy too, got {:?}",
+        file.chars().take(200).collect::<String>()
     );
     call(
         &mut conn,
@@ -567,10 +568,11 @@ async fn a_rendition_reports_the_policy_of_the_loaded_configuration_not_the_file
         serde_json::from_value(permissive.clone()).expect("the answer is a MessageHtml");
     assert!(typed.remote_images, "the typed answer carries it");
     let handle = call(&mut conn, "message.materialise_html", address).await;
-    assert_eq!(
-        handle["remote_images"],
-        json!(true),
-        "the file path reports the policy too"
+    let file = materialised_html(&handle);
+    assert!(
+        file.starts_with(REMOTE_IMAGES_META),
+        "the file path renders under the loaded policy too, got {:?}",
+        file.chars().take(200).collect::<String>()
     );
     call(
         &mut conn,
@@ -578,4 +580,12 @@ async fn a_rendition_reports_the_policy_of_the_loaded_configuration_not_the_file
         json!({"handle": handle["handle"]}),
     )
     .await;
+}
+
+/// The file a `message.materialise_html` answer names. A browser opens it
+/// directly, under the tag it carries, so the answer names no policy of its
+/// own: it keeps the five keys every materialisation answers.
+fn materialised_html(answer: &Value) -> String {
+    let path = answer["path"].as_str().expect("path is a string");
+    fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"))
 }

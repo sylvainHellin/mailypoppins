@@ -627,7 +627,7 @@ A client cannot read an account's blob store, so the daemon writes the bytes it 
 | method | kind | params | result |
 |---|---|---|---|
 | `message.materialise_attachment` | client_integration | `{account, row_id\|id\|selector, mailbox?, part}` or `{account, hit: {message_id, mailbox}, part}` | `{handle, path, name, bytes, expires_at}` |
-| `message.materialise_html` | client_integration | `{account, row_id\|id\|selector, mailbox?}` | `{handle, path, name, bytes, expires_at, remote_images}` |
+| `message.materialise_html` | client_integration | `{account, row_id\|id\|selector, mailbox?}` | `{handle, path, name, bytes, expires_at}` |
 | `message.materialise_markdown` | client_integration | `{account, row_id\|id\|selector, mailbox?}` or `{account, hit: {message_id, mailbox}}` | `{handle, path, name, bytes, expires_at}` |
 | `message.materialise_eml` | client_integration | `{account, row_id\|id\|selector, mailbox?}` or `{account, hit: {message_id, mailbox}}` | `{handle, path, name, bytes, expires_at}` |
 | `message.release_handle` | query | `{handle}` | `{}` |
@@ -709,7 +709,8 @@ Those last three are one answer on purpose: all of them mean "you are not holdin
 `html` is the browser rendition `message.materialise_html` writes to its file, byte for byte: the sender's markup with its charset forced to UTF-8, the `Content-Security-Policy` meta tag prepended, `<meta http-equiv="refresh">` stripped, and every `cid:` image the raw message resolves inlined as a `data:` URI.
 The tag's policy is `mp_core::parse::csp_policy`'s: `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'`, and with `[reader] remote_images = true` in the configuration the same text with `img-src data: https:` (PERSO-352), so `https:` images load and `http:` ones stay blocked.
 The daemon reads the key from its live configuration at each call, for `message.html`, `message.materialise_html` and `draft.html` alike, so a `config.reload` reaches the next rendition, and `config.get` serves it as `config.reader.remote_images`, the value those renditions follow, for a client that writes or serves a rendition of its own (PERSO-386).
-Each of the three answers carries `remote_images`, the policy that rendition was written under, read from the same configuration snapshot as its tag: a client that serves the rendition under a header of its own takes the header's policy from this member, so a reload between two calls cannot make the header and the tag disagree.
+`message.html` and `draft.html` carry `remote_images`, the policy that rendition was written under, read from the same configuration snapshot as its tag: a client that serves the rendition under a header of its own takes the header's policy from this member, so a reload between two calls cannot make the header and the tag disagree.
+`message.materialise_html` answers the five keys every materialisation answers and no policy: a browser opens its file under the file's own tag, and a client that serves the file under a header of its own serves it strictly.
 A daemon older than the member answers without it, and a client reads that as `false`: a newer desktop app against an older daemon blocks remote images whatever the configuration says, and the policy reaches the reader again once the daemon is upgraded.
 A reload the daemon refuses keeps its previous configuration, this key with it, until the file loads again.
 A client that shows `html` under a policy of its own, a response header for one, has to allow what the tag allows, since a browser enforces both.
@@ -2215,5 +2216,5 @@ PERSO-257 added one member to a `config.get` account, additively: `caldav`, the 
 `mp config show` prints a CalDAV account's `[caldav]` lines, or the field its table lacks; the desktop's `ConfigAccount` gained the member (binding `gui/ConfigAccount.ts`, new `gui/ConfigCaldav.ts`) and its Settings card shows the CalDAV login.
 An edit to it counts as an update of the account at a reload.
 
-PERSO-386 added `remote_images` to three answers, one member each, additively: `message.html` (`mp_protocol::rendition::MessageHtml`), `message.materialise_html` and `draft.html` (`mp_protocol::draft::DraftHtml`) name the `[reader] remote_images` policy their rendition was written under, read from the snapshot that wrote its tag.
+PERSO-386 added `remote_images` to two answers, one member each, additively: `message.html` (`mp_protocol::rendition::MessageHtml`) and `draft.html` (`mp_protocol::draft::DraftHtml`) name the `[reader] remote_images` policy their rendition was written under, read from the snapshot that wrote its tag.
 An answer from an older daemon decodes as `false`, the strict policy, and no field was renamed or dropped; the TypeScript bindings `MessageHtml.ts` and `DraftHtml.ts` moved with it.

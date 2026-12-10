@@ -2560,10 +2560,8 @@ pub fn register_handles(
 /// answers.
 ///
 /// `remote_images` is `[reader] remote_images` of the live configuration,
-/// which chooses the policy of the HTML rendition ([`html_rendition`]), and
-/// `message.materialise_html`'s answer carries it as `remote_images`, as
-/// `message.html`'s does (PERSO-386); the other kinds carry no policy and
-/// ignore it.
+/// which chooses the policy of the HTML rendition ([`html_rendition`]); the
+/// other kinds carry no policy and ignore it.
 pub(super) fn materialise(
     params: &Value,
     accounts: &[AccountConfig],
@@ -2597,11 +2595,7 @@ pub(super) fn materialise(
         HandleKind::Markdown => 0o444,
         _ => 0o644,
     };
-    let mut answer = write_handle(handles, kind, &name, &filename, &bytes, &pinned, mode)?;
-    if kind == HandleKind::Html {
-        answer["remote_images"] = Value::Bool(remote_images);
-    }
-    Ok(answer)
+    write_handle(handles, kind, &name, &filename, &bytes, &pinned, mode)
 }
 
 /// The store's own Markdown view of one message, and the blob it read.

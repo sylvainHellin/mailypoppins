@@ -53,7 +53,8 @@ The key moves one directive of the reader policy: `img-src data:` becomes `img-s
 Scripts, remote stylesheets, fonts, frames, forms and `http:` images stay blocked in both settings.
 Each image fetched tells its sender the time and the reader's IP address.
 
-The reader serves each rendition under the policy the daemon names in its answer, the `remote_images` member of `message.html`, `message.materialise_html` or `draft.html` (`reader::applied_remote_images`), for the header, the served meta and the bridge alike (PERSO-386).
+The reader serves each rendition under the policy the daemon names in its answer, the `remote_images` member of `message.html` or `draft.html` (`reader::applied_remote_images`), for the header, the served meta and the bridge alike (PERSO-386).
+A message over 8 MiB, which the reader reads from the file `message.materialise_html` writes, is served under the strict policy: that answer names no policy, and one read by a second call could be wider than the file's.
 The daemon reads that member from the snapshot it wrote the rendition's tag under, which the file `tb` opens follows too, so the reader and that file apply one policy and a reload between two calls cannot make the header and the markup disagree.
 An edited file reaches the next message opened once the daemon has reloaded it, without a restart; a file the daemon refuses leaves its previous setting in force.
 An answer without the member comes from a daemon older than it and is the strict policy: a newer app against an older daemon blocks remote images whatever the file holds, until the daemon is upgraded.

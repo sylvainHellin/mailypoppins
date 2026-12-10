@@ -19,9 +19,9 @@
 //! load images over `https:` (PERSO-352): `csp_policy(true)`, whose `img-src`
 //! is `data: https:`, where `csp_policy(false)`, the strict policy, has
 //! `data:` alone. The policy of a response is the one the daemon applied to
-//! the rendition it serves, which `message.html`, `message.materialise_html`
-//! and `draft.html` answer as `remote_images` beside the markup, read from
-//! the same configuration snapshot (PERSO-386): the header, the served meta
+//! the rendition it serves, which `message.html` and `draft.html` answer as
+//! `remote_images` beside the markup, read from the same configuration
+//! snapshot (PERSO-386): the header, the served meta
 //! and the bridge follow that one value, so a `config.reload` between two
 //! calls cannot leave the header wider than the markup, and the reader and
 //! the file `tb` opens follow one setting, an edit reaching both at the next
@@ -103,9 +103,9 @@ fn served_remote_images(answer: &Value) -> bool {
 }
 
 /// The policy a daemon rendition was written under, the `remote_images` of
-/// a `message.html`, `message.materialise_html` or `draft.html` answer
-/// (PERSO-386); false when the answer does not carry it as a boolean, which
-/// is what a daemon older than the field answers.
+/// a `message.html` or `draft.html` answer (PERSO-386); false when the
+/// answer does not carry it as a boolean, which is what a daemon older than
+/// the field answers.
 pub fn applied_remote_images(answer: &Value) -> bool {
     answer
         .get("remote_images")
@@ -407,8 +407,10 @@ pub fn render_draft(door: &Door, account: &str, id: &str) -> Result<Rendered, Gu
 }
 
 /// The over-8-MiB route: write the file, read it, release the handle. The
-/// handle's answer names the policy the file was written under, as
-/// `message.html`'s does.
+/// handle's answer names no policy, only the file, and the file's own tag is
+/// sender markup to [`with_bridge`], so the rendition is served under the
+/// strict policy whatever the key says (PERSO-386): a policy read by a second
+/// call could be wider than the one the daemon wrote the file under.
 fn materialised(door: &Door, params: &Value) -> Result<Rendered, GuiError> {
     let m = door
         .call_within("message.materialise_html", params.clone(), HTML_BUDGET)
@@ -427,7 +429,7 @@ fn materialised(door: &Door, params: &Value) -> Result<Rendered, GuiError> {
     })?;
     Ok(Rendered::Html {
         html,
-        remote_images: applied_remote_images(&m),
+        remote_images: false,
     })
 }
 

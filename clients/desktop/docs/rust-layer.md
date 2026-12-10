@@ -917,7 +917,7 @@ The iframe loads that URL with `sandbox="allow-popups allow-scripts"` and never 
 The frontend side, the bridge, the refused-link notice and the guard's verification in a real webview are in [reader.md](reader.md).
 The header is built from `mp_core::parse::csp_policy`, the `[reader] remote_images` policy the daemon's answer names and a nonce, never from a policy read out of the message: a sender can hide a meta-looking policy inside the doctype, ahead of the daemon's tag, and a header may carry `report-uri`.
 A response that carries the bridge, an HTML rendition or the text one, gets `reader::message_csp(nonce, remote_images)`, which is `csp_policy(remote_images)` plus `script-src 'nonce-<n>'`, with a nonce drawn for that response alone: 16 bytes from `getrandom`, standard base64.
-For an HTML rendition `remote_images` is the policy the daemon's answer names (`reader::applied_remote_images`), the `remote_images` member of `message.html`, `message.materialise_html` or `draft.html`, read by the daemon from the snapshot that wrote the rendition's tag (PERSO-386); an answer without it, from an older daemon, and the fixture's answers are false ([reader.md](reader.md), "Remote images").
+For an HTML rendition `remote_images` is the policy the daemon's answer names (`reader::applied_remote_images`), the `remote_images` member of `message.html` or `draft.html`, read by the daemon from the snapshot that wrote the rendition's tag (PERSO-386); an answer without it, from an older daemon, and the fixture's answers are false ([reader.md](reader.md), "Remote images").
 For the text rendition it is always false.
 Every other response carries the strict policy, `csp_policy(false)`, alone.
 The scheme answers:
@@ -926,7 +926,7 @@ The scheme answers:
 - 200 with the stored plain text, escaped, in a minimal document the handler builds with a `message_csp(nonce, false)` meta and the bridge after it, the same policy as a header, and `X-Mp-Rendition: text` when the message has no markup, read through `message_text_on`;
 - 404 for an unknown account, row or draft, 400 for a malformed URL, 503 while no daemon answers, 504 on a timeout, and 502 for a draft that will not parse.
 
-A rendition over 8 MiB goes through `message.materialise_html`, and the handle is released as soon as the file is read; a draft's has no such route, and over 8 MiB it is the 502 page.
+A rendition over 8 MiB goes through `message.materialise_html`, is served under the strict policy since that answer names none, and the handle is released as soon as the file is read; a draft's has no such route, and over 8 MiB it is the 502 page.
 
 `message_text` answers the reader's text mode: `message.get {account, row_id, body: true}`, read as the TUI's preview reads it (`mp_client::queries::MessagePreview::reading_text`), so `body` is the plain text, or the daemon's sentence in parentheses for a body the retention sweep evicted and the daemon is fetching from the server (`body_pending`) or could not get back (`body_unavailable`, PERSO-205).
 `transient` is true for that sentence: the frontend shows it and does not cache it, and the daemon's `message.body_fetched` `{account, row_id}` moves `AppState.bodyRevs` for the message, which reads the text again and reloads the reader frame.
