@@ -333,9 +333,31 @@ pub(super) fn card_titled(
     bottom_title: Option<Line<'static>>,
 ) -> Block<'static> {
     let theme = super::super::theme::active();
+    let frame_colour = if focused {
+        theme.border_focused
+    } else {
+        theme.border
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(frame_colour))
+        .padding(Padding::uniform(1))
+        .title(card_title(title, after, focused));
+    match bottom_title {
+        Some(line) => block.title_bottom(line),
+        None => block,
+    }
+}
+
+/// The top-border title [`card_titled`] draws, which a caller measures to
+/// fit its title to the card's width: the name in a pill or in muted text,
+/// then `after`, padded by a space on each side.
+pub(super) fn card_title(title: &str, after: Vec<Span<'static>>, focused: bool) -> Line<'static> {
+    let theme = super::super::theme::active();
     let name = title.trim();
     let mut spans = vec![Span::raw(" ")];
-    let frame_colour = if focused {
+    if focused {
         spans.extend(pill(
             format!(" {name} "),
             theme.border_focused,
@@ -345,7 +367,6 @@ pub(super) fn card_titled(
         if !after.is_empty() {
             spans.push(Span::raw(" "));
         }
-        theme.border_focused
     } else {
         spans.push(Span::styled(
             name.to_string(),
@@ -357,21 +378,10 @@ pub(super) fn card_titled(
                 Style::default().fg(theme.text_faint),
             ));
         }
-        theme.border
-    };
+    }
     spans.extend(after);
     spans.push(Span::raw(" "));
-    let title = Line::from(spans);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(frame_colour))
-        .padding(Padding::uniform(1))
-        .title(title);
-    match bottom_title {
-        Some(line) => block.title_bottom(line),
-        None => block,
-    }
+    Line::from(spans)
 }
 
 #[cfg(test)]

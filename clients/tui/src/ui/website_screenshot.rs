@@ -186,6 +186,9 @@ fn demo_app() -> App {
     app.rebuild_visible();
     app.list_index = 0;
     app.prime_preview_body(BODY);
+    // The open letter is the third of five in its conversation, as the
+    // cards mockup counts it; the other members sit outside the Inbox.
+    app.prime_thread_position(1, &[101, 102, 1, 103, 104]);
     app.prime_preview_attachments(vec![
         attachment(1, "Q3-household-ledger.pdf", 253_952),
         attachment(2, "cabinet-receipt.jpg", 1_258_291),

@@ -225,7 +225,8 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     };
 
     // The pills in the order they stand: the mode, the profile, the Mail
-    // view's mailbox and position, the sync state, the waiting calendar
+    // view's mailbox, the open message's place in its conversation and the
+    // list position, the sync state, the waiting calendar
     // reminders (PERSO-255) with the key that opens them, from every view.
     // On the narrow tier the list card's own title and foot show the
     // mailbox and the position (figure cards-05), so the line leaves them out.
@@ -235,6 +236,12 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         if let Some(mailbox) = app.mailboxes.get(app.active_mailbox) {
             let text = format!(" {} {} ", mailbox.icon, mailbox.label);
             pills.push(StatusPill::new(text, t.soft, t.text, 4));
+        }
+        // The open message's place in its conversation (PERSO-429), beside
+        // the mailbox as the cards mockup has it; the first to give way.
+        if let Some((at, total)) = app.conversation_position() {
+            let text = format!(" {at} of {total} ");
+            pills.push(StatusPill::new(text, t.soft, t.text, 6));
         }
         if !app.visible.is_empty() {
             let text = format!(" {}/{} ", app.list_index + 1, app.visible.len());
@@ -673,6 +680,81 @@ mod tests {
         for mut app in [gf::contacts_fixture(), gf::calendar_fixture()] {
             let row = hint_row(&mut app);
             assert!(!row.contains("/5 ]"), "{row}");
+        }
+    }
+
+    /// The open message's place in its conversation stands after the
+    /// mailbox pill, oldest first, and so does the reader title's
+    /// (PERSO-429): the third of five, whatever their row ids.
+    #[test]
+    fn the_third_of_five_reads_3_of_5_in_the_title_and_the_pill() {
+        let mut app = gf::mail_fixture();
+        app.prime_thread_position(1, &[40, 12, 1, 50, 3]);
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let text = gf::text_rows(&buffer);
+        assert!(
+            text.contains("message \u{b7} 3 of 5 in conversation "),
+            "{text}"
+        );
+        let row = gf::row_text(&buffer, gf::HEIGHT - 1);
+        let mailbox = row.find(" Inbox ]").expect(&row);
+        let pill = row.find("[ 3 of 5 ]").expect(&row);
+        assert!(mailbox < pill, "{row}");
+    }
+
+    /// A message alone in its conversation shows no counter in either place.
+    #[test]
+    fn a_lone_message_shows_no_counter() {
+        for prime in [false, true] {
+            let mut app = gf::mail_fixture();
+            if prime {
+                app.prime_thread_position(1, &[1]);
+            }
+            let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+            let text = gf::text_rows(&buffer);
+            assert!(!text.contains(" of 1"), "{text}");
+            assert!(!text.contains("in conversation"), "{text}");
+            assert!(text.contains("message "), "{text}");
+        }
+    }
+
+    /// In a conversation list the place comes from the members the list
+    /// holds, no call made: the cursor's member of three, oldest first.
+    #[test]
+    fn the_conversation_pill_counts_the_expanded_members() {
+        let mut app = gf::conversation_app();
+        // The members are listed newest first: rows 21, 22, 23.
+        app.list_index = 3;
+        assert!(hint_row(&mut app).contains("[ 2 of 3 ]"));
+        app.list_index = 2;
+        assert!(hint_row(&mut app).contains("[ 3 of 3 ]"));
+    }
+
+    /// The conversation pill gives way first, before the list position and
+    /// the mailbox.
+    #[test]
+    fn the_conversation_pill_gives_way_before_the_mailbox() {
+        let mut app = gf::mail_fixture();
+        app.prime_thread_position(1, &[40, 12, 1, 50, 3]);
+        let full = hint_row_at(&mut app, 160);
+        assert!(full.contains("[ 3 of 5 ]"), "{full}");
+        // A long profile name crowds the line on the medium tier, the
+        // narrowest that shows the mailbox at all.
+        app.profile = Some("a-profile-name-long-enough-to-crowd-the-line".to_string());
+        let rows: Vec<String> = (crate::app::MEDIUM_MIN_WIDTH..160)
+            .rev()
+            .map(|width| hint_row_at(&mut app, width))
+            .collect();
+        assert!(
+            rows.iter()
+                .any(|row| !row.contains("[ 3 of 5 ]") && row.contains(" Inbox ]")),
+            "the pill gives way while the mailbox stays"
+        );
+        for row in &rows {
+            if row.contains("[ 3 of 5 ]") {
+                assert!(row.contains(" Inbox ]"), "{row}");
+                assert!(row.contains("[ 1/5 ]"), "{row}");
+            }
         }
     }
 

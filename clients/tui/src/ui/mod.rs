@@ -173,6 +173,7 @@ pub fn list_rows_built() -> usize {
 pub fn prepare(app: &mut App) {
     app.take_preview_answers();
     app.refresh_preview_body();
+    app.refresh_thread_position();
     app.refresh_preview_note();
     app.refresh_preview_invite();
     app.refresh_preview_attachments();

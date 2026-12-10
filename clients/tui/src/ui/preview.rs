@@ -12,7 +12,7 @@ use super::super::app::{App, Focus, MailboxKind};
 use super::super::glyphs;
 use super::super::theme;
 use super::headers;
-use super::widgets::card_titled;
+use super::widgets::{card_title, card_titled};
 
 /// The reader card of the Mail view (PERSO-429): one card holding the header
 /// section, a rule, and under it the invitation and note blocks and the body.
@@ -43,12 +43,25 @@ pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
         (false, Some(_)) => "conversation",
         (false, None) => "message",
     };
-    let after = count.map_or_else(Vec::new, |count| {
-        vec![Span::styled(
-            format!("{count} messages"),
-            Style::default().fg(theme.text_muted),
-        )]
-    });
+    let muted = |text: String| vec![Span::styled(text, Style::default().fg(theme.text_muted))];
+    let after = match (count, app.conversation_position()) {
+        (Some(count), _) => muted(format!("{count} messages")),
+        // A message of a flat list names its place in its conversation
+        // (PERSO-429), shortened to what fits between the corners: first
+        // without ` in conversation`, then without the place at all.
+        (None, Some((at, total))) if name == "message" => {
+            let room = usize::from(area.width.saturating_sub(2));
+            [
+                format!("{at} of {total} in conversation"),
+                format!("{at} of {total}"),
+            ]
+            .into_iter()
+            .map(muted)
+            .find(|after| card_title(name, after.clone(), focused).width() <= room)
+            .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
     let block = card_titled(name, after, focused, None);
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
@@ -1801,5 +1814,47 @@ mod reader_tests {
         assert!(!app.preview_body.quotes_open());
         let text = rows(&draw_reader(&mut app, 100, 50)).join("\n");
         assert!(text.contains("\u{25B8} 30 quoted lines"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod position_title_tests {
+    use ratatui::backend::TestBackend;
+    use ratatui::layout::Rect;
+    use ratatui::Terminal;
+
+    use super::super::golden_frames as gf;
+    use super::render_reader;
+    use crate::app::App;
+
+    /// The reader card's top row on a card `width` columns wide.
+    fn top_row(app: &mut App, width: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        terminal
+            .draw(|frame| render_reader(app, frame, Rect::new(0, 0, width, 12)))
+            .unwrap();
+        gf::row_text(terminal.backend().buffer(), 0)
+    }
+
+    /// A title too long for its card first drops ` in conversation`, then
+    /// the count, and never writes over the card's corners (PERSO-429).
+    #[test]
+    fn a_narrow_reader_card_shortens_the_title_and_keeps_its_corners() {
+        let mut app = gf::mail_fixture();
+        app.prime_thread_position(1, &[40, 12, 1, 50, 3]);
+        let wide = top_row(&mut app, 60);
+        assert!(
+            wide.contains(" message \u{b7} 3 of 5 in conversation "),
+            "{wide}"
+        );
+        for (width, shown) in [(30, " message \u{b7} 3 of 5 "), (16, " message ")] {
+            let row = top_row(&mut app, width);
+            assert!(row.contains(shown), "{width}: {row}");
+            assert!(!row.contains("conversation"), "{width}: {row}");
+            assert!(row.starts_with('\u{256D}'), "{width}: {row}");
+            assert!(row.ends_with('\u{256E}'), "{width}: {row}");
+        }
+        let row = top_row(&mut app, 16);
+        assert!(!row.contains(" of "), "{row}");
     }
 }

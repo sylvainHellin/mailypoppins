@@ -252,6 +252,11 @@ mod tests {
                 method: &str,
                 _: serde_json::Value,
             ) -> anyhow::Result<serde_json::Value> {
+                // The open row's conversation, asked beside its body, has
+                // nothing to do with the count.
+                if method == "message.thread" {
+                    anyhow::bail!("no conversation");
+                }
                 assert_eq!(method, "mailbox.list");
                 Ok(serde_json::json!({"mailboxes": [
                     {"role": "inbox", "slug": "inbox", "label": "Inbox", "total": 240, "unread": 42},

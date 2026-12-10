@@ -26,6 +26,11 @@ struct Daemon {
     drafts: Arc<Mutex<HashMap<String, std::path::PathBuf>>>,
     calls: Calls,
     failing: Arc<Mutex<HashSet<i64>>>,
+    /// The conversations by member row, oldest first; a row in none is
+    /// alone in its own.
+    threads: Arc<HashMap<i64, Vec<i64>>>,
+    /// The rows whose `message.thread` fails.
+    failing_threads: Arc<Mutex<HashSet<i64>>>,
     /// `true` while `message.get` answers wait.
     held: Arc<(Mutex<bool>, Condvar)>,
 }
@@ -46,6 +51,16 @@ impl Daemon {
             .unwrap()
             .iter()
             .filter(|(m, _)| m == "message.get")
+            .map(|(_, p)| p.clone())
+            .collect()
+    }
+
+    fn thread_calls(&self) -> Vec<Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _)| m == "message.thread")
             .map(|(_, p)| p.clone())
             .collect()
     }
@@ -85,6 +100,18 @@ impl crate::queries::Queries for Daemon {
                     answer["body_truncated"] = json!(true);
                 }
                 Ok(answer)
+            }
+            "message.thread" => {
+                let row = params["row_id"].as_i64().unwrap_or_default();
+                if self.failing_threads.lock().unwrap().contains(&row) {
+                    return Err(anyhow::anyhow!("row {row} has no conversation"));
+                }
+                let members = self.threads.get(&row).cloned().unwrap_or_else(|| vec![row]);
+                let messages: Vec<Value> = members
+                    .iter()
+                    .map(|&id| json!({"id": id, "mailbox": "inbox", "current": id == row}))
+                    .collect();
+                Ok(json!({"account": "work", "thread_id": "<t@x>", "messages": messages}))
             }
             "draft.path" => {
                 let id = params["id"].as_str().unwrap_or_default().to_string();
@@ -418,4 +445,74 @@ fn the_zoomed_reader_gets_the_whole_body() {
     let gets = daemon.gets();
     assert_eq!(gets.len(), 2, "{gets:?}");
     assert!(gets[1].get("body_limit").is_none(), "{gets:?}");
+}
+
+/// A flat list's counter lands with the `message.thread` answer, which is
+/// sent beside the body read and never holds it back (PERSO-429).
+#[test]
+fn the_counter_appears_once_the_thread_answer_lands() {
+    let (mut app, daemon) = app(&bodies());
+    let mut daemon = daemon;
+    daemon.threads = Arc::new(HashMap::from([
+        (1, vec![9, 1, 2, 8, 7]),
+        (2, vec![9, 1, 2, 8, 7]),
+    ]));
+    let served = daemon.clone();
+    app.session = Some(crate::session::Session::serving(move || served));
+    daemon.hold();
+    crate::ui::prepare(&mut app);
+    assert_eq!(app.conversation_position(), None, "before the answer");
+    daemon.release();
+    app.settle_preview();
+    assert_eq!(app.preview_body.text(), "body of one\n");
+    assert_eq!(app.conversation_position(), Some((2, 5)));
+    let calls = daemon.thread_calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0]["row_id"], json!(1));
+
+    // Another member of the same conversation is already known.
+    down(&mut app);
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    barrier(&app);
+    assert_eq!(app.conversation_position(), Some((3, 5)));
+    assert_eq!(
+        daemon.thread_calls().len(),
+        1,
+        "{:?}",
+        daemon.thread_calls()
+    );
+
+    // A lone message is asked for once and shows no counter.
+    down(&mut app);
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    assert_eq!(app.conversation_position(), None);
+    assert_eq!(daemon.thread_calls().len(), 2);
+
+    // A new list generation (a reload, a sync) asks again.
+    up(&mut app);
+    app.mailbox_load_generation += 1;
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    assert_eq!(app.conversation_position(), Some((3, 5)));
+    assert_eq!(daemon.thread_calls().len(), 3);
+}
+
+/// A failed `message.thread` shows no counter and no error, and is not
+/// asked again for the same list.
+#[test]
+fn a_failed_thread_call_shows_no_counter_and_no_error() {
+    let (mut app, daemon) = app(&bodies());
+    daemon.failing_threads.lock().unwrap().insert(1);
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    assert_eq!(daemon.thread_calls().len(), 1);
+    assert_eq!(app.conversation_position(), None);
+    assert_eq!(app.status_message, None);
+    assert_eq!(app.preview_body.text(), "body of one\n");
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    barrier(&app);
+    assert_eq!(daemon.thread_calls().len(), 1);
 }

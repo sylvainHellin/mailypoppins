@@ -377,7 +377,18 @@ impl App {
                 Applied::Refused
             }
             Admission::Duplicate => Applied::Duplicate,
-            Admission::Apply => self.apply_admitted(event),
+            Admission::Apply => {
+                let applied = self.apply_admitted(event);
+                // Whatever may have changed a conversation empties the flat
+                // list's positions, so no count outlives it (PERSO-429).
+                if matches!(
+                    applied,
+                    Applied::Rows | Applied::Tick | Applied::NewMail(_) | Applied::Operation(_)
+                ) {
+                    self.thread_positions.clear();
+                }
+                applied
+            }
         }
     }
 

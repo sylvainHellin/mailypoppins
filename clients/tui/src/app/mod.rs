@@ -8,6 +8,7 @@ mod keymap;
 mod keys;
 mod notes;
 mod reminders;
+mod thread_position;
 mod tier;
 mod today;
 mod types;
@@ -118,6 +119,10 @@ pub struct App {
         std::sync::mpsc::Sender<PreviewAnswer>,
         std::sync::mpsc::Receiver<PreviewAnswer>,
     ),
+    /// The open message's place in its conversation in a flat list, read
+    /// by `message.thread` beside the body (PERSO-429). See
+    /// [`App::conversation_position`].
+    pub(crate) thread_positions: thread_position::ThreadPositions,
     /// The parsed invite behind the preview pane's event card, memoised the
     /// same way (#0038 scope item 6). See [`PreviewInvite`].
     pub preview_invite: PreviewInvite,
@@ -498,6 +503,7 @@ impl App {
             email_cache: Vec::new(),
             preview_body: PreviewBody::default(),
             preview_answers: std::sync::mpsc::channel(),
+            thread_positions: Default::default(),
             preview_invite: PreviewInvite::default(),
             preview_attachments: PreviewAttachments::default(),
             preview_lines: Default::default(),
@@ -600,6 +606,7 @@ impl App {
             email_cache: Vec::new(),
             preview_body: PreviewBody::default(),
             preview_answers: std::sync::mpsc::channel(),
+            thread_positions: Default::default(),
             preview_invite: PreviewInvite::default(),
             preview_attachments: PreviewAttachments::default(),
             preview_lines: Default::default(),
@@ -2068,13 +2075,15 @@ impl App {
             self.preview_body
                 .land(key, text, recipients, preview.truncated);
         }
-        any
+        // The conversation position read beside the body lands here too.
+        self.take_thread_answers() || any
     }
 
-    /// Whether a preview read is on its way, which the loop waits on with a
-    /// short poll so its answer is painted at once.
+    /// Whether a preview read (the body or the conversation position) is on
+    /// its way, which the loop waits on with a short poll so its answer is
+    /// painted at once.
     pub fn preview_pending(&self) -> bool {
-        self.preview_body.in_flight().is_some()
+        self.preview_body.in_flight().is_some() || self.thread_position_pending()
     }
 
     /// Bring the preview up to date and wait for its read to land, for tests
@@ -2085,6 +2094,7 @@ impl App {
         loop {
             self.take_preview_answers();
             self.refresh_preview_body();
+            self.refresh_thread_position();
             if !self.preview_pending() {
                 return;
             }
