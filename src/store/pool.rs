@@ -439,6 +439,84 @@ mod tests {
         assert!(pool.get_within(Duration::from_millis(50)).is_ok());
     }
 
+    /// A store file replaced under a live pool (a rebuild or a restore
+    /// writes a new file at the same path) is not served by that pool, whose
+    /// connections still read the old file: the read opens the new file.
+    #[test]
+    fn a_replaced_store_file_is_not_served_by_the_old_pool() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let dir = root.path().join("account");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("store.sqlite3");
+        let pool = ReadPool::open(&path, 1).expect("a pool opens");
+        assert!(serves(&path), "the pool serves the file it opened");
+
+        // The old file, its WAL and its shm move away together, and a new
+        // store is written where it was.
+        std::fs::rename(&dir, root.path().join("account.old")).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        drop(Store::open(&path).expect("a new store at the same path"));
+
+        assert!(!serves(&path), "the old pool reads the old file");
+        let reader = read_store(&path).expect("the new file opens");
+        assert!(
+            matches!(reader, Reader::Owned(_)),
+            "a read of the new file borrowed the old file's pool"
+        );
+        drop(reader);
+        drop(pool);
+    }
+
+    /// Two pools over one file (an account removed and added again while a
+    /// read of the old runtime is still out): dropping the older one leaves
+    /// the newer one registered, and reads borrow it.
+    #[test]
+    fn dropping_the_older_of_two_pools_keeps_the_newer_registered() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("store.sqlite3");
+        let older = ReadPool::open(&path, 1).expect("the older pool opens");
+        let newer = ReadPool::open(&path, 1).expect("the newer pool opens");
+        drop(older);
+
+        assert!(serves(&path), "the newer pool still serves the file");
+        let reader = read_store(&path).expect("a read of the file");
+        assert!(
+            matches!(reader, Reader::Pooled(_)),
+            "the read opened a store beside the newer pool"
+        );
+        assert!(
+            newer.try_get().is_none(),
+            "the read borrowed the newer pool's one connection"
+        );
+        drop(reader);
+        assert!(newer.try_get().is_some());
+    }
+
+    /// A second path to the same file (a symlinked directory) finds the
+    /// pool: the registry is keyed by the file, not by how it is named.
+    #[test]
+    fn a_second_path_to_the_same_file_finds_the_pool() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let dir = root.path().join("account");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("store.sqlite3");
+        let link = root.path().join("linked");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        let other = link.join("store.sqlite3");
+        let pool = ReadPool::open(&path, 1).expect("a pool opens");
+
+        assert!(serves(&other), "the other path names the pool's file");
+        let reader = read_store(&other).expect("a read through the other path");
+        assert!(
+            matches!(reader, Reader::Pooled(_)),
+            "a read through the other path opened a store of its own"
+        );
+        assert!(
+            pool.try_get().is_none(),
+            "it borrowed the pool's connection"
+        );
+    }
+
     /// Zero is not a pool: it is clamped to one connection.
     #[test]
     fn a_size_below_one_is_clamped() {
