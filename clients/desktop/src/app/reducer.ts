@@ -63,6 +63,7 @@ import {
   isSendOperation,
   isSyncOperation,
   leaves,
+  adjustCounts,
   listAnswerIsStale,
   overlayPending,
   rolledBack,
@@ -163,6 +164,7 @@ import {
 } from "@/app/outbox";
 import type { CalendarInfo, CalendarReminder, MessageListRow, OutboxListing } from "@/protocol/types";
 import type { ListPatch, ListPatchOp } from "@/protocol/generated";
+import { applyListPatch, LIST_PATCH_CAPABILITY, PATCH_LOG_CAP, type FlatList } from "@/app/listPatch";
 import { openReminderEvent, reminderDecided, reminderFired, remindersFailed, remindersLoaded, staleReminders } from "@/app/reminders";
 import {
   calendarFailed,
@@ -1101,6 +1103,111 @@ function staleListIf(s: AppState, match: (account: string, mailbox: string) => b
 }
 
 /**
+ * Whether a `list.patch` would bring `account`'s `slug` listing as the window
+ * holds it: the daemon patches every listing change, and that listing is the
+ * held flat list (not a conversation list, whose rows a patch does not
+ * describe, nor Drafts, which is `draft.list`'s).
+ */
+function patchedList(s: AppState, account: string, slug: string): boolean {
+  return (
+    s.listPatches &&
+    s.messages.key === listKey(account, slug) &&
+    slug !== "drafts" &&
+    !listsConversations(s, account, slug) &&
+    (s.messages.data === null || s.messages.data.kind === "messages")
+  );
+}
+
+/**
+ * Whether the held list's patch covers what an invalidate or remove of
+ * `account`'s `slug` announces, list and counts both: the list is held with
+ * its rows (the counts move by the rows the patch changes), and the scope is
+ * the listing's or its counts' (another names a query a patch says nothing of).
+ */
+function patchCovers(s: AppState, account: string, slug: string, scope?: unknown): boolean {
+  if (!patchedList(s, account, slug) || s.messages.data === null) return false;
+  if (scope === undefined) return true;
+  const query = (scope as { query?: unknown } | null)?.query;
+  return query === "list" || query === "counts";
+}
+
+/** The count of unread rows of a flat list. */
+function unreadOf(list: FlatList): number {
+  let n = 0;
+  for (const r of list.rows) if (!r.flags.seen) n += 1;
+  return n;
+}
+
+/**
+ * A `list.patch`: laid over the held flat list in place of reading it again,
+ * the sidebar counts moved by what it changed. A reset (or an op this build
+ * does not know) reads the list and the counts again; a patch of a list not
+ * held changes nothing. While a read of the list is out the patch is also
+ * logged, and laid again over that read's answer (`messages_loaded`).
+ */
+function listPatched(s: AppState, payload: unknown): AppState {
+  const patch = listPatchOf(payload);
+  if (!patch || !patchedList(s, patch.account, patch.mailbox)) return s;
+  const key = listKey(patch.account, patch.mailbox);
+  const held = s.messages.data as FlatList | null;
+  if (held !== null && held.account === patch.account && held.mailbox === patch.mailbox) {
+    const r = applyListPatch(held, patch);
+    if (r === "reset") {
+      const next = staleListIf(staleMailboxes(s, patch.account), (a, m) => a === patch.account && m === patch.mailbox);
+      return { ...next, listPatchLog: null };
+    }
+    s = logPatch(s, key, patch);
+    const list = overlayPending(s, r.list) as FlatList;
+    const unread = list === r.list ? r.unread : unreadOf(list) - unreadOf(held);
+    s = adjustCounts(s, [{ account: patch.account, mailbox: patch.mailbox, total: list.total - held.total, unread }]);
+    let next: AppState = { ...s, messages: { ...s.messages, data: list } };
+    // The selected row gone from the list: what a reload's re-verification does.
+    const sel = listSelection(next);
+    if (sel.account === patch.account && sel.mailbox === patch.mailbox && sel.message && !list.rows.some((row) => row.id === sel.message!.row_id)) {
+      next = reverify(setListSelection(next, { ...sel, message: { ...sel.message, verified: false } }), list);
+    }
+    return pruneMarks(next, list);
+  }
+  // Nothing held yet: the read under way brings the rows, the log what it may predate.
+  return logPatch(s, key, patch);
+}
+
+/**
+ * Log a patch of the list at `key` while a read of it is out, tagged with the
+ * list's generation; past `PATCH_LOG_CAP` the log goes and the list is read
+ * again, which an answer at the new generation needs none of it for.
+ */
+function logPatch(s: AppState, key: string, patch: ListPatch): AppState {
+  if (!isStale(s.messages)) return s.listPatchLog === null ? s : { ...s, listPatchLog: null };
+  const kept = s.listPatchLog?.key === key ? s.listPatchLog.entries : [];
+  if (kept.length >= PATCH_LOG_CAP) return { ...s, listPatchLog: null, messages: { ...markStale(s.messages), key: s.messages.key } };
+  return { ...s, listPatchLog: { key, entries: [...kept, { tag: s.messages.gen, patch }] } };
+}
+
+/**
+ * A list answer read at generation `gen` with the logged patches that may
+ * postdate the read laid over it again: those that arrived at `gen` or later.
+ * The ops are idempotent (an insert of a held row is an update, a remove or
+ * update of a row not held nothing), so one the read already saw changes
+ * nothing. The entries an answer at a later generation needs are kept.
+ */
+function replayPatches(s: AppState, key: string, gen: number, list: MessageList): { s: AppState; list: MessageList } {
+  const log = s.listPatchLog;
+  if (!log || log.key !== key) return { s: log ? { ...s, listPatchLog: null } : s, list };
+  let out = list;
+  if (out.kind === "messages") {
+    for (const e of log.entries) {
+      if (e.tag < gen) continue;
+      const r = applyListPatch(out, e.patch);
+      if (r === "reset") break;
+      out = r.list;
+    }
+  }
+  const entries = log.entries.filter((e) => e.tag > gen);
+  return { s: { ...s, listPatchLog: entries.length > 0 ? { key, entries } : null }, list: out };
+}
+
+/**
  * In conversation mode a change anywhere in the account can change a listed
  * conversation (ticket 0142): a reply filed in Sent, a draft that answers one, a
  * message archived from it. So the shown conversation list of `account` is
@@ -1386,6 +1493,8 @@ function bootstrapModel(s: AppState, bootstrap: Bootstrap): AppState {
   let next: AppState = {
     ...s,
     bootstrap,
+    // Granted or not at each handshake: a daemon without it reads lists again as before.
+    listPatches: (bootstrap.capabilities ?? []).includes(LIST_PATCH_CAPABILITY),
     resync: null,
     disconnected: null,
     shuttingDown: false,
@@ -1571,6 +1680,8 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
       if (family === "mailbox" || family === "message" || family === "draft") s = staleConversations(s, account);
       if (family === "mailbox") {
         const slug = parts[1] ?? "";
+        // The held list's own patch brings its rows and moves its counts.
+        if (patchCovers(s, account, slug, (payload as StateInvalidatePayload).scope)) return s;
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === slug);
       }
       if (family === "outbox") return { ...staleOutbox(s, account), accounts: markStale(s.accounts) };
@@ -1579,10 +1690,13 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
       }
       if (family === "message") {
         const slug = parts[1] ?? "";
+        if (patchCovers(s, account, slug, (payload as StateInvalidatePayload).scope)) return s;
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === slug);
       }
       return s;
     }
+    case "list.patch":
+      return listPatched(s, payload);
     case "state.remove": {
       const { resource } = payload as StateRemovePayload;
       const { family, parts } = parseResource(resource);
@@ -1622,6 +1736,7 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
       if (family === "message") {
         const slug = parts[1] ?? "";
         s = dropRemovedHit(s, account, parts.slice(1, -1).join("/"), Number(parts[parts.length - 1]));
+        if (patchCovers(s, account, slug)) return s;
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === slug);
       }
       return s;
@@ -1646,10 +1761,13 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
       // The account's messages given up on (PERSO-334): replaced by a tick
       // that ran, whoever asked for it; a failed tick says nothing of them.
       else s = withGivenUp(s, p.account, p.given_up ?? []);
-      const next = staleListIf(
-        staleMailboxes(patchAccount(staleInvitations(s, p.account), p.account, { sync_health: health }), p.account),
-        (a) => a === p.account,
-      );
+      // A daemon that patches every listing change sends a tick's changes of
+      // the held list as patches; a tick that rolled a change back says
+      // nothing of which rows, so the list is read again.
+      const shown = listSelection(s);
+      const patched = p.failed_mutations === 0 && shown.account === p.account && patchCovers(s, p.account, shown.mailbox ?? "");
+      const counted = staleMailboxes(patchAccount(staleInvitations(s, p.account), p.account, { sync_health: health }), p.account);
+      const next = patched ? counted : staleListIf(counted, (a) => a === p.account);
       // A tick whose drains rolled a move back runs the shown search again,
       // as a `mutations.rolled_back` does (PERSO-286).
       return p.failed_mutations > 0 && next.search?.account === p.account ? rerunSearch(next) : next;
@@ -2138,7 +2256,10 @@ function reduce(s: AppState, a: Action): AppState {
       // An answer equal to the shown list keeps its object, so nothing that
       // reads the list renders again (PERSO-272): a sync tick, an account
       // state change or another draft's save reloads a list that did not move.
-      const answer = overlayPending(s, a.list);
+      // The patches that came while the read was out, laid over its answer.
+      const replayed = replayPatches(s, a.key, a.gen, a.list);
+      s = replayed.s;
+      const answer = overlayPending(s, replayed.list);
       const list = s.messages.data !== null && sameJson(s.messages.data, answer) ? s.messages.data : answer;
       const draftPlaces = placeDrafts(s.draftPlaces, s.messages.data, list);
       const next = { ...s, draftPlaces, messages: { ...loaded(s.messages, a.gen, list), key: s.messages.key } };

@@ -83,7 +83,7 @@ function slugByRole(s: AppState, account: string, role: string): string | null {
  * Move the sidebar counts. The badge follows unread when it showed unread,
  * else total when it showed total, and otherwise waits for the daemon.
  */
-function adjustCounts(s: AppState, deltas: CountDelta[]): AppState {
+export function adjustCounts(s: AppState, deltas: CountDelta[]): AppState {
   let mailboxes = s.mailboxes;
   for (const d of deltas) {
     const l = mailboxes[d.account];

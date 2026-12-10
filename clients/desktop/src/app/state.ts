@@ -9,6 +9,7 @@ import type { Action } from "@/app/reducer";
 import type { CalendarLoad } from "@/app/calendar";
 import { emptyReaderCache, type ReaderCache } from "@/app/readerCache";
 import type { RepeatFields } from "@/app/recurrence";
+import type { ListPatch } from "@/protocol/generated";
 import type {
   AccountCredentials,
   Bootstrap,
@@ -1164,6 +1165,19 @@ export type AppState = {
    * reload that started before a mutation cannot bring its row back.
    */
   listGen: Record<string, number>;
+  /**
+   * Whether the daemon sends every change of a listing as a `list.patch`
+   * (its handshake granted `LIST_PATCH_CAPABILITY`, src/app/listPatch.ts):
+   * then a change the held flat list's patch describes reads nothing again.
+   */
+  listPatches: boolean;
+  /**
+   * The patches of the held list that arrived while a read of it was out,
+   * each tagged with the list's generation at arrival: an answer at
+   * generation `g` gets those tagged `g` or later laid over it again, since
+   * it may have been read before them.
+   */
+  listPatchLog: { key: string; entries: { tag: number; patch: ListPatch }[] } | null;
   /** Send holds by `operation_id`, from the bootstrap and the `send.hold_*` events. */
   holds: Record<string, HoldEntry>;
   marked: Marked;
@@ -1416,6 +1430,8 @@ export function initialState(prefs: Prefs = DEFAULT_PREFS): AppState {
     interceptNotice: null,
     pending: {},
     listGen: {},
+    listPatches: false,
+    listPatchLog: null,
     holds: {},
     marked: NO_MARKS,
     activity: [],
