@@ -4282,3 +4282,8 @@ The suite stayed green throughout; only a listing of the home directory showed i
 
 - Strip CSP metas with the same memoized tag walk as refresh tags; a regex that expects http-equiv first and quoted lets a sender's policy through.
 - A fixture that pinned the old output is regenerated, and each changed row says why, so a security fix never reads as a weakened check.
+
+## Every pooled IMAP command behind one guard (2026-12-10, PERSO-415)
+
+- Making `PooledSession::command` the only production path to a pooled session turns a forgotten guard into a compile error; `session()` exists only in test builds and `stream()` reads capabilities without issuing a command.
+- A borrower that holds a session across calls must redo its own state (the selected folder) on the fresh session that replaces a dropped one.
