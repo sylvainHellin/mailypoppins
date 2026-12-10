@@ -4163,18 +4163,26 @@ mod tests {
 
     /// A refresh of `account` the endpoint does not answer within a 200 ms
     /// deadline: it ends at the deadline, as no refusal, naming the step.
+    ///
+    /// The endpoint answers only after the test's life, and the bound on the
+    /// refresh sits an order of magnitude below that wait: a refresh that
+    /// waited for the endpoint cannot pass, and a loaded machine that holds
+    /// the test's thread off the CPU for seconds cannot fail it (PERSO-419).
     async fn silent_refresh(account: &str) {
+        const ENDPOINT_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+        const BOUND: std::time::Duration = std::time::Duration::from_secs(60);
         let started = std::time::Instant::now();
         let silent = gated_token(account, std::time::Duration::from_millis(200), || async {
-            async_std::task::sleep(std::time::Duration::from_secs(5)).await;
+            async_std::task::sleep(ENDPOINT_WAIT).await;
             Ok(String::new())
         });
-        let err = silent.await.unwrap_err();
+        let refreshed = silent.await;
+        let elapsed = started.elapsed();
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(3),
-            "the refresh ended at its deadline: {:?}",
-            started.elapsed()
+            elapsed < BOUND,
+            "the refresh ended at its deadline, not at the endpoint's answer: {elapsed:?}"
         );
+        let err = refreshed.unwrap_err();
         assert!(crate::login_gate::login_rejected(&err).is_none(), "{err:#}");
         assert!(
             format!("{err:#}").contains("token refresh") && format!("{err:#}").contains(account),
