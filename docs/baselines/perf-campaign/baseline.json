@@ -1947,6 +1947,204 @@
       "scale": "50k",
       "unit": "MiB",
       "value": 273.285
+    },
+    {
+      "name": "counts.state.bootstrap.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 2.0
+    },
+    {
+      "name": "counts.state.bootstrap.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 106.0
+    },
+    {
+      "name": "counts.mailbox.list.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 3.0
+    },
+    {
+      "name": "counts.mailbox.list.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 162.0
+    },
+    {
+      "name": "counts.message.list.20.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 2.0
+    },
+    {
+      "name": "counts.message.list.20.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 110.0
+    },
+    {
+      "name": "counts.message.list.200.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 2.0
+    },
+    {
+      "name": "counts.message.list.200.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 110.0
+    },
+    {
+      "name": "counts.message.get.nobody.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 1.0
+    },
+    {
+      "name": "counts.message.get.nobody.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 57.0
+    },
+    {
+      "name": "counts.message.get.plain.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 1.0
+    },
+    {
+      "name": "counts.message.get.plain.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 57.0
+    },
+    {
+      "name": "counts.message.get.html.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 1.0
+    },
+    {
+      "name": "counts.message.get.html.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 57.0
+    },
+    {
+      "name": "counts.message.html.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 1.0
+    },
+    {
+      "name": "counts.message.html.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 57.0
+    },
+    {
+      "name": "counts.message.get.10mib.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 1.0
+    },
+    {
+      "name": "counts.message.get.10mib.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 57.0
+    },
+    {
+      "name": "counts.message.search.common.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 1.0
+    },
+    {
+      "name": "counts.message.search.common.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 59.0
+    },
+    {
+      "name": "counts.message.search.rare.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 1.0
+    },
+    {
+      "name": "counts.message.search.rare.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 59.0
+    },
+    {
+      "name": "counts.message.list_stream.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 2.0
+    },
+    {
+      "name": "counts.message.list_stream.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 106.0
+    },
+    {
+      "name": "counts.message.list_conversations.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 2.0
+    },
+    {
+      "name": "counts.message.list_conversations.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 111.0
+    },
+    {
+      "name": "counts.message.thread.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 1.0
+    },
+    {
+      "name": "counts.message.thread.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 56.0
+    },
+    {
+      "name": "counts.message.attachments.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 1.0
+    },
+    {
+      "name": "counts.message.attachments.prepares",
+      "scale": "5k",
+      "unit": "stmts",
+      "value": 56.0
+    },
+    {
+      "name": "counts.parallel.store_opens",
+      "scale": "5k",
+      "unit": "opens",
+      "value": 144.0
+    },
+    {
+      "name": "counts.parallel.store_fds",
+      "scale": "5k",
+      "unit": "fds",
+      "value": 43.0
+    },
+    {
+      "name": "counts.parallel.store_db_fds",
+      "scale": "5k",
+      "unit": "fds",
+      "value": 37.0
     }
   ]
 }
