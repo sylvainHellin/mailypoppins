@@ -168,9 +168,10 @@ impl BlobStore {
     /// blob is fsynced. The parent of each fan-out level is fsynced too when
     /// this write created the level, or when another writer of this process
     /// created it and has not yet synced it into its parent (still on its
-    /// way, or failed). Once a call that renamed a file returns, a power cut
-    /// cannot lose that file's name, nor a level on its path that this
-    /// process created.
+    /// way, or failed). A write that finds its blob stored syncs those
+    /// parents as well, and nothing else. Once a call returns, a power cut
+    /// cannot lose a level on the blob's path that this process created,
+    /// nor the blob's name when the call renamed it.
     ///
     /// Two cases fall outside that guarantee. Another process (the CLI
     /// beside the daemon) may create a level at the same moment; this
@@ -178,7 +179,7 @@ impl BlobStore {
     /// A blob may sit under its name before its directory is synced: its
     /// writer is still on its way to the sync, its sync failed, or its
     /// process died first. A write of the same bytes then is a dedup hit,
-    /// which syncs nothing.
+    /// which does not sync that directory.
     ///
     /// This does not take a reference; call [`BlobStore::acquire`] in the
     /// transaction that writes the row holding the hash.
@@ -301,23 +302,41 @@ impl BlobStore {
                 .is_ok_and(|meta| meta.is_file() && meta.len() == bytes.len() as u64),
             Trust::Content => holds_exactly(&final_path, bytes),
         };
-        if stored {
-            span.mark("deduped");
-            return Ok(());
-        }
-
         let dir = final_path
             .parent()
             .ok_or_else(|| anyhow!("blob path {} has no parent", final_path.display()))?;
-        // The levels `ab/cd`, `ab` and the root, deepest first, and how many
-        // of them this write is about to create. Each one's entry lives in
-        // its parent, which must be synced too, or a power cut loses the
-        // level and the blob under it.
+        // The levels `ab/cd`, `ab` and the root, deepest first. Each one's
+        // entry lives in its parent, which must be synced too, or a power
+        // cut loses the level and the blob under it.
         let levels: Vec<&Path> = dir
             .ancestors()
             .take_while(|level| level.starts_with(&self.root))
             .collect();
-        let created = levels.iter().take_while(|level| !level.is_dir()).count();
+        if stored {
+            // A level on the path may still be owed its parent's sync (its
+            // creator is on its way, or its sync failed), and the row this
+            // hit commits may come first. Found from the paths alone, so a
+            // hit with nothing noted touches the disk no further.
+            let owed: Vec<PathBuf> = {
+                let unsynced = UNSYNCED_LEVELS
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                levels
+                    .iter()
+                    .filter(|&&level| unsynced.iter().any(|noted| noted == level))
+                    .map(|level| level.to_path_buf())
+                    .collect()
+            };
+            self.sync_owed(&owed)?;
+            span.mark("deduped");
+            return Ok(());
+        }
+
+        // How many levels this write is about to create.
+        let created = levels
+            .iter()
+            .take_while(|level| !level_exists(level))
+            .count();
         // A level is noted before it is created, so a writer that finds it
         // already there finds the note too, until its creator has synced it
         // into its parent; this write owes that sync for every noted level
@@ -337,10 +356,7 @@ impl BlobStore {
                 .map(|level| level.to_path_buf())
                 .collect()
         };
-        crate::config::create_private_dir_all(dir)
-            .with_context(|| format!("creating blob directory {}", dir.display()))?;
-        #[cfg(test)]
-        durability::levels_created(&levels[..created]);
+        create_levels(dir, &levels[..created])?;
 
         let tmp = dir.join(format!(
             ".{}.tmp.{}.{}",
@@ -376,7 +392,17 @@ impl BlobStore {
         // synced noted for the next writer; the renamed file stays, whole,
         // since a concurrent dedup hit may already rely on it.
         self.sync_dir(dir)?;
-        for level in &owed {
+        self.sync_owed(&owed)?;
+
+        span.mark("written");
+        Ok(())
+    }
+
+    /// Sync the parent of each level of `owed`, deepest first, dropping its
+    /// note once synced. A failure stops there and leaves the levels not yet
+    /// synced noted for the next writer.
+    fn sync_owed(&self, owed: &[PathBuf]) -> Result<()> {
+        for level in owed {
             if let Some(parent) = level.parent() {
                 self.sync_dir(parent)?;
             }
@@ -385,8 +411,6 @@ impl BlobStore {
                 .unwrap_or_else(PoisonError::into_inner)
                 .retain(|noted| noted != level);
         }
-
-        span.mark("written");
         Ok(())
     }
 
@@ -566,6 +590,22 @@ fn holds_exactly(path: &Path, bytes: &[u8]) -> bool {
             Err(_) => return false,
         }
     }
+}
+
+/// Whether the blob level `level` (the root, `ab`, `ab/cd`) is a directory.
+fn level_exists(level: &Path) -> bool {
+    #[cfg(test)]
+    durability::reached(durability::Stage::Scanning, &[level]);
+    level.is_dir()
+}
+
+/// Create the blob directory `dir`, whose missing levels are `created`.
+fn create_levels(dir: &Path, created: &[&Path]) -> Result<()> {
+    crate::config::create_private_dir_all(dir)
+        .with_context(|| format!("creating blob directory {}", dir.display()))?;
+    #[cfg(test)]
+    durability::reached(durability::Stage::Created, created);
+    Ok(())
 }
 
 /// The current refcount of `hash`; `0` when the store has no row for it.
@@ -1069,12 +1109,12 @@ mod tests {
         let (first, second) = two_in_one_directory();
         let hash = BlobHash::of(&first);
         let level = blobs.root().join(DurabilityEvent::dir_of(&hash));
-        let (stopped, release) = durability::hold_after_creating(&level);
+        let (stopped, release) = durability::hold(durability::Stage::Created, &level);
 
         let events = std::thread::scope(|scope| {
             let a = scope.spawn(|| blobs.write(&first));
             // A has created `ab` and `ab/cd` and synced nothing yet.
-            stopped.recv().unwrap();
+            durability::wait_until_stopped(&stopped, "the writer creating ab/cd");
             let b = blobs.write(&second);
             let events = log.lock().unwrap().clone();
             release.send(()).unwrap();
@@ -1085,6 +1125,67 @@ mod tests {
 
         at(&events, &DurabilityEvent::DirSynced(top_of(&hash)));
         at(&events, &DurabilityEvent::DirSynced(PathBuf::new()));
+    }
+
+    /// A writer that looked for `ab/cd` before another writer created it, and
+    /// finds it there once it looks, owes the parents' syncs all the same:
+    /// it reads the noted levels after its look, never before.
+    #[test]
+    fn a_write_that_finds_a_level_created_during_its_look_syncs_its_parents() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let (first, second) = two_in_one_directory();
+        let hash = BlobHash::of(&first);
+        let level = blobs.root().join(DurabilityEvent::dir_of(&hash));
+
+        let events = std::thread::scope(|scope| {
+            // B is about to look at `ab/cd`, which does not exist yet.
+            let (b_stopped, b_release) = durability::hold(durability::Stage::Scanning, &level);
+            let b = scope.spawn(|| blobs.write(&second));
+            durability::wait_until_stopped(&b_stopped, "the writer looking at ab/cd");
+            // A creates `ab` and `ab/cd` and stops before any sync.
+            let (a_stopped, a_release) = durability::hold(durability::Stage::Created, &level);
+            let a = scope.spawn(|| blobs.write(&first));
+            durability::wait_until_stopped(&a_stopped, "the writer creating ab/cd");
+            b_release.send(()).unwrap();
+            b.join().unwrap().unwrap();
+            let events = log.lock().unwrap().clone();
+            a_release.send(()).unwrap();
+            a.join().unwrap().unwrap();
+            events
+        });
+
+        at(&events, &DurabilityEvent::DirSynced(top_of(&hash)));
+        at(&events, &DurabilityEvent::DirSynced(PathBuf::new()));
+    }
+
+    /// A write that finds its blob stored under a level whose parent is still
+    /// owed a sync (its creator's sync failed) makes that sync before it
+    /// returns, since its row may commit next.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dedup_hit_under_a_level_still_owed_its_parent_sync_makes_it() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let (first, _) = two_in_one_directory();
+        let hash = BlobHash::of(&first);
+        let top = blobs.root().join(top_of(&hash));
+        fs::create_dir_all(&top).unwrap();
+        {
+            let _failing = durability::fail_dir_syncs(&top);
+            assert!(blobs.write(&first).is_err());
+        }
+        assert!(blobs.path_for(&hash).is_file());
+        log.lock().unwrap().clear();
+
+        blobs.write(&first).unwrap();
+        let events = std::mem::take(&mut *log.lock().unwrap());
+        at(&events, &DurabilityEvent::DirSynced(top_of(&hash)));
+
+        // Made once, the sync is owed no more.
+        blobs.write(&first).unwrap();
+        let events = log.lock().unwrap().clone();
+        assert!(events.is_empty(), "a second dedup hit synced: {events:?}");
     }
 
     /// A level whose parent failed to sync is still owed that sync: the next

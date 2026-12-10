@@ -141,9 +141,21 @@ fn any_failing() -> bool {
     FAILING.lock().map(|f| !f.is_empty()).unwrap_or(false)
 }
 
-/// A writer to stop once it has created a fan-out level: the level, the
-/// signal it sends on stopping, and the one it waits for to go on.
+/// Where a writer can be stopped on a fan-out level. Each point sits inside
+/// the call it names, so a writer reordered around that call stops in the
+/// same place relative to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stage {
+    /// About to look whether the level is a directory.
+    Scanning,
+    /// Has just created the level, before any sync.
+    Created,
+}
+
+/// A writer to stop at a stage of a fan-out level: the stage, the level,
+/// the signal it sends on stopping, and the one it waits for to go on.
 type Hold = (
+    Stage,
     PathBuf,
     std::sync::mpsc::Sender<()>,
     std::sync::mpsc::Receiver<()>,
@@ -152,10 +164,11 @@ type Hold = (
 /// The holds set and not yet reached.
 static HOLDS: Mutex<Vec<Hold>> = Mutex::new(Vec::new());
 
-/// Stop the next writer that creates the directory `level` right after it
-/// creates it, before any sync. The writer signals the first receiver
-/// returned when it stops, and goes on once the sender returned sends.
-pub(crate) fn hold_after_creating(
+/// Stop the next writer that reaches `stage` on the directory `level`. The
+/// writer signals the first receiver returned when it stops, and goes on
+/// once the sender returned sends.
+pub(crate) fn hold(
+    stage: Stage,
     level: &Path,
 ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
     let (stopped, on_stop) = std::sync::mpsc::channel();
@@ -163,21 +176,32 @@ pub(crate) fn hold_after_creating(
     HOLDS
         .lock()
         .unwrap()
-        .push((level.to_path_buf(), stopped, released));
+        .push((stage, level.to_path_buf(), stopped, released));
     (on_stop, release)
 }
 
-/// Called by a writer that has just created `created`: stop here if a test
-/// holds one of them.
-pub(super) fn levels_created(created: &[&Path]) {
+/// Wait for a held writer to stop, failing the test after a generous bound
+/// rather than hanging it when the writer never gets there.
+pub(crate) fn wait_until_stopped(stopped: &std::sync::mpsc::Receiver<()>, what: &str) {
+    if stopped
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .is_err()
+    {
+        panic!("{what} did not stop at its hold within 30 s");
+    }
+}
+
+/// Called by a writer that has reached `stage` on `levels`: stop here if a
+/// test holds one of them at that stage.
+pub(super) fn reached(stage: Stage, levels: &[&Path]) {
     let hold = {
         let mut holds = HOLDS.lock().unwrap_or_else(|e| e.into_inner());
         holds
             .iter()
-            .position(|(level, _, _)| created.contains(&level.as_path()))
+            .position(|(at, level, _, _)| *at == stage && levels.contains(&level.as_path()))
             .map(|at| holds.remove(at))
     };
-    if let Some((_, stopped, released)) = hold {
+    if let Some((_, _, stopped, released)) = hold {
         let _ = stopped.send(());
         let _ = released.recv();
     }
