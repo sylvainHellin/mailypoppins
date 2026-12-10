@@ -2298,6 +2298,13 @@ mod tui {
                 all.insert("tui.draw_only".into(), json!(draws));
                 all.insert("tui.draw_only.cpu".into(), json!(draw_cpus));
                 all.insert("tui.first_full_frame".into(), json!([first_frame]));
+                all.insert(
+                    "tui.first_preview".into(),
+                    json!([first_frame + first_preview.preview]),
+                );
+                if let Some(onto) = &onto_10mib {
+                    all.insert("tui.move_onto_10mib.preview".into(), json!([onto.preview]));
+                }
                 all.insert("tui.open_bulk".into(), json!([open_bulk]));
                 println!("{}", json!({ "samples": all }));
             }
