@@ -354,20 +354,14 @@ pub fn herdr_app_split(argv: &[String], cwd: &Path) -> Vec<String> {
 /// tab of that space: the route on a machine the app shows over ssh, which
 /// has no `herdr-app`. The terminal has no parent, so it outlives the TUI,
 /// and `argv` runs under `path` (the TUI's `PATH`), since the core's own
-/// environment may lack the shell's.
-pub fn hc_tab(argv: &[String], cwd: &Path, space: &str, tab: &str, path: &str) -> Vec<String> {
-    let mut run: Vec<String> = [
-        "hc",
-        "run",
-        "--bg",
-        "--json",
-        "--no-parent",
-        "--keep",
-        "--cwd",
-    ]
-    .iter()
-    .map(|w| w.to_string())
-    .collect();
+/// environment may lack the shell's. It runs through mp-core's
+/// [`hc_command`](mp_core::agent_send::hc_command), so without
+/// `HC_TERMINAL_ID`, as a routed hand-off's tab ([`agent_tab`]).
+pub fn hc_tab(argv: &[String], cwd: &Path, space: &str, tab: &str, path: &str) -> Command {
+    let mut run: Vec<String> = ["run", "--bg", "--json", "--no-parent", "--keep", "--cwd"]
+        .iter()
+        .map(|w| w.to_string())
+        .collect();
     run.push(cwd.display().to_string());
     run.extend([
         "--label".to_string(),
@@ -379,7 +373,7 @@ pub fn hc_tab(argv: &[String], cwd: &Path, space: &str, tab: &str, path: &str) -
         format!("PATH={path}"),
     ]);
     run.extend(argv.iter().cloned());
-    run
+    mp_core::agent_send::hc_command(&run)
 }
 
 /// `hc get <terminal> --json`, whose labels say where the app shows it.
@@ -501,7 +495,9 @@ pub fn run_in_herdr_app(argv: &[String], cwd: &Path, space: &str) -> Result<(), 
         Ok(_) => Ok(()),
         Err(failure) if no_app_here(&failure) => {
             let path = std::env::var("PATH").unwrap_or_default();
-            run_to_end(&hc_tab(argv, cwd, space, &tab_id(random_bytes()), &path)).map(|_| ())
+            output_of(hc_tab(argv, cwd, space, &tab_id(random_bytes()), &path))
+                .map(|_| ())
+                .map_err(|failure| failure.message)
         }
         Err(failure) => Err(failure.message),
     }
@@ -685,10 +681,47 @@ mod tests {
             })
         );
 
+        assert_eq!(hc_get("t42"), words(&["hc", "get", "t42", "--json"]));
         assert_eq!(
-            hc_tab(&argv, cwd, "sp7", "tb00ff", "/usr/bin:/bin"),
+            tab_id([0xab; 16]),
+            format!("tb{}", "ab".repeat(16)),
+            "tb and 32 hex digits"
+        );
+    }
+
+    /// The arguments `command` runs its program with.
+    fn args_of(command: &Command) -> Vec<String> {
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// The environment variables `command` removes.
+    fn removed_from(command: &Command) -> Vec<std::ffi::OsString> {
+        command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_os_string())
+            .collect()
+    }
+
+    /// Any other harness opened as a new tab of the TUI's space where no
+    /// app runs: `hc run` under the TUI's PATH, through mp-core's
+    /// `hc_command`, so `HC_TERMINAL_ID` is removed as for a routed pi.
+    #[test]
+    fn the_non_pi_tab_starts_without_hc_terminal_id() {
+        let argv = words(&["pi", "--name", "mail notes 2026-11-16", "@/b.md"]);
+        let cwd = Path::new("/home/me/pi remote");
+        let command = hc_tab(&argv, cwd, "sp7", "tb00ff", "/usr/bin:/bin");
+        assert_eq!(command.get_program(), "hc");
+        assert_eq!(
+            removed_from(&command),
+            vec![std::ffi::OsString::from(HC_TERMINAL_ID)]
+        );
+        assert_eq!(
+            args_of(&command),
             words(&[
-                "hc",
                 "run",
                 "--bg",
                 "--json",
@@ -709,12 +742,6 @@ mod tests {
                 "@/b.md",
             ])
         );
-        assert_eq!(hc_get("t42"), words(&["hc", "get", "t42", "--json"]));
-        assert_eq!(
-            tab_id([0xab; 16]),
-            format!("tb{}", "ab".repeat(16)),
-            "tb and 32 hex digits"
-        );
     }
 
     /// A routed hand-off with no agent and no app here starts the agent as
@@ -732,10 +759,7 @@ mod tests {
         );
         assert_eq!(command.get_program(), "hc");
         assert_eq!(
-            command
-                .get_args()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect::<Vec<_>>(),
+            args_of(&command),
             words(&[
                 "run",
                 "--bg",
@@ -757,12 +781,10 @@ mod tests {
                 "@/d/notes/batch-1.md",
             ])
         );
-        let removed: Vec<_> = command
-            .get_envs()
-            .filter(|(_, value)| value.is_none())
-            .map(|(name, _)| name.to_os_string())
-            .collect();
-        assert_eq!(removed, vec![std::ffi::OsString::from(HC_TERMINAL_ID)]);
+        assert_eq!(
+            removed_from(&command),
+            vec![std::ffi::OsString::from(HC_TERMINAL_ID)]
+        );
     }
 
     /// The space comes from `hc get`'s labels; no label, an empty one or no
