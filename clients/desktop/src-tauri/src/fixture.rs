@@ -3270,15 +3270,17 @@ impl State {
                                     &format!("{} is not in conflict", named.selector),
                                 ))
                             }
-                            many => return Err(refused(
-                                method,
-                                -32602,
-                                &format!(
+                            many => {
+                                return Err(refused(
+                                    method,
+                                    -32602,
+                                    &format!(
                                     "{} has {} conflict copies; resolve each of them on its own",
                                     named.selector,
                                     many.len()
                                 ),
-                            )),
+                                ))
+                            }
                         }
                     }
                 };

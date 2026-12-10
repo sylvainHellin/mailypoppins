@@ -319,6 +319,7 @@ Each save reaches the list as the watcher's `draft.changed` or `draft.invalid`, 
 | `cD` | Back to draft, in Drafts or on a conversation's draft member | list, reader | `draft_demote` |
 | `x` | Send the draft the editor's exit summary shows, else the cursor draft, approving it first; the summary's draft and a conversation's draft member confirm once `draft_preview` read their status and recipients | any pane | `send_draft` (`hold: true`) |
 | `cX` | Send all approved drafts, Drafts only | list, reader | `send_approved` (`hold: true`) |
+| `cL`, `cS` | Resolve a drafts-mirror conflict for the local or the server text, Drafts only: a confirm naming the text that goes, also opened by the conflict row's two buttons; any other row is refused as not in conflict (PERSO-395) | list, reader | `draft_resolve` (`keep: local` or `server`) |
 | `ta` | Attach a file to the draft, Drafts only: the path dialog, with Browse for the system's file picker | list, reader | `draft_attach` |
 
 The keys are the TUI's (`clients/tui/src/app/keymap.rs`), and like its MESSAGE and List keys they do nothing from the sidebar.

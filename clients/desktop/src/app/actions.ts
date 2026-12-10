@@ -6,6 +6,7 @@ import { listWidthFor } from "@/app/layout";
 import { createMutations } from "@/app/mutations";
 import * as compose from "@/app/compose";
 import * as send from "@/app/send";
+import { resolveCursor, runResolve } from "@/app/resolve";
 import * as attachments from "@/app/attachments";
 import { CALENDAR_CARD_ID, CALENDAR_JUMP_ID, openCursorEventMail, openEventSource, today } from "@/app/calendar";
 import { openEventRsvp, openRsvp } from "@/app/rsvp";
@@ -370,6 +371,9 @@ export function runAction(id: ActionId, s: AppState, dispatch: Dispatch<Action>,
       return send.sendCursor(s, dispatch);
     case "send_all":
       return send.sendAll(s, dispatch);
+    case "resolve_keep_local":
+    case "resolve_keep_server":
+      return resolveCursor(s, dispatch, id === "resolve_keep_local" ? "local" : "server");
     case "open_outbox": {
       const account = s.outboxView?.account ?? s.search?.account ?? s.selection.account;
       if (account) dispatch({ type: "open_outbox", account });
@@ -684,6 +688,7 @@ export function runDialog(
   sessions: AppState["compose"] = {},
 ): void {
   if (dialog.kind === "send" || dialog.kind === "send_approved") return send.runSend(dialog, dispatch);
+  if (dialog.kind === "resolve") return void runResolve(dialog, dispatch);
   const m = createMutations(dispatch);
   dispatch({ type: "overlay", overlay: null });
   if (dialog.kind === "outbox_retry" || dialog.kind === "outbox_discard") {

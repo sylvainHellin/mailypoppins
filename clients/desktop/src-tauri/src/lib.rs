@@ -307,6 +307,7 @@ pub fn run() {
             commands::draft_validate,
             commands::draft_preview,
             commands::draft_set_recipients,
+            commands::draft_resolve,
             commands::signature_list,
             signatures::signature_read,
             signatures::signature_create,

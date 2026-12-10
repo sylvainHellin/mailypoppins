@@ -2383,6 +2383,29 @@ async function answer(cmd: string, args: Record<string, unknown> = {}): Promise<
       draftChanged(account, d);
       return { account, id: d.id, selector: d.selector, path: d.path, status: d.status };
     }
+    case "draft_resolve": {
+      // `draft.resolve` (PERSO-395): the conflict copy `<name>.conflict.md` and
+      // its draft `<name>.md`, either named; the side not kept leaves the listing.
+      knownAccount(cmd, account);
+      const drafts = draftsOf(account).drafts;
+      const named = findDraft("draft.resolve", account, String(args.id));
+      if (named.server?.state !== "conflict") {
+        throw refusedRow("draft.resolve", `${draftSelector(account, named.id)} is not in conflict`);
+      }
+      const isCopy = (d: DraftEntry) => stemOf(d.path).endsWith(".conflict");
+      const original = isCopy(named) ? drafts.find((d) => d.path === named.path.replace(/\.conflict\.md$/, ".md")) : named;
+      const copy = isCopy(named) ? named : drafts.find((d) => d.path === named.path.replace(/\.md$/, ".conflict.md"));
+      if (!original || !copy) throw refusedRow("draft.resolve", `${draftSelector(account, named.id)} has no conflict pair`);
+      const keep = String(args.keep);
+      const [kept, gone] = keep === "local" ? [copy, original] : [original, copy];
+      if (keep === "local") kept.path = original.path;
+      // The local text is owed to the server; the server's text is what it holds.
+      kept.server = { state: keep === "local" ? "pending" : "synced", synced_at: kept.server?.synced_at ?? null };
+      drafts.splice(drafts.indexOf(gone), 1);
+      emitEnvelope("state.remove", { resource: `draft:${account}/${gone.id}` });
+      draftChanged(account, kept);
+      return { account, id: kept.id, selector: draftSelector(account, kept.id), path: kept.path, kept: keep, dropped: gone.id };
+    }
     case "message_attachments": {
       // `message.attachments`: reading order, each part keeping its stored index.
       const listed = partsOfSource("message.attachments", account, args.source as Source).map((p, part) => ({ part, ...p }));

@@ -29,7 +29,17 @@ export type DraftRowProps = {
   pinned?: boolean;
   onSelect: (id: string) => void;
   onMark: (id: string, range: boolean) => void;
+  /** A row in conflict offers its two resolves, the keys `cL` and `cS` (PERSO-395). */
+  onResolve?: (id: string, keep: "local" | "server") => void;
 };
+
+/** A click on a resolve button, which must not select the row. */
+function resolveClick(handler: () => void) {
+  return (e: MouseEvent) => {
+    e.stopPropagation();
+    handler();
+  };
+}
 
 /**
  * The words and the icon of a draft's server state (ticket 0143): its copy in the
@@ -57,7 +67,7 @@ export function draftSyncLabel(state: DraftSyncState | undefined): { word: strin
  * `invalid` badge for a file that does not parse (why in its title and its
  * name), whether the editor has it open, and whether it is being sent. Pure.
  */
-export const DraftRow = memo(function DraftRow({ draft, editing, cursor, marked, anyMarked, pending, sending = false, tabStop, position, setSize, pinned, onSelect, onMark }: DraftRowProps) {
+export const DraftRow = memo(function DraftRow({ draft, editing, cursor, marked, anyMarked, pending, sending = false, tabStop, position, setSize, pinned, onSelect, onMark, onResolve }: DraftRowProps) {
   const invalid = draft.diagnostic !== null || !draft.valid;
   const subject = draft.subject || (invalid ? draft.id : "(no subject)");
   const to = draft.to || "(no recipient)";
@@ -123,6 +133,28 @@ export const DraftRow = memo(function DraftRow({ draft, editing, cursor, marked,
             <sync.Icon />
             {sync.word}
           </Badge>
+        ) : null}
+        {sync?.word === "conflict" && onResolve ? (
+          <span data-slot="draft-resolve" className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              tabIndex={-1}
+              title="Resolve the conflict, keeping the local text (c L)"
+              onClick={resolveClick(() => onResolve(draft.id, "local"))}
+              className="cursor-pointer rounded-sm border border-input px-1.5 text-xs outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            >
+              Keep local
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              title="Resolve the conflict, keeping the server's text (c S)"
+              onClick={resolveClick(() => onResolve(draft.id, "server"))}
+              className="cursor-pointer rounded-sm border border-input px-1.5 text-xs outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            >
+              Keep server
+            </button>
+          </span>
         ) : null}
         <NoteGlyph state={draft.note} />
         <StatusPill status={invalid ? "invalid" : draft.status} hidden />

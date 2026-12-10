@@ -17,6 +17,7 @@ import type {
   DraftLocation,
   DraftMessage,
   DraftPreview,
+  DraftResolved,
   DraftValidation,
   EventCreateParams,
   EventCreateStarted,
@@ -264,6 +265,13 @@ export const draftSetRecipients = (
     bcc: fields.bcc,
     subject: fields.subject ?? null,
   });
+
+/**
+ * Settle a drafts-mirror conflict for one side (PERSO-395): `id` is the
+ * conflict copy, or a draft with exactly one; a draft with none is refused.
+ */
+export const draftResolve = (account: string, id: string, keep: "local" | "server"): Promise<DraftResolved> =>
+  invoke<DraftResolved>("draft_resolve", { account, id, keep });
 
 export const signatureList = (account: string): Promise<SignatureListing> =>
   invoke<SignatureListing>("signature_list", { account });

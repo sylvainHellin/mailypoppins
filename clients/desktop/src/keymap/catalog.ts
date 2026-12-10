@@ -83,6 +83,9 @@ export type ActionId =
   | "demote"
   | "send"
   | "send_all"
+  /** `cL`, `cS`: settle a drafts-mirror conflict for the local or the server text (PERSO-395). */
+  | "resolve_keep_local"
+  | "resolve_keep_server"
   | "open_outbox"
   | "outbox_retry"
   | "outbox_discard"
@@ -255,6 +258,8 @@ export const BY_ACTION: Record<string, Binding> = {
   "Approve draft (in Drafts or a conversation)": { id: "approve" },
   "Unapprove, back to draft (in Drafts or a conversation)": { id: "demote" },
   "Send all approved drafts (Drafts only)": { id: "send_all" },
+  "Resolve conflict, keep local text (Drafts only)": { id: "resolve_keep_local" },
+  "Resolve conflict, keep server text (Drafts only)": { id: "resolve_keep_server" },
   "Show flagged only (toggle)": { badge: "soon" },
   // The notes on mail (PERSO-315): `n` in MESSAGE, `N` in GLOBAL, `fN` in
   // EMAIL LIST.

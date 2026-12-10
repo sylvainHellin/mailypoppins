@@ -12,6 +12,7 @@ import { SearchOrderButton } from "@/components/search/SearchOrderButton";
 import { SearchResults } from "@/components/search/SearchResults";
 import { SearchStatusBar } from "@/components/search/SearchStatusBar";
 import { FILTER_INPUT_ID, markOpenRead, runAction, runMutation } from "@/app/actions";
+import { resolveRow } from "@/app/resolve";
 import { useAppState, useDispatch } from "@/app/store";
 import { usePaneFocused } from "@/hooks/use-pane-focused";
 import {
@@ -113,6 +114,10 @@ export function MessageListPane() {
   const onMarkDraft = useCallback(
     (id: string, range: boolean) => account && mark(targetKey({ account, draft: id }), range),
     [account, mark],
+  );
+  const onResolveDraft = useCallback(
+    (id: string, keep: "local" | "server") => resolveRow(stateRef.current, dispatch, id, keep),
+    [dispatch],
   );
   const onToggleFlag = useCallback(
     (row: MessageListRow) =>
@@ -227,6 +232,7 @@ export function MessageListPane() {
           pinned={pinned}
           onSelect={onSelectDraft}
           onMark={onMarkDraft}
+          onResolve={onResolveDraft}
         />
       );
     }

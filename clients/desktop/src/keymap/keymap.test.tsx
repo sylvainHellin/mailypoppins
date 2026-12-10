@@ -852,6 +852,73 @@ describe("send keys (the TUI's x and cX)", () => {
   });
 });
 
+describe("conflict resolve keys (the TUI's cL and cS, PERSO-395)", () => {
+  const draftRow = (id: string) => document.querySelector<HTMLElement>(`[role="option"][data-draft-id="${id}"]`)!;
+
+  /** angebot-antwort in conflict with its copy, the local text the watcher kept. */
+  function inConflict() {
+    const [draft] = mock.drafts.work.drafts;
+    draft.server = { state: "conflict", synced_at: null };
+    mock.drafts.work.drafts.push({
+      ...draft,
+      id: "angebot-antwort-c",
+      path: "/fixture/work/drafts/angebot-antwort.conflict.md",
+      server: { state: "conflict", synced_at: null },
+    });
+  }
+
+  async function toDrafts(user: ReturnType<typeof renderApp>["user"]) {
+    await user.keyboard("2");
+    await screen.findByRole("listbox", { name: "Drafts messages" });
+  }
+
+  it("cL asks the TUI's question naming the text that goes, and y keeps the local text", async () => {
+    const { user } = renderApp(1400, inConflict);
+    await shellReady();
+    await toDrafts(user);
+    await user.keyboard("cL");
+    const dialog = await screen.findByRole("dialog", { name: "Keep the local text?" });
+    expect(dialog).toHaveTextContent("The server's text of 'Re: Angebot Dachsanierung' goes to drafts/.retired/");
+    expect(callsOf("draft_resolve")).toEqual([]);
+    await user.keyboard("y");
+    await waitFor(() => expect(callsOf("draft_resolve")).toEqual([{ account: "work", id: "angebot-antwort", keep: "local" }]));
+    // The copy stays under its own id; its draft left the list.
+    await waitFor(() => expect(document.querySelector('[data-draft-id="angebot-antwort"]')).toBeNull());
+    expect(draftRow("angebot-antwort-c")).toBeInTheDocument();
+  });
+
+  it("cS on a draft that is not in conflict says so and asks nothing", async () => {
+    const { user } = renderApp(1400, inConflict);
+    await shellReady();
+    await toDrafts(user);
+    await user.keyboard("j");
+    await user.keyboard("cS");
+    expect(await screen.findByText("mp://work/drafts/offsite-note is not in conflict")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("cL and cS are Drafts only, and say so elsewhere", async () => {
+    const { user } = renderApp(1400, inConflict);
+    await shellReady();
+    await user.keyboard("jcL");
+    expect(await screen.findByText("Resolve conflict (c L) is only available in Drafts")).toBeInTheDocument();
+    expect(callsOf("draft_resolve")).toEqual([]);
+  });
+
+  it("the conflict row's Keep server button asks the same question as cS, and only conflict rows have one", async () => {
+    const { user } = renderApp(1400, inConflict);
+    await shellReady();
+    await toDrafts(user);
+    expect(within(draftRow("offsite-note")).queryByRole("button", { name: /Keep server/ })).toBeNull();
+    await user.click(within(draftRow("angebot-antwort")).getByRole("button", { name: /Keep server/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Keep the server's text?" });
+    expect(dialog).toHaveTextContent("The local text of 'Re: Angebot Dachsanierung' (the conflict copy) goes to drafts/.retired/");
+    await user.keyboard("y");
+    await waitFor(() => expect(callsOf("draft_resolve")).toEqual([{ account: "work", id: "angebot-antwort", keep: "server" }]));
+    await waitFor(() => expect(document.querySelector('[data-draft-id="angebot-antwort-c"]')).toBeNull());
+  });
+});
+
 describe("attachment keys (the TUI's t family) and F", () => {
   it("to, ts and tb act on the cursor message from the list and the reader, never from the sidebar", async () => {
     const { user } = renderApp();

@@ -95,6 +95,8 @@ const COMPOSE_ROW_KEYS: Record<string, ActionId> = {
   cA: "approve",
   cD: "demote",
   cX: "send_all",
+  cL: "resolve_keep_local",
+  cS: "resolve_keep_server",
   // The `t` family's attachment keys (MESSAGE `to`, `ts`, `te`, `tb`; List
   // `ta`) and the MESSAGE RSVP (`tv`).
   to: "open_attachment",
@@ -142,7 +144,15 @@ const CONVERSATION_KEYS: ReadonlyMap<string, ActionId> = new Map(
 );
 
 /** The `c` and `t` row keys whose action answers outside Drafts with a notice only. */
-const DRAFTS_ONLY: ReadonlySet<ActionId> = new Set(["edit_recipients", "approve", "demote", "send_all", "attach_file"]);
+const DRAFTS_ONLY: ReadonlySet<ActionId> = new Set([
+  "edit_recipients",
+  "approve",
+  "demote",
+  "send_all",
+  "attach_file",
+  "resolve_keep_local",
+  "resolve_keep_server",
+]);
 
 /** The Drafts-only keys that also reach a conversation's draft member (PERSO-146). */
 const DRAFT_MEMBER_TOO: ReadonlySet<ActionId> = new Set(["edit_recipients", "approve", "demote"]);

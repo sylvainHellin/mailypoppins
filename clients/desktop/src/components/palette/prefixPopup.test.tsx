@@ -59,6 +59,8 @@ describe("the prefix popup", () => {
       ["cA", "Approve draft (in Drafts or a conversation)"],
       ["cD", "Unapprove, back to draft (in Drafts or a conversation)"],
       ["cX", "Send all approved drafts (Drafts only)"],
+      ["cL", "Resolve conflict, keep local text (Drafts only)"],
+      ["cS", "Resolve conflict, keep server text (Drafts only)"],
     ]);
     await user.keyboard("{Escape}");
     await user.keyboard("gm");

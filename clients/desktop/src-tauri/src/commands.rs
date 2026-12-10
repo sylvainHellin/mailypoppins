@@ -23,7 +23,7 @@ use mp_core::draft::DraftRecipientEdit;
 use mp_core::selector::DRAFTS_MAILBOX;
 use mp_protocol::draft::{
     DraftCreated, DraftKind, DraftListing, DraftLocation, DraftMessage, DraftPreview,
-    DraftValidation,
+    DraftResolved, DraftValidation,
 };
 use mp_protocol::events::DraftInvalid;
 use mp_protocol::listing::{ConversationRow, MessageListRow, SearchOrder, ThreadListing};
@@ -1551,6 +1551,25 @@ pub fn draft_set_recipients_on(
     decode(mp_protocol::draft::METHOD_DRAFT_SET_HEADERS, answer)
 }
 
+/// Settle the drafts-mirror conflict of `id` (the conflict copy, or a draft
+/// with exactly one) for the `keep` side, `local` or `server`: the daemon's
+/// `draft.resolve`, the call the TUI's `cL` and `cS` make (PERSO-395).
+pub fn draft_resolve_on(
+    door: &Door,
+    account: &str,
+    id: &str,
+    keep: &str,
+) -> Result<DraftResolved, GuiError> {
+    let answer = call(
+        door,
+        mp_protocol::draft::METHOD_DRAFT_RESOLVE,
+        json!({"account": account, "id": id, "keep": keep}),
+        MUTATION_BUDGET,
+        Addressing::Resource,
+    )?;
+    decode(mp_protocol::draft::METHOD_DRAFT_RESOLVE, answer)
+}
+
 /// Every hold the daemon carries, or `account`'s.
 pub fn send_hold_status_on(door: &Door, account: Option<&str>) -> Result<HoldListing, GuiError> {
     let params = match account {
@@ -2154,6 +2173,20 @@ pub async fn draft_set_recipients(
             subject: subject.unwrap_or_default(),
         };
         draft_set_recipients_on(door, &account, &id, &headers, keep_subject)
+    })
+    .await
+}
+
+/// `keep` is `local` or `server`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn draft_resolve(
+    session: State<'_, SessionHandle>,
+    account: String,
+    id: String,
+    keep: String,
+) -> Result<DraftResolved, GuiError> {
+    with_door(&session, move |_, door| {
+        draft_resolve_on(door, &account, &id, &keep)
     })
     .await
 }

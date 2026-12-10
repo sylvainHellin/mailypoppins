@@ -33,13 +33,15 @@ const VERB = {
   send_approved: "Send",
   outbox_retry: "Retry",
   outbox_discard: "Discard",
+  resolve: "Resolve",
   signature_delete: "Delete",
 } as const;
 
 /**
  * The TUI's confirmation before an archive, a delete, an approve or
  * demote over marked drafts, a send, an outbox row's retry or discard, which
- * also says what the row may already have done, or a signature's delete: `y`
+ * also says what the row may already have done, a drafts-mirror conflict's
+ * resolve, which names the text that goes, or a signature's delete: `y`
  * or Enter runs it, `n` or Escape cancels.
  * The confirm button has the initial focus.
  */

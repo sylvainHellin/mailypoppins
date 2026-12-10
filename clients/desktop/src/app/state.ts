@@ -575,7 +575,9 @@ export type MutationDialog =
    * what the row may already have done (SND-07).
    */
   | { kind: "outbox_retry"; account: string; row_id: number; title: string; detail: string; warning: string | null }
-  | { kind: "outbox_discard"; account: string; row_id: number; title: string; detail: string; warning: string | null };
+  | { kind: "outbox_discard"; account: string; row_id: number; title: string; detail: string; warning: string | null }
+  /** `cL`, `cS`: a drafts-mirror conflict settled for one side; `detail` names the text that goes (PERSO-395). */
+  | { kind: "resolve"; account: string; id: string; keep: "local" | "server"; title: string; detail: string };
 
 /**
  * How an embedded editor stands: `running` from the spawn until its exit
