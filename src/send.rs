@@ -473,6 +473,22 @@ mod tests {
         EmailSettings::default()
     }
 
+    /// A send that resolves its attachments on a blocking thread expands `~`
+    /// to the test process's sandbox home, never to the real one (PERSO-410).
+    #[tokio::test]
+    async fn a_blocking_thread_expands_a_tilde_attachment_into_the_sandbox() {
+        let (resolved, home) = tokio::task::spawn_blocking(|| {
+            let anchor = Path::new("/data/drafts");
+            (
+                resolve_attachment_paths(&["~/report.pdf".to_string()], anchor),
+                crate::config::test_env::sandbox_home().expect("a sandbox"),
+            )
+        })
+        .await
+        .expect("the blocking task");
+        assert_eq!(resolved.expect("resolved"), vec![home.join("report.pdf")]);
+    }
+
     #[test]
     fn test_markdown_to_html_basic_paragraph() {
         let html = markdown_to_html(
@@ -3775,7 +3791,7 @@ pub(crate) fn attachment_anchor(draft: &EmailDraft) -> &Path {
 /// The other visible change is in a failure: a missing `report.pdf` is now
 /// reported by its full path.
 pub fn resolve_attachment_paths(entries: &[String], anchor: &Path) -> Result<Vec<PathBuf>> {
-    let home = dirs::home_dir();
+    let home = crate::config::home_dir();
     let mut paths = Vec::new();
     for entry in entries {
         paths.extend(crate::draft::attachment_entry_files(

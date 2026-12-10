@@ -1420,7 +1420,7 @@ fn attachment_list(account: &str, row: &DraftRow) -> Result<Value, RpcError> {
     let draft = crate::draft::parse_email_draft(&row.path)
         .map_err(|_| refuse_unparseable(account, &row.id, &row.path))?;
     let dir = row.path.parent().unwrap_or(Path::new("/"));
-    let home = dirs::home_dir();
+    let home = crate::config::home_dir();
     let attachments = draft
         .frontmatter
         .attachments
@@ -1468,7 +1468,7 @@ fn attachments(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcE
 pub(super) fn attach(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcError> {
     let (account, row) = attachment_draft(params, accounts)?;
     let input = string_param(params, "path")?;
-    crate::draft::attach_checked(&row.path, &input, dirs::home_dir().as_deref())
+    crate::draft::attach_checked(&row.path, &input, crate::config::home_dir().as_deref())
         .map_err(|e| invalid_params(format!("{e:#}")))?;
     attachment_list(&account, &row)
 }

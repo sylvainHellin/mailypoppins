@@ -1761,11 +1761,14 @@ fn materialisation_root() -> PathBuf {
     }
 }
 
-/// Per-process, per-thread materialisation root for the test binary.
+/// Per-run, per-thread materialisation root for the test binary, under
+/// [`crate::config::test_env::run_root`], which a later run with the same pid
+/// never shares (PERSO-410).
 ///
 /// Never removed while the process runs: another thread may still be reading
-/// under it. Everything lands under one `mailypoppins-tests/` parent, so a
-/// run's leftovers are `rm -rf "${TMPDIR:-/tmp}/mailypoppins-tests"`.
+/// under it. A later run prunes it after a day, and everything lands under one
+/// `mailypoppins-tests/` parent, so all leftovers are
+/// `rm -rf "${TMPDIR:-/tmp}/mailypoppins-tests"`.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn test_temp_root() -> PathBuf {
@@ -1780,10 +1783,7 @@ pub fn test_temp_root() -> PathBuf {
             .filter(|c| c.is_ascii_alphanumeric())
             .collect::<String>(),
     };
-    let dir = std::env::temp_dir()
-        .join("mailypoppins-tests")
-        .join(std::process::id().to_string())
-        .join(key);
+    let dir = crate::config::test_env::run_root().join(key);
     std::fs::create_dir_all(&dir).expect("test temp root");
     dir
 }

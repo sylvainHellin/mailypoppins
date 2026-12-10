@@ -75,7 +75,7 @@ pub async fn run(
         .stderr(Stdio::piped())
         // A timed-out run is dropped mid-wait, and the drop is what kills it.
         .kill_on_drop(true);
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::config::home_dir() {
         command.current_dir(home);
     }
     let mut child = match command.spawn() {
@@ -214,6 +214,30 @@ mod tests {
         .await;
         assert!(!out.ok);
         assert!(out.outcome.starts_with("did not start"), "{out:?}");
+    }
+
+    /// A hook a test runs on a blocking thread starts in the test process's
+    /// sandbox home, never in the real home (PERSO-410).
+    #[tokio::test]
+    async fn a_hook_run_from_a_blocking_thread_starts_in_the_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        let (out, home) = tokio::task::spawn_blocking(move || {
+            let out = tokio::runtime::Handle::current().block_on(run(
+                &sh("pwd -P"),
+                b"",
+                &env(&path),
+                Duration::from_secs(10),
+            ));
+            let home = crate::config::test_env::sandbox_home().expect("a sandbox");
+            (out, home)
+        })
+        .await
+        .expect("the blocking task");
+        assert!(out.ok, "{out:?}");
+        // `pwd -P` prints the physical path; macOS's `/var` is a symlink.
+        let home = home.canonicalize().unwrap_or(home);
+        assert_eq!(out.stdout, home.display().to_string());
     }
 
     #[test]

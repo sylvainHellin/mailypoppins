@@ -1527,12 +1527,33 @@ pub const CONFIG_DIR_ENV: &str = "MAILYPOPPINS_CONFIG_DIR";
 /// Environment variable overriding the data directory.
 pub const DATA_DIR_ENV: &str = "MAILYPOPPINS_DATA_DIR";
 
-fn home_dir() -> PathBuf {
+/// The home a test process resolves under instead of the real one: this
+/// thread's override, else the process's sandbox. Always `None` in a shipped
+/// build and in a program that called [`use_real_directories`] (PERSO-410).
+pub fn test_home() -> Option<PathBuf> {
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(p) = test_env::effective_home() {
-        return p;
+    {
+        test_env::effective_home()
     }
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        None
+    }
+}
+
+/// The home directory every `~` and home-relative default resolves against:
+/// [`test_home`] in a test process, else the user's home as `dirs` finds it
+/// (PERSO-410). Code outside this module calls this rather than
+/// `dirs::home_dir`, so a test thread never reads or writes the real home.
+pub fn home_dir() -> Option<PathBuf> {
+    test_home().or_else(dirs::home_dir)
+}
+
+/// The home the config and data resolvers build on: [`test_home`], else
+/// `$HOME`, else the working directory.
+fn env_home() -> PathBuf {
+    test_home()
+        .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string())))
 }
 
 /// Declares this process a program a person runs, whose path resolvers answer
@@ -1557,7 +1578,7 @@ pub fn use_real_directories() {
 /// it: a config that failed to move must fail loudly, not be quietly read from
 /// the old place forever.
 fn legacy_config_dir() -> PathBuf {
-    home_dir().join(".config").join("email")
+    env_home().join(".config").join("email")
 }
 
 /// Return the config directory: `$MAILYPOPPINS_CONFIG_DIR`, else
@@ -1569,7 +1590,7 @@ pub fn config_dir() -> PathBuf {
             return PathBuf::from(shellexpand::tilde(&p).into_owned());
         }
     }
-    crate::profile::root_under(home_dir().join(".config").join("mailypoppins"))
+    crate::profile::root_under(env_home().join(".config").join("mailypoppins"))
 }
 
 /// The value of `$MAILYPOPPINS_CONFIG_DIR`, through the test seam.
@@ -1674,7 +1695,7 @@ fn warn_about_self_references(config_file: &Path, old_dir: &Path, new_dir: &Path
     // Both spellings a user could plausibly have written: the tilde form and
     // the expanded home path. Matched as a directory prefix, so an unrelated
     // string containing the words cannot trip it.
-    let home = home_dir();
+    let home = env_home();
     let tilde = |dir: &Path| match dir.strip_prefix(&home) {
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => dir.display().to_string(),
@@ -2242,28 +2263,86 @@ pub mod test_env {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::OnceLock;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     /// Set by [`super::use_real_directories`], once, at a program's start.
     pub(super) static REAL_DIRECTORIES: AtomicBool = AtomicBool::new(false);
 
+    /// How old another run's root must be before [`run_root`] removes it.
+    pub const STALE_RUN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+    /// This test process's own directory, `<tmp>/mailypoppins-tests/<pid>-<start>`
+    /// with `<start>` the nanoseconds since the epoch at first use, so a run
+    /// that gets the pid of an earlier one never sees its files (PERSO-410).
+    /// Holds [`sandbox_home`] and every [`crate::parse::test_temp_root`].
+    ///
+    /// Created at first use, which also removes the runs under the same parent
+    /// older than [`STALE_RUN_AGE`]: a run cannot remove its own directory, as
+    /// libtest exits without unwinding a static, and another thread may still
+    /// be reading under it.
+    pub fn run_root() -> PathBuf {
+        static ROOT: OnceLock<PathBuf> = OnceLock::new();
+        ROOT.get_or_init(|| {
+            let parent = std::env::temp_dir().join("mailypoppins-tests");
+            let now = SystemTime::now();
+            let root = parent.join(run_dir_name(std::process::id(), now));
+            prune_stale_runs(&parent, &root, now);
+            std::fs::create_dir_all(&root).expect("test run root");
+            root
+        })
+        .clone()
+    }
+
+    /// The name of a run's directory under `mailypoppins-tests/`.
+    pub fn run_dir_name(pid: u32, started: SystemTime) -> String {
+        let nanos = started
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        format!("{pid}-{nanos}")
+    }
+
+    /// Removes every directory under `parent` but `keep` last modified more
+    /// than [`STALE_RUN_AGE`] before `now`. Best effort: a directory another
+    /// process is removing, or one this user cannot remove, is left alone.
+    pub fn prune_stale_runs(parent: &Path, keep: &Path, now: SystemTime) {
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path == keep {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let stale = meta
+                .modified()
+                .ok()
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age > STALE_RUN_AGE);
+            if meta.is_dir() && stale {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
+    }
+
     /// The home every thread without an override resolves under in a test
-    /// process: `<tmp>/mailypoppins-tests/<pid>/sandbox-home`, beside
-    /// [`crate::parse::test_temp_root`]'s per-thread roots, so a run's
-    /// leftovers go with theirs. `None` in a program.
+    /// process: `sandbox-home` under [`run_root`]. `None` in a program.
     ///
     /// One per process rather than per thread, so a test's worker threads
-    /// agree with each other on where a file is; nothing creates it, the code
-    /// that writes under it creates what it writes.
+    /// agree with each other on where a file is. Created with the run root,
+    /// as a hook started from a test runs in it.
     pub fn sandbox_home() -> Option<PathBuf> {
         if REAL_DIRECTORIES.load(Ordering::Relaxed) {
             return None;
         }
         static SANDBOX: OnceLock<PathBuf> = OnceLock::new();
         let home = SANDBOX.get_or_init(|| {
-            std::env::temp_dir()
-                .join("mailypoppins-tests")
-                .join(std::process::id().to_string())
-                .join("sandbox-home")
+            let home = run_root().join("sandbox-home");
+            std::fs::create_dir_all(&home).expect("test sandbox home");
+            home
         });
         Some(home.clone())
     }
@@ -4210,6 +4289,87 @@ other = "/srv/.config/email/thing"
         let data = tempfile::tempdir().expect("tempdir");
         let _d = test_env::DataDirOverride::set(data.path());
         assert_eq!(mailypoppins_data_dir(), data.path());
+    }
+
+    /// A test process that gets the pid of an earlier run finds none of that
+    /// run's files, neither in its sandbox home nor in its thread's temp
+    /// root: an earlier run named both after the pid alone (PERSO-410).
+    #[test]
+    fn a_reused_pid_inherits_nothing_from_an_earlier_run() {
+        let probe = "left-by-an-earlier-run-with-this-pid";
+        let earlier = std::env::temp_dir()
+            .join("mailypoppins-tests")
+            .join(std::process::id().to_string());
+        let thread_key = crate::parse::test_temp_root()
+            .file_name()
+            .expect("a thread key")
+            .to_owned();
+        let planted = [
+            earlier.join("sandbox-home").join(probe),
+            earlier.join(&thread_key).join(probe),
+        ];
+        for file in &planted {
+            std::fs::create_dir_all(file.parent().expect("a parent")).expect("the earlier dir");
+            std::fs::write(file, "an earlier run's secrets").expect("the earlier file");
+        }
+        let home = test_env::sandbox_home().expect("a test process has a sandbox");
+        let root = crate::parse::test_temp_root();
+        let inherited = [home.join(probe), root.join(probe)].map(|p| p.exists());
+        for file in &planted {
+            let _ = std::fs::remove_file(file);
+            let _ = std::fs::remove_dir(file.parent().expect("a parent"));
+        }
+        let _ = std::fs::remove_dir(&earlier);
+        assert_eq!(
+            inherited,
+            [false, false],
+            "sandbox {} or temp root {} is the earlier run's",
+            home.display(),
+            root.display()
+        );
+    }
+
+    /// A run's first use removes the other runs' directories older than a
+    /// day, and keeps its own, a younger run's and any stray file (PERSO-410).
+    #[test]
+    fn a_run_prunes_only_the_other_runs_older_than_a_day() {
+        let parent = tempfile::tempdir().expect("tempdir");
+        let own = parent.path().join("1-2");
+        let other = parent.path().join("3-4");
+        let stray = parent.path().join("notes.txt");
+        for dir in [&own, &other] {
+            std::fs::create_dir_all(dir.join("sandbox-home")).expect("a run dir");
+        }
+        std::fs::write(&stray, "kept").expect("a stray file");
+        let now = std::time::SystemTime::now();
+
+        test_env::prune_stale_runs(parent.path(), &own, now);
+        assert!(other.exists(), "a run younger than a day is kept");
+
+        let later = now + test_env::STALE_RUN_AGE + std::time::Duration::from_secs(60);
+        test_env::prune_stale_runs(parent.path(), &own, later);
+        assert_eq!(
+            [own.exists(), other.exists(), stray.exists()],
+            [true, false, true]
+        );
+    }
+
+    /// A run's directory carries its start time beside the pid, so two runs
+    /// with one pid get two names (PERSO-410).
+    #[test]
+    fn two_runs_with_one_pid_get_two_directories() {
+        let start =
+            std::time::UNIX_EPOCH + std::time::Duration::from_nanos(1_700_000_000_123_456_789);
+        let later = start + std::time::Duration::from_nanos(1);
+        assert_eq!(test_env::run_dir_name(42, start), "42-1700000000123456789");
+        assert_ne!(
+            test_env::run_dir_name(42, start),
+            test_env::run_dir_name(42, later)
+        );
+        assert!(test_env::run_root()
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(&format!("{}-", std::process::id()))));
     }
 
     #[test]

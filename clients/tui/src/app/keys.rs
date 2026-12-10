@@ -3336,10 +3336,13 @@ impl App {
 
     /// Open the directory picker overlay with the given source files.
     pub(crate) fn open_dir_picker(&mut self, sources: Vec<PathBuf>) {
-        let default_dir = self
-            .last_save_dir
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(shellexpand::tilde("~/Downloads").into_owned()));
+        let default_dir =
+            self.last_save_dir
+                .clone()
+                .unwrap_or_else(|| match mp_core::config::home_dir() {
+                    Some(home) => home.join("Downloads"),
+                    None => PathBuf::from("~/Downloads"),
+                });
 
         let zoxide_available = which_zoxide();
         let start_mode = if zoxide_available {
@@ -5941,6 +5944,27 @@ mod tests {
         }
         let picker = app.dir_picker_mut().expect("still open");
         assert_eq!(picker.zoxide_results, vec![reports]);
+    }
+
+    /// The picker's first directory, `~/Downloads`, lies in the test
+    /// process's sandbox home on a thread with no home override, never in
+    /// the real home (PERSO-410).
+    #[test]
+    fn the_dir_picker_starts_in_the_sandboxs_downloads_on_another_thread() {
+        let (start, home) = std::thread::spawn(|| {
+            let mut app = app_with_emails(sample());
+            app.open_dir_picker(vec![PathBuf::from("/tmp/a.pdf")]);
+            let start = app
+                .dir_picker_mut()
+                .expect("the dir picker is open")
+                .current_dir
+                .clone();
+            let home = mp_core::config::test_env::sandbox_home().expect("a sandbox");
+            (start, home)
+        })
+        .join()
+        .expect("the spawned thread");
+        assert_eq!(start, home.join("Downloads"));
     }
 
     /// With no directories set, a test build has no zoxide, and the picker

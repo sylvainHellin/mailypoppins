@@ -2441,7 +2441,7 @@ pub fn validate_draft(draft: &EmailDraft) -> Result<Vec<String>> {
             Some(dir) if !dir.as_os_str().is_empty() => dir,
             _ => Path::new("."),
         };
-        let home = dirs::home_dir();
+        let home = crate::config::home_dir();
         for attachment in attachments {
             let Some(resolved) = resolve_attachment_entry(attachment, dir, home.as_deref()) else {
                 warnings.push(empty_attachment_entry(attachment));
@@ -2778,6 +2778,32 @@ mod tests {
     use super::*;
     use crate::types::{EmailDraft, EmailFrontmatter, EmailStatus};
     use std::path::PathBuf;
+
+    /// `mp validate` expands `~` in an attachment entry to the test
+    /// process's sandbox home on a thread with no override, never to the
+    /// real home (PERSO-410).
+    #[test]
+    fn validate_expands_a_tilde_into_the_sandbox_on_another_thread() {
+        let warnings = std::thread::spawn(|| {
+            let home = crate::config::test_env::sandbox_home().expect("a sandbox");
+            let name = format!("validate-probe-{}.txt", std::process::id());
+            std::fs::create_dir_all(&home).expect("the sandbox");
+            std::fs::write(home.join(&name), "probe").expect("the probe");
+            let mut draft = make_draft("a@example.com", "Hi", "Body", EmailStatus::Draft);
+            draft.frontmatter.attachments = Some(vec![format!("~/{name}")]);
+            let warnings = validate_draft(&draft).expect("a valid draft");
+            let _ = std::fs::remove_file(home.join(&name));
+            warnings
+        })
+        .join()
+        .expect("the spawned thread");
+        assert!(
+            !warnings
+                .iter()
+                .any(|w| w.starts_with("Attachment not found")),
+            "{warnings:?}"
+        );
+    }
 
     /// An entry resolves as the send path resolves it.
     #[test]

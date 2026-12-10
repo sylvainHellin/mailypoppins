@@ -27,6 +27,8 @@ pub mod config_probe;
 pub mod contact;
 pub mod diagnostic;
 pub mod draft;
+#[cfg(test)]
+mod draft_home_tests;
 pub mod freebusy;
 pub mod hook;
 pub mod mailbox;

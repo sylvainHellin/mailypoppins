@@ -411,8 +411,12 @@ fn service_path(target: Target) -> PathBuf {
     }
 }
 
-/// `$XDG_CONFIG_HOME`, falling back to `$HOME/.config`.
+/// `$XDG_CONFIG_HOME`, falling back to `$HOME/.config`; in a test process
+/// always the sandbox's `.config`, so no test writes a real unit (PERSO-410).
 fn xdg_config_home() -> PathBuf {
+    if let Some(home) = crate::config::test_home() {
+        return home.join(".config");
+    }
     xdg_config_home_from(std::env::var_os("XDG_CONFIG_HOME"), home_dir())
 }
 
@@ -426,10 +430,13 @@ fn xdg_config_home_from(value: Option<std::ffi::OsString>, home: PathBuf) -> Pat
     }
 }
 
+/// `$HOME`, else the working directory; in a test process the sandbox.
 fn home_dir() -> PathBuf {
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."))
+    crate::config::test_home().unwrap_or_else(|| {
+        std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("."))
+    })
 }
 
 /// This target's template with the three paths substituted.
@@ -1219,6 +1226,29 @@ mod tests {
         assert_eq!(
             xdg_config_home_from(Some("/x/cfg".into()), home),
             PathBuf::from("/x/cfg")
+        );
+    }
+
+    /// The service file a test reaches on a blocking thread, as a start's
+    /// probe does, lies in the test process's sandbox home, whatever the
+    /// developer's own `$HOME` and `$XDG_CONFIG_HOME` name (PERSO-410).
+    #[test]
+    fn a_test_threads_service_file_lies_in_the_sandbox() {
+        let (paths, home) = std::thread::spawn(|| {
+            (
+                [service_path(Target::Linux), service_path(Target::Darwin)],
+                crate::config::test_env::sandbox_home().expect("a sandbox"),
+            )
+        })
+        .join()
+        .expect("the spawned thread");
+        assert_eq!(
+            paths,
+            [
+                home.join(".config/systemd/user").join(UNIT_NAME),
+                home.join("Library/LaunchAgents")
+                    .join(format!("{LAUNCHD_LABEL}.plist")),
+            ]
         );
     }
 
