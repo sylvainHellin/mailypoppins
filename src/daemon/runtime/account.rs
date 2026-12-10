@@ -1614,7 +1614,7 @@ pub(crate) fn mirror_state(cfg: &AccountConfig) -> Result<crate::daemon::watch::
     if !state.enabled || !path.exists() {
         return Ok(state);
     }
-    let store = crate::store::Store::open(&path)?;
+    let store = crate::store::pool::read_store(&path)?;
     state.rows = crate::store::draft_sync::load(&store, &cfg.name)?
         .into_iter()
         .map(|row| (row.draft_id, (row.synced_hash, row.synced_at)))
@@ -2090,6 +2090,29 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The drafts mirror state a drain publishes borrows the runtime's read
+    /// pool: it opens no store of its own.
+    #[test]
+    fn the_mirror_state_read_borrows_the_runtimes_pool() {
+        crate::store::counters::arm();
+        let _data = crate::config::test_env::TestDataDir::new();
+        let mut cfg = config("alpha", 0);
+        cfg.drafts.mirror = true;
+        let path = crate::config::store_path(&cfg.name);
+        crate::config::create_private_dir_all(path.parent().unwrap()).unwrap();
+        let _pool = crate::store::pool::ReadPool::open(&path, 2).unwrap();
+
+        let (opens, _) = crate::store::counters::on_this_thread();
+        let state = mirror_state(&cfg).expect("the mirror state reads");
+        let (opens_after, _) = crate::store::counters::on_this_thread();
+        assert!(state.enabled);
+        assert_eq!(
+            opens_after - opens,
+            0,
+            "the mirror state read opened a store"
+        );
+    }
 
     /// A runtime built with hooks that record nothing, for the cases that only
     /// need a started runtime.

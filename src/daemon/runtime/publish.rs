@@ -154,20 +154,7 @@ async fn read_hierarchy(
     account: &AccountConfig,
 ) -> Option<(crate::daemon::state::AccountSeed, Vec<(String, (u64, u64))>)> {
     let cfg = account.clone();
-    let read = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let store = crate::store::Store::open(crate::config::store_path(&cfg.name))?;
-        let stored = crate::store::read::mailbox_read_counts(&store, &cfg.name)?;
-        let listed = crate::catalogue::listing::load(&store, &cfg.name)?;
-        let catalogue = crate::catalogue::Catalogue::resolve(&cfg, &listed);
-        let seed = crate::daemon::state::seed_with(&cfg, &catalogue);
-        let rows = crate::catalogue::sidebar(&cfg, &catalogue);
-        let stored: HashMap<String, (u64, u64)> = stored
-            .into_iter()
-            .map(|(mailbox, counts)| (mailbox, (counts.total as u64, counts.unread as u64)))
-            .collect();
-        Ok((seed, effective_counts(&rows, stored)))
-    })
-    .await;
+    let read = tokio::task::spawn_blocking(move || hierarchy(&cfg)).await;
     let name = &account.name;
     match read {
         Ok(Ok(read)) => Some(read),
@@ -180,6 +167,24 @@ async fn read_hierarchy(
             None
         }
     }
+}
+
+/// [`read_hierarchy`]'s blocking body: the account's seed and the counts its
+/// sidebar shows per slug, read from its store.
+fn hierarchy(
+    cfg: &AccountConfig,
+) -> anyhow::Result<(crate::daemon::state::AccountSeed, Vec<(String, (u64, u64))>)> {
+    let store = crate::store::pool::read_store(&crate::config::store_path(&cfg.name))?;
+    let stored = crate::store::read::mailbox_read_counts(&store, &cfg.name)?;
+    let listed = crate::catalogue::listing::load(&store, &cfg.name)?;
+    let catalogue = crate::catalogue::Catalogue::resolve(cfg, &listed);
+    let seed = crate::daemon::state::seed_with(cfg, &catalogue);
+    let rows = crate::catalogue::sidebar(cfg, &catalogue);
+    let stored: HashMap<String, (u64, u64)> = stored
+        .into_iter()
+        .map(|(mailbox, counts)| (mailbox, (counts.total as u64, counts.unread as u64)))
+        .collect();
+    Ok((seed, effective_counts(&rows, stored)))
 }
 
 /// Reseed `name` with `seed`, announce every row that went as a
@@ -288,6 +293,27 @@ fn commit_changed_counts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The hierarchy a runtime reads on every published pass borrows the
+    /// runtime's read pool: it opens no store of its own, so it pays no
+    /// open's validation and leaves no parked descriptor behind.
+    #[test]
+    fn the_hierarchy_read_borrows_the_runtimes_pool() {
+        crate::store::counters::arm();
+        let _data = crate::config::test_env::TestDataDir::new();
+        let cfg = AccountConfig {
+            name: "alpha".to_string(),
+            ..Default::default()
+        };
+        let path = crate::config::store_path(&cfg.name);
+        crate::config::create_private_dir_all(path.parent().unwrap()).unwrap();
+        let _pool = crate::store::pool::ReadPool::open(&path, 2).unwrap();
+
+        let (opens, _) = crate::store::counters::on_this_thread();
+        hierarchy(&cfg).expect("the hierarchy reads");
+        let (opens_after, _) = crate::store::counters::on_this_thread();
+        assert_eq!(opens_after - opens, 0, "the hierarchy read opened a store");
+    }
 
     fn seeded_state() -> CanonicalState {
         use crate::daemon::state::{AccountSeed, MailboxSeed};
