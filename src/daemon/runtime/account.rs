@@ -50,8 +50,10 @@
 //! before it was asked, since that tick may have read the server before the
 //! user's last move or flag landed there (PERSO-258). It waits for the tick in
 //! flight to end and then runs one more, or joins the one that started after
-//! it; the passes that waited on the same tick share that one follow-up. The
-//! scheduler, the watcher and the drainer keep joining whatever runs.
+//! it; the passes that waited on the same tick share that one follow-up,
+//! except a pass bounded above the follow-up's, which waits that one out too
+//! rather than take less than it asked for. The scheduler, the watcher and
+//! the drainer keep joining whatever runs.
 //!
 //! ## A drain outside a tick (#0133)
 //!
@@ -462,6 +464,9 @@ struct RunningTick {
     /// The kind that runs, which decides whether a full request joins it or
     /// waits for it to end.
     kind: TickKind,
+    /// The tick's bound ([`tick_bound`]), which decides whether a client's
+    /// pass that asked for more may join it.
+    limit: usize,
     /// Resolves to the tick's outcome once it is over.
     outcome: watch::Receiver<Option<TickOutcome>>,
     /// Set by a joiner whose pass was cancelled while it waited (PERSO-321):
@@ -524,8 +529,9 @@ fn absorb(total: Option<SyncResult>, slice: SyncResult) -> SyncResult {
 /// to wait for the run in flight to end before it decides again.
 enum Decision {
     Take(Slot),
-    /// A full request behind a quick tick: wait for its end, cancellable
-    /// without touching it, and decide again.
+    /// A full request behind a quick tick, or a client's pass behind a tick
+    /// bounded below its own: wait for its end, cancellable without touching
+    /// it, and decide again.
     Wait(watch::Receiver<Option<TickOutcome>>),
     /// A client's pass behind a tick that started before it was asked
     /// (PERSO-258): wait for its end as a joiner would, cancel included, and
@@ -998,13 +1004,18 @@ impl AccountRuntime {
     /// one ignores it ([`tick_bound`]). A call that joins a tick already in
     /// flight gets that tick's bound, which its outcome's `limit` reports:
     /// one tick at a time is the rule, whatever bound each caller asked for.
+    /// A client's pass never takes less than it asked for that way: once it
+    /// has waited out the tick that was in flight when it was asked, it
+    /// joins the follow-up only when that one's bound is at least its own,
+    /// and otherwise waits that one out too and decides again.
     ///
     /// A full call that finds a quick tick in flight does not join it: it
     /// waits for it to end and then runs a full tick of its own, or joins
     /// the full one another call started meanwhile. Its `cancel` while it
     /// waits ends the wait with a stopped outcome that ran nothing, and
     /// leaves the quick tick alone, since that tick is not the sync the
-    /// cancel was about.
+    /// cancel was about. The same holds for a client's pass waiting out a
+    /// follow-up bounded below its own.
     pub async fn tick_until(
         &self,
         kind: TickKind,
@@ -1047,12 +1058,16 @@ impl AccountRuntime {
                         Decision::Wait(tick.outcome.clone())
                     }
                     Some(tick) if client && !waited => Decision::Outlast(tick.clone()),
+                    Some(tick) if client && tick.limit < limit => {
+                        Decision::Wait(tick.outcome.clone())
+                    }
                     Some(tick) => Decision::Take(Slot::Join(tick.clone())),
                     None => {
                         let (sender, receiver) = watch::channel(None);
                         let stop_asked = Arc::new(AtomicBool::new(false));
                         *running = Some(RunningTick {
                             kind,
+                            limit,
                             outcome: receiver,
                             stop_asked: Arc::clone(&stop_asked),
                         });
@@ -1087,11 +1102,11 @@ impl AccountRuntime {
                 }
             };
             debug!(
-                "[daemon] {}: a Full tick waits for the Quick one in flight",
+                "[daemon] {}: a {kind:?} call waits for the tick in flight, which takes less",
                 self.account
             );
-            // Its own cancel ends the wait and nothing else: the quick tick
-            // is not the sync the cancel was about.
+            // Its own cancel ends the wait and nothing else: the tick it
+            // waits out is not the sync the cancel was about.
             let ended = async {
                 loop {
                     if receiver.borrow_and_update().is_some() {
@@ -1118,7 +1133,7 @@ impl AccountRuntime {
                 }
                 () = cancelled(cancel) => {
                     info!(
-                        "[daemon] {}: a Full tick waiting for the Quick one in flight was \
+                        "[daemon] {}: a {kind:?} call waiting for the tick in flight was \
                          cancelled before it started",
                         self.account
                     );
@@ -2842,6 +2857,101 @@ mod tests {
             "one ran the follow-up and the other joined it: {first:?} {second:?}"
         );
         assert_eq!(*lock(&seen), [TickKind::Quick, TickKind::Quick]);
+    }
+
+    /// PERSO-258: two client passes bounded at 2 and 150 that wait out one
+    /// tick never leave the 150 one with less than it asked for, whichever
+    /// decides first after the tick: it runs its own pass at 150, or the 2
+    /// one joins it, or it waits out the 2 one's pass and then runs its own.
+    /// Before the wait it would have joined the tick's 100; riding a pass
+    /// of 2 would leave it with less than that. Both spawn orders run, since
+    /// which pass decides first is the scheduler's choice.
+    #[tokio::test]
+    async fn a_client_pass_never_rides_a_pass_bounded_below_its_own() {
+        for order in [[2, 150], [150, 2]] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let limits = Arc::new(Mutex::new(Vec::new()));
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            let mut hooks = quiet_hooks();
+            hooks.body = {
+                let (limits, entered, release) = (
+                    Arc::clone(&limits),
+                    Arc::clone(&entered),
+                    Arc::clone(&release),
+                );
+                Arc::new(move |ctx: TickContext| {
+                    lock(&limits).push(ctx.limit);
+                    let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+                    async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(())
+                    }
+                    .boxed()
+                })
+            };
+            let runtime = Arc::new(
+                AccountRuntime::start_at_with_hooks(dir.path(), config("alpha", 0), 1, hooks)
+                    .expect("a free lock"),
+            );
+
+            let scheduled = tokio::spawn({
+                let runtime = Arc::clone(&runtime);
+                async move { runtime.tick(TickKind::Quick).await }
+            });
+            entered.notified().await;
+            let passes: Vec<_> = order
+                .into_iter()
+                .map(|limit| {
+                    let runtime = Arc::clone(&runtime);
+                    tokio::spawn(async move {
+                        let cancel = CancelToken::new();
+                        let outcome = runtime
+                            .tick_until(TickKind::Quick, Some(limit), None, Some(&cancel))
+                            .await;
+                        (limit, outcome)
+                    })
+                })
+                .collect();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let releaser = tokio::spawn({
+                let release = Arc::clone(&release);
+                async move {
+                    loop {
+                        release.notify_one();
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
+            });
+            let scheduled = scheduled.await.expect("the scheduler's tick");
+            assert_eq!(scheduled.limit, QUICK_TICK_LIMIT);
+            for pass in passes {
+                let (asked, outcome) = tokio::time::timeout(Duration::from_secs(2), pass)
+                    .await
+                    .expect("the client's pass ends")
+                    .expect("the client's pass");
+                assert!(!outcome.stopped, "{outcome:?}");
+                assert!(
+                    outcome.limit >= asked,
+                    "order {order:?}: the pass bounded at {asked} rode a pass bounded at {}, \
+                     bodies {:?}",
+                    outcome.limit,
+                    lock(&limits)
+                );
+            }
+            releaser.abort();
+            let limits = lock(&limits).clone();
+            assert_eq!(
+                limits[0], QUICK_TICK_LIMIT,
+                "the scheduler's tick: {limits:?}"
+            );
+            assert!(
+                limits[1..] == [150] || limits[1..] == [2, 150],
+                "order {order:?}: one pass of 150 after the tick, after one of 2 if that one \
+                 decided first: {limits:?}"
+            );
+        }
     }
 
     /// A body hook that answers its `n`th call with `results[n]` (the last one

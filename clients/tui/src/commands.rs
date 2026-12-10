@@ -1167,8 +1167,8 @@ fn sync_status_line(account: &str, settled: &Value) -> String {
     {
         return mp_client::format::calendar_synced_line(&synced);
     }
-    // A pass that joined a sync already running with a smaller bound (one
-    // another pass started after both waited out a tick) has no outcome of
+    // A pass that joined a sync already running with a smaller bound, which
+    // the daemon's rule no longer lets happen (PERSO-258), has no outcome of
     // its own.
     if let Some(limit) = settled["joined"]["limit"].as_u64() {
         return mp_client::format::sync_joined_line(account, limit);
@@ -2390,11 +2390,10 @@ mod tests {
     };
     use crate::queries::Queries;
 
-    /// A pass that joined a sync already running with a smaller bound (one
-    /// another pass started after both waited out a tick) settles with no
-    /// outcome of its own
-    /// and `joined`, and the status line says the running sync's bound
-    /// applied, as `mp sync` does, instead of staying empty.
+    /// A pass that joined a sync already running with a smaller bound, which
+    /// the daemon's rule no longer lets happen (PERSO-258), settles with no
+    /// outcome of its own and `joined`, and the status line says the running
+    /// sync's bound applied, as `mp sync` does, instead of staying empty.
     #[test]
     fn a_pass_that_joined_a_smaller_sync_says_so() {
         let settled = json!({"blocked": false, "outcome": null, "joined": {"limit": 100}});

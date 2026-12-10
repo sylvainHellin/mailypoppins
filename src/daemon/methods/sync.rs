@@ -1270,8 +1270,9 @@ mod tests {
     use super::*;
 
     /// A pass that joined a tick says so only when that tick takes fewer
-    /// messages than it asked for: `-n 150` or a full pass joining a tick of
-    /// 100, never `-n 2` joining it or a pass that ran its own.
+    /// messages than it asked for, which the runtime's rule no longer lets a
+    /// client's pass do (PERSO-258): `-n 150` or a full pass on a tick of
+    /// 100, never `-n 2` on it or a pass that ran its own.
     #[test]
     fn a_joined_pass_is_reported_only_when_it_got_fewer() {
         assert_eq!(joined_smaller(true, 150, QUICK_TICK_LIMIT), Some(100));

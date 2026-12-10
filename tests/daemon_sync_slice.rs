@@ -2219,15 +2219,15 @@ mod wire {
     }
 
     /// Two bounded `mp sync`s that arrive while a tick runs wait for it and
-    /// then share one pass that starts after it (PERSO-258), never a second
-    /// pass beside it: the first of the two to decide again runs that pass
-    /// at its own bound and the other joins it. Which one runs it is a race,
-    /// so both orders are spelled out. When `-n 2` runs it, `-n 150` asked
-    /// for more than it takes and says so in one line before the summary;
-    /// when `-n 150` runs it, `-n 2` got more than it asked for, which needs
-    /// no line.
+    /// then each get a pass that starts after it at no smaller bound than
+    /// they asked for (PERSO-258), never a pass beside a running one. Which
+    /// of the two decides first is a race, so both orders are spelled out:
+    /// when `-n 150` runs its pass, `-n 2` joins it and gets more than it
+    /// asked for; when `-n 2` runs its pass, `-n 150` waits that one out too
+    /// and runs its own. Either way `-n 150` takes all three and says no
+    /// more than its summary.
     #[test]
-    fn bounded_syncs_during_a_running_tick_share_one_pass_after_it_and_say_when_it_got_less() {
+    fn bounded_syncs_during_a_running_tick_each_get_a_pass_after_it_at_no_smaller_bound() {
         use mailypoppins::daemon::state::FAKE_COMMIT_HOLD_ENV;
 
         let mut wire = WireRoot::new();
@@ -2262,28 +2262,20 @@ mod wire {
         assert_ok(&more, "mp sync -n 150");
         let fewer = fewer.wait_with_output().expect("mp sync -n 2's output");
         assert_ok(&fewer, "mp sync -n 2");
-        // `-n 2` got at least what it asked for whichever pass ran, so it
-        // prints the shared pass's summary alone; that summary is not the
-        // running tick's, which ingested the three before the pass began.
+        // Neither summary is the running tick's, which ingested the three
+        // before the passes began.
+        assert_eq!(
+            stdout(&more),
+            "✓ Synced: 0 new, 3 already present\n",
+            "-n 150 ran a pass of its own after the tick, or one -n 2 joined, and never \
+             rode the smaller pass of -n 2"
+        );
         let summary = stdout(&fewer);
-        match summary.as_str() {
-            "✓ Synced: 0 new, 2 already present\n" => assert_eq!(
-                stdout(&more),
-                format!(
-                    "ℹ Joined the sync of {ACCOUNT} already running, which takes only the \
-                     newest 2 messages per mailbox, fewer than this sync asked for; sync again \
-                     once it is over for the rest\n{summary}"
-                ),
-                "-n 150 joined the pass -n 2 ran after the tick and says it got less"
-            ),
-            "✓ Synced: 0 new, 3 already present\n" => assert_eq!(
-                stdout(&more),
-                summary,
-                "-n 2 joined the pass -n 150 ran after the tick, and a pass that got more \
-                 than it asked says no more than the summary"
-            ),
-            other => panic!("not the summary of one pass after the tick: {other:?}"),
-        }
+        assert!(
+            summary == "✓ Synced: 0 new, 2 already present\n"
+                || summary == "✓ Synced: 0 new, 3 already present\n",
+            "-n 2 ran its own pass after the tick or joined the one of -n 150: {summary:?}"
+        );
         assert_eq!(
             wire.local("inbox").len(),
             3,
