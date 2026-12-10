@@ -3509,7 +3509,9 @@ impl App {
         match key.code {
             KeyCode::Enter => {
                 let input = self.jump_date_input.clone().unwrap_or_default();
-                let today = chrono::Local::now().date_naive();
+                let today = super::calendar_now()
+                    .with_timezone(&chrono::Local)
+                    .date_naive();
                 match super::jump_date::parse_jump_date(&input, today) {
                     Ok(target) => {
                         self.jump_date_input = None;
