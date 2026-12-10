@@ -85,6 +85,10 @@ enum Cmd {
         /// Moves back up.
         #[arg(long, default_value_t = 50)]
         up: usize,
+        /// Print every timing sample too, one JSON object line before the
+        /// metrics, for `ab` to pair with the other driver's.
+        #[arg(long)]
+        samples: bool,
     },
     /// Time two `mp` binaries against each other in alternating pairs, each
     /// daemon on its own copy of the fixture, and report the ratio new/old
@@ -105,6 +109,11 @@ enum Cmd {
         out: PathBuf,
         #[arg(long, value_delimiter = ',', default_value = "5k,50k")]
         scales: Vec<String>,
+        /// A `perfbench` built from the old tree (`scripts/bench/build-old.sh`),
+        /// whose TUI driver runs the old TUI against the old daemon while this
+        /// one runs the new: with it the TUI's times are paired too.
+        #[arg(long)]
+        old_tui: Option<PathBuf>,
     },
     /// Compare two result files: before, after and the change, sorted by it.
     Compare {
@@ -139,7 +148,8 @@ fn main() -> Result<()> {
             count,
             down,
             up,
-        } => tui::main(&socket, count, down, up),
+            samples,
+        } => tui::main(&socket, count, down, up, samples),
         Cmd::Ab {
             old,
             new,
@@ -147,7 +157,16 @@ fn main() -> Result<()> {
             work,
             out,
             scales,
-        } => ab(&old, &new, &fixtures, &work, &out, &scales),
+            old_tui,
+        } => ab(
+            &old,
+            &new,
+            &fixtures,
+            &work,
+            &out,
+            &scales,
+            old_tui.as_deref(),
+        ),
         Cmd::Compare {
             before,
             after,
@@ -1599,19 +1618,40 @@ const TUI_LIMIT: Duration = Duration::from_secs(300);
 /// Run the TUI driver as a child on this fixture's environment and take its
 /// metrics; `count` routes it through a counting proxy instead of timing it.
 fn tui_pass(paths: &Paths, scale: &str, count: bool, metrics: &mut Vec<Metric>) -> Result<()> {
-    let mut cmd = Command::new(std::env::current_exe()?);
-    cmd.arg("tui").arg("--socket").arg(paths.socket());
-    if count {
-        cmd.arg("--count");
+    let flags: &[&str] = if count { &["--count"] } else { &[] };
+    let text = tui_driver(
+        &std::env::current_exe()?,
+        paths,
+        DAEMON_PID.load(Ordering::SeqCst),
+        flags,
+    )?;
+    let line = text
+        .lines()
+        .rev()
+        .find(|l| l.starts_with('['))
+        .ok_or_else(|| anyhow!("the TUI driver printed no metrics"))?;
+    let mut found: Vec<Metric> = serde_json::from_str(line)?;
+    for m in &mut found {
+        m.scale = scale.to_string();
     }
+    metrics.extend(found);
+    Ok(())
+}
+
+/// One run of the TUI driver of the `perfbench` at `exe` on the daemon of
+/// `paths` (process `daemon_pid`, whose CPU the driver adds to its own), with
+/// `flags`: what it printed.
+fn tui_driver(exe: &Path, paths: &Paths, daemon_pid: u32, flags: &[&str]) -> Result<String> {
+    let mut cmd = Command::new(exe);
+    cmd.arg("tui")
+        .arg("--socket")
+        .arg(paths.socket())
+        .args(flags);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
     paths.env(&mut cmd);
-    cmd.env(
-        "PERFBENCH_DAEMON_PID",
-        DAEMON_PID.load(Ordering::SeqCst).to_string(),
-    );
+    cmd.env("PERFBENCH_DAEMON_PID", daemon_pid.to_string());
     let mut child = cmd.spawn()?;
     let mut stdout = child.stdout.take().expect("piped stdout");
     let reader = std::thread::spawn(move || {
@@ -1633,20 +1673,10 @@ fn tui_pass(paths: &Paths, scale: &str, count: bool, metrics: &mut Vec<Metric>) 
     if !status.success() {
         bail!("the TUI driver failed ({status})");
     }
-    let text = reader
+    reader
         .join()
-        .map_err(|_| anyhow!("the TUI driver's reader panicked"))??;
-    let line = text
-        .lines()
-        .rev()
-        .find(|l| l.starts_with('['))
-        .ok_or_else(|| anyhow!("the TUI driver printed no metrics"))?;
-    let mut found: Vec<Metric> = serde_json::from_str(line)?;
-    for m in &mut found {
-        m.scale = scale.to_string();
-    }
-    metrics.extend(found);
-    Ok(())
+        .map_err(|_| anyhow!("the TUI driver's reader panicked"))?
+        .map_err(Into::into)
 }
 
 /// The in-process TUI: the real `App`, `ui::view` and daemon session, drawn
@@ -1863,6 +1893,8 @@ mod tui {
         /// Daemon requests and bytes up to the preview frame (`--count`).
         requests: u64,
         bytes: u64,
+        /// The most list rows one frame of the step built.
+        rows_built: usize,
     }
 
     /// Everything a step needs besides the app.
@@ -1898,6 +1930,7 @@ mod tui {
         }
         let (mut aside, mut aside_cpu) = (Duration::ZERO, 0.0);
         let (mut cursor, mut expected) = (None, None::<String>);
+        let mut rows_built = 0;
         loop {
             while let Ok(result) = rig.bg_rx.try_recv() {
                 mp_tui::bg::handle_bg_result(app, result);
@@ -1908,6 +1941,7 @@ mod tui {
             }
             rig.terminal.draw(|f| mp_tui::ui::view(app, f))?;
             let at = ms(began.elapsed() - aside);
+            rows_built = rows_built.max(mp_tui::ui::list_rows_built());
             // No keys (the settling step) moves nothing and waits only for
             // the preview.
             if cursor.is_none() && (keys.is_empty() || app.list_index != from) {
@@ -1928,6 +1962,7 @@ mod tui {
                     cpu: cpu_now()? - cpu0 - aside_cpu,
                     requests: r1 - r0,
                     bytes: b1 - b0,
+                    rows_built,
                 });
             }
             if began.elapsed() > PREVIEW_BUDGET + aside {
@@ -1940,7 +1975,7 @@ mod tui {
         }
     }
 
-    pub fn main(socket: &Path, count: bool, down: usize, up: usize) -> Result<()> {
+    pub fn main(socket: &Path, count: bool, down: usize, up: usize, samples: bool) -> Result<()> {
         let began = Instant::now();
         if let Some(pid) = std::env::var("PERFBENCH_DAEMON_PID")
             .ok()
@@ -2087,7 +2122,28 @@ mod tui {
             .collect::<Result<Vec<Step>>>()?;
         let of = |steps: &[Step], f: fn(&Step) -> f64| steps.iter().map(f).collect::<Vec<f64>>();
         let burst = format!("tui.burst{BURST}");
+        let rows_built = downs
+            .iter()
+            .chain(&ups)
+            .chain(&bursts)
+            .map(|s| s.rows_built)
+            .max()
+            .unwrap_or(0);
         if count {
+            // Exact: what the busiest frame of the pass built, against the
+            // rows the list pane shows.
+            metrics.push(value(
+                "tui.rows_built_per_frame",
+                scale,
+                "rows",
+                rows_built as f64,
+            ));
+            metrics.push(value(
+                "tui.list_viewport_rows",
+                scale,
+                "rows",
+                f64::from(app.list_viewport_rows),
+            ));
             let all: Vec<Step> = downs.into_iter().chain(ups).collect();
             let requests = of(&all, |s| s.requests as f64);
             let bytes = of(&all, |s| s.bytes as f64);
@@ -2161,6 +2217,30 @@ mod tui {
             ));
             metrics.push(dist("tui.draw_only", scale, "ms", &draws));
             metrics.push(dist(&format!("{CALIB}tui"), scale, "ms", &calib));
+            if samples {
+                let mut all = serde_json::Map::new();
+                for (dir, steps) in [("down", &downs), ("up", &ups)] {
+                    all.insert(
+                        format!("tui.move_{dir}.preview"),
+                        json!(of(steps, |s| s.preview)),
+                    );
+                    all.insert(
+                        format!("tui.move_{dir}.cursor"),
+                        json!(of(steps, |s| s.cursor)),
+                    );
+                }
+                all.insert(
+                    format!("{burst}.preview"),
+                    json!(of(&bursts, |s| s.preview)),
+                );
+                all.insert(format!("{burst}.cursor"), json!(of(&bursts, |s| s.cursor)));
+                all.insert("tui.move.cpu".into(), json!(cpus));
+                all.insert("tui.draw_only".into(), json!(draws));
+                all.insert("tui.draw_only.cpu".into(), json!(draw_cpus));
+                all.insert("tui.first_full_frame".into(), json!([first_frame]));
+                all.insert("tui.open_bulk".into(), json!([open_bulk]));
+                println!("{}", json!({ "samples": all }));
+            }
         }
         let want = down - up + BURSTS * BURST;
         if app.list_index != want {
@@ -2296,6 +2376,9 @@ struct Side {
     daemon: Daemon,
     wire: Wire,
     fds: f64,
+    /// The `perfbench` whose TUI driver runs this side's TUI: this one,
+    /// unless `--old-tui` names the old side's.
+    tui: PathBuf,
 }
 
 impl Side {
@@ -2309,8 +2392,30 @@ impl Side {
             daemon,
             wire,
             fds,
+            tui: std::env::current_exe()?,
         })
     }
+}
+
+/// TUI driver passes per side in [`ab`], in alternating order; each gives
+/// every move, burst and draw of the pass as a sample, paired by position
+/// with the other side's pass of the same turn.
+const TUI_AB_PASSES: usize = 6;
+
+/// One pass of the TUI driver at `exe` on the daemon of `paths`: its timing
+/// samples by metric name.
+fn tui_samples(exe: &Path, paths: &Paths, daemon_pid: u32) -> Result<BTreeMap<String, Vec<f64>>> {
+    let text = tui_driver(exe, paths, daemon_pid, &["--samples"])?;
+    let line = text
+        .lines()
+        .rev()
+        .find(|l| l.starts_with("{\"samples\""))
+        .ok_or_else(|| anyhow!("the TUI driver at {} printed no samples", exe.display()))?;
+    #[derive(Deserialize)]
+    struct Samples {
+        samples: BTreeMap<String, Vec<f64>>,
+    }
+    Ok(serde_json::from_str::<Samples>(line)?.samples)
 }
 
 /// Run `f` on both sides, old first on even `turn`s and new first on odd
@@ -2372,6 +2477,7 @@ fn ab(
     work: &Path,
     out: &Path,
     scales: &[String],
+    old_tui: Option<&Path>,
 ) -> Result<()> {
     use rand::SeedableRng;
     let began = Instant::now();
@@ -2456,6 +2562,33 @@ fn ab(
             }
         }
         paired.extend(wall);
+
+        if let Some(old_tui) = old_tui {
+            phase("tui");
+            sides[0].tui = old_tui.to_path_buf();
+            let mut tui: Vec<Paired> = Vec::new();
+            for pass in 0..TUI_AB_PASSES {
+                let (a, b) = both(pass, &mut sides, |s| {
+                    tui_samples(&s.tui, &s.paths, s.daemon.child.id())
+                })?;
+                for (name, olds) in &a {
+                    let Some(news) = b.get(name) else {
+                        bail!("the new TUI driver gave no {name} samples");
+                    };
+                    let at = match tui.iter().position(|p| &p.name == name) {
+                        Some(at) => at,
+                        None => {
+                            tui.push(Paired::new(name.clone()));
+                            tui.len() - 1
+                        }
+                    };
+                    for (o, n) in olds.iter().zip(news) {
+                        tui[at].push(*o, *n);
+                    }
+                }
+            }
+            paired.extend(tui);
+        }
 
         phase("parallel readers");
         let (mut p50, mut p95) = (
@@ -2576,7 +2709,7 @@ fn ab(
     }
     let meta = json!({
         "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        "old": old, "new": new, "scales": scales, "level": level,
+        "old": old, "new": new, "old_tui": old_tui, "scales": scales, "level": level,
         "resamples": RESAMPLES,
         "duration_s": round(began.elapsed().as_secs_f64()),
     });

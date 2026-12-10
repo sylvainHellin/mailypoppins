@@ -47,6 +47,18 @@ Both daemons ended with 12 or 13 more in the self-checks, so only a gap between 
 The result goes to `/var/tmp/mp-perf/results/ab_<UTC timestamp>.json`.
 A 5k paired run takes about 90 s after the build.
 
+The TUI's times are paired only when the old side has its own TUI driver, because the harness runs the TUI from its own build:
+
+```sh
+scripts/bench/build-old.sh 5fbe563b /var/tmp/mp-perf/old   # prints old/mp and old/perfbench
+scripts/bench/run.sh --ab /var/tmp/mp-perf/old/mp target/release/mp --old-tui /var/tmp/mp-perf/old/perfbench
+```
+
+`build-old.sh` builds `mp` from the old commit, then builds a `perfbench` from the old commit's TUI with this tree's harness, so both drivers take the same steps.
+With `--old-tui`, each side runs its TUI driver on its own daemon 6 times, in alternating order.
+Sample i of a metric on the old side is paired with sample i of the same metric on the new side, from the pass of the same turn.
+The paired metrics are `tui.move_down.*`, `tui.move_up.*` and `tui.burst20.*` (`preview` and `cursor`), `tui.move.cpu`, `tui.draw_only`, `tui.draw_only.cpu`, `tui.first_full_frame` and `tui.open_bulk`.
+
 Two self-checks at 5k on 2026-12-10, with the same binary as old and new, showed no difference in any of the 50 intervals, at a load average between 10 and 23.
 A unit test of the interval (`cargo test --release --example perfbench`) checks that a 20% slowdown under load that varies 3 to 1 between pairs is found, and that two draws from the same noise are not told apart.
 
@@ -123,6 +135,8 @@ A step that shows no such frame within its budget stops the run with an error, a
 - `move.cpu`: the CPU time of the TUI process and the daemon together per move.
 - `draw_only`, `draw_only.cpu`: the wall and thread CPU time of one redraw of the Bulk list, 50 times, with no key between.
 - `requests_per_move`, `bytes_per_move`: the daemon requests and bytes per move, from a second pass through the counting proxy.
+- `rows_built_per_frame`: the most list rows that one frame of the second pass built, an exact count.
+  It is bounded by `list_viewport_rows`, the rows the list pane shows, whatever the size of the mailbox.
 
 The TUI loads the preview inside the render pass, so the frame with the moved cursor is also the frame with the new preview, and each `cursor` time equals its `preview` time on the current code.
 
