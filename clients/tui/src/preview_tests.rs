@@ -8,7 +8,7 @@
 //! answer for a row the cursor already left is staged. Every call is
 //! recorded.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -18,11 +18,14 @@ use crate::app::{App, EmailEntry, Focus, MailboxInfo, MailboxKind, MessageRef};
 
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 
-/// The bodies by row, every call, and a gate that holds `message.get`.
+/// The bodies by row, the draft files by id, every call, the rows whose
+/// read fails, and a gate that holds `message.get`.
 #[derive(Clone, Default)]
 struct Daemon {
     bodies: Arc<HashMap<i64, String>>,
+    drafts: Arc<Mutex<HashMap<String, std::path::PathBuf>>>,
     calls: Calls,
+    failing: Arc<Mutex<HashSet<i64>>>,
     /// `true` while `message.get` answers wait.
     held: Arc<(Mutex<bool>, Condvar)>,
 }
@@ -66,6 +69,9 @@ impl crate::queries::Queries for Daemon {
                 }
                 drop(held);
                 let row = params["row_id"].as_i64().unwrap_or_default();
+                if self.failing.lock().unwrap().contains(&row) {
+                    return Err(anyhow::anyhow!("row {row} cannot be read"));
+                }
                 let body = self.bodies.get(&row).cloned().unwrap_or_default();
                 let limit = params["body_limit"].as_u64();
                 let cut =
@@ -79,6 +85,18 @@ impl crate::queries::Queries for Daemon {
                     answer["body_truncated"] = json!(true);
                 }
                 Ok(answer)
+            }
+            "draft.path" => {
+                let id = params["id"].as_str().unwrap_or_default().to_string();
+                let path = self.drafts.lock().unwrap().get(&id).cloned();
+                let path = path.ok_or_else(|| anyhow::anyhow!("no draft {id}"))?;
+                Ok(json!({
+                    "account": "work",
+                    "id": id,
+                    "selector": format!("mp://work/drafts/{id}"),
+                    "path": path.to_string_lossy(),
+                    "status": "draft",
+                }))
             }
             other => Err(anyhow::anyhow!("unexpected {other}")),
         }
@@ -258,4 +276,146 @@ fn a_short_body_is_not_read_twice_for_the_reader() {
     app.settle_preview();
     assert_eq!(daemon.gets().len(), 1, "{:?}", daemon.gets());
     assert_eq!(app.preview_body.text(), "body of one\n");
+}
+
+fn up(app: &mut App) {
+    app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+}
+
+/// List `rows` in place of rows 1, 2 and 3.
+fn list(app: &mut App, rows: Vec<EmailEntry>) {
+    app.mailbox_counts = vec![rows.len()];
+    app.emails = Arc::new(rows);
+    app.email_cache = vec![Some(Arc::clone(&app.emails))];
+    app.rebuild_visible();
+}
+
+fn draft_row(id: &str) -> EmailEntry {
+    EmailEntry {
+        msg: None,
+        draft_id: Some(id.to_string()),
+        status: "draft".to_string(),
+        ..received(0)
+    }
+}
+
+/// Release the held reads from another thread a little later, for a step
+/// that must wait on the session behind them.
+fn release_soon(daemon: &Daemon) -> std::thread::JoinHandle<()> {
+    let daemon = daemon.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        daemon.release();
+    })
+}
+
+/// A draft row shows its body in the step that moved onto it, even with a
+/// message read still out; that read's late answer is dropped.
+#[test]
+fn a_draft_shows_at_once_while_a_read_is_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("d1.md");
+    std::fs::write(
+        &path,
+        "---\nid: d1\nto: x@example.com\nsubject: s\nstatus: draft\nattachments:\n---\n\nDraft body\n",
+    )
+    .unwrap();
+    let (mut app, daemon) = app(&bodies());
+    daemon.drafts.lock().unwrap().insert("d1".to_string(), path);
+    list(&mut app, vec![received(1), draft_row("d1"), received(3)]);
+    daemon.hold();
+    crate::ui::prepare(&mut app);
+    down(&mut app);
+    let releaser = release_soon(&daemon);
+    crate::ui::prepare(&mut app);
+    assert!(
+        app.preview_body.text().contains("Draft body"),
+        "the draft waited: {:?}",
+        app.preview_body.text()
+    );
+    releaser.join().unwrap();
+    app.settle_preview();
+    assert!(app.preview_body.text().contains("Draft body"));
+    let rows: Vec<Value> = daemon.gets().iter().map(|g| g["row_id"].clone()).collect();
+    assert_eq!(rows, vec![json!(1)], "the draft sent no message read");
+}
+
+/// A parse-skipped row shows why it is one in the step that moved onto it,
+/// even with a message read still out, and keeps it once that read lands.
+#[test]
+fn a_parse_skipped_row_shows_at_once_while_a_read_is_out() {
+    let (mut app, daemon) = app(&bodies());
+    let skipped = crate::app::entry_from_skip(mp_protocol::draft::DraftSkip {
+        path: "broken.md".to_string(),
+        error: "no frontmatter".to_string(),
+    });
+    list(&mut app, vec![received(1), skipped, received(3)]);
+    daemon.hold();
+    crate::ui::prepare(&mut app);
+    down(&mut app);
+    crate::ui::prepare(&mut app);
+    assert!(app.preview_body.text().contains("no frontmatter"));
+    daemon.release();
+    app.settle_preview();
+    assert!(app.preview_body.text().contains("no frontmatter"));
+    assert_eq!(daemon.gets().len(), 1, "{:?}", daemon.gets());
+}
+
+/// A read that fails leaves no read stuck and is not retried in a loop, and
+/// the pane recovers on the next move: the next row shows its body, and the
+/// failed row is read again once the cursor comes back.
+#[test]
+fn a_failed_read_recovers_on_the_next_move() {
+    let (mut app, daemon) = app(&bodies());
+    daemon.failing.lock().unwrap().insert(1);
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    for _ in 0..5 {
+        crate::ui::prepare(&mut app);
+        app.take_preview_answers();
+    }
+    assert!(!app.preview_pending(), "a failed read stays out");
+    assert_eq!(daemon.gets().len(), 1, "a failed read is retried in a loop");
+
+    down(&mut app);
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    assert_eq!(app.preview_body.text(), "body of two\n");
+
+    daemon.failing.lock().unwrap().clear();
+    up(&mut app);
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    assert_eq!(app.preview_body.text(), "body of one\n");
+}
+
+/// Zooming the list keeps the capped read; zooming the reader on a cut body
+/// reads the whole of it.
+#[test]
+fn the_zoomed_reader_gets_the_whole_body() {
+    let long = "Grüße aus München — 🦀\n".repeat(10_000);
+    let (mut app, daemon) = app(&[(1, long.clone())]);
+    app.toggle_zoom();
+    assert_eq!(app.zoomed_pane(), Some(Focus::List));
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    assert!(
+        app.preview_body.truncated(),
+        "a zoomed list reads a capped body"
+    );
+    assert!(app.preview_body.text().len() <= crate::app::PREVIEW_BODY_LIMIT);
+
+    app.focus = Focus::Preview;
+    assert_eq!(app.zoomed_pane(), Some(Focus::Preview));
+    crate::ui::prepare(&mut app);
+    app.settle_preview();
+    assert_eq!(
+        app.preview_body.text(),
+        long,
+        "the zoomed reader reads it all"
+    );
+    assert!(!app.preview_body.truncated());
+    let gets = daemon.gets();
+    assert_eq!(gets.len(), 2, "{gets:?}");
+    assert!(gets[1].get("body_limit").is_none(), "{gets:?}");
 }

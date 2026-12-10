@@ -1864,35 +1864,20 @@ impl App {
             self.preview_body.fill(None, String::new());
             return;
         };
-        // A read on its way is waited for, whichever row it is for: the
-        // session answers in order, so a second read would only queue behind
-        // it, and once it lands the step before the next frame asks for
-        // whatever the cursor is on by then. A held key thus reads the row it
-        // stops on, not every row it passes.
-        if self.preview_body.in_flight().is_some() {
-            if !self.preview_body.shows_row_of(&wanted) {
-                self.preview_body.fill(None, String::new());
-            }
-            return;
-        }
-        // Everything below is the preview query itself. The span sits here
-        // rather than around the whole refresh so that the log counts reads,
-        // not frames -- a memo hit returns above and emits nothing, so a
-        // cursor move produces exactly one `[TIMING] tui_preview_query`
-        // start/done pair (#0118 P0-U5); for a message the pair closes when
-        // the answer comes back.
-        let span = preview_query_span(format!(
-            "{}/{}",
-            self.current_local_mailbox_key()
-                .unwrap_or_else(|| self.active_server_mailbox()),
-            match &wanted.1 {
-                EntryKey::Msg(msg) => msg.to_string(),
-                EntryKey::Draft(id) => format!("draft {id}"),
-            }
-        ));
+        // A draft and a row with no session to ask show at once, whatever
+        // read is on its way: that read's answer is for another key and is
+        // dropped when it lands. A draft is a small file the daemon names and
+        // this side reads; its `draft.path` call still queues behind a read
+        // the session is serving.
+        //
+        // The span on each arm times the query, not the refresh, so that the
+        // log counts reads, not frames -- a memo hit returns above and emits
+        // nothing, so a cursor move produces exactly one `[TIMING]
+        // tui_preview_query` start/done pair (#0118 P0-U5); for a message the
+        // pair closes when the answer comes back.
         let msg = match &wanted.1 {
-            // A draft is a small file the daemon names and this side reads.
             EntryKey::Draft(id) => {
+                let _span = preview_query_span(self.preview_span_label(&wanted.1));
                 let text = self.draft_body(id).unwrap_or_default();
                 self.preview_body.fill(key, text);
                 return;
@@ -1904,6 +1889,18 @@ impl App {
             self.preview_body.fill(key, String::new());
             return;
         };
+        // A message read on its way is waited for, whichever row it is for:
+        // the session answers in order, so a second read would only queue
+        // behind it, and once it lands the step before the next frame asks
+        // for whatever the cursor is on by then. A held key thus reads the
+        // row it stops on, not every row it passes.
+        if self.preview_body.in_flight().is_some() {
+            if !self.preview_body.shows_row_of(&wanted) {
+                self.preview_body.fill(None, String::new());
+            }
+            return;
+        }
+        let span = preview_query_span(self.preview_span_label(&wanted.1));
         // Leaving the row blanks the pane until its own body lands, so the
         // body of the row before is never shown under this one; a re-read of
         // the same row keeps its text meanwhile.
@@ -1937,6 +1934,20 @@ impl App {
             });
         });
         self.preview_body.sent(wanted, full);
+    }
+
+    /// The `[TIMING] tui_preview_query` label of a preview read: the mailbox
+    /// and the row it reads.
+    fn preview_span_label(&self, entry: &EntryKey) -> String {
+        format!(
+            "{}/{}",
+            self.current_local_mailbox_key()
+                .unwrap_or_else(|| self.active_server_mailbox()),
+            match entry {
+                EntryKey::Msg(msg) => msg.to_string(),
+                EntryKey::Draft(id) => format!("draft {id}"),
+            }
+        )
     }
 
     /// Whether the preview must read the whole body rather than its head:
