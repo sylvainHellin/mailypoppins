@@ -201,6 +201,8 @@ All notable changes to this project are documented in this file.
 - TUI: the hint bar at the bottom is one line without a box and the View box under the mailboxes is gone, so the panes gain its rows; the line ends on `Space Views`, which lists the three views when pressed; a pending leader lists only the keys that run in the view the user is in, and while a text input holds the keyboard (the mail filter, the jump-to-date, attach-file and note prompts, the contacts search) the bar names no key (PERSO-361).
 
 ### Fixed
+- A change queued on a message whose row id a new mail reused no longer holds back or rolls back the new mail's changes (PERSO-251).
+- A change made while a refused move was rolling back is no longer queued against the folder the message left, and a star or read toggle made just as a sync binds a moved message's new UID is no longer dropped (PERSO-249).
 - Two copies of one message in one mailbox, one storing its Message-ID with angle brackets and one without, each get their own UID selector and that selector reaches them; notes, `message.fetch`, sent copies, reply threading, post-send flags and mutations reach both copies too (PERSO-247, PERSO-248).
 - Graph: a move, delete or reply mark finds a message's copies past the first page of the lookup, and a folder listing that cannot finish (page bound, or a tree deeper than Exchange's 300 levels) fails instead of listing short, so no folder reads as missing (PERSO-250).
 - Graph drafts removed for good are no longer re-imported or removed twice: Graph keeps them in Purges under the same id, and mp now reads such a draft as gone (PERSO-378).

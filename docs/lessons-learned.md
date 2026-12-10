@@ -4398,3 +4398,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - `list_window_tests.rs` keeps the full build behind the test-only `FULL_BUILD` switch and compares the two buffers cell by cell. A window with one extra row above draws the same frame, so only the bound test catches it; a window one row short, or one without the lookahead row, fails the comparison.
 - `ui::list_rows_built()` reports the rows the last frame built. The bound test and the harness's `tui.rows_built_per_frame` read it.
 - The harness runs the TUI from its own build, so a paired run times the TUI of both sides only with `--old-tui`, a `perfbench` that `scripts/bench/build-old.sh` builds from the old commit with this tree's harness.
+
+## An op names its mail, not only its row (2026-12-10, PERSO-251, PERSO-249)
+
+- SQLite reuses the highest deleted rowid, so an op owed to the server records its mail's Message-ID and the hold-back and rollbacks skip ops made for another mail; a row id alone can point at a newer mail.
+- An address read outside a commit's transaction is re-checked inside it, on mailbox and Message-ID only: a sync can rebind a moved message's placeholder UID without the op going stale, and checking the UID dropped valid stars (found in review).
+- A stale address is a skip, logged as one, not an error logged as a failure.
