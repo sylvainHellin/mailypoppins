@@ -912,12 +912,7 @@ fn rebindable_row(
     rebind: &RebindPolicy<'_>,
 ) -> Result<Option<(i64, Option<String>)>> {
     let mut stmt = tx
-        .prepare(
-            "SELECT id, thread_id, uid
-             FROM messages
-             WHERE account = ?1 AND mailbox = ?2 AND message_id = ?3
-             ORDER BY (uid >= 0), id",
-        )
+        .prepare_cached(REBINDABLE_ROW_SQL)
         .context("preparing the message_id index lookup")?;
     let mut rows = stmt
         .query((input.account, input.mailbox, message_id))
@@ -945,9 +940,22 @@ fn rebindable_row(
     Ok(None)
 }
 
+/// The candidates [`rebindable_row`] reads, in its preference order.
+///
+/// The unary `+` keeps the planner off every index that starts with
+/// `(account, mailbox)`: with no statistics it rates such an index as good as
+/// `messages_message_id` and walks the whole mailbox, once per new message,
+/// which made a first sync quadratic. A Message-ID has a handful of copies,
+/// so sorting them costs nothing. `+` rather than `INDEXED BY` so a store
+/// missing the index still ingests, by a scan, instead of failing.
+const REBINDABLE_ROW_SQL: &str = "SELECT id, thread_id, uid
+             FROM messages
+             WHERE +account = ?1 AND +mailbox = ?2 AND message_id = ?3
+             ORDER BY (uid >= 0), id";
+
 /// Every blob hash currently referenced by a message row.
 fn load_blob_refs(tx: &Transaction<'_>, row_id: i64) -> Result<Vec<BlobHash>> {
-    let mut stmt = tx.prepare("SELECT hash FROM message_blobs WHERE message_row = ?1")?;
+    let mut stmt = tx.prepare_cached("SELECT hash FROM message_blobs WHERE message_row = ?1")?;
     let rows = stmt.query_map([row_id], |row| row.get::<_, String>(0))?;
     let mut out = Vec::new();
     for hash in rows {
@@ -1034,12 +1042,15 @@ fn gather_into_thread(
     thread: &str,
     source: ThreadSource,
 ) -> Result<()> {
+    // `+account` in both statements: without statistics the planner prefers
+    // `messages_in_reply_to (account, …)` to `messages_message_id` and walks
+    // every row of the account, once per message (see `REBINDABLE_ROW_SQL`).
     let (copies, reused): (i64, bool) = tx
         .query_row(
             "SELECT COUNT(*), COALESCE(MAX(
                  in_reply_to IS NOT NULL AND ?4 IS NOT NULL AND in_reply_to <> ?4
              ), 0)
-             FROM messages WHERE account = ?1 AND message_id = ?2 AND id <> ?3",
+             FROM messages WHERE +account = ?1 AND message_id = ?2 AND id <> ?3",
             rusqlite::params![account, message_id, row_id, in_reply_to],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -1048,7 +1059,7 @@ fn gather_into_thread(
     if follows_headers && copies > 0 {
         tx.execute(
             "UPDATE messages SET thread_id = ?5
-             WHERE account = ?1 AND message_id = ?2 AND id <> ?3
+             WHERE +account = ?1 AND message_id = ?2 AND id <> ?3
                AND thread_id IS NOT ?5
                AND (in_reply_to IS NULL OR ?4 IS NULL OR in_reply_to = ?4)",
             rusqlite::params![account, message_id, row_id, in_reply_to, thread],
@@ -3599,6 +3610,9 @@ pub fn known_uids(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod plan_tests;
 
 #[cfg(test)]
 mod tests {
