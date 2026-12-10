@@ -173,14 +173,22 @@ impl Fixture {
     /// `blocked`, and `message.list` refuses a blocked account. Seeding rows
     /// afterwards is fine, the probe runs per call.
     fn new() -> Fixture {
+        Fixture::for_account(ACCOUNT)
+    }
+
+    /// A daemon over a fresh data root with an empty store for `account`, for
+    /// a test that leans on the TUI's process-wide uid index: that index is
+    /// keyed by (account, mailbox), so the [`ACCOUNT`] every other test lists
+    /// would overwrite its table mid-test (PERSO-402).
+    fn for_account(account: &str) -> Fixture {
         let data = crate::config::test_env::TestDataDir::new();
         let root = crate::config::mailypoppins_data_dir();
         // Creates the file, which is what makes the account `ready`.
-        drop(crate::store::Store::open(crate::config::store_path(ACCOUNT)).expect("a store"));
+        drop(crate::store::Store::open(crate::config::store_path(account)).expect("a store"));
 
         let config = GlobalConfig {
             accounts: vec![AccountConfig {
-                name: ACCOUNT.to_string(),
+                name: account.to_string(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -290,13 +298,18 @@ fn fixture_email(subject: &str, date: &str, read: bool) -> FetchedEmail {
 /// Write a fixture message through the real ingest API, so the rows under test
 /// are the rows the sync path actually produces.
 fn ingest_fixture(mailbox: &str, uid: i64, email: &FetchedEmail) {
-    let store = crate::store::Store::open(crate::config::store_path(ACCOUNT)).unwrap();
-    let blobs = crate::store::BlobStore::for_account(ACCOUNT);
+    ingest_fixture_of(ACCOUNT, mailbox, uid, email);
+}
+
+/// [`ingest_fixture`] into the store of `account`.
+fn ingest_fixture_of(account: &str, mailbox: &str, uid: i64, email: &FetchedEmail) {
+    let store = crate::store::Store::open(crate::config::store_path(account)).unwrap();
+    let blobs = crate::store::BlobStore::for_account(account);
     crate::ingest::ingest_message(
         &store,
         &blobs,
         &crate::ingest::IngestInput {
-            account: ACCOUNT,
+            account,
             mailbox,
             uid,
             email,
@@ -308,22 +321,31 @@ fn ingest_fixture(mailbox: &str, uid: i64, email: &FetchedEmail) {
 
 /// Three inbox messages and one archived one, the shape most rows below want.
 fn seed_inbox() {
-    ingest_fixture(
+    seed_inbox_of(ACCOUNT);
+}
+
+/// [`seed_inbox`] into the store of `account`.
+fn seed_inbox_of(account: &str) {
+    ingest_fixture_of(
+        account,
         "inbox",
         1,
         &fixture_email("a", "Mon, 01 Jan 2024 09:00:00 +0000", false),
     );
-    ingest_fixture(
+    ingest_fixture_of(
+        account,
         "inbox",
         2,
         &fixture_email("b", "Mon, 01 Jan 2024 10:00:00 +0000", true),
     );
-    ingest_fixture(
+    ingest_fixture_of(
+        account,
         "inbox",
         3,
         &fixture_email("c", "Mon, 01 Jan 2024 11:00:00 +0000", true),
     );
-    ingest_fixture(
+    ingest_fixture_of(
+        account,
         "archive",
         1,
         &fixture_email("old", "Mon, 01 Jan 2023 09:00:00 +0000", true),
@@ -609,12 +631,13 @@ fn a_skip_whose_stem_is_a_listed_draft_id_is_not_listed() {
 // (d) row deltas over the held list
 // ---------------------------------------------------------------------------
 
-/// One row of what `message.list` answers for `mailbox`, selected by subject.
-fn wire_row(fixture: &Fixture, mailbox: &str, subject: &str) -> Value {
+/// One row of what `message.list` answers for `account`'s `mailbox`, selected
+/// by subject.
+fn wire_row(fixture: &Fixture, account: &str, mailbox: &str, subject: &str) -> Value {
     let answer = fixture
         .call(
             "message.list",
-            json!({"account": ACCOUNT, "mailbox": mailbox}),
+            json!({"account": account, "mailbox": mailbox}),
         )
         .expect("message.list");
     answer["messages"]
@@ -626,21 +649,39 @@ fn wire_row(fixture: &Fixture, mailbox: &str, subject: &str) -> Value {
         .clone()
 }
 
+/// Another test's daemon, listing [`ACCOUNT`]'s inbox with row ids of its own
+/// store, the way the tests beside this file's do while it runs.
+struct AnotherTestsDaemon;
+
+impl Queries for AnotherTestsDaemon {
+    fn call(&self, _method: &str, _params: Value) -> anyhow::Result<Value> {
+        Ok(json!({"account": ACCOUNT, "mailbox": "inbox", "messages": [
+            {"id": 901, "uid": 1, "subject": "elsewhere"},
+            {"id": 902, "uid": 3, "subject": "elsewhere too"},
+        ]}))
+    }
+}
+
 /// A remove drops the row and nothing else: `Event::Remove { resource }`, with
 /// the `message:<account>/<mailbox>/<uid>` resource the mutation methods
 /// already invalidate.
 #[test]
 fn a_remove_delta_drops_the_row_from_the_held_list() {
-    let fixture = Fixture::new();
-    seed_inbox();
-    let mut held = list_emails(&fixture, ACCOUNT, "inbox").expect("the daemon lists inbox");
-    let uid = wire_row(&fixture, "inbox", "b")["uid"].clone();
+    let account = "queries-remove-delta";
+    let fixture = Fixture::for_account(account);
+    seed_inbox_of(account);
+    let mut held = list_emails(&fixture, account, "inbox").expect("the daemon lists inbox");
+    let uid = wire_row(&fixture, account, "inbox", "b")["uid"].clone();
+    // The uid index is process-wide and keyed by (account, mailbox): another
+    // test's listing of its own pair lands between this load and its delta
+    // (PERSO-402).
+    list_emails(&AnotherTestsDaemon, ACCOUNT, "inbox").expect("another test lists inbox");
 
     let delta = MessageRowDelta::decode(&EventEnvelope {
         instance_id: "query-layer".to_string(),
         revision: 8,
         kind: "state.remove".to_string(),
-        payload: json!({"resource": format!("message:{ACCOUNT}/inbox/{uid}")}),
+        payload: json!({"resource": format!("message:{account}/inbox/{uid}")}),
     })
     .expect("a state.remove event over a message decodes to a delta");
 
@@ -695,7 +736,7 @@ fn a_delta_about_another_mailbox_costs_the_open_list_nothing() {
     let mut held = list_emails(&fixture, ACCOUNT, "inbox").expect("the daemon lists inbox");
     let before: Vec<String> = held.iter().map(|e| e.subject.clone()).collect();
 
-    let uid = wire_row(&fixture, "archive", "old")["uid"].clone();
+    let uid = wire_row(&fixture, ACCOUNT, "archive", "old")["uid"].clone();
     let delta = MessageRowDelta::decode(&EventEnvelope {
         instance_id: "query-layer".to_string(),
         revision: 10,
