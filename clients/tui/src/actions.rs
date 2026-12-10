@@ -2695,7 +2695,10 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
             return Ok(());
         }
     };
-    let agent = app.global_config.agent.clone();
+    let agent = app
+        .global_config
+        .agent
+        .for_client(mp_core::config::AgentClient::Tui);
     let env = launcher.env();
     let first = launch::place(agent.open_in, env);
     let space = (first == Place::HerdrApp)
@@ -2721,7 +2724,7 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
     let Some(command) = agent.default_command() else {
         failed(
             app,
-            format!("[agent.commands] names no {:?}", agent.default),
+            format!("[agent.commands] names no {:?}", agent.harness),
         );
         return Ok(());
     };
@@ -2747,7 +2750,7 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
         }
     };
     let argv = launch::agent_argv(&command, &batch, &date);
-    let plan = launch::plan(place, argv, &cwd, &agent.default, &export.text, &date);
+    let plan = launch::plan(place, argv, &cwd, &agent.harness, &export.text, &date);
     let mut started = |app: &mut App| mark_handed_off(app, &export.ids, place);
     if let Err(e) = launcher.start(app, plan, space.as_deref(), &mut started)? {
         failed(app, e);

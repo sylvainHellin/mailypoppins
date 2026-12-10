@@ -189,11 +189,16 @@ pub enum AgentOpenIn {
 /// arguments, in which `{batch}` is the file the client writes the batch
 /// prompt to and `{date}` today's date; `[agent.commands]` adds commands to
 /// the built-in `pi` and `claude`, or replaces them by name.
+///
+/// `[agent.tui]` and `[agent.desktop]` override the harness, `open_in` and
+/// `cwd` for that client alone (PERSO-428); a client reads its settings
+/// through [`AgentConfig::for_client`], and the CLI reads `[agent]` itself.
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 pub struct AgentConfig {
-    /// The command `[agent.commands]` names to run.
-    #[serde(default = "default_agent")]
-    pub default: String,
+    /// The command `[agent.commands]` names to run: `harness` in the file,
+    /// or `default`, its name before PERSO-428.
+    #[serde(default = "default_agent", alias = "default")]
+    pub harness: String,
     #[serde(default)]
     pub open_in: AgentOpenIn,
     /// The directory the agent starts in, `~` for the home directory.
@@ -202,20 +207,69 @@ pub struct AgentConfig {
     /// The configured commands, on top of [`default_agent_commands`].
     #[serde(default)]
     commands: std::collections::BTreeMap<String, Vec<String>>,
+    /// `[agent.tui]`: what the TUI sets apart from `[agent]`.
+    #[serde(default)]
+    pub tui: Option<AgentOverride>,
+    /// `[agent.desktop]`: what the desktop app sets apart from `[agent]`.
+    #[serde(default)]
+    pub desktop: Option<AgentOverride>,
+}
+
+/// `[agent.tui]` or `[agent.desktop]`: the `[agent]` fields one client sets
+/// otherwise (PERSO-428); a field left out is `[agent]`'s.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq, Default)]
+pub struct AgentOverride {
+    #[serde(default, alias = "default")]
+    pub harness: Option<String>,
+    #[serde(default)]
+    pub open_in: Option<AgentOpenIn>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+}
+
+/// The client that reads `[agent]`, for [`AgentConfig::for_client`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentClient {
+    Cli,
+    Tui,
+    Desktop,
 }
 
 impl Default for AgentConfig {
     fn default() -> Self {
         AgentConfig {
-            default: default_agent(),
+            harness: default_agent(),
             open_in: AgentOpenIn::default(),
             cwd: default_agent_cwd(),
             commands: std::collections::BTreeMap::new(),
+            tui: None,
+            desktop: None,
         }
     }
 }
 
 impl AgentConfig {
+    /// The settings `client` runs with: `[agent]` with the client's override
+    /// laid over it field by field, and no override left in it. The CLI has
+    /// none, so it gets `[agent]` as written.
+    pub fn for_client(&self, client: AgentClient) -> AgentConfig {
+        let over = match client {
+            AgentClient::Cli => None,
+            AgentClient::Tui => self.tui.as_ref(),
+            AgentClient::Desktop => self.desktop.as_ref(),
+        }
+        .cloned()
+        .unwrap_or_default();
+        AgentConfig {
+            harness: over.harness.unwrap_or_else(|| self.harness.clone()),
+            open_in: over.open_in.unwrap_or(self.open_in),
+            cwd: over.cwd.unwrap_or_else(|| self.cwd.clone()),
+            commands: self.commands.clone(),
+            tui: None,
+            desktop: None,
+        }
+    }
+
     /// Every command by name: the built-in ones, then the configured ones,
     /// which replace a built-in one of the same name.
     pub fn commands(&self) -> std::collections::BTreeMap<String, Vec<String>> {
@@ -224,9 +278,9 @@ impl AgentConfig {
         commands
     }
 
-    /// The command [`AgentConfig::default`] names, `None` when nothing does.
+    /// The command [`AgentConfig::harness`] names, `None` when nothing does.
     pub fn default_command(&self) -> Option<Vec<String>> {
-        self.commands().remove(&self.default)
+        self.commands().remove(&self.harness)
     }
 }
 
@@ -1956,7 +2010,8 @@ fn ignored_key_warning(config: &GlobalConfig, steps: &[KeyStep]) -> String {
 }
 
 /// Refuse a `[notes]` preset a prompt could not offer, and an `[agent]`
-/// default that names no command (PERSO-315): a key is one character other
+/// harness, its own or an override's (PERSO-428), that names no command
+/// (PERSO-315): a key is one character other
 /// than a space, no two presets share one, and a label and an instruction
 /// are never empty; a command names a program.
 pub fn validate_notes(config: &GlobalConfig) -> Result<()> {
@@ -1987,12 +2042,21 @@ pub fn validate_notes(config: &GlobalConfig) -> Result<()> {
             anyhow::bail!("agent.commands.{name} names no program");
         }
     }
-    if !commands.contains_key(&config.agent.default) {
-        anyhow::bail!(
-            "agent.default is {:?}, which no command names; the commands are {}",
-            config.agent.default,
-            commands.keys().cloned().collect::<Vec<_>>().join(", ")
-        );
+    let overrides = [
+        ("agent.tui.harness", &config.agent.tui),
+        ("agent.desktop.harness", &config.agent.desktop),
+    ];
+    let harnesses = overrides
+        .into_iter()
+        .filter_map(|(key, over)| Some((key, over.as_ref()?.harness.as_ref()?)));
+    for (key, harness) in std::iter::once(("agent.harness", &config.agent.harness)).chain(harnesses)
+    {
+        if !commands.contains_key(harness) {
+            anyhow::bail!(
+                "{key} is {harness:?}, which no command names; the commands are {}",
+                commands.keys().cloned().collect::<Vec<_>>().join(", ")
+            );
+        }
     }
     Ok(())
 }
@@ -3060,7 +3124,7 @@ sync = false
     #[test]
     fn the_agent_defaults_to_pi_and_its_commands_add_to_the_built_in_ones() {
         let absent = GlobalConfig::default();
-        assert_eq!(absent.agent.default, "pi");
+        assert_eq!(absent.agent.harness, "pi");
         assert_eq!(absent.agent.open_in, AgentOpenIn::Auto);
         assert_eq!(absent.agent.cwd, "~/pi-remote");
         assert_eq!(
@@ -3088,7 +3152,7 @@ sync = false
         let unnamed: GlobalConfig = toml::from_str("[agent]\ndefault = \"aider\"\n").unwrap();
         let refusal = format!("{:#}", validate_notes(&unnamed).unwrap_err());
         assert!(
-            refusal.contains("agent.default is \"aider\", which no command names"),
+            refusal.contains("agent.harness is \"aider\", which no command names"),
             "{refusal}"
         );
         let empty: GlobalConfig = toml::from_str("[agent.commands]\npi = []\n").unwrap();
@@ -3097,6 +3161,128 @@ sync = false
         let app: GlobalConfig = toml::from_str("[agent]\nopen_in = \"herdr-app\"\n").unwrap();
         assert_eq!(app.agent.open_in, AgentOpenIn::HerdrApp);
         assert!(toml::from_str::<GlobalConfig>("[agent]\nopen_in = \"window\"\n").is_err());
+    }
+
+    /// The `[agent]` of the file at `text`, checked as a load checks it.
+    fn agent_of(text: &str) -> AgentConfig {
+        let config: GlobalConfig = toml::from_str(text).unwrap();
+        validate_notes(&config).expect("a valid [agent]");
+        assert!(config_warnings(text).is_empty(), "{text}");
+        config.agent
+    }
+
+    /// `[agent.tui]` and `[agent.desktop]` override `[agent]` for their own
+    /// client and no other (PERSO-428).
+    #[test]
+    fn an_agent_override_wins_for_its_client_only() {
+        let agent = agent_of(
+            "[agent]\nharness = \"pi\"\nopen_in = \"herdr\"\ncwd = \"~/base\"\n\n\
+             [agent.tui]\nharness = \"claude\"\nopen_in = \"tmux\"\ncwd = \"~/tui\"\n\n\
+             [agent.desktop]\nopen_in = \"desktop-panel\"\ncwd = \"~/desktop\"\n",
+        );
+        let tui = agent.for_client(AgentClient::Tui);
+        assert_eq!(tui.harness, "claude");
+        assert_eq!(tui.open_in, AgentOpenIn::Tmux);
+        assert_eq!(tui.cwd, "~/tui");
+        assert_eq!(tui.default_command().unwrap()[0], "claude");
+        let desktop = agent.for_client(AgentClient::Desktop);
+        assert_eq!(desktop.harness, "pi");
+        assert_eq!(desktop.open_in, AgentOpenIn::DesktopPanel);
+        assert_eq!(desktop.cwd, "~/desktop");
+        assert_eq!(desktop.default_command().unwrap()[0], "pi");
+    }
+
+    /// The CLI reads `[agent]` alone, whatever the overrides say
+    /// (PERSO-428).
+    #[test]
+    fn the_cli_reads_agent_and_ignores_the_overrides() {
+        let agent = agent_of(
+            "[agent]\nopen_in = \"paseo\"\ncwd = \"~/base\"\n\n\
+             [agent.tui]\nharness = \"claude\"\nopen_in = \"tmux\"\ncwd = \"~/tui\"\n\n\
+             [agent.desktop]\nharness = \"claude\"\nopen_in = \"desktop-panel\"\n",
+        );
+        let cli = agent.for_client(AgentClient::Cli);
+        assert_eq!(cli.harness, "pi");
+        assert_eq!(cli.open_in, AgentOpenIn::Paseo);
+        assert_eq!(cli.cwd, "~/base");
+        assert_eq!(cli.tui, None);
+        assert_eq!(cli.desktop, None);
+        let bare = agent_of("[agent]\ncwd = \"~/base\"\n");
+        for client in [AgentClient::Cli, AgentClient::Tui, AgentClient::Desktop] {
+            assert_eq!(bare.for_client(client), bare, "{client:?}");
+        }
+    }
+
+    /// An override names only what differs: every field it leaves out is
+    /// `[agent]`'s, and `[agent.commands]` is shared (PERSO-428).
+    #[test]
+    fn a_partial_agent_override_inherits_the_rest() {
+        let agent = agent_of(
+            "[agent]\nharness = \"codex\"\nopen_in = \"wezterm\"\ncwd = \"~/base\"\n\n\
+             [agent.commands]\ncodex = [\"codex\", \"{batch}\"]\n\n\
+             [agent.desktop]\nopen_in = \"desktop-panel\"\n",
+        );
+        let desktop = agent.for_client(AgentClient::Desktop);
+        assert_eq!(desktop.harness, "codex");
+        assert_eq!(desktop.cwd, "~/base");
+        assert_eq!(desktop.open_in, AgentOpenIn::DesktopPanel);
+        assert_eq!(desktop.default_command().unwrap(), ["codex", "{batch}"]);
+        assert_eq!(desktop.tui, None);
+        assert_eq!(desktop.desktop, None);
+        let tui = agent.for_client(AgentClient::Tui);
+        assert_eq!(tui.harness, "codex");
+        assert_eq!(tui.open_in, AgentOpenIn::Wezterm);
+        assert_eq!(tui.cwd, "~/base");
+    }
+
+    /// The harness is `harness`, the name the docs give, and still
+    /// `default`, the name of the files written before it, in `[agent]` and
+    /// in an override alike (PERSO-428).
+    #[test]
+    fn the_agent_harness_is_read_from_harness_or_default() {
+        for key in ["harness", "default"] {
+            let agent = agent_of(&format!(
+                "[agent]\n{key} = \"claude\"\n\n[agent.tui]\n{key} = \"pi\"\n"
+            ));
+            assert_eq!(agent.harness, "claude", "{key}");
+            assert_eq!(agent.for_client(AgentClient::Tui).harness, "pi", "{key}");
+            assert_eq!(
+                agent.for_client(AgentClient::Desktop).harness,
+                "claude",
+                "{key}"
+            );
+        }
+    }
+
+    /// An override is checked as `[agent]` is: a harness no command names
+    /// is refused at load, an unknown `open_in` does not parse, and an
+    /// unknown key is a warning (PERSO-428).
+    #[test]
+    fn a_bad_agent_override_is_refused_as_agent_is() {
+        for client in ["tui", "desktop"] {
+            let unnamed: GlobalConfig =
+                toml::from_str(&format!("[agent.{client}]\nharness = \"aider\"\n")).unwrap();
+            let refusal = format!("{:#}", validate_notes(&unnamed).unwrap_err());
+            assert!(
+                refusal.contains(&format!(
+                    "agent.{client}.harness is \"aider\", which no command names"
+                )),
+                "{refusal}"
+            );
+            assert!(toml::from_str::<GlobalConfig>(&format!(
+                "[agent.{client}]\nopen_in = \"window\"\n"
+            ))
+            .is_err());
+            assert_eq!(
+                config_warnings(&format!(
+                    "[agent]\nopn_in = \"tmux\"\n\n[agent.{client}]\nopn_in = \"tmux\"\n"
+                )),
+                [
+                    "unknown key `agent.opn_in` is ignored".to_string(),
+                    format!("unknown key `agent.{client}.opn_in` is ignored"),
+                ]
+            );
+        }
     }
 
     /// The snapshots of an account live under the data dir, beside

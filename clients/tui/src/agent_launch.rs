@@ -171,7 +171,7 @@ pub enum Launch {
 }
 
 /// What opens `argv` in `place`, started in `cwd`. Paseo takes the agent by
-/// its provider name (`[agent] default`) and the batch prompt itself as its
+/// its provider name (`[agent] harness`) and the batch prompt itself as its
 /// task, since it starts the agent its own way rather than by command line.
 pub fn plan(
     place: Place,

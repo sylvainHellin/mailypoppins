@@ -59,6 +59,7 @@ fn load_settings(fixture: bool) -> Result<AgentSettings, GuiError> {
         mp_core::config::load_global_config()
             .map_err(|e| setup(format!("The [agent] settings did not load: {e:#}")))?
             .agent
+            .for_client(mp_core::config::AgentClient::Desktop)
     };
     let home = std::env::var_os("HOME").map(PathBuf::from);
     agent::settings(&config, home.as_deref())

@@ -2,7 +2,7 @@
 //! names, and the words a hand-off starts it with. The commands that start
 //! it are [`crate::handoff`]'s.
 //!
-//! `[agent]` of `config.toml` names the command (`default`, among the
+//! `[agent]` of `config.toml` names the command (`harness`, among the
 //! built-in `pi` and `claude` and `[agent.commands]`), where it opens
 //! (`open_in`) and the directory it starts in (`cwd`). The desktop app opens
 //! the agent in its panel beside the reader whatever `open_in` says
@@ -62,8 +62,8 @@ pub struct AgentSettings {
 pub fn settings(config: &AgentConfig, home: Option<&Path>) -> Result<AgentSettings, String> {
     let command = config.default_command().ok_or_else(|| {
         format!(
-            "[agent] default names `{}`, which is neither built in nor in [agent.commands]",
-            config.default
+            "[agent] harness names `{}`, which is neither built in nor in [agent.commands]",
+            config.harness
         )
     })?;
     if command
@@ -72,12 +72,12 @@ pub fn settings(config: &AgentConfig, home: Option<&Path>) -> Result<AgentSettin
     {
         return Err(format!(
             "the agent command `{}` names no program",
-            config.default
+            config.harness
         ));
     }
     Ok(AgentSettings {
         route: route(config.open_in),
-        name: config.default.clone(),
+        name: config.harness.clone(),
         command,
         cwd: mp_core::draft::expand_home(&config.cwd, home)
             .to_string_lossy()
@@ -177,9 +177,9 @@ mod tests {
     }
 
     #[test]
-    fn a_default_that_names_no_command_says_so() {
+    fn a_harness_that_names_no_command_says_so() {
         let mut config = AgentConfig::default();
-        config.default = "codex".to_string();
+        config.harness = "codex".to_string();
         let why = settings(&config, None).expect_err("refused");
         assert!(why.contains("`codex`"), "{why}");
     }
