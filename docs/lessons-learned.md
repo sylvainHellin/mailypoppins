@@ -4567,6 +4567,7 @@ The `list.patch` block test reads the uids before the block for that reason, and
   A follow-up queued after the turn takes the line typed with `hc keys` and then `alt+enter`.
 - `hc keys` types one key per argument and knows only `a` to `z`, `shift+<letter>`, digits, `space` and `/ . , -`, so `agent_send` falls back to the steering `hc send` for a line with any other character.
 - Every `hc` call runs with `HC_TERMINAL_ID` removed from its environment: inside an hc terminal the variable makes hc wrap the text in an `<hc from="tX">` envelope, which pi then reads as another session's report.
+  Every `hc` call from an mp process, the TUI's `hc run` tabs included, is built by `mp_core::agent_send::hc_command`, and its tests check the removal with `Command::get_envs`.
 - After its first turn pi reports `done`, not `idle`, so `hc send --if idle` refuses an agent that is free; `agent_send` reads the status from `hc ls --json` itself and queues only for `working`, sending with a plain `hc send` for any other status.
 - `hc send` to an agent that waits for an answer exits 9, while `hc keys` has no such guard, so the queued path reads `hc ls` a second time right before the keys and refuses a `blocked` agent.
   The code is `crates/mp-core/src/agent_send.rs`.
