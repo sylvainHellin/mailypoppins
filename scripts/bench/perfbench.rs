@@ -1397,6 +1397,13 @@ fn cli_commands() -> Vec<(&'static str, Vec<&'static str>)> {
         ),
         ("list.all_mailboxes", vec!["list-messages", "-A", "alpha"]),
         (
+            "list.count",
+            vec!["list-messages", "-A", "alpha", "-n", "0"],
+        ),
+        ("drafts", vec!["list", "-A", "alpha"]),
+        ("notes", vec!["notes", "list"]),
+        ("calendar", vec!["calendar", "list"]),
+        (
             "search.local",
             vec![
                 "search",

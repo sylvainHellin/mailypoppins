@@ -93,7 +93,7 @@ This group runs last, so its extra rows touch no other metric.
 ### CLI, `cli.<command>.*`
 
 The release `mp` runs against the fixture daemon with its output to `/dev/null`, 20 rounds of every command after one warm-up each.
-The commands are `mp --version` (`version`), a 20-row and a 5 000-row list of Bulk (`list.20`, `list.5000`), a list over every mailbox of alpha (`list.all_mailboxes`), a local search for the rare term (`search.local`) and a show of an inbox message by its Message-ID (`show`).
+The commands are `mp --version` (`version`), a 20-row and a 5 000-row list of Bulk (`list.20`, `list.5000`), a list over every mailbox of alpha (`list.all_mailboxes`), the per-mailbox totals with no rows (`list.count`, `-n 0`), alpha's drafts (`drafts`, `mp list`), the notes (`notes`, `mp notes list`), the calendars (`calendar`, `mp calendar list`), a local search for the rare term (`search.local`) and a show of an inbox message by its Message-ID (`show`).
 - `wall`: process start to exit.
 - `cpu`: the CPU time of the `mp` process.
 - `daemon_cpu`: the daemon's CPU time during the command.
