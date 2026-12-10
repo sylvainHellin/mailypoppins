@@ -127,11 +127,15 @@ impl BlobStore {
 
     /// Store `bytes` and return their hash.
     ///
-    /// Dedup is an existence check: writing identical bytes twice returns the
-    /// same hash and touches the disk once. The write itself goes to a `.tmp`
-    /// sibling in the destination directory (same filesystem, so the rename is
-    /// atomic) and is fsynced before the rename, so a crash mid-write can
-    /// never leave a truncated blob under its final, content-addressed name.
+    /// Dedup checks the file already under the name: one that holds exactly
+    /// `bytes` ([`holds_exactly`]) returns the same hash and is not touched,
+    /// so writing identical bytes twice touches the disk once. Any other file
+    /// under the name (truncated, flipped, unreadable) is corrupt and is
+    /// replaced, so a write of the right bytes repairs it. The write itself
+    /// goes to a `.tmp` sibling in the destination directory (same
+    /// filesystem, so the rename is atomic) and is fsynced before the rename,
+    /// so a crash mid-write can never leave a truncated blob under its final,
+    /// content-addressed name.
     ///
     /// This does not take a reference; call [`BlobStore::acquire`] in the
     /// transaction that writes the row holding the hash.
@@ -140,7 +144,7 @@ impl BlobStore {
         let mut span = TimingSpan::with_context("blob_write", format!("{} bytes", bytes.len()));
 
         let final_path = self.path_for(&hash);
-        if final_path.is_file() {
+        if holds_exactly(&final_path, bytes) {
             span.mark("deduped");
             return Ok(hash);
         }
@@ -294,6 +298,40 @@ impl Unreferenced {
     }
 }
 
+/// Whether the file at `path` holds exactly `bytes`.
+///
+/// The size comes first, from the open file's metadata, and settles a
+/// truncated or grown file without reading it; a file of the right size is
+/// then compared byte for byte in 64 KiB chunks, which costs one read of the
+/// file (from the page cache for a blob written recently) and a `memcmp`
+/// instead of a second SHA-256 over it. Anything that cannot be read
+/// counts as not holding the bytes, so the caller writes them again.
+fn holds_exactly(path: &Path, bytes: &[u8]) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    match file.metadata() {
+        Ok(meta) if meta.is_file() && meta.len() == bytes.len() as u64 => {}
+        _ => return false,
+    }
+    let mut chunk = vec![0u8; bytes.len().clamp(1, 64 * 1024)];
+    let mut expected = bytes;
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => return expected.is_empty(),
+            Ok(n) => {
+                if n > expected.len() || chunk[..n] != expected[..n] {
+                    return false;
+                }
+                expected = &expected[n..];
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+}
+
 /// The current refcount of `hash`; `0` when the store has no row for it.
 pub fn refcount(conn: &Connection, hash: &BlobHash) -> Result<i64> {
     let mut stmt = conn.prepare("SELECT refcount FROM blobs WHERE hash = ?1")?;
@@ -428,6 +466,32 @@ mod tests {
             err.to_string().contains("corrupt"),
             "expected a corruption error, got {err:#}"
         );
+    }
+
+    /// A file under the blob's name whose bytes no longer hash to it, of the
+    /// same length (a flipped byte) or shorter (a truncation), is replaced by
+    /// a write of the right bytes instead of being trusted as a dedup hit.
+    #[test]
+    fn writing_the_right_bytes_repairs_a_corrupt_blob() {
+        let (_dir, blobs, _store) = fixture();
+        let bytes = b"trustworthy bytes";
+        let hash = blobs.write(bytes).unwrap();
+        let path = blobs.path_for(&hash);
+
+        let mut flipped = bytes.to_vec();
+        flipped[3] ^= 0x20;
+        for corrupt in [flipped, bytes[..5].to_vec(), Vec::new()] {
+            fs::write(&path, &corrupt).unwrap();
+            assert!(blobs.read(&hash).is_err(), "the corruption must be visible");
+
+            assert_eq!(blobs.write(bytes).unwrap(), hash);
+            assert_eq!(
+                blobs.read(&hash).unwrap(),
+                bytes,
+                "a write of the right bytes must replace {corrupt:?}"
+            );
+            assert_eq!(count_blob_files(blobs.root()), 1, "no temp file is left");
+        }
     }
 
     #[test]
