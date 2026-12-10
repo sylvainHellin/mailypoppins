@@ -1,0 +1,1752 @@
+{
+ "meta": {
+  "cpu": "AMD Ryzen 7 PRO 8845HS w/ Radeon 780M Graphics",
+  "cpus": 12,
+  "duration_s": 195.792,
+  "git": "9b932cc5",
+  "git_dirty": false,
+  "host": "sylvain-home-server",
+  "kernel": "7.0.0-42-generic",
+  "loadavg_after": "46.70 69.66 74.65 3/3781 3936120",
+  "loadavg_before": "69.81 81.53 78.37 58/4090 3903859",
+  "scales": [
+   "5k",
+   "50k"
+  ],
+  "timestamp": "2026-12-10T00:35:16Z"
+ },
+ "metrics": [
+  {
+   "n": 5,
+   "name": "cold_start.handshake",
+   "p50": 47.231,
+   "p95": 81.577,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 5,
+   "name": "cold_start.first_list",
+   "p50": 1147.311,
+   "p95": 1487.312,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 18,
+   "name": "machine.calib.cold_start",
+   "p50": 9.252,
+   "p95": 16.262,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.state.bootstrap.latency",
+   "p50": 2.208,
+   "p95": 6.695,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.state.bootstrap.cpu",
+   "p50": 0.518,
+   "p95": 0.569,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.state.bootstrap.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 66.0
+  },
+  {
+   "name": "daemon.state.bootstrap.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 1585.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.mailbox.list.latency",
+   "p50": 36.975,
+   "p95": 68.342,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.mailbox.list.cpu",
+   "p50": 11.823,
+   "p95": 12.543,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.mailbox.list.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 80.0
+  },
+  {
+   "name": "daemon.mailbox.list.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 658.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.list.20.latency",
+   "p50": 16.086,
+   "p95": 31.65,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.list.20.cpu",
+   "p50": 5.405,
+   "p95": 5.887,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.list.20.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 108.0
+  },
+  {
+   "name": "daemon.message.list.20.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 9743.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.list.200.latency",
+   "p50": 23.734,
+   "p95": 78.644,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.list.200.cpu",
+   "p50": 8.624,
+   "p95": 9.071,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.list.200.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 109.0
+  },
+  {
+   "name": "daemon.message.list.200.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 96421.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.nobody.latency",
+   "p50": 7.812,
+   "p95": 25.294,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.nobody.cpu",
+   "p50": 2.781,
+   "p95": 3.279,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.get.nobody.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 106.0
+  },
+  {
+   "name": "daemon.message.get.nobody.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 378.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.plain.latency",
+   "p50": 5.957,
+   "p95": 22.495,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.plain.cpu",
+   "p50": 2.761,
+   "p95": 3.085,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.get.plain.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 105.0
+  },
+  {
+   "name": "daemon.message.get.plain.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 1334.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.html.latency",
+   "p50": 6.928,
+   "p95": 17.866,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.html.cpu",
+   "p50": 2.736,
+   "p95": 3.129,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.get.html.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 106.0
+  },
+  {
+   "name": "daemon.message.get.html.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 1211.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.html.latency",
+   "p50": 9.03,
+   "p95": 20.138,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.html.cpu",
+   "p50": 2.997,
+   "p95": 3.451,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.html.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 95.0
+  },
+  {
+   "name": "daemon.message.html.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 2451.0
+  },
+  {
+   "n": 10,
+   "name": "daemon.message.get.10mib.latency",
+   "p50": 204.935,
+   "p95": 311.815,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 10,
+   "name": "daemon.message.get.10mib.cpu",
+   "p50": 46.934,
+   "p95": 65.845,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.get.10mib.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 111.0
+  },
+  {
+   "name": "daemon.message.get.10mib.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 10652587.0
+  },
+  {
+   "n": 23,
+   "name": "daemon.message.search.common.latency",
+   "p50": 153.4,
+   "p95": 236.379,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 23,
+   "name": "daemon.message.search.common.cpu",
+   "p50": 49.459,
+   "p95": 50.252,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.search.common.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 118.0
+  },
+  {
+   "name": "daemon.message.search.common.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 49995.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.search.rare.latency",
+   "p50": 14.719,
+   "p95": 36.923,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.search.rare.cpu",
+   "p50": 4.871,
+   "p95": 5.444,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.search.rare.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 120.0
+  },
+  {
+   "name": "daemon.message.search.rare.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 10050.0
+  },
+  {
+   "n": 39,
+   "name": "daemon.message.list_stream.latency",
+   "p50": 89.027,
+   "p95": 162.171,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 39,
+   "name": "daemon.message.list_stream.cpu",
+   "p50": 28.492,
+   "p95": 30.546,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 39,
+   "name": "daemon.message.list_stream.ttfc",
+   "p50": 70.613,
+   "p95": 127.309,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.list_stream.rows",
+   "scale": "5k",
+   "unit": "rows",
+   "value": 5000.0
+  },
+  {
+   "name": "daemon.message.list_stream.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 104.0
+  },
+  {
+   "name": "daemon.message.list_stream.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 2401127.0
+  },
+  {
+   "n": 35,
+   "name": "daemon.message.list_conversations.latency",
+   "p50": 159.548,
+   "p95": 237.549,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 35,
+   "name": "daemon.message.list_conversations.cpu",
+   "p50": 50.17,
+   "p95": 51.86,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 35,
+   "name": "daemon.message.list_conversations.ttfc",
+   "p50": 159.548,
+   "p95": 237.549,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.list_conversations.rows",
+   "scale": "5k",
+   "unit": "rows",
+   "value": 1000.0
+  },
+  {
+   "name": "daemon.message.list_conversations.req_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 111.0
+  },
+  {
+   "name": "daemon.message.list_conversations.resp_bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 986115.0
+  },
+  {
+   "n": 50,
+   "name": "machine.calib.daemon",
+   "p50": 9.519,
+   "p95": 14.404,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.version.wall",
+   "p50": 25.184,
+   "p95": 42.184,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.version.cpu",
+   "p50": 7.796,
+   "p95": 8.199,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.version.daemon_cpu",
+   "p50": 0.0,
+   "p95": 0.0,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.20.wall",
+   "p50": 100.001,
+   "p95": 144.601,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.20.cpu",
+   "p50": 12.946,
+   "p95": 13.537,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.20.daemon_cpu",
+   "p50": 17.923,
+   "p95": 18.675,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.5000.wall",
+   "p50": 673.13,
+   "p95": 822.033,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.5000.cpu",
+   "p50": 90.045,
+   "p95": 94.217,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.5000.daemon_cpu",
+   "p50": 86.865,
+   "p95": 120.228,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.all_mailboxes.wall",
+   "p50": 145.98,
+   "p95": 237.979,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.all_mailboxes.cpu",
+   "p50": 13.773,
+   "p95": 14.285,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.all_mailboxes.daemon_cpu",
+   "p50": 33.234,
+   "p95": 37.811,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.search.local.wall",
+   "p50": 58.016,
+   "p95": 86.965,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.search.local.cpu",
+   "p50": 11.858,
+   "p95": 13.33,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.search.local.daemon_cpu",
+   "p50": 5.206,
+   "p95": 5.639,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.show.wall",
+   "p50": 67.278,
+   "p95": 98.961,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.show.cpu",
+   "p50": 12.364,
+   "p95": 13.188,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.show.daemon_cpu",
+   "p50": 6.785,
+   "p95": 7.174,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "cli.version.round_trips",
+   "scale": "5k",
+   "unit": "requests",
+   "value": 0.0
+  },
+  {
+   "name": "cli.version.connections",
+   "scale": "5k",
+   "unit": "connections",
+   "value": 0.0
+  },
+  {
+   "name": "cli.version.bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 0.0
+  },
+  {
+   "name": "cli.list.20.round_trips",
+   "scale": "5k",
+   "unit": "requests",
+   "value": 3.0
+  },
+  {
+   "name": "cli.list.20.connections",
+   "scale": "5k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.list.20.bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 13311.0
+  },
+  {
+   "name": "cli.list.5000.round_trips",
+   "scale": "5k",
+   "unit": "requests",
+   "value": 3.0
+  },
+  {
+   "name": "cli.list.5000.connections",
+   "scale": "5k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.list.5000.bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 2404285.0
+  },
+  {
+   "name": "cli.list.all_mailboxes.round_trips",
+   "scale": "5k",
+   "unit": "requests",
+   "value": 6.0
+  },
+  {
+   "name": "cli.list.all_mailboxes.connections",
+   "scale": "5k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.list.all_mailboxes.bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 42790.0
+  },
+  {
+   "name": "cli.search.local.round_trips",
+   "scale": "5k",
+   "unit": "requests",
+   "value": 2.0
+  },
+  {
+   "name": "cli.search.local.connections",
+   "scale": "5k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.search.local.bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 12909.0
+  },
+  {
+   "name": "cli.show.round_trips",
+   "scale": "5k",
+   "unit": "requests",
+   "value": 2.0
+  },
+  {
+   "name": "cli.show.connections",
+   "scale": "5k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.show.bytes",
+   "scale": "5k",
+   "unit": "B",
+   "value": 4044.0
+  },
+  {
+   "n": 20,
+   "name": "machine.calib.cli",
+   "p50": 9.95,
+   "p95": 11.482,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 250,
+   "name": "tui.move.cpu",
+   "p50": 7.874,
+   "p95": 8.428,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "tui.draw_only.cpu",
+   "p50": 4.643,
+   "p95": 5.23,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "tui.first_full_frame",
+   "scale": "5k",
+   "unit": "ms",
+   "value": 1386.461,
+   "noisy": true
+  },
+  {
+   "name": "tui.open_bulk",
+   "scale": "5k",
+   "unit": "ms",
+   "value": 331.007,
+   "noisy": true
+  },
+  {
+   "name": "tui.bulk_rows",
+   "scale": "5k",
+   "unit": "rows",
+   "value": 1000.0
+  },
+  {
+   "n": 200,
+   "name": "tui.move_down",
+   "p50": 29.735,
+   "p95": 50.874,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "tui.move_up",
+   "p50": 22.253,
+   "p95": 39.88,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "tui.draw_only",
+   "p50": 10.933,
+   "p95": 22.231,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 30,
+   "name": "machine.calib.tui",
+   "p50": 10.807,
+   "p95": 12.078,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 250,
+   "name": "tui.requests_per_move",
+   "p50": 1.0,
+   "p95": 1.0,
+   "scale": "5k",
+   "unit": "requests"
+  },
+  {
+   "n": 250,
+   "name": "tui.bytes_per_move",
+   "p50": 1193.0,
+   "p95": 1630.0,
+   "scale": "5k",
+   "unit": "B"
+  },
+  {
+   "n": 50,
+   "name": "writer.message.get.plain.latency",
+   "p50": 5.479,
+   "p95": 18.1,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "writer.message.list.20.latency",
+   "p50": 17.123,
+   "p95": 51.97,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "writer.insert_rate",
+   "scale": "5k",
+   "unit": "rows/s",
+   "value": 48.181,
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "machine.calib.writer",
+   "p50": 8.815,
+   "p95": 9.7,
+   "scale": "5k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.peak_rss",
+   "scale": "5k",
+   "unit": "MiB",
+   "value": 248.371,
+   "noisy": true
+  },
+  {
+   "n": 5,
+   "name": "cold_start.handshake",
+   "p50": 38.71,
+   "p95": 53.565,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 5,
+   "name": "cold_start.first_list",
+   "p50": 7663.825,
+   "p95": 8913.039,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 18,
+   "name": "machine.calib.cold_start",
+   "p50": 9.426,
+   "p95": 9.966,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.state.bootstrap.latency",
+   "p50": 0.549,
+   "p95": 3.442,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.state.bootstrap.cpu",
+   "p50": 0.499,
+   "p95": 2.655,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.state.bootstrap.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 67.0
+  },
+  {
+   "name": "daemon.state.bootstrap.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 1586.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.mailbox.list.latency",
+   "p50": 67.288,
+   "p95": 83.072,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.mailbox.list.cpu",
+   "p50": 61.532,
+   "p95": 71.226,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.mailbox.list.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 81.0
+  },
+  {
+   "name": "daemon.mailbox.list.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 664.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.list.20.latency",
+   "p50": 10.853,
+   "p95": 21.837,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.list.20.cpu",
+   "p50": 8.893,
+   "p95": 9.501,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.list.20.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 109.0
+  },
+  {
+   "name": "daemon.message.list.20.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 9871.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.list.200.latency",
+   "p50": 13.967,
+   "p95": 29.013,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.list.200.cpu",
+   "p50": 11.726,
+   "p95": 12.527,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.list.200.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 110.0
+  },
+  {
+   "name": "daemon.message.list.200.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 97766.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.nobody.latency",
+   "p50": 2.81,
+   "p95": 14.629,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.nobody.cpu",
+   "p50": 2.569,
+   "p95": 2.848,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.get.nobody.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 107.0
+  },
+  {
+   "name": "daemon.message.get.nobody.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 379.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.plain.latency",
+   "p50": 2.662,
+   "p95": 5.986,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.plain.cpu",
+   "p50": 2.564,
+   "p95": 2.882,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.get.plain.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 106.0
+  },
+  {
+   "name": "daemon.message.get.plain.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 1335.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.html.latency",
+   "p50": 2.678,
+   "p95": 13.439,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.get.html.cpu",
+   "p50": 2.576,
+   "p95": 2.901,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.get.html.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 107.0
+  },
+  {
+   "name": "daemon.message.get.html.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 1212.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.html.latency",
+   "p50": 2.908,
+   "p95": 6.516,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.html.cpu",
+   "p50": 2.756,
+   "p95": 3.034,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.html.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 96.0
+  },
+  {
+   "name": "daemon.message.html.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 2452.0
+  },
+  {
+   "n": 28,
+   "name": "daemon.message.get.10mib.latency",
+   "p50": 61.287,
+   "p95": 77.383,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 28,
+   "name": "daemon.message.get.10mib.cpu",
+   "p50": 47.959,
+   "p95": 64.56,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.get.10mib.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 112.0
+  },
+  {
+   "name": "daemon.message.get.10mib.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 10652588.0
+  },
+  {
+   "n": 10,
+   "name": "daemon.message.search.common.latency",
+   "p50": 481.395,
+   "p95": 548.364,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 10,
+   "name": "daemon.message.search.common.cpu",
+   "p50": 437.891,
+   "p95": 451.099,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.search.common.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 119.0
+  },
+  {
+   "name": "daemon.message.search.common.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 50654.0
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.search.rare.latency",
+   "p50": 16.186,
+   "p95": 28.259,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "daemon.message.search.rare.cpu",
+   "p50": 15.382,
+   "p95": 16.213,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.search.rare.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 121.0
+  },
+  {
+   "name": "daemon.message.search.rare.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 50746.0
+  },
+  {
+   "n": 11,
+   "name": "daemon.message.list_stream.latency",
+   "p50": 285.696,
+   "p95": 314.389,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 11,
+   "name": "daemon.message.list_stream.cpu",
+   "p50": 245.88,
+   "p95": 266.148,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 11,
+   "name": "daemon.message.list_stream.ttfc",
+   "p50": 163.829,
+   "p95": 190.362,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.list_stream.rows",
+   "scale": "50k",
+   "unit": "rows",
+   "value": 50000.0
+  },
+  {
+   "name": "daemon.message.list_stream.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 105.0
+  },
+  {
+   "name": "daemon.message.list_stream.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 24386425.0
+  },
+  {
+   "n": 10,
+   "name": "daemon.message.list_conversations.latency",
+   "p50": 487.127,
+   "p95": 550.927,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 10,
+   "name": "daemon.message.list_conversations.cpu",
+   "p50": 452.294,
+   "p95": 479.909,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 10,
+   "name": "daemon.message.list_conversations.ttfc",
+   "p50": 435.721,
+   "p95": 495.444,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.message.list_conversations.rows",
+   "scale": "50k",
+   "unit": "rows",
+   "value": 10000.0
+  },
+  {
+   "name": "daemon.message.list_conversations.req_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 112.0
+  },
+  {
+   "name": "daemon.message.list_conversations.resp_bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 10077323.0
+  },
+  {
+   "n": 50,
+   "name": "machine.calib.daemon",
+   "p50": 11.82,
+   "p95": 14.09,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.version.wall",
+   "p50": 6.552,
+   "p95": 7.478,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.version.cpu",
+   "p50": 6.358,
+   "p95": 7.056,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.version.daemon_cpu",
+   "p50": 0.0,
+   "p95": 0.0,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.20.wall",
+   "p50": 65.052,
+   "p95": 80.773,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.20.cpu",
+   "p50": 10.649,
+   "p95": 11.328,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.20.daemon_cpu",
+   "p50": 55.983,
+   "p95": 65.333,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.5000.wall",
+   "p50": 211.575,
+   "p95": 259.752,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.5000.cpu",
+   "p50": 69.574,
+   "p95": 82.18,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.5000.daemon_cpu",
+   "p50": 130.145,
+   "p95": 165.154,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.all_mailboxes.wall",
+   "p50": 81.138,
+   "p95": 105.61,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.all_mailboxes.cpu",
+   "p50": 11.088,
+   "p95": 13.115,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.list.all_mailboxes.daemon_cpu",
+   "p50": 69.06,
+   "p95": 83.077,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.search.local.wall",
+   "p50": 22.697,
+   "p95": 31.315,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.search.local.cpu",
+   "p50": 9.627,
+   "p95": 12.193,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.search.local.daemon_cpu",
+   "p50": 12.902,
+   "p95": 14.762,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.show.wall",
+   "p50": 37.072,
+   "p95": 47.918,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.show.cpu",
+   "p50": 10.177,
+   "p95": 10.971,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 20,
+   "name": "cli.show.daemon_cpu",
+   "p50": 28.664,
+   "p95": 32.35,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "cli.version.round_trips",
+   "scale": "50k",
+   "unit": "requests",
+   "value": 0.0
+  },
+  {
+   "name": "cli.version.connections",
+   "scale": "50k",
+   "unit": "connections",
+   "value": 0.0
+  },
+  {
+   "name": "cli.version.bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 0.0
+  },
+  {
+   "name": "cli.list.20.round_trips",
+   "scale": "50k",
+   "unit": "requests",
+   "value": 3.0
+  },
+  {
+   "name": "cli.list.20.connections",
+   "scale": "50k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.list.20.bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 13446.0
+  },
+  {
+   "name": "cli.list.5000.round_trips",
+   "scale": "50k",
+   "unit": "requests",
+   "value": 3.0
+  },
+  {
+   "name": "cli.list.5000.connections",
+   "scale": "50k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.list.5000.bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 2446407.0
+  },
+  {
+   "name": "cli.list.all_mailboxes.round_trips",
+   "scale": "50k",
+   "unit": "requests",
+   "value": 6.0
+  },
+  {
+   "name": "cli.list.all_mailboxes.connections",
+   "scale": "50k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.list.all_mailboxes.bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 43027.0
+  },
+  {
+   "name": "cli.search.local.round_trips",
+   "scale": "50k",
+   "unit": "requests",
+   "value": 2.0
+  },
+  {
+   "name": "cli.search.local.connections",
+   "scale": "50k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.search.local.bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 54112.0
+  },
+  {
+   "name": "cli.show.round_trips",
+   "scale": "50k",
+   "unit": "requests",
+   "value": 2.0
+  },
+  {
+   "name": "cli.show.connections",
+   "scale": "50k",
+   "unit": "connections",
+   "value": 1.0
+  },
+  {
+   "name": "cli.show.bytes",
+   "scale": "50k",
+   "unit": "B",
+   "value": 4047.0
+  },
+  {
+   "n": 20,
+   "name": "machine.calib.cli",
+   "p50": 4.842,
+   "p95": 6.994,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 250,
+   "name": "tui.move.cpu",
+   "p50": 27.733,
+   "p95": 37.949,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "tui.draw_only.cpu",
+   "p50": 25.571,
+   "p95": 33.153,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "tui.first_full_frame",
+   "scale": "50k",
+   "unit": "ms",
+   "value": 266.92,
+   "noisy": true
+  },
+  {
+   "name": "tui.open_bulk",
+   "scale": "50k",
+   "unit": "ms",
+   "value": 375.365,
+   "noisy": true
+  },
+  {
+   "name": "tui.bulk_rows",
+   "scale": "50k",
+   "unit": "rows",
+   "value": 10000.0
+  },
+  {
+   "n": 200,
+   "name": "tui.move_down",
+   "p50": 27.446,
+   "p95": 39.986,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "tui.move_up",
+   "p50": 28.611,
+   "p95": 37.779,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "tui.draw_only",
+   "p50": 25.578,
+   "p95": 33.786,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 30,
+   "name": "machine.calib.tui",
+   "p50": 4.831,
+   "p95": 6.726,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 250,
+   "name": "tui.requests_per_move",
+   "p50": 1.0,
+   "p95": 1.0,
+   "scale": "50k",
+   "unit": "requests"
+  },
+  {
+   "n": 250,
+   "name": "tui.bytes_per_move",
+   "p50": 1204.0,
+   "p95": 1635.0,
+   "scale": "50k",
+   "unit": "B"
+  },
+  {
+   "n": 50,
+   "name": "writer.message.get.plain.latency",
+   "p50": 2.288,
+   "p95": 5.818,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "writer.message.list.20.latency",
+   "p50": 7.028,
+   "p95": 17.125,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "writer.insert_rate",
+   "scale": "50k",
+   "unit": "rows/s",
+   "value": 32.67,
+   "noisy": true
+  },
+  {
+   "n": 50,
+   "name": "machine.calib.writer",
+   "p50": 5.067,
+   "p95": 6.247,
+   "scale": "50k",
+   "unit": "ms",
+   "noisy": true
+  },
+  {
+   "name": "daemon.peak_rss",
+   "scale": "50k",
+   "unit": "MiB",
+   "value": 283.762,
+   "noisy": true
+  }
+ ]
+}
