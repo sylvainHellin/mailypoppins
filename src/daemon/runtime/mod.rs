@@ -311,24 +311,7 @@ pub fn probe_socket(path: &Path) -> SocketProbe {
 /// own state and must hear about it rather than proceed on a wrong belief.
 pub fn remove_stale_socket(path: &Path) -> Result<()> {
     match probe_socket(path) {
-        SocketProbe::Stale => {
-            match fs::remove_file(path) {
-                Ok(()) => debug!("[daemon] removed the stale socket {}", path.display()),
-                // A daemon on its way out refuses connections before it
-                // unlinks its own socket: it won the race to the same end.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    debug!(
-                        "[daemon] the stale socket {} went by itself",
-                        path.display()
-                    );
-                }
-                Err(e) => {
-                    return Err(e)
-                        .with_context(|| format!("removing the stale socket {}", path.display()))
-                }
-            }
-            Ok(())
-        }
+        SocketProbe::Stale => unlink_stale(path),
         SocketProbe::Live => bail!(
             "{} has a daemon listening on it; refusing to remove a live socket",
             path.display()
@@ -339,6 +322,27 @@ pub fn remove_stale_socket(path: &Path) -> Result<()> {
         ),
         SocketProbe::Unsafe { reason } => bail!("refusing to remove {}: {reason}", path.display()),
     }
+}
+
+/// Unlink a socket [`probe_socket`] has just called stale.
+///
+/// Between the probe and the unlink the path may vanish: a daemon on its way
+/// out refuses connections before it unlinks its own socket, so it can win the
+/// race to the same end. That is success, not an error.
+fn unlink_stale(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => debug!("[daemon] removed the stale socket {}", path.display()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            debug!(
+                "[daemon] the stale socket {} went by itself",
+                path.display()
+            );
+        }
+        Err(e) => {
+            return Err(e).with_context(|| format!("removing the stale socket {}", path.display()))
+        }
+    }
+    Ok(())
 }
 
 /// What a running daemon publishes in `daemon.json`.
@@ -412,6 +416,25 @@ mod tests {
         drop(listener);
         assert!(matches!(probe_socket(&path), SocketProbe::Stale));
         assert!(path.exists(), "probing never unlinks");
+    }
+
+    /// The socket vanishing between the stale probe and the unlink (its own
+    /// daemon finished shutting down) is the outcome the caller wanted.
+    #[test]
+    fn unlinking_a_stale_socket_that_already_went_succeeds() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("daemon.sock");
+        unlink_stale(&path).expect("a socket that went by itself is not an error");
+    }
+
+    /// Any other unlink failure still surfaces, naming the path.
+    #[test]
+    fn unlinking_a_stale_socket_reports_other_failures() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("daemon.sock");
+        fs::create_dir(&path).expect("mkdir");
+        let err = unlink_stale(&path).expect_err("a directory cannot be unlinked as a file");
+        assert!(format!("{err:#}").contains("daemon.sock"), "{err:#}");
     }
 
     /// A directory where the socket belongs is unsafe, and the reason names the
