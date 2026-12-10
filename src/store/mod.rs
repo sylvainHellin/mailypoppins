@@ -267,10 +267,54 @@ impl Store {
             .context("beginning an immediate transaction")
     }
 
+    /// Begin a DEFERRED transaction whose `BEGIN`, `COMMIT` and `ROLLBACK`
+    /// come from the connection's statement cache ([`CachedTransaction`]).
+    pub fn cached_transaction(&self) -> rusqlite::Result<CachedTransaction<'_>> {
+        CachedTransaction::begin(&self.conn)
+    }
+
     /// The schema version stamped in `meta`. Always [`SCHEMA_VERSION`] for a
     /// store that just came back from [`Store::open`].
     pub fn schema_version(&self) -> Result<Option<i64>> {
         schema::stamped_version(&self.conn)
+    }
+}
+
+/// A DEFERRED transaction begun and ended through the connection's statement
+/// cache.
+///
+/// rusqlite's `unchecked_transaction` compiles `BEGIN DEFERRED` and its
+/// `COMMIT` or `ROLLBACK` afresh on every call, which a statement the daemon
+/// runs per request on a pooled connection would pay each time. The shape is
+/// the same: it begins DEFERRED, and dropped while the connection is still in
+/// the transaction (never committed, or a `COMMIT` that failed) it rolls back.
+pub struct CachedTransaction<'c>(&'c rusqlite::Connection);
+
+impl<'c> CachedTransaction<'c> {
+    pub(crate) fn begin(conn: &'c rusqlite::Connection) -> rusqlite::Result<Self> {
+        conn.prepare_cached("BEGIN DEFERRED")?.execute([])?;
+        Ok(Self(conn))
+    }
+
+    /// Commit the transaction.
+    pub fn commit(self) -> rusqlite::Result<()> {
+        self.0.prepare_cached("COMMIT")?.execute([])?;
+        Ok(())
+    }
+}
+
+impl Drop for CachedTransaction<'_> {
+    fn drop(&mut self) {
+        if self.0.is_autocommit() {
+            return;
+        }
+        if let Err(e) = self
+            .0
+            .prepare_cached("ROLLBACK")
+            .and_then(|mut end| end.execute([]))
+        {
+            log::warn!("[store] rolling back a transaction: {e:#}");
+        }
     }
 }
 
@@ -641,6 +685,32 @@ mod tests {
             "INSERT INTO messages (account, mailbox, uid, message_id) VALUES (?1, ?2, ?3, ?4)",
             (account, mailbox, uid, message_id),
         )
+    }
+
+    /// A cached transaction keeps what it committed and rolls back what it
+    /// was dropped holding, as rusqlite's own transaction does.
+    #[test]
+    fn a_cached_transaction_commits_or_rolls_back() {
+        let store = Store::open_in_memory().unwrap();
+        let tx = store.cached_transaction().unwrap();
+        insert_message(&store, "a", "inbox", 1, "<kept@x>").unwrap();
+        tx.commit().unwrap();
+        assert!(store.conn().is_autocommit());
+
+        let tx = store.cached_transaction().unwrap();
+        insert_message(&store, "a", "inbox", 2, "<dropped@x>").unwrap();
+        drop(tx);
+        assert!(store.conn().is_autocommit());
+
+        let ids: Vec<String> = store
+            .conn()
+            .prepare("SELECT message_id FROM messages ORDER BY uid")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(ids, ["<kept@x>"]);
     }
 
     /// A dry run of an account with no store leaves no store behind: the

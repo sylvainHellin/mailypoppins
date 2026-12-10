@@ -164,11 +164,14 @@ pub fn refresh_reporting(
     for skip in &skipped {
         log::warn!("[drafts] skipping {skip}");
     }
+    // On the daemon's pooled connections every listing refreshes the index,
+    // so its statements come from the connection's cache.
     let conn = store.conn();
-    let tx_guard = conn.unchecked_transaction()?;
-    conn.execute("DELETE FROM drafts WHERE account = ?1", [account])?;
+    let tx_guard = store.cached_transaction()?;
+    conn.prepare_cached("DELETE FROM drafts WHERE account = ?1")?
+        .execute([account])?;
     {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "INSERT INTO drafts
              (account, id, slug, path, mtime, size, status, to_, cc, subject, date, snippet,
               in_reply_to, forwarded_from)
@@ -310,7 +313,7 @@ pub fn list(store: &Store, account: &str, status: Option<&str>) -> Result<Vec<Dr
             ""
         }
     );
-    let mut stmt = store.conn().prepare(&sql)?;
+    let mut stmt = store.conn().prepare_cached(&sql)?;
     let mapped = |row: &rusqlite::Row<'_>| -> rusqlite::Result<DraftRow> {
         Ok(DraftRow {
             id: row.get(0)?,
@@ -511,7 +514,7 @@ fn linked_id(value: Option<&str>) -> Option<String> {
 /// expanded conversation. A `sent` draft is left out because the Sent copy
 /// ingest threads stands for it.
 pub fn linked(store: &Store, account: &str) -> Result<Vec<LinkedDraft>> {
-    let mut stmt = store.conn().prepare(
+    let mut stmt = store.conn().prepare_cached(
         "SELECT id, path, mtime, date, COALESCE(in_reply_to, forwarded_from)
          FROM drafts
          WHERE account = ?1 AND (in_reply_to IS NOT NULL OR forwarded_from IS NOT NULL)

@@ -255,7 +255,7 @@ fn listing<T>(
         let total = out.len();
         return Ok((out, total));
     };
-    let snapshot = Snapshot::begin(store.conn())?;
+    let snapshot = store.cached_transaction()?;
     let total: i64 = store.cached_row(MAILBOX_TOTAL_SQL, (account, mailbox), |row| row.get(0))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let sql = format!("{} LIMIT ?3", list_mailbox_sql());
@@ -269,34 +269,6 @@ fn listing<T>(
     }
     drop(snapshot);
     Ok((out, usize::try_from(total).unwrap_or(0)))
-}
-
-/// One read snapshot over several statements, begun and ended through the
-/// connection's statement cache.
-///
-/// `unchecked_transaction` compiles `BEGIN DEFERRED` and `ROLLBACK` afresh on
-/// every call, which a listing the daemon serves per request would pay each
-/// time. Reads only: it always ends with `ROLLBACK`, as the dropped
-/// transaction it replaces did.
-struct Snapshot<'c>(&'c rusqlite::Connection);
-
-impl<'c> Snapshot<'c> {
-    fn begin(conn: &'c rusqlite::Connection) -> rusqlite::Result<Self> {
-        conn.prepare_cached("BEGIN DEFERRED")?.execute([])?;
-        Ok(Self(conn))
-    }
-}
-
-impl Drop for Snapshot<'_> {
-    fn drop(&mut self) {
-        if let Err(e) = self
-            .0
-            .prepare_cached("ROLLBACK")
-            .and_then(|mut end| end.execute([]))
-        {
-            warn!("[store] ending a read snapshot: {e:#}");
-        }
-    }
 }
 
 /// How many rows one mailbox holds, as [`list_mailbox_page`] counts them.
@@ -457,7 +429,7 @@ pub fn list_conversations(
     account: &str,
     mailbox: &str,
 ) -> Result<Vec<Conversation>> {
-    let snapshot = Snapshot::begin(store.conn())?;
+    let snapshot = store.cached_transaction()?;
     let mut out: Vec<Conversation> = Vec::new();
     let mut shared: Vec<String> = Vec::new();
     {

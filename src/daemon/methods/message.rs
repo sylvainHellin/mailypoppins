@@ -4397,7 +4397,7 @@ mod tests {
         type Read = fn(&[AccountConfig]) -> Result<Value, RpcError>;
 
         /// Every read method that answers from the store alone, by name.
-        fn reads() -> [(&'static str, Read); 5] {
+        fn reads() -> [(&'static str, Read); 7] {
             fn at() -> Value {
                 json!({"account": "alice", "id": "inbox/1"})
             }
@@ -4421,17 +4421,34 @@ mod tests {
                     let listing = json!({"account": "alice", "mailbox": "inbox", "limit": 20});
                     list_read(&listing, accounts)?.run()
                 }),
+                ("message.list_conversations", |accounts| {
+                    let listing = json!({"account": "alice", "mailbox": "inbox"});
+                    let ListRead {
+                        name,
+                        mailbox,
+                        path,
+                        ..
+                    } = list_read(&listing, accounts)?;
+                    read_conversations(&name, &mailbox, &path).map(|_| Value::Null)
+                }),
+                ("mailbox.list", |accounts| {
+                    crate::daemon::methods::mailbox::list(&json!({"account": "alice"}), accounts)
+                }),
             ]
         }
 
         /// The store connections each read opened and the statements it
-        /// prepared, on its second run (the first may fill a cache).
+        /// prepared in a second sweep over every read: the first may fill a
+        /// cache, and a cache too small for all of them has evicted a read's
+        /// statements by the time it comes round again.
         fn second_runs(daemon: &Seeded) -> Vec<(&'static str, u64, u64)> {
             let accounts = daemon.snapshot.accounts.to_vec();
+            for (method, read) in reads() {
+                read(&accounts).unwrap_or_else(|e| panic!("{method} failed: {e:?}"));
+            }
             reads()
                 .into_iter()
                 .map(|(method, read)| {
-                    read(&accounts).unwrap_or_else(|e| panic!("{method} failed: {e:?}"));
                     let (opens, prepares) = crate::store::counters::on_this_thread();
                     read(&accounts).unwrap_or_else(|e| panic!("{method} failed: {e:?}"));
                     let (opens_after, prepares_after) = crate::store::counters::on_this_thread();
