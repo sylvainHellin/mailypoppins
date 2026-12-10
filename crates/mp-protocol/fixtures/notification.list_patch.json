@@ -1,0 +1,35 @@
+{
+  "jsonrpc": "2.0",
+  "method": "state.event",
+  "params": {
+    "instance_id": "01J8Z6Q9X4V3N2M1K0H7G5F4D3",
+    "kind": "list.patch",
+    "payload": {
+      "account": "work",
+      "mailbox": "inbox",
+      "ops": [
+        {
+          "op": "update",
+          "row": {
+            "date_display": "Wed, 1 Jul 2026 09:00:00 +0200",
+            "flags": {
+              "flagged": true
+            },
+            "from": "billing@example.com",
+            "has_attachments": true,
+            "id": 3140,
+            "key": "Invoice-2025-114@example.com",
+            "ord": [
+              1782889200,
+              3140
+            ],
+            "subject": "Invoice 2025-114",
+            "to": "alice@example.com"
+          }
+        }
+      ],
+      "total": 50000
+    },
+    "revision": 4225
+  }
+}

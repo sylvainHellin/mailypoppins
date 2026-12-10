@@ -19,6 +19,7 @@ pub mod handles;
 pub mod hold;
 pub mod hooks;
 pub mod lifecycle;
+pub mod list_patch;
 pub mod methods;
 pub mod notes;
 pub mod opening;

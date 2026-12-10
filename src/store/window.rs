@@ -39,7 +39,7 @@ use anyhow::{Context, Result};
 use mp_protocol::listing::ORD_UNDATED;
 use rusqlite::{OptionalExtension, ToSql};
 
-use super::read::{listing_select, row_from_sql, DatedRow, MAILBOX_TOTAL_SQL};
+use super::read::{listing_select, listing_select_with, row_from_sql, DatedRow, MAILBOX_TOTAL_SQL};
 use super::Store;
 
 /// The key of a row stored without a `date_sort`, which sorts below every
@@ -189,6 +189,53 @@ pub fn list_window(
         gap,
         rows,
     })
+}
+
+/// The listed row `id`, as a window reads it, with whether its mailbox holds
+/// another row under the same `Message-ID` (PERSO-244), or `None` when the
+/// store holds no row `id`.
+///
+/// What a `list.patch` reads for each row a user action changed: one
+/// statement on the row's primary key, its twin probe on
+/// `messages_message_id` folded in, so a patch adds one indexed read per row.
+/// `message_id` is the row's `Message-ID` as the caller already holds it,
+/// which the probe needs before the row is read.
+pub fn dated_row_by_id(
+    store: &Store,
+    id: i64,
+    message_id: &str,
+) -> Result<Option<(DatedRow, bool)>> {
+    store
+        .cached_row(
+            &row_by_id_sql(),
+            (id, crate::selector::message_key(message_id)),
+            |row| Ok(((row_from_sql(row)?, row.get(16)?), row.get(17)?)),
+        )
+        .optional()
+        .with_context(|| format!("reading the listed row {id}"))
+}
+
+/// How many rows one mailbox holds, the `total` a window answers: a count of
+/// the mailbox's run of `messages_list`.
+pub fn mailbox_total(store: &Store, account: &str, mailbox: &str) -> Result<u64> {
+    let total: i64 = store
+        .cached_row(MAILBOX_TOTAL_SQL, (account, mailbox), |row| row.get(0))
+        .with_context(|| format!("counting {account}/{mailbox}"))?;
+    Ok(u64::try_from(total).unwrap_or(0))
+}
+
+/// The statement of [`dated_row_by_id`]: `?1` the row id, `?2` the
+/// `Message-ID` without angle brackets. The probe is pinned to
+/// `messages_message_id` for the reason `TWINS_SQL` is.
+fn row_by_id_sql() -> String {
+    format!(
+        "{} WHERE messages.id = ?1",
+        listing_select_with(
+            ", (SELECT COUNT(*) > 1 FROM messages AS twin INDEXED BY messages_message_id \
+             WHERE twin.message_id IN (?2, '<' || ?2 || '>') \
+             AND twin.account = messages.account AND twin.mailbox = messages.mailbox)"
+        )
+    )
 }
 
 /// The statements of one window, over one account's mailbox.
@@ -816,5 +863,76 @@ mod tests {
                 "{name} must not sort in a temp B-tree, got:\n{plan}"
             );
         }
+    }
+
+    /// A row read by id is the row a window reads, `date_sort` with it, and
+    /// says whether its mailbox holds a twin; an id the store does not hold
+    /// is `None`.
+    #[test]
+    fn list_patch_row_by_id_is_the_window_row_with_its_twin_bit() {
+        let fx = fixture();
+        mixed(&fx);
+        let window = list_window(&fx.store, "alice", "inbox", Anchor::Start, 0, 100).unwrap();
+        for dated in &window.rows {
+            let (read, twin) = dated_row_by_id(&fx.store, dated.0.id, &dated.0.message_id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(read, *dated);
+            assert!(!twin);
+        }
+
+        // A second copy of row `first`'s Message-ID, stored without its
+        // angle brackets, in the same mailbox.
+        let first = &window.rows[0].0;
+        let copy = add(&fx, "inbox", 900, Some(5));
+        fx.store
+            .conn()
+            .execute(
+                "UPDATE messages SET message_id = ?1 WHERE id = ?2",
+                (crate::selector::message_key(&first.message_id), copy),
+            )
+            .unwrap();
+        let (_, twin) = dated_row_by_id(&fx.store, first.id, &first.message_id)
+            .unwrap()
+            .unwrap();
+        assert!(twin, "the mailbox holds a second copy");
+
+        assert!(dated_row_by_id(&fx.store, 999_999, "<none@x>")
+            .unwrap()
+            .is_none());
+    }
+
+    /// The read by id seeks the primary key and probes the twin on
+    /// `messages_message_id`: no scan of `messages`, whatever the mailbox
+    /// holds.
+    #[test]
+    fn list_patch_row_by_id_seeks_the_primary_key() {
+        let fx = fixture();
+        mixed(&fx);
+        let mut stmt = fx
+            .store
+            .conn()
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", row_by_id_sql()))
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map((7, "x@example.com"), |row| row.get(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let plan = plan.join("\n");
+        for line in plan.lines() {
+            assert!(
+                !line.starts_with("SCAN messages") && !line.starts_with("SCAN twin"),
+                "the read by id must not scan messages, got:\n{plan}"
+            );
+        }
+        assert!(
+            plan.contains("INTEGER PRIMARY KEY"),
+            "the read by id must seek the row id, got:\n{plan}"
+        );
+        assert!(
+            plan.contains("messages_message_id"),
+            "the twin probe must use messages_message_id, got:\n{plan}"
+        );
     }
 }

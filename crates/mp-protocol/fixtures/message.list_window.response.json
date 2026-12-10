@@ -26,8 +26,7 @@
           3141
         ],
         "subject": "Re: Obermeyer Center steering meeting",
-        "to": "alice@example.com",
-        "uid": 1846
+        "to": "alice@example.com"
       },
       {
         "date_display": "Wed, 1 Jul 2026 09:00:00 +0200",
@@ -43,8 +42,7 @@
           3140
         ],
         "subject": "Invoice 2025-114",
-        "to": "alice@example.com",
-        "uid": 1845
+        "to": "alice@example.com"
       }
     ],
     "selector_prefix": "mp://work/inbox/",

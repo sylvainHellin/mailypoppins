@@ -2267,6 +2267,14 @@ async fn mutate_with<E: OpExecutor>(
             pending_ops::Runner::Caller(scope)
         });
 
+    // The place a deleted row had, read before the commit takes the row: the
+    // `remove` of its `list.patch` names it (D3b). A move keeps the row id and
+    // `date_sort`, so its place is read after the commit with the row.
+    let deleted_ord = (kind == Kind::Delete)
+        .then(|| crate::store::window::dated_row_by_id(&store, row.id, &row.message_id))
+        .and_then(|read| read.ok().flatten())
+        .map(|(dated, _)| super::super::list_patch::ord_of(&dated));
+
     // Through the durable queue in every case, which is the one place a row
     // change and the [`crate::ops::ServerOp`] it owes are committed together
     // (#0039). On a server refusal `run_and_settle` rolls a move home and
@@ -2421,7 +2429,76 @@ async fn mutate_with<E: OpExecutor>(
         &departed,
         destination.as_deref(),
     );
+    publish_list_patches(
+        canonical,
+        &store,
+        &name,
+        kind,
+        &row,
+        &departed,
+        destination.as_deref(),
+        deleted_ord,
+    );
     Ok((result, resource))
+}
+
+/// The `list.patch` events of one settled or queued mutation of `row` (D3b),
+/// published after its `state.remove` and `state.invalidate` on the store
+/// connection the mutation committed on: an `update` for a read or flag
+/// change, a `remove` from the source and an `insert` into the destination for
+/// a move or an archive, a `remove` for a delete. Nothing for a row the
+/// commit found gone, which departed nowhere.
+fn publish_list_patches(
+    canonical: &super::super::state::CanonicalState,
+    store: &Store,
+    name: &str,
+    kind: Kind,
+    row: &MessageRow,
+    departed: &[crate::store::write::MutatedRow],
+    destination: Option<&str>,
+    deleted_ord: Option<[i64; 2]>,
+) {
+    use super::super::list_patch::{build_and_publish, publish_move, Change};
+    let notes = super::super::notes::path();
+    match kind {
+        Kind::SetRead | Kind::SetFlag => build_and_publish(
+            canonical,
+            store,
+            name,
+            &row.mailbox,
+            &[Change::Update {
+                id: row.id,
+                message_id: row.message_id.clone(),
+            }],
+            &notes,
+        ),
+        Kind::Delete => {
+            let changes: Vec<Change> = departed
+                .iter()
+                .zip(deleted_ord)
+                .map(|(gone, ord)| Change::Remove { id: gone.id, ord })
+                .collect();
+            build_and_publish(canonical, store, name, &row.mailbox, &changes, &notes);
+        }
+        Kind::Move | Kind::Archive => {
+            let Some(destination) = destination else {
+                return;
+            };
+            let rows: Vec<(i64, &str)> = departed
+                .iter()
+                .map(|moved| (moved.id, moved.message_id.as_str()))
+                .collect();
+            publish_move(
+                canonical,
+                store,
+                name,
+                &row.mailbox,
+                destination,
+                &rows,
+                &notes,
+            );
+        }
+    }
 }
 
 /// `destination`, the mailbox a `message.move` moves into, resolved the way

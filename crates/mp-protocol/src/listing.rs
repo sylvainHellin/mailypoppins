@@ -266,9 +266,53 @@ pub struct ListRow {
     /// The `To:` header, `""` when the message carried none.
     #[serde(default)]
     pub to: String,
-    /// As [`MessageListRow::uid`].
+}
+
+/// The most ops one [`ListPatch`] carries: past it the patch is one
+/// [`ListPatchOp::Reset`].
+pub const LIST_PATCH_MAX_OPS: usize = 200;
+
+/// The most bytes the serialised `ops` of one [`ListPatch`] take: past it the
+/// patch is one [`ListPatchOp::Reset`].
+pub const LIST_PATCH_MAX_BYTES: usize = 64 * 1024;
+
+/// The payload of a `list.patch` event: the rows one user action changed in
+/// one mailbox, after the store committed them.
+///
+/// A client that holds a window of `mailbox` applies `ops` in order to the
+/// rows it holds; one that holds none ignores it. A move is two patches, a
+/// `remove` from the source and an `insert` into the destination.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ListPatch {
+    /// The account the rows belong to.
+    pub account: String,
+    /// The mailbox id, as `message.list_window` answers it.
+    pub mailbox: String,
+    /// How many messages the mailbox holds after the change.
     #[serde(default)]
-    pub uid: i64,
+    pub total: u64,
+    /// What changed, in order.
+    #[serde(default)]
+    pub ops: Vec<ListPatchOp>,
+}
+
+/// One change of a [`ListPatch`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum ListPatchOp {
+    /// A row joined the mailbox, at its `ord`.
+    Insert { row: ListRow },
+    /// A row the mailbox holds changed, its `ord` with it: the client
+    /// replaces the row of the same `id`.
+    Update { row: ListRow },
+    /// The row `id` left the mailbox. `ord` is the place it had, so a client
+    /// that holds a window knows whether the row was in it, above it or below
+    /// it without holding the row.
+    Remove { id: i64, ord: [i64; 2] },
+    /// More changed than a patch carries: the client reads its window again.
+    Reset,
 }
 
 /// The end of a mailbox a `message.list_window` anchor names.
@@ -1512,7 +1556,6 @@ mod tests {
             assert_eq!(
                 (
                     lean.id,
-                    lean.uid,
                     utc_spelling(lean.ord[0]),
                     &lean.subject,
                     MessageFlags::from(lean.flags),
@@ -1522,7 +1565,6 @@ mod tests {
                 ),
                 (
                     full.id,
-                    full.uid,
                     full.date_sort.clone(),
                     &full.subject,
                     full.flags,
@@ -1532,6 +1574,64 @@ mod tests {
                 )
             );
         }
+    }
+
+    /// The committed `list.patch` notification decodes into a [`ListPatch`]
+    /// and serialises back to the same JSON, and its `update` row is the
+    /// window fixture's row of the same id with the star set: one row type
+    /// for a window and a patch.
+    #[test]
+    fn list_patch_fixture_decodes_whole_and_carries_a_window_row() {
+        let raw = include_str!("../fixtures/notification.list_patch.json");
+        let frame: serde_json::Value = serde_json::from_str(raw).expect("the fixture is JSON");
+        assert_eq!(frame["params"]["kind"], crate::events::KIND_LIST_PATCH);
+        let patch: ListPatch = serde_json::from_value(frame["params"]["payload"].clone())
+            .expect("the payload decodes");
+        assert_eq!(
+            serde_json::to_value(&patch).unwrap(),
+            frame["params"]["payload"]
+        );
+
+        let window: MessageListWindow = serde_json::from_value(
+            serde_json::from_str::<serde_json::Value>(include_str!(
+                "../fixtures/message.list_window.response.json"
+            ))
+            .unwrap()["result"]
+                .clone(),
+        )
+        .unwrap();
+        let [ListPatchOp::Update { row }] = patch.ops.as_slice() else {
+            panic!("one update, got {:?}", patch.ops);
+        };
+        let mut held = window.rows.iter().find(|r| r.id == row.id).unwrap().clone();
+        held.flags.flagged = true;
+        assert_eq!(*row, held);
+        assert_eq!(patch.total, window.total);
+    }
+
+    /// Each op spells its tag in `op`, a `remove` names the row by `id` and
+    /// the place it had by `ord`, and a `reset` carries nothing else.
+    #[test]
+    fn list_patch_ops_round_trip() {
+        let ops = vec![
+            ListPatchOp::Remove {
+                id: 9,
+                ord: [1_700_000_000, 9],
+            },
+            ListPatchOp::Reset,
+        ];
+        let value = serde_json::to_value(&ops).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!([
+                {"op": "remove", "id": 9, "ord": [1_700_000_000, 9]},
+                {"op": "reset"},
+            ])
+        );
+        assert_eq!(
+            serde_json::from_value::<Vec<ListPatchOp>>(value).unwrap(),
+            ops
+        );
     }
 
     /// `ord[0]` spelled as `message.list` spells `date_sort`: the UTC
@@ -1577,7 +1677,6 @@ mod tests {
             ord: [ORD_UNDATED, 7],
             subject: String::new(),
             to: String::new(),
-            uid: 12,
         };
         let value = serde_json::to_value(&row).unwrap();
         assert_eq!(
@@ -1591,7 +1690,6 @@ mod tests {
                 "ord": [ORD_UNDATED, 7],
                 "subject": "",
                 "to": "",
-                "uid": 12,
             })
         );
         assert_eq!(serde_json::from_value::<ListRow>(value).unwrap(), row);

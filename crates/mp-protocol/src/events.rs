@@ -350,6 +350,10 @@ pub const KIND_INVALIDATE: &str = "state.invalidate";
 /// `{resource}`.
 pub const KIND_REMOVE: &str = "state.remove";
 
+/// The `kind` the rows one user action changed in one mailbox travel as,
+/// with a payload of [`crate::listing::ListPatch`].
+pub const KIND_LIST_PATCH: &str = "list.patch";
+
 /// The kinds a domain event travels as: a change to the state a
 /// `state.bootstrap` snapshot carries.
 ///
@@ -360,9 +364,10 @@ pub const KIND_REMOVE: &str = "state.remove";
 /// unit test maps one change of every variant it commits, and a debug build
 /// checks every event it publishes otherwise, so a new domain kind missing
 /// from it fails a test.
-pub const DOMAIN_KINDS: [&str; 5] = [
+pub const DOMAIN_KINDS: [&str; 6] = [
     KIND_INVALIDATE,
     KIND_REMOVE,
+    KIND_LIST_PATCH,
     KIND_ACCOUNT_STATE_CHANGED,
     KIND_DRAFT_CHANGED,
     KIND_DRAFT_INVALID,

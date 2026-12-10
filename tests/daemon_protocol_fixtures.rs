@@ -225,6 +225,10 @@ const BOOTSTRAP_FIXTURES: &[&str] = &[
     "state.bootstrap.diagnostics.response.json",
 ];
 
+/// The `list.patch` notification D3b adds: the rows one user action changed
+/// in one mailbox.
+const LIST_PATCH_FIXTURES: &[&str] = &["notification.list_patch.json"];
+
 // ---------------------------------------------------------------------------
 // Discovery
 // ---------------------------------------------------------------------------
@@ -288,6 +292,7 @@ fn every_required_fixture_is_committed() {
         .chain(SENDER_FIXTURES)
         .chain(NOTE_FIXTURES)
         .chain(BOOTSTRAP_FIXTURES)
+        .chain(LIST_PATCH_FIXTURES)
         .filter(|name| !present.contains(**name))
         .collect();
     assert!(

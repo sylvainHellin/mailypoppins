@@ -297,7 +297,7 @@ pub(super) fn listing_select() -> String {
 
 /// [`listing_select`] with `extra` (empty, or `, <column>...`) selected after
 /// `date_sort`, from index 17 on.
-fn listing_select_with(extra: &str) -> String {
+pub(super) fn listing_select_with(extra: &str) -> String {
     format!(
         "SELECT messages.id, messages.mailbox, messages.uid, messages.message_id, \
          messages.from_, messages.to_, messages.cc, messages.subject, \

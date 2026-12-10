@@ -70,8 +70,4 @@ subject: string,
 /**
  * The `To:` header, `""` when the message carried none.
  */
-to: string,
-/**
- * As [`MessageListRow::uid`].
- */
-uid: number, };
+to: string, };

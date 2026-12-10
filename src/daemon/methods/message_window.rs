@@ -29,7 +29,7 @@ use futures::future::BoxFuture;
 use serde_json::{Map, Value};
 
 use mp_protocol::listing::{
-    ListFlags, ListRow, MessageListWindow, LIST_WINDOW_MAX_ROWS, METHOD_MESSAGE_LIST_WINDOW,
+    ListRow, MessageListWindow, LIST_WINDOW_MAX_ROWS, METHOD_MESSAGE_LIST_WINDOW,
 };
 use mp_protocol::RpcError;
 
@@ -37,12 +37,13 @@ use crate::config::AccountConfig;
 use crate::selector::Selector;
 use crate::store::pool::read_store;
 use crate::store::read;
-use crate::store::window::{self, key_of_row, Anchor, ListKey, Window};
+use crate::store::window::{self, Anchor, ListKey, Window};
 
 use super::super::config::ConfigStore;
 use super::super::dispatch::{
     CancelToken, ClientCtx, Dispatcher, DomainError, Method, MethodKind, MethodSpec, Outcome,
 };
+use super::super::list_patch::list_row;
 use super::super::notes::NoteMarks;
 use super::super::state::CanonicalState;
 use super::{internal, invalid_params, only_params, string_param};
@@ -209,30 +210,7 @@ impl WindowRead {
         let rows = window
             .rows
             .iter()
-            .map(|dated| {
-                let (row, _) = dated;
-                let flags = row.flags();
-                let (date, id) = key_of_row(dated);
-                ListRow {
-                    date_display: row.date_display.clone().unwrap_or_default(),
-                    flags: ListFlags {
-                        seen: flags.seen,
-                        answered: flags.answered,
-                        forwarded: flags.forwarded,
-                        flagged: flags.flagged,
-                    },
-                    from: row.from.clone().unwrap_or_default(),
-                    has_attachments: row.has_attachments,
-                    id: row.id,
-                    is_invite: row.is_invite,
-                    key: Selector::for_listed(&name, row, &twins).listed_key(),
-                    note: marks.of_message(&name, row),
-                    ord: [date, id],
-                    subject: row.subject.clone().unwrap_or_default(),
-                    to: row.to.clone().unwrap_or_default(),
-                    uid: row.uid,
-                }
-            })
+            .map(|dated| list_row(&name, dated, &twins, &marks))
             .collect();
         let answer = answer(&name, &mailbox, &window, rows, as_of);
         serde_json::to_value(answer)

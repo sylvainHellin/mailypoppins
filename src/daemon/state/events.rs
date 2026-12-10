@@ -42,7 +42,7 @@ use std::collections::VecDeque;
 
 use mp_protocol::events::{
     is_domain_kind, KIND_ACCOUNT_STATE_CHANGED, KIND_DRAFT_CHANGED, KIND_DRAFT_INVALID,
-    KIND_MUTATIONS_ROLLED_BACK, KIND_SYNC_COMPLETED,
+    KIND_LIST_PATCH, KIND_MUTATIONS_ROLLED_BACK, KIND_SYNC_COMPLETED,
 };
 /// The kinds an [`Event::Invalidate`] and an [`Event::Remove`] travel as, which
 /// the protocol crate owns beside the rest of [`mp_protocol::events::DOMAIN_KINDS`].
@@ -112,6 +112,15 @@ pub enum Event {
         /// The event kind.
         kind: &'static str,
         /// The whole of what the kind carries.
+        payload: Value,
+    },
+    /// The rows one user action changed in one mailbox, a
+    /// [`mp_protocol::listing::ListPatch`] (D3b). A domain event, so an
+    /// overflow discards it and the re-bootstrap it asks for re-reads the
+    /// windows, and keyless like a removal: two patches are two edits a
+    /// client applies in order.
+    Patch {
+        /// The serialised [`mp_protocol::listing::ListPatch`].
         payload: Value,
     },
 }
@@ -195,7 +204,7 @@ impl Event {
             Event::Invalidate { resource, .. } | Event::Remove { resource } => {
                 Some(resource.clone())
             }
-            Event::Lifecycle { .. } => None,
+            Event::Lifecycle { .. } | Event::Patch { .. } => None,
         }
     }
 
@@ -205,6 +214,7 @@ impl Event {
             Event::Replace { kind, .. } | Event::Lifecycle { kind, .. } => kind,
             Event::Invalidate { .. } => KIND_INVALIDATE,
             Event::Remove { .. } => KIND_REMOVE,
+            Event::Patch { .. } => KIND_LIST_PATCH,
         }
     }
 
@@ -212,7 +222,9 @@ impl Event {
     /// a kind can gain fields.
     pub fn payload(&self) -> Value {
         match self {
-            Event::Replace { payload, .. } | Event::Lifecycle { payload, .. } => payload.clone(),
+            Event::Replace { payload, .. }
+            | Event::Lifecycle { payload, .. }
+            | Event::Patch { payload } => payload.clone(),
             Event::Invalidate { resource, scope } => {
                 json!({"resource": resource.as_str(), "scope": scope})
             }
@@ -275,7 +287,7 @@ impl Event {
                 resource: resource.clone(),
                 scope: scope.clone(),
             }),
-            Event::Remove { .. } | Event::Lifecycle { .. } => None,
+            Event::Remove { .. } | Event::Lifecycle { .. } | Event::Patch { .. } => None,
         }
     }
 }
@@ -734,6 +746,14 @@ mod tests {
                 domain.push(event.kind());
             }
         }
+        // The one domain kind no change travels as: a write path publishes
+        // its patch straight through `CanonicalState::publish`, whose debug
+        // check holds it to the same classification.
+        let patch = Event::Patch {
+            payload: json!({"account": "a", "mailbox": "inbox", "total": 0, "ops": []}),
+        };
+        assert!(patch.kind_is_classified() && !patch.is_lifecycle());
+        domain.push(patch.kind());
         domain.sort_unstable();
         let mut listed = mp_protocol::events::DOMAIN_KINDS.to_vec();
         listed.sort_unstable();

@@ -165,6 +165,8 @@ fn export_into(dir: &Path) -> usize {
         listing::WindowView,
         listing::MessageListWindowParams,
         listing::MessageListWindow,
+        listing::ListPatch,
+        listing::ListPatchOp,
         listing::MessageListStreamStarted,
         listing::MessageRowsChunk,
         listing::ConversationRow,

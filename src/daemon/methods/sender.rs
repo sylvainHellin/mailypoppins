@@ -149,6 +149,9 @@ impl SenderMethod {
             .cloned()
             .collect();
         let canonical = Arc::clone(&self.canonical);
+        // Resolved on the calling thread, as the store paths are: the data
+        // root of a test is thread-local.
+        let notes = super::super::notes::path();
         let (edit, moved, skipped) = blocking(move || {
             let list = senders::list_path();
             let edit = senders::block(&list, &entry, &mut |entries| {
@@ -206,6 +209,11 @@ impl SenderMethod {
                 };
                 match senders::move_existing(&store, account, std::slice::from_ref(&entry)) {
                     Ok(senders::Moved::Rows { mailbox, departed }) if !departed.is_empty() => {
+                        // Read on this store after the move committed, and
+                        // published after the old events below (D3b).
+                        let patches = super::super::list_patch::build_departures(
+                            &store, &name, &mailbox, &departed, &notes,
+                        );
                         moved.push((
                             BlockMoved {
                                 account: name,
@@ -213,6 +221,7 @@ impl SenderMethod {
                                 count: departed.len() as u64,
                             },
                             departed,
+                            patches,
                         ));
                     }
                     Ok(_) => {}
@@ -229,7 +238,7 @@ impl SenderMethod {
         })
         .await?;
 
-        for (row, departed) in &moved {
+        for (row, departed, patches) in &moved {
             if let Some(runtime) = self.runtimes.get(&row.account) {
                 runtime.request_drain();
             }
@@ -239,6 +248,9 @@ impl SenderMethod {
                 departed,
                 Some(&row.mailbox),
             );
+            for patch in patches {
+                super::super::list_patch::publish(&self.canonical, patch);
+            }
             let account = self
                 .config
                 .accounts()
@@ -250,7 +262,7 @@ impl SenderMethod {
                     .await;
             }
         }
-        let moved: Vec<BlockMoved> = moved.into_iter().map(|(row, _)| row).collect();
+        let moved: Vec<BlockMoved> = moved.into_iter().map(|(row, ..)| row).collect();
         let mut affected = vec![ResourceId::new(BLOCKLIST_RESOURCE)];
         affected.extend(
             moved

@@ -92,6 +92,8 @@ export type { HoldListing } from "./HoldListing";
 export type { HoldStatus } from "./HoldStatus";
 export type { InlineHtmlRefusal } from "./InlineHtmlRefusal";
 export type { ListFlags } from "./ListFlags";
+export type { ListPatch } from "./ListPatch";
+export type { ListPatchOp } from "./ListPatchOp";
 export type { ListRow } from "./ListRow";
 export type { LocalMailbox } from "./LocalMailbox";
 export type { MailArrived } from "./MailArrived";

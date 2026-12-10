@@ -1287,7 +1287,6 @@ message.list_window {account, mailbox, view?, anchor, before?, after?}
   "as_of": 81234,
   "rows": [{
     "id": 3141,
-    "uid": 1846,
     "key": "Bericht@example.com",
     "ord": [1782993450, 3141],
     "from": "Ivana <ivana@example.com>",
@@ -1332,13 +1331,13 @@ A change whose event is above it may be in them as well, since the store is read
 A client holding a window therefore drops every event at or below `as_of` and applies every later one as a repeat-safe edit: an insert of a row it holds is an update, a removal of a row it lacks is nothing.
 There is no `filtered_total` yet: the answer windows the whole mailbox, and `total` is the count of the rows the cursors walk.
 
-Every number of the answer except `uid` is an integer a double holds exactly (at most `2^53` in magnitude), so a JavaScript client reads it and sends it back unchanged: `id` is a store rowid, `total`, `position` and `anchor_index` are counts, `as_of` a revision counter, and `ord` is bounded as below.
+Every number of the answer is an integer a double holds exactly (at most `2^53` in magnitude), so a JavaScript client reads it and sends it back unchanged: `id` is a store rowid, `total`, `position` and `anchor_index` are counts, `as_of` a revision counter, and `ord` is bounded as below.
 Only a store edited by hand to hold a rowid above `2^53` breaks this.
-`uid` is the server uid on an IMAP account and a 63-bit hash of the Message-ID on a Graph account, which a JavaScript number rounds: a client identifies a row by `key` or `id` and sends `uid` nowhere.
+A row carries no `uid`: a client names a row by `id` and opens it by `key`, and a Graph account's uid is a 63-bit hash of the Message-ID that a JavaScript number rounds.
 
-A row is `mp_protocol::listing::ListRow`: `message.list`'s row without `message_id`, `cc`, `reply_to`, `bcc`, `selector` and `date_sort`, with `key` and `ord`, and with every member that is `false` or absent left out.
-The members a row always carries are `id`, `uid`, `key`, `ord`, `from`, `to`, `subject`, `date_display` and `flags`; `from`, `to`, `subject` and `date_display` are `""` when the message carried no such header.
-`id` is as `message.list`'s, a row key for this store and session; `uid` is the server's uid of the message within the mailbox.
+A row is `mp_protocol::listing::ListRow`: `message.list`'s row without `uid`, `message_id`, `cc`, `reply_to`, `bcc`, `selector` and `date_sort`, with `key` and `ord`, and with every member that is `false` or absent left out.
+The members a row always carries are `id`, `key`, `ord`, `from`, `to`, `subject`, `date_display` and `flags`; `from`, `to`, `subject` and `date_display` are `""` when the message carried no such header.
+`id` is as `message.list`'s, a row key for this store and session.
 `key` is the last segment of the row's selector, already percent-encoded, with the `/<uid>` of a row whose mailbox holds a twin under the same `Message-ID` (PERSO-244).
 The row's selector is the answer's `selector_prefix` followed by its `key`; a client joins the two daemon-issued parts and nothing else, and still never builds a selector from a `Message-ID` of its own.
 The twins that decide a `key` are read from the whole mailbox just after the rows, outside the rows' snapshot, as a `message.list` with a limit reads them, so a twin stored between the two reads can already shape a `key`.
@@ -1350,7 +1349,7 @@ A `Date:` header with a leap second (`23:59:60`) is stamped on the second before
 `date_display` is the `Date:` header as the store holds it, `""` when the message carried none.
 `flags` holds the axes `seen`, `answered`, `forwarded` and `flagged`, each only when set, so a row with no flag set carries `{}` and an absent axis is `false`.
 `has_attachments` and `is_invite` are sent only when `true`, and `note` only when the message has one, as `message.list`'s `note`; an absent member reads as `false` or no note.
-The `list.patch` events a later build publishes for windows carry their rows in this same `ListRow` shape.
+The `list.patch` events ([Event kinds](#event-kinds)) carry their rows in this same `ListRow` shape, so a window client edits the rows it holds instead of reading the window again.
 
 `filter` is `-32602`, naming the member: this build windows a whole mailbox.
 `view` is `"messages"` when absent, and `view: "conversations"` is `-32602` naming the view; a window of conversations is a method of its own, not a view of this one.
@@ -1841,6 +1840,22 @@ A mailbox's listing travels as `{"query": "list"}` over `mailbox:<account>/<slug
 `state.remove` says that a resource is gone, with a payload of `{resource}`.
 A row that left its mailbox through `message.move`, `message.archive`, `message.delete`, `sender.block` or the blocked-senders runner travels as `state.remove` of `message:<account>/<mailbox>/<uid>`, named by the mailbox and the uid it had there, so every client drops it from a held listing and from its search hits whichever client or daemon task moved it (PERSO-286); a settled op the server refused announces nothing, since its rollback put the row back.
 A removal is a fact about a moment and is never merged with anything, in either direction, including another removal of the same resource.
+
+`list.patch` says which rows of one mailbox a user action changed, with a payload of `{account, mailbox, total, ops}` (`mp_protocol::listing::ListPatch`), for a client holding windows of `message.list_window`.
+`mailbox` is the mailbox's store key, as a window answer echoes it, and `total` is how many messages it holds after the change, as a window's `total`.
+`ops` is a list applied in order, each an object tagged by `op` (`ListPatchOp`):
+
+- `{"op": "insert", "row": ListRow}` is a row that joined the mailbox, a whole window row with its `ord`; a client holding the gap that `ord` falls in places it there, and one holding the row already treats it as an update.
+- `{"op": "update", "row": ListRow}` is a row that changed in place, sent whole; a client replaces the row with the same `id`, and one not holding it does nothing.
+- `{"op": "remove", "id": i64, "ord": [i64, i64]}` is a row that left the mailbox: `id` names the row a client holds, and `ord` is the place it had, for a client that holds the gap but not the row (a removal above its window shifts its `position`); a client not holding it does nothing.
+- `{"op": "reset"}`, alone in `ops`, says the change was too large to list: a client reads its windows of the mailbox again. It is sent when the ops would pass 200 rows (`mp_protocol::listing::LIST_PATCH_MAX_OPS`) or 64 kB of serialised ops (`LIST_PATCH_MAX_BYTES`).
+
+The daemon publishes it after the store committed the change and after the action's `state.remove` events and its `state.invalidate` of the destination's listing; the counts' `state.invalidate` may come before or after it. A client that ignores the kind hears exactly what it heard before: `message.set_read` and `message.set_flag` publish an `update` in the row's mailbox, `message.delete` a `remove`, `message.move` and `message.archive` a `remove` patch for the source mailbox then an `insert` patch for the destination, and `sender.block` the same pair per account for the Inbox rows it moved to Junk; an undo is the inverse call and publishes as one.
+A call that is refused, before the commit or by the server on a settle, publishes no patch, since the row is where it was.
+The changes sync brings (new mail, flags and removals from the server, a queued op the server refuses later) and the blocked-senders runner publish no patch yet: they travel only as `state.invalidate` and `state.remove`.
+A window client applies a patch whose `revision` is above its window's `as_of` and drops one at or below it, as for every event ([The windowed listing](#the-windowed-listing)).
+It is a domain event: an overflow discards it and the re-bootstrap the client is asked for reads its windows again. Two patches are never merged, since each is an edit applied in order.
+A client with no window ignores the kind: the TUI and the desktop app do today.
 
 `send.hold_started`, `send.hold_tick`, `send.hold_fired` and `send.hold_cancelled` are the four kinds of the undo-send hold, described below.
 
