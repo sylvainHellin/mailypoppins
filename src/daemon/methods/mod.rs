@@ -324,15 +324,22 @@ fn read_store(name: &str) -> Result<crate::store::pool::Reader, RpcError> {
 /// wait, and a wait on the dispatcher's own thread would stall every other
 /// task of the runtime with it.
 ///
-/// `read` resolves its own paths on the worker, whose thread carries no test
-/// override of the data root (`docs/lessons-learned.md`, "The data-root
-/// override is thread-local"): a fixture that drives a handler through here
-/// installs its overrides on the runtime's threads, as the daemon fixtures
-/// do with `on_thread_start`.
+/// `read` resolves its own paths on the worker. A test's override of the data
+/// root is thread-local (`docs/lessons-learned.md`, "The data-root override
+/// is thread-local"), so a unit test build carries the calling thread's onto
+/// the worker for the read's run; the daemon has none to carry.
 async fn read_off_thread<T: Send + 'static>(
     method: &str,
     read: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
 ) -> Result<T, RpcError> {
+    #[cfg(test)]
+    let read = {
+        let root = crate::config::test_env::data_dir();
+        move || {
+            let _root = root.map(crate::config::test_env::DataDirOverride::set);
+            read()
+        }
+    };
     tokio::task::spawn_blocking(read)
         .await
         .map_err(|e| internal(format!("the {method} worker did not finish: {e}")))?
