@@ -4234,3 +4234,10 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A probe that waits for quiet after an event scores a deferred or dropped effect as 0 ms. The change-event probe flips a row's `seen` flag in the fixture and ends at the frame where the row and the sidebar's unread count show it; a timeout fails the run.
 - Playwright's headless Chromium needs `--no-sandbox` on the home server, and `perf_event_paranoid=4` there blocks instruction counters, so CPU time comes from CDP `Performance.getMetrics`.
 - Under heavy load, UI tests in `clients/desktop` time out at the default 20 s; `pnpm vitest run --testTimeout=120000` separates a load timeout from a real failure.
+
+## Promoting a conflict copy without losing a save made during the promotion (2026-12-10, PERSO-395)
+
+- A check-then-unlink loses whatever an editor saves between the last check and the unlink, however often the check is repeated. `promote()` takes the copy aside with a rename to `.<name>.mp-promoting` first, hashes the file it now holds alone, and puts it back with a hard link when the hash moved; an editor's save after the rename lands in a new file at the old name, which the next scan folds into a conflict copy of the promoted draft.
+- A test of a race window needs its hook inside the window. The first test saved through a hook that fired before the rename, where the old code's first check already caught the save, so it passed on the old logic too; only a second seam after the take, ported into the old code for one run (`the save is lost: ["Local text"]`), showed the window closed.
+- A file a crash leaves taken aside is the user's text: the reconcile's start puts it back when the name is free, keeps it as a conflict copy when another file holds the name, and drops it only when that file has the same bytes.
+- Lineage that has to survive a store rebuild lives in the draft's frontmatter (`replaces:`), not in the store; it travels in the carrier on IMAP and Graph and is never written into the sent message.
