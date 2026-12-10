@@ -19,7 +19,9 @@ account: string,
  */
 mailbox: string,
 /**
- * How many messages the mailbox holds after the change.
+ * How many messages the mailbox holds after the change, unfiltered:
+ * the `total` of a `message.list_window` answer with no filter.
+ * Required: a payload without it is not a patch.
  */
 total: number,
 /**

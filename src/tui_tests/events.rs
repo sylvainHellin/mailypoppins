@@ -422,7 +422,8 @@ fn a_kind_the_tui_does_not_read_is_ignored() {
 /// `list.patch` names rows the TUI holds but no TUI surface applies it yet:
 /// it is ignored like any kind the TUI does not read, with no reload, no row
 /// change and no status line, while the `state.*` events of the same action
-/// keep driving the list.
+/// keep driving the list. An op of a kind this build does not know, from a
+/// later daemon, changes none of that.
 #[test]
 fn list_patch_is_a_kind_the_tui_ignores() {
     let fixture = Fixture::new();
@@ -440,7 +441,11 @@ fn list_patch_is_a_kind_the_tui_ignores() {
             "account": "work",
             "mailbox": "inbox",
             "total": 0,
-            "ops": [{"op": "remove", "id": 1, "ord": [1_700_000_000, 1]}, {"op": "reset"}],
+            "ops": [
+                {"op": "remove", "id": 1, "ord": [1_700_000_000, 1]},
+                {"op": "move", "id": 2, "to": "archive"},
+                {"op": "reset"},
+            ],
         }),
     ));
 

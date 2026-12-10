@@ -4,4 +4,4 @@ import type { ListRow } from "./ListRow";
 /**
  * One change of a [`ListPatch`].
  */
-export type ListPatchOp = { "op": "insert", row: ListRow, } | { "op": "update", row: ListRow, } | { "op": "remove", id: number, ord: [number, number], } | { "op": "reset" };
+export type ListPatchOp = { "op": "insert", row: ListRow, } | { "op": "update", row: ListRow, } | { "op": "remove", id: number, ord: [number, number], } | { "op": "reset" } | { "op": "unknown" };

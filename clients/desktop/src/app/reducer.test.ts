@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionTargets, progressAction, reducer, type Action } from "@/app/reducer";
+import { actionTargets, listPatchOf, progressAction, reducer, type Action } from "@/app/reducer";
 import { runAction } from "@/app/actions";
 import { ACTIVITY_CAP } from "@/app/pending";
 import { ACCOUNT_NOT_READY, accountExpanded, isStale, listKey, refusedWhileOpening, type AppState } from "@/app/state";
@@ -235,7 +235,7 @@ describe("the reducer", () => {
       account: "work",
       mailbox: "inbox",
       total: 3,
-      ops: [{ op: "remove", id: 1001, ord: 0 }, { op: "reset" }],
+      ops: [{ op: "remove", id: 1001, ord: [1_700_000_000, 1001] }, { op: "move", id: 1002, to: "archive" }, { op: "reset" }],
     };
     const next = run(s, { type: "gui_event", event: { type: "event", event: { instance_id: "fixture-instance-1", revision: 101, kind: "list.patch", payload } } });
     // The reader cache, the activity log and the list are the same objects: nothing dropped, logged or marked stale.
@@ -243,6 +243,27 @@ describe("the reducer", () => {
     expect(next.readerCache).toBe(s.readerCache);
     expect(next.activityLog).toBe(s.activityLog);
     expect(isStale(next.messages)).toBe(false);
+  });
+
+  describe("listPatchOf, the list.patch decoder", () => {
+    const patch = (ops: unknown[], extra: Record<string, unknown> = {}) => ({ account: "work", mailbox: "inbox", total: 3, ops, ...extra });
+
+    it("keeps an op it knows and decodes one it does not as unknown, which a client applies as a reset", () => {
+      const remove = { op: "remove", id: 9, ord: [1_700_000_000, 9] };
+      expect(listPatchOf(patch([remove, { op: "move", id: 3, to: "archive" }, { op: "reset" }]))).toEqual(
+        patch([remove, { op: "unknown" }, { op: "reset" }]),
+      );
+    });
+
+    it("decodes an op of a known kind whose fields are not its own as unknown", () => {
+      expect(listPatchOf(patch([{ op: "remove", id: 9, ord: 0 }, { op: "insert" }]))?.ops).toEqual([{ op: "unknown" }, { op: "unknown" }]);
+    });
+
+    it("refuses a payload without total, rather than reading a mailbox of 0 messages", () => {
+      const { total: _, ...untotalled } = patch([{ op: "reset" }]);
+      expect(listPatchOf(untotalled)).toBeNull();
+      expect(listPatchOf(null)).toBeNull();
+    });
   });
 
   describe("the default account from list_accounts", () => {

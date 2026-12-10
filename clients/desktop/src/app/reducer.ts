@@ -162,6 +162,7 @@ import {
   staleOutbox,
 } from "@/app/outbox";
 import type { CalendarInfo, CalendarReminder, MessageListRow, OutboxListing } from "@/protocol/types";
+import type { ListPatch, ListPatchOp } from "@/protocol/generated";
 import { openReminderEvent, reminderDecided, reminderFired, remindersFailed, remindersLoaded, staleReminders } from "@/app/reminders";
 import {
   calendarFailed,
@@ -1486,6 +1487,37 @@ export function progressAction(payload: unknown): Extract<Action, { type: "opera
   const total = typeof p.total === "number" ? p.total : null;
   const message = typeof p.message === "string" ? p.message : null;
   return { type: "operation_progress", operation_id: p.operation_id, progress: { phase: p.phase, done: p.done, total, message } };
+}
+
+/** An `ord`, the pair of integers a row sorts by, or false. */
+function isOrd(ord: unknown): ord is [number, number] {
+  return Array.isArray(ord) && ord.length === 2 && ord.every((n) => Number.isInteger(n));
+}
+
+/** One `list.patch` op as the typed one, or `unknown` for an op of a kind this build does not know or whose fields are not its kind's. */
+function listPatchOp(raw: unknown): ListPatchOp {
+  const op = raw as { op?: unknown; row?: { id?: unknown; ord?: unknown } | null; id?: unknown; ord?: unknown } | null;
+  switch (op?.op) {
+    case "insert":
+    case "update":
+      return op.row && Number.isInteger(op.row.id) && isOrd(op.row.ord) ? (op as ListPatchOp) : { op: "unknown" };
+    case "remove":
+      return Number.isInteger(op.id) && isOrd(op.ord) ? { op: "remove", id: op.id as number, ord: op.ord as [number, number] } : { op: "unknown" };
+    case "reset":
+      return { op: "reset" };
+    default:
+      return { op: "unknown" };
+  }
+}
+
+/**
+ * A `list.patch` payload as the typed patch, or null when it is not one (no `total` among them). An op this build does not know
+ * decodes as `unknown`, which a client applies as a `reset`: a later daemon's new op never makes it refuse the whole patch.
+ */
+export function listPatchOf(payload: unknown): ListPatch | null {
+  const p = payload as { account?: unknown; mailbox?: unknown; total?: unknown; ops?: unknown } | null;
+  if (!p || typeof p.account !== "string" || typeof p.mailbox !== "string" || !Number.isInteger(p.total) || !Array.isArray(p.ops)) return null;
+  return { account: p.account, mailbox: p.mailbox, total: p.total as number, ops: p.ops.map(listPatchOp) };
 }
 
 /** The operation ended: its last report goes. */

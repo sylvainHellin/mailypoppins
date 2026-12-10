@@ -289,8 +289,9 @@ pub struct ListPatch {
     pub account: String,
     /// The mailbox id, as `message.list_window` answers it.
     pub mailbox: String,
-    /// How many messages the mailbox holds after the change.
-    #[serde(default)]
+    /// How many messages the mailbox holds after the change, unfiltered:
+    /// the `total` of a `message.list_window` answer with no filter.
+    /// Required: a payload without it is not a patch.
     pub total: u64,
     /// What changed, in order.
     #[serde(default)]
@@ -313,6 +314,11 @@ pub enum ListPatchOp {
     Remove { id: i64, ord: [i64; 2] },
     /// More changed than a patch carries: the client reads its window again.
     Reset,
+    /// An op this build does not know, from a later daemon: the client
+    /// applies it as [`ListPatchOp::Reset`], so one new kind of op never
+    /// makes it refuse the whole patch. The daemon never sends it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The end of a mailbox a `message.list_window` anchor names.
@@ -1632,6 +1638,47 @@ mod tests {
             serde_json::from_value::<Vec<ListPatchOp>>(value).unwrap(),
             ops
         );
+    }
+
+    /// An op a client does not know (a later daemon's) does not make it
+    /// refuse the whole patch: it decodes as [`ListPatchOp::Unknown`], which
+    /// a client applies as a `reset`, and the ops around it as they are.
+    #[test]
+    fn list_patch_with_an_op_it_does_not_know_still_decodes() {
+        let patch: ListPatch = serde_json::from_value(json!({
+            "account": "work",
+            "mailbox": "inbox",
+            "total": 3,
+            "ops": [
+                {"op": "remove", "id": 9, "ord": [1_700_000_000, 9]},
+                {"op": "move", "id": 3, "to": "archive", "ord": [1, 3]},
+                {"op": "reset"},
+            ],
+        }))
+        .expect("a patch with an unknown op decodes");
+        assert_eq!(
+            patch.ops,
+            vec![
+                ListPatchOp::Remove {
+                    id: 9,
+                    ord: [1_700_000_000, 9],
+                },
+                ListPatchOp::Unknown,
+                ListPatchOp::Reset,
+            ]
+        );
+    }
+
+    /// `total` is part of every patch: one without it is not a patch, rather
+    /// than a mailbox of 0 messages.
+    #[test]
+    fn list_patch_without_total_does_not_decode() {
+        let missing = serde_json::from_value::<ListPatch>(json!({
+            "account": "work",
+            "mailbox": "inbox",
+            "ops": [{"op": "reset"}],
+        }));
+        assert!(missing.is_err(), "{missing:?}");
     }
 
     /// `ord[0]` spelled as `message.list` spells `date_sort`: the UTC
