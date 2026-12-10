@@ -16,10 +16,10 @@ import {
   StarOff,
   Trash2,
 } from "lucide-react";
-import { memo, useLayoutEffect, useRef, type RefObject } from "react";
+import { memo, useCallback, useLayoutEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { copyFromMessage } from "@/app/interop";
+import { lazyView } from "@/components/shell/lazy";
+import { copyFromMessage, type CopyWhat } from "@/app/interop";
 import { openMessageTarget, runMutation, type MutationActionId } from "@/app/actions";
 import * as compose from "@/app/compose";
 import { exportMessage, openHtml } from "@/app/attachments";
@@ -47,11 +47,13 @@ import type { MessageMeta } from "@/lib/gui-types";
  */
 export const ReaderToolbar = memo(function ReaderToolbar({ meta }: { meta: MessageMeta }) {
   const busy = useAppSelector(targetBusy, Object.is);
+  const dispatch = useDispatch();
   // The headers the Copy menu copies from: the ones shown, read when it runs.
   const shown = useRef(meta);
   useLayoutEffect(() => {
     shown.current = meta;
   });
+  const onCopy = useCallback((what: CopyWhat) => copyFromMessage(shown.current, what, dispatch), [dispatch]);
   const read = meta.flags.includes("read");
   const flagged = meta.flags.includes("flagged");
   return (
@@ -66,7 +68,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ meta }: { meta: Messa
       <ReadButton read={read} />
       <TailActions />
       <ModeGroup />
-      <CopyMenu meta={shown} />
+      <CopyMenu onCopy={onCopy} />
     </div>
   );
 });
@@ -194,20 +196,19 @@ const ModeGroup = memo(function ModeGroup() {
   );
 });
 
-const CopyMenu = memo(function CopyMenu({ meta }: { meta: RefObject<MessageMeta> }) {
-  const dispatch = useDispatch();
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button size="sm" variant="ghost" title="Copy from this message" />}>
-        <Copy aria-hidden="true" />
-        Copy
-        <ChevronDown aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto">
-        <DropdownMenuItem onClick={() => copyFromMessage(meta.current, "sender", dispatch)}>Copy sender address</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => copyFromMessage(meta.current, "link", dispatch)}>Copy link (mp://)</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => copyFromMessage(meta.current, "subject", dispatch)}>Copy subject</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-});
+// Until the menu's chunk has loaded, its trigger as the menu draws it: same
+// look, same size, the menu closed.
+const CopyMenuLoading = (
+  <Button size="sm" variant="ghost" title="Copy from this message" data-slot="dropdown-menu-trigger" aria-haspopup="menu" aria-expanded={false}>
+    <Copy aria-hidden="true" />
+    Copy
+    <ChevronDown aria-hidden="true" />
+  </Button>
+);
+
+// The Copy menu is the first screen's only dropdown menu, so it and the menu
+// code wait in the rare views' chunk (rareViews.ts), which the idle preload
+// fetches after the first paint.
+const CopyMenu = memo(
+  lazyView<{ onCopy: (what: CopyWhat) => void }>(() => import("@/components/shell/rareViews").then((m) => m.CopyMenu), CopyMenuLoading, false),
+);
