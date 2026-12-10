@@ -7,7 +7,7 @@
 //! `perfbench run`. What each metric measures is in
 //! `docs/baselines/perf-campaign/README.md`.
 //!
-//! Three subcommands:
+//! Four subcommands:
 //!
 //! - `run` copies each fixture to a scratch root, starts `mp daemon run` on it
 //!   (never the user's daemon: every path is the copy's), measures, stops it,
@@ -15,6 +15,9 @@
 //! - `tui` is the in-process TUI driver `run` spawns as a child, so that
 //!   `App::new` reads the fixture's configuration from the environment the
 //!   way the real TUI does; it prints its metrics as one JSON line.
+//! - `ab` starts an old and a new `mp` daemon, each on its own copy of the
+//!   fixture, times every case on both in alternating order, and reports the
+//!   ratio new/old of each time with a bootstrap interval.
 //! - `compare` prints two result files side by side, sorted by change.
 //!
 //! Every client here speaks the wire itself (NDJSON over the Unix socket), so
@@ -83,6 +86,26 @@ enum Cmd {
         #[arg(long, default_value_t = 50)]
         up: usize,
     },
+    /// Time two `mp` binaries against each other in alternating pairs, each
+    /// daemon on its own copy of the fixture, and report the ratio new/old
+    /// of every time metric with its interval.
+    Ab {
+        /// The `mp` before the change.
+        #[arg(long)]
+        old: PathBuf,
+        /// The `mp` after it.
+        #[arg(long)]
+        new: PathBuf,
+        #[arg(long)]
+        fixtures: PathBuf,
+        #[arg(long)]
+        work: PathBuf,
+        /// The result file to write.
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, value_delimiter = ',', default_value = "5k,50k")]
+        scales: Vec<String>,
+    },
     /// Compare two result files: before, after and the change, sorted by it.
     Compare {
         before: PathBuf,
@@ -113,6 +136,14 @@ fn main() -> Result<()> {
             down,
             up,
         } => tui::main(&socket, count, down, up),
+        Cmd::Ab {
+            old,
+            new,
+            fixtures,
+            work,
+            out,
+            scales,
+        } => ab(&old, &new, &fixtures, &work, &out, &scales),
         Cmd::Compare {
             before,
             after,
@@ -2136,6 +2167,417 @@ mod tui {
 }
 
 // ---------------------------------------------------------------------------
+// The paired A/B mode
+// ---------------------------------------------------------------------------
+
+/// Calls of one reader in one round of [`readers`].
+const READER_CALLS: usize = 10;
+/// Readers at once.
+const READERS: usize = 8;
+/// Rounds of the parallel readers, each a pair.
+const READER_ROUNDS: usize = 16;
+/// Bootstrap resamples per interval.
+const RESAMPLES: usize = 20_000;
+
+/// The samples of one time metric taken in pairs: `old[i]` and `new[i]` ran
+/// back to back, in alternating order.
+struct Paired {
+    name: String,
+    old: Vec<f64>,
+    new: Vec<f64>,
+}
+
+impl Paired {
+    fn new(name: impl Into<String>) -> Paired {
+        Paired {
+            name: name.into(),
+            old: Vec::new(),
+            new: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, old: f64, new: f64) {
+        self.old.push(old);
+        self.new.push(new);
+    }
+}
+
+/// One line of the A/B result: a statistic of a paired metric and its ratio
+/// new/old with the interval.
+#[derive(Serialize)]
+struct AbRow {
+    name: String,
+    scale: String,
+    stat: &'static str,
+    unit: &'static str,
+    n: usize,
+    old: f64,
+    new: f64,
+    ratio: f64,
+    lo: f64,
+    hi: f64,
+    verdict: String,
+}
+
+/// The ratio new/old of a paired metric and its bootstrap interval at
+/// `level`: for `p50` the median of the per-pair ratios, which cancels a
+/// drift both sides felt; for `p95` the ratio of the two 95th percentiles,
+/// its pairs resampled together.
+fn ratio_interval(p: &Paired, stat: &str, level: f64, rng: &mut impl rand::Rng) -> (f64, f64, f64) {
+    let n = p.old.len();
+    let estimate = |idx: &mut dyn Iterator<Item = usize>| -> f64 {
+        if stat == "p50" {
+            let mut r: Vec<f64> = idx.map(|i| p.new[i] / p.old[i]).collect();
+            r.sort_by(f64::total_cmp);
+            percentile(&r, 50.0)
+        } else {
+            let (mut o, mut w): (Vec<f64>, Vec<f64>) = idx.map(|i| (p.old[i], p.new[i])).unzip();
+            o.sort_by(f64::total_cmp);
+            w.sort_by(f64::total_cmp);
+            percentile(&w, 95.0) / percentile(&o, 95.0)
+        }
+    };
+    let point = estimate(&mut (0..n));
+    let mut boot: Vec<f64> = (0..RESAMPLES)
+        .map(|_| estimate(&mut (0..n).map(|_| rng.gen_range(0..n))))
+        .collect();
+    boot.sort_by(f64::total_cmp);
+    let tail = (1.0 - level) / 2.0 * 100.0;
+    (
+        point,
+        percentile(&boot, tail),
+        percentile(&boot, 100.0 - tail),
+    )
+}
+
+/// "faster by x%, interval y to z", "slower by ...", or "no difference
+/// shown" when the interval holds 1.
+fn verdict(ratio: f64, lo: f64, hi: f64) -> String {
+    let pct = |r: f64| (r - 1.0).abs() * 100.0;
+    if hi < 1.0 {
+        format!(
+            "faster by {:.1}%, interval {:.1} to {:.1}%",
+            pct(ratio),
+            pct(hi),
+            pct(lo)
+        )
+    } else if lo > 1.0 {
+        format!(
+            "slower by {:.1}%, interval {:.1} to {:.1}%",
+            pct(ratio),
+            pct(lo),
+            pct(hi)
+        )
+    } else {
+        "no difference shown".to_string()
+    }
+}
+
+/// The open file descriptors of a process.
+fn fds(pid: u32) -> Result<f64> {
+    Ok(std::fs::read_dir(format!("/proc/{pid}/fd"))?.count() as f64)
+}
+
+/// One side of the A/B: a daemon on its own copy of the fixture.
+struct Side {
+    mp: PathBuf,
+    paths: Paths,
+    daemon: Daemon,
+    wire: Wire,
+    fds: f64,
+}
+
+impl Side {
+    fn start(mp: &Path, source: &Path, root: &Path) -> Result<Side> {
+        let paths = prepare(source, root)?;
+        let (daemon, wire) = start(mp, &paths)?;
+        let fds = fds(daemon.child.id())?;
+        Ok(Side {
+            mp: mp.to_path_buf(),
+            paths,
+            daemon,
+            wire,
+            fds,
+        })
+    }
+}
+
+/// Run `f` on both sides, old first on even `turn`s and new first on odd
+/// ones, and return (old, new).
+fn both<T>(
+    turn: usize,
+    sides: &mut [Side; 2],
+    mut f: impl FnMut(&mut Side) -> Result<T>,
+) -> Result<(T, T)> {
+    let [old, new] = sides;
+    if turn.is_multiple_of(2) {
+        let a = f(old)?;
+        Ok((a, f(new)?))
+    } else {
+        let b = f(new)?;
+        Ok((f(old)?, b))
+    }
+}
+
+/// [`READERS`] connections reading at once, [`READER_CALLS`] calls each,
+/// alternating the two reads of [`writer_reads`]: every call's latency.
+fn readers(paths: &Paths) -> Result<Vec<f64>> {
+    let threads: Vec<_> = (0..READERS)
+        .map(|t| {
+            let paths = paths.clone();
+            std::thread::spawn(move || -> Result<Vec<f64>> {
+                let mut wire = Wire::open(&paths.socket(), &paths)?;
+                let reads = writer_reads();
+                let mut took = Vec::with_capacity(READER_CALLS);
+                for i in 0..READER_CALLS {
+                    let (label, method, params) = &reads[(t + i) % reads.len()];
+                    let a = wire.call(method, params.clone())?;
+                    if let Err(e) = a.result {
+                        bail!("{label} refused: {e}");
+                    }
+                    took.push(ms(a.elapsed));
+                }
+                Ok(took)
+            })
+        })
+        .collect();
+    let mut all = Vec::new();
+    for t in threads {
+        all.extend(t.join().map_err(|_| anyhow!("a reader panicked"))??);
+    }
+    Ok(all)
+}
+
+/// Every daemon method, CLI command, read under a writer and parallel read
+/// of [`run`], timed on two daemons at once (`old` and `new`, each on its
+/// own copy of the fixture) in alternating pairs, and reported as the ratio
+/// new/old with a bootstrap interval. The intervals of one run hold
+/// together at 95% (each at 1 - 0.05/k for k intervals), so a run of a
+/// binary against itself shows no difference anywhere 19 times in 20.
+fn ab(
+    old: &Path,
+    new: &Path,
+    fixtures: &Path,
+    work: &Path,
+    out: &Path,
+    scales: &[String],
+) -> Result<()> {
+    use rand::SeedableRng;
+    let began = Instant::now();
+    let mut found: Vec<(String, Vec<Paired>, [f64; 2])> = Vec::new();
+    for scale in scales {
+        let source = fixtures.join(scale);
+        if !source.join("config").join("config.toml").exists() {
+            bail!("no fixture at {}", source.display());
+        }
+        let phase = |label: &str| {
+            let at = began.elapsed().as_secs_f64();
+            eprintln!("[perfbench ab] {at:>6.1}s {scale}: {label}");
+        };
+        phase("mirror the fixture twice, start both daemons");
+        let mut sides = [
+            Side::start(old, &source, &work.join(scale))?,
+            Side::start(new, &source, &work.join(format!("{scale}-b")))?,
+        ];
+        let mut paired = Vec::new();
+
+        phase("daemon methods");
+        let mut cases = [method_cases(), method_cases()];
+        let mut runs = Vec::new();
+        for i in 0..cases[0].len() {
+            let [a, b] = &mut cases;
+            let (wa, _) = a[i].hit(&mut sides[0].wire)?;
+            let (wb, _) = b[i].hit(&mut sides[1].wire)?;
+            let n = runs_for(wa.max(wb));
+            (a[i].runs, b[i].runs) = (n, n);
+            runs.push(n);
+        }
+        let mut latency: Vec<Paired> = cases[0]
+            .iter()
+            .map(|c| Paired::new(format!("daemon.{}.latency", c.label)))
+            .collect();
+        let mut ttfc: Vec<Paired> = cases[0]
+            .iter()
+            .map(|c| Paired::new(format!("daemon.{}.ttfc", c.label)))
+            .collect();
+        let rounds = runs.iter().copied().max().unwrap_or(0);
+        for round in 0..rounds {
+            for i in 0..runs.len() {
+                if !cases[0][i].runs_in(round, rounds) {
+                    continue;
+                }
+                let [ca, cb] = &mut cases;
+                let (ca, cb) = (&mut ca[i], &mut cb[i]);
+                let [sa, sb] = &mut sides;
+                let ((ta, fa), (tb, fb)) = if (round + i) % 2 == 0 {
+                    let a = ca.hit(&mut sa.wire)?;
+                    (a, cb.hit(&mut sb.wire)?)
+                } else {
+                    let b = cb.hit(&mut sb.wire)?;
+                    (ca.hit(&mut sa.wire)?, b)
+                };
+                latency[i].push(ta, tb);
+                if let (Some(fa), Some(fb)) = (fa, fb) {
+                    ttfc[i].push(fa, fb);
+                }
+            }
+        }
+        paired.extend(latency);
+        paired.extend(ttfc.into_iter().filter(|p| !p.old.is_empty()));
+
+        phase("cli");
+        let commands = cli_commands();
+        let mut wall: Vec<Paired> = commands
+            .iter()
+            .map(|(label, _)| Paired::new(format!("cli.{label}.wall")))
+            .collect();
+        for (_, args) in &commands {
+            for side in &sides {
+                invoke(&side.mp, &side.paths, args, true)?;
+            }
+        }
+        for run in 0..CLI_RUNS {
+            for (i, (_, args)) in commands.iter().enumerate() {
+                let (a, b) = both(run + i, &mut sides, |s| {
+                    invoke(&s.mp, &s.paths, args, false).map(ms)
+                })?;
+                wall[i].push(a, b);
+            }
+        }
+        paired.extend(wall);
+
+        phase("parallel readers");
+        let (mut p50, mut p95) = (
+            Paired::new(format!("readers{READERS}.p50")),
+            Paired::new(format!("readers{READERS}.p95")),
+        );
+        for round in 0..READER_ROUNDS {
+            let (a, b) = both(round, &mut sides, |s| readers(&s.paths))?;
+            let stat = |mut v: Vec<f64>, q: f64| {
+                v.sort_by(f64::total_cmp);
+                percentile(&v, q)
+            };
+            p50.push(stat(a.clone(), 50.0), stat(b.clone(), 50.0));
+            p95.push(stat(a, 95.0), stat(b, 95.0));
+        }
+        paired.extend([p50, p95]);
+
+        phase("reads under a writer");
+        let ingest = [
+            Ingest::start(&sides[0].paths)?,
+            Ingest::start(&sides[1].paths)?,
+        ];
+        let reads = writer_reads();
+        let mut under: Vec<Paired> = reads
+            .iter()
+            .map(|(label, _, _)| Paired::new(format!("writer.{label}.latency")))
+            .collect();
+        for round in 0..WARM_RUNS {
+            for (i, (label, method, params)) in reads.iter().enumerate() {
+                let (a, b) = both(round + i, &mut sides, |s| {
+                    let a = s.wire.call(method, params.clone())?;
+                    if let Err(e) = a.result {
+                        bail!("{label} under a writer refused: {e}");
+                    }
+                    Ok(ms(a.elapsed))
+                })?;
+                under[i].push(a, b);
+            }
+        }
+        for i in ingest {
+            i.finish()?;
+        }
+        paired.extend(under);
+
+        let mut fd_delta = [0.0; 2];
+        for (delta, side) in fd_delta.iter_mut().zip(&sides) {
+            *delta = fds(side.daemon.child.id())? - side.fds;
+        }
+        for side in sides {
+            drop(side.wire);
+            side.daemon.stop()?;
+        }
+        found.push((scale.clone(), paired, fd_delta));
+    }
+
+    // Every interval of the run together at 95%.
+    let k: usize = found.iter().map(|(_, p, _)| 2 * p.len()).sum();
+    let level = 1.0 - 0.05 / k.max(1) as f64;
+    let mut rng = rand::rngs::StdRng::seed_from_u64(0x5eed);
+    let mut rows = Vec::new();
+    for (scale, paired, _) in &found {
+        for p in paired {
+            for stat in ["p50", "p95"] {
+                let q = if stat == "p50" { 50.0 } else { 95.0 };
+                let sorted = |v: &[f64]| {
+                    let mut v = v.to_vec();
+                    v.sort_by(f64::total_cmp);
+                    percentile(&v, q)
+                };
+                let (ratio, lo, hi) = ratio_interval(p, stat, level, &mut rng);
+                rows.push(AbRow {
+                    name: p.name.clone(),
+                    scale: scale.clone(),
+                    stat,
+                    unit: "ms",
+                    n: p.old.len(),
+                    old: round(sorted(&p.old)),
+                    new: round(sorted(&p.new)),
+                    ratio: round(ratio),
+                    lo: round(lo),
+                    hi: round(hi),
+                    verdict: verdict(ratio, lo, hi),
+                });
+            }
+        }
+    }
+    let shown = rows
+        .iter()
+        .filter(|r| r.verdict != "no difference shown")
+        .count();
+    println!(
+        "{:<44} {:>5} {:>4} {:>10} {:>10} {:>7}  verdict",
+        "metric", "scale", "stat", "old", "new", "ratio"
+    );
+    for r in &rows {
+        println!(
+            "{:<44} {:>5} {:>4} {:>10.3} {:>10.3} {:>7.3}  {}",
+            r.name, r.scale, r.stat, r.old, r.new, r.ratio, r.verdict
+        );
+    }
+    let fd_deltas: Vec<Value> = found
+        .iter()
+        .map(|(scale, _, [o, n])| json!({"scale": scale, "old": o, "new": n}))
+        .collect();
+    for d in &fd_deltas {
+        println!(
+            "daemon fds opened over the run, {}: old {}, new {}",
+            d["scale"], d["old"], d["new"]
+        );
+    }
+    println!(
+        "{shown} of {} intervals show a difference (each at {:.4}%, together at 95%)",
+        rows.len(),
+        level * 100.0
+    );
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let meta = json!({
+        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "old": old, "new": new, "scales": scales, "level": level,
+        "resamples": RESAMPLES,
+        "duration_s": round(began.elapsed().as_secs_f64()),
+    });
+    std::fs::write(
+        out,
+        serde_json::to_vec_pretty(&json!({"meta": meta, "rows": rows, "fd_delta": fd_deltas}))?,
+    )?;
+    eprintln!("[perfbench ab] {} rows in {}", rows.len(), out.display());
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Compare
 // ---------------------------------------------------------------------------
 
@@ -2149,7 +2591,7 @@ struct ResultFile {
 fn change(old: Option<f64>, new: Option<f64>) -> f64 {
     match (old, new) {
         (Some(o), Some(n)) if o == n => 0.0,
-        (Some(o), Some(n)) if o == 0.0 => f64::INFINITY.copysign(n),
+        (Some(0.0), Some(n)) => f64::INFINITY.copysign(n),
         (Some(o), Some(n)) => (n - o) / o.abs() * 100.0,
         _ => f64::NAN,
     }
@@ -2281,6 +2723,30 @@ mod tests {
         assert_eq!(change(Some(0.0), Some(0.0)), 0.0);
         assert_eq!(change(Some(4.0), Some(5.0)), 25.0);
         assert!(change(None, Some(5.0)).is_nan());
+    }
+
+    /// The paired interval finds a 20% slowdown in noisy samples, and finds
+    /// none when both sides draw from the same noise.
+    #[test]
+    fn the_ratio_interval_finds_a_slowdown_and_only_that() {
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+        let (mut same, mut slower) = (Paired::new("same"), Paired::new("slower"));
+        for _ in 0..50 {
+            let load = rng.gen_range(1.0..3.0);
+            let draw = |rng: &mut rand::rngs::StdRng| 10.0 * load * rng.gen_range(0.9..1.1);
+            let (a, b, c) = (draw(&mut rng), draw(&mut rng), draw(&mut rng));
+            same.push(a, b);
+            slower.push(a, 1.2 * c);
+        }
+        let level = 1.0 - 0.05 / 4.0;
+        for stat in ["p50", "p95"] {
+            let (_, lo, hi) = ratio_interval(&same, stat, level, &mut rng);
+            assert!(lo < 1.0 && hi > 1.0, "same {stat}: {lo} to {hi}");
+            let (ratio, lo, hi) = ratio_interval(&slower, stat, level, &mut rng);
+            assert!(lo > 1.0, "slower {stat}: {lo} to {hi}");
+            assert!(verdict(ratio, lo, hi).starts_with("slower by"));
+        }
     }
 
     /// `sync_file` leaves `dst` equal to `src` whatever it held before:
