@@ -1673,6 +1673,42 @@ mod tests {
         assert!(detail.contains("the archive folder 'Archive'"), "{detail}");
     }
 
+    /// A serving account's health check reads its stored listing from the
+    /// read pool, and `diagnostic.health` waits for a busy pool on the
+    /// blocking pool as the message reads do, leaving the runtime's thread
+    /// to the other requests.
+    #[test]
+    fn a_health_report_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::methods::pooled;
+        let (ran, answer) = pooled::while_busy(|| async {
+            let state = state_with_one_account("alice");
+            let quiet: super::super::runtime::account::DrainHook =
+                Arc::new(|_ctx| futures::FutureExt::boxed(async { String::new() }));
+            let hooks = super::super::runtime::account::TickHooks {
+                outbox: Arc::clone(&quiet),
+                mutations: quiet,
+                body: Arc::new(|_ctx| futures::FutureExt::boxed(async { Ok(()) })),
+            };
+            // The runtime's own pool sits in a directory of its own, so the
+            // check borrows from the busy pool over `alice`'s store.
+            let lock_dir = tempfile::tempdir().unwrap();
+            let cfg = crate::config::AccountConfig {
+                name: "alice".to_string(),
+                ..Default::default()
+            };
+            let runtime =
+                AccountRuntime::start_at_with_hooks(lock_dir.path(), cfg, 1, hooks).unwrap();
+            state.runtimes.insert(Arc::new(runtime));
+            assert_eq!(state.runtimes.health_of("alice"), RuntimeHealth::Ready);
+            super::super::methods::diagnostic::health(Arc::clone(&state.diagnostics), 1).await
+        });
+        assert!(
+            ran,
+            "diagnostic.health held the runtime's thread while it waited"
+        );
+        assert!(answer.is_ok(), "a busy pool only skips the listing check");
+    }
+
     /// A tick whose body fails, so the commit path is exercised without an
     /// IMAP server: the hooks are injected, and the failure is what makes the
     /// committed severity distinguishable from a default.

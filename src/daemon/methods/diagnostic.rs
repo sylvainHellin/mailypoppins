@@ -122,7 +122,8 @@ impl Method for DiagnosticMethod {
             match self.spec.name {
                 "diagnostic.health" => {
                     only_params("diagnostic.health", &params, &[])?;
-                    Ok(Outcome::query(self.diagnostics.health(ctx.protocol)))
+                    let report = health(Arc::clone(&self.diagnostics), ctx.protocol).await?;
+                    Ok(Outcome::query(report))
                 }
                 "diagnostic.log_path" => {
                     only_params("diagnostic.log_path", &params, &[])?;
@@ -165,6 +166,20 @@ impl Method for DiagnosticMethod {
             }
         })
     }
+}
+
+/// The `diagnostic.health` report. A serving account's check reads its
+/// stored listing from the read pool, so the report is built on the
+/// blocking pool, where waiting for a busy pool holds no runtime thread.
+pub(crate) async fn health(
+    diagnostics: Arc<Diagnostics>,
+    protocol: u32,
+) -> Result<Value, RpcError> {
+    super::read_off_thread(
+        "diagnostic.health",
+        move || Ok(diagnostics.health(protocol)),
+    )
+    .await
 }
 
 /// Validate one `diagnostic.logs` call.
