@@ -105,9 +105,10 @@ async fn call(conn: &mut Connection, method: &str, params: Value, deadline: Inst
 }
 
 /// Quick sync ticks of alpha, one after the other, until one settles the
-/// way `wanted` accepts: its terminal `operation.status`. A tick that never
+/// way `wanted` accepts: its terminal `operation.status`, and those of the
+/// ticks before it, which settled some other way. A tick that never
 /// settles by [`NEVER`] is the wedge, and fails the test.
-fn quick_ticks_until(root: &Path, wanted: impl Fn(&Value) -> bool) -> Value {
+fn quick_ticks_until(root: &Path, wanted: impl Fn(&Value) -> bool) -> (Value, Vec<Value>) {
     let deadline = Instant::now() + NEVER;
     block_on(async {
         let mut conn = client(root).await;
@@ -145,7 +146,7 @@ fn quick_ticks_until(root: &Path, wanted: impl Fn(&Value) -> bool) -> Value {
                 tokio::time::sleep(TICK).await;
             };
             if wanted(&status) {
-                return status;
+                return (status, seen);
             }
             seen.push(status);
             assert!(
@@ -174,7 +175,7 @@ fn a_sync_against_a_silent_server_fails_and_the_next_one_goes_through() {
     let tmp = TempDir::new().unwrap();
     let daemon = daemon_on(&server, tmp.path(), "1500");
 
-    let failed = quick_ticks_until(tmp.path(), |status| status["state"] == json!("failed"));
+    let (failed, _) = quick_ticks_until(tmp.path(), |status| status["state"] == json!("failed"));
     assert!(server.silences() > 0, "the server fell silent");
     assert!(
         failed.to_string().contains("went silent"),
@@ -183,7 +184,8 @@ fn a_sync_against_a_silent_server_fails_and_the_next_one_goes_through() {
 
     server.fall_silent(None);
     let fetches_before = fetches(&server);
-    let answered = quick_ticks_until(tmp.path(), |status| status["state"] == json!("succeeded"));
+    let (answered, _) =
+        quick_ticks_until(tmp.path(), |status| status["state"] == json!("succeeded"));
     assert!(
         fetches(&server) > fetches_before,
         "the tick after the silence fetched from the server: {answered}"
@@ -194,7 +196,10 @@ fn a_sync_against_a_silent_server_fails_and_the_next_one_goes_through() {
 /// A server that falls silent halfway through a message's body fails the
 /// tick, not only the mailbox's body pass: the connection is dead, so the
 /// mail pass ends there and the daemon hangs it up, and the next tick
-/// ingests the message over a live connection.
+/// ingests the message over a live connection. One that reused the dead
+/// connection would write into it and fail, so no tick may fail between
+/// the silence lifting and the ingest, and no byte may reach a silent
+/// connection.
 #[test]
 fn a_body_fetch_that_goes_silent_fails_the_tick_and_the_next_one_ingests() {
     let server = RejectingImapServer::start_with(LoginPolicy::Accept);
@@ -212,7 +217,7 @@ fn a_body_fetch_that_goes_silent_fails_the_tick_and_the_next_one_ingests() {
     let tmp = TempDir::new().unwrap();
     let daemon = daemon_on(&server, tmp.path(), "1500");
 
-    let first = quick_ticks_until(tmp.path(), |status| {
+    let (first, _) = quick_ticks_until(tmp.path(), |status| {
         status["result"]["blocked"] != json!(true)
     });
     assert!(
@@ -230,10 +235,23 @@ fn a_body_fetch_that_goes_silent_fails_the_tick_and_the_next_one_ingests() {
     );
 
     server.fall_silent(None);
-    let answered = quick_ticks_until(tmp.path(), |status| {
+    let (answered, before) = quick_ticks_until(tmp.path(), |status| {
         status["state"] == json!("succeeded") && status["result"]["blocked"] != json!(true)
     });
+    let failed: Vec<&Value> = before
+        .iter()
+        .filter(|status| status["state"] != json!("succeeded"))
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "no tick after the silence failed before one ingested: {failed:?}"
+    );
     assert_silent_connections_hung_up(&server);
+    assert_eq!(
+        server.written_after_silence(),
+        0,
+        "the daemon sent nothing over a connection that went silent"
+    );
     assert!(
         answered["result"]["outcome"]["saved"] == json!(1),
         "the tick after the silence ingested the message: {answered}"
@@ -242,10 +260,12 @@ fn a_body_fetch_that_goes_silent_fails_the_tick_and_the_next_one_ingests() {
 }
 
 /// Every connection that fell silent is one the daemon hung up, within
-/// [`HANG_UP`]: a dead connection it kept, idle in the pool or anywhere
-/// else, stays open and fails this. The login count cannot tell: the
-/// failed turn's drafts and notes mirror dials a fresh session of its own
-/// after the silence and pools it, and the next tick may borrow that one.
+/// [`HANG_UP`]: a dead connection it still holds, idle in the pool or
+/// anywhere else, stays open and fails this. That says nothing of whether
+/// it used the connection again before hanging up; the ticks and the bytes
+/// written after the silence tell that. The login count cannot stand in:
+/// the failed turn's drafts and notes mirror dials a fresh session of its
+/// own after the silence and pools it, and the next tick may borrow that.
 fn assert_silent_connections_hung_up(server: &RejectingImapServer) {
     let deadline = Instant::now() + HANG_UP;
     while server.silent_hang_ups() < server.silences() && Instant::now() < deadline {

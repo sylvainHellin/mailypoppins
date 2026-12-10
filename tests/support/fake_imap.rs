@@ -349,6 +349,8 @@ struct Shared {
     fell_silent: tokio::sync::Notify,
     /// How many of the connections that fell silent the client hung up.
     silent_hang_ups: AtomicUsize,
+    /// How many bytes the client wrote into connections already silent.
+    written_after_silence: AtomicUsize,
 }
 
 /// Where the server falls silent ([`RejectingImapServer::fall_silent`]): it
@@ -377,7 +379,8 @@ impl Shared {
 }
 
 /// Fall silent on `stream`: count it, then read and drop what the client
-/// sends until it hangs up, answering nothing, and count the hang-up.
+/// sends until it hangs up, answering nothing, and count those bytes and
+/// the hang-up.
 async fn hold_silent(
     stream: &mut (impl futures::io::AsyncRead + Unpin),
     shared: &Shared,
@@ -388,7 +391,9 @@ async fn hold_silent(
     let read = loop {
         match stream.read(&mut sink).await {
             Ok(0) => break Ok(()),
-            Ok(_) => {}
+            Ok(n) => {
+                shared.written_after_silence.fetch_add(n, Ordering::SeqCst);
+            }
             Err(e) => break Err(e),
         }
     };
@@ -490,6 +495,7 @@ impl RejectingImapServer {
             silences: AtomicUsize::new(0),
             fell_silent: tokio::sync::Notify::new(),
             silent_hang_ups: AtomicUsize::new(0),
+            written_after_silence: AtomicUsize::new(0),
         });
         let served = Arc::clone(&shared);
         let acceptor = acceptor();
@@ -722,6 +728,13 @@ impl RejectingImapServer {
     /// it back would.
     pub fn silent_hang_ups(&self) -> usize {
         self.shared.silent_hang_ups.load(Ordering::SeqCst)
+    }
+
+    /// How many bytes the client wrote into connections after they fell
+    /// silent: a client that sends a command over a connection it should
+    /// know is dead, a pooled one it reused say, writes some.
+    pub fn written_after_silence(&self) -> usize {
+        self.shared.written_after_silence.load(Ordering::SeqCst)
     }
 
     /// Offer UIDPLUS (RFC 4315) or not, from the next CAPABILITY on: the
