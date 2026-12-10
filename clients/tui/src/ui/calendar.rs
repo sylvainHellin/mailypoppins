@@ -13,10 +13,14 @@
 //!
 //! The pane holding the cursor is the focused card. Beside the agenda and the
 //! day grid sits the event card, which the `Enter` overlay shows too. On the
-//! wide tier a left column opens with the mini-month of the anchor's month
-//! (`mini_month`), and the week card counts the week's events in its title.
-//! Everything here reads `App::calendar_view` and draws; the model, the days
-//! and the cursor are `app::calendar`'s.
+//! wide tier a left column opens with the mini-month of the anchor's month,
+//! the calendars card and the event card of the event under the cursor
+//! (`cards`), which stands in for the strip under a grid, and the week card
+//! counts the week's events in its title. Everything here reads
+//! `App::calendar_view` and draws; the model, the days and the cursor are
+//! `app::calendar`'s.
+
+mod cards;
 
 use chrono::{Datelike, NaiveDate, Timelike};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -35,7 +39,6 @@ use super::super::app::{
     DayPart, Overlay, Tier, Tz,
 };
 use super::super::{glyphs, theme};
-use super::mini_month::{self, MINI_MONTH_HEIGHT};
 use super::util::{display_width, truncate};
 use super::widgets::{card, card_titled, focus_style, modal_stack_areas, render_modal_shell};
 
@@ -85,21 +88,24 @@ const LEFT_COLUMN_WIDTH: u16 = 24;
 /// Medium- and wide-tier entry point: the agenda owns the left column and
 /// the event card the right one, the way the Mail list and preview do; a
 /// grid spans both, with the event under the cursor in a strip below it.
-/// On the wide tier a 24-cell column with the mini-month comes first, in
-/// every layout, and the rest of the view splits as on the medium tier.
+/// On the wide tier a 24-cell column with the mini-month, the calendars
+/// card and the event card comes first, in every layout (`cards`); the
+/// rest of the view splits as on the medium tier, and a grid takes its
+/// whole height, the event card standing in for the strip.
 pub(super) fn render_calendar_split(
     app: &App,
     frame: &mut Frame,
     list_area: Rect,
     detail_area: Rect,
 ) {
-    let (list_area, detail_area) = if width_tier(app.terminal_width) == Tier::Wide {
+    let wide = width_tier(app.terminal_width) == Tier::Wide;
+    let (list_area, detail_area) = if wide {
         let columns = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(LEFT_COLUMN_WIDTH), Constraint::Min(0)])
             .spacing(1)
             .split(list_area.union(detail_area));
-        render_left_column(app, frame, columns[0]);
+        cards::render_left_column(app, frame, columns[0]);
         let rest = split(columns[1], 35);
         (rest[0], rest[1])
     } else {
@@ -110,19 +116,12 @@ pub(super) fn render_calendar_split(
         render_detail(app, frame, detail_area);
         return;
     }
-    render_grid_and_strip(app, frame, list_area.union(detail_area));
-}
-
-/// The wide tier's left column: the mini-month of the anchor's month on
-/// top, the canvas under it.
-fn render_left_column(app: &App, frame: &mut Frame, area: Rect) {
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(MINI_MONTH_HEIGHT), Constraint::Min(0)])
-        .spacing(1)
-        .split(area);
-    let cv = &app.calendar_view;
-    mini_month::render_mini_month(frame, rows[0], cv.anchor, cv.today);
+    let area = list_area.union(detail_area);
+    if wide {
+        render_layout_grid(app, frame, area);
+    } else {
+        render_grid_and_strip(app, frame, area);
+    }
 }
 
 /// The day or week grid over `area`, with the event under the cursor in a
@@ -136,12 +135,17 @@ fn render_grid_and_strip(app: &App, frame: &mut Frame, area: Rect) {
         ])
         .spacing(1)
         .split(area);
-    if app.calendar_view.layout == CalendarLayout::Day {
-        render_day(app, frame, rows[0], None);
-    } else {
-        render_week(app, frame, rows[0]);
-    }
+    render_layout_grid(app, frame, rows[0]);
     render_selected_strip(app, frame, rows[1]);
+}
+
+/// The day or week grid of the layout over `area`.
+fn render_layout_grid(app: &App, frame: &mut Frame, area: Rect) {
+    if app.calendar_view.layout == CalendarLayout::Day {
+        render_day(app, frame, area, None);
+    } else {
+        render_week(app, frame, area);
+    }
 }
 
 fn split(area: Rect, left_percent: u16) -> std::rc::Rc<[Rect]> {
@@ -1887,13 +1891,230 @@ mod tests {
         );
     }
 
-    /// The event strip writes the day as the grid header does: `Mon 3`.
+    /// The event strip writes the day as the grid header does: `Mon 3`. The
+    /// strip lives below the wide tier, so the frame is the medium tier's.
     #[test]
     fn the_event_strip_writes_the_day_as_the_grid_header() {
         let mut app = super::super::golden_frames::calendar_week_app();
-        let buf = render_buffer(&mut app, 160, 44);
+        let buf = render_buffer(&mut app, 149, 44);
         let text = dump(&buf);
         assert!(text.contains("Mon 3  09:00"), "{text}");
         assert!(!text.contains("Mon 03"), "{text}");
+    }
+
+    /// The wide tier's left column, cells 0 to 23, one string a row.
+    fn left_column(buf: &Buffer) -> Vec<String> {
+        (0..buf.area.height)
+            .map(|y| (0..24).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// The row of the left column holding `text`, if any.
+    fn left_row(buf: &Buffer, text: &str) -> Option<usize> {
+        left_column(buf).iter().position(|line| line.contains(text))
+    }
+
+    /// The week fixture with the cursor on its `index`th entry.
+    fn week_at(index: usize) -> App {
+        let mut app = calendar_week_app();
+        app.calendar_view.list_index = index;
+        app
+    }
+
+    /// The calendars card counts the calendars shown in its title and lists
+    /// each one behind a checkbox, a blank one for a hidden calendar.
+    #[test]
+    fn the_calendars_card_counts_the_shown_calendars() {
+        let mut app = calendar_week_app();
+        // Calendar and Holidays shown, Birthdays hidden.
+        app.calendar_view.calendars.truncate(3);
+        let buf = render_buffer(&mut app, 160, 44);
+        let text = left_column(&buf).join("\n");
+        assert!(
+            left_row(&buf, "calendars \u{b7} 2 shown").is_some(),
+            "{text}"
+        );
+        let shown = find(&buf, "Holidays").unwrap_or_else(|| panic!("{text}"));
+        assert!(shown.0 < 24, "{text}");
+        assert_eq!(
+            buf[(shown.0 - 2, shown.1)].symbol(),
+            glyphs::CHECKBOX_CHECKED.rich
+        );
+        let hidden = find(&buf, "Birthdays").unwrap_or_else(|| panic!("{text}"));
+        assert!(hidden.0 < 24, "{text}");
+        assert_eq!(
+            buf[(hidden.0 - 2, hidden.1)].symbol(),
+            glyphs::CHECKBOX_BLANK.rich
+        );
+        assert_eq!(
+            buf[(hidden.0 - 2, hidden.1)].fg,
+            theme::active().accent,
+            "the box in the calendar's colour"
+        );
+    }
+
+    /// More calendars than rows: the last row counts the ones cut.
+    #[test]
+    fn the_calendars_card_counts_the_calendars_it_cuts() {
+        let mut app = calendar_week_app();
+        let more: Vec<_> = (0..30)
+            .map(|n| {
+                let mut extra = app.calendar_view.calendars[0].clone();
+                extra.id = format!("cal-{n}");
+                extra.name = format!("Extra {n}");
+                extra
+            })
+            .collect();
+        app.calendar_view.calendars.extend(more);
+        let buf = render_buffer(&mut app, 160, 44);
+        let text = left_column(&buf).join("\n");
+        assert!(left_row(&buf, "more").is_some(), "{text}");
+        assert!(left_row(&buf, "Extra 29").is_none(), "{text}");
+        // The event card keeps its place under it.
+        assert!(left_row(&buf, "Baustellen").is_some(), "{text}");
+    }
+
+    /// The event card shows the event under the cursor and follows it.
+    #[test]
+    fn the_event_card_follows_the_cursor() {
+        let buf = render_buffer(&mut week_at(0), 160, 44);
+        let text = left_column(&buf).join("\n");
+        assert!(left_row(&buf, "event \u{b7} yes").is_some(), "{text}");
+        assert!(left_row(&buf, "Baustellen").is_some(), "{text}");
+        assert!(left_row(&buf, "Mon 3 Aug").is_some(), "{text}");
+        assert!(left_row(&buf, "09:00 to 10:00").is_some(), "{text}");
+        assert!(left_row(&buf, "Raum 2.14").is_some(), "{text}");
+        assert!(left_row(&buf, "guests \u{b7} 2").is_some(), "{text}");
+
+        let buf = render_buffer(&mut week_at(1), 160, 44);
+        let text = left_column(&buf).join("\n");
+        assert!(left_row(&buf, "event \u{b7} to answer").is_some(), "{text}");
+        assert!(left_row(&buf, "Jour fixe").is_some(), "{text}");
+        assert!(left_row(&buf, "Baustellen").is_none(), "{text}");
+        assert!(left_row(&buf, "Tue 4 Aug").is_some(), "{text}");
+        assert!(left_row(&buf, "10:00 to 11:00").is_some(), "{text}");
+    }
+
+    /// An event the cursor's event overlaps is named under `overlaps · N`.
+    #[test]
+    fn the_event_card_names_the_overlapping_events() {
+        let buf = render_buffer(&mut week_at(1), 160, 44);
+        let text = left_column(&buf).join("\n");
+        let head = left_row(&buf, "overlaps \u{b7} 1").unwrap_or_else(|| panic!("{text}"));
+        let name = left_row(&buf, "PhD Kolloquium").unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(name, head + 1, "{text}");
+        assert!(left_row(&buf, "10:30 to 12:00").is_some(), "{text}");
+    }
+
+    /// An event without guests and with nothing to answer, the all-day
+    /// Sommerfest, has no guests block and no `V` row, and a plain title.
+    #[test]
+    fn an_event_without_guests_has_no_guests_or_answer_rows() {
+        let mut app = week_at(3);
+        assert_eq!(app.selected_event().unwrap().summary, "Sommerfest");
+        let buf = render_buffer(&mut app, 160, 44);
+        let text = left_column(&buf).join("\n");
+        assert!(left_row(&buf, "Sommerfest").is_some(), "{text}");
+        assert!(left_row(&buf, "all day").is_some(), "{text}");
+        assert!(left_row(&buf, "guests").is_none(), "{text}");
+        assert!(left_row(&buf, "maybe").is_none(), "{text}");
+        let title = left_row(&buf, " event ").unwrap_or_else(|| panic!("{text}"));
+        assert!(!left_column(&buf)[title].contains('\u{b7}'), "{text}");
+    }
+
+    /// An event to answer ends with the `V` row, its answer a filled pill.
+    #[test]
+    fn the_answer_row_fills_the_current_answer() {
+        let buf = render_buffer(&mut week_at(0), 160, 44);
+        let text = left_column(&buf).join("\n");
+        // The last `maybe`: Ada's answer among the guests comes first.
+        let y = left_column(&buf)
+            .iter()
+            .rposition(|line| line.contains("maybe"))
+            .unwrap_or_else(|| panic!("{text}")) as u16;
+        assert_eq!(buf[(2, y)].symbol(), "V", "{text}");
+        let t = theme::active();
+        let yes = (0..24)
+            .find(|&x| buf[(x, y)].symbol() == "y")
+            .unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(buf[(yes, y)].bg, t.success);
+        assert_eq!(buf[(yes, y)].fg, t.ink);
+        let maybe = (0..24)
+            .find(|&x| buf[(x, y)].symbol() == "m")
+            .unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(buf[(maybe, y)].bg, t.soft);
+        assert_eq!(buf[(maybe, y)].fg, t.text);
+    }
+
+    /// The bottom row of the focused card's frame.
+    fn focused_bottom(buf: &Buffer) -> u16 {
+        let (x, y) = focused_corner(buf);
+        (y..buf.area.height)
+            .find(|&y| buf[(x, y)].symbol() == "\u{2570}")
+            .unwrap_or_else(|| panic!("no bottom corner:\n{}", dump(buf)))
+    }
+
+    /// On the wide tier the event card replaces the strip under the grid,
+    /// so the week card reaches the last row above the status line and its
+    /// gap, where the strip ends at 149 columns, below the wide tier, where
+    /// the strip stays.
+    #[test]
+    fn the_event_card_replaces_the_strip_on_the_wide_tier() {
+        let mut app = calendar_week_app();
+        let medium = render_buffer(&mut app, 149, 44);
+        assert!(dump(&medium).contains("for the card"), "{}", dump(&medium));
+        let strip_bottom = (0..medium.area.height)
+            .rev()
+            .find(|&y| medium[(0, y)].symbol() == "\u{2570}")
+            .unwrap_or_else(|| panic!("no strip:\n{}", dump(&medium)));
+        assert_eq!(strip_bottom, 41, "{}", dump(&medium));
+        assert!(focused_bottom(&medium) < strip_bottom, "{}", dump(&medium));
+
+        let wide = render_buffer(&mut app, 160, 44);
+        assert!(!dump(&wide).contains("for the card"), "{}", dump(&wide));
+        assert_eq!(focused_bottom(&wide), strip_bottom, "{}", dump(&wide));
+    }
+
+    /// A short frame keeps the mini-month's ten rows, drops the calendars
+    /// card first, and draws nothing past the left column.
+    #[test]
+    fn a_short_frame_keeps_the_left_column_inside_it() {
+        let mut app = calendar_week_app();
+        let buf = render_buffer(&mut app, 160, 24);
+        let text = dump(&buf);
+        let (_, top) = focused_corner(&buf);
+        let column = left_column(&buf);
+        assert!(column[top as usize].contains("august 2026"), "{text}");
+        assert!(column[top as usize + 9].starts_with('\u{2570}'), "{text}");
+        assert!(left_row(&buf, "Baustellen").is_some(), "{text}");
+        for y in top..buf.area.height - 1 {
+            assert_eq!(buf[(24, y)].symbol(), " ", "gap cell on row {y}\n{text}");
+        }
+        let last = column
+            .iter()
+            .rposition(|line| line.starts_with('\u{2570}'))
+            .unwrap();
+        assert!(last <= buf.area.height as usize - 2, "{text}");
+
+        // Shorter still: no panic, nothing past the column.
+        for height in [12, 14, 16, 18, 20] {
+            let buf = render_buffer(&mut app, 160, height);
+            for y in 0..buf.area.height - 1 {
+                let cell = buf[(24, y)].symbol();
+                assert!(y == 0 || cell == " ", "row {y} at {height}\n{}", dump(&buf));
+            }
+        }
+    }
+
+    /// No event under the cursor: the event card says so in one line.
+    #[test]
+    fn the_event_card_without_an_event_says_so() {
+        let mut app = calendar_week_app();
+        app.calendar_view.anchor = "2026-09-01".parse().unwrap();
+        app.calendar_view.events.clear();
+        app.recompute_calendar_entries(None);
+        let buf = render_buffer(&mut app, 160, 44);
+        let text = left_column(&buf).join("\n");
+        assert!(left_row(&buf, "no event selected").is_some(), "{text}");
     }
 }

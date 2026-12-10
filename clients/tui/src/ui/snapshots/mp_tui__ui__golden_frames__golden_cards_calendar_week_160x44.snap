@@ -10,41 +10,41 @@ expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 04 |│ Mo Tu We Th Fr Sa Su │ │      │ Mon 3         │ Tue 4 today                 │ Wed 5         │ Thu 6         │ Fri 7         │ Sat 8         │ Sun 9          │
 05 |│ 27 28 29 30 31  1  2 │ │ all  │               │                             │▎Sommerfest    │▎Sommerfest    │               │               │                │
 06 |│  3  4  5  6  7  8  9 │ ├──────┼───────────────┼─────────────────────────────┼───────────────┼───────────────┼───────────────┼───────────────┼────────────────┤
-07 |│ 10 11 12 13 14 15 16 │ │ 08:00│               │                             │               │               │               │               │                │
-08 |│ 17 18 19 20 21 22 23 │ │      │               │                             │               │               │               │               │                │
-09 |│ 24 25 26 27 28 29 30 │ │ 09:00│▎Baustellenübe…│                             │               │               │               │               │                │
-10 |│ 31  1  2  3  4  5  6 │ │      │▎09:00 10:00   │                             │               │               │               │               │                │
-11 |╰──────────────────────╯ │ 10:00│               │▎󰃭 Jour fixe                 │               │▎󰃭 Jour fixe   │               │               │                │
-12 |                         │      │               │▎10:00 11:00   ▎󰃭 PhD        │               │▎10:00 11:00   │               │               │                │
-13 |                         │ 11:00│               │               ▎Kolloquium   │               │               │               │               │                │
-14 |                         │      │               │               ▎10:30 12:00  │               │               │               │               │                │
-15 |                         │ 12:00│               │                             │               │               │               │               │                │
-16 |                         │      │               │                             │               │               │               │               │                │
-17 |                         │ 13:00│               │                             │               │               │               │               │                │
-18 |                         │      │               │                             │               │               │               │               │                │
-19 |                         │ 14:00│               │                             │               │               │▎Abgesagter Te…│               │                │
-20 |                         │      │               │                             │               │               │▎14:00         │               │                │
-21 |                         │ 15:00│               │                             │               │               │               │               │                │
-22 |                         │      │               │                             │               │               │               │               │                │
-23 |                         │ 16:00│               │                             │               │               │               │               │                │
-24 |                         │      │               │                             │               │               │               │               │                │
-25 |                         │ 17:00│               │                             │               │               │               │               │                │
-26 |                         │      │               │                             │               │               │               │               │                │
-27 |                         │ 18:00│               │                             │               │               │               │               │                │
-28 |                         │      │               │                             │               │               │               │               │                │
-29 |                         │ 19:00│               │                             │               │               │               │               │                │
-30 |                         │      │               │                             │               │               │               │               │                │
-31 |                         │ 20:00│               │                             │               │               │               │               │                │
-32 |                         │      │               │                             │               │               │               │               │                │
-33 |                         │ 21:00│               │                             │               │               │               │               │                │
-34 |                         │      │               │                             │               │               │               │               │                │
-35 |                         │ 22:00│               │                             │               │               │               │               │                │
-36 |                         │                                                                                                                                     │
-37 |                         ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-38 |
-39 |                         ╭ Event ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-40 |                         │ ▎Mon 3  09:00-10:00  ✓  Baustellenübergabe                                                                       Enter for the card │
-41 |                         ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+07 |│ 10 11 12 13 14 15 16 │ │      │               │                             │               │               │               │               │                │
+08 |│ 17 18 19 20 21 22 23 │ │ 08:00│               │                             │               │               │               │               │                │
+09 |│ 24 25 26 27 28 29 30 │ │      │               │                             │               │               │               │               │                │
+10 |│ 31  1  2  3  4  5  6 │ │ 09:00│▎Baustellenübe…│                             │               │               │               │               │                │
+11 |╰──────────────────────╯ │      │▎09:00 10:00   │                             │               │               │               │               │                │
+12 |                         │ 10:00│               │▎󰃭 Jour fixe                 │               │▎󰃭 Jour fixe   │               │               │                │
+13 |╭ calendars · 3 shown ─╮ │      │               │▎10:00 11:00   ▎󰃭 PhD        │               │▎10:00 11:00   │               │               │                │
+14 |│                      │ │ 11:00│               │               ▎Kolloquium   │               │               │               │               │                │
+15 |│ 󰄲 Calendar           │ │      │               │               ▎10:30 12:00  │               │               │               │               │                │
+16 |│ 󰄲 Holidays           │ │ 12:00│               │                             │               │               │               │               │                │
+17 |│ 󰄱 Birthdays          │ │      │               │                             │               │               │               │               │                │
+18 |│ 󰄲 Invitations        │ │ 13:00│               │                             │               │               │               │               │                │
+19 |│                      │ │      │               │                             │               │               │               │               │                │
+20 |╰──────────────────────╯ │ 14:00│               │                             │               │               │▎Abgesagter Te…│               │                │
+21 |                         │      │               │                             │               │               │▎14:00         │               │                │
+22 |╭ event · yes ─────────╮ │ 15:00│               │                             │               │               │               │               │                │
+23 |│                      │ │      │               │                             │               │               │               │               │                │
+24 |│ Baustellenübergabe   │ │ 16:00│               │                             │               │               │               │               │                │
+25 |│ Mon 3 Aug            │ │      │               │                             │               │               │               │               │                │
+26 |│ 09:00 to 10:00       │ │ 17:00│               │                             │               │               │               │               │                │
+27 |│ Raum 2.14            │ │      │               │                             │               │               │               │               │                │
+28 |│ ▎Calendar            │ │ 18:00│               │                             │               │               │               │               │                │
+29 |│                      │ │      │               │                             │               │               │               │               │                │
+30 |├──────────────────────┤ │ 19:00│               │                             │               │               │               │               │                │
+31 |│                      │ │      │               │                             │               │               │               │               │                │
+32 |│ guests · 2           │ │ 20:00│               │                             │               │               │               │               │                │
+33 |│ Sylvain          yes │ │      │               │                             │               │               │               │               │                │
+34 |│ Ada            maybe │ │ 21:00│               │                             │               │               │               │               │                │
+35 |│                      │ │      │               │                             │               │               │               │               │                │
+36 |├──────────────────────┤ │ 22:00│               │                             │               │               │               │               │                │
+37 |│                      │ │      │               │                             │               │               │               │               │                │
+38 |│ V yes maybe no │ │ 23:00│               │                             │               │               │               │               │                │
+39 |│                      │ │      │               │                             │               │               │               │               │                │
+40 |│                      │ │                                                                                                                                     │
+41 |╰──────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 42 |
 43 |  CALENDAR                                                     j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
@@ -52,10 +52,11 @@ expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 02 |bold@28..37
 04 |bold@50..78
 06 |bold@5..7
-09 |bg:surface@33..34 bg:surface+bold@34..48
-10 |bg:surface@33..48
-19 |strike@112..126
-40 |bold@48..69 bold@140..145
+10 |bg:surface@33..34 bg:surface+bold@34..48
+11 |bg:surface@33..48
+20 |strike@112..126
+24 |bold@2..20
+38 |bold@2..3 bold@5..8
 43 |bold@2..12 bold@65..68 bold@77..80 bold@91..96 bold@105..110 bold@117..118 bold@128..129 bold@141..142 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..13 fg:border+bg:bg@13..24 fg:border_focused+bg:bg@25..28 fg:bg+bg:border_focused@28..37 fg:border_focused+bg:bg@37..39 fg:text_muted+bg:bg@39..60 fg:border_focused+bg:bg@60..160
@@ -69,31 +70,32 @@ expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 10 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
 11 |fg:border+bg:bg@0..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
 12 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-13 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-14 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-15 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-16 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-17 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-18 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-19 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-20 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+13 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..11 fg:text_faint+bg:bg@11..14 fg:text_muted+bg:bg@14..21 fg:border+bg:bg@21..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+14 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+15 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+16 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+17 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+18 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+19 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+20 |fg:border+bg:bg@0..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
 21 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-22 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-23 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-24 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-25 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-26 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-27 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-28 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-29 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-30 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-31 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-32 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-33 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-34 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-35 |fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
-36 |fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@159..160
-37 |fg:border_focused+bg:bg@25..160
-39 |fg:border+bg:bg@25..27 fg:text_muted+bg:bg@27..32 fg:border+bg:bg@32..160
-40 |fg:border+bg:bg@25..26 fg:border+bg:bg@159..160
-41 |fg:border+bg:bg@25..160
+22 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..7 fg:text_faint+bg:bg@7..10 fg:text_muted+bg:bg@10..13 fg:border+bg:bg@13..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+23 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+24 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+25 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+26 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+27 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+28 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+29 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+30 |fg:border+bg:bg@0..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+31 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+32 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+33 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+34 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+35 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+36 |fg:border+bg:bg@0..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+37 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+38 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+39 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@32..33 fg:border+bg:bg@48..49 fg:border+bg:bg@78..79 fg:border+bg:bg@94..95 fg:border+bg:bg@110..111 fg:border+bg:bg@126..127 fg:border+bg:bg@142..143 fg:border_focused+bg:bg@159..160
+40 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@159..160
+41 |fg:border+bg:bg@0..24 fg:border_focused+bg:bg@25..160
