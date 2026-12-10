@@ -22,6 +22,7 @@
 
 pub mod addresses;
 pub mod agent_batch;
+pub mod agent_send;
 pub mod app_state;
 pub mod blocklist;
 pub mod body;
