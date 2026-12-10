@@ -308,8 +308,9 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
 
     // An entry wraps over as many rows as it needs, its continuation rows
     // indented under the message, so a refusal that names the line of a draft
-    // reads whole instead of ending in an ellipsis (PERSO-359). The newest
-    // rows stay at the bottom; the oldest scroll off the top.
+    // reads whole instead of ending in an ellipsis (PERSO-359); only an entry
+    // taller than the pane is cut, after its first rows. The newest rows stay
+    // at the bottom; the oldest scroll off the top.
     let visible = inner.height as usize;
     let width = inner.width.saturating_sub(7) as usize;
     let mut lines: Vec<Line> = Vec::new();
@@ -326,6 +327,11 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
             StatusLevel::Progress => theme::active().accent_alt,
         };
         let mut rows = wrap_words(&entry.message, width);
+        if rows.len() > visible {
+            // An entry taller than the pane keeps its start, which names
+            // what failed, and ends in an ellipsis.
+            rows = wrap_to(&entry.message, width, visible);
+        }
         if rows.is_empty() {
             rows.push(String::new());
         }
@@ -534,6 +540,51 @@ mod tests {
             "continuation rows are indented under the message: {text}"
         );
         assert!(!text.contains('\u{2026}'), "nothing is cut: {text}");
+    }
+
+    /// The whole Mail view with the Activity pane open, rows joined by
+    /// newlines.
+    fn render_view(app: &mut App, width: u16, height: u16) -> String {
+        app.terminal_width = width;
+        app.show_activity_log = true;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| crate::ui::view(app, frame)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// An entry taller than the Activity pane keeps its start, which names
+    /// the line that stops the draft, and ends its last row in an ellipsis,
+    /// at 80 and at 100 columns (PERSO-359).
+    #[test]
+    fn an_entry_taller_than_the_activity_pane_keeps_the_line_it_names() {
+        for (width, height) in [(80, 24), (100, 30)] {
+            let mut app = App::default_for_tests();
+            app.push_status("Synced".to_string(), StatusLevel::Success);
+            app.push_status(
+                "Approve failed: line 12: Failed to parse frontmatter: the key \
+                 \"attachments\" is written more than once"
+                    .to_string(),
+                StatusLevel::Error,
+            );
+            let screen = render_view(&mut app, width, height);
+            assert!(
+                screen.contains("Approve failed:"),
+                "{width}x{height}: {screen}"
+            );
+            assert!(screen.contains("line 12"), "{width}x{height}: {screen}");
+            assert!(
+                !screen.contains("more than once"),
+                "the tail gives way to the start: {width}x{height}: {screen}"
+            );
+        }
     }
 
     /// A sidebar shorter than its mailboxes scrolls to keep the open one, or
