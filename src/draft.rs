@@ -318,7 +318,7 @@ use mp_protocol::draft::{DraftEntry, DraftSkip};
 /// opened differently or skipped the refresh would contradict the list it
 /// labels.
 pub fn indexed_drafts(account: &str) -> (Vec<DraftEntry>, Vec<DraftSkip>) {
-    let store = match crate::store::Store::open(crate::config::store_path(account)) {
+    let store = match crate::store::pool::read_store(&crate::config::store_path(account)) {
         Ok(store) => store,
         Err(e) => {
             log::warn!("[drafts] could not open the store for {account}: {e:#}");

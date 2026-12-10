@@ -320,7 +320,7 @@ impl Catalogue {
     /// when it has no store or the server was never listed: exactly the
     /// mailboxes `config.toml` names, which is the pre-#0141 behaviour.
     pub fn load(account: &AccountConfig) -> Catalogue {
-        match crate::store::open_store(&account.name) {
+        match crate::store::read_account_store(&account.name) {
             Some(store) => Catalogue::from_store(&store, account),
             None => Catalogue::resolve(account, &[]),
         }

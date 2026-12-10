@@ -681,7 +681,7 @@ fn with_unlisted_folders(
 fn unlisted_folders(
     account: &crate::config::AccountConfig,
 ) -> Vec<(crate::catalogue::FolderRole, String)> {
-    crate::store::open_store(&account.name)
+    crate::store::read_account_store(&account.name)
         .and_then(|store| crate::catalogue::listing::load(&store, &account.name).ok())
         .map(|listed| crate::catalogue::unlisted_role_folders(account, &listed))
         .unwrap_or_default()

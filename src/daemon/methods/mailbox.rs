@@ -39,7 +39,6 @@ use crate::config::{AccountConfig, FolderPolicy};
 use crate::draft::draft_count;
 use crate::notes_sync::is_notes_folder;
 use crate::store::read;
-use crate::store::Store;
 
 use super::super::dispatch::{
     CancelToken, ClientCtx, DomainError, Method, MethodKind, MethodSpec, Outcome,
@@ -324,7 +323,7 @@ async fn list_server(account: &AccountConfig) -> Result<Value, RpcError> {
 /// [`read::MessageRow::is_read`] applies row by row.
 fn counts_by_mailbox(account: &str) -> Result<HashMap<String, read::MailboxReadCounts>, RpcError> {
     let path = crate::config::store_path(account);
-    let store = Store::open(&path)
+    let store = crate::store::pool::read_store(&path)
         .map_err(|e| internal(format!("opening the store of {account}: {e:#}")))?;
     read::mailbox_read_counts(&store, account)
         .map_err(|e| internal(format!("counting the mailboxes of {account}: {e:#}")))
@@ -333,6 +332,7 @@ fn counts_by_mailbox(account: &str) -> Result<HashMap<String, read::MailboxReadC
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Store;
     use crate::catalogue::{listing, ListedFolder};
     use crate::config::{MailboxMapping, MailboxesConfig};
 

@@ -35,7 +35,7 @@ use mp_protocol::RpcError;
 
 use crate::config::{AccountConfig, AuthMethod};
 use crate::store::read::{self, MessageRow};
-use crate::store::{BlobStore, Store};
+use crate::store::BlobStore;
 
 use super::super::config::ConfigStore;
 use super::super::dispatch::{
@@ -528,8 +528,8 @@ fn server_file(
     ))
 }
 
-fn open_store(name: &str) -> Result<Store, RpcError> {
-    Store::open(crate::config::store_path(name))
+fn open_store(name: &str) -> Result<crate::store::pool::Reader, RpcError> {
+    crate::store::pool::read_store(&crate::config::store_path(name))
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))
 }
 
@@ -566,6 +566,7 @@ async fn fetch_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Store;
     use crate::catalogue::{listing, ListedFolder};
 
     /// A message with a PDF and an inline logo the HTML body shows by

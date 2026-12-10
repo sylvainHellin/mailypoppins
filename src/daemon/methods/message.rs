@@ -60,6 +60,7 @@ use crate::parse::resolve_date;
 use crate::pending_ops::{self, OpExecutor};
 use crate::selector::{Namespace, Selector, Twins, DRAFTS_MAILBOX};
 use crate::store::read::{self, MessageRow};
+use crate::store::pool::read_store;
 use crate::store::{BlobStore, Store};
 
 use super::super::dispatch::{
@@ -335,7 +336,7 @@ impl ListRead {
             path,
             notes,
         } = self;
-        let store = Store::open(&path)
+        let store = read_store(&path)
             .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
         let (rows, total) = read::list_mailbox_dated(&store, &name, &mailbox, limit)
             .map_err(|e| internal(format!("listing {name}/{mailbox}: {e:#}")))?;
@@ -763,7 +764,7 @@ pub fn register_stream(
 /// Every row of one mailbox, newest first, with its stamped `date_sort`.
 fn read_dated(name: &str, mailbox: &str, path: &Path) -> Result<Vec<read::DatedRow>, RpcError> {
     let store =
-        Store::open(path).map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
+        read_store(path).map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let (rows, _total) = read::list_mailbox_dated(&store, name, mailbox, None)
         .map_err(|e| internal(format!("listing {name}/{mailbox}: {e:#}")))?;
     Ok(rows)
@@ -773,7 +774,7 @@ fn read_dated(name: &str, mailbox: &str, path: &Path) -> Result<Vec<read::DatedR
 /// drafts index (#0142).
 fn read_conversations(name: &str, mailbox: &str, path: &Path) -> Result<StreamRows, RpcError> {
     let store =
-        Store::open(path).map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
+        read_store(path).map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let mut conversations = read::list_conversations(&store, name, mailbox).map_err(|e| {
         internal(format!(
             "listing the conversations of {name}/{mailbox}: {e:#}"
@@ -1225,7 +1226,7 @@ pub(super) async fn get(
     // The store is read and closed before any await: the server leg is
     // seconds of network, and the connection is not `Sync`.
     let (row, mut shown, missing) = {
-        let store = Store::open(crate::config::store_path(&name))
+        let store = read_store(&crate::config::store_path(&name))
             .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
         let row = address(params, &store, &name)?;
         let blobs = BlobStore::new(crate::config::blobs_dir(&name));
@@ -1318,7 +1319,7 @@ fn drafts_selector(params: &Value, account: &str) -> Option<(String, Selector)> 
 pub(super) fn attachments(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcError> {
     let name = string_param(params, "account")?;
     super::account::ready_account(accounts, &name)?;
-    let store = Store::open(crate::config::store_path(&name))
+    let store = read_store(&crate::config::store_path(&name))
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let row = address(params, &store, &name)?;
     let parts = crate::read_cmd::stored_attachments(&store, row.id).map_err(|e| {
@@ -1474,7 +1475,7 @@ pub fn thread(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcEr
         .transpose()?;
     let include_drafts = flag_param(params, "include_drafts", false)?;
 
-    let store = Store::open(crate::config::store_path(&name))
+    let store = read_store(&crate::config::store_path(&name))
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let row = address(params, &store, &name)?;
     let thread_id = row
@@ -1677,7 +1678,7 @@ pub fn search(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcEr
     let limit = limit_param(params)?.unwrap_or(i64::MAX as usize);
     let order = search_order(params)?;
 
-    let store = Store::open(crate::config::store_path(&name))
+    let store = read_store(&crate::config::store_path(&name))
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let hits =
         crate::store::search::search_ast(&store, &name, &ast, mailbox.as_deref(), limit, order)
@@ -1825,7 +1826,7 @@ pub fn invite(params: &Value, accounts: &[AccountConfig], folded: bool) -> Resul
     let account = super::account::ready_account(accounts, &name)?;
     let self_address = crate::parse::extract_email_address(&account.default_from);
 
-    let store = Store::open(crate::config::store_path(&name))
+    let store = read_store(&crate::config::store_path(&name))
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let row = address(params, &store, &name)?;
     let blobs = BlobStore::for_account(&name);
@@ -2574,7 +2575,7 @@ pub(super) fn materialise(
     // The store is opened by path, as `message.list` opens it, and no engine
     // lock is taken: materialising is a read plus a write into the daemon's own
     // runtime directory, neither of which makes the daemon an account's engine.
-    let store = Store::open(crate::config::store_path(&name))
+    let store = read_store(&crate::config::store_path(&name))
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let blobs = BlobStore::new(crate::config::blobs_dir(&name));
     let row = address(params, &store, &name)?;
@@ -2829,7 +2830,7 @@ pub fn html(
     let name = string_param(params, "account")?;
     super::account::ready_account(accounts, &name)?;
 
-    let store = Store::open(crate::config::store_path(&name))
+    let store = read_store(&crate::config::store_path(&name))
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let blobs = BlobStore::new(crate::config::blobs_dir(&name));
     let row = address(params, &store, &name)?;
@@ -4390,6 +4391,66 @@ mod tests {
                     },
                 ]
             );
+        }
+
+        /// One read of an account whose runtime is up, run on this thread.
+        type Read = fn(&[AccountConfig]) -> Result<Value, RpcError>;
+
+        /// Every read method that answers from the store alone, by name.
+        fn reads() -> [(&'static str, Read); 5] {
+            fn at() -> Value {
+                json!({"account": "alice", "id": "inbox/1"})
+            }
+            [
+                ("message.thread", |accounts| thread(&at(), accounts)),
+                // The seeded message is plain text: the refusal comes after
+                // the store lookups the read makes, which are what is counted.
+                ("message.html", |accounts| match html(&at(), accounts, false) {
+                    Err(e) if e.message.contains("carries no HTML") => Ok(Value::Null),
+                    other => other,
+                }),
+                ("message.attachments", |accounts| attachments(&at(), accounts)),
+                ("message.search", |accounts| {
+                    search(&json!({"account": "alice", "query": "Receipt"}), accounts)
+                }),
+                ("message.list", |accounts| {
+                    let listing = json!({"account": "alice", "mailbox": "inbox", "limit": 20});
+                    list_read(&listing, accounts)?.run()
+                }),
+            ]
+        }
+
+        /// The store connections each read opened and the statements it
+        /// prepared, on its second run (the first may fill a cache).
+        fn second_runs(daemon: &Seeded) -> Vec<(&'static str, u64, u64)> {
+            let accounts = daemon.snapshot.accounts.to_vec();
+            reads()
+                .into_iter()
+                .map(|(method, read)| {
+                    read(&accounts).unwrap_or_else(|e| panic!("{method} failed: {e:?}"));
+                    let (opens, prepares) = crate::store::counters::on_this_thread();
+                    read(&accounts).unwrap_or_else(|e| panic!("{method} failed: {e:?}"));
+                    let (opens_after, prepares_after) = crate::store::counters::on_this_thread();
+                    (method, opens_after - opens, prepares_after - prepares)
+                })
+                .collect()
+        }
+
+        /// A read on an account whose runtime is up borrows a connection of
+        /// the runtime's read pool: no request opens a store of its own, so
+        /// none pays the open's validation and none leaves a descriptor
+        /// behind (SQLite keeps a closed connection's descriptor while
+        /// another connection of the process holds a lock on the file).
+        #[test]
+        fn a_read_borrows_the_runtimes_pool_and_opens_no_store() {
+            crate::store::counters::arm();
+            let daemon = seeded();
+            let opened: Vec<_> = second_runs(&daemon)
+                .into_iter()
+                .filter(|(_, opens, _)| *opens > 0)
+                .map(|(method, opens, _)| format!("{method} opened {opens}"))
+                .collect();
+            assert!(opened.is_empty(), "{opened:?}");
         }
 
         /// PERSO-241 through the daemon: the TUI stars a message

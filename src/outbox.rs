@@ -2555,7 +2555,7 @@ pub fn counts_for_account(account: &str) -> OutboxCounts {
     if !path.exists() {
         return OutboxCounts::default();
     }
-    match Store::open(&path).and_then(|store| counts(&store, account)) {
+    match crate::store::pool::read_store(&path).and_then(|store| counts(&store, account)) {
         Ok(counts) => counts,
         Err(e) => {
             warn!("[outbox] could not read the outbox counts for {account}: {e:#}");

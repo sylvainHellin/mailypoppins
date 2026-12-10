@@ -289,6 +289,21 @@ pub fn open_store(account: &str) -> Option<Store> {
     open_store_in(&crate::config::account_dir(account))
 }
 
+/// [`open_store`] for a caller that only reads: a connection of the read
+/// pool of the runtime serving the account when this process runs one (the
+/// daemon), a store opened for the read otherwise ([`pool::read_existing`]).
+#[track_caller]
+pub fn read_account_store(account: &str) -> Option<pool::Reader> {
+    // The same guard as `open_store`'s, for the same reason (PERSO-329).
+    #[cfg(test)]
+    assert!(
+        !account.trim().is_empty(),
+        "read_account_store with an empty account name reads <data dir>/accounts/store.sqlite3; \
+         give the test a named account and a TestDataDir (PERSO-329)"
+    );
+    pool::read_existing(&crate::config::store_path(account))
+}
+
 /// [`open_store`] for an account directory the caller already resolved, which
 /// is what a blocking task spawned off the caller's thread needs.
 #[track_caller]
