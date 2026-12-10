@@ -498,7 +498,13 @@ impl Diagnostics {
             .first()
             .is_some_and(|login| *login != mp_protocol::account::RejectedLogin::Graph)
             && crate::login_gate::shared_password(account);
-        with_rejected_logins(check, account, &rejected, shared)
+        let check = with_rejected_logins(check, account, &rejected, shared);
+        // The store is read only for a check that would otherwise pass.
+        if check.status == CheckStatus::Ok {
+            with_unlisted_folders(check, &unlisted_folders(config))
+        } else {
+            check
+        }
     }
 
     /// Pretend `account` has been opening since `ago` before now.
@@ -635,6 +641,47 @@ fn with_rejected_logins(
         ),
         _ => check,
     }
+}
+
+/// An account's `check` with the role folders `config.toml` names that the
+/// server's last listing lacks (PERSO-390): a move into such a folder is
+/// refused and parked as a failed operation, so a serving account warns,
+/// naming each folder and its role; a check that is not `ok` already says
+/// more.
+fn with_unlisted_folders(
+    check: HealthCheck,
+    unlisted: &[(crate::catalogue::FolderRole, String)],
+) -> HealthCheck {
+    if unlisted.is_empty() || check.status != CheckStatus::Ok {
+        return check;
+    }
+    let folders = unlisted
+        .iter()
+        .map(|(role, name)| format!("the {} folder '{name}'", role.as_str()))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let tail = if unlisted.len() == 1 {
+        "a move into it fails until the folder exists again or config.toml names another"
+    } else {
+        "a move into them fails until the folders exist again or config.toml names others"
+    };
+    health_check(
+        check.name,
+        CheckStatus::Warn,
+        format!("the server does not list {folders} that config.toml names; {tail}"),
+    )
+}
+
+/// The role folders `config.toml` names for `account` that its server's
+/// last listing, as the store keeps it, lacks; none when the store cannot
+/// be read or the server was never listed.
+fn unlisted_folders(
+    account: &crate::config::AccountConfig,
+) -> Vec<(crate::catalogue::FolderRole, String)> {
+    crate::store::open_store(&account.name)
+        .and_then(|store| crate::catalogue::listing::load(&store, &account.name).ok())
+        .map(|listed| crate::catalogue::unlisted_role_folders(account, &listed))
+        .unwrap_or_default()
 }
 
 /// The logins of `rejected` the account's mail goes through, which its
@@ -1360,6 +1407,47 @@ mod tests {
         );
         let kept = with_rejected_logins(blocked, "tum", &[RejectedLogin::Smtp], false);
         assert_eq!(kept.detail, "blocked: held");
+    }
+
+    /// A serving account whose configured role folder the server no longer
+    /// lists warns, naming the folder, its role and what fails until it is
+    /// back (PERSO-390); a check that is not `ok` keeps its own sentence.
+    #[test]
+    fn a_configured_folder_the_server_does_not_list_warns_naming_it() {
+        use crate::catalogue::FolderRole;
+        let serving = || account_check("tum", RuntimeHealth::Ready, std::time::Duration::ZERO);
+        let unlisted = [(FolderRole::Archive, "Archive".to_string())];
+        let warned = with_unlisted_folders(serving(), &unlisted);
+        assert_eq!(warned.name, "account:tum");
+        assert_eq!(warned.status, CheckStatus::Warn);
+        assert_eq!(
+            warned.detail,
+            "the server does not list the archive folder 'Archive' that config.toml names; \
+             a move into it fails until the folder exists again or config.toml names another"
+        );
+        let two = with_unlisted_folders(
+            serving(),
+            &[
+                (FolderRole::Archive, "Archive".to_string()),
+                (FolderRole::Junk, "Spam".to_string()),
+            ],
+        );
+        assert_eq!(
+            two.detail,
+            "the server does not list the archive folder 'Archive' or the junk folder 'Spam' \
+             that config.toml names; a move into them fails until the folders exist again or \
+             config.toml names others"
+        );
+        assert_eq!(with_unlisted_folders(serving(), &[]), serving());
+        let blocked = account_check(
+            "tum",
+            RuntimeHealth::Blocked("held".into()),
+            std::time::Duration::ZERO,
+        );
+        assert_eq!(
+            with_unlisted_folders(blocked, &unlisted).detail,
+            "blocked: held"
+        );
     }
 
     /// An EWS calendar's check warns while the gate holds a refusal of its

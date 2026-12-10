@@ -716,6 +716,8 @@ Every check `ok` is `✓ daemon healthy` and exit 0; a warning is `✓ daemon he
 The checks are `config_loaded`, `store_open`, `socket_owner`, `log_writable`, one `account:<name>` per configured account and one `calendar:<name>` per Graph calendar account; `docs/daemon-protocol.md` fixes what each one means.
 `config_loaded` re-reads the file on disk rather than reporting the live snapshot, which is why a `config.reload` refused with `-32007` leaves it failing while the daemon keeps serving the configuration it has.
 A file that loads but carries a key the load ignores, anywhere in it, makes `config_loaded` a warning whose detail names each key and its account (PERSO-118).
+A role folder `config.toml` names (`[accounts.mailboxes.archive] server = "Archive"`, and the same for inbox, sent, drafts, trash and junk) that the server's last listing lacks makes the account's check a warning naming the folder, for example `the server does not list the archive folder 'Archive' that config.toml names; a move into it fails until the folder exists again or config.toml names another` (PERSO-390).
+Such a move is refused by the server and rolled back at its first attempt, the message back in the folder it came from, rather than retried for its whole budget; the sync outcome counts it among the mutations rolled back and `mp daemon logs` has the server's words.
 
 `mp daemon logs [--lines N] [--level L] [--json]` prints the tail of the structured log and **nothing** around it, because a header would end up in every `mp daemon logs | grep`.
 `--lines` defaults to 200 and above 5000 is refused naming the cap; `--level` is a minimum and takes `trace`, `debug`, `info`, `warn` or `error`.

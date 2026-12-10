@@ -1138,7 +1138,10 @@ pub(crate) async fn drain<E: OpExecutor>(
             }
             Err(e) => {
                 let err = format!("{e:#}");
-                if row.attempts + 1 >= MAX_ATTEMPTS || Unretryable::is_in(&e) {
+                if row.attempts + 1 >= MAX_ATTEMPTS
+                    || Unretryable::is_in(&e)
+                    || crate::ops::MailboxMissingOnServer::is_in(&e)
+                {
                     match refuse(store, blobs, row.id, &err, Refusal::Park) {
                         Ok(later) => result.failed += later.len(),
                         Err(e) => {
@@ -2541,6 +2544,119 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("refused"));
+    }
+
+    /// A server holding `INBOX` with the fixture's message 1 and, when
+    /// `archive`, an empty `Archive`; and the backend of an account of its
+    /// own on it, so the session pool keeps it apart.
+    fn imap_holding_inbox_1(
+        archive: bool,
+    ) -> (crate::imap_client::fake_imap::RejectingImapServer, Backend) {
+        use crate::imap_client::fake_imap::{LoginPolicy, RejectingImapServer};
+        let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+        server.set_folders(Vec::new());
+        let raw = b"Message-ID: <inbox-1@example.com>\r\nFrom: ada@example.org\r\n\
+                    Subject: Receipt\r\n\r\nthe body\r\n"
+            .to_vec();
+        server.set_mail("INBOX", 7, vec![(1, raw)]);
+        if archive {
+            server.set_mail("Archive", 9, Vec::new());
+        }
+        let config = crate::config::ImapConfig {
+            account: format!("drain-{}", server.port()),
+            host: "127.0.0.1".into(),
+            port: server.port(),
+            username: format!("drain-{}@example.com", server.port()),
+            password: "drain".into(),
+            accept_invalid_certs: true,
+            fetch_concurrency: 4,
+            body_fetch_deadline_secs: 30,
+        };
+        (server, Backend::Imap(Box::new(config)))
+    }
+
+    /// PERSO-390: a move into a folder the server no longer has can never
+    /// land, so the drain parks it at its first refusal instead of retrying
+    /// it under backoff while the mail looks archived: the row is back in
+    /// the inbox and the failed op shows the server's words. Both ways a
+    /// server says so: RFC 5530's `[NONEXISTENT]`, and the `[TRYCREATE]` a
+    /// COPY into an unknown folder gets (RFC 3501 6.4.7).
+    #[tokio::test]
+    async fn a_move_into_a_folder_the_server_no_longer_has_is_parked_at_once() {
+        let cases = [
+            (true, Some("NO [NONEXISTENT] Archive doesn't exist.")),
+            (false, None),
+        ];
+        for (archive, refusal) in cases {
+            let fx = fixture();
+            let id = fx.ingest_plain("inbox", 1, "Receipt");
+            apply_move(
+                &fx.store,
+                "alice",
+                id,
+                "archive",
+                move_op("<inbox-1@example.com>"),
+                Runner::Drain,
+            )
+            .unwrap();
+            let (server, mut backend) = imap_holding_inbox_1(archive);
+            server.refuse("COPY", refusal);
+
+            let r = drain(&fx.store, &fx.blobs, "alice", &mut backend, unix_now() + 5)
+                .await
+                .unwrap();
+
+            assert_eq!(
+                (r.failed, r.still_open),
+                (1, 0),
+                "parked at the first refusal ({refusal:?})"
+            );
+            assert_eq!(
+                read::find_by_id(&fx.store, id).unwrap().unwrap().mailbox,
+                "inbox",
+                "the mail is back where it was"
+            );
+            let failed_rows = failed_ops(&fx.store, "alice").unwrap();
+            assert_eq!(failed_rows.len(), 1);
+            let error = failed_rows[0].last_error.as_deref().unwrap();
+            assert!(
+                error.starts_with("Failed to copy email to Archive: the server answered NO: ["),
+                "{error}"
+            );
+            assert!(error.contains("doesn't exist"), "{error}");
+            assert_eq!(server.contents("INBOX").len(), 1);
+        }
+    }
+
+    /// A COPY refusal that says nothing of a missing folder is retried
+    /// under backoff as before (PERSO-390): a full mailbox may have room
+    /// later.
+    #[tokio::test]
+    async fn a_move_refused_for_another_reason_is_still_retried() {
+        let fx = fixture();
+        let id = fx.ingest_plain("inbox", 1, "Receipt");
+        apply_move(
+            &fx.store,
+            "alice",
+            id,
+            "archive",
+            move_op("<inbox-1@example.com>"),
+            Runner::Drain,
+        )
+        .unwrap();
+        let (server, mut backend) = imap_holding_inbox_1(true);
+        server.refuse("COPY", Some("NO [OVERQUOTA] Quota exceeded"));
+
+        let r = drain(&fx.store, &fx.blobs, "alice", &mut backend, unix_now() + 5)
+            .await
+            .unwrap();
+
+        assert_eq!((r.failed, r.still_open), (0, 1));
+        assert_eq!(queued_ops(&fx.store, "alice").unwrap()[0].attempts, 1);
+        assert_eq!(
+            read::find_by_id(&fx.store, id).unwrap().unwrap().mailbox,
+            "archive"
+        );
     }
 
     /// PERSO-296: an op whose login the server refused spends no attempt.

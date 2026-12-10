@@ -89,6 +89,41 @@ impl NotFoundOnServer {
     }
 }
 
+/// A move whose destination folder the server does not have (PERSO-390): no
+/// retry can land it, so the drain parks it at its first refusal and rolls
+/// the message back to where it was, instead of retrying it under backoff
+/// while the mail looks moved.
+///
+/// It reads as the server's refusal always did, the folder and the server's
+/// words, so a client showing the op's error shows the same sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailboxMissingOnServer {
+    /// The destination the server refused, as the op named it.
+    pub mailbox: String,
+    /// The refusal in the server's words.
+    pub words: String,
+}
+
+impl fmt::Display for MailboxMissingOnServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Failed to copy email to {}: {}",
+            self.mailbox, self.words
+        )
+    }
+}
+
+impl StdError for MailboxMissingOnServer {}
+
+impl MailboxMissingOnServer {
+    /// True when `err` is, or wraps, a move refused for its missing
+    /// destination.
+    pub fn is_in(err: &anyhow::Error) -> bool {
+        err.chain().any(|e| e.is::<MailboxMissingOnServer>())
+    }
+}
+
 /// The one server copy a per-message op acts on (PERSO-238).
 ///
 /// A folder can hold two copies of a message under one `Message-ID` (a move

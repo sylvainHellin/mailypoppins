@@ -94,6 +94,31 @@ pub(crate) fn keeping_silence(err: &Error, message: anyhow::Error) -> anyhow::Er
     }
 }
 
+/// Whether `err`, the server's refusal of a COPY into `mailbox`, says the
+/// mailbox is not on the server (PERSO-390): the response code `[TRYCREATE]`
+/// (RFC 3501 6.4.7) or `[NONEXISTENT]` (RFC 5530), or words saying it does
+/// not exist about the mailbox, a folder or a mailbox. A missing message is
+/// not a missing mailbox, and a `BAD` is the command's fault, not the
+/// folder's.
+pub(crate) fn names_a_missing_mailbox(err: &Error, mailbox: &str) -> bool {
+    let Error::No(answer) = err else {
+        return false;
+    };
+    let text = answer_text(answer).to_lowercase();
+    let code = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.split([']', ' ']).next())
+        .unwrap_or_default();
+    if matches!(code, "trycreate" | "nonexistent") {
+        return true;
+    }
+    let says_missing = text.contains("doesn't exist") || text.contains("does not exist");
+    let about_a_folder = ["mailbox", "folder", &mailbox.to_lowercase()]
+        .iter()
+        .any(|subject| text.contains(subject));
+    says_missing && about_a_folder
+}
+
 /// `error` worded as `words`, with the silence that ended it, if one did,
 /// kept typed as [`keeping_silence`] keeps it.
 pub(crate) fn reworded(error: &anyhow::Error, words: String) -> anyhow::Error {
@@ -232,6 +257,35 @@ mod tests {
         );
         let other = Error::Io(std::io::Error::other("connection reset"));
         assert_eq!(server_words(&other), "io: connection reset");
+    }
+
+    /// A COPY refused because its destination is not on the server, said by
+    /// a code or in words that name a folder, reads as a missing mailbox
+    /// (PERSO-390); a refusal for any other reason, or a missing message,
+    /// does not.
+    #[test]
+    fn a_refusal_naming_a_missing_destination_reads_as_one() {
+        let missing = [
+            Error::No(
+                "code: Some(TryCreate), info: Some(\"Mailbox doesn't exist: Nowhere\")".into(),
+            ),
+            Error::No("code: None, info: Some(\"[NONEXISTENT] Archive1 doesn't exist.\")".into()),
+            Error::No("[nonexistent] gone".into()),
+            Error::No("code: None, info: Some(\"Archive1 doesn't exist.\")".into()),
+            Error::No("code: None, info: Some(\"Folder does not exist\")".into()),
+        ];
+        for err in missing {
+            assert!(names_a_missing_mailbox(&err, "Archive1"), "{err:?}");
+        }
+        let other = [
+            Error::No("code: None, info: Some(\"[OVERQUOTA] Quota exceeded\")".into()),
+            Error::No("code: None, info: Some(\"Message doesn't exist\")".into()),
+            Error::Bad("code: None, info: Some(\"Archive1 doesn't exist.\")".into()),
+            Error::ConnectionLost,
+        ];
+        for err in other {
+            assert!(!names_a_missing_mailbox(&err, "Archive1"), "{err:?}");
+        }
     }
 
     /// A parsed code is spelled as on the wire.

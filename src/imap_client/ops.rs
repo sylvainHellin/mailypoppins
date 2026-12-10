@@ -546,13 +546,17 @@ where
         .uid_copy(uid.to_string(), dest_mailbox)
         .await
         .map_err(|e| {
+            let words = crate::imap_client::words::server_words(&e);
+            if crate::imap_client::words::names_a_missing_mailbox(&e, dest_mailbox) {
+                // No retry can land it (PERSO-390).
+                return anyhow::Error::new(crate::ops::MailboxMissingOnServer {
+                    mailbox: dest_mailbox.to_string(),
+                    words,
+                });
+            }
             crate::imap_client::words::keeping_silence(
                 &e,
-                anyhow!(
-                    "Failed to copy email to {}: {}",
-                    dest_mailbox,
-                    crate::imap_client::words::server_words(&e)
-                ),
+                anyhow!("Failed to copy email to {}: {}", dest_mailbox, words),
             )
         })?;
 

@@ -689,6 +689,46 @@ fn shadows_reserved_key(name: &str) -> bool {
         || name.eq_ignore_ascii_case(DRAFTS_MAILBOX)
 }
 
+/// The role folders `config.toml` names that the server's last listing does
+/// not have (PERSO-390), in role order, each with the name config gives it.
+///
+/// A folder is there when the listing has it and does not mark it missing,
+/// found as [`configured_folder`] finds it: by name, case-insensitively, or
+/// on Graph by the attribute of the well-known folder its name resolves to.
+/// An empty listing names none: the server was never listed, so nothing
+/// says what it lacks.
+pub fn unlisted_role_folders(
+    account: &AccountConfig,
+    listed: &[ListedFolder],
+) -> Vec<(FolderRole, String)> {
+    if listed.is_empty() {
+        return Vec::new();
+    }
+    let graph = account.auth_method == AuthMethod::Graph;
+    let present = |name: &str| {
+        let attribute = graph
+            .then(|| discover::graph_role_attribute(name))
+            .flatten();
+        listed.iter().any(|folder| {
+            !folder.missing
+                && (folder.name.eq_ignore_ascii_case(name)
+                    || attribute.is_some_and(|wanted| {
+                        folder
+                            .attributes
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(wanted))
+                    }))
+        })
+    };
+    FolderRole::ALL
+        .into_iter()
+        .filter_map(|role| {
+            let server = &role.configured(account)?.server;
+            (!present(server)).then(|| (role, server.clone()))
+        })
+        .collect()
+}
+
 /// Every server name config pins, with its role key.
 fn pinned_names(account: &AccountConfig) -> Vec<(MailboxRole, String)> {
     crate::config::all_configured_mailboxes(account)

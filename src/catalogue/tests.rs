@@ -514,6 +514,38 @@ fn a_missing_folder_is_kept_out_of_targets_and_the_sidebar() {
     );
 }
 
+/// A role folder `config.toml` names that the server's last listing lacks,
+/// or marks missing, is named with its role (PERSO-390), compared as
+/// case-insensitively as config designates a folder; a server never listed
+/// names none, since nothing says what it has.
+#[test]
+fn a_configured_role_folder_the_server_does_not_list_is_named() {
+    let mut account = tum_account();
+    account.mailboxes.archive = mapping("Archive1");
+    account.mailboxes.trash = mapping("deleted items");
+    account.mailboxes.junk = mapping("Spam");
+    let mut listing: Vec<ListedFolder> = tum_listing()
+        .into_iter()
+        .filter(|f| f.name != "Archive1")
+        .collect();
+    for folder in &mut listing {
+        if folder.name == "Sent Items" {
+            folder.missing = true;
+        }
+    }
+
+    assert_eq!(
+        unlisted_role_folders(&account, &listing),
+        vec![
+            (FolderRole::Archive, "Archive1".to_string()),
+            (FolderRole::Sent, "Sent Items".to_string()),
+            (FolderRole::Junk, "Spam".to_string()),
+        ]
+    );
+    assert!(unlisted_role_folders(&tum_account(), &tum_listing()).is_empty());
+    assert!(unlisted_role_folders(&account, &[]).is_empty());
+}
+
 /// The catalogue resolves the names a person or a client types.
 #[test]
 fn a_folder_is_found_by_key_server_name_or_label() {
