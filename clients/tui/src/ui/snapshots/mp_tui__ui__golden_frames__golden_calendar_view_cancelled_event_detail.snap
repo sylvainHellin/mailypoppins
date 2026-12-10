@@ -5,7 +5,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                           2 
 01 |
-02 |╭ Agenda: Mon 03 Aug to Mon 17 Aug ──────╮ ╭ Event ────────────────────────────────────────────────────────────────────╮
+02 |╭  Agenda: Mon 03 Aug to Mon 17 Aug  ──╮ ╭ Event ────────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
 04 |│ Mon 2026-08-03                         │ │ Abgesagter Termin  cancelled by the organizer                             │
 05 |│   09:00-10:00 ✓ Baustellenübergabe     │ │                                                                           │
@@ -28,8 +28,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 22 |│                 [evoqs/Calendar]       │ │                                                                           │
 23 |│                                        │ │                                                                           │
 24 |│ Fri 2026-08-07                         │ │                                                                           │
-25 |│   14:00-15:00 ✓ Abgesagter Termin (ca… │ │                                                                           │
-26 |│                 [evoqs/Calendar]       │ │                                                                           │
+25 |│ ▎ 14:00-15:00 ✓ Abgesagter Termin (ca… │ │                                                                           │
+26 |│ ▎               [evoqs/Calendar]       │ │                                                                           │
 27 |│                                        │ │                                                                           │
 28 |│                                        │ │                                                                           │
 29 |│                                        │ │                                                                           │
@@ -45,11 +45,12 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 39 |  CALENDAR             j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@28..40 bold@115..118
+02 |bold@3..37
 04 |bold@2..16 bold@45..62 fg:error@62..90
 08 |bold@2..25
 14 |bold@2..16
 18 |bold@2..16
 24 |bold@2..16
-25 |bg:surface+fg:selection+bold@2..40
-26 |bg:surface+fg:selection+bold@2..40
+25 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
+26 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
 39 |bold@2..12 bold@25..28 bold@37..40 bold@51..56 bold@65..70 bold@77..78 bold@88..89 bold@101..102 bold@108..113

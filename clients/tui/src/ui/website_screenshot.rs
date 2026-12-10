@@ -283,6 +283,13 @@ fn frame_app() -> App {
         "" | "mail" => demo_app(),
         "contacts" => super::golden_frames::contacts_fixture(),
         "calendar" => super::golden_frames::calendar_fixture(),
+        // The week grid with the clock on the fixture's Tuesday at 09:41,
+        // so the now line shows; the pin lasts the test thread.
+        "calendar-week" => {
+            let now = "2026-08-04T07:41:00Z".parse().expect("a fixed instant");
+            std::mem::forget(super::super::app::test_clock::PinnedNow::set(now));
+            super::golden_frames::calendar_week_app()
+        }
         // The mail view with the `g` leader pending.
         "leader" => {
             let mut app = demo_app();

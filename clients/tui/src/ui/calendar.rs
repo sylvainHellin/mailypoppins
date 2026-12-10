@@ -3,21 +3,22 @@
 //!
 //! - The agenda lists the days that have events, each event under every day
 //!   it covers, all-day rows first, with its `account/calendar` tag.
-//! - The day grid puts one day on an hour grid from 0 to 24, the all-day
-//!   events in a band on top and overlapping events side by side when the
-//!   width allows, else stacked one row under another.
-//! - The week grid has seven columns, Monday to Sunday, the day numbers in
-//!   the header with today highlighted, an all-day band, and the timed events
-//!   as short `HH:MM summary` blocks; a pane too narrow for seven columns
-//!   shows the day grid of the day under the cursor instead.
+//! - The day and week grids share one slot grid (PERSO-429): an hour
+//!   gutter, a header row, an all-day band, then a row a half hour from
+//!   08:00, each timed event a block tinted by its calendar's colour, the
+//!   overlapping ones in lanes side by side. Today's column is the wider one
+//!   and carries the orange now line; tentative, declined and cancelled
+//!   events draw apart. A pane too narrow for seven columns shows the day
+//!   grid of the day under the cursor instead.
 //!
-//! Beside the agenda and the day grid sits the event card, which the
-//! `Enter` overlay shows too. Everything here reads `App::calendar_view` and
-//! draws; the model, the days and the cursor are `app::calendar`'s.
+//! The pane holding the cursor is the focused card. Beside the agenda and the
+//! day grid sits the event card, which the `Enter` overlay shows too.
+//! Everything here reads `App::calendar_view` and draws; the model, the days
+//! and the cursor are `app::calendar`'s.
 
 use chrono::{Datelike, NaiveDate, Timelike};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Padding, Paragraph, Wrap};
 use ratatui::Frame;
@@ -31,7 +32,7 @@ use super::super::app::{
     day_part, App, CalendarEvent, CalendarEventTime, CalendarLayout, CalendarsOverlay, DayPart,
     Overlay, Tz,
 };
-use super::super::theme;
+use super::super::{glyphs, theme};
 use super::util::{display_width, truncate};
 use super::widgets::{card, focus_style, modal_stack_areas, render_modal_shell};
 
@@ -41,19 +42,8 @@ const DETAIL_MIN_WIDTH: u16 = 56;
 /// Below this content width the day grid drops its event card.
 const DAY_DETAIL_MIN_WIDTH: u16 = 100;
 
-/// Below this pane width the week grid falls back to the day grid: seven
-/// columns of eleven cells, their six separators and the border.
-const WEEK_MIN_WIDTH: u16 = 7 * 11 + 6 + 2;
-
 /// Width of the agenda's time column (`HH:MM-HH:MM`, `all day`).
 const TIME_WIDTH: usize = 11;
-
-/// Width of the day grid's hour gutter (`all day` plus a space).
-const GUTTER_WIDTH: u16 = 8;
-
-/// The fewest cells an event block keeps side by side with another before
-/// the day grid stacks overlapping events instead.
-const LANE_MIN_WIDTH: u16 = 14;
 
 /// The all-day band's most rows, the last one saying how many more there are.
 const BAND_ROWS: usize = 3;
@@ -143,10 +133,11 @@ fn scope_banner(app: &App) -> Option<String> {
     }
 }
 
-/// Draw the pane's border and title, the re-login banner on its first row and
-/// the jump-to-date prompt on its last, and answer the area left between.
+/// Draw the pane holding the cursor as the focused card, the re-login banner
+/// on its first row and the jump-to-date prompt on its last, and answer the
+/// area left between. The event card and the strip beside it stay unfocused.
 fn pane(app: &App, frame: &mut Frame, area: Rect, title: &str) -> Rect {
-    let block = card(title, false, None);
+    let block = card(title, true, None);
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 {
@@ -222,14 +213,17 @@ fn cursor_style() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-/// An event's text style: struck through and muted once cancelled.
+/// An event's text style: struck through and muted once cancelled, muted
+/// once declined, in italics while tentative.
 fn event_style(event: &CalendarEvent) -> Style {
-    if event.cancelled {
-        Style::default()
-            .fg(theme::active().text_muted)
-            .add_modifier(Modifier::CROSSED_OUT)
-    } else {
-        Style::default().fg(theme::active().text)
+    let t = theme::active();
+    match EventState::of(event) {
+        EventState::Cancelled => Style::default()
+            .fg(t.text_muted)
+            .add_modifier(Modifier::CROSSED_OUT),
+        EventState::Declined => Style::default().fg(t.text_muted),
+        EventState::Tentative => Style::default().fg(t.text).add_modifier(Modifier::ITALIC),
+        EventState::Plain => Style::default().fg(t.text),
     }
 }
 
@@ -347,7 +341,8 @@ fn render_agenda(app: &App, frame: &mut Frame, area: Rect) {
 
 /// One event's agenda row: its time, its own-response mark and its title,
 /// then its `account/calendar` tag and its place on the same line when the
-/// pane is wide enough, else on a second line under the title.
+/// pane is wide enough, else on a second line under the title. The cursor's
+/// rows open with the orange bar.
 fn agenda_lines(
     event: &CalendarEvent,
     time: &str,
@@ -356,18 +351,21 @@ fn agenda_lines(
     selected: bool,
 ) -> Vec<Line<'static>> {
     let mut title = title_of(event);
-    if event.cancelled {
-        title.push_str(" (cancelled)");
+    match EventState::of(event) {
+        EventState::Cancelled => title.push_str(" (cancelled)"),
+        EventState::Declined => title.push_str(" (declined)"),
+        _ => {}
     }
     let mut detail = format!("[{}]", calendar_tag(event, names));
     if let Some(location) = event.location.as_deref().filter(|l| !l.trim().is_empty()) {
         detail.push_str(&format!("  @ {location}"));
     }
+    // The bar's cell, then the rest of the lead.
     let lead = format!(
-        "  {time:<TIME_WIDTH$} {} ",
+        " {time:<TIME_WIDTH$} {} ",
         response_mark(&event.own_response)
     );
-    let room = width.saturating_sub(display_width(&lead));
+    let room = width.saturating_sub(1 + display_width(&lead));
     let style = if selected {
         cursor_style()
     } else {
@@ -378,10 +376,21 @@ fn agenda_lines(
     } else {
         Style::default().fg(theme::active().text_faint)
     };
+    let bar = || {
+        if selected {
+            Span::styled(
+                glyphs::CURSOR_BAR.rich,
+                cursor_style().fg(theme::active().signal),
+            )
+        } else {
+            Span::raw(" ")
+        }
+    };
     let one_line = display_width(&title) + 2 + display_width(&detail) <= room;
     if one_line {
         let pad = room - display_width(&title) - display_width(&detail);
         return vec![Line::from(vec![
+            bar(),
             Span::styled(lead, style),
             Span::styled(title, style),
             Span::styled(" ".repeat(pad), style),
@@ -395,11 +404,13 @@ fn agenda_lines(
     let title_pad = room.saturating_sub(display_width(&title));
     vec![
         Line::from(vec![
+            bar(),
             Span::styled(lead, style),
             Span::styled(title, style),
             Span::styled(" ".repeat(title_pad), style),
         ]),
         Line::from(vec![
+            bar(),
             Span::styled(indent, style),
             Span::styled(detail, faint),
             Span::styled(" ".repeat(pad), style),
@@ -408,16 +419,608 @@ fn agenda_lines(
 }
 
 // ---------------------------------------------------------------------------
-// The day grid
+// The slot grid the day and the week share
 // ---------------------------------------------------------------------------
 
-/// One timed event on the day grid: its entry, and the hour rows it covers.
-struct HourBlock {
-    entry: usize,
-    first_row: u32,
-    end_row: u32,
-    label: String,
+/// The hour gutter left of the grid: `HH:MM`.
+const HOUR_GUTTER: u16 = 5;
+
+/// Minutes a grid row covers.
+const SLOT_MINUTES: u32 = 30;
+
+/// The rows of a whole day.
+const SLOTS_PER_DAY: u32 = 24 * 60 / SLOT_MINUTES;
+
+/// The first row shown when the cursor's event does not need another: 08:00.
+const DAY_START_SLOT: u32 = 8 * 60 / SLOT_MINUTES;
+
+/// Today's share of the day columns' cells, in parts of `TODAY_SHARE.1`:
+/// 35 of the 144 a 160-column terminal leaves them, two lanes of 17.
+const TODAY_SHARE: (u32, u32) = (35, 144);
+
+/// The narrowest day column: a bar and an `HH:MM` with room to spare.
+const COLUMN_MIN: u16 = 9;
+
+/// The cells of a timed event's block that are not its title: the bar.
+const BAR_WIDTH: u16 = 1;
+
+/// The state an event's block shows apart from its tint.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EventState {
+    Plain,
+    Tentative,
+    Declined,
+    Cancelled,
 }
+
+impl EventState {
+    fn of(event: &CalendarEvent) -> Self {
+        if event.cancelled {
+            Self::Cancelled
+        } else if event.own_response == "declined" {
+            Self::Declined
+        } else if event.own_response == "tentative" || event.show_as == "tentative" {
+            Self::Tentative
+        } else {
+            Self::Plain
+        }
+    }
+
+    /// Cancelled and declined events draw on the ground, their text muted.
+    fn quiet(self) -> bool {
+        matches!(self, Self::Declined | Self::Cancelled)
+    }
+
+    /// The word the block's last row adds after the time.
+    fn note(self) -> &'static str {
+        match self {
+            Self::Plain => "",
+            Self::Tentative => "maybe",
+            Self::Declined => "declined",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// The calendar's own colour, the accent for one without.
+fn calendar_colour(app: &App, event: &CalendarEvent) -> Color {
+    app.calendar_view
+        .calendars
+        .iter()
+        .find(|c| c.account == event.account && c.id == event.calendar)
+        .and_then(|c| c.color.as_deref())
+        .and_then(parse_hex)
+        .unwrap_or(theme::active().accent)
+}
+
+fn parse_hex(raw: &str) -> Option<Color> {
+    let hex = raw.strip_prefix('#')?;
+    if hex.len() != 6 {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    Some(Color::Rgb(byte(0)?, byte(2)?, byte(4)?))
+}
+
+/// A block's fill: a fifth of its calendar's colour over the ground, or the
+/// soft fill where either is not a true colour.
+fn tint(colour: Color) -> Color {
+    let t = theme::active();
+    match (colour, t.bg) {
+        (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb)) => {
+            let mix = |c: u8, ground: u8| ((u16::from(c) + 4 * u16::from(ground)) / 5) as u8;
+            Color::Rgb(mix(r, br), mix(g, bg), mix(b, bb))
+        }
+        _ => t.soft,
+    }
+}
+
+/// The width of each of `count` day columns in a grid `width` cells wide:
+/// the gutter and a separator before each column come off first; today's
+/// column takes its share and the remainder, the others split the rest.
+fn column_widths(width: u16, count: usize, today: Option<usize>) -> Vec<u16> {
+    let count16 = count as u16;
+    let avail = width.saturating_sub(HOUR_GUTTER + count16);
+    match today {
+        Some(today) if count > 1 => {
+            let share = u32::from(avail) * TODAY_SHARE.0 / TODAY_SHARE.1;
+            let other = (avail - share as u16) / (count16 - 1);
+            let mut widths = vec![other; count];
+            widths[today] = avail - other * (count16 - 1);
+            widths
+        }
+        _ => {
+            let base = avail / count16.max(1);
+            let spare = avail % count16.max(1);
+            (0..count16).map(|i| base + u16::from(i < spare)).collect()
+        }
+    }
+}
+
+/// Below this pane width the week grid falls back to the day grid: the
+/// card's frame and padding, the gutter, seven separators and the cells
+/// that leave the six other days `COLUMN_MIN` each beside today's share
+/// (88 in all).
+const WEEK_MIN_WIDTH: u16 = 4
+    + HOUR_GUTTER
+    + 7
+    + (6 * COLUMN_MIN as u32 * TODAY_SHARE.1).div_ceil(TODAY_SHARE.1 - TODAY_SHARE.0) as u16;
+
+/// A timed event's minutes on its day, from midnight: start and end.
+fn minutes(part: &DayPart) -> Option<(u32, u32)> {
+    let DayPart::Timed {
+        start,
+        end,
+        from_before,
+        past_midnight,
+    } = part
+    else {
+        return None;
+    };
+    let from = if *from_before {
+        0
+    } else {
+        start.hour() * 60 + start.minute()
+    };
+    let to = if *past_midnight {
+        24 * 60
+    } else {
+        end.hour() * 60 + end.minute()
+    };
+    Some((from, to.max(from + 1)))
+}
+
+/// One day column's events: its all-day entries and its timed ones with
+/// their minutes.
+struct DayColumn {
+    all_day: Vec<usize>,
+    timed: Vec<(usize, u32, u32)>,
+}
+
+fn day_column(app: &App, day: NaiveDate) -> DayColumn {
+    let cv = &app.calendar_view;
+    let mut column = DayColumn {
+        all_day: Vec::new(),
+        timed: Vec::new(),
+    };
+    for (i, entry) in cv.entries.iter().enumerate() {
+        if entry.day != day {
+            continue;
+        }
+        match cv
+            .events
+            .get(entry.event)
+            .and_then(|event| day_part(event, day, cv.zone))
+        {
+            Some(DayPart::AllDay) => column.all_day.push(i),
+            Some(part) => {
+                if let Some((from, to)) = minutes(&part) {
+                    column.timed.push((i, from, to));
+                }
+            }
+            None => {}
+        }
+    }
+    column
+}
+
+/// The first row shown: 08:00, moved so the cursor's event shows, and up so
+/// the rows end at midnight when they would run past it.
+fn first_slot(columns: &[DayColumn], selected: usize, rows: u32) -> u32 {
+    let mut first = DAY_START_SLOT.min(SLOTS_PER_DAY.saturating_sub(rows));
+    let span = columns
+        .iter()
+        .flat_map(|column| &column.timed)
+        .find(|(entry, ..)| *entry == selected);
+    if let Some(&(_, from, to)) = span {
+        let (top, bottom) = (from / SLOT_MINUTES, to.div_ceil(SLOT_MINUTES));
+        if top < first {
+            first = top / 2 * 2;
+        } else if bottom > first + rows {
+            first = bottom.saturating_sub(rows).min(top) / 2 * 2;
+        }
+    }
+    first
+}
+
+/// The day and week grids: `days` side by side under a header row and an
+/// all-day band, then one row a half hour from `first_slot`, today's column
+/// wider and crossed by the now line. `area` is the card, `inner` its
+/// content.
+fn render_grid(app: &App, frame: &mut Frame, area: Rect, inner: Rect, days: &[NaiveDate]) {
+    let cv = &app.calendar_view;
+    let t = theme::active();
+    if inner.height < 4 || inner.width < HOUR_GUTTER + days.len() as u16 * 2 {
+        return;
+    }
+    let today = days.iter().position(|day| *day == cv.today);
+    let widths = column_widths(inner.width, days.len(), today);
+    let xs: Vec<u16> = (0..days.len())
+        .map(|i| inner.x + HOUR_GUTTER + 1 + widths[..i].iter().sum::<u16>() + i as u16)
+        .collect();
+    let columns: Vec<DayColumn> = days.iter().map(|day| day_column(app, *day)).collect();
+    let faint = Style::default().fg(t.text_faint);
+    let border = Style::default().fg(t.border);
+
+    // The header: the day names, today in orange.
+    let header = inner.y;
+    for (i, day) in days.iter().enumerate() {
+        let label = format!("{} {}", day.format("%a"), day.day());
+        let (x, room) = (xs[i] + 1, widths[i].saturating_sub(1));
+        if Some(i) == today {
+            let orange = Style::default().fg(t.signal);
+            put(
+                frame,
+                x,
+                header,
+                room,
+                &label,
+                orange.add_modifier(Modifier::BOLD),
+            );
+            let used = display_width(&label) as u16;
+            put(
+                frame,
+                x + used,
+                header,
+                room.saturating_sub(used),
+                " today",
+                orange,
+            );
+        } else {
+            let colour = if day.weekday().number_from_monday() <= 5 {
+                t.text_muted
+            } else {
+                t.text_faint
+            };
+            put(frame, x, header, room, &label, Style::default().fg(colour));
+        }
+    }
+
+    // The all-day band, as deep as the busiest day's all-day events.
+    let band = columns
+        .iter()
+        .map(|column| band_rows(column.all_day.len()))
+        .max()
+        .unwrap_or(0)
+        .max(1) as u16;
+    let band = band.min(inner.height.saturating_sub(3));
+    put(frame, inner.x, header + 1, HOUR_GUTTER, "all", faint);
+    for (i, column) in columns.iter().enumerate() {
+        let shown = band_rows(column.all_day.len()).min(band as usize);
+        for (row, &entry) in column.all_day.iter().take(shown).enumerate() {
+            let y = header + 1 + row as u16;
+            if column.all_day.len() > shown && row + 1 == shown {
+                let more = format!("+{} more", column.all_day.len() - shown + 1);
+                put(frame, xs[i], y, widths[i], &more, faint);
+            } else {
+                draw_all_day(app, frame, entry, xs[i], y, widths[i]);
+            }
+        }
+    }
+
+    // The ruler under the band, teed into the card's frame.
+    let ruler = header + 1 + band;
+    let left = area.x;
+    let right = area.right() - 1;
+    let frame_style = Style::default().fg(t.border_focused);
+    put(
+        frame,
+        left + 1,
+        ruler,
+        right - left - 1,
+        &"\u{2500}".repeat((right - left - 1) as usize),
+        border,
+    );
+    put(frame, left, ruler, 1, "\u{251c}", frame_style);
+    put(frame, right, ruler, 1, "\u{2524}", frame_style);
+    // The day separators, crossing the ruler.
+    for &x in &xs {
+        for y in header..inner.bottom() {
+            let glyph = if y == ruler { "\u{253c}" } else { "\u{2502}" };
+            put(frame, x - 1, y, 1, glyph, border);
+        }
+    }
+
+    // The hour labels.
+    let grid = ruler + 1;
+    let rows = u32::from(inner.bottom().saturating_sub(grid));
+    if rows == 0 {
+        return;
+    }
+    let first = first_slot(&columns, cv.list_index, rows);
+    for row in 0..rows {
+        let slot = first + row;
+        if slot.is_multiple_of(2) && slot < SLOTS_PER_DAY {
+            let label = format!("{:02}:00", slot * SLOT_MINUTES / 60);
+            put(
+                frame,
+                inner.x,
+                grid + row as u16,
+                HOUR_GUTTER,
+                &label,
+                faint,
+            );
+        }
+    }
+
+    // The now line across today's column, under the events.
+    let now = super::super::app::calendar_now().with_timezone(&cv.zone);
+    if let Some(today) = today.filter(|_| now.date_naive() == cv.today) {
+        let slot = (now.hour() * 60 + now.minute()) / SLOT_MINUTES;
+        if (first..first + rows).contains(&slot) {
+            let y = grid + (slot - first) as u16;
+            let orange = Style::default().fg(t.signal);
+            let clock = now.format("%H:%M").to_string();
+            put(
+                frame,
+                inner.x,
+                y,
+                HOUR_GUTTER,
+                &clock,
+                orange.add_modifier(Modifier::BOLD),
+            );
+            let line = format!(
+                "{}{}",
+                glyphs::NOW.rich,
+                "\u{2500}".repeat(widths[today].saturating_sub(1) as usize)
+            );
+            put(frame, xs[today], y, widths[today], &line, orange);
+        }
+    }
+
+    // The timed events, overlapping ones in lanes side by side.
+    for (i, column) in columns.iter().enumerate() {
+        for &(entry, from, to) in &column.timed {
+            let overlaps: Vec<&(usize, u32, u32)> = column
+                .timed
+                .iter()
+                .filter(|(other, a, b)| *other != entry && *a < to && from < *b)
+                .collect();
+            let lanes = overlaps.len() as u16 + 1;
+            let lane = overlaps
+                .iter()
+                .filter(|(other, a, _)| (*a, *other) < (from, entry))
+                .count() as u16;
+            let (lane, lanes) = if widths[i] / lanes > BAR_WIDTH + 1 {
+                (lane, lanes)
+            } else if lane == 0 {
+                (0, 1)
+            } else {
+                continue;
+            };
+            let lane_w = (widths[i] - (lanes - 1)) / lanes;
+            let x = xs[i] + lane * (lane_w + 1);
+            let (top, bottom) = (from / SLOT_MINUTES, to.div_ceil(SLOT_MINUTES));
+            if bottom <= first || top >= first + rows {
+                continue;
+            }
+            let shown_top = top.max(first);
+            let shown_bottom = bottom.min(first + rows);
+            let block = Rect::new(
+                x,
+                grid + (shown_top - first) as u16,
+                lane_w,
+                (shown_bottom - shown_top).max(1) as u16,
+            );
+            draw_event(app, frame, entry, days[i], block, bottom > first + rows);
+        }
+    }
+
+    if days.len() == 1 && columns[0].timed.is_empty() && columns[0].all_day.is_empty() {
+        let text = format!("No events on {}.", days[0].format("%a %Y-%m-%d"));
+        put(
+            frame,
+            xs[0] + 1,
+            grid,
+            widths[0].saturating_sub(1),
+            &text,
+            faint,
+        );
+    }
+}
+
+/// An all-day event on the band: tinted, its calendar's bar, its title.
+fn draw_all_day(app: &App, frame: &mut Frame, entry: usize, x: u16, y: u16, width: u16) {
+    let cv = &app.calendar_view;
+    let Some(event) = cv.entries.get(entry).and_then(|e| cv.events.get(e.event)) else {
+        return;
+    };
+    let t = theme::active();
+    let selected = entry == cv.list_index;
+    let state = EventState::of(event);
+    let colour = calendar_colour(app, event);
+    let fill = if selected {
+        t.surface
+    } else if state.quiet() {
+        t.bg
+    } else {
+        tint(colour)
+    };
+    let bar = if selected { t.signal } else { colour };
+    let mut style = event_style(event).bg(fill);
+    if selected {
+        style = style.add_modifier(Modifier::BOLD);
+    }
+    put(frame, x, y, width, "", Style::default().bg(fill));
+    put(
+        frame,
+        x,
+        y,
+        1,
+        bar_glyph(state),
+        Style::default().fg(bar).bg(fill),
+    );
+    put(
+        frame,
+        x + 1,
+        y,
+        width.saturating_sub(1),
+        &title_of(event),
+        style,
+    );
+}
+
+fn bar_glyph(state: EventState) -> &'static str {
+    if state == EventState::Tentative {
+        glyphs::TENTATIVE_EDGE.rich
+    } else {
+        glyphs::CURSOR_BAR.rich
+    }
+}
+
+/// A timed event's block: its fill, the bar down its left edge, the title
+/// wrapped over every row but the last, which keeps the time and the
+/// state's word; `↓` in the corner when it runs on below the grid.
+fn draw_event(
+    app: &App,
+    frame: &mut Frame,
+    entry: usize,
+    day: NaiveDate,
+    block: Rect,
+    runs_on: bool,
+) {
+    let cv = &app.calendar_view;
+    let Some(event) = cv.entries.get(entry).and_then(|e| cv.events.get(e.event)) else {
+        return;
+    };
+    let Some(DayPart::Timed {
+        start,
+        end,
+        past_midnight,
+        ..
+    }) = day_part(event, day, cv.zone)
+    else {
+        return;
+    };
+    if block.width == 0 {
+        return;
+    }
+    let t = theme::active();
+    let selected = entry == cv.list_index;
+    let state = EventState::of(event);
+    let colour = calendar_colour(app, event);
+    let fill = if selected {
+        t.surface
+    } else if state.quiet() {
+        t.bg
+    } else {
+        tint(colour)
+    };
+    let ground = Style::default().bg(fill);
+    let bar = if selected {
+        t.signal
+    } else if state.quiet() {
+        t.text_faint
+    } else {
+        colour
+    };
+    for y in block.y..block.bottom() {
+        put(frame, block.x, y, block.width, "", ground);
+        put(frame, block.x, y, 1, bar_glyph(state), ground.fg(bar));
+    }
+    let room = block.width.saturating_sub(BAR_WIDTH);
+    if room == 0 {
+        return;
+    }
+    let mut title_style = event_style(event).bg(fill);
+    if selected {
+        title_style = title_style.add_modifier(Modifier::BOLD);
+    }
+    let title = if event.own_response == "needs-action" {
+        format!("{} {}", glyphs::INVITE.rich, title_of(event))
+    } else {
+        title_of(event)
+    };
+    let lines = wrap(&title, room as usize);
+    let keep = (block.height.saturating_sub(1) as usize).max(1);
+    let mut shown: Vec<String> = lines.iter().take(keep).cloned().collect();
+    if lines.len() > keep {
+        let last = shown.len() - 1;
+        shown[last] = truncate(&format!("{} {}", shown[last], lines[keep]), room as usize);
+    }
+    let x = block.x + BAR_WIDTH;
+    for (k, line) in shown.iter().enumerate() {
+        put(frame, x, block.y + k as u16, room, line, title_style);
+    }
+    let y = block.y + shown.len() as u16;
+    if y < block.bottom() {
+        let from = start.format("%H:%M").to_string();
+        let until = if past_midnight {
+            "24:00".to_string()
+        } else {
+            end.format("%H:%M").to_string()
+        };
+        let span = format!("{from} {until}");
+        let note = state.note();
+        let quiet = if state.quiet() {
+            t.text_faint
+        } else {
+            t.text_muted
+        };
+        let time_style = ground.fg(quiet);
+        let note_style = if state.quiet() {
+            ground.fg(t.text_faint)
+        } else {
+            ground.fg(t.text_muted).add_modifier(Modifier::ITALIC)
+        };
+        let fits = |text: &str| display_width(text) + 1 + display_width(note) <= room as usize;
+        // The end too when it fits, then the word after the time, else
+        // the word on the next row, else the time alone.
+        let when = if block.width >= 13 && (note.is_empty() || fits(&span)) {
+            span
+        } else {
+            from
+        };
+        put(frame, x, y, room, &when, time_style);
+        let used = display_width(&when) as u16;
+        if !note.is_empty() && fits(&when) {
+            put(frame, x + used + 1, y, room - used - 1, note, note_style);
+        } else if !note.is_empty() && y + 1 < block.bottom() {
+            put(frame, x, y + 1, room, note, note_style);
+        }
+    }
+    if runs_on {
+        put(
+            frame,
+            block.right() - 1,
+            block.bottom() - 1,
+            1,
+            glyphs::RUNS_ON.rich,
+            ground.fg(t.text_muted).add_modifier(Modifier::BOLD),
+        );
+    }
+}
+
+/// `text` in lines of at most `width` cells, broken between words, a word
+/// longer than a line cut with an ellipsis.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let word = truncate(word, width);
+        if line.is_empty() {
+            line = word;
+        } else if display_width(&line) + 1 + display_width(&word) <= width {
+            line.push(' ');
+            line.push_str(&word);
+        } else {
+            lines.push(std::mem::replace(&mut line, word));
+        }
+    }
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// How many rows the all-day band takes for `count` events.
+fn band_rows(count: usize) -> usize {
+    count.min(BAND_ROWS)
+}
+
+// ---------------------------------------------------------------------------
+// The day grid
+// ---------------------------------------------------------------------------
 
 /// The day grid of the anchor day, or of `day` when the week grid falls back
 /// to it, titled `title` then.
@@ -431,7 +1034,7 @@ fn render_day(app: &App, frame: &mut Frame, area: Rect, fallback: Option<(NaiveD
         ),
     };
     let inner = pane(app, frame, area, &title);
-    if inner.height == 0 || inner.width <= GUTTER_WIDTH {
+    if inner.height == 0 {
         return;
     }
     if let Some(error) = &cv.error {
@@ -441,274 +1044,7 @@ fn render_day(app: &App, frame: &mut Frame, area: Rect, fallback: Option<(NaiveD
             &format!("The daemon did not answer the calendar: {error}"),
         );
     }
-    let on_day: Vec<usize> = (0..cv.entries.len())
-        .filter(|&i| cv.entries[i].day == day)
-        .collect();
-    let part = |i: usize| {
-        cv.events
-            .get(cv.entries[i].event)
-            .and_then(|event| day_part(event, day, cv.zone))
-    };
-    let all_day: Vec<usize> = on_day
-        .iter()
-        .copied()
-        .filter(|&i| part(i) == Some(DayPart::AllDay))
-        .collect();
-    let timed: Vec<(usize, DayPart)> = on_day
-        .iter()
-        .filter_map(|&i| part(i).filter(|p| *p != DayPart::AllDay).map(|p| (i, p)))
-        .collect();
-    let muted = Style::default().fg(theme::active().text_muted);
-    let mut y = inner.y;
-    let grid_x = inner.x + GUTTER_WIDTH;
-    let grid_w = inner.width - GUTTER_WIDTH;
-
-    // The all-day band.
-    if !all_day.is_empty() {
-        let shown = band_rows(all_day.len());
-        for (row, &entry) in all_day.iter().take(shown).enumerate() {
-            if y >= inner.bottom() {
-                return;
-            }
-            put(
-                frame,
-                inner.x,
-                y,
-                GUTTER_WIDTH,
-                if row == 0 { "all day" } else { "" },
-                muted,
-            );
-            let more = all_day.len() > BAND_ROWS && row + 1 == shown;
-            if more {
-                let text = format!("+{} more", all_day.len() - shown + 1);
-                put(frame, grid_x, y, grid_w, &text, muted);
-            } else {
-                draw_block_row(
-                    app,
-                    frame,
-                    entry,
-                    grid_x,
-                    y,
-                    grid_w,
-                    &title_of_entry(app, entry),
-                );
-            }
-            y += 1;
-        }
-        if y < inner.bottom() {
-            put(
-                frame,
-                inner.x,
-                y,
-                inner.width,
-                &"\u{2500}".repeat(inner.width as usize),
-                muted,
-            );
-            y += 1;
-        }
-    }
-    let rows = inner.bottom().saturating_sub(y) as u32;
-    if rows == 0 {
-        return;
-    }
-    if timed.is_empty() && all_day.is_empty() {
-        message(
-            frame,
-            Rect::new(grid_x, y, grid_w, 1),
-            &format!("No events on {}.", day.format("%a %Y-%m-%d")),
-        );
-    }
-
-    // The hour rows shown: all 24 when they fit, else a window that holds the
-    // cursor's event, else the first event, else the working day.
-    let shown = rows.min(24);
-    let blocks: Vec<HourBlock> = timed
-        .iter()
-        .map(|(entry, part)| hour_block(*entry, part, day))
-        .collect();
-    let selected = cv.list_index;
-    let focus_row = blocks
-        .iter()
-        .find(|block| block.entry == selected)
-        .or_else(|| blocks.first())
-        .map(|block| block.first_row)
-        .unwrap_or(8);
-    let first_hour = if shown >= 24 {
-        0
-    } else {
-        focus_row.saturating_sub(1).min(24 - shown)
-    };
-    for row in 0..shown {
-        let label = format!("{:02}:00", first_hour + row);
-        put(frame, inner.x, y + row as u16, GUTTER_WIDTH, &label, muted);
-    }
-
-    // Lanes: overlapping events side by side when each keeps LANE_MIN_WIDTH
-    // cells, else stacked one row under another.
-    let mut lane_ends: Vec<u32> = Vec::new();
-    let lanes: Vec<usize> = blocks
-        .iter()
-        .map(
-            |block| match lane_ends.iter().position(|end| *end <= block.first_row) {
-                Some(lane) => {
-                    lane_ends[lane] = block.end_row;
-                    lane
-                }
-                None => {
-                    lane_ends.push(block.end_row);
-                    lane_ends.len() - 1
-                }
-            },
-        )
-        .collect();
-    let lane_count = lane_ends.len().max(1) as u16;
-    let visible = |hour: u32| hour >= first_hour && hour < first_hour + shown;
-    if lane_count == 1 || grid_w / lane_count >= LANE_MIN_WIDTH {
-        let lane_w = grid_w / lane_count;
-        for (block, lane) in blocks.iter().zip(&lanes) {
-            let lane = *lane as u16;
-            let x = grid_x + lane * lane_w;
-            let width = if lane + 1 == lane_count {
-                grid_w - lane * lane_w
-            } else {
-                lane_w - 1
-            };
-            let mut labelled = false;
-            for hour in block.first_row..block.end_row {
-                if !visible(hour) {
-                    continue;
-                }
-                let row_y = y + (hour - first_hour) as u16;
-                let text = if labelled {
-                    String::new()
-                } else {
-                    format!("{} {}", block.label, title_of_entry(app, block.entry))
-                };
-                labelled = true;
-                draw_block_row(app, frame, block.entry, x, row_y, width, &text);
-            }
-        }
-    } else {
-        let mut taken = vec![false; shown as usize];
-        for block in &blocks {
-            let from = block.first_row.max(first_hour);
-            if !visible(from) && from >= first_hour + shown {
-                continue;
-            }
-            let start = (from - first_hour) as usize;
-            let Some(free) = (start..taken.len()).find(|&r| !taken[r]) else {
-                continue;
-            };
-            taken[free] = true;
-            let label = format!(
-                "{} {}",
-                part_label(app, block.entry, day),
-                title_of_entry(app, block.entry)
-            );
-            draw_block_row(
-                app,
-                frame,
-                block.entry,
-                grid_x,
-                y + free as u16,
-                grid_w,
-                &label,
-            );
-        }
-    }
-}
-
-/// How many rows the all-day band takes for `count` events.
-fn band_rows(count: usize) -> usize {
-    count.min(BAND_ROWS)
-}
-
-/// The rows a timed event covers on the hour grid: from its start's hour to
-/// the hour its end reaches into, at least one, 24 when it runs past midnight.
-fn hour_block(entry: usize, part: &DayPart, day: NaiveDate) -> HourBlock {
-    let DayPart::Timed {
-        start,
-        end,
-        past_midnight,
-        ..
-    } = part
-    else {
-        return HourBlock {
-            entry,
-            first_row: 0,
-            end_row: 1,
-            label: String::new(),
-        };
-    };
-    let first_row = if start.date_naive() < day {
-        0
-    } else {
-        start.hour()
-    };
-    let end_row = if *past_midnight || end.date_naive() > day {
-        24
-    } else {
-        end.hour() + u32::from(end.minute() > 0 || end.second() > 0)
-    };
-    HourBlock {
-        entry,
-        first_row,
-        end_row: end_row.max(first_row + 1).min(24),
-        label: part.start_clock(),
-    }
-}
-
-fn title_of_entry(app: &App, entry: usize) -> String {
-    let cv = &app.calendar_view;
-    cv.entries
-        .get(entry)
-        .and_then(|entry| cv.events.get(entry.event))
-        .map(title_of)
-        .unwrap_or_default()
-}
-
-fn part_label(app: &App, entry: usize, day: NaiveDate) -> String {
-    let cv = &app.calendar_view;
-    cv.entries
-        .get(entry)
-        .and_then(|entry| cv.events.get(entry.event))
-        .and_then(|event| day_part(event, day, cv.zone))
-        .map(|part| part.label())
-        .unwrap_or_default()
-}
-
-/// One row of an event block on a grid: an accent bar, then `text` (a
-/// block's first row carries `HH:MM summary`, the rest only the bar); the
-/// cursor's event in the cursor style.
-fn draw_block_row(
-    app: &App,
-    frame: &mut Frame,
-    entry: usize,
-    x: u16,
-    y: u16,
-    width: u16,
-    text: &str,
-) {
-    let cv = &app.calendar_view;
-    let Some(event) = cv.entries.get(entry).and_then(|e| cv.events.get(e.event)) else {
-        return;
-    };
-    if width == 0 {
-        return;
-    }
-    let selected = entry == cv.list_index;
-    let style = if selected {
-        cursor_style()
-    } else {
-        event_style(event)
-    };
-    let bar_style = if selected {
-        cursor_style()
-    } else {
-        Style::default().fg(theme::active().accent)
-    };
-    put(frame, x, y, 1, "\u{258e}", bar_style);
-    put(frame, x + 1, y, width - 1, text, style);
+    render_grid(app, frame, area, inner, &[day]);
 }
 
 // ---------------------------------------------------------------------------
@@ -730,7 +1066,7 @@ fn render_week(app: &App, frame: &mut Frame, area: Rect) {
     }
     let title = format!(" Week {week}: {monday} to {sunday} ");
     let inner = pane(app, frame, area, &title);
-    if inner.height < 3 {
+    if inner.height == 0 {
         return;
     }
     if let Some(error) = &cv.error {
@@ -740,159 +1076,23 @@ fn render_week(app: &App, frame: &mut Frame, area: Rect) {
             &format!("The daemon did not answer the calendar: {error}"),
         );
     }
-    let muted = Style::default().fg(theme::active().text_muted);
-    // Seven columns and six separators, the cells left over spread one
-    // each over the first columns.
-    let base = (inner.width - 6) / 7;
-    let spare = (inner.width - 6) % 7;
-    let width_of = |i: u16| base + u16::from(i < spare);
-    let col_x = |i: u16| inner.x + (0..i).map(|j| width_of(j) + 1).sum::<u16>();
     let days: Vec<NaiveDate> = monday.iter_days().take(7).collect();
-    let columns: Vec<(Vec<usize>, Vec<usize>)> = days
-        .iter()
-        .map(|day| {
-            let mut all_day = Vec::new();
-            let mut timed = Vec::new();
-            for (i, entry) in cv.entries.iter().enumerate() {
-                if entry.day != *day {
-                    continue;
-                }
-                match cv
-                    .events
-                    .get(entry.event)
-                    .and_then(|event| day_part(event, *day, cv.zone))
-                {
-                    Some(DayPart::AllDay) => all_day.push(i),
-                    Some(_) => timed.push(i),
-                    None => {}
-                }
-            }
-            (all_day, timed)
-        })
-        .collect();
+    render_grid(app, frame, area, inner, &days);
+}
 
-    // The header: the day names and numbers, today highlighted.
-    let mut y = inner.y;
-    for (i, day) in days.iter().enumerate() {
-        let i = i as u16;
-        let text = format!("{} {:02}", day.format("%a"), day.day());
-        let style = if *day == cv.today {
-            Style::default()
-                .bg(theme::active().selection)
-                .fg(theme::active().bg)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(theme::active().heading)
-                .add_modifier(Modifier::BOLD)
-        };
-        let width = width_of(i);
-        let pad = (width as usize).saturating_sub(display_width(&text)) / 2;
-        put(
-            frame,
-            col_x(i),
-            y,
-            width,
-            &format!("{}{text}", " ".repeat(pad)),
-            style,
-        );
-    }
-    y += 1;
-    rule(frame, inner, y);
-    y += 1;
-
-    // The all-day band, as deep as the busiest day's all-day events.
-    let band = columns
-        .iter()
-        .map(|(all_day, _)| band_rows(all_day.len()))
-        .max()
-        .unwrap_or(0) as u16;
-    if band > 0 && y + band < inner.bottom() {
-        for (i, (all_day, _)) in columns.iter().enumerate() {
-            let i = i as u16;
-            let shown = band_rows(all_day.len());
-            for (row, &entry) in all_day.iter().take(shown).enumerate() {
-                let row_y = y + row as u16;
-                if all_day.len() > BAND_ROWS && row + 1 == shown {
-                    let more = format!("+{} more", all_day.len() - shown + 1);
-                    put(frame, col_x(i), row_y, width_of(i), &more, muted);
-                } else {
-                    let title = title_of_entry(app, entry);
-                    draw_block_row(app, frame, entry, col_x(i), row_y, width_of(i), &title);
-                }
-            }
-        }
-        y += band;
-        rule(frame, inner, y);
-        y += 1;
-    }
-
-    // The timed events, one `HH:MM summary` row each, a column scrolled so
-    // the cursor's event shows and its last row saying how many more there are.
-    let rows = inner.bottom().saturating_sub(y) as usize;
-    for (i, (_, timed)) in columns.iter().enumerate() {
-        let i = i as u16;
-        if rows == 0 {
-            break;
-        }
-        let at = timed.iter().position(|&entry| entry == cv.list_index);
-        let offset = at.map(|at| (at + 1).saturating_sub(rows)).unwrap_or(0);
-        let rest = timed.len() - offset;
-        let fits = rest <= rows;
-        for (row, &entry) in timed.iter().skip(offset).take(rows).enumerate() {
-            let row_y = y + row as u16;
-            if !fits && row + 1 == rows && Some(offset + row) != at {
-                let more = format!("+{} more", rest - row);
-                put(frame, col_x(i), row_y, width_of(i), &more, muted);
-                break;
-            }
-            let clock = part_clock(app, entry, days[i as usize]);
-            let label = format!("{clock} {}", title_of_entry(app, entry));
-            draw_block_row(app, frame, entry, col_x(i), row_y, width_of(i), &label);
-        }
-    }
-
-    // The column separators, drawn last over every row.
-    for i in 1..7u16 {
-        let x = col_x(i) - 1;
-        for row_y in inner.y..inner.bottom() {
-            let cell = &mut frame.buffer_mut()[(x, row_y)];
-            if cell.symbol() == "\u{2500}" {
-                cell.set_symbol("\u{253c}");
-            } else {
-                cell.set_symbol("\u{2502}");
-                cell.set_style(muted);
-            }
-        }
+/// The colour of an own-response mark: yes, maybe, no, not yet.
+fn mark_colour(own_response: &str) -> Color {
+    let t = theme::active();
+    match own_response {
+        "accepted" => t.success,
+        "tentative" => t.warning,
+        "declined" => t.error,
+        _ => t.accent,
     }
 }
 
-/// A horizontal rule across the week grid at row `y`.
-fn rule(frame: &mut Frame, inner: Rect, y: u16) {
-    if y < inner.bottom() {
-        put(
-            frame,
-            inner.x,
-            y,
-            inner.width,
-            &"\u{2500}".repeat(inner.width as usize),
-            Style::default().fg(theme::active().text_muted),
-        );
-    }
-}
-
-fn part_clock(app: &App, entry: usize, day: NaiveDate) -> String {
-    let cv = &app.calendar_view;
-    cv.entries
-        .get(entry)
-        .and_then(|entry| cv.events.get(entry.event))
-        .and_then(|event| day_part(event, day, cv.zone))
-        .map(|part| part.start_clock())
-        .unwrap_or_default()
-}
-
-/// The strip under a grid on the wide tier: the event under the cursor in
-/// one line.
+/// The strip under a grid on the wide tier, a small card: the event under
+/// the cursor in one line, `Enter for the card` at its right end.
 fn render_selected_strip(app: &App, frame: &mut Frame, area: Rect) {
     if area.height == 0 || area.width < 4 {
         return;
@@ -905,22 +1105,51 @@ fn render_selected_strip(app: &App, frame: &mut Frame, area: Rect) {
     let (Some(entry), Some(event)) = (app.selected_calendar_entry(), app.selected_event()) else {
         return message(frame, inner, "No event selected");
     };
+    let t = theme::active();
     let time = day_part(event, entry.day, cv.zone)
         .map(|part| part.label())
         .unwrap_or_default();
-    let line = format!(
-        "{} {time} {} {}  Enter for the card",
-        entry.day.format("%a %d"),
-        response_mark(&event.own_response),
-        title_of(event)
-    );
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            truncate(&line, inner.width as usize),
-            event_style(event),
-        )),
-        inner,
-    );
+    let width = inner.width as usize;
+    let hint = [
+        Span::styled(
+            "Enter",
+            Style::default().fg(t.text).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" for the card", Style::default().fg(t.text_faint)),
+    ];
+    let lead = vec![
+        Span::styled(
+            glyphs::CURSOR_BAR.rich,
+            Style::default().fg(calendar_colour(app, event)),
+        ),
+        Span::styled(
+            format!("{}  ", entry.day.format("%a %d")),
+            Style::default().fg(t.text),
+        ),
+        Span::styled(format!("{time}  "), Style::default().fg(t.text_muted)),
+        Span::styled(
+            format!("{}  ", response_mark(&event.own_response)),
+            Style::default()
+                .fg(mark_colour(&event.own_response))
+                .add_modifier(Modifier::BOLD),
+        ),
+    ];
+    let lead_w: usize = lead.iter().map(|s| display_width(&s.content)).sum();
+    let hint_w: usize = hint.iter().map(|s| display_width(&s.content)).sum();
+    let with_hint = width >= lead_w + 12 + hint_w;
+    let room = width.saturating_sub(lead_w + if with_hint { hint_w + 2 } else { 0 });
+    let title = truncate(&title_of(event), room);
+    let pad = room.saturating_sub(display_width(&title)) + if with_hint { 2 } else { 0 };
+    let mut spans = lead;
+    spans.push(Span::styled(
+        title,
+        event_style(event).add_modifier(Modifier::BOLD),
+    ));
+    if with_hint {
+        spans.push(Span::raw(" ".repeat(pad)));
+        spans.extend(hint);
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), inner);
 }
 
 // ---------------------------------------------------------------------------
@@ -1229,5 +1458,121 @@ pub(super) fn render_calendars_overlay(overlay: &CalendarsOverlay, frame: &mut F
             )),
             footer,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, Utc};
+    use ratatui::buffer::Buffer;
+    use ratatui::style::Modifier;
+
+    use super::super::super::app::test_clock::PinnedNow;
+    use super::super::super::app::{App, CalendarLayout};
+    use super::super::super::{glyphs, theme};
+    use super::super::golden_frames::{calendar_event, calendar_fixture, render_buffer, timed};
+
+    /// The frozen week with one event in each state the grid draws apart:
+    /// a tentative one on the Wednesday and a declined one on the Thursday
+    /// beside the fixture's cancelled Friday meeting.
+    fn week_with_states() -> App {
+        let mut app = calendar_fixture();
+        let mut maybe = calendar_event(
+            "evoqs",
+            "cal-main",
+            "ev-maybe",
+            "Vielleicht",
+            timed("2026-08-05T12:00:00Z", "2026-08-05T13:00:00Z"),
+        );
+        maybe.own_response = "tentative".into();
+        let mut declined = calendar_event(
+            "evoqs",
+            "cal-main",
+            "ev-declined",
+            "Abgelehnt",
+            timed("2026-08-06T12:00:00Z", "2026-08-06T13:00:00Z"),
+        );
+        declined.own_response = "declined".into();
+        let cv = &mut app.calendar_view;
+        // `calendar.view`'s order: by start.
+        cv.events.insert(4, maybe);
+        cv.events.insert(6, declined);
+        cv.layout = CalendarLayout::Week;
+        app.recompute_calendar_entries(None);
+        app
+    }
+
+    fn row(buf: &Buffer, y: u16) -> Vec<String> {
+        (0..buf.area.width)
+            .map(|x| buf[(x, y)].symbol().to_string())
+            .collect()
+    }
+
+    /// The first cell where `text` starts, one char a cell.
+    fn find(buf: &Buffer, text: &str) -> Option<(u16, u16)> {
+        let want: Vec<String> = text.chars().map(String::from).collect();
+        (0..buf.area.height).find_map(|y| {
+            let cells = row(buf, y);
+            cells
+                .windows(want.len())
+                .position(|w| w == want.as_slice())
+                .map(|x| (x as u16, y))
+        })
+    }
+
+    #[test]
+    fn week_grid_cards_160x44() {
+        let now: DateTime<Utc> = "2026-08-04T07:41:00Z".parse().unwrap();
+        let _now = PinnedNow::set(now);
+        let mut app = week_with_states();
+        let buf = render_buffer(&mut app, 160, 44);
+        let t = theme::active();
+        let dump = (0..buf.area.height)
+            .map(|y| row(&buf, y).concat())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // Today's column is the wide one: 36 cells at 160, the others 18.
+        let mon = find(&buf, "Mon 3").unwrap_or_else(|| panic!("no Mon 3:\n{dump}"));
+        let tue = find(&buf, "Tue 4").unwrap_or_else(|| panic!("no Tue 4:\n{dump}"));
+        let wed = find(&buf, "Wed 5").unwrap_or_else(|| panic!("no Wed 5:\n{dump}"));
+        assert_eq!(tue.0 - mon.0 - 1, 18, "Monday's width\n{dump}");
+        assert_eq!(wed.0 - tue.0 - 1, 36, "today's width\n{dump}");
+        assert!(find(&buf, "Tue 4 today").is_some(), "today marked\n{dump}");
+        assert_eq!(buf[tue].fg, t.signal, "today's label in orange");
+
+        // The now line: 09:41 sits on the 09:30 row, under 09:00, in orange.
+        let nine = find(&buf, "09:00").unwrap_or_else(|| panic!("no 09:00:\n{dump}"));
+        let clock = find(&buf, "09:41").unwrap_or_else(|| panic!("no 09:41:\n{dump}"));
+        assert_eq!(clock.1, nine.1 + 1, "now row\n{dump}");
+        assert_eq!(buf[clock].fg, t.signal);
+        let dot = find(&buf, glyphs::NOW.rich).unwrap_or_else(|| panic!("no now dot:\n{dump}"));
+        assert_eq!(dot.1, clock.1);
+        assert_eq!(dot.0, tue.0 - 1, "the dot opens today's column");
+        assert_eq!(buf[dot].fg, t.signal);
+        assert_eq!(buf[(dot.0 + 1, dot.1)].symbol(), "\u{2500}");
+
+        // Tentative: the dashed edge, the title in italics, `maybe`.
+        let maybe = find(&buf, "Vielleicht").unwrap_or_else(|| panic!("no tentative:\n{dump}"));
+        assert_eq!(
+            buf[(maybe.0 - 1, maybe.1)].symbol(),
+            glyphs::TENTATIVE_EDGE.rich
+        );
+        assert!(buf[maybe].modifier.contains(Modifier::ITALIC));
+        assert!(find(&buf, "maybe").is_some(), "tentative note\n{dump}");
+
+        // Cancelled: struck through, with its note.
+        let gone = find(&buf, "Abgesagter").unwrap_or_else(|| panic!("no cancelled:\n{dump}"));
+        assert!(buf[gone].modifier.contains(Modifier::CROSSED_OUT));
+        assert!(find(&buf, "cancelled").is_some(), "cancelled note\n{dump}");
+
+        // Declined: muted, with the word.
+        let no = find(&buf, "Abgelehnt").unwrap_or_else(|| panic!("no declined:\n{dump}"));
+        assert_eq!(buf[no].fg, t.text_muted);
+        assert!(find(&buf, "declined").is_some(), "declined note\n{dump}");
+
+        // A timed block is tinted, apart from the ground.
+        let jour = find(&buf, "Baustellen").unwrap_or_else(|| panic!("no handover:\n{dump}"));
+        assert_ne!(buf[(jour.0, jour.1 + 1)].bg, t.bg, "tinted block\n{dump}");
     }
 }
