@@ -238,11 +238,16 @@
       m.keyLast = e.timeStamp;
       m.keys++;
     };
-    const loaded = new WeakSet();
+    // Each frame's title when it last loaded after this arm: the reader reuses
+    // one frame from message to message, so a load counts for the target only
+    // when the frame named the target's subject as it loaded, and without a
+    // subject to check, only on a frame other than the one shown at the arm.
+    const loaded = new WeakMap();
     const tryReader = () => {
       if (!o.reader || m.cursorDom === null || m.readerLoad !== null) return;
       const f = readerFrame();
-      if (!f || f === frameAt || !loaded.has(f) || (subject !== null && !f.title.endsWith(`: ${subject}`))) return;
+      if (!f || !loaded.has(f)) return;
+      if (subject === null ? f === frameAt : !loaded.get(f).endsWith(`: ${subject}`) || !f.title.endsWith(`: ${subject}`)) return;
       m.readerLoad = now();
       const shown = () => !f.classList.contains("invisible");
       const paint = () =>
@@ -265,7 +270,7 @@
     const onLoad = (e) => {
       const f = e.target;
       if (f instanceof HTMLIFrameElement && f.dataset.slot === "reader-frame") {
-        loaded.add(f);
+        loaded.set(f, f.title);
         tryReader();
       }
     };
