@@ -202,7 +202,10 @@ pub fn queue_move(
                 op_id,
                 departed: Some(previous),
             }),
-            Ok(None) => log::warn!("[store] message {row_id} has no row to move"),
+            Ok(None) => log::warn!(
+                "[store] message {row_id} is gone or left {}; nothing to move",
+                source.key
+            ),
             Err(e) => log::warn!("[store] queuing a move for message {row_id} failed: {e:#}"),
         }
     }
@@ -242,7 +245,10 @@ pub fn queue_delete(
                 op_id,
                 departed: Some(previous),
             }),
-            Ok(None) => log::warn!("[store] message {row_id} has no row to delete"),
+            Ok(None) => log::warn!(
+                "[store] message {row_id} is gone or left {}; nothing to delete",
+                source.key
+            ),
             Err(e) => log::warn!("[store] queuing a delete for message {row_id} failed: {e:#}"),
         }
     }
@@ -283,7 +289,10 @@ pub fn queue_read_flag(
                 op_id,
                 departed: None,
             }),
-            Ok(None) => log::warn!("[store] message {row_id} has no row to flag"),
+            Ok(None) => log::warn!(
+                "[store] message {row_id} is gone or left {}; nothing to flag",
+                mailbox.key
+            ),
             Err(e) => log::warn!("[store] queuing a read flag for message {row_id} failed: {e:#}"),
         }
     }
@@ -325,7 +334,10 @@ pub fn queue_flag(
                 op_id,
                 departed: None,
             }),
-            Ok(None) => log::warn!("[store] message {row_id} has no row to flag"),
+            Ok(None) => log::warn!(
+                "[store] message {row_id} is gone or left {}; nothing to flag",
+                mailbox.key
+            ),
             Err(e) => log::warn!("[store] queuing a flag for message {row_id} failed: {e:#}"),
         }
     }

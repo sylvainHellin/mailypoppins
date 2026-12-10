@@ -412,8 +412,11 @@ fn message_in(conn: &Connection, id: i64) -> Result<Option<String>> {
 /// An op is addressed from a read before its commit: the mailbox the server
 /// half names and the copy it acts on. A refusal committed in between can
 /// roll the row back to another folder, and the op would then commit
-/// against a folder the message has left, so [`Target::At`] refuses the
-/// commit when the row's mailbox, UID or `Message-ID` changed since.
+/// against a folder the message has left, so [`Target::At`] skips the
+/// commit when the row's mailbox or `Message-ID` changed since. A new UID
+/// alone, a sync binding the row's placeholder or unbinding a squatter in
+/// the same folder, leaves the op standing: the server half finds its copy
+/// by `Message-ID` when the UID it names no longer holds it.
 #[derive(Debug, Clone, Copy)]
 pub enum Target<'a> {
     /// The row with this id, wherever it stands.
@@ -431,20 +434,20 @@ impl Target<'_> {
         }
     }
 
-    /// Fail when the row, read inside the commit's transaction as `now`, no
-    /// longer stands where the op was addressed.
-    fn check(self, now: &MutatedRow) -> Result<()> {
+    /// Whether the row, read inside the commit's transaction as `now`, still
+    /// stands where the op was addressed: in the same mailbox under the same
+    /// mail. Logs the skip when it does not.
+    fn stands(self, now: &MutatedRow) -> bool {
         match self {
-            Target::At(at) if at != now => anyhow::bail!(
-                "message {} moved from {}/{} to {}/{} since its change was addressed; \
-                 nothing was changed",
-                at.id,
-                at.mailbox,
-                at.uid,
-                now.mailbox,
-                now.uid
-            ),
-            _ => Ok(()),
+            Target::At(at) if (&at.mailbox, &at.message_id) != (&now.mailbox, &now.message_id) => {
+                warn!(
+                    "[pending_ops] message {} went from {} in {} to {} in {} since its \
+                     change was addressed; skipped it",
+                    at.id, at.message_id, at.mailbox, now.message_id, now.mailbox
+                );
+                false
+            }
+            _ => true,
         }
     }
 }
@@ -501,8 +504,8 @@ fn insert(
 /// Move a row into `dest_mailbox` and enqueue the server move, atomically.
 ///
 /// Returns the row's previous coordinates (what a caller hands its UI) and the
-/// queued op id. `Ok(None)` when the row is already gone, which is a no-op, not
-/// an error; an error when it no longer stands where `target` addressed it.
+/// queued op id. `Ok(None)` when the row is already gone or no longer stands
+/// where `target` addressed it, which is a no-op, not an error.
 pub fn apply_move<'a>(
     store: &Store,
     account: &str,
@@ -520,7 +523,9 @@ pub fn apply_move<'a>(
     let Some(previous) = coordinates_in(&tx, id)? else {
         return Ok(None);
     };
-    target.check(&previous)?;
+    if !target.stands(&previous) {
+        return Ok(None);
+    }
     // The Graph id goes with the source folder's item (PERSO-245): Graph
     // gives the moved item a new one, which the next listing of the
     // destination records.
@@ -564,7 +569,9 @@ pub fn apply_delete<'a>(
     let Some(previous) = coordinates_in(&tx, id)? else {
         return Ok(None);
     };
-    target.check(&previous)?;
+    if !target.stands(&previous) {
+        return Ok(None);
+    }
     let hashes = blob_refs_in(&tx, id)?;
     crate::store::fts::unindex(&tx, id).context("removing the FTS entry")?;
     tx.execute("DELETE FROM messages WHERE id = ?1", [id])
@@ -653,7 +660,9 @@ fn apply_flag_change(
     let Some((current, at)) = current else {
         return Ok(None);
     };
-    target.check(&at)?;
+    if !target.stands(&at) {
+        return Ok(None);
+    }
     let message = at.message_id;
     let old = current.unwrap_or_default();
     let new = f(crate::types::MessageFlags::parse(&old)).to_flag_string();
@@ -4590,6 +4599,109 @@ mod tests {
         }
         assert!(queued.is_empty(), "{queued:?}");
         assert!(!message.is_read(), "marked read with no op owed for it");
+    }
+
+    /// PERSO-249: a sync that binds a moved row's `-id` placeholder to its
+    /// server UID between a command's address read and its commit leaves
+    /// the row where the command addressed it, in the same mailbox under the
+    /// same mail. The star still queues; the server half finds the copy by
+    /// its Message-ID whatever UID the op names.
+    #[test]
+    fn an_op_addressed_before_a_sync_rebound_the_row_uid_still_queues() {
+        let fx = fixture();
+        let id = fx.ingest_plain("inbox", 1, "Receipt");
+        apply_move(
+            &fx.store,
+            "alice",
+            id,
+            "archive",
+            move_op("<inbox-1@example.com>"),
+            Runner::Drain,
+        )
+        .unwrap()
+        .unwrap();
+        let at = crate::store::write::row_coordinates(&fx.store, id)
+            .unwrap()
+            .unwrap();
+        assert_eq!((at.mailbox.as_str(), at.uid), ("archive", -id));
+        fx.store
+            .conn()
+            .execute("UPDATE messages SET uid = 40 WHERE id = ?1", [id])
+            .unwrap();
+
+        let star = apply_set_flagged(
+            &fx.store,
+            "alice",
+            &at,
+            true,
+            star_op("Archive"),
+            Runner::Drain,
+        )
+        .unwrap();
+
+        assert!(star.is_some(), "the star on a rebound row was dropped");
+        assert!(read::find_by_id(&fx.store, id)
+            .unwrap()
+            .unwrap()
+            .is_flagged());
+    }
+
+    /// PERSO-249: a row that left the mailbox its op was addressed in is
+    /// skipped like a row that is gone, an expected outcome rather than a
+    /// failure: every `apply_*` changes nothing and queues nothing.
+    #[test]
+    fn an_op_addressed_in_a_mailbox_its_row_left_is_skipped() {
+        let fx = fixture();
+        let id = fx.ingest_plain("archive", 1, "Receipt");
+        let at = crate::store::write::row_coordinates(&fx.store, id)
+            .unwrap()
+            .unwrap();
+        fx.store
+            .conn()
+            .execute(
+                "UPDATE messages SET mailbox = 'inbox', uid = 1 WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+
+        let star = apply_set_flagged(
+            &fx.store,
+            "alice",
+            &at,
+            true,
+            star_op("Archive"),
+            Runner::Drain,
+        )
+        .unwrap();
+        let moved = apply_move(
+            &fx.store,
+            "alice",
+            &at,
+            "inbox",
+            move_op("<archive-1@example.com>"),
+            Runner::Drain,
+        )
+        .unwrap();
+        let deleted = apply_delete(
+            &fx.store,
+            &fx.blobs,
+            "alice",
+            &at,
+            ServerOp::Delete {
+                message_id: "<archive-1@example.com>".to_string(),
+                source_mailbox: "Archive".to_string(),
+                copy: None,
+                graph_copy: None,
+            },
+            Runner::Drain,
+        )
+        .unwrap();
+
+        assert_eq!((star, moved, deleted), (None, None, None));
+        let message = read::find_by_id(&fx.store, id).unwrap().unwrap();
+        assert_eq!(message.mailbox, "inbox");
+        assert!(!message.is_flagged());
+        assert!(queued_ops(&fx.store, "alice").unwrap().is_empty());
     }
 
     /// PERSO-249, the caller's side: `mp` marks the message read with a
