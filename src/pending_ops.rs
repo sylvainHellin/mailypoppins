@@ -4704,6 +4704,61 @@ mod tests {
         assert!(queued_ops(&fx.store, "alice").unwrap().is_empty());
     }
 
+    /// PERSO-251, the upgrade path: ops queued before each recorded the mail
+    /// it was made for decode without it, and a move and a star on one
+    /// message still hold back and roll back together, the move by the
+    /// Message-ID its rollback carries and the star taken to be on its mail.
+    #[tokio::test]
+    async fn ops_queued_before_their_mail_was_recorded_still_order_and_roll_back() {
+        let fx = fixture();
+        let (id, [archive, star]) = refused_move_then_star(&fx);
+        let written = [
+            (
+                archive,
+                format!(
+                    r#"{{"op":{{"Move":{{"message_id":"<inbox-1@example.com>","source_mailbox":"INBOX","dest_mailbox":"Archive","copy":null,"graph_copy":null}}}},"rollback":{{"Move":{{"id":{id},"message_id":"<inbox-1@example.com>","mailbox":"inbox","uid":1}}}}}}"#
+                ),
+            ),
+            (
+                star,
+                format!(
+                    r#"{{"op":{{"SetFlagged":{{"message_id":"<inbox-1@example.com>","mailbox":"Archive","flagged":true,"copy":null}}}},"rollback":{{"Flags":{{"id":{id},"flags":""}}}}}}"#
+                ),
+            ),
+        ];
+        for (op_id, payload) in &written {
+            let before = row_by_id(&fx.store, *op_id).unwrap().unwrap();
+            fx.store
+                .conn()
+                .execute(
+                    "UPDATE pending_ops SET payload = ?2 WHERE id = ?1",
+                    rusqlite::params![op_id, payload],
+                )
+                .unwrap();
+            let after = row_by_id(&fx.store, *op_id).unwrap().unwrap();
+            assert_eq!((&after.op, &after.rollback), (&before.op, &before.rollback));
+            assert_eq!(after.message, None, "op {op_id} kept a mail");
+        }
+
+        let base = unix_now();
+        let mut refusing = FakeExecutor::scripted(vec![Err(anyhow::anyhow!("connection reset"))]);
+        drain(&fx.store, &fx.blobs, "alice", &mut refusing, base + 5)
+            .await
+            .unwrap();
+        assert_eq!(
+            refusing.seen,
+            [move_op("<inbox-1@example.com>")],
+            "the star ran ahead of the move it waits for"
+        );
+
+        let parked = refuse(&fx.store, &fx.blobs, archive, "NO refused", Refusal::Park).unwrap();
+        let parked: Vec<i64> = parked.iter().map(|op| op.id).collect();
+        assert_eq!(parked, [star], "the star was not rolled back with the move");
+        let message = read::find_by_id(&fx.store, id).unwrap().unwrap();
+        assert_eq!((message.mailbox.as_str(), message.uid), ("inbox", 1));
+        assert!(!message.is_flagged(), "the star outlived its rollback");
+    }
+
     /// PERSO-249, the caller's side: `mp` marks the message read with a
     /// settle while the archive queued before it is on its last attempt.
     /// The archive is refused for good before the settle first looks at the
