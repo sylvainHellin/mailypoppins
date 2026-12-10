@@ -675,6 +675,74 @@ mod tests {
         );
     }
 
+    /// A move A to B and a move back B to A both commit before the publisher
+    /// reads either job: the row is in A when both are read, so A's patches
+    /// carry no `remove` of it, which a client holding a window of A would
+    /// apply as a removal above or inside it.
+    #[test]
+    fn list_patch_a_row_moved_out_and_back_before_the_read_is_not_removed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO messages (account, mailbox, uid, message_id, date_sort) \
+                 VALUES ('a', 'A', 1, '<m1@x>', 1700000000)",
+                [],
+            )
+            .unwrap();
+        let id = store.conn().last_insert_rowid();
+        let state = state();
+        let conn = super::super::state::ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        let job = |from: &str, to: &str| Job {
+            store: store.path().to_path_buf(),
+            account: "a".to_string(),
+            kind: JobKind::Move {
+                destination: to.to_string(),
+            },
+            rows: vec![Touched {
+                id,
+                message_id: "<m1@x>".to_string(),
+                mailbox: from.to_string(),
+                ord: Some([1700000000, id]),
+            }],
+            notes: dir.path().join("notes.md"),
+        };
+        let move_to = |mailbox: &str| {
+            store
+                .conn()
+                .execute(
+                    "UPDATE messages SET mailbox = ?1 WHERE id = ?2",
+                    rusqlite::params![mailbox, id],
+                )
+                .unwrap();
+        };
+
+        let held = state.list_patches().hold("a");
+        move_to("B");
+        enqueue(&state, job("A", "B"));
+        move_to("A");
+        enqueue(&state, job("B", "A"));
+        drop(held);
+        flush(&state, "a");
+        let patches: Vec<ListPatch> = queue
+            .drain_all()
+            .into_iter()
+            .filter_map(|(_, event)| match event {
+                Event::Patch { payload } => Some(serde_json::from_value(payload).unwrap()),
+                _ => None,
+            })
+            .collect();
+        let removed_from_a = patches
+            .iter()
+            .filter(|patch| patch.mailbox == "A")
+            .flat_map(|patch| &patch.ops)
+            .any(|op| matches!(op, ListPatchOp::Remove { id: gone, .. } if *gone == id));
+        assert!(!removed_from_a, "a remove of {id} from A in {patches:?}");
+    }
+
     /// Ops whose JSON passes 64 kB are one `reset`, under 200 ops.
     #[test]
     fn list_patch_past_64_kb_is_one_reset() {
