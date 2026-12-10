@@ -1,3 +1,24 @@
 # Metrics whose p50 moved by more than 10% between baseline runs of the same
 # code: `name` (every scale) or `name@scale`, one per line. They are flagged
 # `noisy` in the result file and never reported as moved by compare.sh.
+#
+# The three baseline runs of 9b932cc5 ran under a load average of 45 to 95 on
+# 12 CPUs. Every time moved by more than 10% (CPU time too: run 3, on the
+# lightest load, was about 0.67x on every `*.cpu`), so only the counts below
+# the list (bytes, rows, round trips, connections, requests per move) are
+# scored. Re-derive this list after the baseline is re-run on a quieter
+# machine.
+*.latency
+*.ttfc
+*.cpu
+*.wall
+*.daemon_cpu
+cold_start.*
+writer.*
+machine.calib.*
+daemon.peak_rss
+tui.first_full_frame
+tui.open_bulk
+tui.move_down
+tui.move_up
+tui.draw_only
