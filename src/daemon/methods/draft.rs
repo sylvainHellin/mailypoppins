@@ -159,10 +159,10 @@ pub const DRAFT_RESOLVE_METHOD_SPECS: [MethodSpec; 1] = [MethodSpec::new(
     1,
 )];
 
-/// One of the ten, selected by its own [`MethodSpec`].
+/// One of the seventeen, selected by its own [`MethodSpec`].
 ///
 /// One type for the family because they share every dependency and differ only
-/// in which body below they run; the dispatcher registers ten instances, so
+/// in which body below they run; the dispatcher registers seventeen instances, so
 /// each still declares itself separately.
 pub struct DraftMethod {
     /// Which of [`DRAFT_METHOD_SPECS`] this instance serves.
