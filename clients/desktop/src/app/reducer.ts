@@ -1131,6 +1131,21 @@ function patchCovers(s: AppState, account: string, slug: string, scope?: unknown
   return query === "list" || query === "counts";
 }
 
+/**
+ * A covered change, whose patch moves `account`'s counts: a counts read
+ * already out may predate it, so that read is sent again rather than let
+ * settle the sidebar on figures the patch then moves a second time.
+ */
+function countsCovered(s: AppState, account: string): AppState {
+  const l = s.mailboxes[account];
+  return l && isStale(l) ? staleMailboxes(s, account) : s;
+}
+
+/** Whether a row of `account`'s `mailbox` is pending to leave it (an archive, a move, a delete). */
+function leavesPending(s: AppState, account: string, mailbox: string): boolean {
+  return Object.values(s.pending).some((e) => e.leave !== null && e.target.account === account && e.source === mailbox && "row_id" in e.target);
+}
+
 /** The count of unread rows of a flat list. */
 function unreadOf(list: FlatList): number {
   let n = 0;
@@ -1156,8 +1171,12 @@ function listPatched(s: AppState, payload: unknown): AppState {
       const next = staleListIf(staleMailboxes(s, patch.account), (a, m) => a === patch.account && m === patch.mailbox);
       return { ...next, listPatchLog: null };
     }
-    s = logPatch(s, key, patch);
-    const list = overlayPending(s, r.list) as FlatList;
+    s = countsCovered(logPatch(s, key, patch), patch.account);
+    let list = overlayPending(s, r.list) as FlatList;
+    // A pending leave took its row out of the held list and its total, while
+    // the daemon may count it still: until it settles, the total moves by the
+    // rows the patch showed or took, not to the daemon's figure.
+    if (leavesPending(s, patch.account, patch.mailbox)) list = { ...list, total: Math.max(0, held.total + list.rows.length - held.rows.length) };
     const unread = list === r.list ? r.unread : unreadOf(list) - unreadOf(held);
     s = adjustCounts(s, [{ account: patch.account, mailbox: patch.mailbox, total: list.total - held.total, unread }]);
     let next: AppState = { ...s, messages: { ...s.messages, data: list } };
@@ -1679,9 +1698,10 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
       if (family === "mailbox" || family === "message") s = staleInvitations(s, account);
       if (family === "mailbox" || family === "message" || family === "draft") s = staleConversations(s, account);
       if (family === "mailbox") {
-        const slug = parts[1] ?? "";
+        // A slug may nest (`work/Projects/2026`): the resource's whole rest.
+        const slug = parts.slice(1).join("/");
         // The held list's own patch brings its rows and moves its counts.
-        if (patchCovers(s, account, slug, (payload as StateInvalidatePayload).scope)) return s;
+        if (patchCovers(s, account, slug, (payload as StateInvalidatePayload).scope)) return countsCovered(s, account);
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === slug);
       }
       if (family === "outbox") return { ...staleOutbox(s, account), accounts: markStale(s.accounts) };
@@ -1689,8 +1709,9 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === "drafts");
       }
       if (family === "message") {
-        const slug = parts[1] ?? "";
-        if (patchCovers(s, account, slug, (payload as StateInvalidatePayload).scope)) return s;
+        // `<account>/<slug>/<id>`, the slug possibly nested.
+        const slug = parts.slice(1, -1).join("/");
+        if (patchCovers(s, account, slug, (payload as StateInvalidatePayload).scope)) return countsCovered(s, account);
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === slug);
       }
       return s;
@@ -1705,7 +1726,7 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
       if (family === "message" || family === "draft") s = staleConversations(s, account);
       if (family === "account") return removeAccount(s, account);
       if (family === "mailbox") {
-        const slug = parts[1] ?? "";
+        const slug = parts.slice(1).join("/");
         const sel = listSelection(s);
         let next = staleMailboxes(sel.account === account && sel.mailbox === slug ? endSearch(s) : s, account);
         if (next.selection.account === account && next.selection.mailbox === slug) {
@@ -1734,9 +1755,9 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
         return isRunning(next.compose[key]) ? next : composeForget(next, key);
       }
       if (family === "message") {
-        const slug = parts[1] ?? "";
-        s = dropRemovedHit(s, account, parts.slice(1, -1).join("/"), Number(parts[parts.length - 1]));
-        if (patchCovers(s, account, slug)) return s;
+        const slug = parts.slice(1, -1).join("/");
+        s = dropRemovedHit(s, account, slug, Number(parts[parts.length - 1]));
+        if (patchCovers(s, account, slug)) return countsCovered(s, account);
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === slug);
       }
       return s;

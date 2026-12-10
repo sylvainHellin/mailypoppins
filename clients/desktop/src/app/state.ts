@@ -1168,7 +1168,9 @@ export type AppState = {
   /**
    * Whether the daemon sends every change of a listing as a `list.patch`
    * (its handshake granted `LIST_PATCH_CAPABILITY`, src/app/listPatch.ts):
-   * then a change the held flat list's patch describes reads nothing again.
+   * then a change the held flat list's patch describes reads nothing again,
+   * and an invalidate of that list no patch follows is, by the capability's
+   * contract, no reason to read it again either.
    */
   listPatches: boolean;
   /**

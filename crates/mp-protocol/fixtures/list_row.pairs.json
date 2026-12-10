@@ -1,0 +1,426 @@
+{
+  "account": "work",
+  "mailbox": "inbox",
+  "pairs": [
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "Wed, 1 Jul 2026 09:00:00 +0200",
+        "date_sort": "2026-07-01T07:00:00",
+        "flags": {
+          "answered": false,
+          "flagged": false,
+          "forwarded": false,
+          "seen": true
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": true,
+        "id": 1,
+        "is_invite": false,
+        "message_id": "<plain@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/plain@example.com",
+        "subject": "Row 1",
+        "to": "alice@example.com",
+        "uid": 1
+      },
+      "patch": {
+        "date_display": "Wed, 1 Jul 2026 09:00:00 +0200",
+        "flags": {
+          "seen": true
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": true,
+        "id": 1,
+        "key": "plain@example.com",
+        "ord": [
+          1782889200,
+          1
+        ],
+        "subject": "Row 1",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "Tue, 30 Jun 2026 08:00:00 +0000",
+        "date_sort": "2026-06-30T08:00:00",
+        "flags": {
+          "answered": false,
+          "flagged": true,
+          "forwarded": false,
+          "seen": false
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 3,
+        "is_invite": false,
+        "message_id": "<twin@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/twin@example.com/9",
+        "subject": "Row 9",
+        "to": "alice@example.com",
+        "uid": 9
+      },
+      "patch": {
+        "date_display": "Tue, 30 Jun 2026 08:00:00 +0000",
+        "flags": {
+          "flagged": true
+        },
+        "from": "Ivana <ivana@example.com>",
+        "id": 3,
+        "key": "twin@example.com/9",
+        "ord": [
+          1782806400,
+          3
+        ],
+        "subject": "Row 9",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "Tue, 30 Jun 2026 08:00:00 +0000",
+        "date_sort": "2026-06-30T08:00:00",
+        "flags": {
+          "answered": false,
+          "flagged": false,
+          "forwarded": false,
+          "seen": false
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 2,
+        "is_invite": false,
+        "message_id": "<twin@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/twin@example.com/7",
+        "subject": "Row 7",
+        "to": "alice@example.com",
+        "uid": 7
+      },
+      "patch": {
+        "date_display": "Tue, 30 Jun 2026 08:00:00 +0000",
+        "flags": {},
+        "from": "Ivana <ivana@example.com>",
+        "id": 2,
+        "key": "twin@example.com/7",
+        "ord": [
+          1782806400,
+          2
+        ],
+        "subject": "Row 7",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "Mon, 29 Jun 2026 10:00:00 +0000",
+        "date_sort": "2026-06-29T10:00:00",
+        "flags": {
+          "answered": true,
+          "flagged": false,
+          "forwarded": true,
+          "seen": false
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 4,
+        "is_invite": false,
+        "message_id": "<a b/c+d%é@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/a%20b%2Fc%2Bd%25%C3%A9@example.com",
+        "subject": "Row 3",
+        "to": "alice@example.com",
+        "uid": 3
+      },
+      "patch": {
+        "date_display": "Mon, 29 Jun 2026 10:00:00 +0000",
+        "flags": {
+          "answered": true,
+          "forwarded": true
+        },
+        "from": "Ivana <ivana@example.com>",
+        "id": 4,
+        "key": "a%20b%2Fc%2Bd%25%C3%A9@example.com",
+        "ord": [
+          1782727200,
+          4
+        ],
+        "subject": "Row 3",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "Sun, 28 Jun 2026 10:00:00 +0000",
+        "date_sort": "2026-06-28T10:00:00",
+        "flags": {
+          "answered": false,
+          "flagged": false,
+          "forwarded": false,
+          "seen": true
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 5,
+        "is_invite": false,
+        "message_id": " bare@example.com",
+        "reply_to": null,
+        "selector": "mp://work/inbox/bare@example.com",
+        "subject": "Row 4",
+        "to": "alice@example.com",
+        "uid": 4
+      },
+      "patch": {
+        "date_display": "Sun, 28 Jun 2026 10:00:00 +0000",
+        "flags": {
+          "seen": true
+        },
+        "from": "Ivana <ivana@example.com>",
+        "id": 5,
+        "key": "bare@example.com",
+        "ord": [
+          1782640800,
+          5
+        ],
+        "subject": "Row 4",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "Wed, 31 Dec 2025 23:59:60 +0000",
+        "date_sort": "2025-12-31T23:59:60",
+        "flags": {
+          "answered": false,
+          "flagged": false,
+          "forwarded": false,
+          "seen": false
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 6,
+        "is_invite": false,
+        "message_id": "<leap@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/leap@example.com",
+        "subject": "Row 5",
+        "to": "alice@example.com",
+        "uid": 5
+      },
+      "patch": {
+        "date_display": "Wed, 31 Dec 2025 23:59:60 +0000",
+        "flags": {},
+        "from": "Ivana <ivana@example.com>",
+        "id": 6,
+        "key": "leap@example.com",
+        "ord": [
+          1767225599,
+          6
+        ],
+        "subject": "Row 5",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "sometime last week",
+        "date_sort": "",
+        "flags": {
+          "answered": false,
+          "flagged": false,
+          "forwarded": false,
+          "seen": false
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 8,
+        "is_invite": false,
+        "message_id": "<zero@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/zero@example.com",
+        "subject": "Row 8",
+        "to": "alice@example.com",
+        "uid": 8
+      },
+      "patch": {
+        "date_display": "sometime last week",
+        "flags": {},
+        "from": "Ivana <ivana@example.com>",
+        "id": 8,
+        "key": "zero@example.com",
+        "ord": [
+          0,
+          8
+        ],
+        "subject": "Row 8",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "Thu, 1 Jan 1970 00:00:00 +0000",
+        "date_sort": "1970-01-01T00:00:00",
+        "flags": {
+          "answered": false,
+          "flagged": false,
+          "forwarded": false,
+          "seen": false
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 7,
+        "is_invite": false,
+        "message_id": "<epoch@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/epoch@example.com",
+        "subject": "Row 6",
+        "to": "alice@example.com",
+        "uid": 6
+      },
+      "patch": {
+        "date_display": "Thu, 1 Jan 1970 00:00:00 +0000",
+        "flags": {},
+        "from": "Ivana <ivana@example.com>",
+        "id": 7,
+        "key": "epoch@example.com",
+        "ord": [
+          0,
+          7
+        ],
+        "subject": "Row 6",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "Mon, 1 Jan 1968 00:00:00 +0000",
+        "date_sort": "1968-01-01T00:00:00",
+        "flags": {
+          "answered": false,
+          "flagged": false,
+          "forwarded": false,
+          "seen": false
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 10,
+        "is_invite": false,
+        "message_id": "<old@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/old@example.com",
+        "subject": "Row 11",
+        "to": "alice@example.com",
+        "uid": 11
+      },
+      "patch": {
+        "date_display": "Mon, 1 Jan 1968 00:00:00 +0000",
+        "flags": {},
+        "from": "Ivana <ivana@example.com>",
+        "id": 10,
+        "key": "old@example.com",
+        "ord": [
+          -63158400,
+          10
+        ],
+        "subject": "Row 11",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "",
+        "date_sort": "",
+        "flags": {
+          "answered": false,
+          "flagged": false,
+          "forwarded": false,
+          "seen": true
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 11,
+        "is_invite": false,
+        "message_id": "<nodate@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/nodate@example.com",
+        "subject": "Row 12",
+        "to": "alice@example.com",
+        "uid": 12
+      },
+      "patch": {
+        "date_display": "",
+        "flags": {
+          "seen": true
+        },
+        "from": "Ivana <ivana@example.com>",
+        "id": 11,
+        "key": "nodate@example.com",
+        "ord": [
+          -9007199254740992,
+          11
+        ],
+        "subject": "Row 12",
+        "to": "alice@example.com"
+      }
+    },
+    {
+      "list": {
+        "bcc": null,
+        "cc": null,
+        "date_display": "not a date",
+        "date_sort": "",
+        "flags": {
+          "answered": false,
+          "flagged": false,
+          "forwarded": false,
+          "seen": false
+        },
+        "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
+        "id": 9,
+        "is_invite": false,
+        "message_id": "<undated@example.com>",
+        "reply_to": null,
+        "selector": "mp://work/inbox/undated@example.com",
+        "subject": "Row 10",
+        "to": "alice@example.com",
+        "uid": 10
+      },
+      "patch": {
+        "date_display": "not a date",
+        "flags": {},
+        "from": "Ivana <ivana@example.com>",
+        "id": 9,
+        "key": "undated@example.com",
+        "ord": [
+          -9007199254740992,
+          9
+        ],
+        "subject": "Row 10",
+        "to": "alice@example.com"
+      }
+    }
+  ],
+  "total": 11
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyListPatch, dateSortOf, encodeSegment, heldRow, LIST_PATCH_CAPABILITY, selectorPrefix, type FlatList } from "@/app/listPatch";
+import pinned from "../../../../crates/mp-protocol/fixtures/list_row.pairs.json";
+import { applyListPatch, dateSortOf, encodeSegment, heldRow, LIST_PATCH_CAPABILITY, ORD_UNDATED, selectorPrefix, type FlatList } from "@/app/listPatch";
 import { reducer, type Action } from "@/app/reducer";
 import { initialState, isStale, type AppState } from "@/app/state";
 import type { MailboxListing } from "@/lib/gui-types";
@@ -263,6 +264,83 @@ describe("a patch during a list read", () => {
     next = run(next, { type: "messages_loaded", key: "work/inbox", gen, lgen, list: read(before) });
     expect(inbox(next)?.unread).toBe(1);
     expect(next.messages.data?.kind === "messages" && next.messages.data.rows.find((r) => r.id === 2)?.flags.seen).toBe(false);
+  });
+});
+
+describe("rows pinned against the daemon's", () => {
+  // `message.list` rows beside the patch rows of the same stored messages,
+  // written by the daemon test `list_row_pairs_fixture_is_what_the_daemon_answers`.
+  const { account, mailbox, pairs } = pinned as unknown as { account: string; mailbox: string; pairs: { list: MessageListRow; patch: ListRow }[] };
+  const prefix = selectorPrefix(account, mailbox);
+  const undated = (p: { patch: ListRow }) => p.patch.ord[0] === ORD_UNDATED;
+  const flat = (rows: MessageListRow[]): FlatList => ({ kind: "messages", account, mailbox, total: rows.length, rows });
+
+  it("builds from a patch row the row the listing gives, but for the UID of a row without a twin and a Message-ID stored unbracketed", () => {
+    for (const { list, patch: row } of pairs) {
+      const bare = list.message_id.trim().replace(/^<+/, "").replace(/>+$/, "");
+      const twin = row.key.includes("/");
+      expect(heldRow(row, prefix, undefined)).toEqual({ ...list, uid: twin ? list.uid : 0, message_id: `<${bare}>` });
+      expect(heldRow(row, prefix, list)).toEqual(list);
+    }
+  });
+
+  it("puts an inserted row where the listing lists it", () => {
+    const dated = pairs.filter((p) => !undated(p)).map((p) => p.list);
+    for (const { list, patch: row } of pairs.filter((p) => !undated(p))) {
+      const r = applyListPatch(flat(dated.filter((x) => x.id !== list.id)), patch(0, [{ op: "insert", row }]));
+      if (r === "reset") throw new Error("reset");
+      expect(r.list.rows.map((x) => x.id)).toEqual(dated.map((x) => x.id));
+    }
+    const ops: ListPatchOp[] = pairs.filter(undated).map((p) => ({ op: "insert", row: p.patch }));
+    const r = applyListPatch(flat(dated), patch(0, ops));
+    if (r === "reset") throw new Error("reset");
+    expect(r.list.rows.map((x) => x.id)).toEqual(pairs.map((p) => p.list.id));
+  });
+});
+
+describe("what a patch leaves to a read", () => {
+  const store = storeOf(mail(1), mail(2, { seen: false }), mail(3), mail(4));
+
+  it("patches only for a daemon that names the capability list.patch.complete", () => {
+    const flagOf = (extra: string[]) => {
+      const capabilities = [...fixtures.bootstrap.capabilities.filter((c) => !c.startsWith("list.patch")), ...extra];
+      return run(initialState(), { type: "gui_event", event: { type: "rebootstrapped", cause: "subscribed", bootstrap: { ...fixtures.bootstrap, capabilities } } }).listPatches;
+    };
+    expect([flagOf(["list.patch"]), flagOf(["list.patch.complete"])]).toEqual([false, true]);
+  });
+
+  it("reads the list again on an invalidate of the held mailbox with a scope a patch says nothing of", () => {
+    const s = shown(store, true);
+    const next = run(s, envelope("state.invalidate", { resource: "message:work/inbox/2", scope: { query: "x" } }));
+    expect(isStale(next.messages)).toBe(true);
+  });
+
+  it("reads the counts again for a mailbox nested under the held one", () => {
+    const s = shown(store, true);
+    for (const resource of ["mailbox:work/inbox/Sub", "message:work/inbox/Sub/7"]) {
+      const next = run(s, envelope("state.invalidate", { resource, scope: { query: "counts" } }));
+      expect(isStale(next.mailboxes.work!)).toBe(true);
+    }
+    expect(isStale(run(s, envelope("state.remove", { resource: "message:work/inbox/Sub/7" })).mailboxes.work!)).toBe(true);
+  });
+
+  it("does not let a counts read sent before a patch settle the sidebar on the figures it predates", () => {
+    let s = shown(store, true, 1);
+    s = run(s, envelope("sync.completed", { account: "work", error: null, failed_mutations: 0 }));
+    const gen = s.mailboxes.work!.gen;
+    s = run(s, envelope("list.patch", patch(5, [ins(mail(5, { seen: false }))])));
+    s = run(s, envelope("state.invalidate", { resource: "mailbox:work/inbox", scope: { query: "counts" } }));
+    s = run(s, { type: "mailboxes_loaded", account: "work", gen, listing: sidebar(store) });
+    expect(isStale(s.mailboxes.work!)).toBe(true);
+  });
+
+  it("does not count in the totals a row a pending archive already took out", () => {
+    let s = shown(store, true, 1);
+    s = run(s, { type: "mutation_apply", batch: 1, kind: "archive", targets: [{ account: "work", row_id: 3 }] } as Action);
+    expect([(s.messages.data as FlatList).total, inbox(s)?.total]).toEqual([3, 3]);
+    s = run(s, envelope("list.patch", patch(5, [ins(mail(5, { seen: false }))])));
+    expect(ids(s)).toEqual([5, 4, 2, 1]);
+    expect([(s.messages.data as FlatList).total, inbox(s)?.total, inbox(s)?.unread]).toEqual([4, 4, 2]);
   });
 });
 

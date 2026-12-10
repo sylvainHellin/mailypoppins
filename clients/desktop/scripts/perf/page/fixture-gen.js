@@ -145,7 +145,7 @@
       v.mock.daemonDelayMs = cfg.daemonDelay ?? 0;
       // MP_PERF_LIST_PATCH: a daemon that patches every listing change
       // (src/app/listPatch.ts, LIST_PATCH_CAPABILITY).
-      if (cfg.listPatch) v.mock.bootstrap.capabilities = [...(v.mock.bootstrap.capabilities ?? []), "list.patch"];
+      if (cfg.listPatch) v.mock.bootstrap.capabilities = [...(v.mock.bootstrap.capabilities ?? []), "list.patch.complete"];
       if (window.__perf) window.__perf.attach(v);
       performance.mark("perf:fixture-ready");
     },

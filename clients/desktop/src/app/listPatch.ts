@@ -11,11 +11,13 @@ import type { MessageListRow } from "@/protocol/types";
 
 /**
  * The handshake capability by which a daemon says every change of a listing
- * reaches its clients as a `list.patch` (the sync-patches unit D3e). Its wire
- * name is not settled yet: this constant is the one place it is spelled, and
- * the desktop shell asks for it among the optional capabilities.
+ * reaches its clients as a `list.patch` (the sync-patches unit D3e). With it,
+ * an invalidate of a held flat list that no patch follows is, by contract,
+ * no reason to read the list again. This constant is the one place the
+ * webview spells it; the desktop shell asks for it among the optional
+ * capabilities.
  */
-export const LIST_PATCH_CAPABILITY = "list.patch";
+export const LIST_PATCH_CAPABILITY = "list.patch.complete";
 
 /** `ord[0]` of a row stored without a date stamp, below every dated row (`mp_protocol::listing::ORD_UNDATED`). */
 export const ORD_UNDATED = -(2 ** 53);
@@ -53,6 +55,32 @@ export function dateSortOf(secs: number): string {
   return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 19);
 }
 
+/**
+ * The `date_sort` `message.list` gives a row of this `ord[0]` and `Date:`
+ * header (`wire_date_sort` in `src/daemon/methods/message.rs`). A stamp of
+ * `0` or none is the header parsed again, which is a date only for the epoch
+ * itself (ingest stamps an unparsable header `0`); a leap second keeps the
+ * `:60` the header spells, which the stamp folds into `:59`.
+ */
+export function wireDateSort(secs: number, header: string): string {
+  if (secs === 0 || secs <= ORD_UNDATED) return Date.parse(header) === 0 ? "1970-01-01T00:00:00" : "";
+  const out = dateSortOf(secs);
+  return header.includes(":60") && out.endsWith(":59") ? `${out.slice(0, -2)}60` : out;
+}
+
+/**
+ * The `ord[0]` a listed row sorts by, read back from its `date_sort`: an
+ * empty one is a stamp of `0` (an unparsable header), which lists above a
+ * date before 1970. A row stored with no stamp at all, which ingest never
+ * writes, lists at the bottom though it reads `0` here.
+ */
+function stampOf(row: MessageListRow): number {
+  if (row.date_sort === "") return 0;
+  const leap = row.date_sort.endsWith(":60") ? `${row.date_sort.slice(0, -2)}59` : row.date_sort;
+  const ms = Date.parse(`${leap}Z`);
+  return Number.isNaN(ms) ? 0 : Math.floor(ms / 1000);
+}
+
 /** The `Message-ID` (with its angle brackets) and UID a row key spells: `<id-key>` or `<id-key>/<uid>` for a twin. */
 function keyParts(key: string): { message_id: string; uid: number } {
   const slash = key.lastIndexOf("/");
@@ -68,9 +96,23 @@ function keyParts(key: string): { message_id: string; uid: number } {
 }
 
 /**
- * A patch row as a held row. The lean row carries no `cc`, `reply_to`,
- * `bcc` or UID (only a pane reads them): an update keeps the held row's,
- * an insert has none (a twin's UID comes from its key).
+ * The `ord[0]` of each row a patch built, which its `date_sort` cannot always
+ * tell back: an empty one is both a stamp of `0` and a row with no stamp.
+ */
+const ords = new WeakMap<MessageListRow, number>();
+
+/** The `ord[0]` `row` lists by: the patch's for a row one built, else read back from its `date_sort`. */
+function ordOf(row: MessageListRow): number {
+  return ords.get(row) ?? stampOf(row);
+}
+
+/**
+ * A patch row as a held row, the one `message.list` gives for the same
+ * stored message. The lean row carries no `cc`, `reply_to`, `bcc` or UID
+ * (only a pane reads them), and its key spells the `Message-ID` cleaned: an
+ * update keeps the held row's, an insert has none (a twin's UID comes from
+ * its key) and the cleaned ID. An update keeps the held `date_sort` too,
+ * since a row's `ord` never changes.
  */
 export function heldRow(row: ListRow, prefix: string, held: MessageListRow | undefined): MessageListRow {
   const parts = keyParts(row.key);
@@ -84,7 +126,7 @@ export function heldRow(row: ListRow, prefix: string, held: MessageListRow | und
     reply_to: held?.reply_to ?? null,
     bcc: held?.bcc ?? null,
     subject: row.subject,
-    date_sort: dateSortOf(row.ord[0]),
+    date_sort: held?.date_sort ?? wireDateSort(row.ord[0], row.date_display),
     date_display: row.date_display,
     flags: {
       seen: row.flags.seen === true,
@@ -97,12 +139,15 @@ export function heldRow(row: ListRow, prefix: string, held: MessageListRow | und
     selector: prefix + row.key,
   };
   if (row.note !== undefined) out.note = row.note;
+  ords.set(out, row.ord[0]);
   return out;
 }
 
-/** Whether `a` lists above `b`: `message.list`'s `date_sort DESC, id DESC`. */
+/** Whether `a` lists above `b`: `message.list`'s stamp descending, then id descending. */
 function above(a: MessageListRow, b: MessageListRow): boolean {
-  return a.date_sort !== b.date_sort ? a.date_sort > b.date_sort : a.id > b.id;
+  const oa = ordOf(a);
+  const ob = ordOf(b);
+  return oa !== ob ? oa > ob : a.id > b.id;
 }
 
 /** Where `row` goes in `rows`, which list in order. */

@@ -3467,6 +3467,167 @@ mod tests {
         assert!(limit_param(&json!({"limit": -1})).is_err());
     }
 
+    /// The fixture of `message.list` rows beside the `list.patch` rows of the
+    /// same stored messages, in the order the listing answers them: the
+    /// desktop builds a held row out of a patch row and checks it against
+    /// these pairs (`clients/desktop/src/app/listPatch.test.ts`).
+    const LIST_ROW_PAIRS: &str = "crates/mp-protocol/fixtures/list_row.pairs.json";
+
+    /// Each row the desktop's reconstruction could get wrong: twins, a
+    /// Message-ID the selector percent-encodes, one without angle brackets, a
+    /// leap second, the epoch and an unparsable header both stamped `0`, an
+    /// unstamped row with and without a header, a date before 1970.
+    /// Regenerate the fixture after a change to either row with
+    /// `MP_WRITE_LIST_ROW_PAIRS=1 cargo test --lib list_row_pairs`.
+    #[test]
+    fn list_row_pairs_fixture_is_what_the_daemon_answers() {
+        type Seed<'a> = (i64, &'a str, Option<&'a str>, Option<i64>, &'a str, bool);
+        let seeds: &[Seed] = &[
+            (
+                1,
+                "<plain@example.com>",
+                Some("Wed, 1 Jul 2026 09:00:00 +0200"),
+                Some(1_782_889_200),
+                "\\Seen",
+                true,
+            ),
+            (
+                7,
+                "<twin@example.com>",
+                Some("Tue, 30 Jun 2026 08:00:00 +0000"),
+                Some(1_782_806_400),
+                "",
+                false,
+            ),
+            (
+                9,
+                "<twin@example.com>",
+                Some("Tue, 30 Jun 2026 08:00:00 +0000"),
+                Some(1_782_806_400),
+                "\\Flagged",
+                false,
+            ),
+            (
+                3,
+                "<a b/c+d%\u{e9}@example.com>",
+                Some("Mon, 29 Jun 2026 10:00:00 +0000"),
+                Some(1_782_727_200),
+                "\\Answered $Forwarded",
+                false,
+            ),
+            (
+                4,
+                " bare@example.com",
+                Some("Sun, 28 Jun 2026 10:00:00 +0000"),
+                Some(1_782_640_800),
+                "\\Seen",
+                false,
+            ),
+            (
+                5,
+                "<leap@example.com>",
+                Some("Wed, 31 Dec 2025 23:59:60 +0000"),
+                Some(1_767_225_599),
+                "",
+                false,
+            ),
+            (
+                6,
+                "<epoch@example.com>",
+                Some("Thu, 1 Jan 1970 00:00:00 +0000"),
+                Some(0),
+                "",
+                false,
+            ),
+            (
+                8,
+                "<zero@example.com>",
+                Some("sometime last week"),
+                Some(0),
+                "",
+                false,
+            ),
+            (
+                10,
+                "<undated@example.com>",
+                Some("not a date"),
+                None,
+                "",
+                false,
+            ),
+            (
+                11,
+                "<old@example.com>",
+                Some("Mon, 1 Jan 1968 00:00:00 +0000"),
+                Some(-63_158_400),
+                "",
+                false,
+            ),
+            (12, "<nodate@example.com>", None, None, "\\Seen", false),
+        ];
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        for (uid, message_id, date, stamp, flags, attached) in seeds {
+            store
+                .conn()
+                .execute(
+                    "INSERT INTO messages (account, mailbox, uid, message_id, from_, to_, \
+                     subject, date_sort, date_display, flags, has_attachments) \
+                     VALUES ('work', 'inbox', ?1, ?2, 'Ivana <ivana@example.com>', \
+                     'alice@example.com', ?3, ?4, ?5, ?6, ?7)",
+                    rusqlite::params![
+                        uid,
+                        message_id,
+                        format!("Row {uid}"),
+                        stamp,
+                        date,
+                        flags,
+                        attached
+                    ],
+                )
+                .unwrap();
+        }
+        let notes = dir.path().join("notes.md");
+        let answer = ListRead {
+            name: "work".to_string(),
+            mailbox: "inbox".to_string(),
+            limit: None,
+            path: store.path().to_path_buf(),
+            notes: notes.clone(),
+        }
+        .run()
+        .unwrap();
+        let (dated, _) = read::list_mailbox_dated(&store, "work", "inbox", None).unwrap();
+        let twins = Twins::among(dated.iter().map(|(row, _)| row));
+        let marks = NoteMarks::load(&notes);
+        let listed = answer["messages"].as_array().unwrap();
+        assert_eq!(listed.len(), seeds.len());
+        let pairs: Vec<Value> = listed
+            .iter()
+            .zip(&dated)
+            .map(|(list, row)| {
+                let patch = super::super::super::list_patch::list_row("work", row, &twins, &marks);
+                json!({"list": list, "patch": patch})
+            })
+            .collect();
+        let fixture = json!({
+            "account": "work",
+            "mailbox": "inbox",
+            "total": answer["total"],
+            "pairs": pairs,
+        });
+        let text = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(LIST_ROW_PAIRS);
+        if std::env::var_os("MP_WRITE_LIST_ROW_PAIRS").is_some() {
+            fs::write(&path, &text).unwrap();
+        }
+        assert!(
+            fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()),
+            "{LIST_ROW_PAIRS} is not what the daemon answers; regenerate it with \
+             `MP_WRITE_LIST_ROW_PAIRS=1 cargo test --lib list_row_pairs`"
+        );
+    }
+
     /// The `json!` literal [`WireRow`] replaced, kept as the oracle it is
     /// checked against: the wire row of every listing before (perf) 2026-10-01.
     fn legacy_row(account: &str, row: &MessageRow) -> Value {
