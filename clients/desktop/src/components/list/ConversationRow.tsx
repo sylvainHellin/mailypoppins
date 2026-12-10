@@ -119,8 +119,8 @@ export const ConversationRow = memo(function ConversationRow({
       } ${cursor ? "bg-selection text-selection-foreground" : marked ? "bg-accent text-accent-foreground" : open ? "bg-muted hover:bg-accent/60" : "hover:bg-accent/60"}`}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <MarkBox marked={marked} anyMarked={anyMarked} onToggle={(range) => onMark(row.thread_id, range)} />
-        <UnreadToggle unread={unread} onToggle={() => onToggleRead(row)} />
+        <MarkBox marked={marked} anyMarked={anyMarked} target={row.thread_id} onToggle={onMark} />
+        <UnreadToggle unread={unread} target={row} onToggle={onToggleRead} />
         <span className={`flex min-w-0 flex-1 items-center gap-1 ${unread ? "font-semibold" : ""}`}>
           {expandable ? (
             <button
@@ -159,7 +159,7 @@ export const ConversationRow = memo(function ConversationRow({
           {latest.flags.answered ? <CornerUpLeft aria-hidden="true" className="size-3.5" /> : null}
           {row.has_attachments ? <Paperclip aria-hidden="true" className="size-3.5" /> : null}
           <NoteGlyph state={row.note} />
-          <FlagToggle flagged={row.flagged} onToggle={() => onToggleFlag(row)} />
+          <FlagToggle flagged={row.flagged} target={row} onToggle={onToggleFlag} />
         </span>
         <time className="shrink-0 text-xs text-muted-foreground tabular-nums" dateTime={row.date_sort}>
           {date}

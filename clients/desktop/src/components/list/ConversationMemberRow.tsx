@@ -111,7 +111,7 @@ export const ConversationMemberRow = memo(function ConversationMemberRow({
       } ${cursor ? "bg-selection text-selection-foreground" : marked ? "bg-accent text-accent-foreground" : "bg-muted/50 hover:bg-accent/60"}`}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <MarkBox marked={marked} anyMarked={anyMarked} onToggle={(range) => onMark(member, range)} />
+        <MarkBox marked={marked} anyMarked={anyMarked} target={member} onToggle={onMark} />
         <span
           data-slot="member-mailbox"
           className={`shrink-0 rounded-sm border px-1 text-xs leading-4 ${

@@ -102,7 +102,7 @@ export const DraftRow = memo(function DraftRow({ draft, editing, cursor, marked,
       }`}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <MarkBox marked={marked} anyMarked={anyMarked} onToggle={(range) => onMark(draft.id, range)} />
+        <MarkBox marked={marked} anyMarked={anyMarked} target={draft.id} onToggle={onMark} />
         {draft.ready ? (
           <CircleCheck aria-hidden="true" className="size-3.5 shrink-0 text-link" />
         ) : (

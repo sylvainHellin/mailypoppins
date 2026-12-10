@@ -89,6 +89,16 @@ describe.each(MODES)("a cursor move in the $mode list", (mode) => {
     }
   });
 
+  it("renders none of the two rows' controls, which show the same value before and after", async () => {
+    const { user } = await onTheList(mode);
+    const r = await oneMove(user);
+    // Only the cursor moved: the mark box, the unread and flag toggles, the
+    // note glyph and the buttons and icons under them draw what they drew.
+    for (const name of ["MarkBox", "UnreadToggle", "FlagToggle", "NoteGlyph", "RowButton"]) {
+      expect([name, r.count(name)]).toEqual([name, 0]);
+    }
+  });
+
   it("renders no closed dialog, nor the wrapper that loads it", async () => {
     const { user } = await onTheList(mode);
     const r = await oneMove(user);

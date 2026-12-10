@@ -91,7 +91,7 @@ export const SearchHitRow = memo(function SearchHitRow({
     >
       <div className="flex min-w-0 items-center gap-2">
         {openable ? (
-          <MarkBox marked={marked} anyMarked={anyMarked} onToggle={(range) => onMark(hit, range)} />
+          <MarkBox marked={marked} anyMarked={anyMarked} target={hit} onToggle={onMark} />
         ) : (
           <span aria-hidden="true" className="size-4 shrink-0" />
         )}

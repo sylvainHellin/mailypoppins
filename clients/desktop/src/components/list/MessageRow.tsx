@@ -91,8 +91,8 @@ export const MessageRow = memo(function MessageRow({
       }`}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <MarkBox marked={marked} anyMarked={anyMarked} onToggle={(range) => onMark(row, range)} />
-        <UnreadToggle unread={unread} onToggle={() => onToggleRead(row)} />
+        <MarkBox marked={marked} anyMarked={anyMarked} target={row} onToggle={onMark} />
+        <UnreadToggle unread={unread} target={row} onToggle={onToggleRead} />
         <span className={`min-w-0 flex-1 truncate ${unread ? "font-semibold" : ""}`}>{sender}</span>
         <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
           {pending ? <PendingMark /> : null}
@@ -100,7 +100,7 @@ export const MessageRow = memo(function MessageRow({
           {row.flags.answered ? <CornerUpLeft aria-hidden="true" className="size-3.5" /> : null}
           {row.has_attachments ? <Paperclip aria-hidden="true" className="size-3.5" /> : null}
           <NoteGlyph state={row.note} />
-          <FlagToggle flagged={row.flags.flagged} onToggle={() => onToggleFlag(row)} />
+          <FlagToggle flagged={row.flags.flagged} target={row} onToggle={onToggleFlag} />
         </span>
         <time className="shrink-0 text-xs text-muted-foreground tabular-nums" dateTime={row.date_sort}>
           {date}
