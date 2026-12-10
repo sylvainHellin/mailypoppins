@@ -845,6 +845,7 @@ The family is the sixteen methods below, all served from protocol 1 and all dura
 | `draft.path` | query | `{account, id\|selector}` | `DraftLocation` |
 | `draft.preview` | query | `{account, id\|selector, full?}` | `DraftPreview` |
 | `draft.reply` | command | `{account, source, all?, body?, headers?, no_signature?, signature?}` | `DraftCreated` |
+| `draft.resolve` | command | `{account, id\|selector, keep}` | `DraftResolved` |
 | `draft.set_headers` | command | `{account, id\|selector, headers?, splice_signature?, no_signature?, signature?}` | `DraftLocation` |
 | `draft.validate` | query | `{account, id?\|selector?}` | `DraftValidation` |
 
@@ -2112,6 +2113,12 @@ A draft file may carry `server_message_id`, the `Message-ID` of its server copie
 The bootstrap fixture's round-trip snapshot carries a `server` member; the committed fixture's draft row still predates it and decodes with none.
 
 PERSO-395 (the promotion of a conflict copy whose draft went) added one optional frontmatter key, additively: `replaces`, the id of the draft a promoted conflict copy took the place of; a draft without it parses unchanged.
+
+PERSO-395 (settling a conflict by hand) added `draft.resolve`, one command, additively; no field was renamed, none was dropped, and no command's output moved.
+`draft.resolve` `{account, id|selector, keep}` -> `DraftResolved` `{account, id, selector, path, kept, dropped}` takes a conflict copy, or a draft with exactly one conflict copy, and `keep` is `local` or `server`.
+`keep: "server"` retires the conflict copy to `drafts/.retired/` and leaves the draft; `keep: "local"` retires the draft, queues the delete of its server copy as `draft.discard` does, and makes the conflict copy a draft under its own id at the draft's file name, which the next drain pushes.
+`id` is the draft that stays and `dropped` the id of the file retired; the answer names both drafts as changed resources.
+A draft with no conflict copy is refused with `-32602` and "`<selector>` is not in conflict", as is a draft with several copies (each copy is resolved on its own), `keep: "server"` on a copy whose draft is gone, and `keep: "local"` while the outbox holds the draft mid-send; an id that names no draft is refused as `draft.discard` refuses one.
 
 PERSO-200 (the server calendar, phase 1) added five methods, one lifecycle kind and one member, all additively; no field was renamed, none was dropped, and no command's output moved.
 `calendar.list`, `calendar.view` and `event.get` are queries, `calendar.set_visibility` a command and `event.respond` an operation, with the shapes of [The server calendar](#the-server-calendar) and the types of `mp_protocol::calendar`; `calendar.changed` `{account}` (`mp_protocol::calendar::CalendarChanged`) is the lifecycle kind, and `message.invite` gained `event_id` on an account with a calendar backend.

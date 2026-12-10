@@ -245,6 +245,11 @@ enum Commands {
         #[arg(value_name = "SELECTOR")]
         selector: String,
     },
+    /// Settle a draft the drafts mirror found edited on both sides
+    Draft {
+        #[command(subcommand)]
+        action: DraftAction,
+    },
     /// Create a new email draft from template and print its selector
     New {
         /// Name for the new draft file
@@ -1244,6 +1249,37 @@ Example:
         #[arg(long)]
         json: bool,
     },
+}
+
+/// `mp draft`: the drafts-mirror conflict a sync left (PERSO-395).
+#[derive(Subcommand)]
+enum DraftAction {
+    /// Keep one text of a drafts-mirror conflict and retire the other
+    Resolve {
+        /// The conflict copy, or its draft when it has exactly one: mp://<account>/drafts/<id>, drafts/<id> or <id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+        /// The text that stays: local (the conflict copy) or server (the draft)
+        #[arg(long, value_enum)]
+        keep: KeepSide,
+    },
+}
+
+/// The side of a drafts-mirror conflict `mp draft resolve` keeps.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum KeepSide {
+    Local,
+    Server,
+}
+
+impl KeepSide {
+    /// The word the daemon takes.
+    fn word(self) -> &'static str {
+        match self {
+            KeepSide::Local => "local",
+            KeepSide::Server => "server",
+        }
+    }
 }
 
 /// What a change to an occurrence of a series reaches.
@@ -3685,6 +3721,32 @@ async fn routed_mark(account: &str, selector: &str, approve: bool) -> Result<()>
     hand_back(
         &format!("{} {done} {}", "\u{2713}".green(), location.selector),
         &location.selector,
+    );
+    Ok(())
+}
+
+/// `mp draft resolve`: settle a drafts-mirror conflict through `draft.resolve`
+/// (PERSO-395) and hand back the selector of the draft that stays.
+async fn routed_resolve(account: &str, selector: &str, keep: KeepSide) -> Result<()> {
+    let mut connection = daemon_connection().await;
+    let answer = daemon_try_call(
+        &mut connection,
+        "draft.resolve",
+        serde_json::json!({"account": account, "selector": selector, "keep": keep.word()}),
+    )
+    .await
+    .map_err(|e| refusal(account, e))?;
+    let resolved: mp_protocol::draft::DraftResolved = serde_json::from_value(answer)
+        .map_err(|e| anyhow!("the daemon's draft.resolve answer did not decode: {e}"))?;
+    hand_back(
+        &format!(
+            "{} kept the {} text in {}; {} went to drafts/.retired/",
+            "\u{2713}".green(),
+            resolved.kept,
+            resolved.selector,
+            mailypoppins::selector::Selector::for_draft(&resolved.account, &resolved.dropped)
+        ),
+        &resolved.selector,
     );
     Ok(())
 }
@@ -7742,6 +7804,13 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
         Some(Commands::MarkDraft { selector }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             routed_mark(&account_config.name, &selector, false).await?;
+        }
+
+        Some(Commands::Draft {
+            action: DraftAction::Resolve { selector, keep },
+        }) => {
+            let account_config = account_for_selector(&selector, &account_config, &global_config)?;
+            routed_resolve(&account_config.name, &selector, keep).await?;
         }
 
         Some(Commands::New {

@@ -14,6 +14,7 @@ Commands:
   validate        Validate a draft's frontmatter (default: every draft of the account)
   mark-approved   Mark a draft as approved
   mark-draft      Demote an approved draft back to `draft` status (reverse of `mark-approved`)
+  draft           Settle a draft the drafts mirror found edited on both sides
   new             Create a new email draft from template and print its selector
   path            Print the filesystem path of a draft (the only selector-to-path edge)
   edit            Open a draft in the first of $VISUAL and $EDITOR naming a terminal editor, else the first one set
@@ -147,6 +148,34 @@ Arguments:
   <SELECTOR>  Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
 
 Options:
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp draft --help
+Settle a draft the drafts mirror found edited on both sides
+
+Usage: mp draft [OPTIONS] <COMMAND>
+
+Commands:
+  resolve  Keep one text of a drafts-mirror conflict and retire the other
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp draft resolve --help
+Keep one text of a drafts-mirror conflict and retire the other
+
+Usage: mp draft resolve [OPTIONS] --keep <KEEP> <SELECTOR>
+
+Arguments:
+  <SELECTOR>  The conflict copy, or its draft when it has exactly one: mp://<account>/drafts/<id>, drafts/<id> or <id>
+
+Options:
+      --keep <KEEP>        The text that stays: local (the conflict copy) or server (the draft) [possible values: local, server]
   -A, --account <ACCOUNT>  Account to use
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help

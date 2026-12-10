@@ -23,6 +23,7 @@ const draftCommands = [
   { command: 'mp mark-approved <selector>', description: 'Mark draft as approved' },
   { command: 'mp mark-draft <selector>', description: 'Demote approved draft back to draft' },
   { command: 'mp delete <drafts-selector>... [--force]', description: 'Delete one or more drafts (file + index row); --force is required for an approved draft' },
+  { command: 'mp draft resolve <drafts-selector> --keep local|server', description: 'Settle a drafts-mirror conflict: --keep local keeps the conflict copy, the text written here, which takes the draft\'s place and goes to the server at the next sync; --keep server keeps the draft, the server\'s text, and drops the copy; the other text goes to drafts/.retired/. Name the conflict copy, or a draft with exactly one; a draft with none is refused as not in conflict' },
   { command: 'mp delete --sent', description: "Clear every sent draft of the account" },
   { command: 'mp send <selector> [-y]', description: 'Send a single approved email; one that never reached the server says it is not sent yet and waits in the outbox, which sends it on its own for up to 24 hours after you queued it' },
   { command: 'mp send --invite ...', description: 'Send a calendar invitation (iMIP REQUEST)' },

@@ -257,6 +257,36 @@ pub const METHOD_DRAFT_HTML: &str = "draft.html";
 /// signature?, no_signature?}`, answered with a [`DraftLocation`].
 pub const METHOD_DRAFT_SET_HEADERS: &str = "draft.set_headers";
 
+/// The method name of the hand resolve of a drafts-mirror conflict
+/// (PERSO-395): `{account, id|selector, keep: "local"|"server"}`, the id a
+/// conflict copy or the draft of exactly one, answered with a
+/// [`DraftResolved`].
+pub const METHOD_DRAFT_RESOLVE: &str = "draft.resolve";
+
+/// The `result` of `draft.resolve` (PERSO-395): the draft that stays and the
+/// file that went to `drafts/.retired/`.
+///
+/// `keep: "local"` leaves the conflict copy as the draft, under its own id
+/// and its draft's name, and retires that draft, whose server copy the next
+/// drain replaces with the local text; `keep: "server"` leaves the draft and
+/// retires the conflict copy.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DraftResolved {
+    /// The account the draft belongs to.
+    pub account: String,
+    /// The id of the draft that stays.
+    pub id: String,
+    /// Its canonical selector.
+    pub selector: String,
+    /// Its absolute path.
+    pub path: String,
+    /// The side kept: `local` or `server`.
+    pub kept: String,
+    /// The id of the file retired.
+    pub dropped: String,
+}
+
 /// The `result` of `draft.html`: the `text/html` part `send.draft` would send
 /// for this draft, as a browser rendition, inline in the answer (PERSO-136).
 ///

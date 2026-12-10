@@ -579,6 +579,7 @@ mod tests {
                 "draft.path".to_string(),
                 "draft.preview".to_string(),
                 "draft.reply".to_string(),
+                "draft.resolve".to_string(),
                 "draft.set_headers".to_string(),
                 "draft.validate".to_string(),
                 "event.cancel".to_string(),

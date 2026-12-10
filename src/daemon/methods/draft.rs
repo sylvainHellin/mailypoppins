@@ -148,6 +148,17 @@ pub const DRAFT_HEADERS_METHOD_SPECS: [MethodSpec; 1] = [MethodSpec::new(
     1,
 )];
 
+/// The hand resolve of a drafts-mirror conflict (PERSO-395): the conflict
+/// copy's text or its draft's is kept, the other retired.
+///
+/// A durable command, in an array of its own for the reason
+/// [`DRAFT_FROM_MESSAGE_METHOD_SPECS`] is one.
+pub const DRAFT_RESOLVE_METHOD_SPECS: [MethodSpec; 1] = [MethodSpec::new(
+    mp_protocol::draft::METHOD_DRAFT_RESOLVE,
+    MethodKind::Command,
+    1,
+)];
+
 /// One of the ten, selected by its own [`MethodSpec`].
 ///
 /// One type for the family because they share every dependency and differ only
@@ -185,6 +196,7 @@ pub fn register(
         .chain(DRAFT_ATTACHMENT_METHOD_SPECS)
         .chain(DRAFT_HTML_METHOD_SPECS)
         .chain(DRAFT_HEADERS_METHOD_SPECS)
+        .chain(DRAFT_RESOLVE_METHOD_SPECS)
     {
         dispatcher.register(Arc::new(DraftMethod {
             spec,
@@ -243,6 +255,7 @@ impl Method for DraftMethod {
                 "draft.path" => path(&params, accounts),
                 "draft.preview" => preview(&params, accounts, email),
                 "draft.reply" => from_source(&params, accounts, email, true, None),
+                "draft.resolve" => resolve_conflict(&params, accounts, &self.runtimes),
                 "draft.set_headers" => set_headers(&params, accounts, email),
                 _ => validate(&params, accounts),
             };
@@ -263,10 +276,16 @@ impl Method for DraftMethod {
                 Some(id) => format!("draft:{account}/{id}"),
                 None => format!("draft:{account}"),
             };
+            let mut resources = vec![ResourceId::new(resource)];
+            // A resolve changes two drafts: the one that stays and the one
+            // retired, whose cached row goes too.
+            if let Some(dropped) = result["dropped"].as_str() {
+                resources.push(ResourceId::new(format!("draft:{account}/{dropped}")));
+            }
             Ok(Outcome::command(
                 result,
                 self.canonical.revision().get(),
-                vec![ResourceId::new(resource)],
+                resources,
             ))
         })
     }
@@ -1271,6 +1290,56 @@ fn discard(
         // (an approved draft is a queued send) learns it from the answer.
         "status": row.status,
     }))
+}
+
+/// `draft.resolve` (PERSO-395): settle the drafts-mirror conflict of the
+/// draft addressed, a conflict copy or the draft of exactly one, for the side
+/// `keep` names ([`crate::draft_mirror::resolve`]).
+///
+/// Keeping the local text queues the delete of the draft's server copy and
+/// the push of the copy, so a drain is asked for; keeping the server's text
+/// only retires a file that was never pushed.
+fn resolve_conflict(
+    params: &Value,
+    accounts: &[AccountConfig],
+    runtimes: &crate::daemon::server::RuntimeTable,
+) -> Result<Value, RpcError> {
+    use crate::draft_mirror::resolve::{resolve, Keep, ResolveError};
+    let account = configured(accounts, &string_param(params, "account")?)?;
+    let name = account.name.clone();
+    let key = addressed_one(params, &name)?;
+    let word = string_param(params, "keep")?;
+    let keep = Keep::from_word(&word).ok_or_else(|| {
+        invalid_params(format!(
+            "keep is local or server, the side of the conflict that stays; got {word:?}"
+        ))
+    })?;
+    let store = drafts_store(&name)?;
+    let resolved = resolve(&store, account, &key, keep).map_err(|e| match e {
+        ResolveError::NotFound => not_found(&name, &key),
+        ResolveError::Refused(sentence) => invalid_params(sentence),
+        ResolveError::Failed(e) => internal(format!(
+            "resolving the conflict of {}: {e:#}",
+            Selector::for_draft(&name, &key)
+        )),
+    })?;
+    if keep == Keep::Local {
+        if let Some(runtime) = runtimes.get(&name) {
+            runtime.request_drain();
+        }
+    }
+    reindex(&store, &name);
+    to_value(
+        "draft.resolve",
+        &mp_protocol::draft::DraftResolved {
+            selector: Selector::for_draft(&name, &resolved.id).to_string(),
+            account: name,
+            id: resolved.id,
+            path: resolved.path.display().to_string(),
+            kept: keep.word().to_string(),
+            dropped: resolved.dropped,
+        },
+    )
 }
 
 /// Whether `path` is the file a skip listed under `stem` names.

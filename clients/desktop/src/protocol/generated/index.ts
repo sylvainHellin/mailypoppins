@@ -57,6 +57,7 @@ export type { DraftLocation } from "./DraftLocation";
 export type { DraftMessage } from "./DraftMessage";
 export type { DraftPreview } from "./DraftPreview";
 export type { DraftReport } from "./DraftReport";
+export type { DraftResolved } from "./DraftResolved";
 export type { DraftRow } from "./DraftRow";
 export type { DraftServer } from "./DraftServer";
 export type { DraftSkip } from "./DraftSkip";

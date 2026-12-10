@@ -113,6 +113,7 @@ fn export_into(dir: &Path) -> usize {
         draft::DraftAttachment,
         draft::DraftAttachments,
         draft::DraftHtml,
+        draft::DraftResolved,
         events::Arrival,
         events::Severity,
         events::SyncCompleted,

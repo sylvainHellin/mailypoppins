@@ -712,3 +712,133 @@ async fn a_drafts_headers_are_rewritten_by_the_daemon() {
     assert_eq!(sent.code, -32602);
     assert!(sent.message.contains("already sent"), "{}", sent.message);
 }
+
+// ---------------------------------------------------------------------------
+// 10. A drafts-mirror conflict, settled by hand
+// ---------------------------------------------------------------------------
+
+/// A conflict copy beside the draft `of`, as the reconcile writes one: the
+/// draft's bytes under `<stem>.conflict.md`, a fresh id and `conflict_of:`.
+fn conflict_copy(of: &DraftCreated, id: &str, text: &str) -> std::path::PathBuf {
+    let path = Path::new(&of.path).with_extension("conflict.md");
+    let original = std::fs::read_to_string(&of.path).expect("the draft");
+    std::fs::write(&path, original.replace(&body_of(of), text)).expect("the copy");
+    mailypoppins::draft::mark_conflict_copy(&path, id, &of.id).expect("marked a copy");
+    path
+}
+
+/// `draft.resolve` (PERSO-395) settles a conflict for either side: `server`
+/// retires the conflict copy and leaves the draft, `local` retires the draft
+/// and leaves the copy under its own id at the draft's name, either named by
+/// the copy or by its draft. A draft with no copy is refused, and `keep`
+/// takes only its two words.
+#[tokio::test]
+async fn a_drafts_mirror_conflict_is_resolved_by_the_daemon() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    let new_draft = |name: &str| {
+        json!({
+            "account": fixture::ACCOUNT,
+            "name": name,
+            "no_signature": true,
+            "body": "Server text\n",
+            "headers": {"to": "a@example.com", "cc": "", "bcc": "", "subject": "Angebot"},
+        })
+    };
+    let resolve =
+        |id: &str, keep: &str| json!({"account": fixture::ACCOUNT, "id": id, "keep": keep});
+
+    let kept = created(&mut conn, "draft.create", new_draft("konflikt")).await;
+    let copy = conflict_copy(&kept, "copy-1", "Local text\n");
+    let answer: mp_protocol::draft::DraftResolved =
+        serde_json::from_value(call(&mut conn, "draft.resolve", resolve("copy-1", "server")).await)
+            .expect("a DraftResolved");
+    assert_eq!(
+        (
+            answer.id.as_str(),
+            answer.kept.as_str(),
+            answer.dropped.as_str()
+        ),
+        (kept.id.as_str(), "server", "copy-1")
+    );
+    assert_eq!(answer.path, kept.path);
+    assert!(!copy.exists(), "the copy is retired");
+    assert!(body_of(&kept).contains("Server text"));
+
+    let original = created(&mut conn, "draft.create", new_draft("brief")).await;
+    conflict_copy(&original, "copy-2", "Local text\n");
+    let answer: mp_protocol::draft::DraftResolved = serde_json::from_value(
+        call(&mut conn, "draft.resolve", resolve(&original.id, "local")).await,
+    )
+    .expect("a DraftResolved");
+    assert_eq!(
+        (
+            answer.id.as_str(),
+            answer.kept.as_str(),
+            answer.dropped.as_str()
+        ),
+        ("copy-2", "local", original.id.as_str())
+    );
+    assert_eq!(
+        answer.path, original.path,
+        "the copy takes the draft's name"
+    );
+    let parsed = parse_email_draft(Path::new(&answer.path)).expect("it parses");
+    assert_eq!(parsed.frontmatter.id.as_deref(), Some("copy-2"));
+    assert_eq!(parsed.frontmatter.conflict_of, None);
+    assert!(parsed.body_markdown.contains("Local text"));
+
+    let plain = call_err(&mut conn, "draft.resolve", resolve(&kept.id, "local")).await;
+    assert_eq!(plain.code, -32602);
+    assert!(
+        plain.message.contains("is not in conflict"),
+        "{}",
+        plain.message
+    );
+    let word = call_err(&mut conn, "draft.resolve", resolve(&kept.id, "mine")).await;
+    assert_eq!(word.code, -32602);
+    assert!(word.message.contains("local or server"), "{}", word.message);
+    let unknown = call_err(&mut conn, "draft.resolve", resolve("nope", "server")).await;
+    assert_ne!(unknown.code, 0);
+}
+
+/// `mp draft resolve` is the CLI of `draft.resolve`: it prints the selector of
+/// the draft that stays, and a draft with no conflict copy fails with the
+/// daemon's refusal.
+#[tokio::test]
+async fn mp_draft_resolve_settles_a_conflict_through_the_daemon() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    let kept = created(
+        &mut conn,
+        "draft.create",
+        json!({
+            "account": fixture::ACCOUNT,
+            "name": "befehl",
+            "no_signature": true,
+            "body": "Server text\n",
+            "headers": {"to": "a@example.com", "cc": "", "bcc": "", "subject": "Befehl"},
+        }),
+    )
+    .await;
+    let copy = conflict_copy(&kept, "copy-cli", "Local text\n");
+    let copy_selector = format!("mp://{}/drafts/copy-cli", fixture::ACCOUNT);
+
+    let out = slice
+        .daemon
+        .mp_routed(&["draft", "resolve", &copy_selector, "--keep", "server"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), kept.selector);
+    assert!(!copy.exists(), "the copy is retired");
+
+    let out = slice
+        .daemon
+        .mp_routed(&["draft", "resolve", &kept.selector, "--keep", "local"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("is not in conflict"), "{stderr}");
+}

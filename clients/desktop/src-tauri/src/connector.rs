@@ -192,6 +192,7 @@ pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "draft.detach",
     "draft.html",
     "draft.set_headers",
+    "draft.resolve",
     "calendar.reminders",
     "calendar.dismiss_reminder",
     "calendar.snooze_reminder",

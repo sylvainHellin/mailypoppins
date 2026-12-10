@@ -3226,6 +3226,107 @@ impl State {
                 };
                 Ok((serde_json::to_value(answer)?, self.watch_events(&path)))
             }
+            "draft.resolve" => {
+                // The daemon's hand settlement of a drafts-mirror conflict
+                // (PERSO-395), on the files alone: `server` retires the
+                // copy, `local` retires its draft and moves the copy, under
+                // its own id, to the draft's name.
+                let id = param_str(method, params, "id")?.to_string();
+                let keep = param_str(method, params, "keep")?.to_string();
+                if keep != "local" && keep != "server" {
+                    return Err(refused(
+                        method,
+                        -32602,
+                        &format!(
+                            "keep is local or server, the side of the conflict that stays; \
+                             got {keep:?}"
+                        ),
+                    ));
+                }
+                let conflict_of = |entry: &DraftEntry| {
+                    mp_core::draft::parse_email_draft(Path::new(&entry.path))
+                        .ok()
+                        .and_then(|d| d.frontmatter.conflict_of)
+                };
+                let named = self.draft(method, &account, &id)?.clone();
+                let listed: Vec<DraftEntry> = self
+                    .drafts
+                    .get(&account)
+                    .map(|l| l.drafts.clone())
+                    .unwrap_or_default();
+                let copy = match conflict_of(&named) {
+                    Some(_) => named,
+                    None => {
+                        let copies: Vec<&DraftEntry> = listed
+                            .iter()
+                            .filter(|d| conflict_of(d).as_deref() == Some(id.as_str()))
+                            .collect();
+                        match copies.as_slice() {
+                            [one] => (*one).clone(),
+                            [] => {
+                                return Err(refused(
+                                    method,
+                                    -32602,
+                                    &format!("{} is not in conflict", named.selector),
+                                ))
+                            }
+                            many => return Err(refused(
+                                method,
+                                -32602,
+                                &format!(
+                                    "{} has {} conflict copies; resolve each of them on its own",
+                                    named.selector,
+                                    many.len()
+                                ),
+                            )),
+                        }
+                    }
+                };
+                let original_id = conflict_of(&copy).unwrap_or_default();
+                let original = listed
+                    .iter()
+                    .find(|d| d.id == original_id && conflict_of(d).is_none())
+                    .cloned();
+                let (stays, dropped, path) = match (keep.as_str(), original) {
+                    ("server", Some(original)) => {
+                        mp_core::draft::retire_draft_files(Path::new(&copy.path))?;
+                        (original.id, copy.id, PathBuf::from(original.path))
+                    }
+                    ("server", None) => {
+                        return Err(refused(
+                            method,
+                            -32602,
+                            &format!(
+                                "{} is the conflict copy of a draft no longer in the drafts \
+                                 directory: there is no server text to keep, only --keep local",
+                                copy.selector
+                            ),
+                        ))
+                    }
+                    (_, Some(original)) => {
+                        let path = PathBuf::from(&original.path);
+                        mp_core::draft::retire_draft_files(&path)?;
+                        fs::rename(&copy.path, &path)?;
+                        mp_core::draft::promote_conflict_copy(&path, &original.id)?;
+                        (copy.id, original.id, path)
+                    }
+                    (_, None) => {
+                        let path = PathBuf::from(&copy.path);
+                        mp_core::draft::promote_conflict_copy(&path, &original_id)?;
+                        (copy.id, original_id, path)
+                    }
+                };
+                self.rescan();
+                let answer = json!({
+                    "account": account,
+                    "selector": Selector::for_draft(&account, &stays).to_string(),
+                    "id": stays,
+                    "path": path.display().to_string(),
+                    "kept": keep,
+                    "dropped": dropped,
+                });
+                Ok((answer, self.watch_events(&path)))
+            }
             "draft.path" => {
                 let id = param_str(method, params, "id")?;
                 let entry = self.draft(method, &account, id)?;
@@ -4821,6 +4922,7 @@ impl Fixture {
             | "draft.validate"
             | "draft.preview"
             | "draft.set_headers"
+            | "draft.resolve"
             | "draft.html" => {
                 let (answer, events) = s.draft_method(method, &params)?;
                 for (kind, payload) in events {

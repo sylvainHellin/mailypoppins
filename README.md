@@ -30,6 +30,7 @@ A change made in one client shows up in the others at once.
 
 - IMAP and SMTP accounts with a password, on-premises Exchange included, and Microsoft 365 through the Graph API.
 - Drafts as Markdown files with YAML frontmatter, opened in your `$EDITOR`; the desktop app runs Neovim inside its window.
+- Drafts mirrored to the server's Drafts folder; a draft edited on both sides gets a conflict copy, settled for either text with `mp draft resolve`.
 - An approval step before sending, an undo-send window and a durable outbox.
 - Conversations that gather a thread from Inbox, Sent, Archive and Drafts.
 - One search syntax for the server and the local store.
