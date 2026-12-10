@@ -1439,6 +1439,11 @@ function rememberAccounts(s: AppState, bootstrap: Bootstrap): AppState {
   return s.prefs.hadAccounts === hadAccounts ? s : { ...s, prefs: { ...s.prefs, hadAccounts } };
 }
 
+/** Mark the first screen after the bootstrap decided (`AppState.screenSettled`), once and for the session. */
+function settleScreen(s: AppState, settled: boolean): AppState {
+  return s.screenSettled || !settled ? s : { ...s, screenSettled: true };
+}
+
 /**
  * A fresh bootstrap replaces the model: selection survives by stable
  * identifier (account name, mailbox slug, message_id), and a reference to a
@@ -1769,13 +1774,17 @@ export function applyGuiEvent(s: AppState, e: GuiEvent): AppState {
       // Row ids are per daemon instance, and the reloaded lists are the
       // truth: nothing stays pending, and marks survive only the same instance.
       const sameInstance = s.bootstrap?.instance_id === e.bootstrap.instance_id;
-      const next = rememberAccounts(
-        staleReminders(
-          staleAllSignatures(
-            staleAllContacts(bootstrapInvites(staleCalendar(staleAllOutboxes(applyBootstrap(s, e.bootstrap))), sameInstance)),
+      const next = settleScreen(
+        rememberAccounts(
+          staleReminders(
+            staleAllSignatures(
+              staleAllContacts(bootstrapInvites(staleCalendar(staleAllOutboxes(applyBootstrap(s, e.bootstrap))), sameInstance)),
+            ),
           ),
+          e.bootstrap,
         ),
-        e.bootstrap,
+        // A bootstrap with no account settles the screen only once the config has answered.
+        e.bootstrap.snapshot.accounts.length > 0 || s.config.data !== null || s.config.error !== null,
       );
       // A confirmation or a picker names rows by id: another instance closes
       // it, and the forward wizard too; a draft keeps its id and file.
@@ -2705,9 +2714,9 @@ function reduce(s: AppState, a: Action): AppState {
     case "agent_close":
       return { ...s, agent: null };
     case "config_loaded":
-      return configLoaded(s, a.gen, a.snapshot);
+      return settleScreen(configLoaded(s, a.gen, a.snapshot), s.bootstrap !== null);
     case "config_failed":
-      return configFailed(s, a.gen, a.error);
+      return settleScreen(configFailed(s, a.gen, a.error), s.bootstrap !== null);
     case "credentials_loaded":
       return { ...s, credentials: { ...s.credentials, data: a.credentials, loadedGen: a.gen, error: null } };
     case "credentials_failed":

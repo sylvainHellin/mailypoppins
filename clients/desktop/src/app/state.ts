@@ -1012,6 +1012,13 @@ export type AppState = {
   disconnected: string | null;
   /** The reason of a pending `resync`, until the `rebootstrapped` that answers it. */
   resync: string | null;
+  /**
+   * The first screen after the bootstrap is decided: a bootstrap served an
+   * account, or the config answered once a bootstrap was in. Until then a
+   * bootstrap with no account keeps the connecting screen ({@link screenFor});
+   * past it, an account going away mid-session leaves the shell up.
+   */
+  screenSettled: boolean;
   shuttingDown: boolean;
   version: VersionInfo | null;
   /** The colour theme as stored in desktop.json (src/app/theme.ts); dark until it is read. */
@@ -1357,6 +1364,7 @@ export function initialState(prefs: Prefs = DEFAULT_PREFS): AppState {
     connection: { state: "connecting" },
     disconnected: null,
     resync: null,
+    screenSettled: false,
     shuttingDown: false,
     version: null,
     // theme.ts's DEFAULT_THEME, spelled out so the model imports no command.
@@ -1545,16 +1553,17 @@ export type Screen = "connecting" | "unavailable" | "version_mismatch" | "setup"
  * daemon is connected, which the Tauri side reports after its own first
  * bootstrap, past the handshake that refuses a mismatched version, and only
  * to a user whose last bootstrap served an account, so neither failure screen
- * nor the first-run setup screen follows an empty shell. A bootstrap with no
- * account keeps the connecting screen until the config's first read says
- * whether this is a first run.
+ * nor the first-run setup screen follows an empty shell. At startup a
+ * bootstrap with no account keeps the connecting screen until the config's
+ * first read says whether this is a first run; once the first screen is
+ * settled, the shell stays up until the setup screen is decided.
  */
 export function screenFor(s: AppState): Screen {
   if (s.connection.state === "failed") {
     return s.connection.error.kind === "version_mismatch" ? "version_mismatch" : "unavailable";
   }
   if (!s.bootstrap) return s.connection.state === "connected" && s.prefs.hadAccounts ? "shell" : "connecting";
-  if (accountNames(s).length === 0 && s.config.data === null && s.config.error === null) return "connecting";
+  if (!s.screenSettled && accountNames(s).length === 0 && s.config.data === null && s.config.error === null) return "connecting";
   return needsSetup(s) ? "setup" : "shell";
 }
 

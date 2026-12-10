@@ -117,6 +117,31 @@ describe("the first-run screen", () => {
     expect(screenFor(withAccounts)).toBe("shell");
   });
 
+  it("keeps the shell when the last account goes away mid-session, until setup is decided", () => {
+    const empty = { ...fixtures.bootstrap, snapshot: { ...fixtures.bootstrap.snapshot, accounts: [], mailboxes: {} } };
+    const removed = (s: AppState, revision: number) =>
+      run(s, {
+        type: "gui_event",
+        event: {
+          type: "event",
+          event: {
+            instance_id: fixtures.bootstrap.instance_id,
+            revision,
+            kind: "config.changed",
+            payload: { added: [], updated: [], removed: ["home", "work"], config_revision: 1 },
+          },
+        },
+      });
+    // On the Mail view the config was never read: the window learns of the
+    // removal from config.changed, or from a resync's empty bootstrap.
+    for (const gone of [removed(booted(), 900), run(booted(), { type: "gui_event", event: { type: "rebootstrapped", cause: "resync", bootstrap: empty } })]) {
+      expect(gone.config.data).toBeNull();
+      expect(screenFor(gone)).toBe("shell");
+      const absentRead = run(gone, { type: "config_loaded", gen: gone.config.gen, snapshot: absent });
+      expect(screenFor(absentRead)).toBe("setup");
+    }
+  });
+
   it("gives an empty shell when the config's first read fails, as before", () => {
     const empty = { ...fixtures.bootstrap, snapshot: { ...fixtures.bootstrap.snapshot, accounts: [], mailboxes: {} } };
     let s = run(initialState(), { type: "gui_event", event: { type: "rebootstrapped", cause: "subscribed", bootstrap: empty } });
