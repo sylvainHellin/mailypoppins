@@ -1652,7 +1652,7 @@ mod tests {
             .unwrap()
             .message_id;
         let rows = crate::store::read::find_by_message_id(&fx.store, "alice", &message_id).unwrap();
-        let mailboxes = server_mailboxes_of(&alice(), &rows);
+        let mailboxes = server_mailboxes_of(&fx.store, &alice(), &rows);
         let outcome = crate::pending_ops::apply_post_send_flag(
             &fx.store,
             "alice",
@@ -1682,6 +1682,49 @@ mod tests {
         }
     }
 
+    /// The post-send flag names the server folders of its source from the
+    /// catalogue on the store it writes through: a read pool that stayed
+    /// busy cannot turn a folder found on the server into the configured
+    /// name, which would queue the flag on a folder that does not exist.
+    #[tokio::test]
+    async fn the_post_send_flag_names_the_catalogues_folder_while_the_pool_is_busy() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let fx = crate::reconcile::tests::fixture_in(&crate::config::account_dir("alice"));
+        let id = fx.ingest_plain("archive", 7, "Question");
+        crate::daemon::methods::pooled::list_archives(&fx.store);
+        let message_id = crate::store::read::find_by_id(&fx.store, id)
+            .unwrap()
+            .unwrap()
+            .message_id;
+        let mut draft = draft_with(Some("reply"), "/drafts/reply.md");
+        draft.frontmatter.in_reply_to = Some(message_id);
+        let ctx = SendContext {
+            graph: Some(crate::config::GraphConfig {
+                client_id: String::new(),
+                tenant_id: String::new(),
+                username: String::new(),
+                account_name: "alice".to_string(),
+                scopes: String::new(),
+            }),
+            smtp: None,
+            account: alice(),
+            email_settings: crate::config::EmailSettings::default(),
+            signature: None,
+        };
+
+        let _busy = crate::daemon::methods::pooled::busy(fx.store.path());
+        mark_source_after_send(&draft, &ctx).await;
+
+        let queued = crate::pending_ops::queued_ops(&fx.store, "alice").unwrap();
+        assert_eq!(queued.len(), 1);
+        match &queued[0].op {
+            crate::ops::ServerOp::SetAnswered { mailboxes, .. } => {
+                assert_eq!(mailboxes, &["Archives".to_string()]);
+            }
+            other => panic!("unexpected op {other:?}"),
+        }
+    }
+
     /// The distinct server folders are what ride the op: two local rows in the
     /// same server folder are one `SELECT`, not two.
     #[test]
@@ -1698,7 +1741,7 @@ mod tests {
                     .unwrap()
             })
             .collect();
-        let mailboxes = server_mailboxes_of(&alice(), &rows);
+        let mailboxes = server_mailboxes_of(&fx.store, &alice(), &rows);
         assert_eq!(mailboxes.len(), 1, "one server folder, one SELECT");
     }
 
@@ -4194,11 +4237,15 @@ fn answers_all(draft: &EmailDraft) -> bool {
 ///
 /// One store row per mailbox is one server folder to flag; the same folder
 /// twice is one `SELECT`, so the list is deduplicated before it rides the op.
+/// The catalogue is read on `store`, the store the flag is written to, never
+/// borrowed from the read pool: a pool that stayed busy would leave the
+/// configured mailboxes alone to guess the folders the op names.
 fn server_mailboxes_of(
+    store: &crate::store::Store,
     account: &crate::config::AccountConfig,
     rows: &[crate::store::read::MessageRow],
 ) -> Vec<String> {
-    let catalogue = crate::catalogue::Catalogue::load(account);
+    let catalogue = crate::catalogue::Catalogue::from_store(store, account);
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for row in rows {
@@ -4262,12 +4309,12 @@ async fn mark_source_after_send(draft: &EmailDraft, ctx: &SendContext) {
     // the local bit and queue nothing. A Graph account owes one; its op writes
     // every server copy and only carries the folders for the record.
     let server_mailboxes = if ctx.graph.is_some() {
-        server_mailboxes_of(&ctx.account, &rows)
+        server_mailboxes_of(&store, &ctx.account, &rows)
     } else if let Err(e) = crate::config::ImapConfig::load(&ctx.account) {
         debug!("[send] no IMAP config to flag {message_id} on the server: {e:#}");
         Vec::new()
     } else {
-        server_mailboxes_of(&ctx.account, &rows)
+        server_mailboxes_of(&store, &ctx.account, &rows)
     };
 
     match crate::pending_ops::apply_post_send_flag(
