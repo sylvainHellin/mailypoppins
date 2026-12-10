@@ -72,14 +72,18 @@ impl Method for MailboxList {
         params: Value,
         _cancel: CancelToken,
     ) -> BoxFuture<'a, Result<Outcome, DomainError>> {
+        // The catalogue, the counts and the listings all borrow the account's
+        // read pool, whose borrow waits while the pool is busy: the whole
+        // listing runs on the blocking pool, off the runtime's thread.
         Box::pin(async move {
             let accounts = self.config.accounts();
-            let answer = match listing_reads(&params, &accounts)? {
-                None => list(&params, &accounts)?,
-                Some(reads) => tokio::task::spawn_blocking(move || reads.run())
-                    .await
-                    .map_err(|e| internal(format!("the listing worker did not finish: {e}")))??,
-            };
+            let answer = super::read_off_thread("mailbox.list", move || {
+                match listing_reads(&params, &accounts)? {
+                    None => list(&params, &accounts),
+                    Some(reads) => reads.run(),
+                }
+            })
+            .await?;
             Ok(Outcome::query(answer))
         })
     }
@@ -90,8 +94,8 @@ impl Method for MailboxList {
 ///
 /// What `mp list-messages` needs in one request rather than a `mailbox.list`
 /// and then a `message.list` per mailbox. The account gate, the catalogue and
-/// the mailbox name are resolved on the calling thread, as `message.list`
-/// resolves its own, so only the store reads move to the blocking pool.
+/// the mailbox name are resolved before any listing is read, so a refusal
+/// reads no store.
 pub(super) struct ListingReads {
     name: String,
     reads: Vec<(String, super::message::ListRead)>,
@@ -577,5 +581,38 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(refused.code, -32602);
+    }
+
+    /// `mailbox.list`, with and without its listings, waits for a busy read
+    /// pool on the blocking pool: the runtime's one thread stays free for the
+    /// task beside it, and the listing answers the pool's error.
+    #[test]
+    fn a_mailbox_listing_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::pooled;
+        let listings = [
+            json!({"account": "alice"}),
+            json!({"account": "alice", "messages": {"limit": 5}}),
+        ];
+        for params in listings {
+            let shown = params.to_string();
+            let (ran, answer) = pooled::while_busy(|| async move {
+                let method = MailboxList {
+                    config: pooled::config(vec![AccountConfig {
+                        name: "alice".to_string(),
+                        ..Default::default()
+                    }]),
+                };
+                method
+                    .call(&pooled::ctx(), params, CancelToken::new())
+                    .await
+                    .map(|_| ())
+            });
+            assert!(ran, "{shown} held the runtime's thread while it waited");
+            assert_eq!(
+                answer.map_err(|e| e.code()),
+                Err(-32603),
+                "{shown} on a busy pool"
+            );
+        }
     }
 }
