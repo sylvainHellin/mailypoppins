@@ -15,13 +15,13 @@ import {
   Suspense,
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
   type ReactNode,
 } from "react";
 import { useAppState, useDispatch } from "@/app/store";
+import { useSlotRect } from "@/hooks/use-slot-rect";
 import type { Action } from "@/app/reducer";
 import type { EmbeddedSession } from "@/app/state";
 import type { TerminalFontSetting } from "@/lib/terminal-font";
@@ -45,36 +45,6 @@ export function TerminalSlotProvider({ children }: { children: ReactNode }) {
 export function TerminalSlot() {
   const ctx = useContext(Slot);
   return <div ref={ctx?.setSlot} data-slot="terminal-slot" className="min-h-0 min-w-0 flex-1" />;
-}
-
-type Rect = { left: number; top: number; width: number; height: number };
-
-const sameRect = (a: Rect | null, b: Rect | null) =>
-  a === b || (a !== null && b !== null && a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height);
-
-/** The slot's rectangle in the viewport, followed through resizes and every render of the host. */
-function useSlotRect(slot: HTMLElement | null): Rect | null {
-  const [rect, setRect] = useState<Rect | null>(null);
-  const measure = useRef(() => {});
-  measure.current = () => {
-    const r = slot?.getBoundingClientRect();
-    const next = r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
-    setRect((prev) => (sameRect(prev, next) ? prev : next));
-  };
-  // A banner line or the splitter moves the slot without resizing the window.
-  useLayoutEffect(() => measure.current());
-  useEffect(() => {
-    if (!slot) return;
-    const on = () => measure.current();
-    const observer = new ResizeObserver(on);
-    observer.observe(slot);
-    window.addEventListener("resize", on);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", on);
-    };
-  }, [slot]);
-  return slot ? rect : null;
 }
 
 type PaneProps = {

@@ -9,13 +9,14 @@
 // (another view, the narrow layout, the panel hidden) it is hidden and the
 // agent keeps running. Closing the panel stops the agent.
 
-import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Bot, PanelRightClose, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { agentStarted } from "@/app/noteActions";
 import type { AgentPanel } from "@/app/state";
 import type { TerminalFontSetting } from "@/lib/terminal-font";
 import { useAppState, useDispatch } from "@/app/store";
+import { useSlotRect } from "@/hooks/use-slot-rect";
 import { asGuiError, fixtureNotice } from "@/lib/gui-types";
 import { agentBridge, type AgentRun, type TerminalBridge, type TerminalExit, type TerminalStarted } from "@/lib/terminal";
 import type { TerminalPaneProps } from "@/components/compose/TerminalPane";
@@ -105,36 +106,6 @@ export function AgentTab() {
       <Bot aria-hidden="true" className="size-4" />
     </button>
   );
-}
-
-type Rect = { left: number; top: number; width: number; height: number };
-
-/** The slot's rectangle in the viewport, followed through resizes. */
-function useSlotRect(slot: HTMLElement | null): Rect | null {
-  const [rect, setRect] = useState<Rect | null>(null);
-  const measure = useRef(() => {});
-  measure.current = () => {
-    const r = slot?.getBoundingClientRect();
-    const next = r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
-    setRect((prev) =>
-      prev !== null && next !== null && prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.height === next.height
-        ? prev
-        : next,
-    );
-  };
-  useLayoutEffect(() => measure.current());
-  useEffect(() => {
-    if (!slot) return;
-    const on = () => measure.current();
-    const observer = new ResizeObserver(on);
-    observer.observe(slot);
-    window.addEventListener("resize", on);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", on);
-    };
-  }, [slot]);
-  return slot ? rect : null;
 }
 
 /**
