@@ -1,12 +1,15 @@
 //! Wall time of ingesting new messages the way a sync pass does: batches of
-//! 20, each message's row in its own transaction, `clear_ingest_failure`
-//! after each, into a store that already holds `--rows` messages.
+//! 20 whose blob files are staged together, then each message's row in its
+//! own transaction, `clear_ingest_failure` after each, into a store that
+//! already holds `--rows` messages.
 //!
 //!   ingestbench --dir D [--blobs B] [--rows 1000] [--messages 200]
 //!
 //! Prints one line of `key=value` pairs: the milliseconds per message, the
-//! share the per-message `COMMIT` statements take (SQLite profile events,
-//! whole milliseconds), and the blob files the run left per message.
+//! share the per-message `COMMIT` statements take (SQLite profile events),
+//! the blob files the run left per message, and what a write that finds its
+//! blob stored costs in microseconds per blob, beside the hash and the stat
+//! it is made of or replaced.
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::CStr;
@@ -14,9 +17,11 @@ use std::os::raw::{c_int, c_uint, c_void};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use mailypoppins::ingest::{clear_ingest_failure, IngestInput, RebindPolicy};
+use mailypoppins::ingest::{
+    clear_ingest_failure, ingest_listed_staged, stage_blobs, IngestInput, RebindPolicy,
+};
 use mailypoppins::parse::{AttachmentData, FetchedEmail};
-use mailypoppins::store::{BlobStore, Store};
+use mailypoppins::store::{BlobHash, BlobStore, Store};
 use mailypoppins::types::MessageFlags;
 use rusqlite::ffi;
 
@@ -27,7 +32,12 @@ thread_local! {
     static COMMIT_NS: RefCell<u64> = const { RefCell::new(0) };
 }
 
-unsafe extern "C" fn profile(mask: c_uint, _: *mut c_void, p: *mut c_void, x: *mut c_void) -> c_int {
+unsafe extern "C" fn profile(
+    mask: c_uint,
+    _: *mut c_void,
+    p: *mut c_void,
+    x: *mut c_void,
+) -> c_int {
     if mask == ffi::SQLITE_TRACE_PROFILE as c_uint {
         let sql = unsafe { CStr::from_ptr(ffi::sqlite3_sql(p as *mut ffi::sqlite3_stmt)) };
         if sql.to_bytes().starts_with(b"COMMIT") {
@@ -92,25 +102,31 @@ fn count_files(root: &Path) -> usize {
         .count()
 }
 
-/// One batch, as the sync engine ingests it.
+/// One batch, as the sync engine ingests it: the blob files of the whole
+/// batch staged together, then each message's row in its own transaction.
 fn ingest_batch(
     store: &Store,
     blobs: &BlobStore,
     batch: &[(i64, &FetchedEmail, &[u8])],
     listed: &mut HashSet<i64>,
 ) {
-    for &(uid, email, raw) in batch {
-        let input = IngestInput {
+    let inputs: Vec<IngestInput<'_>> = batch
+        .iter()
+        .map(|&(uid, email, raw)| IngestInput {
             account: "acct",
             mailbox: "Bulk",
             uid,
             email,
             raw: Some(raw),
-        };
-        mailypoppins::ingest::ingest_listed(
+        })
+        .collect();
+    for staged in stage_blobs(blobs, &inputs) {
+        let staged = staged.unwrap();
+        let uid = staged.uid();
+        ingest_listed_staged(
             store,
             blobs,
-            &input,
+            staged,
             &RebindPolicy::UnlessListed(listed),
             None,
             &|_| false,
@@ -119,6 +135,34 @@ fn ingest_batch(
         listed.insert(uid);
         clear_ingest_failure(store, "acct", "Bulk", uid);
     }
+}
+
+/// The cost of a write that finds its blob already stored, against the stat
+/// alone that once settled it: microseconds per blob for the write (hash and
+/// check), the hash alone, and the stat.
+fn dedup_costs(blobs: &BlobStore, emails: &[(FetchedEmail, Vec<u8>)]) -> (f64, f64, f64) {
+    let items: Vec<&[u8]> = emails
+        .iter()
+        .flat_map(|(e, raw)| {
+            [
+                e.body_text.as_bytes(),
+                raw.as_slice(),
+                e.attachments[0].content.as_slice(),
+            ]
+        })
+        .collect();
+    let per_us = |start: Instant| start.elapsed().as_nanos() as f64 / items.len() as f64 / 1e3;
+    let start = Instant::now();
+    for bytes in &items {
+        blobs.write(bytes).unwrap();
+    }
+    let write = per_us(start);
+    let start = Instant::now();
+    let hashes: Vec<BlobHash> = items.iter().map(|bytes| BlobHash::of(bytes)).collect();
+    let hash = per_us(start);
+    let start = Instant::now();
+    assert!(hashes.iter().all(|h| blobs.path_for(h).is_file()));
+    (write, hash, per_us(start))
 }
 
 fn main() {
@@ -164,12 +208,15 @@ fn main() {
     }
     let commit_ns = COMMIT_NS.with(|c| *c.borrow());
     let per_ms = |ns: u64| ns as f64 / messages as f64 / 1e6;
+    let files = count_files(&blobs_dir);
+    let (write_us, hash_us, stat_us) = dedup_costs(&blobs, &emails);
     println!(
         "messages={messages} rows={rows} ms_per_msg={:.2} commit_ms_per_msg={:.2} \
-         commit_share={:.1}% blob_files_per_msg={:.2}",
+         commit_share={:.1}% blob_files_per_msg={:.2} dedup_write_us={write_us:.1} \
+         hash_us={hash_us:.1} stat_us={stat_us:.1}",
         per_ms(total_ns),
         per_ms(commit_ns),
         100.0 * commit_ns as f64 / total_ns as f64,
-        count_files(&blobs_dir) as f64 / messages as f64,
+        files as f64 / messages as f64,
     );
 }
