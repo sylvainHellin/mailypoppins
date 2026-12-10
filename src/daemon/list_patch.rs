@@ -676,9 +676,9 @@ mod tests {
     }
 
     /// A move A to B and a move back B to A both commit before the publisher
-    /// reads either job: the row is in A when both are read, so A's patches
-    /// carry no `remove` of it, which a client holding a window of A would
-    /// apply as a removal above or inside it.
+    /// reads either job: the row is in A when both are read, so each of A's
+    /// patches inserts it where it is and none removes it: a client holding
+    /// a window of A would apply a `remove` as a removal above or inside it.
     #[test]
     fn list_patch_a_row_moved_out_and_back_before_the_read_is_not_removed() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -735,12 +735,27 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let removed_from_a = patches
-            .iter()
-            .filter(|patch| patch.mailbox == "A")
-            .flat_map(|patch| &patch.ops)
-            .any(|op| matches!(op, ListPatchOp::Remove { id: gone, .. } if *gone == id));
-        assert!(!removed_from_a, "a remove of {id} from A in {patches:?}");
+        // Each job's patch of A inserts the row where it is, and only B's
+        // patch removes it: a publisher that sent nothing fails here too.
+        let ops_of = |mailbox: &str| -> Vec<(&str, i64)> {
+            patches
+                .iter()
+                .filter(|patch| patch.mailbox == mailbox)
+                .flat_map(|patch| &patch.ops)
+                .map(|op| match op {
+                    ListPatchOp::Insert { row } => ("insert", row.id),
+                    ListPatchOp::Update { row } => ("update", row.id),
+                    ListPatchOp::Remove { id, .. } => ("remove", *id),
+                    other => panic!("{other:?} in {patches:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(
+            ops_of("A"),
+            vec![("insert", id), ("insert", id)],
+            "A's ops in {patches:?}"
+        );
+        assert_eq!(ops_of("B"), vec![("remove", id)], "B's ops in {patches:?}");
     }
 
     /// Ops whose JSON passes 64 kB are one `reset`, under 200 ops.
