@@ -120,6 +120,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 - Desktop: the message list mounts only the rows in and near view, so a mailbox of 50 000 messages opens and moves its cursor about as fast as one of 1 000; scrolling, the scrollbar, selection and screen readers still see the whole list.
+- Desktop: the reader shows a message read recently without asking the daemon again, reads the next message in the direction of travel while the app is idle, skips the messages a held `j` or `k` passes over, and swaps each message into one frame instead of building a new one, so it keeps pace with the list's cursor.
 - The website's TUI screenshot shows the rounded outer frame of the default theme and made-up mail; `scripts/tui-screenshot.sh` regenerates it from the TUI's own view code (PERSO-187).
 - The daemon's watcher on a Graph account asks the inbox what changed since its previous look (`/messages/delta`), one short request a minute, where it listed the whole inbox every minute; a change of read state in Outlook now syncs as soon as an arrival does (PERSO-223).
 - An answer to an invitation whose reply waits in the outbox, was parked or was refused says so in the CLI, the TUI and the desktop as a create or a change does, and `mp invite` and `mp event respond` exit 0 when the answer is recorded and only the reply waits, where all three reported a failure (PERSO-348).
