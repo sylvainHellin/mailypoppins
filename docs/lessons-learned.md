@@ -4529,3 +4529,8 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - The cache is process-global, so a test that counts blob reads must ingest a raw message no other test uses: two tests with the same bytes share an entry and the second one reads nothing on its first call.
 - The CSP is applied after the cache, on every call, since it follows the live `[reader] remote_images`; the entry is the rendition with its images embedded and its charset declared, before the CSP tag.
 - A new optional request key is safe towards an older daemon only because `message.get` and `message.html` do not reject unknown keys; the client tells an older daemon by what it answers without the key: no `note` in a `message.get` answer, and the old `-32602` refusal for a plain message's `message.html`.
+
+## A moved row's uid is a placeholder until the server answers (2026-12-10)
+
+A move or a block commits the row in its new mailbox with `uid = -id` (`pending_ops::apply_move`), so a test or an event builder that reads a row's uid after the move reads the placeholder, not the server UID it had.
+The `list.patch` block test reads the uids before the block for that reason, and a patch `remove` names a row by `id` and `ord`, which survive the move.
