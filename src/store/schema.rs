@@ -823,6 +823,7 @@ pub fn ensure_additive_tables(conn: &Connection) -> Result<()> {
                 .with_context(|| format!("creating the {name} table"))?;
         }
     }
+    super::mailbox_totals::ensure(conn)?;
     crate::catalogue::listing::ensure_columns(conn)?;
     super::draft_sync::ensure_columns(conn)?;
     super::graph_draft_versions::ensure_columns(conn)?;

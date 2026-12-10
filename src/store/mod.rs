@@ -59,6 +59,7 @@ pub mod draft_sync;
 pub mod drafts;
 pub mod fts;
 pub mod graph_draft_versions;
+pub mod mailbox_totals;
 pub mod pool;
 pub mod read;
 pub mod rebuild;
