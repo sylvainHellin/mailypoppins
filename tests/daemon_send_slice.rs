@@ -4080,7 +4080,9 @@ mod wire {
     #[test]
     fn a_retry_after_a_lost_append_answer_finds_the_copy_and_files_no_other() {
         let mut wire = WireRoot::new();
-        wire.imap.hang_up_after_appends(1);
+        // The Sent APPEND's alone: the drafts mirror may push the draft
+        // first, and its APPEND to Drafts would spend the hang-up.
+        wire.imap.hang_up_after_appends_to(SENT, 1);
         let selector = wire.draft("a0000000000000w4", "ada@example.org", "Lost answer", "x\n");
         wire.start(&[]);
 

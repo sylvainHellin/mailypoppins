@@ -291,6 +291,8 @@ struct Shared {
     /// How many of the next APPENDs file the message and then close the
     /// connection instead of answering it.
     append_hangups: AtomicUsize,
+    /// The folder those APPENDs go to, or `None` for any folder.
+    append_hangup_folder: Mutex<Option<String>>,
     /// How long the server waits after it filed an APPEND's message before
     /// it answers, in milliseconds.
     append_delay_ms: AtomicU64,
@@ -474,6 +476,7 @@ impl RejectingImapServer {
             refusals: Mutex::new(HashMap::new()),
             uidplus: AtomicBool::new(true),
             append_hangups: AtomicUsize::new(0),
+            append_hangup_folder: Mutex::new(None),
             append_delay_ms: AtomicU64::new(0),
             idlers: Mutex::new(Vec::new()),
             idles: AtomicUsize::new(0),
@@ -804,6 +807,15 @@ impl RejectingImapServer {
     /// and the client cannot know it, which is the ambiguity the outbox's
     /// dedup search exists for (#0116).
     pub fn hang_up_after_appends(&self, count: usize) {
+        *self.shared.append_hangup_folder.lock().expect("the folder") = None;
+        self.shared.append_hangups.store(count, Ordering::SeqCst);
+    }
+
+    /// [`RejectingImapServer::hang_up_after_appends`] for the next `count`
+    /// APPENDs to `folder` only, so an APPEND elsewhere (the drafts mirror
+    /// pushing a draft to Drafts) is answered and spends none of them.
+    pub fn hang_up_after_appends_to(&self, folder: &str, count: usize) {
+        *self.shared.append_hangup_folder.lock().expect("the folder") = Some(folder.to_string());
         self.shared.append_hangups.store(count, Ordering::SeqCst);
     }
 
@@ -1495,16 +1507,24 @@ async fn serve(
                 return hold_silent(&mut tls, &shared).await;
             }
             "APPEND" => {
+                let to = args.first().map(Token::text).unwrap_or_default();
                 let answer = append(&shared, &tag, args, selected.as_ref());
                 let delay = shared.append_delay_ms.load(Ordering::SeqCst);
                 if delay > 0 {
                     async_std::task::sleep(std::time::Duration::from_millis(delay)).await;
                 }
                 let filed = !answer.starts_with(format!("{tag} NO").as_bytes());
-                let hang_up = shared
-                    .append_hangups
-                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-                    .is_ok();
+                let aimed = shared
+                    .append_hangup_folder
+                    .lock()
+                    .expect("the folder")
+                    .as_ref()
+                    .is_none_or(|folder| *folder == to);
+                let hang_up = aimed
+                    && shared
+                        .append_hangups
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                        .is_ok();
                 if filed && hang_up {
                     return tls.get_ref().get_ref().shutdown(std::net::Shutdown::Both);
                 }
