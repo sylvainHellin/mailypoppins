@@ -556,8 +556,10 @@ pub async fn tick_and_commit(
 /// committed, so a cancelled sync publishes no `sync.completed`; the caller
 /// announces the counts the stopped tick moved (PERSO-133).
 ///
-/// A call that joined a tick already running and is cancelled while it waits
-/// stops that tick too (PERSO-321, see [`AccountRuntime::tick_until`]); it
+/// A call that finds a tick already running waits for it and then runs or
+/// joins one that starts after it (PERSO-258), and one cancelled while it
+/// waits stops the tick it waits on too (PERSO-321, see
+/// [`AccountRuntime::tick_until`]); it
 /// commits nothing either way, and the tick's own runner commits it, unless
 /// the tick was stopped ([`commit_outcome`]). `limit` is the bound a quick
 /// tick this call runs takes (`mp sync -n`), `None` for the usual one.

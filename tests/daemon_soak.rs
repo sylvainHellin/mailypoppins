@@ -1112,9 +1112,10 @@ async fn next_event(conn: &mut Connection, label: &str) -> (String, Value) {
 
 /// Fire one `sync.quick` and wait for the `sync.completed` it commits.
 ///
-/// Sequential on purpose: a second tick arriving while one runs *joins* it and
-/// reports no outcome of its own, so overlapping passes would commit fewer
-/// events than the row fired and the count would prove nothing.
+/// Sequential on purpose: passes arriving while one runs share one follow-up
+/// tick (PERSO-258) and the joiners among them commit no outcome of their
+/// own, so overlapping passes would commit fewer events than the row fired
+/// and the count would prove nothing.
 async fn sync_once(conn: &mut Connection, account: &str) -> Value {
     let answer = conn
         .call("sync.quick", json!({"account": account}))

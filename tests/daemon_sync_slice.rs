@@ -1220,16 +1220,18 @@ async fn a_cancel_of_a_pass_that_joined_another_clients_tick_stops_it_for_both()
     );
 }
 
-/// A pass that joined another client's tick is answered with that tick's
-/// outcome, the one its runner is answered with: a joined `mp sync` that
-/// settled `{blocked: false, outcome: null}` printed nothing at all and
-/// exited 0, as if no sync had run.
+/// A pass that arrives during another client's tick is answered with an
+/// outcome: a `mp sync` that settled `{blocked: false, outcome: null}`
+/// printed nothing at all and exited 0, as if no sync had run. That outcome
+/// is the one of the pass that started after it (PERSO-258), not the held
+/// tick's.
 ///
 /// The first connection's pass runs the tick and is held at its second
 /// mailbox boundary by the commit-hold hook; the second connection's pass
-/// joins it there; the hook is then released and both run to their end.
+/// waits for it there; the hook is then released, the first pass runs to its
+/// end and the second rides a follow-up past the released hook.
 #[tokio::test]
-async fn a_pass_that_joined_another_clients_tick_is_answered_with_its_outcome() {
+async fn a_pass_during_another_clients_tick_is_answered_with_an_outcome() {
     let tmp = TempDir::new().expect("a temporary sync-slice root");
     fixture::seed(tmp.path());
     let hold = commit_hold_dir(tmp.path());
@@ -1281,9 +1283,9 @@ async fn a_pass_that_joined_another_clients_tick_is_answered_with_its_outcome() 
         ran["result"]["outcome"].is_object(),
         "the runner is answered with the tick's outcome: {ran}"
     );
-    assert_eq!(
-        joined["result"], ran["result"],
-        "the joined pass is answered with the outcome of the tick it joined"
+    assert!(
+        joined["result"]["outcome"].is_object(),
+        "the pass that waited is answered with the outcome of its follow-up: {joined}"
     );
 }
 

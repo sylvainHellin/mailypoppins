@@ -45,6 +45,14 @@
 //! older bodies still unfetched. A `Quick` call joins whatever runs, and a
 //! `Full` one joins a `Full`.
 //!
+//! A client's pass (`sync.quick`, `sync.full`: a call with a cancel token,
+//! [`AccountRuntime::tick_until`]) never answers with a tick that started
+//! before it was asked, since that tick may have read the server before the
+//! user's last move or flag landed there (PERSO-258). It waits for the tick in
+//! flight to end and then runs one more, or joins the one that started after
+//! it; the passes that waited on the same tick share that one follow-up. The
+//! scheduler, the watcher and the drainer keep joining whatever runs.
+//!
 //! ## A drain outside a tick (#0133)
 //!
 //! [`AccountRuntime::drain`] is the tick's drain without its body: the outbox
@@ -512,12 +520,17 @@ fn absorb(total: Option<SyncResult>, slice: SyncResult) -> SyncResult {
     total
 }
 
-/// What a [`AccountRuntime::tick`] call decided under the lock: its slot, or,
-/// for a full call that found a quick run in flight, to wait for that run's
-/// outcome before it decides again.
+/// What a [`AccountRuntime::tick`] call decided under the lock: its slot, or
+/// to wait for the run in flight to end before it decides again.
 enum Decision {
     Take(Slot),
+    /// A full request behind a quick tick: wait for its end, cancellable
+    /// without touching it, and decide again.
     Wait(watch::Receiver<Option<TickOutcome>>),
+    /// A client's pass behind a tick that started before it was asked
+    /// (PERSO-258): wait for its end as a joiner would, cancel included, and
+    /// decide again.
+    Outlast(RunningTick),
 }
 
 /// Resolve once `cancel` is shut; never without one.
@@ -963,12 +976,21 @@ impl AccountRuntime {
     /// and mailbox boundary when this call is the one that runs it
     /// (PERSO-127).
     ///
-    /// A call that joins a tick already in flight and whose `cancel` shuts
-    /// while it waits stops that tick too (PERSO-321): the user asked for the
-    /// sync of the account to stop, whoever started the tick, and the
-    /// scheduler and the watcher tick again later anyway. The body then stops
-    /// at its next stop point, as for its runner's own stop, and the outcome
-    /// every caller of the tick is handed says so ([`TickOutcome::stopped`]).
+    /// A call with a `cancel` is a client's pass, and one that finds a tick
+    /// in flight does not answer with it (PERSO-258): that tick started
+    /// before the pass was asked and may miss what the user just did. It
+    /// waits for that tick to end, then runs a tick of its own or joins the
+    /// one another call started since, which is how the passes that waited
+    /// on one tick share a single follow-up. A tick that ended stopped ends
+    /// the wait with its stopped outcome and no follow-up.
+    ///
+    /// A call that joins or waits out a tick in flight and whose `cancel`
+    /// shuts while it waits stops that tick too (PERSO-321): the user asked
+    /// for the sync of the account to stop, whoever started the tick, and
+    /// the scheduler and the watcher tick again later anyway. The body then
+    /// stops at its next stop point, as for its runner's own stop, and the
+    /// outcome every caller of the tick is handed says so
+    /// ([`TickOutcome::stopped`]).
     /// A tick that is stopped ends with what it ingested before the stop.
     ///
     /// `limit` bounds a quick tick this call runs at that many new messages
@@ -1001,8 +1023,13 @@ impl AccountRuntime {
         }
 
         // Decided under the lock and acted on after it, so no guard is alive
-        // across the join's await. A full request behind a quick tick waits
-        // for it outside the lock and then decides again.
+        // across the join's await. A full request behind a quick tick, and a
+        // client's pass behind any tick, wait for it outside the lock and
+        // then decide again.
+        let client = cancel.is_some();
+        // Set once this call has waited out a tick: whatever runs when it
+        // decides again started after it was asked, so it may join that.
+        let mut waited = false;
         let slot = loop {
             let decision = {
                 let mut running = lock(&self.running);
@@ -1019,6 +1046,7 @@ impl AccountRuntime {
                     Some(tick) if kind == TickKind::Full && tick.kind == TickKind::Quick => {
                         Decision::Wait(tick.outcome.clone())
                     }
+                    Some(tick) if client && !waited => Decision::Outlast(tick.clone()),
                     Some(tick) => Decision::Take(Slot::Join(tick.clone())),
                     None => {
                         let (sender, receiver) = watch::channel(None);
@@ -1035,6 +1063,28 @@ impl AccountRuntime {
             let mut receiver = match decision {
                 Decision::Take(slot) => break slot,
                 Decision::Wait(receiver) => receiver,
+                Decision::Outlast(tick) => {
+                    // PERSO-258: that tick read the server before this pass
+                    // was asked, so its outcome may miss what the user just
+                    // did. The pass waits for it, as a joiner would, and
+                    // then rides one more: the first such pass to decide
+                    // again runs it, and the others join it.
+                    debug!(
+                        "[daemon] {}: a {kind:?} pass waits for the tick in flight, \
+                         then for one that starts after it",
+                        self.account
+                    );
+                    let Some(outcome) = self.await_tick(tick, kind, cancel).await else {
+                        return self.lost_tick(kind, limit);
+                    };
+                    // A cancel, this pass's or another's, stopped the sync of
+                    // the account (PERSO-321): no pass follows it.
+                    if outcome.stopped || cancel.is_some_and(CancelToken::is_cancelled) {
+                        return outcome;
+                    }
+                    waited = true;
+                    continue;
+                }
             };
             debug!(
                 "[daemon] {}: a Full tick waits for the Quick one in flight",
@@ -1064,6 +1114,7 @@ impl AccountRuntime {
                             ..self.ran_nothing(kind, limit)
                         };
                     }
+                    waited = true;
                 }
                 () = cancelled(cancel) => {
                     info!(
@@ -1080,58 +1131,11 @@ impl AccountRuntime {
         };
 
         let (sender, stop_asked) = match slot {
-            Slot::Join(RunningTick {
-                outcome: mut receiver,
-                stop_asked,
-                ..
-            }) => {
-                debug!(
-                    "[daemon] {}: a {kind:?} tick joined the one in flight",
-                    self.account
-                );
-                let mut asked = false;
-                // The slot is cleared before the outcome is published, so a
-                // closed channel here can only mean the runner panicked.
-                loop {
-                    let published = receiver.borrow_and_update().clone();
-                    if let Some(mut outcome) = published {
-                        outcome.joined = true;
-                        // The runner commits the tick's outcome and announces
-                        // what it wrote; a joiner reports the same tick to its
-                        // caller and must not announce it twice.
-                        outcome.contacts = None;
-                        outcome.calendar_changed = false;
-                        return outcome;
-                    }
-                    let changed = tokio::select! {
-                        changed = receiver.changed() => changed,
-                        () = cancelled(cancel), if !asked => {
-                            // Asked before it is logged, so the line is never
-                            // read ahead of the stop it reports.
-                            stop_asked.store(true, Ordering::SeqCst);
-                            info!(
-                                "[daemon] {}: a pass that joined the tick in flight was \
-                                 cancelled; stopping that tick",
-                                self.account
-                            );
-                            asked = true;
-                            continue;
-                        }
-                    };
-                    if changed.is_err() {
-                        warn!(
-                            "[daemon] {} joined a tick that never reported",
-                            self.account
-                        );
-                        return TickOutcome {
-                            joined: true,
-                            error: Some(
-                                "the tick this call joined ended without an outcome".to_string(),
-                            ),
-                            ..self.ran_nothing(kind, limit)
-                        };
-                    }
-                }
+            Slot::Join(tick) => {
+                return match self.await_tick(tick, kind, cancel).await {
+                    Some(outcome) => outcome,
+                    None => self.lost_tick(kind, limit),
+                };
             }
             Slot::Run(sender, stop_asked) => (sender, stop_asked),
         };
@@ -1207,6 +1211,74 @@ impl AccountRuntime {
         *lock(&self.running) = None;
         let _ = sender.send(Some(outcome.clone()));
         outcome
+    }
+
+    /// Wait for the end of `tick`, which another call runs, and hand back its
+    /// outcome as a joiner's; `None` when it ended without one.
+    ///
+    /// A `cancel` that shuts meanwhile stops that tick too (PERSO-321), at
+    /// its next stop point, and the wait goes on until it has ended.
+    async fn await_tick(
+        &self,
+        tick: RunningTick,
+        kind: TickKind,
+        cancel: Option<&CancelToken>,
+    ) -> Option<TickOutcome> {
+        let RunningTick {
+            outcome: mut receiver,
+            stop_asked,
+            ..
+        } = tick;
+        debug!(
+            "[daemon] {}: a {kind:?} tick joined the one in flight",
+            self.account
+        );
+        let mut asked = false;
+        // The slot is cleared before the outcome is published, so a closed
+        // channel here can only mean the runner panicked.
+        loop {
+            let published = receiver.borrow_and_update().clone();
+            if let Some(mut outcome) = published {
+                outcome.joined = true;
+                // The runner commits the tick's outcome and announces what it
+                // wrote; a joiner reports the same tick to its caller and must
+                // not announce it twice.
+                outcome.contacts = None;
+                outcome.calendar_changed = false;
+                return Some(outcome);
+            }
+            let changed = tokio::select! {
+                changed = receiver.changed() => changed,
+                () = cancelled(cancel), if !asked => {
+                    // Asked before it is logged, so the line is never read
+                    // ahead of the stop it reports.
+                    stop_asked.store(true, Ordering::SeqCst);
+                    info!(
+                        "[daemon] {}: a pass that joined the tick in flight was \
+                         cancelled; stopping that tick",
+                        self.account
+                    );
+                    asked = true;
+                    continue;
+                }
+            };
+            if changed.is_err() {
+                warn!(
+                    "[daemon] {} joined a tick that never reported",
+                    self.account
+                );
+                return None;
+            }
+        }
+    }
+
+    /// The outcome of a call whose tick ended without one.
+    fn lost_tick(&self, kind: TickKind, limit: usize) -> TickOutcome {
+        TickOutcome {
+            joined: true,
+            error: Some("the tick this call joined ended without an outcome".to_string()),
+            ..self.ran_nothing(kind, limit)
+        }
     }
 
     /// Drain the outbox and then the mutation queue, outside any tick (#0133).
@@ -2562,6 +2634,182 @@ mod tests {
         let quick = quick.await.expect("the quick tick");
         assert!(!quick.stopped, "the quick tick ran to its end: {quick:?}");
         assert_eq!(*lock(&seen), [TickKind::Quick]);
+    }
+
+    /// PERSO-258: a client's pass that arrives while a tick is in flight
+    /// answers with a pass that started after it was asked, so a change the
+    /// user made after that tick started (a move, a flag) is in what it
+    /// returns. The body here reads the server's state when it starts.
+    #[tokio::test]
+    async fn a_client_pass_during_a_tick_answers_with_a_pass_that_started_after_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let report = TickReport::default();
+        let changes = Arc::new(AtomicU64::new(0));
+        let bodies = Arc::new(AtomicU64::new(0));
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let mut hooks = quiet_hooks();
+        hooks.body = {
+            let report = report.clone();
+            let (changes, bodies) = (Arc::clone(&changes), Arc::clone(&bodies));
+            let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+            Arc::new(move |_ctx: TickContext| {
+                bodies.fetch_add(1, Ordering::SeqCst);
+                let saved = changes.load(Ordering::SeqCst) as usize;
+                let report = report.clone();
+                let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+                async move {
+                    entered.notify_one();
+                    release.notified().await;
+                    *lock(&report.sync) = Some(SyncResult {
+                        saved,
+                        ..Default::default()
+                    });
+                    Ok(())
+                }
+                .boxed()
+            })
+        };
+        let runtime = Arc::new(
+            AccountRuntime::start_at_with_hooks(dir.path(), config("alpha", 0), 1, hooks)
+                .expect("a free lock")
+                .with_report(report),
+        );
+
+        let scheduled = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.tick(TickKind::Quick).await }
+        });
+        entered.notified().await;
+        // The user's change lands after the scheduler's tick read the server.
+        changes.fetch_add(1, Ordering::SeqCst);
+        let cancel = CancelToken::new();
+        let asked = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move {
+                runtime
+                    .tick_until(TickKind::Quick, None, None, Some(&cancel))
+                    .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let releaser = tokio::spawn({
+            let release = Arc::clone(&release);
+            async move {
+                loop {
+                    release.notify_one();
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        });
+
+        let scheduled = scheduled.await.expect("the scheduler's tick");
+        assert_eq!(scheduled.sync.map(|sync| sync.saved), Some(0));
+        let asked = tokio::time::timeout(Duration::from_secs(2), asked)
+            .await
+            .expect("the client's pass ends")
+            .expect("the client's pass");
+        releaser.abort();
+        assert_eq!(
+            asked.sync.as_ref().map(|sync| sync.saved),
+            Some(1),
+            "the client's pass reflects the change made after the tick started: {asked:?}"
+        );
+        assert!(!asked.stopped && !asked.joined, "{asked:?}");
+        assert_eq!(bodies.load(Ordering::SeqCst), 2, "one more body ran");
+    }
+
+    /// PERSO-258 with PERSO-321: two client passes that waited on one tick
+    /// ride one follow-up, and a cancel of either while it runs stops it for
+    /// both, whichever of the two runs it; the tick they waited on was not
+    /// stopped.
+    #[tokio::test]
+    async fn a_cancel_of_a_pass_riding_the_follow_up_stops_it_for_every_pass_on_it() {
+        use crate::sync::StopPoint;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let mut hooks = quiet_hooks();
+        hooks.body = {
+            let (seen, entered, release) = (
+                Arc::clone(&seen),
+                Arc::clone(&entered),
+                Arc::clone(&release),
+            );
+            Arc::new(move |ctx: TickContext| {
+                lock(&seen).push(ctx.kind);
+                let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+                async move {
+                    entered.notify_one();
+                    // Held until released, asking its stop between batches
+                    // for at most a second.
+                    let held = async {
+                        for _ in 0..200 {
+                            if crate::sync::stops_at(ctx.stop.as_ref(), StopPoint::Chunk) {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                    };
+                    tokio::select! {
+                        () = held => {}
+                        () = release.notified() => {}
+                    }
+                    Ok(())
+                }
+                .boxed()
+            })
+        };
+        let runtime = Arc::new(
+            AccountRuntime::start_at_with_hooks(dir.path(), config("alpha", 0), 1, hooks)
+                .expect("a free lock"),
+        );
+
+        let scheduled = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.tick(TickKind::Quick).await }
+        });
+        entered.notified().await;
+        // Each pass's own stop is its token, as `pass_stop` builds it.
+        let pass = |cancel: CancelToken| {
+            let runtime = Arc::clone(&runtime);
+            tokio::spawn(async move {
+                let stop = {
+                    let cancel = cancel.clone();
+                    Stop::new(move |_point| cancel.is_cancelled())
+                };
+                runtime
+                    .tick_until(TickKind::Quick, None, Some(stop), Some(&cancel))
+                    .await
+            })
+        };
+        let (cancel_a, cancel_b) = (CancelToken::new(), CancelToken::new());
+        let first = pass(cancel_a);
+        let second = pass(cancel_b.clone());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        release.notify_one();
+        let scheduled = scheduled.await.expect("the scheduler's tick");
+        assert!(!scheduled.stopped, "{scheduled:?}");
+        tokio::time::timeout(Duration::from_secs(2), entered.notified())
+            .await
+            .unwrap_or_else(|_| panic!("no follow-up ran: {:?}", lock(&seen)));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let started = std::time::Instant::now();
+        cancel_b.cancel();
+
+        let first = first.await.expect("the first pass");
+        let second = second.await.expect("the second pass");
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "the follow-up stopped at its next stop point, not at its end"
+        );
+        assert!(first.stopped && second.stopped, "{first:?} {second:?}");
+        assert!(
+            first.joined != second.joined,
+            "one ran the follow-up and the other joined it: {first:?} {second:?}"
+        );
+        assert_eq!(*lock(&seen), [TickKind::Quick, TickKind::Quick]);
     }
 
     /// A body hook that answers its `n`th call with `results[n]` (the last one

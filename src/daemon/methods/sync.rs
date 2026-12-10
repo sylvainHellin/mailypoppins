@@ -66,7 +66,12 @@
 //! request that names either takes the guarded path even when a runtime is
 //! live. It carries a quick pass's `limit` (`mp sync -n`), for the tick that
 //! pass runs; a pass that joins a tick already running with another bound
-//! answers `joined: {limit}` beside its outcome, so the client can say so. The
+//! answers `joined: {limit}` beside its outcome, so the client can say so.
+//! A pass that finds a tick already running waits for it to end and then
+//! for one that starts after it was asked, which it runs or joins (PERSO-258,
+//! [`AccountRuntime::tick_until`]): the tick in flight may have read the
+//! server before the user's last change, and the passes that waited on it
+//! share one follow-up. The
 //! process-local engine gate gives that pass a turn beside the runtime instead
 //! of answering it `blocked` by this daemon's own lock; it is recorded in
 //! `docs/lessons-learned.md`, and a tick that can carry a subset is in
@@ -93,13 +98,14 @@
 //! the rows it kept are in the store and a `sync.completed` is what every
 //! other client would otherwise have refreshed them on.
 //!
-//! A pass that joined a runtime tick already in flight (the scheduler's, the
-//! watcher's, another client's) and is cancelled stops that tick as well
-//! (PERSO-321): the user asked for the sync of the account to stop, whoever
-//! started it, and the scheduler and the watcher tick again later anyway. A
-//! tick a cancel stopped commits no outcome, and every pass awaiting it,
-//! its runner's included, settles `cancelled`, so no client reads a pass
-//! that stopped half way as one that finished.
+//! A pass that waits for or joined a runtime tick already in flight (the
+//! scheduler's, the watcher's, another client's) and is cancelled stops that
+//! tick as well (PERSO-321): the user asked for the sync of the account to
+//! stop, whoever started it, and the scheduler and the watcher tick again
+//! later anyway. A tick a cancel stopped commits no outcome, and every pass
+//! awaiting it, its runner's included, settles `cancelled`, so no client
+//! reads a pass that stopped half way as one that finished. A pass waiting
+//! on a tick a cancel stopped runs no follow-up.
 //!
 //! A `sync.full` that finds a quick tick in flight does not join it: it waits
 //! for that tick to end and then runs a full tick of its own
@@ -702,8 +708,8 @@ async fn run_pass_to_end(
     // request is one the tick can carry; the guarded pass otherwise. A quick
     // pass's own `limit` (`mp sync -n N`) bounds the tick it runs, so it
     // syncs the calendar, reconciles the drafts and notes a backlog as every
-    // tick does, and joins a tick already running instead of running beside
-    // it.
+    // tick does, and waits for a tick already running instead of running
+    // beside it, then runs or joins one that starts after it (PERSO-258).
     let runtime_tick = request.mailbox.is_none()
         && !request.dry_run
         && runtimes.get(request.account.name.as_str()).is_some();
