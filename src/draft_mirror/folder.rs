@@ -166,9 +166,25 @@ impl ImapDraftsFolder {
         }
     }
 
+    /// The folder's session, checked out afresh after a failed command
+    /// dropped the last one and then given the drafts folder selected
+    /// before, so a command after a failure runs in it again (PERSO-415).
     async fn pooled(&mut self) -> Result<&mut PooledSession> {
         if self.session.is_none() {
-            self.session = Some(crate::imap_client::checkout(&self.config).await?);
+            let mut session = crate::imap_client::checkout(&self.config).await?;
+            if let Some(mailbox) = &self.mailbox {
+                let selected = session.command().select(mailbox).await;
+                if let Err(e) = session.check(selected) {
+                    return Err(crate::imap_client::words::keeping_silence(
+                        &e,
+                        anyhow!(
+                            "Failed to select {mailbox}: {}",
+                            crate::imap_client::words::server_words(&e)
+                        ),
+                    ));
+                }
+            }
+            self.session = Some(session);
         }
         Ok(self.session.as_mut().expect("checked out just now"))
     }
@@ -755,6 +771,37 @@ mod tests {
         })
         .await;
         assert_eq!(added, 1, "the session cut off mid-SELECT was lent again");
+    }
+
+    /// A failed command drops the folder's session, and the next command
+    /// runs on a fresh one with the drafts folder selected again, as the
+    /// notes folder's does (PERSO-415).
+    #[tokio::test]
+    async fn a_drafts_command_after_a_failed_one_runs_in_the_selected_folder() {
+        use crate::imap_client::silence_tests::{config, server};
+        let raw = b"Message-ID: <draft@example.com>\r\nSubject: a draft\r\n\r\nthe body\r\n";
+        let server = server();
+        server.set_mail("Drafts", 5, vec![(1, raw.to_vec())]);
+        let mut folder = ImapDraftsFolder::new(config(&server));
+        folder.select("Drafts").await.expect("selected");
+
+        server.refuse("SEARCH", Some("NO search refused"));
+        folder
+            .uids_of("<draft@example.com>")
+            .await
+            .expect_err("the refused search fails");
+        server.refuse("SEARCH", None);
+
+        let logins = server.logins();
+        assert_eq!(
+            folder
+                .uids_of("<draft@example.com>")
+                .await
+                .expect("searched"),
+            vec![1],
+            "the search after the failure ran in the drafts folder"
+        );
+        assert_eq!(server.logins(), logins + 1, "on a fresh session");
     }
 
     /// The listing asks for the linking headers by name, so the draft source
