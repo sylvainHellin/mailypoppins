@@ -198,6 +198,7 @@ All notable changes to this project are documented in this file.
 - TUI: the hint bar at the bottom is one line without a box and the View box under the mailboxes is gone, so the panes gain its rows; the line ends on `Space Views`, which lists the three views when pressed; a pending leader lists only the keys that run in the view the user is in, and while a text input holds the keyboard (the mail filter, the jump-to-date, attach-file and note prompts, the contacts search) the bar names no key (PERSO-361).
 
 ### Fixed
+- A draft action on a draft that does not parse shows the daemon's refusal naming the line that stops it, and the TUI's Activity pane wraps a long entry instead of cutting it, keeping its start when it is taller than the pane (PERSO-359).
 - A drafts or notes command after a failed one stops when the folder came back under a new UIDVALIDITY, so a UID read before the failure never removes another message (PERSO-418).
 - Drafts-mirror conflicts are settled by hand for the local or the server text: `mp draft resolve`, `cL`/`cS` in the TUI and the desktop app, and the desktop conflict row's buttons; a resolve refuses while a send holds either draft or the draft's file does not parse (PERSO-395).
 - A move, flag, delete, post-send flag, body chunk, re-thread, catalogue probe, or drafts/notes folder command cut off mid-answer no longer hands its connection back to the pool, and the drafts folder selects itself again on the fresh connection that replaces it (PERSO-415).

@@ -4341,3 +4341,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A deadline test whose steps before the one under test take CPU time (greeting, TLS handshake) starts its deadline at the step under test through a cfg(test) seam; one test without the seam keeps proving the earlier steps are covered. Raising the deadline only moves the load at which it fails.
 - A time bound in a deadline test separates "the deadline fired" from "waited for the server" when the server holds far longer than the bound; tie the failure to the deadline by its error text, not by a tight bound.
 - Order a test's checks with a gate it opens and a bounded poll of the state it waits for, never with a sleep between two server delays.
+
+## TUI draft actions on a draft that does not parse (2026-12-10, PERSO-359)
+
+- A test `Queries` must wrap daemon errors in `mp_client::session::Refused` as the real session does, or `refusal()` reads None and the TUI shows the error chain instead of the daemon's words.
+- A pane that wraps entries must keep the start of an entry taller than the pane, since the start names what failed; test the pane at 80 and 100 columns, not only at the wide size the other tests draw.
+- A draft file that does not parse is addressed by its stem; the daemon's methods refuse it with -32010 and the line that stops it, the code `draft.approve` already used.
