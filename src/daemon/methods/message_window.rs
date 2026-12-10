@@ -1,0 +1,438 @@
+//! `message.list_window`: a run of one mailbox's rows around a place, with the
+//! mailbox's total and the run's position, read without reading the rest of
+//! the mailbox (D3a).
+//!
+//! The rows are [`crate::store::window::list_window`]'s, a slice of
+//! `message.list`'s order (`date_sort DESC, id DESC`) read on the
+//! `messages_list` index, and each is a lean [`ListRow`]: the fields a list
+//! draws, its `ord` and the `key` that completes the answer's
+//! `selector_prefix` into the row's selector.
+//!
+//! A cursor is a gap between two rows, `(date, id)`, spelled as base64url of
+//! `w1 NUL date NUL id NUL account NUL mailbox`. The account and mailbox are
+//! in it so a cursor of another mailbox is refused rather than read as a
+//! place in this one; the daemon issues cursors and a client hands them back
+//! unread.
+//!
+//! Every parameter is bounded before the store is touched: `before + after`
+//! is cut to [`LIST_WINDOW_MAX_ROWS`], a cursor is at most
+//! [`MAX_CURSOR_CHARS`] characters, and a position past the end is the end.
+//! `filter` and `view: "conversations"` are refused until the units that add
+//! them.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use futures::future::BoxFuture;
+use serde_json::{Map, Value};
+
+use mp_protocol::listing::{
+    ListRow, MessageFlags, MessageListWindow, LIST_WINDOW_MAX_ROWS, METHOD_MESSAGE_LIST_WINDOW,
+};
+use mp_protocol::RpcError;
+
+use crate::config::AccountConfig;
+use crate::selector::Selector;
+use crate::store::pool::read_store;
+use crate::store::read;
+use crate::store::window::{self, key_of_row, Anchor, ListKey, Window};
+
+use super::super::config::ConfigStore;
+use super::super::dispatch::{
+    CancelToken, ClientCtx, Dispatcher, DomainError, Method, MethodKind, MethodSpec, Outcome,
+};
+use super::super::notes::NoteMarks;
+use super::super::state::CanonicalState;
+use super::{internal, invalid_params, only_params, string_param};
+
+/// The windowed listing, a query: it reads the store and changes nothing.
+/// Durable, as every read is.
+pub const MESSAGE_WINDOW_METHOD_SPECS: [MethodSpec; 1] = [MethodSpec::new(
+    METHOD_MESSAGE_LIST_WINDOW,
+    MethodKind::Query,
+    1,
+)];
+
+/// The longest cursor accepted. A daemon-issued one is about sixty
+/// characters plus the account and mailbox names; anything near this is not
+/// one and is refused before it is decoded.
+pub const MAX_CURSOR_CHARS: usize = 4096;
+
+/// The version tag every cursor starts with.
+const CURSOR_TAG: &str = "w1";
+
+/// The parameters `message.list_window` takes.
+const PARAMS: [&str; 7] = [
+    "account", "mailbox", "view", "anchor", "before", "after", "filter",
+];
+
+/// `message.list_window`.
+pub struct MessageListWindowMethod {
+    /// The live configuration, so a reload is visible to the next call.
+    config: Arc<ConfigStore>,
+    /// The event state whose revision an answer carries as `as_of`.
+    canonical: Arc<CanonicalState>,
+}
+
+/// Register `message.list_window` on `dispatcher`.
+pub fn register(
+    dispatcher: &mut Dispatcher,
+    config: Arc<ConfigStore>,
+    canonical: Arc<CanonicalState>,
+) {
+    dispatcher.register(Arc::new(MessageListWindowMethod { config, canonical }));
+}
+
+impl Method for MessageListWindowMethod {
+    fn spec(&self) -> MethodSpec {
+        MESSAGE_WINDOW_METHOD_SPECS[0]
+    }
+
+    fn call<'a>(
+        &'a self,
+        _ctx: &'a ClientCtx,
+        params: Value,
+        _cancel: CancelToken,
+    ) -> BoxFuture<'a, Result<Outcome, DomainError>> {
+        Box::pin(async move {
+            let result = async {
+                let accounts = self.config.accounts();
+                let read = WindowRead::resolve(&params, &accounts)?;
+                // Read before the rows: an event at or below it is in them.
+                let as_of = self.canonical.revision().get();
+                tokio::task::spawn_blocking(move || read.run(as_of))
+                    .await
+                    .map_err(|e| internal(format!("the window worker did not finish: {e}")))?
+            }
+            .await;
+            result.map(Outcome::query).map_err(DomainError::from)
+        })
+    }
+}
+
+/// An anchor as the request spelled it, before its cursor is checked against
+/// the resolved account and mailbox.
+enum Requested {
+    Anchor(Anchor),
+    Cursor(String),
+}
+
+/// A window, validated and resolved, not yet read.
+struct WindowRead {
+    name: String,
+    mailbox: String,
+    anchor: Anchor,
+    before: usize,
+    after: usize,
+    /// The store, resolved on the calling thread (the data root of a test is
+    /// thread-local, `docs/lessons-learned.md`).
+    path: PathBuf,
+    /// The notes file the rows' `note` is read from.
+    notes: PathBuf,
+}
+
+impl WindowRead {
+    /// Validate every parameter, gate the account and resolve the mailbox.
+    fn resolve(params: &Value, accounts: &[AccountConfig]) -> Result<WindowRead, RpcError> {
+        only_params(METHOD_MESSAGE_LIST_WINDOW, params, &PARAMS)?;
+        if params.get("filter").is_some_and(|filter| !filter.is_null()) {
+            return Err(invalid_params(
+                "message.list_window takes no filter yet: this build windows a whole mailbox",
+            ));
+        }
+        match params.get("view") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(view)) if view == "messages" => {}
+            Some(Value::String(view)) if view == "conversations" => {
+                return Err(invalid_params(
+                    "message.list_window does not serve view \"conversations\" yet; \
+                     it takes \"messages\"",
+                ))
+            }
+            Some(other) => {
+                return Err(invalid_params(format!(
+                    "view {other} is not \"messages\", the one view message.list_window serves"
+                )))
+            }
+        }
+        let name = string_param(params, "account")?;
+        let wanted = string_param(params, "mailbox")?;
+        let before = count_param(params, "before")?;
+        let after = count_param(params, "after")?;
+        let requested = anchor_param(params.get("anchor"))?;
+
+        let account = super::account::ready_account(accounts, &name)?;
+        let mailbox = super::message::resolve_mailbox(account, &wanted)?;
+        let anchor = match requested {
+            Requested::Anchor(anchor) => anchor,
+            Requested::Cursor(cursor) => Anchor::Gap(decode_cursor(&cursor, &name, &mailbox)?),
+        };
+
+        let max = u64::from(LIST_WINDOW_MAX_ROWS);
+        let after = after.min(max);
+        let before = before.min(max - after);
+        Ok(WindowRead {
+            path: crate::config::store_path(&name),
+            notes: super::super::notes::path(),
+            name,
+            mailbox,
+            anchor,
+            // Both are at most LIST_WINDOW_MAX_ROWS, which every usize holds.
+            before: before as usize,
+            after: after as usize,
+        })
+    }
+
+    /// Read the window and build the answer.
+    fn run(self, as_of: u64) -> Result<Value, RpcError> {
+        let WindowRead {
+            name,
+            mailbox,
+            anchor,
+            before,
+            after,
+            path,
+            notes,
+        } = self;
+        let store = read_store(&path)
+            .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
+        let window = window::list_window(&store, &name, &mailbox, anchor, before, after)
+            .map_err(|e| internal(format!("windowing {name}/{mailbox}: {e:#}")))?;
+        // The twins of the rows (PERSO-244) are read from the whole mailbox,
+        // after the window's snapshot, as a limited `message.list` reads them.
+        let twins = read::twins_of(&store, &name, window.rows.iter().map(|(row, _)| row))
+            .map_err(|e| internal(format!("windowing {name}/{mailbox}: {e:#}")))?;
+        let marks = NoteMarks::load(&notes);
+
+        let rows = window
+            .rows
+            .iter()
+            .map(|dated| {
+                let (row, stamped) = dated;
+                let flags = row.flags();
+                let (date, id) = key_of_row(dated);
+                ListRow {
+                    date_display: row.date_display.clone().unwrap_or_default(),
+                    date_sort: super::message::wire_date_sort(row, *stamped),
+                    flags: MessageFlags {
+                        seen: flags.seen,
+                        answered: flags.answered,
+                        forwarded: flags.forwarded,
+                        flagged: flags.flagged,
+                    },
+                    from: row.from.clone().unwrap_or_default(),
+                    has_attachments: row.has_attachments,
+                    id: row.id,
+                    is_invite: row.is_invite,
+                    key: Selector::for_listed(&name, row, &twins).listed_key(),
+                    note: marks.of_message(&name, row),
+                    ord: [date, id],
+                    subject: row.subject.clone().unwrap_or_default(),
+                    to: row.to.clone().unwrap_or_default(),
+                    uid: row.uid,
+                }
+            })
+            .collect();
+        let answer = answer(&name, &mailbox, &window, rows, as_of);
+        serde_json::to_value(answer)
+            .map_err(|e| internal(format!("serialising {name}/{mailbox}: {e}")))
+    }
+}
+
+/// The answer around `rows`, which are `window`'s rows already built.
+fn answer(
+    name: &str,
+    mailbox: &str,
+    window: &Window,
+    rows: Vec<ListRow>,
+    as_of: u64,
+) -> MessageListWindow {
+    MessageListWindow {
+        account: name.to_string(),
+        after_cursor: encode_cursor(window.after_gap(), name, mailbox),
+        anchor_index: window.anchor_index as u64,
+        as_of,
+        at_end: window.at_end(),
+        at_start: window.at_start(),
+        before_cursor: encode_cursor(window.before_gap(), name, mailbox),
+        mailbox: mailbox.to_string(),
+        position: window.position as u64,
+        rows,
+        selector_prefix: Selector::mailbox_prefix(name, mailbox),
+        total: window.total as u64,
+    }
+}
+
+/// `before` or `after`: a non-negative integer, `0` when absent.
+fn count_param(params: &Value, name: &str) -> Result<u64, RpcError> {
+    match params.get(name) {
+        None | Some(Value::Null) => Ok(0),
+        Some(value) => value.as_u64().ok_or_else(|| {
+            invalid_params(format!("{name} is a non-negative integer, not {value}"))
+        }),
+    }
+}
+
+/// The `anchor` object: exactly one of its forms, `ord` only beside `id`.
+fn anchor_param(anchor: Option<&Value>) -> Result<Requested, RpcError> {
+    const FORMS: [&str; 6] = ["id", "edge", "date", "position", "after", "before"];
+    let shape = "anchor is an object with exactly one of id (with an optional ord), \
+                 edge, date, position, after or before";
+    let Some(Value::Object(object)) = anchor else {
+        return Err(invalid_params(shape));
+    };
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !FORMS.contains(&key.as_str()) && key.as_str() != "ord")
+    {
+        return Err(invalid_params(format!("anchor has no {unknown}; {shape}")));
+    }
+    let mut forms = FORMS.iter().filter(|form| object.contains_key(**form));
+    let (Some(form), None) = (forms.next(), forms.next()) else {
+        return Err(invalid_params(shape));
+    };
+    if *form != "id" && object.contains_key("ord") {
+        return Err(invalid_params("anchor takes ord only beside id"));
+    }
+    let value = &object[*form];
+    let anchor = match *form {
+        "id" => Anchor::Row {
+            id: value
+                .as_i64()
+                .ok_or_else(|| invalid_params(format!("anchor id is an integer, not {value}")))?,
+            fallback: ord_param(object)?,
+        },
+        "edge" => match value.as_str() {
+            Some("start") => Anchor::Start,
+            Some("end") => Anchor::End,
+            _ => {
+                return Err(invalid_params(format!(
+                    "anchor edge is \"start\" or \"end\", not {value}"
+                )))
+            }
+        },
+        "date" => Anchor::Date(end_of_day(value)?),
+        "position" => Anchor::Position(value.as_u64().ok_or_else(|| {
+            invalid_params(format!(
+                "anchor position is a non-negative integer, not {value}"
+            ))
+        })?),
+        _ => {
+            let cursor = value.as_str().ok_or_else(|| {
+                invalid_params(format!("anchor {form} is a cursor string, not {value}"))
+            })?;
+            return Ok(Requested::Cursor(cursor.to_string()));
+        }
+    };
+    Ok(Requested::Anchor(anchor))
+}
+
+/// The `ord` beside an `id`, the key the row had.
+fn ord_param(object: &Map<String, Value>) -> Result<Option<ListKey>, RpcError> {
+    let Some(ord) = object.get("ord") else {
+        return Ok(None);
+    };
+    match ord.as_array().map(Vec::as_slice) {
+        Some([date, id]) => match (date.as_i64(), id.as_i64()) {
+            (Some(date), Some(id)) => Ok(Some((date, id))),
+            _ => Err(invalid_params(format!(
+                "anchor ord is two integers, not {ord}"
+            ))),
+        },
+        _ => Err(invalid_params(format!(
+            "anchor ord is two integers, not {ord}"
+        ))),
+    }
+}
+
+/// The last second of the UTC day a `YYYY-MM-DD` names, as a unix time.
+fn end_of_day(value: &Value) -> Result<i64, RpcError> {
+    let refuse = || invalid_params(format!("anchor date is a YYYY-MM-DD day, not {value}"));
+    let text = value.as_str().ok_or_else(refuse)?;
+    let shaped = text.len() == 10
+        && text.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    if !shaped {
+        return Err(refuse());
+    }
+    let day = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| refuse())?;
+    let midnight = day.and_hms_opt(0, 0, 0).ok_or_else(refuse)?.and_utc();
+    Ok(midnight.timestamp() + 86_399)
+}
+
+/// The cursor of the gap `gap` in `account`'s `mailbox`.
+fn encode_cursor(gap: ListKey, account: &str, mailbox: &str) -> String {
+    let (date, id) = gap;
+    URL_SAFE_NO_PAD.encode(format!("{CURSOR_TAG}\0{date}\0{id}\0{account}\0{mailbox}"))
+}
+
+/// The gap `cursor` names, when it is a cursor of `account`'s `mailbox`.
+fn decode_cursor(cursor: &str, account: &str, mailbox: &str) -> Result<ListKey, RpcError> {
+    let refuse = || {
+        invalid_params(format!(
+            "anchor cursor is not a cursor of {account}/{mailbox} this daemon issued"
+        ))
+    };
+    if cursor.is_empty() || cursor.len() > MAX_CURSOR_CHARS {
+        return Err(refuse());
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| refuse())?;
+    let text = String::from_utf8(bytes).map_err(|_| refuse())?;
+    let mut parts = text.splitn(5, '\0');
+    let (Some(CURSOR_TAG), Some(date), Some(id), Some(of_account), Some(of_mailbox)) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return Err(refuse());
+    };
+    if of_account != account || of_mailbox != mailbox {
+        return Err(refuse());
+    }
+    let date = date.parse::<i64>().map_err(|_| refuse())?;
+    let id = id.parse::<i64>().map_err(|_| refuse())?;
+    Ok((date, id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_window_cursor_round_trips_and_refuses_another_mailbox() {
+        for gap in [
+            (0, 0),
+            (i64::MAX, i64::MAX),
+            (i64::MIN, i64::MIN),
+            (-43_200, 17),
+        ] {
+            let cursor = encode_cursor(gap, "alpha", "Team/Reports");
+            assert_eq!(
+                decode_cursor(&cursor, "alpha", "Team/Reports").unwrap(),
+                gap
+            );
+            assert!(decode_cursor(&cursor, "alpha", "inbox").is_err());
+            assert!(decode_cursor(&cursor, "beta", "Team/Reports").is_err());
+        }
+    }
+
+    #[test]
+    fn list_window_end_of_day_is_the_days_last_second() {
+        assert_eq!(
+            end_of_day(&Value::from("2024-01-03")).unwrap(),
+            1_704_067_200 + 3 * 86_400 - 1
+        );
+        for bad in ["2024-1-3", "+275760-09-13", "2024-02-30", "２０２４-01-01"] {
+            assert!(end_of_day(&Value::from(bad)).is_err(), "{bad}");
+        }
+    }
+}

@@ -36,6 +36,7 @@ pub mod message;
 pub mod message_body;
 pub mod message_eml;
 pub mod message_server;
+pub mod message_window;
 pub mod note;
 pub mod reminder;
 pub mod send;
@@ -132,6 +133,7 @@ pub fn register(dispatcher: &mut Dispatcher, shared: Shared) {
         Arc::clone(&copies),
         Arc::clone(&canonical),
     );
+    message_window::register(dispatcher, Arc::clone(&config), Arc::clone(&canonical));
     message::register_stream(dispatcher, Arc::clone(&config), Arc::clone(&operations));
     message::register_invites(dispatcher, Arc::clone(&config));
     message::register_mutations(

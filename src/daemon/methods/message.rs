@@ -382,7 +382,7 @@ impl ListRead {
 /// `resolve_date` and keep its answer exactly. So does a header with a leap
 /// second (`23:59:60`): chrono folds it into the unix time but prints the
 /// `60` from the parsed value, which only the parse can give back.
-fn wire_date_sort(row: &MessageRow, stamped: Option<i64>) -> String {
+pub(super) fn wire_date_sort(row: &MessageRow, stamped: Option<i64>) -> String {
     wire_date_sort_of(row.date_display.as_deref(), stamped)
 }
 
