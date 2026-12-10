@@ -182,7 +182,7 @@ async fn backfill_copy(
     let queued = ingest::mark_inline_only_rows(&store, &blobs, account)?;
     let mut from_raw = 0;
     loop {
-        let n = ingest::classify_inline_from_raw(&store, &blobs, account, 200)?;
+        let n = ingest::classify_inline_from_raw(&store, &blobs, account, 200)?.len();
         if n == 0 {
             break;
         }

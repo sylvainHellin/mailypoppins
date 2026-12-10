@@ -428,6 +428,19 @@ fn record_target_cursor(
     )
 }
 
+/// Record each row a pass's repair of stored rows rewrote (an attachment
+/// flag, the addresses) as an update of the mailbox it is in.
+fn record_repaired(observations: &ObservationSink, rows: Vec<crate::store::write::MutatedRow>) {
+    for row in rows {
+        observations.push_listed(super::Listed {
+            id: row.id,
+            message_id: row.message_id,
+            mailbox: row.mailbox,
+            change: super::ListedChange::Updated,
+        });
+    }
+}
+
 /// The delta link a resume point is, if it is one.
 fn delta_link(resume: Option<ResumePoint>) -> Option<String> {
     match resume {
@@ -1384,8 +1397,15 @@ async fn run_pass<B: SyncBackend>(
             account,
             ingest::INLINE_CLASSIFICATIONS_PER_PASS,
         ) {
-            Ok(0) => {}
-            Ok(n) => info!("[sync] {account}: classified the attachments of {n} stored message(s)"),
+            Ok(rows) => {
+                if !rows.is_empty() {
+                    info!(
+                        "[sync] {account}: classified the attachments of {} stored message(s)",
+                        rows.len()
+                    );
+                }
+                record_repaired(&result.fresh_observations, rows);
+            }
             Err(e) => warn!("[sync] {account}: could not classify stored attachments: {e:#}"),
         }
         span.mark("inline");
@@ -1393,8 +1413,15 @@ async fn run_pass<B: SyncBackend>(
         // stored again from the raw message: local only, a bounded batch
         // per pass.
         match ingest::rewrite_stored_addresses(store, blobs, ingest::ADDRESS_REWRITES_PER_PASS) {
-            Ok(0) => {}
-            Ok(n) => info!("[sync] {account}: stored the addresses of {n} message(s) again"),
+            Ok(rows) => {
+                if !rows.is_empty() {
+                    info!(
+                        "[sync] {account}: stored the addresses of {} message(s) again",
+                        rows.len()
+                    );
+                }
+                record_repaired(&result.fresh_observations, rows);
+            }
             Err(e) => warn!("[sync] {account}: could not store the addresses again: {e:#}"),
         }
         span.mark("addresses");
@@ -3932,6 +3959,65 @@ mod tests {
                 .all(|listed| listed.mailbox == "sent" && listed.change == ListedChange::Updated),
             "{changes:?}"
         );
+    }
+
+    /// D3e: the repairs a pass runs on stored rows, the inline marks of
+    /// PERSO-165 (the attachment flag) and the addresses of PERSO-261, record
+    /// each row they rewrote as an update.
+    #[test]
+    fn a_pass_records_the_rows_its_repairs_rewrite() {
+        use crate::store::schema::{clear_meta, META_ADDRESSES_REWRITTEN_BELOW};
+        let fx = Fixture::new();
+        let targets = targets();
+        let mut backend = FakeBackend::default();
+        let attached = b"From: a@example.com\r\nTo: b@example.com\r\nSubject: att\r\n\
+            Message-ID: <att@example.com>\r\nDate: Thu, 7 Aug 2025 10:00:00 +0000\r\n\
+            MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+            --b\r\nContent-Type: text/plain\r\n\r\nbody\r\n\
+            --b\r\nContent-Type: application/pdf\r\n\
+            Content-Disposition: attachment; filename=\"a.pdf\"\r\n\
+            Content-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--b--\r\n"
+            .to_vec();
+        let encoded = b"From: =?utf-8?q?=28?= <x@blocked.example> (=?utf-8?q?=29?=)\r\n\
+            To: b@example.com\r\nSubject: enc\r\nMessage-ID: <enc@example.com>\r\n\
+            Date: Thu, 7 Aug 2025 10:00:00 +0000\r\n\r\nbody\r\n"
+            .to_vec();
+        backend.script("INBOX", vec![Ok(fetch(vec![(1, attached), (2, encoded)]))]);
+        backend.script("Archive", vec![Ok(fetch(vec![]))]);
+        let result = fx.run(&mut backend, &targets);
+        assert_eq!(listed_changes(&fx, &result).len(), 2);
+
+        // As an older build left them: no inline mark, the From decoded.
+        let conn = fx.store.conn();
+        conn.execute(
+            "UPDATE message_blobs SET is_inline = NULL WHERE kind = 'attachment'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE messages SET from_ = '( <x@blocked.example> ())' WHERE uid = 2",
+            [],
+        )
+        .unwrap();
+        clear_meta(conn, META_ADDRESSES_REWRITTEN_BELOW).unwrap();
+        let script = |backend: &mut FakeBackend| {
+            backend.script("INBOX", vec![Ok(fetch(vec![]))]);
+            backend.script("Archive", vec![Ok(fetch(vec![]))]);
+        };
+        script(&mut backend);
+        let result = fx.run(&mut backend, &targets);
+        assert_eq!(
+            listed_changes(&fx, &result),
+            vec![
+                ("inbox".to_string(), 1, ListedChange::Updated),
+                ("inbox".to_string(), 2, ListedChange::Updated),
+            ]
+        );
+
+        // Repaired, the rows owe nothing more.
+        script(&mut backend);
+        let result = fx.run(&mut backend, &targets);
+        assert!(result.fresh_observations.take_listed().is_empty());
     }
 
     /// #0041, end to end through the engine: the CONDSTORE resume point

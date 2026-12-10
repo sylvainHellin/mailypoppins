@@ -2966,7 +2966,8 @@ fn write_inline_marks(
 
 /// Classify the attachment references of up to `limit` rows of `account`
 /// that carry their raw message and that an older build stored without
-/// `is_inline`, newest rows first, returning how many rows were classified.
+/// `is_inline`, newest rows first, returning the rows it classified, whose
+/// attachment flag it computed again.
 ///
 /// The backfill of PERSO-165 for every row with a raw message (IMAP, and the
 /// outbox's Sent copies on either backend): the raw is parsed as ingest
@@ -2981,10 +2982,10 @@ pub fn classify_inline_from_raw(
     blobs: &BlobStore,
     account: &str,
     limit: usize,
-) -> Result<usize> {
-    let rows: Vec<i64> = {
+) -> Result<Vec<crate::store::write::MutatedRow>> {
+    let rows: Vec<crate::store::write::MutatedRow> = {
         let mut stmt = store.conn().prepare(
-            "SELECT m.id FROM messages m
+            "SELECT m.id, m.message_id, m.mailbox, m.uid FROM messages m
              WHERE m.account = ?1 AND m.raw_blob IS NOT NULL
                AND EXISTS (SELECT 1 FROM message_blobs b
                            WHERE b.message_row = m.id AND b.kind = 'attachment'
@@ -2992,12 +2993,13 @@ pub fn classify_inline_from_raw(
              ORDER BY m.id DESC
              LIMIT ?2",
         )?;
-        let ids = stmt.query_map(rusqlite::params![account, limit as i64], |row| row.get(0))?;
-        ids.collect::<rusqlite::Result<Vec<_>>>()
+        let rows = stmt.query_map(rusqlite::params![account, limit as i64], mutated_row)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("reading the rows owed an inline classification")?
     };
-    let mut classified: Vec<(i64, Vec<(i64, InlineMark)>)> = Vec::with_capacity(rows.len());
-    for row_id in rows {
+    let mut classified = Vec::with_capacity(rows.len());
+    for row in rows {
+        let row_id = row.id;
         let stored = unclassified_attachments(store, row_id)?;
         let parsed = crate::store::read::load_raw(store, blobs, row_id)
             .and_then(|raw| crate::parse::parse_rfc822_to_fetched_email(&raw));
@@ -3012,7 +3014,7 @@ pub fn classify_inline_from_raw(
                     .push_back(InlineMark::of(html_lower.as_deref(), att));
             }
         }
-        let marks = stored
+        let marks: Vec<(i64, InlineMark)> = stored
             .iter()
             .map(|att| {
                 let mark = if is_sidecar(att) {
@@ -3023,18 +3025,28 @@ pub fn classify_inline_from_raw(
                 (att.ordinal, mark.unwrap_or_else(InlineMark::none))
             })
             .collect();
-        classified.push((row_id, marks));
+        classified.push((row, marks));
     }
     let tx = store
         .conn()
         .unchecked_transaction()
         .context("opening the inline classification transaction")?;
-    for (row_id, marks) in &classified {
-        write_inline_marks(&tx, *row_id, marks, false)?;
+    for (row, marks) in &classified {
+        write_inline_marks(&tx, row.id, marks, false)?;
     }
     tx.commit()
         .context("committing the inline classification")?;
-    Ok(classified.len())
+    Ok(classified.into_iter().map(|(row, _)| row).collect())
+}
+
+/// The `(id, message_id, mailbox, uid)` a query selects, in that order.
+fn mutated_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::store::write::MutatedRow> {
+    Ok(crate::store::write::MutatedRow {
+        id: row.get(0)?,
+        message_id: row.get(1)?,
+        mailbox: row.get(2)?,
+        uid: row.get(3)?,
+    })
 }
 
 /// How many rows [`rewrite_stored_addresses`] reads in one pass: a header
@@ -3045,7 +3057,7 @@ pub const ADDRESS_REWRITES_PER_PASS: usize = 1000;
 /// Store the address headers of up to `limit` rows an earlier build wrote as
 /// ingest now stores them, parsed from the raw message before decoding
 /// ([`crate::parse::address_headers`], PERSO-261), newest rows first;
-/// returns how many rows changed.
+/// returns the rows that changed.
 ///
 /// An earlier build stored them decoded, where a `(` or a `"` an
 /// encoded-word decoded to reads as syntax, so a blocked sender's mail could
@@ -3061,7 +3073,11 @@ pub const ADDRESS_REWRITES_PER_PASS: usize = 1000;
 /// update only lands on a row still holding the raw it was computed from. The
 /// search index keeps the old `from_` text, whose words are the same. Local
 /// only: no server is asked.
-pub fn rewrite_stored_addresses(store: &Store, blobs: &BlobStore, limit: usize) -> Result<usize> {
+pub fn rewrite_stored_addresses(
+    store: &Store,
+    blobs: &BlobStore,
+    limit: usize,
+) -> Result<Vec<crate::store::write::MutatedRow>> {
     use crate::store::schema::{get_meta, set_meta, META_ADDRESSES_REWRITTEN_BELOW};
     let below: i64 = match get_meta(store.conn(), META_ADDRESSES_REWRITTEN_BELOW)? {
         Some(below) => below.parse().unwrap_or(0),
@@ -3073,24 +3089,24 @@ pub fn rewrite_stored_addresses(store: &Store, blobs: &BlobStore, limit: usize) 
             .context("reading the highest message row")?,
     };
     if below <= 0 {
-        return Ok(0);
+        return Ok(Vec::new());
     }
-    let rows: Vec<(i64, String)> = {
+    let rows: Vec<(crate::store::write::MutatedRow, String)> = {
         let mut stmt = store.conn().prepare(
-            "SELECT id, raw_blob FROM messages
+            "SELECT id, message_id, mailbox, uid, raw_blob FROM messages
              WHERE id < ?1 AND raw_blob IS NOT NULL
              ORDER BY id DESC
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(rusqlite::params![below, limit as i64], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok((mutated_row(row)?, row.get(4)?))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("reading the rows owed an address rewrite")?
     };
     let mut rewrites = Vec::with_capacity(rows.len());
-    for (row_id, raw_hash) in &rows {
-        let Some(raw) = crate::store::read::load_raw(store, blobs, *row_id) else {
+    for (row, raw_hash) in &rows {
+        let Some(raw) = crate::store::read::load_raw(store, blobs, row.id) else {
             continue;
         };
         let Ok((headers, _)) = mailparse::parse_headers(&raw) else {
@@ -3100,22 +3116,22 @@ pub fn rewrite_stored_addresses(store: &Store, blobs: &BlobStore, limit: usize) 
         let encoded = crate::parse::ADDRESS_HEADER_NAMES
             .map(|name| crate::parse::encoded_address_header(&headers, name));
         if encoded.iter().any(Option::is_some) {
-            rewrites.push((*row_id, raw_hash, encoded));
+            rewrites.push((row, raw_hash, encoded));
         }
     }
     let next = match rows.last() {
-        Some((last, _)) if rows.len() == limit => *last,
+        Some((last, _)) if rows.len() == limit => last.id,
         _ => 0,
     };
     let tx = store
         .conn()
         .unchecked_transaction()
         .context("opening the address rewrite transaction")?;
-    let mut changed = 0;
-    for (row_id, raw_hash, [from, to, cc, reply_to, bcc]) in &rewrites {
+    let mut changed = Vec::new();
+    for (row, raw_hash, [from, to, cc, reply_to, bcc]) in &rewrites {
         // A `NULL` parameter is a header with no encoded-word: its column is
         // kept.
-        changed += tx
+        let written = tx
             .execute(
                 "UPDATE messages SET from_ = IFNULL(?3, from_), to_ = IFNULL(?4, to_),
                         cc = IFNULL(?5, cc), reply_to = IFNULL(?6, reply_to),
@@ -3125,9 +3141,12 @@ pub fn rewrite_stored_addresses(store: &Store, blobs: &BlobStore, limit: usize) 
                         OR cc IS NOT IFNULL(?5, cc)
                         OR reply_to IS NOT IFNULL(?6, reply_to)
                         OR bcc IS NOT IFNULL(?7, bcc))",
-                rusqlite::params![row_id, raw_hash, from, to, cc, reply_to, bcc],
+                rusqlite::params![row.id, raw_hash, from, to, cc, reply_to, bcc],
             )
             .context("rewriting a row's address headers")?;
+        if written > 0 {
+            changed.push((*row).clone());
+        }
     }
     set_meta(&tx, META_ADDRESSES_REWRITTEN_BELOW, &next.to_string())?;
     tx.commit().context("committing the address rewrite")?;
@@ -4468,7 +4487,10 @@ mod tests {
             Some("0"),
             "a store this build made owes nothing"
         );
-        assert_eq!(rewrite_stored_addresses(&store, &blobs, 2).unwrap(), 0);
+        assert_eq!(
+            rewrite_stored_addresses(&store, &blobs, 2).unwrap().len(),
+            0
+        );
 
         // As an older build left them: decoded, and no cursor in `meta`.
         for row in [old, evicted] {
@@ -4497,11 +4519,17 @@ mod tests {
         std::fs::remove_file(blobs.path_for(&BlobHash::of(raw(2, wire).as_bytes()))).unwrap();
 
         // Newest first: the fresh row is as stored, the evicted one is left.
-        assert_eq!(rewrite_stored_addresses(&store, &blobs, 2).unwrap(), 0);
+        assert_eq!(
+            rewrite_stored_addresses(&store, &blobs, 2).unwrap().len(),
+            0
+        );
         assert_eq!(from_of(fresh), r#""Jane" <jane@x.com>"#);
         assert_eq!(from_of(evicted), "( <x@blocked.example> ())");
         assert_eq!(from_of(old), "( <x@blocked.example> ())");
-        assert_eq!(rewrite_stored_addresses(&store, &blobs, 2).unwrap(), 1);
+        assert_eq!(
+            rewrite_stored_addresses(&store, &blobs, 2).unwrap().len(),
+            1
+        );
         assert_eq!(from_of(old), r#""(" <x@blocked.example>"#);
         let to_of_old: String = store
             .conn()
@@ -4521,7 +4549,10 @@ mod tests {
                 .as_deref(),
             Some("0")
         );
-        assert_eq!(rewrite_stored_addresses(&store, &blobs, 2).unwrap(), 0);
+        assert_eq!(
+            rewrite_stored_addresses(&store, &blobs, 2).unwrap().len(),
+            0
+        );
     }
 
     #[test]
@@ -5301,13 +5332,17 @@ Content-Transfer-Encoding: base64\r\n\r\n{pdf}\r\n\
             );
 
             assert_eq!(
-                classify_inline_from_raw(&fx.store, &fx.blobs, "acct", 10).unwrap(),
+                classify_inline_from_raw(&fx.store, &fx.blobs, "acct", 10)
+                    .unwrap()
+                    .len(),
                 1
             );
             assert_eq!(marks(&fx, row), expected_marks());
             assert_eq!(listed(&fx, row), vec!["report.pdf", "doc.pdf"]);
             assert_eq!(
-                classify_inline_from_raw(&fx.store, &fx.blobs, "acct", 10).unwrap(),
+                classify_inline_from_raw(&fx.store, &fx.blobs, "acct", 10)
+                    .unwrap()
+                    .len(),
                 0
             );
         }
