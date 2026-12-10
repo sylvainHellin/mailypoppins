@@ -688,7 +688,10 @@ impl Method for CalendarMethod {
     ) -> BoxFuture<'a, Result<Outcome, DomainError>> {
         Box::pin(async move {
             let snapshot = self.config.snapshot();
-            let work = plan(self.spec.name, &params, &snapshot)?;
+            let name = self.spec.name;
+            // The plan of an invitation's update or cancel reads the
+            // organizer's copy from the read pool ([`organised`]).
+            let work = super::read_off_thread(name, move || plan(name, &params, &snapshot)).await?;
             let transaction_id = match &work {
                 Work::Create(create) => Some(create.transaction_id.clone()),
                 _ => None,
@@ -3558,6 +3561,50 @@ mod tests {
                         ..Default::default()
                     }]),
                     canonical: pooled::canonical(),
+                };
+                method
+                    .call(&pooled::ctx(), params, CancelToken::new())
+                    .await
+                    .map(|_| ())
+            });
+            assert!(ran, "{name} held the runtime's thread while it waited");
+            assert_eq!(
+                answer.map_err(|e| e.code()),
+                Err(-32603),
+                "{name} on a busy pool"
+            );
+        }
+    }
+
+    /// `event.update` and `event.cancel` of an invitation mail's event read
+    /// the organizer's copy from the read pool before an operation starts,
+    /// and wait for a busy pool on the blocking pool as the reads above do.
+    #[test]
+    fn an_invitation_change_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::pooled;
+        let changes = [
+            (
+                "event.update",
+                serde_json::json!({
+                    "account": "alice",
+                    "event": "imip:1",
+                    "fields": {"summary": "Renamed"},
+                }),
+            ),
+            (
+                "event.cancel",
+                serde_json::json!({"account": "alice", "event": "imip:1"}),
+            ),
+        ];
+        for (name, params) in changes {
+            let (ran, answer) = pooled::while_busy(|| async move {
+                let method = CalendarMethod {
+                    spec: MethodSpec::new(name, MethodKind::Command, 1),
+                    config: pooled::config(vec![AccountConfig {
+                        name: "alice".to_string(),
+                        ..Default::default()
+                    }]),
+                    operations: Arc::new(OperationRegistry::new()),
                 };
                 method
                     .call(&pooled::ctx(), params, CancelToken::new())
