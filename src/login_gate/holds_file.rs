@@ -34,7 +34,7 @@
 //! broken one moves no mail at all.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{bail, Context, Result};
@@ -298,6 +298,10 @@ pub(super) struct Update<'a> {
     /// not in `list` is ended, and a row of `list` that is not among them
     /// only amends the file's ([`amended`]).
     pub(super) changed: &'a HashSet<RowKey>,
+    /// How long the save waits for another daemon's save to end before it
+    /// gives up: [`LOCK_WAIT`], or longer than any save takes for a test
+    /// whose saves are not to give up.
+    pub(super) lock_wait: Duration,
 }
 
 /// Put what `update` changed into `path`, whose secrets are hashed under
@@ -318,7 +322,7 @@ pub(super) fn update(path: &Path, key: &[u8; 32], update: Update) -> Result<()> 
         .context("the file of the refused logins has no parent directory")?;
     crate::config::create_private_dir_all(parent)
         .with_context(|| format!("creating {}", parent.display()))?;
-    let _lock = lock(&path.with_extension("lock"))?;
+    let _lock = lock(&lock_path(path), update.lock_wait)?;
     let theirs = match update.replace {
         true => None,
         false => Some(read(path, key).map_err(|e| e.context(NoList))?),
@@ -363,12 +367,17 @@ fn amended(theirs: Kept, ours: &Kept) -> Kept {
 /// How long a save waits for another daemon's save to end before it gives
 /// up, to be tried again by the next one: a save takes milliseconds, and a
 /// stopped process that holds the lock must not stop every login here.
-const LOCK_WAIT: Duration = Duration::from_millis(500);
+pub(super) const LOCK_WAIT: Duration = Duration::from_millis(500);
 
-/// Take the lock `path` for as long as the answer lives. The file is never
-/// unlinked: two savers that each locked another inode under the name would
-/// both hold it.
-fn lock(path: &Path) -> Result<std::fs::File> {
+/// The lock beside the file `path`, which every save of it takes.
+pub(super) fn lock_path(path: &Path) -> PathBuf {
+    path.with_extension("lock")
+}
+
+/// Take the lock `path` for as long as the answer lives, giving up after
+/// `wait`. The file is never unlinked: two savers that each locked another
+/// inode under the name would both hold it.
+fn lock(path: &Path, wait: Duration) -> Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
 
@@ -379,7 +388,8 @@ fn lock(path: &Path) -> Result<std::fs::File> {
         .mode(0o600)
         .open(path)
         .with_context(|| format!("opening {}", path.display()))?;
-    let deadline = Instant::now() + LOCK_WAIT;
+    // A wait too long to have an end on this clock never gives up.
+    let deadline = Instant::now().checked_add(wait);
     loop {
         // SAFETY: `flock` takes a valid open file descriptor and a flag set;
         // the descriptor is owned by `file` and outlives the call. The lock
@@ -396,9 +406,9 @@ fn lock(path: &Path) -> Result<std::fs::File> {
         if !busy {
             return Err(error).with_context(|| format!("locking {}", path.display()));
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             bail!(
-                "{} is held by another daemon's save for over {LOCK_WAIT:?}",
+                "{} is held by another daemon's save for over {wait:?}",
                 path.display()
             );
         }

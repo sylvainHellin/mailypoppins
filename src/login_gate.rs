@@ -1308,6 +1308,9 @@ struct Keeping {
     /// The last save's failure and when it is tried again: logged once, and
     /// not met again by every dial in between.
     failed: Option<(String, Instant)>,
+    /// How long a save waits for another daemon's save to end:
+    /// [`holds_file::LOCK_WAIT`], which a test of saves made at once lifts.
+    lock_wait: Duration,
 }
 
 /// How long after a save that failed the next one is tried.
@@ -1564,6 +1567,7 @@ impl Refusals {
             replace: false,
             secrets: None,
             failed: None,
+            lock_wait: holds_file::LOCK_WAIT,
         };
         // What the server answered this process before the list was kept.
         keeping.changed.extend(self.rows.keys().cloned());
@@ -1726,6 +1730,7 @@ impl Refusals {
                 replace: keeping.replace,
                 list,
                 changed: &keeping.changed,
+                lock_wait: keeping.lock_wait,
             };
             match holds_file::update(&keeping.path, &key().bytes, update) {
                 // The file stopped being a list while the daemon ran: the
@@ -3189,6 +3194,10 @@ mod tests {
                 let file = &file;
                 scope.spawn(move || {
                     let mut list = kept(file, now, wall());
+                    // Each save waits for the others however long they take
+                    // on a loaded machine (PERSO-406): a save that gives up
+                    // is the next test's.
+                    list.keeping.as_mut().unwrap().lock_wait = Duration::MAX;
                     for _ in 0..5 {
                         list.record(user.clone(), wrong, &rejected(user), now);
                         list.save(now, wall());
@@ -3198,9 +3207,8 @@ mod tests {
                     }
                     list.record(user.clone(), wrong, &rejected(user), now);
                     list.save(now, wall());
-                    // A save that gave up waiting for the others is tried
-                    // again, as the next dial of a daemon does.
-                    list.save(now + SAVE_RETRY, wall() + SAVE_RETRY);
+                    let failed = &list.keeping.as_ref().unwrap().failed;
+                    assert!(failed.is_none(), "{user:?}: {failed:?}");
                 });
             }
         });
@@ -3212,6 +3220,47 @@ mod tests {
                 "{user:?}"
             );
         }
+    }
+
+    /// A save that finds another daemon's save holding the file's lock for
+    /// longer than it waits gives up and leaves the file as it is; the save
+    /// [`SAVE_RETRY`] later, once the lock is free, writes the row.
+    #[test]
+    fn a_save_kept_waiting_by_another_gives_up_until_the_retry() {
+        use std::os::unix::io::AsRawFd;
+
+        let (_dir, file) = holds_file();
+        let now = Instant::now();
+        let wrong = fingerprint("wrong");
+        let mut list = kept(&file, now, wall());
+        list.keeping.as_mut().unwrap().lock_wait = Duration::ZERO;
+        let other = std::fs::File::create(holds_file::lock_path(&file)).unwrap();
+        // SAFETY: `flock` takes a valid open file descriptor, owned by
+        // `other`, which outlives the call; the lock ends when it is dropped.
+        assert_eq!(
+            unsafe { libc::flock(other.as_raw_fd(), libc::LOCK_EX) },
+            0,
+            "the other daemon's save takes the lock"
+        );
+
+        list.record(imap(), wrong, &rejected(&imap()), now);
+        list.save(now, wall());
+        let failed = &list.keeping.as_ref().unwrap().failed;
+        assert!(
+            failed
+                .as_ref()
+                .is_some_and(|(why, _)| why.contains("held by another daemon's save")),
+            "{failed:?}"
+        );
+        assert!(!file.exists(), "the save that gave up wrote nothing");
+
+        drop(other);
+        let (later, later_wall) = (now + SAVE_RETRY, wall() + SAVE_RETRY);
+        list.save(later, later_wall);
+        let failed = &list.keeping.as_ref().unwrap().failed;
+        assert!(failed.is_none(), "{failed:?}");
+        let mut next = kept(&file, later, later_wall);
+        assert!(next.refused(&imap(), &wrong, later, later_wall).is_some());
     }
 
     /// A row written again after its hold ended is kept at the time the
@@ -3292,6 +3341,7 @@ mod tests {
                 logins: vec![imap()],
             }],
             changed: &HashSet::from([key]),
+            lock_wait: holds_file::LOCK_WAIT,
         };
         holds_file::update(&file, &theirs, update).unwrap();
         assert_eq!(holds_file::read(&file, &theirs).unwrap().len(), 1);
@@ -3795,6 +3845,7 @@ mod tests {
                 logins: vec![bob.clone()],
             }],
             changed: &HashSet::from([key]),
+            lock_wait: holds_file::LOCK_WAIT,
         };
         holds_file::update(&file, &theirs, update).unwrap();
         let mut list = Refusals::default();
