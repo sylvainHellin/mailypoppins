@@ -113,7 +113,12 @@ fn cursor_message_for_files(app: &mut App, what: &str) -> Option<MessageRef> {
 pub fn cursor_attachment_files(app: &mut App) -> Option<crate::app::AttachmentFiles> {
     // A draft names its attachments itself, so it answers from its own
     // frontmatter rather than from blobs it has none of (#0016).
-    if app.selected_email().is_some_and(|e| e.draft_id.is_some()) {
+    // A file that does not parse is a draft too, asked for by its stem so
+    // the daemon's refusal names the line that stops it (PERSO-359).
+    if app
+        .selected_email()
+        .is_some_and(|e| e.draft_id.is_some() || e.skip.is_some())
+    {
         return draft_attachment_files(app).map(crate::app::AttachmentFiles::real);
     }
     let msg = cursor_message_for_files(app, "Attachments")?;
@@ -141,7 +146,11 @@ pub fn cursor_attachment_files(app: &mut App) -> Option<crate::app::AttachmentFi
 /// it is the failure `mp send` would hit later (see the forwarded-attachment
 /// note in `docs/lessons-learned.md`).
 fn draft_attachment_files(app: &mut App) -> Option<Vec<PathBuf>> {
-    let (id, _path) = cursor_draft(app, "Attachments needs a draft or a received message")?;
+    let (id, _path) = cursor_draft(
+        app,
+        "Attachments",
+        "Attachments needs a draft or a received message",
+    )?;
     let account = app.account_config.name.clone();
     let listed = daemon_door(app)
         .call("draft.attachments", json!({"account": account, "id": id}))
@@ -205,6 +214,7 @@ fn draft_attachment_files(app: &mut App) -> Option<Vec<PathBuf>> {
 fn attach_file_to_draft(app: &mut App, path: &str) {
     let Some((id, _path)) = cursor_draft(
         app,
+        "Attach",
         "Attach needs a draft; received mail has no attachments to grow",
     ) else {
         return;
@@ -745,14 +755,33 @@ fn edit_new_draft(
 /// which every draft-only operation has to answer for itself: after #0037 a
 /// received message is a store row, so "the same thing but for mail" does not
 /// exist for editing, sending or approving.
-pub fn cursor_draft(app: &mut App, why: &str) -> Option<(String, PathBuf)> {
-    let id = app.selected_email()?.draft_id.clone();
-    let Some(id) = id else {
+///
+/// A file that does not parse (#0080) has no `id:`, so it is asked for by its
+/// stem, and the daemon refuses it with the line that stops the file: that
+/// refusal is the status line, as "`what` failed: ..." (PERSO-359), rather
+/// than the sentence meant for received mail.
+pub fn cursor_draft(app: &mut App, what: &str, why: &str) -> Option<(String, PathBuf)> {
+    let entry = app.selected_email()?;
+    let skipped = entry.skip.is_some();
+    let Some(id) = entry.draft_key() else {
         app.set_status_level(why.to_string(), StatusLevel::Warning);
         return None;
     };
-    let path = indexed_draft_path(app, &id)?;
-    Some((id, path))
+    if !skipped {
+        let path = indexed_draft_path(app, &id)?;
+        return Some((id, path));
+    }
+    let account = app.account_config.name.clone();
+    match commands::locate_draft(&daemon_door(app), &account, &id) {
+        Ok(path) => Some((id, path)),
+        Err(e) => {
+            app.set_status_level(
+                format!("{what} failed: {}", commands::daemon_words(&e)),
+                StatusLevel::Error,
+            );
+            None
+        }
+    }
 }
 
 /// The file behind an indexed draft id, or `None` with the status line saying
@@ -783,6 +812,44 @@ pub fn indexed_draft_path(app: &mut App, id: &str) -> Option<PathBuf> {
 // ---------------------------------------------------------------------------
 // Send (#0052 scope item 3)
 // ---------------------------------------------------------------------------
+
+/// Send the draft under the cursor: `send.draft` with the hold the daemon
+/// owns (P6-U2).
+///
+/// The draft is resolved through the index, validated and approved through
+/// the daemon as the desktop's send does it, and everything after that is one
+/// method call: the build, the outbox row, the transport and the draft file's
+/// fate are the daemon's, and so is the undo window.
+pub fn send_cursor_draft(app: &mut App) {
+    let Some((id, path)) = cursor_draft(
+        app,
+        "Send",
+        "Send needs a draft; received mail has nothing to send",
+    ) else {
+        return;
+    };
+    let door = daemon_door(app);
+    let drafts_account = app.account_config.name.clone();
+    if let Err(e) = validate_then_approve(&door, &drafts_account, &id) {
+        app.set_status_level(format!("Send failed: {e}"), StatusLevel::Error);
+        return;
+    }
+    // Which account sends it is the draft's own `from:`, not the open
+    // mailbox: a draft written for another configured account leaves
+    // through that account's credentials, and `send.draft` resolves
+    // the draft under the account it is told.
+    let (account_index, graph, smtp, account_config) =
+        super::helpers::resolve_send_account(app, &path);
+    // The account's `auth_method` decides the transport, not which
+    // credentials happen to be stored. The check stays here because
+    // its refusal is this key's sentence, named before an operation
+    // is started for work that cannot happen.
+    if let Err(missing) = super::helpers::resolve_send_transport(&account_config, graph, smtp) {
+        app.set_status_level(missing.to_string(), StatusLevel::Error);
+        return;
+    }
+    commands::start_draft_send(app, &door, &account_config.name, account_index, &id);
+}
 
 // ---------------------------------------------------------------------------
 // Mutation plumbing (#0038 scope item 7)
@@ -886,8 +953,11 @@ pub(super) fn handle_action(
                 }
                 return Ok(());
             }
-            let Some((_id, path)) = cursor_draft(app, "Open in $EDITOR needs a message or a draft")
-            else {
+            let Some((_id, path)) = cursor_draft(
+                app,
+                "Open in $EDITOR",
+                "Open in $EDITOR needs a message or a draft",
+            ) else {
                 return Ok(());
             };
             if edit_new_draft(app, terminal, &path, "Returned from editor".to_string())? {
@@ -909,41 +979,7 @@ pub(super) fn handle_action(
             )?;
             land_after_draft_editor(app, clean);
         }
-        Action::Send => {
-            // `send.draft` with the hold the daemon owns (P6-U2). The draft is
-            // resolved through the index, validated and approved through the
-            // daemon as the desktop's send does it, and everything after that
-            // is one method call: the build, the outbox row, the transport and
-            // the draft file's fate are the daemon's, and so is the undo
-            // window.
-            let Some((id, path)) =
-                cursor_draft(app, "Send needs a draft; received mail has nothing to send")
-            else {
-                return Ok(());
-            };
-            let drafts_account = app.account_config.name.clone();
-            if let Err(e) = validate_then_approve(&door, &drafts_account, &id) {
-                app.set_status_level(format!("Send failed: {e}"), StatusLevel::Error);
-                return Ok(());
-            }
-            // Which account sends it is the draft's own `from:`, not the open
-            // mailbox: a draft written for another configured account leaves
-            // through that account's credentials, and `send.draft` resolves
-            // the draft under the account it is told.
-            let (account_index, graph, smtp, account_config) =
-                super::helpers::resolve_send_account(app, &path);
-            // The account's `auth_method` decides the transport, not which
-            // credentials happen to be stored. The check stays here because
-            // its refusal is this key's sentence, named before an operation
-            // is started for work that cannot happen.
-            if let Err(missing) =
-                super::helpers::resolve_send_transport(&account_config, graph, smtp)
-            {
-                app.set_status_level(missing.to_string(), StatusLevel::Error);
-                return Ok(());
-            }
-            commands::start_draft_send(app, &door, &account_config.name, account_index, &id);
-        }
+        Action::Send => send_cursor_draft(app),
         Action::CopyMessageRef => match selected_selector(app) {
             Some(text) => {
                 let (line, level) = super::clipboard::copy_text(terminal, &text).status(&text);

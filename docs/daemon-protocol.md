@@ -925,7 +925,9 @@ The status is there because `mp mark-approved` needs the *previous* one to choos
 
 Every query answers from a fresh scan of the account's drafts directory rather than from the watcher's settled inventory, which is what makes a draft written a millisecond ago addressable: the pre-daemon binary rebuilt the index at the start of every command, and a resolution that waited for a poll plus a debounce would answer "no such draft" for up to a second.
 The scan takes no engine lock and opens no store, exactly as the watcher's lookup did.
-The two status mutators, `draft.approve` and `draft.demote`, fall back to that inventory when the scan finds nothing, because a file that will not parse has no `id:` and is announced under its stem, which is the id `draft.approve` refuses `draft_invalid` for.
+A file that will not parse has no `id:` and is listed under its stem, as a skip of `draft.list`; every method that addresses one draft (`draft.path`, `draft.preview`, `draft.html`, `draft.set_headers`, the attachment methods, `draft.approve`, `draft.demote`, `send.draft` and a note on a draft) refuses that stem with `-32010` `draft_invalid`, whose message names the line that stops the file, rather than with `-32602` for an id nothing resolves to, because the client that sent the stem is pointing at the very row whose reason it wants to show (PERSO-359).
+`draft.validate` answers that stem with a report instead, `valid: false` and the refusal's message as its `error`, since an invalid draft is its answer.
+The two status mutators fall back to the watcher's inventory when the scan finds neither a row nor a skip, for a file the watcher announced and the scan no longer lists.
 
 **`draft.discard` removes one draft, or sweeps the sent ones.**
 The file and its HTML companion move into `drafts/.retired/`, where the drafts mirror reads them as a tombstone and prunes them after 30 days, and the index row goes with the next scan (#0073, PERSO-139).

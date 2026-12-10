@@ -288,6 +288,20 @@ pub fn draft_sync_word(state: mp_protocol::state::DraftSyncState) -> Option<&'st
 }
 
 impl EmailEntry {
+    /// The key the daemon names this Drafts row by: its `id:`, or for a file
+    /// that does not parse (#0080), which has none, its file stem, the key
+    /// `draft.list` lists the skip under and every draft method refuses with
+    /// the line that stops the file (PERSO-359). `None` for received mail.
+    pub fn draft_key(&self) -> Option<String> {
+        self.draft_id.clone().or_else(|| {
+            self.skip.as_ref().and_then(|skip| {
+                std::path::Path::new(&skip.path)
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+            })
+        })
+    }
+
     /// The contact to display depends on the mailbox kind:
     /// Inbox/Archive/Extra show `from`, Drafts/Sent show `to`.
     pub fn display_contact(&self, kind: MailboxKind) -> &str {

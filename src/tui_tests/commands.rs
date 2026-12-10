@@ -670,6 +670,253 @@ fn the_confirmed_resolve_settles_the_conflict_through_the_daemon() {
     );
 }
 
+/// The refusal the daemon gives for a draft whose `attachments:` key is
+/// written twice, on lines 11 and 12 of its frontmatter (PERSO-359).
+const DUPLICATE_KEY: &str =
+    "line 12: Failed to parse frontmatter: the key \"attachments\" is written more than once";
+
+/// Write a draft file whose frontmatter does not parse, the key
+/// `attachments:` on its lines 11 and 12, and hand back the Drafts row the
+/// listing makes of it: a skip, with no `id:` and no draft id.
+fn a_broken_draft(stem: &str) -> EmailEntry {
+    let dir = crate::config::drafts_dir(ACCOUNT);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{stem}.md"));
+    std::fs::write(
+        &path,
+        "---\nid: broken\nfrom: me@example.com\nto: you@example.com\ncc: \"\"\nbcc: \"\"\n\
+         subject: Hello\nstatus: draft\ndate: 2024-01-01T09:00:00+00:00\nsignature: none\n\
+         attachments: [a.pdf]\nattachments: [b.pdf]\n---\n\nBody.\n",
+    )
+    .unwrap();
+    crate::tui::app::entry_from_skip(mp_protocol::draft::DraftSkip {
+        path: path.display().to_string(),
+        error: DUPLICATE_KEY.to_string(),
+    })
+}
+
+/// An app on `ACCOUNT`'s Drafts mailbox whose cursor sits on the skipped row
+/// `entry`.
+fn app_on_skip(entry: EmailEntry) -> App {
+    let mut app = App::default_for_tests();
+    app.account_config.name = ACCOUNT.to_string();
+    app.mailboxes = vec![crate::tui::app::MailboxInfo {
+        label: "Drafts".to_string(),
+        icon: "",
+        id: crate::selector::DRAFTS_MAILBOX.to_string(),
+        kind: crate::tui::app::MailboxKind::Drafts,
+        server_name: None,
+    }];
+    app.mailbox_counts = vec![1];
+    app.email_cache = vec![None];
+    app.emails = std::sync::Arc::new(vec![entry]);
+    app.rebuild_visible();
+    app
+}
+
+/// [`app_on_skip`] with a session over the fixture daemon, which is the door
+/// the action handlers reach the daemon through.
+fn app_on_skip_with_session(entry: EmailEntry) -> App {
+    let mut app = app_on_skip(entry);
+    app.session = Some(TestDaemon::new(&[ACCOUNT]).session());
+    app
+}
+
+/// Press the two keys of a chord.
+fn chord(app: &mut App, keys: &str) {
+    for c in keys.chars() {
+        app.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char(c),
+        ));
+    }
+}
+
+/// The status line says `what` failed for the daemon's refusal of the
+/// broken draft, and the Activity pane shows that line whole.
+fn refused_whole(app: &mut App, what: &str) {
+    let status = app.status_message.clone().unwrap_or_default();
+    assert!(
+        status.starts_with(&format!("{what} failed:")) && status.ends_with(DUPLICATE_KEY),
+        "{status}"
+    );
+    let pane = activity_pane(app);
+    assert!(pane.contains(&status), "{pane}");
+}
+
+/// A door over the fixture daemon that writes down every method it is asked
+/// for, so a test can tell a refusal the daemon gave from a guard that never
+/// asked.
+struct Logged<'a> {
+    daemon: &'a Daemon,
+    methods: std::cell::RefCell<Vec<String>>,
+}
+
+impl<'a> Logged<'a> {
+    fn over(daemon: &'a Daemon) -> Logged<'a> {
+        Logged {
+            daemon,
+            methods: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.methods.borrow().clone()
+    }
+}
+
+impl Queries for Logged<'_> {
+    fn call(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+        self.methods.borrow_mut().push(method.to_string());
+        self.daemon.call(method, params)
+    }
+}
+
+/// The text of the Activity pane of a full frame, its rows joined and its
+/// whitespace collapsed, so a sentence wrapped over several rows reads as one.
+fn activity_pane(app: &mut App) -> String {
+    const WIDTH: u16 = 160;
+    const HEIGHT: u16 = 48;
+    let backend = ratatui::backend::TestBackend::new(WIDTH, HEIGHT);
+    let mut terminal = ratatui::Terminal::new(backend).expect("a terminal");
+    app.terminal_width = WIDTH;
+    app.terminal_height = HEIGHT;
+    terminal
+        .draw(|frame| crate::tui::ui::view(app, frame))
+        .expect("a frame");
+    let buffer = terminal.backend().buffer().clone();
+    let row = |y: u16| -> Vec<String> {
+        (0..WIDTH)
+            .map(|x| buffer[(x, y)].symbol().to_string())
+            .collect()
+    };
+    let (top, left) = (0..HEIGHT)
+        .find_map(|y| {
+            let cells = row(y);
+            cells
+                .windows(9)
+                .position(|w| w.concat() == "╭ Activit")
+                .map(|x| (y, x))
+        })
+        .expect("an Activity pane in the frame");
+    let cells = row(top);
+    let right = (left + 1..WIDTH as usize)
+        .find(|&x| cells[x] == "╮")
+        .expect("the pane's right corner");
+    let mut text = Vec::new();
+    for y in top + 1..HEIGHT {
+        let cells = row(y);
+        if cells[left] == "╰" {
+            break;
+        }
+        text.push(cells[left + 1..right].concat());
+    }
+    text.join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Approve on a Drafts row whose file does not parse (PERSO-359) asks the
+/// daemon, naming the file by its stem, and the Activity pane shows the
+/// daemon's refusal whole, its line and its reason, rather than the sentence
+/// meant for received mail or a line cut at the pane's edge.
+#[test]
+fn approve_on_a_draft_that_does_not_parse_shows_the_daemons_refusal_whole() {
+    let daemon = Daemon::new();
+    let door = Logged::over(&daemon);
+    let mut app = app_on_skip(a_broken_draft("broken-draft"));
+
+    status_flip(&mut app, &door, Flip::Approve);
+
+    assert_eq!(door.asked(), ["draft.approve"]);
+    refused_whole(&mut app, "Approve");
+}
+
+/// Mark-draft on the same row is the same daemon call's other direction and
+/// the same refusal.
+#[test]
+fn mark_draft_on_a_draft_that_does_not_parse_shows_the_daemons_refusal_whole() {
+    let daemon = Daemon::new();
+    let door = Logged::over(&daemon);
+    let mut app = app_on_skip(a_broken_draft("broken-draft"));
+
+    status_flip(&mut app, &door, Flip::Demote);
+
+    assert_eq!(door.asked(), ["draft.demote"]);
+    refused_whole(&mut app, "Mark-draft");
+}
+
+/// Send on the same row asks the daemon for the file by its stem and says
+/// why it will not go, rather than the sentence meant for received mail.
+#[test]
+fn send_on_a_draft_that_does_not_parse_shows_the_daemons_refusal_whole() {
+    let _daemon = Daemon::new();
+    let mut app = app_on_skip_with_session(a_broken_draft("broken-draft"));
+
+    crate::tui::actions::send_cursor_draft(&mut app);
+
+    refused_whole(&mut app, "Send");
+}
+
+/// `o` on the same row asks the daemon for the attachments the file lists,
+/// and says why it cannot read them.
+#[test]
+fn attachments_on_a_draft_that_does_not_parse_show_the_daemons_refusal_whole() {
+    let _daemon = Daemon::new();
+    let mut app = app_on_skip_with_session(a_broken_draft("broken-draft"));
+
+    assert_eq!(crate::tui::actions::cursor_attachment_files(&mut app), None);
+
+    refused_whole(&mut app, "Attachments");
+}
+
+/// `ta` on the same row asks the daemon before it prompts for a path, so the
+/// refusal comes before a path is typed that could not be attached.
+#[test]
+fn attach_on_a_draft_that_does_not_parse_shows_the_daemons_refusal_whole() {
+    let _daemon = Daemon::new();
+    let mut app = app_on_skip_with_session(a_broken_draft("broken-draft"));
+
+    chord(&mut app, "ta");
+
+    assert_eq!(app.attach_file_input, None, "no prompt for a path");
+    refused_whole(&mut app, "Attach");
+}
+
+/// `ce` on the same row asks the daemon instead of doing nothing, and opens
+/// no wizard over a file whose recipients cannot be read.
+#[test]
+fn edit_recipients_on_a_draft_that_does_not_parse_shows_the_daemons_refusal_whole() {
+    let _daemon = Daemon::new();
+    let mut app = app_on_skip_with_session(a_broken_draft("broken-draft"));
+
+    chord(&mut app, "ce");
+
+    assert!(
+        app.pending_actions.is_empty(),
+        "no wizard queued: {:?}",
+        app.pending_actions
+    );
+    refused_whole(&mut app, "Edit recipients");
+}
+
+/// `tb` on the same row asks the daemon for the draft's HTML instead of
+/// doing nothing, and says why there is none.
+#[test]
+fn open_in_browser_on_a_draft_that_does_not_parse_shows_the_daemons_refusal_whole() {
+    let _daemon = Daemon::new();
+    let mut app = app_on_skip_with_session(a_broken_draft("broken-draft"));
+
+    chord(&mut app, "tb");
+
+    assert!(
+        app.pending_actions.is_empty(),
+        "no browser opened: {:?}",
+        app.pending_actions
+    );
+    refused_whole(&mut app, "Draft preview");
+}
+
 /// True when the draft file `id` names contains `needle`.
 fn draft_file_says(id: &str, needle: &str) -> bool {
     let path = crate::config::drafts_dir(ACCOUNT).join(format!("{id}.md"));

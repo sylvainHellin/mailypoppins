@@ -984,7 +984,7 @@ mod store_backed_mutations {
         app.session = Some(fx.session());
 
         assert_eq!(
-            cursor_draft(&mut app, "never shown"),
+            cursor_draft(&mut app, "Open in $EDITOR", "never shown"),
             Some((id, path)),
             "the cursor's draft resolves to the file the index holds"
         );
@@ -994,7 +994,11 @@ mod store_backed_mutations {
         app.emails = std::sync::Arc::new(vec![received_entry()]);
         app.rebuild_visible();
         assert_eq!(
-            cursor_draft(&mut app, "Open in $EDITOR needs a message or a draft"),
+            cursor_draft(
+                &mut app,
+                "Open in $EDITOR",
+                "Open in $EDITOR needs a message or a draft"
+            ),
             None
         );
         let status = app.status_message.clone().unwrap();

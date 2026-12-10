@@ -247,15 +247,7 @@ pub fn dispatch(app: &mut App, commands: &dyn Queries, action: &Action) -> bool 
             // local-only draft discard (#0073); a parse-skipped draft (#0080)
             // has no `id:` and is discarded by its file stem, the id the
             // daemon names it by.
-            let draft_id = app.selected_email().and_then(|e| {
-                e.draft_id.clone().or_else(|| {
-                    e.skip.as_ref().and_then(|s| {
-                        std::path::Path::new(&s.path)
-                            .file_stem()
-                            .map(|stem| stem.to_string_lossy().into_owned())
-                    })
-                })
-            });
+            let draft_id = app.selected_email().and_then(|e| e.draft_key());
             if let Some(id) = draft_id {
                 delete_draft(app, commands, &id);
             } else if let Some(msgs) = app
@@ -1478,7 +1470,7 @@ pub fn draft_html(commands: &dyn Queries, account: &str, id: &str) -> Result<Str
             mp_protocol::draft::METHOD_DRAFT_HTML,
             json!({"account": account, "id": id}),
         )
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| daemon_words(&e))?;
     serde_json::from_value::<mp_protocol::draft::DraftHtml>(answer)
         .map(|rendition| rendition.html)
         .map_err(|e| format!("draft.html answered something else: {e}"))
@@ -1545,13 +1537,28 @@ pub(super) fn release_rendition(commands: &dyn Queries, handle: &str) {
 /// a daemon that could not scan the directory answers the same code - so the
 /// caller's two status lines became one.
 pub(super) fn draft_path(commands: &dyn Queries, account: &str, id: &str) -> Option<PathBuf> {
-    match commands.call("draft.path", json!({"account": account, "id": id})) {
-        Ok(location) => location["path"].as_str().map(PathBuf::from),
+    match locate_draft(commands, account, id) {
+        Ok(path) => Some(path),
         Err(e) => {
             log::warn!("[commands] {account} has no draft {id}: {e:#}");
             None
         }
     }
+}
+
+/// [`draft_path`] with the daemon's refusal kept: a file that does not parse,
+/// named by its stem, is refused with the line that stops it (PERSO-359),
+/// which is the caller's status line rather than a log line.
+pub(super) fn locate_draft(
+    commands: &dyn Queries,
+    account: &str,
+    id: &str,
+) -> anyhow::Result<PathBuf> {
+    let location = commands.call("draft.path", json!({"account": account, "id": id}))?;
+    location["path"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("draft.path answered no path for {id}"))
 }
 
 /// The draft a reply or a forward of `address` writes, as its path and its
@@ -2180,14 +2187,18 @@ impl Flip {
     }
 }
 
-/// The indexed id of the draft under the cursor, or `None` with the status line
-/// saying why there is not one.
+/// The key of the draft under the cursor ([`EmailEntry::draft_key`]), or
+/// `None` with the status line saying why there is not one.
 ///
-/// `why` is what to say when the cursor is on a received message instead, which
-/// every draft-only operation has to answer for itself. An empty list is not an
-/// error at all and says nothing.
+/// A file that does not parse is named by its stem, so the call goes to the
+/// daemon and its refusal, the line that stops the file, is what the user
+/// reads (PERSO-359). `why` is what to say when the cursor is on a received
+/// message instead, which every draft-only operation has to answer for
+/// itself. An empty list is not an error at all and says nothing.
+///
+/// [`EmailEntry::draft_key`]: crate::app::EmailEntry::draft_key
 fn cursor_draft_id(app: &mut App, why: &str) -> Option<String> {
-    let id = app.selected_email()?.draft_id.clone();
+    let id = app.selected_email()?.draft_key();
     match id {
         Some(id) => Some(id),
         None => {
@@ -2225,9 +2236,19 @@ pub fn status_flip(app: &mut App, commands: &dyn Queries, flip: Flip) {
             app.set_status(flip.line(already, &selector));
             refresh_drafts_after_flip(app);
         }
-        Err(e) => {
-            app.set_status_level(format!("{} failed: {e:#}", flip.what()), StatusLevel::Error)
-        }
+        Err(e) => app.set_status_level(
+            format!("{} failed: {}", flip.what(), daemon_words(&e)),
+            StatusLevel::Error,
+        ),
+    }
+}
+
+/// What the daemon said when it refused a call, or the whole error chain for
+/// a failure of any other kind (a timeout, a closed session).
+pub fn daemon_words(error: &anyhow::Error) -> String {
+    match mp_client::session::refusal(error) {
+        Some(refused) => refused.message.clone(),
+        None => format!("{error:#}"),
     }
 }
 

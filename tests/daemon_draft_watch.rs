@@ -2551,6 +2551,50 @@ async fn approving_an_unparseable_draft_is_refused_and_leaves_the_file_untouched
     );
 }
 
+/// The stem of a file that does not parse is the key a client holds for its
+/// skipped row, so every method that addresses one draft refuses it with
+/// `-32010` and the line that stops the file, not with "no such draft", and
+/// `draft.validate` reports it invalid in the same words (PERSO-359).
+#[tokio::test]
+async fn every_draft_method_answers_the_stem_of_an_unparseable_file_with_its_line() {
+    let sandbox = Sandbox::with_accounts(&["alpha"]);
+    let _daemon = sandbox.start_daemon().await;
+    let mut conn = subscribed(&sandbox).await;
+
+    sandbox.write_draft("alpha", "kaputt", &unparseable_document("d-broken"));
+    next_event_of_kind(&mut conn, KIND_DRAFT_INVALID).await;
+
+    let key = json!({"account": "alpha", "id": "kaputt"});
+    for method in [
+        "draft.path",
+        "draft.preview",
+        "draft.html",
+        "draft.attachments",
+        "draft.demote",
+    ] {
+        let error = call_err(&mut conn, method, key.clone()).await;
+        assert_eq!(
+            error.code,
+            ErrorCode::DraftInvalid.code(),
+            "{method} refuses the stem by its own domain code: {error:?}"
+        );
+        assert!(
+            error.message.starts_with("line "),
+            "{method}'s refusal names the line that stops the file: {error:?}"
+        );
+    }
+
+    let validation = call_ok(&mut conn, "draft.validate", key).await;
+    let report = &validation["reports"][0];
+    assert_eq!(report["valid"], json!(false), "{validation}");
+    assert!(
+        report["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("line ")),
+        "the report names the line: {validation}"
+    );
+}
+
 #[tokio::test]
 async fn approving_a_draft_rewrites_only_its_status_line_and_publishes_the_change() {
     let sandbox = Sandbox::with_accounts(&["alpha"]);

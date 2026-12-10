@@ -224,7 +224,15 @@ impl Queries for TestDaemon {
         let outcome = self
             .runtime
             .block_on(self.state.dispatcher.dispatch(&ctx, request))
-            .map_err(|e| anyhow::anyhow!("{method}: {e}"))?;
+            // A refusal stays typed, as the real session keeps it (#0131), so
+            // a handler that reads the daemon's own words through
+            // `mp_client::session::refusal` reads them here too (PERSO-359).
+            .map_err(|e| {
+                anyhow::Error::new(mp_client::session::Refused {
+                    method: method.to_string(),
+                    error: mp_protocol::RpcError::from(e),
+                })
+            })?;
         Ok(outcome.result)
     }
 

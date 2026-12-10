@@ -700,12 +700,21 @@ impl App {
                 // grow, so arming the prompt outside Drafts would be a lie.
                 self.pending_prefix = None;
                 if self.cursor_is_draft_row() {
+                    let skipped = self.selected_email().is_some_and(|e| e.skip.is_some());
                     if self
                         .selected_email()
                         .and_then(|e| e.draft_id.as_ref())
                         .is_some()
                     {
                         self.attach_file_input = Some(String::new());
+                    } else if skipped {
+                        // A file that does not parse is asked for by its stem
+                        // before a path is typed, so the daemon's refusal, the
+                        // line that stops the file, comes first (PERSO-359).
+                        let why = "Attach needs a draft; this row has none";
+                        if crate::actions::cursor_draft(self, "Attach", why).is_some() {
+                            self.attach_file_input = Some(String::new());
+                        }
                     } else {
                         self.set_status("Attach needs a draft; this row has none".to_string());
                     }
@@ -748,8 +757,20 @@ impl App {
                     // The draft is named by its `id:`, not by the path it
                     // happens to sit at: the wizard resolves it through the
                     // drafts index when it opens and again when it submits.
+                    // A file that does not parse has no `id:` and is asked
+                    // for by its stem, so the daemon's refusal, the line that
+                    // stops the file, says why no wizard opens (PERSO-359).
                     if let Some(id) = self.selected_email().and_then(|e| e.draft_id.clone()) {
                         self.push_action(Action::OpenComposeWizard(ComposeMode::EditDraft { id }));
+                    } else if self.selected_email().is_some_and(|e| e.skip.is_some()) {
+                        let why = "Edit recipients needs a draft; this row has none";
+                        if let Some((id, _)) =
+                            crate::actions::cursor_draft(self, "Edit recipients", why)
+                        {
+                            self.push_action(Action::OpenComposeWizard(ComposeMode::EditDraft {
+                                id,
+                            }));
+                        }
                     }
                 } else {
                     self.set_status("Edit recipients (c) is only available in Drafts".to_string());
@@ -1010,8 +1031,10 @@ impl App {
                 // not a `.html` beside a `.md`, so it is written to a temp
                 // file on demand and that is what the browser opens (#0052
                 // scope item 9). A Drafts row has no markup of its own, so it
-                // opens the HTML part the send would build (PERSO-136).
-                if let Some(id) = self.selected_email().and_then(|e| e.draft_id.clone()) {
+                // opens the HTML part the send would build (PERSO-136); a
+                // file that does not parse is asked for by its stem, and the
+                // daemon's refusal says which line stops it (PERSO-359).
+                if let Some(id) = self.selected_email().and_then(|e| e.draft_key()) {
                     if let Some(path) = crate::actions::html_rendition_for_draft(self, &id) {
                         self.push_action(Action::OpenHtmlInBrowser(path));
                     }

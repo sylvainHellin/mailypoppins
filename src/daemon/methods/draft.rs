@@ -323,16 +323,14 @@ impl DraftMethod {
         let name = account.name.clone();
         let id = string_param(params, "id")?;
 
-        // The scan first, so a draft written a millisecond ago is addressable;
-        // the watcher second, because a file that will not parse has no `id:`
-        // and is announced under its stem, which is the id the refusal below is
-        // about.
-        let path = match row_by_id(&name, &id) {
-            Some(row) => row.path,
-            None => self
-                .watch
-                .resolve(&name, &id)
-                .ok_or_else(|| not_found(&name, &id))?,
+        // The scan first, so a draft written a millisecond ago is addressable
+        // and a file that will not parse is refused under its stem; the
+        // watcher second, for a file it announced that the scan has not
+        // listed, which is the id the refusal below is about.
+        let path = match resolve(&name, &id) {
+            Ok(row) => row.path,
+            Err(refused) if refused.code == ErrorCode::DraftInvalid.code() => return Err(refused),
+            Err(miss) => self.watch.resolve(&name, &id).ok_or(miss)?,
         };
 
         let draft = crate::draft::parse_email_draft(&path)
@@ -466,14 +464,26 @@ fn entry(account: &str, row: &DraftRow, draft: &EmailDraft) -> DraftEntry {
 fn validate(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcError> {
     let account = configured(accounts, &string_param(params, "account")?)?;
     let reports: Vec<DraftReport> = match addressed(params, &account.name)? {
-        Some(key) => {
-            let row = resolve(&account.name, &key)?;
-            vec![report(
+        Some(key) => match resolve(&account.name, &key) {
+            Ok(row) => vec![report(
                 &account.name,
                 &row,
                 crate::draft::parse_email_draft(&row.path),
-            )]
-        }
+            )],
+            // The stem of a file that does not parse is reported invalid with
+            // the line that stops it, the refusal's own words, since here an
+            // invalid draft is an answer (PERSO-359).
+            Err(refused) if refused.code == ErrorCode::DraftInvalid.code() => {
+                vec![DraftReport {
+                    id: key.clone(),
+                    selector: Selector::for_draft(&account.name, &key).to_string(),
+                    valid: false,
+                    error: Some(refused.message),
+                    warnings: Vec::new(),
+                }]
+            }
+            Err(miss) => return Err(miss),
+        },
         None => crate::store::drafts::index_dir_parsed(&crate::config::drafts_dir(&account.name))
             .0
             .into_iter()
@@ -1695,16 +1705,22 @@ fn with_own_selector(
 }
 
 /// The row `key` names, from a scan of the account's drafts directory.
+///
+/// A file that does not parse has no `id:` and is listed under its stem
+/// (`draft.list`'s `skipped`), so a key that is such a stem is refused with
+/// `-32010` naming the line that stops the file (PERSO-359), rather than
+/// missed as an id nothing resolves to: every method that addresses one draft
+/// resolves through here, and the client that sent the stem is pointing at
+/// the very row whose reason it wants to show.
 pub(super) fn resolve(account: &str, key: &str) -> Result<DraftRow, RpcError> {
-    row_by_id(account, key).ok_or_else(|| not_found(account, key))
-}
-
-/// One row of a fresh scan, by id.
-fn row_by_id(account: &str, id: &str) -> Option<DraftRow> {
-    crate::store::drafts::index_dir(&crate::config::drafts_dir(account))
-        .0
-        .into_iter()
-        .find(|row| row.id == id)
+    let (rows, _, skipped) = crate::store::drafts::index_dir(&crate::config::drafts_dir(account));
+    if let Some(row) = rows.into_iter().find(|row| row.id == key) {
+        return Ok(row);
+    }
+    match skipped.iter().find(|skip| is_stem_of(&skip.path, key)) {
+        Some(skip) => Err(refuse_unparseable(account, key, &skip.path)),
+        None => Err(not_found(account, key)),
+    }
 }
 
 /// `-32602` for an id nothing resolves to, worded as the command has always
