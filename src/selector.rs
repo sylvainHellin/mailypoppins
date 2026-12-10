@@ -35,7 +35,8 @@ impl MessageRowRef for MessageRow {
 /// Resolve a received-mail query to exactly one row, plus its canonical
 /// selector.
 ///
-/// One indexed lookup on `messages_message_id`. Several rows is the normal
+/// One indexed lookup on `messages_message_id` for each form of the
+/// `Message-ID`, with and without angle brackets. Several rows is the normal
 /// cross-mailbox copy case, so it is reported with every candidate spelled out
 /// in full rather than resolved by a rule the user cannot see; two rows in one
 /// mailbox (two server copies) are spelled with their UID, which a selector
@@ -48,14 +49,15 @@ impl MessageRowRef for MessageRow {
 pub fn resolve_received(store: &Store, query: &SelectorQuery) -> Result<(MessageRow, Selector)> {
     debug_assert_eq!(query.namespace, Namespace::Received);
     // Ingest stores the header verbatim, brackets and all, while the selector
-    // key is the bare identifier; so the bracketed form is asked first and the
-    // bare one second, which also answers for a row whose stored id has no
-    // brackets. Both are the same indexed lookup on `messages_message_id`.
+    // key is the bare identifier; so both forms are asked, and a copy stored
+    // without brackets beside a twin stored with them is among the rows its
+    // UID narrows (PERSO-248). Both are the same indexed lookup on
+    // `messages_message_id`.
     let key = message_key(&query.key);
     let mut rows = read::find_by_message_id(store, &query.account, &format!("<{key}>"))?;
-    if rows.is_empty() {
-        rows = read::find_by_message_id(store, &query.account, key)?;
-    }
+    rows.extend(read::find_by_message_id(store, &query.account, key)?);
+    rows.sort_by(|a, b| (&a.mailbox, a.uid, a.id).cmp(&(&b.mailbox, b.uid, b.id)));
+    rows.dedup_by_key(|row| row.id);
     // Every copy of the Message-ID is among the rows, so their twins are the
     // mailbox's, asked before any filter narrows them away.
     let twins = Twins::among(rows.iter());
@@ -103,5 +105,92 @@ pub fn resolve_draft(store: &Store, query: &SelectorQuery) -> Result<(DraftRow, 
             Ok((row, selector))
         }
         None => Err(not_found(query)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ingest::{ingest_twin, IngestInput};
+    use crate::parse::FetchedEmail;
+    use crate::store::BlobStore;
+
+    fn email(message_id: &str) -> FetchedEmail {
+        FetchedEmail {
+            from: "a@x".into(),
+            to: "me@x".into(),
+            cc: None,
+            reply_to: None,
+            bcc: None,
+            subject: "twice".into(),
+            date: "Thu, 22 Oct 2026 10:00:00 +0000".into(),
+            body_text: "body".into(),
+            html_body: None,
+            has_attachments: false,
+            server_has_attachments: None,
+            message_id: Some(message_id.into()),
+            attachments: Vec::new(),
+            flags: Default::default(),
+            calendar_ics: None,
+            event: None,
+        }
+    }
+
+    fn query(uid: Option<i64>) -> SelectorQuery {
+        SelectorQuery {
+            namespace: Namespace::Received,
+            account: "acct".into(),
+            mailbox: Some("inbox".into()),
+            key: "twice@x".into(),
+            uid,
+        }
+    }
+
+    /// PERSO-248: two copies of one message in one mailbox, the one at UID 1
+    /// stored with its angle brackets and the one at UID 2 without, each
+    /// reached by its own UID selector; the plain one names both.
+    #[test]
+    fn a_uid_selector_reaches_a_bare_copy_beside_a_bracketed_twin() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = BlobStore::new(dir.path().join("blobs"));
+        for uid in [1, 2] {
+            ingest_twin(
+                &store,
+                &blobs,
+                &IngestInput {
+                    account: "acct",
+                    mailbox: "inbox",
+                    uid,
+                    email: &email("<twice@x>"),
+                    raw: None,
+                },
+            );
+        }
+        store
+            .conn()
+            .execute(
+                "UPDATE messages SET message_id = 'twice@x' WHERE uid = 2",
+                [],
+            )
+            .unwrap();
+
+        let (bare, selector) = resolve_received(&store, &query(Some(2))).unwrap();
+        assert_eq!((bare.uid, bare.message_id.as_str()), (2, "twice@x"));
+        assert_eq!(selector.to_string(), "mp://acct/inbox/twice@x/2");
+
+        let (bracketed, selector) = resolve_received(&store, &query(Some(1))).unwrap();
+        assert_eq!(
+            (bracketed.uid, bracketed.message_id.as_str()),
+            (1, "<twice@x>")
+        );
+        assert_eq!(selector.to_string(), "mp://acct/inbox/twice@x/1");
+
+        let both = resolve_received(&store, &query(None)).unwrap_err();
+        let both = format!("{both:#}");
+        assert!(
+            both.contains("twice@x/1") && both.contains("twice@x/2"),
+            "the plain selector names both copies: {both}"
+        );
     }
 }

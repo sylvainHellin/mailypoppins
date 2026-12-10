@@ -65,7 +65,7 @@ Six modules are split rather than moved whole, and in each case the root crate k
 
 | module | in `mp-core` | left in the root package |
 |---|---|---|
-| `selector` | the grammar, the parser, the formatter, percent-encoding, `draft_not_found` | `resolve_received`, `resolve_draft` (one indexed lookup each) and the `MessageRowRef` impl for `store::read::MessageRow` |
+| `selector` | the grammar, the parser, the formatter, percent-encoding, `draft_not_found` | `resolve_received` (one indexed lookup per form of the `Message-ID`, with and without angle brackets), `resolve_draft` (one indexed lookup) and the `MessageRowRef` impl for `store::read::MessageRow` |
 | `search` | the whole parser and its four renderers, plus `imap_query`, the three pure IMAP string helpers it reads out of `imap_client` | nothing; `imap_client::search` re-exports the three helpers |
 | `invite` | the ICS building, `Rsvp`, the reply builder, the date and duration grammar | `plan_invite`, `InviteRequest`, `InvitePlan`, `GRAPH_REFUSAL` (they read an account) |
 | `reconcile` | the fold: `InviteMessage`, `fold_replies`, `apply_replies`, `fold_status`, `own_rsvp`, `ReconcileReport` | `load_invites`, `event_for_message`, `reconcile_account` (each opens a store and reads blobs) |
