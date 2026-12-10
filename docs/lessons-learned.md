@@ -361,7 +361,7 @@ A file this build writes must parse in this build, so the skeleton writes `subje
 
 Ingest stores the `Message-ID` header verbatim, angle brackets included, because that is what the wire format says.
 The `mp://` selector key is defined as the identifier without them, so `resolve_received` looking the key up as stored matched nothing at all, and `Selector::for_message` would otherwise have printed every selector with a trailing `%3E`.
-Delimiters are not part of an identifier: `Selector::for_message` strips them, and the resolver asks for the bracketed form first and the bare one second, so a pasted mail header and a hand-typed key both land on the same row ([src/selector.rs](../src/selector.rs), #0050).
+Delimiters are not part of an identifier: `Selector::for_message` strips them, and every store lookup of a Message-ID asks for both forms at once through `find_by_message_id`, so a pasted mail header and a hand-typed key both land on the same row ([src/store/read.rs](../src/store/read.rs), #0050, PERSO-248).
 
 ## A guess about what a string is must not run on a string that already said
 
@@ -4384,3 +4384,8 @@ The suite stayed green throughout; only a listing of the home directory showed i
 
 - A Graph lookup or folder listing that feeds a "gone" or "missing" decision fails at its page or depth bound instead of returning what it has, because a partial list reads as "gone": the old 8-level folder walk let the catalogue mark deeper folders missing.
 - A depth bound sits at the server's own limit (Exchange Online: 300 folder levels), so the error never fires on a real account and the walk stays a loop, not recursion.
+
+## A bracketed-first fallback hides a bare twin (2026-12-10, PERSO-247, PERSO-248)
+
+- Every lookup of a Message-ID in the store asks for both bracketings and merges them, because copies of one message can differ in bracketing and a lookup that tried the bracketed form first, and the bare one only when that found nothing, left the bare copy unreachable and its twin unnamed.
+- One shared helper (`find_by_message_id`) carries the rule: review found the same fallback copied into the notes listing and the sent-copy lookup after the resolver was fixed.
