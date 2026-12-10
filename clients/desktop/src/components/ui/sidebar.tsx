@@ -469,84 +469,86 @@ type TooltipModule = NonNullable<ReturnType<typeof tooltipLayer.current>>
  * `mouseenter` the pointer gave the old one, so its tooltip opens as if the
  * layer had been there all along.
  *
- * A browser clicks only the node that took the press, so a layer that
- * arrives while the button is pressed (pointer down, or Space or Enter down)
- * waits until the press has ended and its click has landed on the old node.
- * The press ends with the pointer's release or cancel, a move with no button
- * down (a release outside the window), the key's release, the button losing
- * the focus or the window losing it.
+ * A browser clicks only the node that took the press, so the button is not
+ * drawn again while it is pressed (pointer down, or Space or Enter down),
+ * nor until the click the press's end brings has landed on the old node.
+ * The press is state, set by the event that starts it, and every render
+ * reads it beside the layer: whichever render React commits, and whenever
+ * the layer arrived, the one that replaces the button knows of a press that
+ * started before it. The press ends with the pointer's release or cancel, a
+ * move with no button down (a release outside the window), the key's
+ * release, the button losing the focus during a key press, or the window
+ * losing it. The focus and the hover to carry over are read as React takes
+ * the old node out, so they are the ones it had when it went.
  */
 function useTooltipLayer(wanted: boolean) {
   const [module, setModule] = React.useState<TooltipModule | null>(
     tooltipLayer.current
   )
-  const ref = React.useRef<HTMLElement | null>(null)
+  const [pressed, setPressed] = React.useState(false)
+  const shown = pressed ? null : module
+  const node = React.useRef<HTMLElement | null>(null)
   const hovered = React.useRef(false)
   const carried = React.useRef<{ focused: boolean; hovered: boolean } | null>(
     null
   )
-  // The press in progress, by what ends it; the layer that arrived during it.
+  // The press in progress, by what ends it; the timer that lifts it after.
   const press = React.useRef<{ end: (settle: boolean) => void } | null>(null)
-  const held = React.useRef(false)
   const after = React.useRef<number | undefined>(undefined)
 
-  const take = React.useCallback(() => {
-    if (press.current) {
-      held.current = true
-      return
+  // React detaches a ref before it removes the node, so the focus and the
+  // hover read here are the old node's at the commit that replaces it.
+  const ref = React.useCallback((element: HTMLElement | null) => {
+    node.current = element
+    if (!element) return
+    return () => {
+      node.current = null
+      carried.current = {
+        focused: element === document.activeElement,
+        hovered: hovered.current,
+      }
     }
-    held.current = false
-    const element = ref.current
-    carried.current = {
-      focused: element !== null && element === document.activeElement,
-      hovered: hovered.current,
-    }
-    setModule(tooltipLayer.current())
   }, [])
 
-  const hold = React.useCallback(
-    (key: string | null) => {
-      if (press.current) return
-      const button = ref.current
-      const onPointer = () => end(true)
-      const onMove = (event: PointerEvent) => {
-        if (event.buttons === 0) end(true)
-      }
-      const onKey = (event: KeyboardEvent) => {
-        if (event.key === key) end(true)
-      }
-      const onBlur = () => end(true)
-      const end = (settle: boolean) => {
-        window.removeEventListener("pointerup", onPointer, true)
-        window.removeEventListener("pointercancel", onPointer, true)
-        window.removeEventListener("pointermove", onMove, true)
-        window.removeEventListener("keyup", onKey, true)
-        window.removeEventListener("blur", onBlur)
-        button?.removeEventListener("blur", onBlur)
-        press.current = null
-        // After the click the release brings, which goes to the old node.
-        if (settle && held.current) {
-          window.clearTimeout(after.current)
-          after.current = window.setTimeout(() => {
-            if (held.current) take()
-          })
-        }
-      }
-      if (key === null) {
-        window.addEventListener("pointerup", onPointer, true)
-        window.addEventListener("pointercancel", onPointer, true)
-        window.addEventListener("pointermove", onMove, true)
-      } else {
-        window.addEventListener("keyup", onKey, true)
-        button?.addEventListener("blur", onBlur)
-      }
-      window.addEventListener("blur", onBlur)
-      press.current = { end }
-    },
-    [take]
-  )
+  const take = React.useCallback(() => setModule(tooltipLayer.current()), [])
 
-  // Unmounted during a press: its listeners and a pending swap go with it.
+  const hold = React.useCallback((key: string | null) => {
+    if (press.current) return
+    window.clearTimeout(after.current)
+    const button = node.current
+    const onPointer = () => end(true)
+    const onMove = (event: PointerEvent) => {
+      if (event.buttons === 0) end(true)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === key) end(true)
+    }
+    const onBlur = () => end(true)
+    const end = (settle: boolean) => {
+      window.removeEventListener("pointerup", onPointer, true)
+      window.removeEventListener("pointercancel", onPointer, true)
+      window.removeEventListener("pointermove", onMove, true)
+      window.removeEventListener("keyup", onKey, true)
+      window.removeEventListener("blur", onBlur)
+      button?.removeEventListener("blur", onBlur)
+      press.current = null
+      // After the click the release brings, which goes to the old node.
+      if (settle) after.current = window.setTimeout(() => setPressed(false))
+    }
+    if (key === null) {
+      window.addEventListener("pointerup", onPointer, true)
+      window.addEventListener("pointercancel", onPointer, true)
+      window.addEventListener("pointermove", onMove, true)
+    } else {
+      window.addEventListener("keyup", onKey, true)
+      button?.addEventListener("blur", onBlur)
+    }
+    window.addEventListener("blur", onBlur)
+    press.current = { end }
+    setPressed(true)
+  }, [])
+
+  // Unmounted during a press: its listeners and a pending lift go with it.
   React.useEffect(
     () => () => {
       press.current?.end(false)
@@ -562,20 +564,20 @@ function useTooltipLayer(wanted: boolean) {
   }, [wanted, module, take])
 
   React.useLayoutEffect(() => {
-    const element = ref.current
+    const element = node.current
     if (!carried.current?.focused || !element) return
     if (document.activeElement !== element) element.focus({ preventScroll: true })
-  }, [module])
+  }, [shown])
 
   // After the tooltip's own effects, which listen for the `mouseenter`.
   React.useEffect(() => {
     const was = carried.current
     carried.current = null
-    if (was?.hovered) ref.current?.dispatchEvent(new MouseEvent("mouseenter"))
-  }, [module])
+    if (was?.hovered) node.current?.dispatchEvent(new MouseEvent("mouseenter"))
+  }, [shown])
 
   const triggerProps = React.useMemo<React.ComponentProps<"button">>(() => {
-    if (!wanted || module) return {}
+    if (!wanted || shown) return {}
     const load = () => void tooltipLayer.load().catch(() => undefined)
     return {
       onPointerEnter: (event) => {
@@ -592,9 +594,9 @@ function useTooltipLayer(wanted: boolean) {
         if (event.key === " " || event.key === "Enter") hold(event.key)
       },
     }
-  }, [wanted, module, hold])
+  }, [wanted, shown, hold])
 
-  return { module, ref, triggerProps }
+  return { module: shown, ref, triggerProps }
 }
 
 /**

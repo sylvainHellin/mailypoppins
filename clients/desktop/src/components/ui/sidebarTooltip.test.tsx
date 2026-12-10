@@ -88,13 +88,13 @@ function layoutOf(root: Element): string {
  * Inbox button now in the DOM, and the click follows only when that is the
  * node that took the press.
  */
-function pointerPress(target: HTMLElement) {
-  fireEvent.pointerDown(target, { pointerType: "mouse", button: 0, buttons: 1 });
+function pointerPress(target: HTMLElement, pointerType = "mouse") {
+  fireEvent.pointerDown(target, { pointerType, button: 0, buttons: 1 });
   fireEvent.mouseDown(target, { button: 0, buttons: 1 });
   return {
     release: () => {
       const now = inbox();
-      fireEvent.pointerUp(now, { pointerType: "mouse", button: 0, buttons: 0 });
+      fireEvent.pointerUp(now, { pointerType, button: 0, buttons: 0 });
       fireEvent.mouseUp(now, { button: 0, buttons: 0 });
       if (now === target) fireEvent.click(now, { button: 0 });
     },
@@ -114,11 +114,45 @@ function spacePress() {
   };
 }
 
+/** An Enter press on the focused button: its keydown clicks the node that took it. */
+function enterPress() {
+  const target = document.activeElement as HTMLElement;
+  fireEvent.keyDown(target, { key: "Enter", code: "Enter" });
+  fireEvent.click(target);
+  return {
+    release: () => {
+      fireEvent.keyUp(document.activeElement as HTMLElement, { key: "Enter", code: "Enter" });
+    },
+  };
+}
+
 /** Let the gated chunk through and wait for the module to load. */
 async function arrive() {
   await act(async () => {
     gate.current.open();
     await tooltipLayer.load();
+  });
+}
+
+/**
+ * Let the gated chunk through and run `gap` once the module has loaded and
+ * every button has asked React for it, but before React has applied it: the
+ * act scope holds React's work until it ends, as a browser task queued
+ * before React's render would.
+ */
+async function arriveWith(gap: () => void) {
+  await act(async () => {
+    gate.current.open();
+    await tooltipLayer.load();
+    expect(document.querySelector("[data-base-ui-tooltip-trigger]")).toBeNull();
+    gap();
+  });
+}
+
+/** Run the timers already set, such as the swap a press's end schedules. */
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
   });
 }
 
@@ -263,6 +297,107 @@ describe("sidebar tooltips loading on demand", () => {
     fireEvent.mouseLeave(inbox());
     await user.hover(sent());
     await waitFor(() => expect(tip(SENT)).not.toBeNull());
+  });
+
+  // The gap: the module has loaded and each button has asked React for it,
+  // but React has not applied it yet. A press that starts there lands on
+  // the old node, as one that starts before the arrival does.
+  it.each(["mouse", "touch", "pen"])(
+    "acts once on a %s press that starts after the layer arrived and before React applied it, keeping the focus the press gave",
+    async (pointerType) => {
+      const onInbox = vi.fn();
+      render(<Rail onInbox={onInbox} />);
+      act(() => {
+        void tooltipLayer.load().catch(() => undefined);
+      });
+      let press!: ReturnType<typeof pointerPress>;
+      await arriveWith(() => {
+        press = pointerPress(inbox(), pointerType);
+        // A browser focuses the button the press went down on.
+        inbox().focus();
+      });
+      press.release();
+      expect(onInbox).toHaveBeenCalledTimes(1);
+      await settle();
+      expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger");
+      expect(onInbox).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(inbox());
+    }
+  );
+
+  it("acts once on a Space press that starts after the layer arrived and before React applied it, and keeps the focus", async () => {
+    const onInbox = vi.fn();
+    const user = userEvent.setup();
+    render(<Rail onInbox={onInbox} />);
+    await user.tab();
+    let press!: ReturnType<typeof spacePress>;
+    await arriveWith(() => {
+      press = spacePress();
+    });
+    press.release();
+    expect(onInbox).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger");
+    expect(onInbox).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(inbox());
+  });
+
+  it("acts once on an Enter press that starts after the layer arrived and before React applied it, and keeps the focus", async () => {
+    const onInbox = vi.fn();
+    const user = userEvent.setup();
+    render(<Rail onInbox={onInbox} />);
+    await user.tab();
+    let press!: ReturnType<typeof enterPress>;
+    await arriveWith(() => {
+      press = enterPress();
+    });
+    expect(document.activeElement).toBe(inbox());
+    press.release();
+    await settle();
+    expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger");
+    expect(onInbox).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(inbox());
+  });
+
+  it("keeps the focus that reached a button after the layer arrived and before React applied it", async () => {
+    render(<Rail />);
+    act(() => {
+      void tooltipLayer.load().catch(() => undefined);
+    });
+    await arriveWith(() => sent().focus());
+    await waitFor(() => expect(sent()).toHaveAttribute("data-base-ui-tooltip-trigger"));
+    expect(document.activeElement).toBe(sent());
+  });
+
+  it("acts once on a press that starts right after React applied the layer", async () => {
+    const onInbox = vi.fn();
+    render(<Rail onInbox={onInbox} />);
+    act(() => {
+      void tooltipLayer.load().catch(() => undefined);
+    });
+    await arrive();
+    expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger");
+    pointerPress(inbox()).release();
+    expect(onInbox).toHaveBeenCalledTimes(1);
+  });
+
+  it("acts on each of two presses when the second starts before the held layer is applied", async () => {
+    const onInbox = vi.fn();
+    render(<Rail onInbox={onInbox} />);
+    act(() => {
+      void tooltipLayer.load().catch(() => undefined);
+    });
+    let press!: ReturnType<typeof pointerPress>;
+    await arriveWith(() => {
+      press = pointerPress(inbox());
+    });
+    press.release();
+    pointerPress(inbox()).release();
+    expect(onInbox).toHaveBeenCalledTimes(2);
+    await settle();
+    expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger");
+    pointerPress(inbox()).release();
+    expect(onInbox).toHaveBeenCalledTimes(3);
   });
 
   it("leaves no listener behind when the button unmounts during a press", async () => {
