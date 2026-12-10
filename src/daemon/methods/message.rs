@@ -2177,8 +2177,10 @@ async fn mutate_with<E: OpExecutor>(
     let resource = format!("message:{name}/{}/{}", row.mailbox, row.uid);
     // The server folder behind each store key from the account's catalogue
     // (#0141), so a discovered folder and a role found on the server resolve
-    // as a configured one does.
-    let catalogue = crate::catalogue::Catalogue::load(account);
+    // as a configured one does. Read on the store this request holds open,
+    // never borrowed from the read pool: a pool that stayed busy would leave
+    // the configured mailboxes alone to guess the folder the op names.
+    let catalogue = crate::catalogue::Catalogue::from_store(&store, account);
     let source_server = catalogue.server_for_key(&row.mailbox);
     // The commit checks the row is still where this read found it, so an op
     // never names a folder a refusal took the message out of (PERSO-249).
@@ -4527,6 +4529,37 @@ mod tests {
                 .map(|(method, _, prepares)| format!("{method} prepared {prepares}"))
                 .collect();
             assert!(prepared.is_empty(), "{prepared:?}");
+        }
+
+        /// A mutation names the server folder its message sits in from the
+        /// catalogue on the store it writes through: a read pool that stayed
+        /// busy cannot turn a folder found on the server into the configured
+        /// name, which would queue a flag change (or a MOVE) on a folder that
+        /// does not exist. Mark-read, because a move already fails earlier on
+        /// a busy pool, at its destination.
+        #[tokio::test]
+        async fn a_mutation_names_the_catalogues_folder_while_the_pool_is_busy() {
+            let daemon = seeded();
+            let id = daemon.fx.ingest_plain("archive", 1, "Kept");
+            super::super::super::pooled::list_archives(&daemon.fx.store);
+
+            let _busy = super::super::super::pooled::busy(daemon.fx.store.path());
+            let mut params = by_row(id);
+            params["read"] = json!(true);
+            params["settle"] = json!(false);
+            daemon.call(Kind::SetRead, params, no_server).await.unwrap();
+
+            let payload: String = daemon
+                .fx
+                .store
+                .conn()
+                .query_row(
+                    "SELECT payload FROM pending_ops ORDER BY id DESC LIMIT 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(payload.contains("\"Archives\""), "{payload}");
         }
 
         /// PERSO-241 through the daemon: the TUI stars a message
