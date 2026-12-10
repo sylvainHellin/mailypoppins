@@ -10,7 +10,7 @@ All notable changes to this project are documented in this file.
 - While the pool stays busy, `message.fetch` and the server copy of a search hit (its `.eml` export and forward) fail with an error naming the account instead of using a folder guessed from the configured mailboxes, and a move, flag or post-send flag reads its server folder on the store it writes to, at one more prepare per mutation (63).
 
 ### Fixed
-- A new body or attachment file is durable before its message row commits: after the rename that puts the file in place, the blob store fsyncs the folder that holds it, and the parent of each fan-out folder on its path that was created and not yet synced into that parent, by this write or by another one still on its way, from the parallel write workers. A power cut right after a sync could leave a committed row pointing at a missing file. A blob already stored and a read cost nothing more.
+- A new body or attachment file is durable before its message row commits: after the rename that puts the file in place, the blob store fsyncs the folder that holds it, and the parent of each fan-out folder on its path that was created and not yet synced into that parent, by this write or by another one still on its way, from the parallel write workers. A power cut right after a sync could leave a committed row pointing at a missing file. A blob already stored costs a folder sync only when a folder on its path is still owed one, and a read costs nothing more.
 
 ## [0.13.0] - 2026-12-10
 
