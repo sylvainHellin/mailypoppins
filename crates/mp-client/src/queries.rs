@@ -70,8 +70,9 @@ use mp_protocol::calendar::{
 use mp_protocol::draft::{DraftListing, DraftLocation};
 use mp_protocol::events::{KIND_INVALIDATE, KIND_REMOVE};
 use mp_protocol::listing::{
-    ConversationListing, MessageListRow, MessageListing, SearchOrder, ThreadListing,
-    METHOD_MESSAGE_LIST_CONVERSATIONS,
+    ConversationListing, MessageListRow, MessageListWindow, MessageListWindowParams,
+    MessageListing, SearchOrder, ThreadListing, METHOD_MESSAGE_LIST_CONVERSATIONS,
+    METHOD_MESSAGE_LIST_WINDOW,
 };
 use mp_protocol::reminder::{
     CalendarReminder, CalendarRemindersParams, CalendarRemindersResult, ReminderSnoozed,
@@ -207,6 +208,15 @@ pub fn draft_list_request(account: &str) -> (&'static str, Value) {
 /// through [`Queries::list_stream`].
 pub fn list_messages(q: &dyn Queries, account: &str, mailbox: &str) -> Result<Vec<MessageListRow>> {
     Ok(q.list_stream(account, mailbox)?.messages)
+}
+
+/// A window of one mailbox's rows around an anchor, through
+/// `message.list_window`: lean rows, the mailbox's total and the window's
+/// position. A row's selector is the answer's `selector_prefix` joined to the
+/// row's `key`, and nothing else.
+pub fn list_window(q: &dyn Queries, params: &MessageListWindowParams) -> Result<MessageListWindow> {
+    let answer = q.call(METHOD_MESSAGE_LIST_WINDOW, serde_json::to_value(params)?)?;
+    Ok(serde_json::from_value(answer)?)
 }
 
 /// One account's drafts, through `draft.list`.
@@ -825,6 +835,34 @@ mod tests {
         assert_eq!(
             rows[1].selector,
             "mp://work/inbox/Invoice-2025-114@example.com"
+        );
+    }
+
+    /// The window call asks with the committed request and decodes the
+    /// committed answer, whose keys join into selectors.
+    #[test]
+    fn list_window_asks_and_decodes_the_committed_fixtures() {
+        let request: Value = serde_json::from_str(include_str!(
+            "../../mp-protocol/fixtures/message.list_window.request.json"
+        ))
+        .unwrap();
+        let params: MessageListWindowParams =
+            serde_json::from_value(request["params"].clone()).unwrap();
+        let door = Canned::new(fixture_result(include_str!(
+            "../../mp-protocol/fixtures/message.list_window.response.json"
+        )));
+        let window = list_window(&door, &params).expect("a window");
+        assert_eq!(
+            door.seen.borrow()[0],
+            (
+                METHOD_MESSAGE_LIST_WINDOW.to_string(),
+                request["params"].clone()
+            )
+        );
+        assert_eq!(window.rows[0].id, 3141);
+        assert_eq!(
+            format!("{}{}", window.selector_prefix, window.rows[0].key),
+            "mp://work/inbox/Bericht@example.com"
         );
     }
 
