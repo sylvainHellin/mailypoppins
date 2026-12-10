@@ -329,7 +329,7 @@ Drafts are listed here and refused by `message.list`, exactly as the sidebar lis
 `total` is every message the mailbox holds, the count the sidebar shows, with the Drafts row counted from the draft index because drafts are not message rows.
 `unread` is how many of them the server has not flagged `\Seen`, and is `0` for Drafts, which have no read state.
 `badge` is what the sidebar prints beside the label, which is `total` in this build.
-Unlike the other two, `mailbox.list` opens the account's store twice, once for the grouped totals and once to count the rows without `\Seen`; it is a read either way and the second open is a cost rather than a contract, recorded in ticket #0121.
+`mailbox.list` opens the account's store once and reads every mailbox's `total` and `unread` in one grouped query; the Drafts row's total comes from the draft index instead.
 An unknown account is `account_unknown` and a configured account with no readable store is `account_not_ready`, the same two refusals `message.list` makes.
 
 `mailbox.list` also takes `"messages"?: {"limit": u32|null}` and, read only beside it, `"mailbox"?: str|null`: the request `mp list-messages` makes, answering in one round trip what took a `mailbox.list` and then a `message.list` per mailbox.

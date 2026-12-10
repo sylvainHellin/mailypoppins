@@ -154,6 +154,7 @@ Retired-instruction counts would hold under load, but `kernel.perf_event_paranoi
 
 [baseline.json](baseline.json) is the first of the three runs (2026-12-10, load average 26 rising to 43), whose time p50 is the middle one of the three runs more often than either other run's.
 Its times are p50 / p95 in milliseconds.
+It predates the CLI rows `list.count`, `drafts`, `notes` and `calendar`, which `compare.sh` lists as only in the newer file.
 
 At 5k:
 - `message.list` limit 20: 4.6 / 7.5 ms, 9.7 KB; limit 200: 7.4 / 11.6 ms, 96 KB.
