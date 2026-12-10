@@ -1173,14 +1173,16 @@ pub(crate) fn split_message_ids(value: &str) -> Vec<String> {
 /// `In-Reply-To` and `References` from the raw bytes.
 ///
 /// Read here rather than carried on [`FetchedEmail`] because only ingest needs
-/// them, and the second parse costs far less than widening a struct every
-/// fetch path and test constructs.
+/// them, and parsing the header block alone costs far less than widening a
+/// struct every fetch path and test constructs. The header block only: the
+/// fetch has already parsed the whole MIME tree once, and these two headers
+/// do not depend on it.
 fn threading_headers(raw: &[u8]) -> (Option<String>, Option<String>) {
     use mailparse::MailHeaderMap;
-    match mailparse::parse_mail(raw) {
-        Ok(parsed) => (
-            parsed.headers.get_first_value("In-Reply-To"),
-            parsed.headers.get_first_value("References"),
+    match mailparse::parse_headers(raw) {
+        Ok((headers, _)) => (
+            headers.get_first_value("In-Reply-To"),
+            headers.get_first_value("References"),
         ),
         Err(_) => (None, None),
     }

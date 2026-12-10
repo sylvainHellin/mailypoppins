@@ -473,3 +473,22 @@ fn the_rebind_lookup_answers_what_the_walking_one_answered() {
         "the stores hold copies on both sides of zero: {several_copies_mixed_signs}"
     );
 }
+
+/// The threading headers are read from the message's header block alone,
+/// whatever its body holds: they no longer depend on a parse of the whole
+/// MIME tree, which a part whose headers do not parse fails.
+#[test]
+fn threading_headers_are_read_past_a_malformed_part() {
+    let raw = b"Message-ID: <child@x>\r\nIn-Reply-To: <parent@x>\r\n\
+                References: <root@x> <parent@x>\r\n\
+                Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+                --b\r\n a part header that starts with a space\r\n\r\nbody\r\n--b--\r\n";
+    assert!(mailparse::parse_mail(raw).is_err(), "the part is malformed");
+    assert_eq!(
+        threading_headers(raw),
+        (
+            Some("<parent@x>".to_string()),
+            Some("<root@x> <parent@x>".to_string())
+        )
+    );
+}
