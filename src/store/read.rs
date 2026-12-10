@@ -864,11 +864,12 @@ pub fn twins_of<'r>(
     let mut asked: HashSet<(&str, &str)> = HashSet::new();
     let mut stmt = store.conn().prepare_cached(TWINS_SQL)?;
     for row in rows {
-        if !asked.insert((&row.mailbox, &row.message_id)) {
+        let key = crate::selector::message_key(&row.message_id);
+        if !asked.insert((&row.mailbox, key)) {
             continue;
         }
         let shared: bool = stmt
-            .query_row((&row.message_id, account, &row.mailbox), |r| r.get(0))
+            .query_row((key, account, &row.mailbox), |r| r.get(0))
             .with_context(|| format!("counting the copies of {}", row.message_id))?;
         if shared {
             twins.insert(&row.mailbox, &row.message_id);
@@ -878,7 +879,9 @@ pub fn twins_of<'r>(
 }
 
 /// Whether a mailbox holds more than one row under a `Message-ID`: the probe of
-/// [`twins_of`].
+/// [`twins_of`]. `?1` is the identifier without angle brackets, and a row
+/// counts whichever of the two forms it stores, since ingest keeps the header
+/// verbatim and two copies of one message can differ there (PERSO-247).
 ///
 /// Pinned to `messages_message_id`: left to itself, SQLite takes
 /// `messages_list` for the two equalities on `account` and `mailbox`, which
@@ -886,7 +889,7 @@ pub fn twins_of<'r>(
 /// mailbox take minutes, where the `Message-ID` lookup answers from a row or
 /// two. `INDEXED BY` fails at prepare time rather than fall back.
 const TWINS_SQL: &str = "SELECT COUNT(*) > 1 FROM messages INDEXED BY messages_message_id \
-     WHERE message_id = ?1 AND account = ?2 AND mailbox = ?3";
+     WHERE message_id IN (?1, '<' || ?1 || '>') AND account = ?2 AND mailbox = ?3";
 
 /// The `In-Reply-To` and `References` header values one message carried, as
 /// ingest stored them, or `None` when the account holds no row for it

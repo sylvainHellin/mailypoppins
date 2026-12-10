@@ -1924,6 +1924,25 @@ mod tests {
         assert_eq!(held["selector"], format!("mp://acct/inbox/twice@x/{uid}"));
     }
 
+    /// PERSO-247: the held row is answered by its own copy's selector when
+    /// its twin stores the `Message-ID` without angle brackets.
+    #[test]
+    fn a_held_row_beside_a_twin_stored_without_brackets_is_answered_by_its_own_copy() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let store = Store::open(crate::config::store_path("acct")).unwrap();
+        twins(&store, &BlobStore::for_account("acct"), "acct");
+        store
+            .conn()
+            .execute(
+                "UPDATE messages SET message_id = 'twice@x' WHERE uid = 2",
+                [],
+            )
+            .unwrap();
+        let held = held_row("acct", "<twice@x>").unwrap().expect("held");
+        assert_eq!(held["uid"], 1);
+        assert_eq!(held["selector"], "mp://acct/inbox/twice@x/1");
+    }
+
     /// PERSO-340: a fetch that lands on a copy whose mailbox holds a second
     /// one answers that copy's selector, UID included.
     #[test]

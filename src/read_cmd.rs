@@ -1060,6 +1060,45 @@ mod tests {
             .unwrap()
     }
 
+    /// PERSO-247: `mp show` of a copy whose mailbox holds a twin prints the
+    /// copy's own UID selector, also when one copy stores its Message-ID with
+    /// angle brackets and the other without.
+    #[test]
+    fn show_names_its_own_copy_beside_a_twin_stored_without_brackets() {
+        let fx = fixture();
+        let e = email("twice", "body\n");
+        let bracketed = ingest(&fx, "inbox", 1, &e);
+        let bare = crate::ingest::ingest_twin(
+            &fx.store,
+            &fx.blobs,
+            &IngestInput {
+                account: "acct",
+                mailbox: "inbox",
+                uid: 2,
+                email: &e,
+                raw: None,
+            },
+        );
+        fx.store
+            .conn()
+            .execute(
+                "UPDATE messages SET message_id = 'twice@example.com' WHERE id = ?1",
+                [bare],
+            )
+            .unwrap();
+        let bare = read::find_by_id(&fx.store, bare).unwrap().unwrap();
+
+        for (row, uid) in [(&bracketed, 1), (&bare, 2)] {
+            let shown = shown_message(&fx.store, &fx.blobs, "acct", row);
+            assert_eq!(
+                shown.selector,
+                format!("mp://acct/inbox/twice@example.com/{uid}"),
+                "the copy stored as {}",
+                row.message_id
+            );
+        }
+    }
+
     /// The WZT shape (PERSO-165): a real PDF and an Outlook signature logo.
     /// `mp show` lists the PDF under "Attachments" and the logo under
     /// "Inline images" after it; the JSON keeps the stored order with the
