@@ -537,7 +537,7 @@ fn calendar_colour(app: &App, event: &CalendarEvent) -> Color {
         .unwrap_or(theme::active().accent)
 }
 
-fn parse_hex(raw: &str) -> Option<Color> {
+pub(super) fn parse_hex(raw: &str) -> Option<Color> {
     let hex = raw.strip_prefix('#')?;
     if hex.len() != 6 {
         return None;

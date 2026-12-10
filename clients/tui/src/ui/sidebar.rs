@@ -298,11 +298,105 @@ pub(super) fn render_sidebar(app: &App, frame: &mut Frame, area: Rect) {
         ..inner
     };
     frame.render_widget(Paragraph::new(lines), below);
+
+    // Today's timed events at the foot of the card (PERSO-429), in the rows
+    // the mailboxes, the notes and the alerts leave: the first section to
+    // give way.
+    let room = inner
+        .height
+        .saturating_sub(drawn)
+        .saturating_sub(alert_rows(app));
+    draw_today(app, frame.buffer_mut(), inner, room);
 }
 
 /// The rows the agent notes take: a blank row, the heading and one row per
 /// note state.
 const NOTES_ROWS: u16 = 5;
+
+/// The fewest rows today's agenda is drawn in: a blank row, the heading and
+/// one event.
+const TODAY_MIN_ROWS: u16 = 3;
+
+/// A section's heading at `y` from `x`: `label` in `text_faint`, then a
+/// `border` rule to `right`.
+fn draw_heading(buf: &mut Buffer, x: u16, y: u16, right: u16, label: &str) {
+    let theme = theme::active();
+    let (after, _) = buf.set_stringn(
+        x,
+        y,
+        label,
+        usize::from(right.saturating_sub(x)),
+        Style::default().fg(theme.text_faint),
+    );
+    if after + 1 < right {
+        buf.set_string(
+            after + 1,
+            y,
+            "\u{2500}".repeat(usize::from(right - after - 1)),
+            Style::default().fg(theme.border),
+        );
+    }
+}
+
+/// Today's agenda against the bottom of `inner`, in at most the `room` rows
+/// above it, as the cards design draws it: the `today` heading, then one
+/// row per timed event, a `▎` in its calendar's colour, its `HH:MM` in
+/// `text_faint` and its title `text_muted`, struck through when cancelled.
+/// Too many events for the rows: the last row says how many more, in
+/// `text_faint`; a single row holds the first event alone. No room for a
+/// blank row, the heading and one event, or no event: nothing. No row is a
+/// mailbox, so the cursor never stops on one.
+fn draw_today(app: &App, buf: &mut Buffer, inner: Rect, room: u16) {
+    let events = app.today_events();
+    let Some((_, day)) = &app.today.read_for else {
+        return;
+    };
+    if events.is_empty() || room < TODAY_MIN_ROWS {
+        return;
+    }
+    let theme = theme::active();
+    let slots = usize::from(room - 2);
+    let (shown, more) = if events.len() <= slots {
+        (events.len(), 0)
+    } else if slots == 1 {
+        (1, 0)
+    } else {
+        (slots - 1, events.len() - (slots - 1))
+    };
+    let rows = (shown + usize::from(more > 0)) as u16;
+    let right = inner.right();
+    let heading_y = inner.bottom() - rows - 1;
+    draw_heading(buf, inner.x, heading_y, right, "today");
+    let faint = Style::default().fg(theme.text_faint);
+    let title_x = inner.x + 7;
+    let room = usize::from(right.saturating_sub(title_x));
+    for (y, event) in (heading_y + 1..).zip(&events[..shown]) {
+        let colour = app
+            .today
+            .calendars
+            .iter()
+            .find(|c| c.id == event.calendar)
+            .and_then(|c| c.color.as_deref())
+            .and_then(super::calendar::parse_hex)
+            .unwrap_or(theme.accent);
+        buf.set_string(inner.x, y, "\u{258e}", Style::default().fg(colour));
+        let mut text = Style::default().fg(theme.text_muted);
+        let mut clock = faint;
+        if event.cancelled {
+            text = text.add_modifier(Modifier::CROSSED_OUT);
+            clock = clock.add_modifier(Modifier::CROSSED_OUT);
+        }
+        let start = crate::app::day_part(event, *day, app.calendar_view.zone)
+            .map(|part| part.start_clock())
+            .unwrap_or_default();
+        buf.set_stringn(inner.x + 1, y, start, 5, clock);
+        buf.set_stringn(title_x, y, truncate(&event.summary, room), room, text);
+    }
+    if more > 0 {
+        let y = heading_y + 1 + shown as u16;
+        buf.set_stringn(title_x, y, format!("+{more} more"), room, faint);
+    }
+}
 
 /// The agent notes in `area`, [`NOTES_ROWS`] rows of the card's content
 /// columns, as the cards design draws them: after a blank row the heading in
@@ -315,21 +409,7 @@ fn draw_agent_notes(buf: &mut Buffer, area: Rect, counts: NoteCounts) {
     let width = usize::from(area.width);
     let right = area.right();
     let heading_y = area.y + 1;
-    let (after, _) = buf.set_stringn(
-        area.x,
-        heading_y,
-        "agent notes",
-        width,
-        Style::default().fg(theme.text_faint),
-    );
-    if after + 1 < right {
-        buf.set_string(
-            after + 1,
-            heading_y,
-            "\u{2500}".repeat(usize::from(right - after - 1)),
-            Style::default().fg(theme.border),
-        );
-    }
+    draw_heading(buf, area.x, heading_y, right, "agent notes");
     let muted = Style::default().fg(theme.text_muted);
     let rows = [
         (glyphs::NOTE_OPEN.rich, "open", counts.open),
@@ -1174,5 +1254,207 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('7')));
         assert_eq!(app.sidebar_index, 4, "no seventh mailbox to jump to");
         assert_eq!(app.focus, Focus::Sidebar);
+    }
+
+    // -----------------------------------------------------------------------
+    // Today's agenda (PERSO-429)
+    // -----------------------------------------------------------------------
+
+    use crate::ui::golden_frames::{calendar_event, timed};
+    use mp_protocol::calendar::{CalendarEvent, CalendarEventTime, CalendarInfo};
+
+    /// The calendar `cal` of `perso`, coloured `#3A8DDE`.
+    fn blue_calendar() -> CalendarInfo {
+        CalendarInfo {
+            account: "perso".into(),
+            id: "cal".into(),
+            name: "Family".into(),
+            color: Some("#3A8DDE".into()),
+            is_default: true,
+            can_edit: true,
+            visible: true,
+            backend: "graph".into(),
+            features: Vec::new(),
+        }
+    }
+
+    /// `app` in Europe/Berlin holding `events` as read for `perso` on
+    /// Thursday 2026-12-10.
+    fn with_today(mut app: App, events: Vec<CalendarEvent>) -> App {
+        app.account_config.name = "perso".to_string();
+        app.calendar_view.zone = "Europe/Berlin".parse().unwrap();
+        app.land_today(
+            "perso",
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+            events,
+            vec![blue_calendar()],
+        );
+        app
+    }
+
+    /// A timed event of `cal` on the Thursday from `hour` (UTC, an hour
+    /// behind Berlin) for half an hour.
+    fn at_hour(id: &str, summary: &str, hour: u32) -> CalendarEvent {
+        calendar_event(
+            "perso",
+            "cal",
+            id,
+            summary,
+            timed(
+                &format!("2026-12-10T{hour:02}:00:00Z"),
+                &format!("2026-12-10T{hour:02}:30:00Z"),
+            ),
+        )
+    }
+
+    /// Three timed events of the day and an all-day one.
+    fn three_and_all_day() -> Vec<CalendarEvent> {
+        vec![
+            at_hour("e3", "Chalk pictures", 13),
+            at_hour("e1", "Q3 ledger with George and the auditors", 9),
+            calendar_event(
+                "perso",
+                "cal",
+                "all",
+                "Fair day",
+                CalendarEventTime::AllDay {
+                    start: "2026-12-10".into(),
+                    end: "2026-12-11".into(),
+                },
+            ),
+            at_hour("e2", "Chimney sweep", 10),
+        ]
+    }
+
+    /// At the foot of the card, after a blank row: the `today` heading in
+    /// `text_faint` with a `border` rule, then one row per timed event in
+    /// start order, a `▎` in its calendar's colour, its Berlin `HH:MM` in
+    /// `text_faint` and its title `text_muted`, cut with an ellipsis. The
+    /// all-day event has no row.
+    #[test]
+    fn todays_timed_events_close_the_mail_card() {
+        let theme = theme::active();
+        // 30 x 14: the five mailboxes on rows 2 to 6, the agenda on 7 to 11.
+        let buffer = render_buffer(&with_today(mailboxes_app(), three_and_all_day()), 30, 14);
+        assert_eq!(row_text(&buffer, 7).trim_matches(['\u{2502}', ' ']), "");
+        assert!(row_text(&buffer, 8).contains("today \u{2500}"));
+        assert_eq!(buffer[(2, 8)].symbol(), "t");
+        assert_eq!(buffer[(2, 8)].fg, theme.text_faint, "the heading");
+        assert_eq!(buffer[(8, 8)].fg, theme.border, "the rule");
+        assert_eq!(buffer[(27, 8)].symbol(), "\u{2500}", "to the padding");
+        for (y, clock, title) in [
+            (9, "10:00", "Q3 ledger with Geo\u{2026}"),
+            (10, "11:00", "Chimney sweep"),
+            (11, "14:00", "Chalk pictures"),
+        ] {
+            let row = row_text(&buffer, y);
+            assert_eq!(buffer[(2, y)].symbol(), "\u{258e}", "{row}");
+            assert_eq!(buffer[(2, y)].fg, Color::Rgb(0x3A, 0x8D, 0xDE), "{row}");
+            assert!(row.contains(&format!("\u{258e}{clock} {title}")), "{row}");
+            assert_eq!(buffer[(3, y)].fg, theme.text_faint, "{row}");
+            assert_eq!(buffer[(9, y)].fg, theme.text_muted, "{row}");
+        }
+        assert!(!row_text(&buffer, 12).contains("Fair"));
+        let shown = render(&with_today(mailboxes_app(), three_and_all_day()), 30, 14);
+        assert!(!shown.contains("Fair day"), "{shown}");
+    }
+
+    /// A taller card keeps the agenda against its bottom, the rows between
+    /// the mailboxes and the heading empty.
+    #[test]
+    fn the_agenda_stands_at_the_foot_of_a_tall_card() {
+        let buffer = render_buffer(&with_today(mailboxes_app(), three_and_all_day()), 30, 18);
+        assert!(row_text(&buffer, 12).contains("today \u{2500}"));
+        assert!(row_text(&buffer, 15).contains("14:00 Chalk pictures"));
+        for y in 7..12 {
+            assert_eq!(
+                row_text(&buffer, y).trim_matches(['\u{2502}', ' ']),
+                "",
+                "{y}"
+            );
+        }
+    }
+
+    /// Five events and room for three rows: two events, then `+3 more` in
+    /// `text_faint` on the last row.
+    #[test]
+    fn an_agenda_cut_short_says_how_many_more() {
+        let theme = theme::active();
+        let events = (0..5)
+            .map(|i| at_hour(&format!("e{i}"), &format!("Errand {i}"), 8 + i))
+            .collect();
+        let buffer = render_buffer(&with_today(mailboxes_app(), events), 30, 14);
+        assert!(row_text(&buffer, 9).contains("09:00 Errand 0"));
+        assert!(row_text(&buffer, 10).contains("10:00 Errand 1"));
+        let last = row_text(&buffer, 11);
+        assert!(last.contains("+3 more"), "{last}");
+        assert!(!last.contains("Errand"), "{last}");
+        let x = (0..30)
+            .find(|&x| buffer[(x, 11)].symbol() == "+")
+            .expect("the count");
+        assert_eq!(buffer[(x, 11)].fg, theme.text_faint);
+    }
+
+    /// No timed event today, or none read, draws no section.
+    #[test]
+    fn a_day_without_timed_events_draws_no_agenda() {
+        let all_day: Vec<CalendarEvent> = three_and_all_day()
+            .into_iter()
+            .filter(|event| event.id == "all")
+            .collect();
+        let shown = render(&with_today(mailboxes_app(), all_day), 30, 14);
+        assert!(!shown.contains("today"), "{shown}");
+        let shown = render(&mailboxes_app(), 30, 14);
+        assert!(!shown.contains("today"), "{shown}");
+    }
+
+    /// Events read for another account are not this one's.
+    #[test]
+    fn the_agenda_belongs_to_the_account_it_was_read_for() {
+        let mut app = with_today(mailboxes_app(), three_and_all_day());
+        app.account_config.name = "work".to_string();
+        let shown = render(&app, 30, 14);
+        assert!(!shown.contains("today"), "{shown}");
+    }
+
+    /// The agenda gives way first: a card with room for the notes but not
+    /// for both keeps the notes whole; with three rows more it adds the
+    /// heading and one event, never the heading alone.
+    #[test]
+    fn the_agenda_gives_way_before_the_agent_notes() {
+        let app = with_today(noted_app(), three_and_all_day());
+        let shown = render(&app, 30, 14);
+        assert!(shown.contains("handed off"), "{shown}");
+        assert!(!shown.contains("today"), "{shown}");
+        let shown = render(&app, 30, 16);
+        assert!(shown.contains("done"), "{shown}");
+        assert!(!shown.contains("today"), "the heading alone: {shown}");
+        let buffer = render_buffer(&app, 30, 17);
+        assert!(row_text(&buffer, 11).contains("done"));
+        assert!(row_text(&buffer, 13).contains("today \u{2500}"));
+        assert!(row_text(&buffer, 14).contains("10:00 Q3 ledger"));
+    }
+
+    /// The agenda rows are not mailboxes: `j` stops on the last mailbox and
+    /// no agenda row is ever drawn as the cursor.
+    #[test]
+    fn the_cursor_never_lands_on_an_agenda_row() {
+        use crate::glyphs;
+        use crossterm::event::{KeyCode, KeyEvent};
+        let theme = theme::active();
+        let mut app = with_today(mailboxes_app(), three_and_all_day());
+        app.focus = Focus::Sidebar;
+        for _ in 0..8 {
+            app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        }
+        assert_eq!(app.sidebar_index, 4, "the last mailbox");
+        let buffer = render_buffer(&app, 30, 14);
+        assert_eq!(buffer[(1, 6)].symbol(), glyphs::CURSOR_BAR.rich);
+        for y in 7..=11 {
+            assert_ne!(buffer[(1, y)].symbol(), glyphs::CURSOR_BAR.rich, "{y}");
+            assert_ne!(buffer[(4, y)].bg, theme.surface, "{y}");
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Char('8')));
+        assert_eq!(app.sidebar_index, 4, "no eighth mailbox to jump to");
     }
 }

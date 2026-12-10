@@ -33,6 +33,8 @@ pub mod session;
 #[cfg(test)]
 mod sync_cancel_tests;
 pub mod theme;
+#[cfg(test)]
+mod today_tests;
 pub mod ui;
 
 use std::io;
@@ -257,6 +259,13 @@ fn run_loop(
             let _draw_span = mp_core::timing::TimingSpan::new("tui_draw");
             terminal.draw(|frame| ui::view(&mut app, frame))?;
             dirty = false;
+        }
+
+        // The sidebar's today agenda (PERSO-429) reads its day once a frame
+        // is on the screen, never before the first, and again on the first
+        // pass after the local date or the active account moved.
+        if app.refresh_today_if_due() {
+            dirty = true;
         }
 
         // A preview read on its way is waited for in short steps, so its

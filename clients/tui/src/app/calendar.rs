@@ -202,7 +202,7 @@ pub fn calendar_entries(
 }
 
 /// The `calendar.view` parameters of the days `first` to `last` in `zone`.
-fn view_params(first: NaiveDate, last: NaiveDate, zone: Tz) -> CalendarViewParams {
+pub(super) fn view_params(first: NaiveDate, last: NaiveDate, zone: Tz) -> CalendarViewParams {
     let start = day_start(zone, first).with_timezone(&zone);
     let end = day_start(zone, last + Days::new(1)).with_timezone(&zone);
     CalendarViewParams {
@@ -293,6 +293,7 @@ impl App {
             self.refresh_credentials(index);
         }
         self.rebuild_calendar_if_loaded();
+        self.reread_today_if_read();
         if matches!(self.overlay, Overlay::Calendars(_)) {
             let calendars = self.calendar_view.calendars.clone();
             if let Overlay::Calendars(overlay) = &mut self.overlay {

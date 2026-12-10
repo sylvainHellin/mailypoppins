@@ -9,6 +9,7 @@ mod keys;
 mod notes;
 mod reminders;
 mod tier;
+mod today;
 mod types;
 
 pub use availability::{Availability, FreeBusyKey, AVAILABILITY_DEBOUNCE, AVAILABILITY_INTERVAL};
@@ -30,6 +31,7 @@ pub use notes::{
 };
 pub use reminders::SNOOZE_MINUTES;
 pub use tier::{width_tier, Tier, MEDIUM_MIN_WIDTH, WIDE_MIN_WIDTH};
+pub use today::TodayAgenda;
 pub use types::*;
 
 use std::collections::{HashSet, VecDeque};
@@ -185,6 +187,9 @@ pub struct App {
     /// bootstrap and from each `note.changed`. Kept for every account, so
     /// an account switch shows the new account's counts with no daemon call.
     pub note_tally: std::collections::HashMap<String, NoteCounts>,
+    /// The active account's timed events of today, for the sidebar's today
+    /// agenda (PERSO-429), see [`TodayAgenda`].
+    pub today: TodayAgenda,
     pub archive_server_name: String,
     pub drafts_dir: Option<PathBuf>,
     pub account_config: mp_core::config::AccountConfig,
@@ -506,6 +511,7 @@ impl App {
             preview_note: PreviewNote::default(),
             notes_epoch: 0,
             note_tally: std::collections::HashMap::new(),
+            today: TodayAgenda::default(),
             archive_server_name: "Archive".to_string(),
             drafts_dir: None,
             account_config: mp_core::config::AccountConfig::default(),
@@ -607,6 +613,7 @@ impl App {
             preview_note: PreviewNote::default(),
             notes_epoch: 0,
             note_tally: std::collections::HashMap::new(),
+            today: TodayAgenda::default(),
             archive_server_name: "Archive".to_string(),
             drafts_dir: None,
             account_config: mp_core::config::AccountConfig::default(),

@@ -11,10 +11,11 @@ use std::sync::Arc;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
-use super::golden_frames::{email, mailbox, render_buffer};
+use super::golden_frames::{calendar_event, email, mailbox, render_buffer, timed};
 use crate::app::{AccountState, App, MailboxKind, NoteCounts};
 use mp_core::sync_health::SyncHealth;
 use mp_protocol::attachment::MessageAttachment;
+use mp_protocol::calendar::CalendarInfo;
 
 const WIDTH: u16 = 190;
 const HEIGHT: u16 = 50;
@@ -177,8 +178,68 @@ fn demo_app() -> App {
             done: 2,
         },
     );
+    // Today's timed events the sidebar closes on, as the mockup's fixture
+    // has them, on whatever day the frame is drawn.
+    let zone = app.calendar_view.zone;
+    let day = crate::app::calendar_now().with_timezone(&zone).date_naive();
+    let at = |hour, minute| {
+        day.and_hms_opt(hour, minute, 0)
+            .and_then(|time| time.and_local_timezone(zone).single())
+            .expect("a daytime hour exists once")
+            .to_rfc3339()
+    };
+    let events = [
+        (
+            "household",
+            "ledger",
+            "Q3 ledger with George",
+            (10, 0),
+            (11, 0),
+        ),
+        ("household", "sweep", "Chimney sweep", (10, 30), (12, 0)),
+        (
+            "nursery",
+            "chalk",
+            "Chalk pictures with Bert",
+            (14, 0),
+            (15, 0),
+        ),
+    ]
+    .map(|(calendar, id, title, start, end)| {
+        calendar_event(
+            "poppins",
+            calendar,
+            id,
+            title,
+            timed(&at(start.0, start.1), &at(end.0, end.1)),
+        )
+    });
+    app.land_today(
+        "poppins",
+        day,
+        events.to_vec(),
+        vec![
+            calendar_info("household", "Banks household", "#D7A2E8"),
+            calendar_info("nursery", "Nursery", "#6DB6DA"),
+        ],
+    );
     app.set_status("Synced poppins: 2 new".to_string());
     app
+}
+
+/// A calendar of the account `poppins` in its colour.
+fn calendar_info(id: &str, name: &str, color: &str) -> CalendarInfo {
+    CalendarInfo {
+        account: "poppins".to_string(),
+        id: id.to_string(),
+        name: name.to_string(),
+        color: Some(color.to_string()),
+        is_default: id == "household",
+        can_edit: true,
+        visible: true,
+        backend: "graph".to_string(),
+        features: Vec::new(),
+    }
 }
 
 /// A listed attachment, not an inline image.
