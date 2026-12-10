@@ -599,12 +599,15 @@ fn level_exists(level: &Path) -> bool {
     level.is_dir()
 }
 
-/// Create the blob directory `dir`, whose missing levels are `created`.
+/// Create the blob directory `dir`, whose missing levels are `created`; only
+/// a test's hold reads them.
 fn create_levels(dir: &Path, created: &[&Path]) -> Result<()> {
     crate::config::create_private_dir_all(dir)
         .with_context(|| format!("creating blob directory {}", dir.display()))?;
     #[cfg(test)]
     durability::reached(durability::Stage::Created, created);
+    #[cfg(not(test))]
+    let _ = created;
     Ok(())
 }
 
