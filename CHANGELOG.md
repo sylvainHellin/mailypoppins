@@ -203,6 +203,7 @@ All notable changes to this project are documented in this file.
 - A move, flag, delete, post-send flag, body chunk, re-thread, catalogue probe, or drafts/notes folder command cut off mid-answer no longer hands its connection back to the pool, and the drafts folder selects itself again on the fresh connection that replaces it (PERSO-415).
 - The reader strips a sender's CSP meta tag whatever the order, quoting or case of its attributes (PERSO-412).
 - Test runs keep every home lookup, `~` expansions included, in a sandbox of their own that a later run prunes only once it is a day idle, and the calendar tests no longer fail around midnight (PERSO-410, PERSO-411).
+- A first or full sync of a large mailbox no longer slows down as the mailbox fills: storing a new message read every message already in its mailbox and its account, and now reads only the copies that share its Message-ID.
 - A move into a folder the server no longer has rolls back at its first refusal, and the account's health check names each configured folder the server does not list (PERSO-390).
 - A sync pass on a silent server stops at the first silence, and a listing cut off mid-command never returns its connection to the pool (PERSO-396).
 - An unsolicited FETCH is neither a server-search hit nor the drafts mirror's answer (PERSO-364).
