@@ -992,6 +992,184 @@ fn drafts_and_copies() -> (Vec<String>, Vec<(String, String)>) {
     (active, copies)
 }
 
+/// Queue every owed push and drain the queue against `folder`.
+fn drained(fx: &Fixture, folder: &mut FakeFolder) {
+    push::enqueue_owed(&fx.store, &fx.account).unwrap();
+    let mut exec = FakeExecutor {
+        folder,
+        account: fx.account.clone(),
+        email: EmailSettings::default(),
+    };
+    let result = block_on(pending_ops::drain(
+        &fx.store,
+        &BlobStore::for_account("tum"),
+        "tum",
+        &mut exec,
+        crate::outbox::unix_now(),
+    ))
+    .unwrap();
+    assert_eq!((result.failed, result.still_open), (0, 0), "{result:?}");
+}
+
+/// The bodies of the files `drafts/.retired/` holds.
+fn retired_texts() -> Vec<String> {
+    let dir = crate::config::drafts_dir("tum").join(crate::draft::RETIRED_DIR);
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Keeping the local text of a conflict by hand (PERSO-395) makes the
+/// conflict copy the draft under the original's name, retires the original,
+/// and the next drain replaces the server copy with the local text: one draft,
+/// one copy, nothing left to reconcile.
+#[test]
+fn resolving_a_conflict_for_the_local_text_makes_the_copy_the_draft_on_the_server() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+
+    let resolved = resolve::resolve(&fx.store, &fx.account, &copy_id, resolve::Keep::Local)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        resolved,
+        resolve::Resolved {
+            id: copy_id.clone(),
+            path: path.clone(),
+            dropped: "d1".to_string(),
+        }
+    );
+    assert!(!copy_path.exists());
+    assert_promoted(&path, &copy_id);
+    assert_eq!(drafts_and_copies(), (vec![copy_id.clone()], vec![]));
+    assert!(fx.row("d1").is_none(), "the original's row goes with it");
+    assert!(
+        retired_texts()
+            .iter()
+            .any(|text| text.contains("Server text")),
+        "the server's text is kept in .retired"
+    );
+
+    drained(&fx, &mut folder);
+    assert_eq!(folder.live().len(), 1);
+    let raw = String::from_utf8_lossy(&folder.live()[0].raw).into_owned();
+    assert!(raw.contains("Local text") && !raw.contains("Server text"));
+    let report = reconciled(&fx, &mut folder);
+    assert_eq!(report, ReconcileReport::default());
+    assert_eq!(drafts_and_copies(), (vec![copy_id], vec![]));
+}
+
+/// Keeping the server's text of a conflict by hand (PERSO-395) retires the
+/// conflict copy and leaves the draft and its server copy as they are.
+#[test]
+fn resolving_a_conflict_for_the_server_text_retires_the_copy() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    let before = std::fs::read(&path).unwrap();
+
+    let resolved = resolve::resolve(&fx.store, &fx.account, &copy_id, resolve::Keep::Server)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        resolved,
+        resolve::Resolved {
+            id: "d1".to_string(),
+            path: path.clone(),
+            dropped: copy_id.clone(),
+        }
+    );
+    assert!(!copy_path.exists());
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "the draft is untouched"
+    );
+    assert_eq!(drafts_and_copies(), (vec!["d1".to_string()], vec![]));
+    assert!(retired_texts()
+        .iter()
+        .any(|text| text.contains("Local text")));
+
+    drained(&fx, &mut folder);
+    assert_eq!(reconciled(&fx, &mut folder), ReconcileReport::default());
+    assert_eq!(folder.live().len(), 1);
+    assert!(String::from_utf8_lossy(&folder.live()[0].raw).contains("Server text"));
+    assert_eq!(drafts_and_copies(), (vec!["d1".to_string()], vec![]));
+}
+
+/// The draft a conflict copy was split from is in conflict too, as the
+/// Drafts list shows it: resolving it settles its one conflict copy, and a
+/// draft with two copies is refused with their selectors (PERSO-395).
+#[test]
+fn resolving_the_original_of_a_conflict_settles_its_one_copy() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    let second = fx.write(
+        "angebot.conflict-2",
+        "d-copy2",
+        "conflict_of: d1\n",
+        "Other",
+    );
+    let sel = |id: &str| crate::selector::Selector::for_draft("tum", id).to_string();
+    match resolve::resolve(&fx.store, &fx.account, "d1", resolve::Keep::Server) {
+        Err(resolve::ResolveError::Refused(why)) => {
+            assert!(
+                why.contains(&sel(&copy_id)) && why.contains(&sel("d-copy2")),
+                "{why}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(copy_path.exists() && second.exists());
+    std::fs::remove_file(&second).unwrap();
+
+    let resolved = resolve::resolve(&fx.store, &fx.account, "d1", resolve::Keep::Local)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        (resolved.id.as_str(), &resolved.path),
+        (copy_id.as_str(), &path)
+    );
+    assert!(!copy_path.exists());
+    assert_promoted(&path, &copy_id);
+}
+
+/// A resolve of a draft that is not in conflict is refused plainly and
+/// touches nothing, whichever side it asks for.
+#[test]
+fn resolving_a_draft_that_is_not_in_conflict_is_refused() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, _) = edited_on_both_sides(&fx, &mut folder);
+    let plain = fx.write("brief", "d2", "", "Plain");
+    let files = || {
+        [&path, &copy_path, &plain]
+            .map(|p| std::fs::read(p).unwrap())
+            .to_vec()
+    };
+    let before = files();
+    let sel = |id: &str| crate::selector::Selector::for_draft("tum", id).to_string();
+
+    for keep in [resolve::Keep::Local, resolve::Keep::Server] {
+        match resolve::resolve(&fx.store, &fx.account, "d2", keep) {
+            Err(resolve::ResolveError::Refused(why)) => {
+                assert_eq!(why, format!("{} is not in conflict", sel("d2")))
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            resolve::resolve(&fx.store, &fx.account, "nope", keep),
+            Err(resolve::ResolveError::NotFound)
+        ));
+    }
+    assert_eq!(files(), before);
+    assert!(retired_texts().is_empty());
+}
+
 /// The original a conflict copy was promoted over, retired because its copy
 /// went, comes back as a conflict copy of the promoted draft when another
 /// machine pushes it again (PERSO-395): one draft stays active, the text of
@@ -3541,6 +3719,112 @@ fn a_graph_returning_original_of_a_promoted_copy_comes_back_as_its_conflict_copy
     assert!(copies[0].1.contains("Pushed again"), "{copies:?}");
     assert_eq!(graph.drafts().len(), 1, "{:?}", graph.log);
     assert!(String::from_utf8_lossy(&graph.drafts()[0].raw).contains("Local text"));
+}
+
+/// Queue every owed push and drain the queue against `graph`.
+fn graph_drained(fx: &Fixture, graph: &mut FakeGraph) {
+    push::enqueue_owed(&fx.store, &fx.account).unwrap();
+    let mut exec = GraphExecutor {
+        graph,
+        account: fx.account.clone(),
+    };
+    let result = block_on(pending_ops::drain(
+        &fx.store,
+        &BlobStore::for_account("tum"),
+        "tum",
+        &mut exec,
+        crate::outbox::unix_now(),
+    ))
+    .unwrap();
+    assert_eq!((result.failed, result.still_open), (0, 0), "{result:?}");
+}
+
+/// The Graph draft `angebot` (`d1`) holding "Server text" on the server and
+/// its conflict copy `d-copy` holding "Local text": returns their paths.
+fn graph_conflict(fx: &Fixture, graph: &mut FakeGraph) -> (PathBuf, PathBuf) {
+    let path = fx.write("angebot", "d1", "", "Server text");
+    block_on(push::push(
+        &fx.mirror(1),
+        &mut on_graph(&fx.store, graph),
+        "d1",
+    ))
+    .unwrap();
+    let copy_path = fx.write(
+        "angebot.conflict",
+        "d-copy",
+        "conflict_of: d1\n",
+        "Local text",
+    );
+    assert_eq!(graph_reconciled(fx, graph), ReconcileReport::default());
+    (path, copy_path)
+}
+
+/// On Graph too, keeping the local text of a conflict by hand makes the copy
+/// the draft and the drain replaces the server's item with it (PERSO-395).
+#[test]
+fn resolving_a_graph_conflict_for_the_local_text_replaces_the_item() {
+    let fx = graph_fixture();
+    let mut graph = FakeGraph::default();
+    let (path, copy_path) = graph_conflict(&fx, &mut graph);
+
+    let resolved = resolve::resolve(&fx.store, &fx.account, "d-copy", resolve::Keep::Local)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(resolved.path, path);
+    assert!(!copy_path.exists());
+    assert_promoted(&path, "d-copy");
+
+    graph_drained(&fx, &mut graph);
+    assert_eq!(graph.drafts().len(), 1, "{:?}", graph.log);
+    let raw = String::from_utf8_lossy(&graph.drafts()[0].raw).into_owned();
+    assert!(raw.contains("Local text") && !raw.contains("Server text"));
+    assert_eq!(
+        graph_reconciled(&fx, &mut graph),
+        ReconcileReport::default()
+    );
+    assert_eq!(drafts_and_copies(), (vec!["d-copy".to_string()], vec![]));
+}
+
+/// On Graph too, keeping the server's text retires the copy and leaves the
+/// draft and its item alone (PERSO-395).
+#[test]
+fn resolving_a_graph_conflict_for_the_server_text_retires_the_copy() {
+    let fx = graph_fixture();
+    let mut graph = FakeGraph::default();
+    let (path, copy_path) = graph_conflict(&fx, &mut graph);
+    let before = std::fs::read(&path).unwrap();
+
+    let resolved = resolve::resolve(&fx.store, &fx.account, "d-copy", resolve::Keep::Server)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((resolved.id.as_str(), &resolved.path), ("d1", &path));
+    assert!(!copy_path.exists());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    graph_drained(&fx, &mut graph);
+    assert_eq!(
+        graph_reconciled(&fx, &mut graph),
+        ReconcileReport::default()
+    );
+    assert_eq!(graph.drafts().len(), 1, "{:?}", graph.log);
+    assert!(String::from_utf8_lossy(&graph.drafts()[0].raw).contains("Server text"));
+    assert_eq!(drafts_and_copies(), (vec!["d1".to_string()], vec![]));
+}
+
+/// On Graph too, a resolve of a draft that is not in conflict is refused.
+#[test]
+fn resolving_a_graph_draft_that_is_not_in_conflict_is_refused() {
+    let fx = graph_fixture();
+    let mut graph = FakeGraph::default();
+    graph_conflict(&fx, &mut graph);
+    let path = fx.write("brief", "d2", "", "Plain");
+    let before = std::fs::read(&path).unwrap();
+    for keep in [resolve::Keep::Local, resolve::Keep::Server] {
+        assert!(matches!(
+            resolve::resolve(&fx.store, &fx.account, "d2", keep),
+            Err(resolve::ResolveError::Refused(_))
+        ));
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(graph.drafts().len(), 1);
 }
 
 fn graph_guard(

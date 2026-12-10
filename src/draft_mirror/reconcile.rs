@@ -327,7 +327,7 @@ pub(crate) fn promote_orphaned_copies(account: &str) -> Result<usize> {
 /// The copy is taken aside in one rename before its bytes are checked, so a
 /// save lands either in the file checked, which then goes back, or in a new
 /// file at the copy's name, never in a file about to be removed.
-fn promote(copy: &LocalDraft) -> Result<Option<PathBuf>> {
+pub(super) fn promote(copy: &LocalDraft) -> Result<Option<PathBuf>> {
     let renamed = original_name(&copy.path);
     let staging = staging_path(renamed.as_ref().unwrap_or(&copy.path));
     std::fs::write(&staging, &copy.bytes)
