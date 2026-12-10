@@ -10,10 +10,23 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import App from "@/App";
 import { initialState } from "@/app/state";
 import { ROW_HEIGHT } from "@/components/list/useWindow";
+
+/** The list pane's renders, which each call the window hook once. */
+const renders = vi.hoisted(() => ({ n: 0 }));
+vi.mock("@/components/list/useWindow", async (load) => {
+  const m = await load<typeof import("@/components/list/useWindow")>();
+  return {
+    ...m,
+    useWindow: (...args: Parameters<typeof m.useWindow>) => {
+      renders.n++;
+      return m.useWindow(...args);
+    },
+  };
+});
 import { renderApp, shellReady } from "@/test/render";
 import { setWidth } from "@/test/setup";
 import { CANNED_THREAD, emitEnvelope, mock, resetMock } from "@/test/tauri-mock";
@@ -262,6 +275,37 @@ describe("the windowed message list", () => {
     await user.keyboard("j");
     await waitFor(() => expect(pos(cursorRow())).toBe(2));
     await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+    expect(inView(cursorRow())).toBe(true);
+  });
+
+  it("renders the list on a scroll only when the scroll moves the window's rows", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("j");
+    await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
+    const scrollTo = (top: number) =>
+      act(() => {
+        scrollBox().scrollTop = top;
+        fireEvent.scroll(scrollBox());
+      });
+    // Small steps inside the first row: the same rows stay in the window.
+    const before = renders.n;
+    for (const top of [8, 20, 33, 47, 60]) scrollTo(top);
+    expect(renders.n).toBe(before);
+    // A step past a row's edge moves the window and renders it.
+    scrollTo(5 * ROW_HEIGHT + 3);
+    expect(renders.n).toBeGreaterThan(before);
+    expect(Math.max(...flowPositions())).toBe(5 + Math.ceil(VIEWPORT / ROW_HEIGHT) + 10);
+    // The next move reveals from where the box is, not from the last render's
+    // top: row 18 ends 8 px above the box's bottom edge, so it is in view and
+    // nothing scrolls; a reveal from the rendered top, 37 px higher, would
+    // pull the box 8 px up.
+    const moved = renders.n;
+    const top = 5 * ROW_HEIGHT + 40;
+    scrollTo(top);
+    expect(renders.n).toBe(moved);
+    await user.click(screen.getByRole("option", { name: /Message 18,/ }));
+    await waitFor(() => expect(pos(cursorRow())).toBe(18));
+    expect(scrollBox().scrollTop).toBe(top);
     expect(inView(cursorRow())).toBe(true);
   });
 

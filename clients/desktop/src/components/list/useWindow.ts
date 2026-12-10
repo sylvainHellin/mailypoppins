@@ -72,6 +72,15 @@ export function useWindow(
   const [view, setView] = useState<View>({ top: 0, height: FALLBACK_HEIGHT, apply: false, measured: false });
   const [revealed, setRevealed] = useState<Revealed>({ cursor: -1, count: -1, seq: -1, measured: false });
 
+  // The view the last commit rendered, and where the box has scrolled since:
+  // a scroll that keeps the window's rows moves only `box`, not the state.
+  const committed = useRef<View>(view);
+  const box = useRef({ top: view.top, height: view.height });
+  useLayoutEffect(() => {
+    committed.current = view;
+    box.current = { top: view.top, height: view.height };
+  }, [view]);
+
   // React's "state from the previous render": the reveal lands in this render,
   // not in an effect after it, so the window and the cursor row commit together.
   // The first render of a new box cannot measure it and reveals against the
@@ -83,38 +92,35 @@ export function useWindow(
     (revealed.cursor !== cursor || revealed.count !== count || revealed.seq !== seq || revealed.measured !== view.measured)
   ) {
     setRevealed({ cursor, count, seq, measured: view.measured });
-    const top = revealTop(view.top, view.height, cursor, count);
-    if (top !== view.top) {
+    // The nearest edge is measured from where the box is: the committed view's
+    // top lags a scroll inside its rows, while a view not yet committed is ahead of the box.
+    const from = view === committed.current ? box.current.top : view.top;
+    const top = revealTop(from, view.height, cursor, count);
+    if (top !== from) {
       shown = { ...view, top, apply: true };
       setView(shown);
     }
   }
 
-  // The position the last commit rendered, which a scroll event compares against.
-  const committed = useRef<View>(view);
-  useLayoutEffect(() => {
-    committed.current = view;
-  }, [view]);
-
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const height = () => el.clientHeight || FALLBACK_HEIGHT;
-    const measure = (): View | null => {
-      const top = el.scrollTop;
-      const h = height();
-      const v = committed.current;
-      return v.top === top && v.height === h ? null : { top, height: h, apply: false, measured: true };
-    };
-    // A scroll or resize renders at once, and only when the box moved. An
+    // A scroll or resize renders at once, and only when it changes the
+    // window's rows: the first row in view or the viewport's height. An
     // update left in the queue, even one that changes nothing (the event a
     // jump's own scroll fires), sits there at a lower priority than a key's
     // render; that render skips it, and React's next render rebases on the
     // state before it and drops the reveal set during the key's render, so
     // `gg` after `G` scrolled back to the bottom.
     const update = () => {
-      const next = measure();
-      if (next) flushSync(() => setView(next));
+      const top = el.scrollTop;
+      const h = height();
+      if (box.current.top === top && box.current.height === h) return;
+      box.current = { top, height: h };
+      const v = committed.current;
+      if (v.height === h && Math.floor(v.top / ROW_HEIGHT) === Math.floor(top / ROW_HEIGHT)) return;
+      flushSync(() => setView({ top, height: h, apply: false, measured: true }));
     };
     // The first measure runs before this commit's reveal reaches the box: a
     // position still to apply stays the one to render, not the box's 0.
