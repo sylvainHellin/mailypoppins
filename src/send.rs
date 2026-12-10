@@ -6365,8 +6365,11 @@ mod smtp_durability_tests {
         ];
         assert_eq!(smtp.submitted(), vec![both.clone()]);
 
-        // Past it, bob alone.
-        resume(stale, now + outbox::backoff_secs(1)).await;
+        // Past it, bob alone. The backoff runs from the stamp that pass
+        // wrote, which is past `now` when the clock ticked during it
+        // (PERSO-414).
+        let past_backoff = outbox.row(row_id).updated + outbox::backoff_secs(1);
+        resume(stale, past_backoff).await;
         assert_eq!(
             smtp.submitted(),
             vec![both, vec!["bob@example.com".to_string()]],
@@ -6406,6 +6409,9 @@ mod smtp_durability_tests {
         resume(swept(), now).await;
         assert!(outbox.row(row_id).retries_unreached());
 
+        // Past the backoff that pass armed, from the stamp it wrote, so only
+        // the end of the day holds the send back (PERSO-414).
+        let past_backoff = outbox.row(row_id).updated + outbox::backoff_secs(1);
         let stale = swept();
         assert_eq!(stale.len(), 1, "within its day when the sweep read it");
         outbox
@@ -6416,7 +6422,7 @@ mod smtp_durability_tests {
                 rusqlite::params![row_id, outbox::UNREACHED_RETRY_SECS + 60],
             )
             .unwrap();
-        resume(stale, now + outbox::backoff_secs(1)).await;
+        resume(stale, past_backoff).await;
 
         assert_eq!(smtp.submitted().len(), 1, "not sent after its day");
         assert_eq!(outbox.row(row_id).state, OutboxState::PendingSend);
