@@ -2143,6 +2143,12 @@ async fn mutate_with<E: OpExecutor>(
     // as a configured one does.
     let catalogue = crate::catalogue::Catalogue::load(account);
     let source_server = catalogue.server_for_key(&row.mailbox);
+    // The commit checks the row is still where this read found it, so an op
+    // never names a folder a refusal took the message out of (PERSO-249).
+    let source = crate::mutations::Mailbox {
+        key: &row.mailbox,
+        server: &source_server,
+    };
 
     let backend = if settle_owed {
         Some(resolve(account)?)
@@ -2185,15 +2191,11 @@ async fn mutate_with<E: OpExecutor>(
                 .as_deref()
                 .expect("an archive and a move both name a mailbox");
             let dest_server = catalogue.server_for_key(destination);
-            let queued = crate::mutations::queue_move(
-                &store,
-                &name,
-                &rows,
-                destination,
-                &source_server,
-                &dest_server,
-                runner,
-            );
+            let dest = crate::mutations::Mailbox {
+                key: destination,
+                server: &dest_server,
+            };
+            let queued = crate::mutations::queue_move(&store, &name, &rows, source, dest, runner);
             let result = json!({
                 "account": name,
                 "id": id,
@@ -2216,14 +2218,8 @@ async fn mutate_with<E: OpExecutor>(
             (queued, result)
         }
         Kind::Delete => {
-            let queued = crate::mutations::queue_delete(
-                &store,
-                &blobs,
-                &name,
-                &rows,
-                &source_server,
-                runner,
-            );
+            let queued =
+                crate::mutations::queue_delete(&store, &blobs, &name, &rows, source, runner);
             let result = json!({
                 "account": name,
                 "id": id,
@@ -2234,14 +2230,8 @@ async fn mutate_with<E: OpExecutor>(
         }
         Kind::SetRead => {
             let read = read.expect("message.set_read reads its new state");
-            let queued = crate::mutations::queue_read_flag(
-                &store,
-                &name,
-                &rows,
-                read,
-                &source_server,
-                runner,
-            );
+            let queued =
+                crate::mutations::queue_read_flag(&store, &name, &rows, read, source, runner);
             let result = json!({
                 "account": name,
                 "id": id,
@@ -2254,7 +2244,7 @@ async fn mutate_with<E: OpExecutor>(
         Kind::SetFlag => {
             let flagged = flagged.expect("message.set_flag reads its new state");
             let queued =
-                crate::mutations::queue_flag(&store, &name, &rows, flagged, &source_server, runner);
+                crate::mutations::queue_flag(&store, &name, &rows, flagged, source, runner);
             let result = json!({
                 "account": name,
                 "id": id,

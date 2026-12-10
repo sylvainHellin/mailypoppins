@@ -599,13 +599,20 @@ fn move_rows(
         });
     };
     let ids: Vec<i64> = rows.iter().map(|(id, _)| *id).collect();
+    let inbox_server = catalogue.server_for_key(inbox);
+    let junk_server = catalogue.server_for_key(&junk);
     let queued = crate::mutations::queue_move(
         store,
         name,
         &ids,
-        &junk,
-        &catalogue.server_for_key(inbox),
-        &catalogue.server_for_key(&junk),
+        crate::mutations::Mailbox {
+            key: inbox,
+            server: &inbox_server,
+        },
+        crate::mutations::Mailbox {
+            key: &junk,
+            server: &junk_server,
+        },
         crate::pending_ops::Runner::Drain,
     );
     let mut memory = moved_memory(store)?;

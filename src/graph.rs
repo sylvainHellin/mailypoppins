@@ -5682,9 +5682,14 @@ mod tests {
             store,
             "acct",
             &[row],
-            "archive",
-            "Inbox",
-            "Archive",
+            crate::mutations::Mailbox {
+                key: "inbox",
+                server: "Inbox",
+            },
+            crate::mutations::Mailbox {
+                key: "archive",
+                server: "Archive",
+            },
             runner,
         );
         assert_eq!(queued.len(), 1);

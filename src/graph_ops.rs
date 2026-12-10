@@ -524,9 +524,14 @@ mod tests {
             &fx.store,
             "alice",
             &[row],
-            "archive",
-            "Inbox",
-            "Archive",
+            crate::mutations::Mailbox {
+                key: "inbox",
+                server: "Inbox",
+            },
+            crate::mutations::Mailbox {
+                key: "archive",
+                server: "Archive",
+            },
             crate::pending_ops::Runner::Drain,
         );
         let queued = crate::pending_ops::queued_ops(&fx.store, "alice").unwrap();
@@ -644,7 +649,10 @@ mod tests {
                     &fx.blobs,
                     "alice",
                     &[row],
-                    "Inbox",
+                    crate::mutations::Mailbox {
+                        key: "inbox",
+                        server: "Inbox",
+                    },
                     runner,
                 )
             })
@@ -657,9 +665,14 @@ mod tests {
                     &fx.store,
                     "alice",
                     &[row],
-                    "archive",
-                    "Inbox",
-                    "Archive",
+                    crate::mutations::Mailbox {
+                        key: "inbox",
+                        server: "Inbox",
+                    },
+                    crate::mutations::Mailbox {
+                        key: "archive",
+                        server: "Archive",
+                    },
                     runner,
                 )
             })

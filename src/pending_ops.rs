@@ -405,6 +405,62 @@ fn message_in(conn: &Connection, id: i64) -> Result<Option<String>> {
     .context("reading the Message-ID of a message row")
 }
 
+/// The message row an `apply_*` function changes: named by its id alone, or
+/// as the caller read it to address the op, which the commit checks the row
+/// still stands at (PERSO-249).
+///
+/// An op is addressed from a read before its commit: the mailbox the server
+/// half names and the copy it acts on. A refusal committed in between can
+/// roll the row back to another folder, and the op would then commit
+/// against a folder the message has left, so [`Target::At`] refuses the
+/// commit when the row's mailbox, UID or `Message-ID` changed since.
+#[derive(Debug, Clone, Copy)]
+pub enum Target<'a> {
+    /// The row with this id, wherever it stands.
+    Row(i64),
+    /// The row at these coordinates, as the op was addressed from.
+    At(&'a MutatedRow),
+}
+
+impl Target<'_> {
+    /// The `messages` row id.
+    fn id(self) -> i64 {
+        match self {
+            Target::Row(id) => id,
+            Target::At(at) => at.id,
+        }
+    }
+
+    /// Fail when the row, read inside the commit's transaction as `now`, no
+    /// longer stands where the op was addressed.
+    fn check(self, now: &MutatedRow) -> Result<()> {
+        match self {
+            Target::At(at) if at != now => anyhow::bail!(
+                "message {} moved from {}/{} to {}/{} since its change was addressed; \
+                 nothing was changed",
+                at.id,
+                at.mailbox,
+                at.uid,
+                now.mailbox,
+                now.uid
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl From<i64> for Target<'_> {
+    fn from(id: i64) -> Self {
+        Target::Row(id)
+    }
+}
+
+impl<'a> From<&'a MutatedRow> for Target<'a> {
+    fn from(at: &'a MutatedRow) -> Self {
+        Target::At(at)
+    }
+}
+
 /// Whether the `messages` row `id` still holds `mail`, the mail an op was
 /// made for, or is gone; an op that recorded no mail is taken to be on it.
 fn holds_mail_of(conn: &Connection, id: i64, mail: Option<&str>) -> Result<bool> {
@@ -446,15 +502,17 @@ fn insert(
 ///
 /// Returns the row's previous coordinates (what a caller hands its UI) and the
 /// queued op id. `Ok(None)` when the row is already gone, which is a no-op, not
-/// an error.
-pub fn apply_move(
+/// an error; an error when it no longer stands where `target` addressed it.
+pub fn apply_move<'a>(
     store: &Store,
     account: &str,
-    id: i64,
+    target: impl Into<Target<'a>>,
     dest_mailbox: &str,
     op: ServerOp,
     runner: Runner<'_>,
 ) -> Result<Option<(MutatedRow, i64)>> {
+    let target = target.into();
+    let id = target.id();
     let state = state_for(store, runner)?;
     let tx = store
         .immediate_transaction()
@@ -462,6 +520,7 @@ pub fn apply_move(
     let Some(previous) = coordinates_in(&tx, id)? else {
         return Ok(None);
     };
+    target.check(&previous)?;
     // The Graph id goes with the source folder's item (PERSO-245): Graph
     // gives the moved item a new one, which the next listing of the
     // destination records.
@@ -486,15 +545,18 @@ pub fn apply_move(
     Ok(Some((previous, op_id)))
 }
 
-/// Delete a row and enqueue the server delete, atomically.
-pub fn apply_delete(
+/// Delete a row and enqueue the server delete, atomically; `Ok(None)` and the
+/// error as [`apply_move`].
+pub fn apply_delete<'a>(
     store: &Store,
     blobs: &BlobStore,
     account: &str,
-    id: i64,
+    target: impl Into<Target<'a>>,
     op: ServerOp,
     runner: Runner<'_>,
 ) -> Result<Option<(MutatedRow, i64)>> {
+    let target = target.into();
+    let id = target.id();
     let state = state_for(store, runner)?;
     let tx = store
         .immediate_transaction()
@@ -502,6 +564,7 @@ pub fn apply_delete(
     let Some(previous) = coordinates_in(&tx, id)? else {
         return Ok(None);
     };
+    target.check(&previous)?;
     let hashes = blob_refs_in(&tx, id)?;
     crate::store::fts::unindex(&tx, id).context("removing the FTS entry")?;
     tx.execute("DELETE FROM messages WHERE id = ?1", [id])
@@ -524,30 +587,32 @@ pub fn apply_delete(
     Ok(Some((previous, op_id)))
 }
 
-/// Set (or clear) `\Seen` on a row and enqueue the server op, atomically.
-pub fn apply_set_read(
+/// Set (or clear) `\Seen` on a row and enqueue the server op, atomically;
+/// `Ok(None)` and the error as [`apply_move`].
+pub fn apply_set_read<'a>(
     store: &Store,
     account: &str,
-    id: i64,
+    target: impl Into<Target<'a>>,
     read: bool,
     op: ServerOp,
     runner: Runner<'_>,
 ) -> Result<Option<i64>> {
-    apply_flag_change(store, account, id, op, runner, |flags| {
+    apply_flag_change(store, account, target.into(), op, runner, |flags| {
         flags.with_seen(read)
     })
 }
 
-/// Set (or clear) `\Flagged` on a row and enqueue the server op, atomically.
-pub fn apply_set_flagged(
+/// Set (or clear) `\Flagged` on a row and enqueue the server op, atomically;
+/// `Ok(None)` and the error as [`apply_move`].
+pub fn apply_set_flagged<'a>(
     store: &Store,
     account: &str,
-    id: i64,
+    target: impl Into<Target<'a>>,
     flagged: bool,
     op: ServerOp,
     runner: Runner<'_>,
 ) -> Result<Option<i64>> {
-    apply_flag_change(store, account, id, op, runner, |flags| {
+    apply_flag_change(store, account, target.into(), op, runner, |flags| {
         flags.with_flagged(flagged)
     })
 }
@@ -559,26 +624,37 @@ pub fn apply_set_flagged(
 fn apply_flag_change(
     store: &Store,
     account: &str,
-    id: i64,
+    target: Target<'_>,
     op: ServerOp,
     runner: Runner<'_>,
     f: impl FnOnce(crate::types::MessageFlags) -> crate::types::MessageFlags,
 ) -> Result<Option<i64>> {
+    let id = target.id();
     let state = state_for(store, runner)?;
     let tx = store
         .immediate_transaction()
         .context("opening the flag-and-enqueue transaction")?;
-    let current: Option<(Option<String>, String)> = tx
+    let current: Option<(Option<String>, MutatedRow)> = tx
         .query_row(
-            "SELECT flags, message_id FROM messages WHERE id = ?1",
+            "SELECT flags, id, message_id, mailbox, uid FROM messages WHERE id = ?1",
             [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| {
+                let at = MutatedRow {
+                    id: row.get(1)?,
+                    message_id: row.get(2)?,
+                    mailbox: row.get(3)?,
+                    uid: row.get(4)?,
+                };
+                Ok((row.get(0)?, at))
+            },
         )
         .optional()
         .context("reading a message's flags")?;
-    let Some((current, message)) = current else {
+    let Some((current, at)) = current else {
         return Ok(None);
     };
+    target.check(&at)?;
+    let message = at.message_id;
     let old = current.unwrap_or_default();
     let new = f(crate::types::MessageFlags::parse(&old)).to_flag_string();
     tx.execute(
@@ -4454,6 +4530,66 @@ mod tests {
             }
             other => panic!("op {mark_read} is {other}"),
         }
+    }
+
+    /// PERSO-249, the command's address: a daemon command reads where the
+    /// message is, as `message.set_read` does before it queues, while the
+    /// drain is rolling back a refused move, so it sees the archive the move
+    /// had put the message in. Its commit waits for the refusal's and then
+    /// queued a read toggle addressed to the archive against a row back in
+    /// the inbox. Now the commit finds the row no longer where the command
+    /// addressed it and queues nothing.
+    #[test]
+    fn an_op_addressed_before_a_refusal_rolled_its_message_back_is_not_queued() {
+        let fx = fixture();
+        let (id, [archive, _star]) = refused_move_then_star(&fx);
+        let path = fx.store.path().to_path_buf();
+        let command = std::sync::Arc::new(Mutex::new(None));
+        let spawned = std::sync::Arc::clone(&command);
+        AFTER_LISTING.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                let store = Store::open(&path).unwrap();
+                // A plain read, no write lock, as the daemon's address read.
+                let mailbox: String = store
+                    .conn()
+                    .query_row("SELECT mailbox FROM messages WHERE id = ?1", [id], |row| {
+                        row.get(0)
+                    })
+                    .unwrap();
+                let thread = std::thread::spawn(move || {
+                    let folder = crate::mutations::Mailbox {
+                        key: &mailbox,
+                        server: server_folder(&mailbox),
+                    };
+                    crate::mutations::queue_read_flag(
+                        &store,
+                        "alice",
+                        &[id],
+                        true,
+                        folder,
+                        Runner::Drain,
+                    )
+                });
+                *spawned.lock().unwrap() = Some(thread);
+            }));
+        });
+
+        refuse(&fx.store, &fx.blobs, archive, "NO refused", Refusal::Park).unwrap();
+        let thread = command.lock().unwrap().take().expect("the hook ran");
+        let queued = thread.join().unwrap();
+
+        let message = read::find_by_id(&fx.store, id).unwrap().unwrap();
+        assert_eq!(message.mailbox, "inbox");
+        for op in rows_in_state(&fx.store, "alice", STATE_QUEUED).unwrap() {
+            if let ServerOp::SetRead { mailbox, .. } = &op.op {
+                assert_eq!(
+                    mailbox, "INBOX",
+                    "queued against the folder the refusal took the message out of"
+                );
+            }
+        }
+        assert!(queued.is_empty(), "{queued:?}");
+        assert!(!message.is_read(), "marked read with no op owed for it");
     }
 
     /// PERSO-249, the caller's side: `mp` marks the message read with a

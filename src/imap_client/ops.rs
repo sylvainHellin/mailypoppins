@@ -956,7 +956,7 @@ mod tests {
         use std::collections::HashMap;
 
         use super::*;
-        use crate::mutations::queue_move;
+        use crate::mutations::{queue_move, Mailbox};
         use crate::ops::ServerOp;
         use crate::pending_ops::{self, OpExecutor, Runner, MAX_ATTEMPTS};
         use crate::reconcile::tests::{fixture, Fixture};
@@ -1098,9 +1098,14 @@ mod tests {
                 &fx.store,
                 "alice",
                 &[id],
-                "archive",
-                "INBOX",
-                "Archive",
+                Mailbox {
+                    key: "inbox",
+                    server: "INBOX",
+                },
+                Mailbox {
+                    key: "archive",
+                    server: "Archive",
+                },
                 Runner::Drain,
             );
             assert_eq!(queued.len(), 1);
@@ -1210,7 +1215,10 @@ mod tests {
                     &fx.blobs,
                     "alice",
                     &[id],
-                    "INBOX",
+                    Mailbox {
+                        key: "inbox",
+                        server: "INBOX",
+                    },
                     runner,
                 )
             })
@@ -1256,9 +1264,14 @@ mod tests {
                     &fx.store,
                     "alice",
                     &[id],
-                    "archive",
-                    "INBOX",
-                    "Archive",
+                    Mailbox {
+                        key: "inbox",
+                        server: "INBOX",
+                    },
+                    Mailbox {
+                        key: "archive",
+                        server: "Archive",
+                    },
                     runner,
                 )
             })

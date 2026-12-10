@@ -47,9 +47,22 @@ pub struct Queued {
     pub departed: Option<write::MutatedRow>,
 }
 
+/// A mailbox as a queued op names it: the store's key for it and the server
+/// folder behind that key.
+#[derive(Debug, Clone, Copy)]
+pub struct Mailbox<'a> {
+    /// The store's mailbox key (`messages.mailbox`).
+    pub key: &'a str,
+    /// The server folder the op names.
+    pub server: &'a str,
+}
+
 /// How a queued op names its message: the Message-ID, and the server copy the
-/// row stands for, as an IMAP UID (PERSO-238) or a Graph item (PERSO-245).
+/// row stands for, as an IMAP UID (PERSO-238) or a Graph item (PERSO-245),
+/// read off the row at `at`, which its commit checks the row still stands at
+/// (PERSO-249).
 struct Addressing {
+    at: write::MutatedRow,
     message_id: String,
     copy: Option<ServerCopy>,
     graph_copy: Option<GraphCopy>,
@@ -66,8 +79,17 @@ struct Addressing {
 /// row's twins in that folder ([`ServerCopy::siblings`],
 /// [`GraphCopy::siblings`]), so a stale one is never resolved to a copy
 /// another row stands for. `None` (with a log line) when the row is already
-/// gone, or its twins cannot be read, which is a skip rather than an error.
-fn addressing_of(store: &Store, account: &str, row_id: i64, what: &str) -> Option<Addressing> {
+/// gone, its twins cannot be read, or it is no longer in `mailbox`, the one
+/// the caller read it in and names to the server, which is a skip rather
+/// than an error: a refusal can have rolled it back to another folder since
+/// (PERSO-249).
+fn addressing_of(
+    store: &Store,
+    account: &str,
+    row_id: i64,
+    mailbox: &str,
+    what: &str,
+) -> Option<Addressing> {
     let row = match write::row_coordinates(store, row_id) {
         Ok(Some(row)) => row,
         Ok(None) => {
@@ -79,6 +101,13 @@ fn addressing_of(store: &Store, account: &str, row_id: i64, what: &str) -> Optio
             return None;
         }
     };
+    if row.mailbox != mailbox {
+        log::warn!(
+            "[store] message {row_id} is no longer in {mailbox} but in {}; nothing to {what}",
+            row.mailbox
+        );
+        return None;
+    }
     // An unreadable cursor costs the op its UIDVALIDITY check, not the op: the
     // UID search still carries the Message-ID.
     let uidvalidity = crate::ingest::load_mailbox_cursor(store, account, &row.mailbox)
@@ -108,7 +137,8 @@ fn addressing_of(store: &Store, account: &str, row_id: i64, what: &str) -> Optio
         )
     });
     Some(Addressing {
-        message_id: row.message_id,
+        message_id: row.message_id.clone(),
+        at: row,
         copy,
         graph_copy,
     })
@@ -133,40 +163,40 @@ fn siblings_of(
     Ok(siblings.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Move rows into `dest_mailbox` (the store's mailbox key) and queue the server
-/// moves that carry them to `dest_server`. Returns the rows actually moved, for
-/// the list update.
+/// Move rows out of `source` into `dest` and queue the server moves that carry
+/// them there. Returns the rows actually moved, for the list update.
 ///
-/// Rows that are already gone are skipped rather than reported: a message the
-/// store no longer holds cannot be moved, and a second mutation racing the
-/// first is a user action rather than a bug.
+/// Rows that are already gone, or no longer in `source`, are skipped rather
+/// than reported: a message the store no longer holds there cannot be moved
+/// from there, and a second mutation racing the first is a user action rather
+/// than a bug.
 pub fn queue_move(
     store: &Store,
     account: &str,
     rows: &[i64],
-    dest_mailbox: &str,
-    source_server: &str,
-    dest_server: &str,
+    source: Mailbox<'_>,
+    dest: Mailbox<'_>,
     runner: Runner<'_>,
 ) -> Vec<Queued> {
     let mut moved = Vec::with_capacity(rows.len());
     for row_id in rows.iter().copied() {
         let Some(Addressing {
+            at,
             message_id,
             copy,
             graph_copy,
-        }) = addressing_of(store, account, row_id, "move")
+        }) = addressing_of(store, account, row_id, source.key, "move")
         else {
             continue;
         };
         let op = ServerOp::Move {
             message_id,
-            source_mailbox: source_server.to_string(),
-            dest_mailbox: dest_server.to_string(),
+            source_mailbox: source.server.to_string(),
+            dest_mailbox: dest.server.to_string(),
             copy,
             graph_copy,
         };
-        match pending_ops::apply_move(store, account, row_id, dest_mailbox, op, runner) {
+        match pending_ops::apply_move(store, account, &at, dest.key, op, runner) {
             Ok(Some((previous, op_id))) => moved.push(Queued {
                 row_id,
                 op_id,
@@ -179,32 +209,34 @@ pub fn queue_move(
     moved
 }
 
-/// Delete rows and queue the server deletes. Returns the rows actually removed.
+/// Delete rows from `source` and queue the server deletes. Returns the rows
+/// actually removed; skips as [`queue_move`].
 pub fn queue_delete(
     store: &Store,
     blobs: &BlobStore,
     account: &str,
     rows: &[i64],
-    source_server: &str,
+    source: Mailbox<'_>,
     runner: Runner<'_>,
 ) -> Vec<Queued> {
     let mut deleted = Vec::with_capacity(rows.len());
     for row_id in rows.iter().copied() {
         let Some(Addressing {
+            at,
             message_id,
             copy,
             graph_copy,
-        }) = addressing_of(store, account, row_id, "delete")
+        }) = addressing_of(store, account, row_id, source.key, "delete")
         else {
             continue;
         };
         let op = ServerOp::Delete {
             message_id,
-            source_mailbox: source_server.to_string(),
+            source_mailbox: source.server.to_string(),
             copy,
             graph_copy,
         };
-        match pending_ops::apply_delete(store, blobs, account, row_id, op, runner) {
+        match pending_ops::apply_delete(store, blobs, account, &at, op, runner) {
             Ok(Some((previous, op_id))) => deleted.push(Queued {
                 row_id,
                 op_id,
@@ -217,34 +249,35 @@ pub fn queue_delete(
     deleted
 }
 
-/// Set the read flag on rows and queue the server ops that mirror it. Returns
-/// the rows actually flagged.
+/// Set the read flag on rows of `mailbox` and queue the server ops that
+/// mirror it. Returns the rows actually flagged; skips as [`queue_move`].
 pub fn queue_read_flag(
     store: &Store,
     account: &str,
     rows: &[i64],
     read: bool,
-    server_mailbox: &str,
+    mailbox: Mailbox<'_>,
     runner: Runner<'_>,
 ) -> Vec<Queued> {
     let mut out = Vec::with_capacity(rows.len());
     for row_id in rows.iter().copied() {
         let Some(Addressing {
+            at,
             message_id,
             copy,
             graph_copy,
-        }) = addressing_of(store, account, row_id, "flag")
+        }) = addressing_of(store, account, row_id, mailbox.key, "flag")
         else {
             continue;
         };
         let op = ServerOp::SetRead {
             message_id,
-            mailbox: server_mailbox.to_string(),
+            mailbox: mailbox.server.to_string(),
             read,
             copy,
             graph_copy,
         };
-        match pending_ops::apply_set_read(store, account, row_id, read, op, runner) {
+        match pending_ops::apply_set_read(store, account, &at, read, op, runner) {
             Ok(Some(op_id)) => out.push(Queued {
                 row_id,
                 op_id,
@@ -257,32 +290,36 @@ pub fn queue_read_flag(
     out
 }
 
-/// Set the `\Flagged` star on rows and queue the server ops that mirror it
-/// (#0007). Returns the rows actually starred.
+/// Set the `\Flagged` star on rows of `mailbox` and queue the server ops that
+/// mirror it (#0007). Returns the rows actually starred; skips as
+/// [`queue_move`].
 pub fn queue_flag(
     store: &Store,
     account: &str,
     rows: &[i64],
     flagged: bool,
-    server_mailbox: &str,
+    mailbox: Mailbox<'_>,
     runner: Runner<'_>,
 ) -> Vec<Queued> {
     let mut out = Vec::with_capacity(rows.len());
     for row_id in rows.iter().copied() {
         // Graph does not mirror the star (#0007), so the op names no item.
         let Some(Addressing {
-            message_id, copy, ..
-        }) = addressing_of(store, account, row_id, "flag")
+            at,
+            message_id,
+            copy,
+            ..
+        }) = addressing_of(store, account, row_id, mailbox.key, "flag")
         else {
             continue;
         };
         let op = ServerOp::SetFlagged {
             message_id,
-            mailbox: server_mailbox.to_string(),
+            mailbox: mailbox.server.to_string(),
             flagged,
             copy,
         };
-        match pending_ops::apply_set_flagged(store, account, row_id, flagged, op, runner) {
+        match pending_ops::apply_set_flagged(store, account, &at, flagged, op, runner) {
             Ok(Some(op_id)) => out.push(Queued {
                 row_id,
                 op_id,
@@ -312,6 +349,11 @@ mod tests {
         queued.iter().map(|q| q.row_id).collect()
     }
 
+    /// A mailbox by its store key and the server folder behind it.
+    fn folder<'a>(key: &'a str, server: &'a str) -> Mailbox<'a> {
+        Mailbox { key, server }
+    }
+
     fn mailbox_of(fx: &Fixture, id: i64) -> Option<String> {
         read::find_by_id(&fx.store, id).unwrap().map(|r| r.mailbox)
     }
@@ -335,9 +377,8 @@ mod tests {
             &fx.store,
             "alice",
             &refs(&[id]),
-            "archive",
-            "INBOX",
-            "Archive",
+            folder("inbox", "INBOX"),
+            folder("archive", "Archive"),
             Runner::Drain,
         );
 
@@ -368,7 +409,7 @@ mod tests {
             &fx.blobs,
             "alice",
             &refs(&[id]),
-            "Archive",
+            folder("archive", "Archive"),
             Runner::Drain,
         );
 
@@ -397,7 +438,7 @@ mod tests {
             "alice",
             &refs(&[id]),
             true,
-            "INBOX",
+            folder("inbox", "INBOX"),
             Runner::Drain,
         );
 
@@ -427,7 +468,7 @@ mod tests {
             "alice",
             &refs(&[id]),
             true,
-            "INBOX",
+            folder("inbox", "INBOX"),
             Runner::Drain,
         );
 
@@ -458,9 +499,8 @@ mod tests {
             &fx.store,
             "alice",
             &refs(&ids),
-            "archive",
-            "INBOX",
-            "Archive",
+            folder("inbox", "INBOX"),
+            folder("archive", "Archive"),
             Runner::Drain,
         );
 
@@ -497,9 +537,8 @@ mod tests {
             &fx.store,
             "alice",
             &refs(&[id]),
-            "archive",
-            "INBOX",
-            "Archive",
+            folder("inbox", "INBOX"),
+            folder("archive", "Archive"),
             Runner::Drain,
         );
         let rebuilt = agenda::load_events_for_account(&fx.store, &fx.blobs, "alice", "", &[]);
@@ -523,7 +562,7 @@ mod tests {
             &fx.blobs,
             "alice",
             &refs(&[id]),
-            "INBOX",
+            folder("inbox", "INBOX"),
             Runner::Drain,
         );
         let rebuilt = agenda::load_events_for_account(&fx.store, &fx.blobs, "alice", "", &[]);
@@ -542,9 +581,8 @@ mod tests {
             &fx.store,
             "alice",
             &refs(&[404]),
-            "archive",
-            "INBOX",
-            "Archive",
+            folder("inbox", "INBOX"),
+            folder("archive", "Archive"),
             Runner::Drain
         )
         .is_empty());
@@ -553,7 +591,7 @@ mod tests {
             &fx.blobs,
             "alice",
             &refs(&[404]),
-            "INBOX",
+            folder("inbox", "INBOX"),
             Runner::Drain
         )
         .is_empty());
@@ -562,7 +600,7 @@ mod tests {
             "alice",
             &refs(&[404]),
             true,
-            "INBOX",
+            folder("inbox", "INBOX"),
             Runner::Drain
         )
         .is_empty());
@@ -571,7 +609,7 @@ mod tests {
             "alice",
             &refs(&[404]),
             true,
-            "INBOX",
+            folder("inbox", "INBOX"),
             Runner::Drain
         )
         .is_empty());
@@ -613,16 +651,15 @@ mod tests {
             "alice",
             &refs(&[second]),
             true,
-            "Archive",
+            folder("archive", "Archive"),
             Runner::Drain,
         );
         queue_move(
             &fx.store,
             "alice",
             &refs(&[first]),
-            "inbox",
-            "Archive",
-            "INBOX",
+            folder("archive", "Archive"),
+            folder("inbox", "INBOX"),
             Runner::Drain,
         );
         let ops: Vec<ServerOp> = pending_ops::queued_ops(&fx.store, "alice")
@@ -664,7 +701,7 @@ mod tests {
             "alice",
             &refs(&[first]),
             true,
-            "INBOX",
+            folder("inbox", "INBOX"),
             Runner::Drain,
         );
         let queued = pending_ops::queued_ops(&fx.store, "alice").unwrap();
@@ -696,7 +733,7 @@ mod tests {
             "alice",
             &refs(&[first]),
             true,
-            "Archive",
+            folder("archive", "Archive"),
             Runner::Drain,
         );
         let queued = pending_ops::queued_ops(&fx.store, "alice").unwrap();
@@ -732,16 +769,15 @@ mod tests {
             "alice",
             &refs(&[row]),
             true,
-            "Inbox",
+            folder("inbox", "Inbox"),
             Runner::Drain,
         );
         queue_move(
             &fx.store,
             "alice",
             &refs(&[row]),
-            "archive",
-            "Inbox",
-            "Archive",
+            folder("inbox", "Inbox"),
+            folder("archive", "Archive"),
             Runner::Drain,
         );
         queue_read_flag(
@@ -749,7 +785,7 @@ mod tests {
             "alice",
             &refs(&[row]),
             false,
-            "Archive",
+            folder("archive", "Archive"),
             Runner::Drain,
         );
         let ops: Vec<ServerOp> = pending_ops::queued_ops(&fx.store, "alice")
