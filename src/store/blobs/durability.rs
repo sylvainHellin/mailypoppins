@@ -21,7 +21,19 @@ use crate::store::Store;
 pub(crate) enum DurabilityEvent {
     Synced(BlobHash),
     Renamed(BlobHash),
+    /// A directory of the store synced, named relative to the store's root
+    /// (`""` for the root, `"ab"`, `"ab/cd"`).
+    DirSynced(PathBuf),
     Committed(Vec<i64>),
+}
+
+impl DurabilityEvent {
+    /// The directory that holds `hash`'s file, relative to the store's root,
+    /// as a [`DurabilityEvent::DirSynced`] names it.
+    pub(crate) fn dir_of(hash: &BlobHash) -> PathBuf {
+        let h = hash.as_str();
+        Path::new(&h[0..2]).join(&h[2..4])
+    }
 }
 
 /// The events of one recording store, in order.
@@ -64,6 +76,71 @@ fn note(path: &Path, event: fn(BlobHash) -> DurabilityEvent) {
     }
 }
 
+/// Note a sync of `path` when it is a directory of a recording store, its
+/// root included.
+#[cfg(target_os = "linux")]
+fn note_dir(path: &Path) {
+    let found = {
+        let Ok(recording) = RECORDING.lock() else {
+            return;
+        };
+        recording.iter().find_map(|(root, log)| {
+            let relative = path.strip_prefix(root).ok()?;
+            Some((relative.to_path_buf(), log.upgrade()?))
+        })
+    };
+    if let Some((relative, log)) = found {
+        if path.is_dir() {
+            log.lock()
+                .unwrap()
+                .push(DurabilityEvent::DirSynced(relative));
+        }
+    }
+}
+
+/// The directories whose `fsync` fails, canonical, while their
+/// [`FailingDirSync`] guard lives.
+#[cfg(target_os = "linux")]
+static FAILING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Makes every `fsync` of one directory fail with `EIO` until dropped.
+#[cfg(target_os = "linux")]
+pub(crate) struct FailingDirSync(PathBuf);
+
+/// Fail every `fsync` of the directory `dir`, which must exist, until the
+/// guard drops.
+#[cfg(target_os = "linux")]
+pub(crate) fn fail_dir_syncs(dir: &Path) -> FailingDirSync {
+    let dir = dir.canonicalize().unwrap();
+    FAILING.lock().unwrap().push(dir.clone());
+    FailingDirSync(dir)
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for FailingDirSync {
+    fn drop(&mut self) {
+        let mut failing = FAILING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = failing.iter().position(|dir| *dir == self.0) {
+            failing.remove(at);
+        }
+    }
+}
+
+/// Whether a sync of `path` is to fail.
+#[cfg(target_os = "linux")]
+fn fails(path: &Path) -> bool {
+    FAILING
+        .lock()
+        .map(|failing| failing.iter().any(|dir| dir == path))
+        .unwrap_or(false)
+}
+
+/// Whether any sync is to fail, without resolving a descriptor.
+#[cfg(target_os = "linux")]
+fn any_failing() -> bool {
+    FAILING.lock().map(|f| !f.is_empty()).unwrap_or(false)
+}
+
 /// What a recording store notes after the call itself where the calls
 /// cannot be observed.
 #[cfg(not(target_os = "linux"))]
@@ -80,7 +157,7 @@ mod observed {
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
-    use super::{note, DurabilityEvent};
+    use super::{any_failing, fails, note, note_dir, DurabilityEvent};
 
     /// The path behind an open descriptor, as the kernel names it.
     fn path_of(fd: c_int) -> Option<PathBuf> {
@@ -88,14 +165,21 @@ mod observed {
     }
 
     /// `fsync(2)`, noting a successful sync of a recording store's
-    /// temporary blob file.
+    /// temporary blob file or directory, and failing with `EIO` a sync of a
+    /// directory [`super::fail_dir_syncs`] names.
     #[no_mangle]
     pub extern "C" fn fsync(fd: c_int) -> c_int {
+        if any_failing() && path_of(fd).is_some_and(|path| fails(&path)) {
+            // SAFETY: this thread's `errno`.
+            unsafe { *libc::__errno_location() = libc::EIO };
+            return -1;
+        }
         // SAFETY: the system call `fsync` itself, with the caller's argument.
         let done = unsafe { libc::syscall(libc::SYS_fsync, fd as c_long) } as c_int;
         if done == 0 {
             if let Some(path) = path_of(fd) {
                 note(&path, DurabilityEvent::Synced);
+                note_dir(&path);
             }
         }
         done
@@ -273,6 +357,14 @@ pub(crate) fn assert_rows_commit_after_their_blobs(
                 synced < renamed && renamed < committed,
                 "row {row} committed at {committed}, its blob {hash} synced at {synced} \
                  and renamed at {renamed}: {log:?}"
+            );
+            let dir = DurabilityEvent::DirSynced(DurabilityEvent::dir_of(&hash));
+            let dir_synced = log[renamed..].iter().position(|e| *e == dir);
+            assert!(
+                dir_synced.is_some_and(|after| renamed + after < committed),
+                "row {row} committed at {committed}, the directory of its blob {hash} \
+                 renamed at {renamed} was synced {} after: {log:?}",
+                dir_synced.map_or("never".to_string(), |after| format!("{after} events"))
             );
         }
         checked.push((row, hashes.len()));

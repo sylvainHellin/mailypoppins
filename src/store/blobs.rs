@@ -157,7 +157,10 @@ impl BlobStore {
     /// goes to a `.tmp` sibling in the destination directory (same
     /// filesystem, so the rename is atomic) and is fsynced before the rename,
     /// so a crash mid-write can never leave a truncated blob under its final,
-    /// content-addressed name.
+    /// content-addressed name. After the rename the directory that holds the
+    /// blob is fsynced, and so is the parent of each fan-out level the write
+    /// created, so a power cut after this returns cannot lose the file's
+    /// name: the row a caller commits next never points at a missing blob.
     ///
     /// This does not take a reference; call [`BlobStore::acquire`] in the
     /// transaction that writes the row holding the hash.
@@ -186,9 +189,11 @@ impl BlobStore {
     /// them, so their `fsync`s wait on the disk together instead of one after
     /// the other: on a journaling filesystem the waits of concurrent syncs
     /// share journal commits, which is where the time goes. Each blob is
-    /// still synced before its rename, and every one of them has been both by
-    /// the time this returns, so a caller commits the rows that reference
-    /// them only after the call, exactly as it does after [`BlobStore::write`].
+    /// still synced before its rename and its directory after it, from the
+    /// same worker, so the directory syncs wait together too; every blob has
+    /// had all three by the time this returns, so a caller commits the rows
+    /// that reference them only after the call, exactly as it does after
+    /// [`BlobStore::write`].
     pub fn write_many(&self, items: &[&[u8]]) -> Vec<Result<BlobHash>> {
         let hashes: Vec<BlobHash> = items.iter().map(|bytes| BlobHash::of(bytes)).collect();
         // The first item of each distinct hash is the one written.
@@ -286,6 +291,14 @@ impl BlobStore {
         let dir = final_path
             .parent()
             .ok_or_else(|| anyhow!("blob path {} has no parent", final_path.display()))?;
+        // The levels of `ab/cd` (and the root) this write is about to create,
+        // deepest first: each one's entry lives in its parent, which must be
+        // synced too, or a power cut loses the level and the blob under it.
+        let created: Vec<PathBuf> = dir
+            .ancestors()
+            .take_while(|level| level.starts_with(&self.root) && !level.is_dir())
+            .map(Path::to_path_buf)
+            .collect();
         crate::config::create_private_dir_all(dir)
             .with_context(|| format!("creating blob directory {}", dir.display()))?;
 
@@ -317,7 +330,35 @@ impl BlobStore {
         }
         write_result?;
 
+        // The rename is durable only once the directory holding the new
+        // entry is synced, and a level created above is durable only once
+        // its parent is. A failure fails this blob's write; the renamed file
+        // stays, whole, since a concurrent dedup hit may already rely on it.
+        self.sync_dir(dir)?;
+        for level in &created {
+            if let Some(parent) = level.parent() {
+                self.sync_dir(parent)?;
+            }
+        }
+
         span.mark("written");
+        Ok(())
+    }
+
+    /// `fsync` the directory `dir`, so the entries created in it survive a
+    /// power cut. Opening a directory read-only and syncing it works on
+    /// Linux and macOS alike (`F_FULLFSYNC` there, through `sync_all`).
+    fn sync_dir(&self, dir: &Path) -> Result<()> {
+        fs::File::open(dir)
+            .and_then(|handle| handle.sync_all())
+            .with_context(|| format!("syncing blob directory {}", dir.display()))?;
+        #[cfg(all(test, not(target_os = "linux")))]
+        if let Ok(relative) = dir.strip_prefix(&self.root) {
+            durability::noted_by_the_store(
+                self,
+                DurabilityEvent::DirSynced(relative.to_path_buf()),
+            );
+        }
         Ok(())
     }
 
@@ -783,6 +824,181 @@ mod tests {
                 _ => panic!("{hash} was not both synced and renamed: {events:?}"),
             }
         }
+    }
+
+    /// The first fan-out level of `hash`, relative to the root (`ab`).
+    fn top_of(hash: &BlobHash) -> PathBuf {
+        PathBuf::from(&hash.as_str()[0..2])
+    }
+
+    /// Where `event` sits in `events`, failing the test when it is absent.
+    fn at(events: &[DurabilityEvent], event: &DurabilityEvent) -> usize {
+        events
+            .iter()
+            .position(|e| e == event)
+            .unwrap_or_else(|| panic!("no {event:?} in {events:?}"))
+    }
+
+    /// A new blob's directory is synced after its rename, by the time
+    /// `write` returns, and so are the root and `ab`, whose entries for the
+    /// `ab` and `ab/cd` the write created would otherwise be lost with the
+    /// blob under them.
+    #[test]
+    fn a_write_syncs_the_directory_of_a_new_blob_after_its_rename() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+
+        let hash = blobs.write(b"a new body").unwrap();
+
+        let events = log.lock().unwrap().clone();
+        let renamed = at(&events, &DurabilityEvent::Renamed(hash.clone()));
+        let dir_synced = at(
+            &events,
+            &DurabilityEvent::DirSynced(DurabilityEvent::dir_of(&hash)),
+        );
+        assert!(
+            renamed < dir_synced,
+            "directory synced before the rename: {events:?}"
+        );
+        at(&events, &DurabilityEvent::DirSynced(top_of(&hash)));
+        at(&events, &DurabilityEvent::DirSynced(PathBuf::new()));
+    }
+
+    /// A level that existed before the write has no parent synced for it:
+    /// only the levels the write created cost a sync of their parent.
+    #[test]
+    fn a_write_syncs_the_parent_of_only_the_levels_it_created() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+
+        // `ab/cd` exists: the blob's own directory is the only sync.
+        let first = BlobHash::of(b"into an existing ab/cd");
+        fs::create_dir_all(blobs.path_for(&first).parent().unwrap()).unwrap();
+        blobs.write(b"into an existing ab/cd").unwrap();
+        let events = std::mem::take(&mut *log.lock().unwrap());
+        let dirs: Vec<_> = events
+            .iter()
+            .filter(|e| matches!(e, DurabilityEvent::DirSynced(_)))
+            .collect();
+        assert_eq!(
+            dirs,
+            [&DurabilityEvent::DirSynced(DurabilityEvent::dir_of(&first))],
+            "{events:?}"
+        );
+
+        // `ab` exists, `ab/cd` is new: `ab` is synced, the root is not.
+        let second = BlobHash::of(b"into an existing ab only");
+        fs::create_dir_all(blobs.root().join(top_of(&second))).unwrap();
+        blobs.write(b"into an existing ab only").unwrap();
+        let events = std::mem::take(&mut *log.lock().unwrap());
+        let dirs: Vec<_> = events
+            .iter()
+            .filter(|e| matches!(e, DurabilityEvent::DirSynced(_)))
+            .collect();
+        assert_eq!(dirs.len(), 2, "{events:?}");
+        at(
+            &events,
+            &DurabilityEvent::DirSynced(DurabilityEvent::dir_of(&second)),
+        );
+        at(&events, &DurabilityEvent::DirSynced(top_of(&second)));
+    }
+
+    /// Every new blob of a batch has its directory synced after its rename,
+    /// and every `ab` and `ab/cd` the batch created has its parent synced,
+    /// all before `write_many` returns.
+    #[test]
+    fn write_many_syncs_the_directory_of_each_new_blob_after_its_rename() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let items: Vec<Vec<u8>> = (0..25).map(|i| vec![i as u8; 700 + i]).collect();
+        let slices: Vec<&[u8]> = items.iter().map(Vec::as_slice).collect();
+
+        let hashes: Vec<BlobHash> = blobs
+            .write_many(&slices)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+
+        let events = log.lock().unwrap().clone();
+        for hash in &hashes {
+            let renamed = at(&events, &DurabilityEvent::Renamed(hash.clone()));
+            let dir = DurabilityEvent::DirSynced(DurabilityEvent::dir_of(hash));
+            assert!(
+                events[renamed..].contains(&dir),
+                "{hash}'s directory was not synced after its rename: {events:?}"
+            );
+            at(&events, &DurabilityEvent::DirSynced(top_of(hash)));
+        }
+        at(&events, &DurabilityEvent::DirSynced(PathBuf::new()));
+    }
+
+    /// A write that finds its blob stored syncs nothing, file or directory.
+    #[test]
+    fn a_write_that_finds_its_blob_stored_syncs_no_directory() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let bytes = b"already stored";
+        let hash = blobs.write(bytes).unwrap();
+        log.lock().unwrap().clear();
+
+        assert_eq!(blobs.write(bytes).unwrap(), hash);
+        for written in blobs.write_many(&[bytes.as_slice(), bytes]) {
+            assert_eq!(written.unwrap(), hash);
+        }
+        assert_eq!(blobs.repair(bytes).unwrap(), hash);
+
+        let events = log.lock().unwrap().clone();
+        assert!(events.is_empty(), "a dedup hit synced: {events:?}");
+    }
+
+    /// A repair that replaces a corrupt blob syncs its directory after the
+    /// rename, as a new write does.
+    #[test]
+    fn a_repair_syncs_the_directory_of_the_blob_it_replaces() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let bytes = b"trustworthy bytes";
+        let hash = blobs.write(bytes).unwrap();
+        fs::write(blobs.path_for(&hash), b"trustworthy bytez").unwrap();
+        log.lock().unwrap().clear();
+
+        assert_eq!(blobs.repair(bytes).unwrap(), hash);
+
+        let events = log.lock().unwrap().clone();
+        let renamed = at(&events, &DurabilityEvent::Renamed(hash.clone()));
+        let dir_synced = at(
+            &events,
+            &DurabilityEvent::DirSynced(DurabilityEvent::dir_of(&hash)),
+        );
+        assert!(renamed < dir_synced, "{events:?}");
+    }
+
+    /// A directory sync that fails fails the write of the blob it was for,
+    /// through `write` and through `write_many`, and only that blob's.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_directory_sync_fails_the_write() {
+        let dir = tempdir().unwrap();
+        let blobs = BlobStore::new(dir.path().join("blobs"));
+        let doomed = b"a blob whose directory cannot sync".as_slice();
+        let hash = BlobHash::of(doomed);
+        let held = blobs.path_for(&hash).parent().unwrap().to_path_buf();
+        fs::create_dir_all(&held).unwrap();
+        let _failing = durability::fail_dir_syncs(&held);
+
+        let err = blobs.write(doomed).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("syncing blob directory"),
+            "{err:#}"
+        );
+
+        // The renamed file is not removed: a concurrent dedup hit may
+        // already hold it. A batch's other blobs still succeed.
+        fs::remove_file(blobs.path_for(&hash)).unwrap();
+        let results = blobs.write_many(&[b"one".as_slice(), doomed, b"two"]);
+        assert!(results[0].is_ok(), "{results:?}");
+        assert!(results[1].is_err(), "{results:?}");
+        assert!(results[2].is_ok(), "{results:?}");
     }
 
     /// A batch whose blobs cannot be written answers an error for each of
