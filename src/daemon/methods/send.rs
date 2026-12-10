@@ -190,7 +190,8 @@ impl Method for SendMethod {
             let snapshot = self.config.snapshot();
             let request = plan(self.spec.name, &params, &snapshot)?;
             match request {
-                Request::List(listing) => {
+                Request::List(account) => {
+                    let listing = listing_off_thread(account).await?;
                     Ok(Outcome::query(to_value("send.outbox_list", &listing)?))
                 }
                 Request::Discard {
@@ -297,7 +298,8 @@ impl SendMethod {
 /// before an operation id exists, because a client that was handed an id for
 /// work that cannot happen has to unpick a lie.
 enum Request {
-    List(OutboxListing),
+    /// `send.outbox_list` of the account named, read once planned.
+    List(String),
     Discard {
         /// The account's name, which is all a discard reads it for.
         account: String,
@@ -384,7 +386,8 @@ fn allowed(method: &str) -> &'static [&'static str] {
     }
 }
 
-/// Validate one call, and do the reading a query is.
+/// Validate one call, and do the reading a command's refusal is made of;
+/// the listing a query reads is left to [`listing_off_thread`].
 fn plan(
     method: &str,
     params: &Value,
@@ -400,7 +403,7 @@ fn plan(
     let email = snapshot.config.email.clone();
 
     match method {
-        "send.outbox_list" => Ok(Request::List(listing(&account.name)?)),
+        "send.outbox_list" => Ok(Request::List(account.name)),
         "send.outbox_discard" => Ok(Request::Discard {
             row_id: existing_row(&account.name, params, false)?.id,
             graph: account.auth_method == AuthMethod::Graph,
@@ -643,6 +646,12 @@ fn retryable(row: &crate::outbox::OutboxRow) -> bool {
 // ---------------------------------------------------------------------------
 // The outbox reads and the one write
 // ---------------------------------------------------------------------------
+
+/// [`listing`] on the blocking pool: it borrows the account's read pool,
+/// which may wait.
+async fn listing_off_thread(account: String) -> Result<OutboxListing, RpcError> {
+    super::read_off_thread("send.outbox_list", move || listing(&account)).await
+}
 
 /// The unfinished rows of one account, with everything the listing renders.
 fn listing(account: &str) -> Result<OutboxListing, RpcError> {
@@ -1352,6 +1361,40 @@ mod tests {
             (0, 0),
             "(opens, prepares) of a warm send.outbox_list"
         );
+    }
+
+    /// `send.outbox_list` waits for a busy pool on the blocking pool: another
+    /// task of the runtime runs meanwhile, and the listing still answers the
+    /// busy pool's `-32603`.
+    #[test]
+    fn the_outbox_listing_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::pooled;
+        let (ran, answer) = pooled::while_busy(|| async {
+            let method = super::SendMethod {
+                spec: super::MethodSpec::new("send.outbox_list", super::MethodKind::Query, 1),
+                config: pooled::config(vec![super::AccountConfig {
+                    name: "alice".to_string(),
+                    ..Default::default()
+                }]),
+                canonical: pooled::canonical(),
+                operations: std::sync::Arc::new(super::OperationRegistry::new()),
+                holds: std::sync::Arc::new(super::super::super::hold::HoldScheduler::new()),
+                runtimes: std::sync::Arc::default(),
+            };
+            method
+                .call(
+                    &pooled::ctx(),
+                    serde_json::json!({"account": "alice"}),
+                    super::CancelToken::new(),
+                )
+                .await
+                .map(|_| ())
+        });
+        assert!(
+            ran,
+            "send.outbox_list held the runtime's thread while it waited"
+        );
+        assert_eq!(answer.map_err(|e| e.code()), Err(-32603));
     }
 
     use super::super::super::dispatch::CancelScope;

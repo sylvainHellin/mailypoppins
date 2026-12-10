@@ -295,7 +295,7 @@ pub fn calendar_changed(account: &str) -> Event {
 /// visibility command, selected by their own [`MethodSpec`].
 ///
 /// The reads are one indexed query per account plus one blob read per
-/// invitation row, paid on the connection's task. What they are *not* is a rebuild: none writes, because
+/// invitation row, paid on the blocking pool. What they are *not* is a rebuild: none writes, because
 /// attendee statuses are derived where they are displayed and the server
 /// cache is written by the syncs alone.
 pub struct CalendarQueryMethod {
@@ -317,18 +317,31 @@ impl Method for CalendarQueryMethod {
     ) -> BoxFuture<'a, Result<Outcome, DomainError>> {
         Box::pin(async move {
             let accounts = self.config.accounts();
-            let answer = match self.spec.name {
-                "calendar.list" => list(&params, &accounts),
-                "calendar.view" => view(&params, &accounts),
-                "calendar.set_visibility" => {
-                    return set_visibility(&params, &accounts, &self.canonical)
-                        .map_err(DomainError::from)
-                }
-                _ => event_get(&params, &accounts),
-            };
-            answer.map(Outcome::query).map_err(DomainError::from)
+            if self.spec.name == "calendar.set_visibility" {
+                return set_visibility(&params, &accounts, &self.canonical)
+                    .map_err(DomainError::from);
+            }
+            read(self.spec.name, params, accounts)
+                .await
+                .map(Outcome::query)
+                .map_err(DomainError::from)
         })
     }
+}
+
+/// `calendar.list`, `calendar.view` or `event.get`, named by `method`, on
+/// the blocking pool: each borrows its accounts' read pools, which may wait.
+async fn read(
+    method: &'static str,
+    params: Value,
+    accounts: Arc<Vec<AccountConfig>>,
+) -> Result<Value, RpcError> {
+    super::read_off_thread(method, move || match method {
+        "calendar.list" => list(&params, &accounts),
+        "calendar.view" => view(&params, &accounts),
+        _ => event_get(&params, &accounts),
+    })
+    .await
 }
 
 /// The `result` of `calendar.list`: the server calendars of every account
@@ -3513,6 +3526,51 @@ mod tests {
             list(&serde_json::json!({"account": "alice"}), &accounts).unwrap()
         });
         assert_eq!(counts, (0, 0), "(opens, prepares) of a warm calendar.list");
+    }
+
+    /// `calendar.list`, `calendar.view` and `event.get` wait for a busy pool
+    /// on the blocking pool: another task of the runtime runs meanwhile, and
+    /// the read still answers the busy pool's `-32603`.
+    #[test]
+    fn the_calendar_reads_wait_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::pooled;
+        let reads = [
+            ("calendar.list", serde_json::json!({"account": "alice"})),
+            (
+                "calendar.view",
+                serde_json::json!({
+                    "accounts": ["alice"],
+                    "start": "2026-12-07T00:00:00Z",
+                    "end": "2026-12-14T00:00:00Z",
+                }),
+            ),
+            (
+                "event.get",
+                serde_json::json!({"account": "alice", "event": "event-1"}),
+            ),
+        ];
+        for (name, params) in reads {
+            let (ran, answer) = pooled::while_busy(|| async move {
+                let method = CalendarQueryMethod {
+                    spec: MethodSpec::new(name, MethodKind::Query, 1),
+                    config: pooled::config(vec![AccountConfig {
+                        name: "alice".to_string(),
+                        ..Default::default()
+                    }]),
+                    canonical: pooled::canonical(),
+                };
+                method
+                    .call(&pooled::ctx(), params, CancelToken::new())
+                    .await
+                    .map(|_| ())
+            });
+            assert!(ran, "{name} held the runtime's thread while it waited");
+            assert_eq!(
+                answer.map_err(|e| e.code()),
+                Err(-32603),
+                "{name} on a busy pool"
+            );
+        }
     }
 
     use super::super::super::dispatch::CancelScope;

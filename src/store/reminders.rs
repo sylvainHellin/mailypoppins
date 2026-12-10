@@ -85,7 +85,7 @@ const COLUMNS: &str = "account, event_id, fire_at, end_at, state, snoozed_until"
 
 /// Every row of `account`, by event id.
 pub fn load(store: &Store, account: &str) -> Result<Vec<ReminderRow>> {
-    let mut stmt = store.conn().prepare(&format!(
+    let mut stmt = store.conn().prepare_cached(&format!(
         "SELECT {COLUMNS} FROM {TABLE} WHERE account = ?1 ORDER BY event_id"
     ))?;
     let rows = stmt

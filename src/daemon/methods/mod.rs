@@ -319,6 +319,25 @@ fn read_store(name: &str) -> Result<crate::store::pool::Reader, RpcError> {
         .map_err(|e| server_error(name, &e))
 }
 
+/// Run `read`, which borrows from a read pool, on tokio's blocking pool and
+/// await its answer: a borrow waits for a free connection up to the pool's
+/// wait, and a wait on the dispatcher's own thread would stall every other
+/// task of the runtime with it.
+///
+/// `read` resolves its own paths on the worker, whose thread carries no test
+/// override of the data root (`docs/lessons-learned.md`, "The data-root
+/// override is thread-local"): a fixture that drives a handler through here
+/// installs its overrides on the runtime's threads, as the daemon fixtures
+/// do with `on_thread_start`.
+async fn read_off_thread<T: Send + 'static>(
+    method: &str,
+    read: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
+) -> Result<T, RpcError> {
+    tokio::task::spawn_blocking(read)
+        .await
+        .map_err(|e| internal(format!("the {method} worker did not finish: {e}")))?
+}
+
 /// The secrets backend, which the daemon opens at startup once a configuration
 /// loaded ([`crate::daemon::config::open_secrets_backend`]); opened again here
 /// for a daemon that had none to select one from, or whose open failed, as
@@ -369,7 +388,12 @@ pub(crate) mod pooled {
     }
 
     pub(crate) fn busy(path: &std::path::Path) -> Busy {
-        let pool = ReadPool::open_with_wait(path, 1, std::time::Duration::from_millis(20)).unwrap();
+        busy_for(path, std::time::Duration::from_millis(20))
+    }
+
+    /// [`busy`], its pool waiting `wait` for a connection.
+    pub(crate) fn busy_for(path: &std::path::Path, wait: std::time::Duration) -> Busy {
+        let pool = ReadPool::open_with_wait(path, 1, wait).unwrap();
         let held = pool.try_get().unwrap();
         Busy {
             _held: held,
@@ -402,6 +426,81 @@ pub(crate) mod pooled {
             "archive",
             "the configured mailboxes alone guess another folder"
         );
+    }
+
+    /// Drive the request `call` makes on a current-thread runtime while
+    /// `alice`'s pool stays busy for 300 ms, beside a task that sleeps 20 ms:
+    /// whether that task finished before the request answered, and the
+    /// answer. A request that waits for the pool on the runtime's one thread
+    /// starves the task until it has answered.
+    ///
+    /// The runtime's threads resolve paths under `alice`'s data directory, as
+    /// the test's own thread does, so a read the request hands to the
+    /// blocking pool finds her store and its pool.
+    pub(crate) fn while_busy<T, F>(call: impl FnOnce() -> F) -> (bool, T)
+    where
+        F: std::future::Future<Output = T>,
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+        let _alice = alice();
+        let _busy = busy_for(
+            &crate::config::store_path("alice"),
+            Duration::from_millis(300),
+        );
+        let root = crate::config::mailypoppins_data_dir();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .on_thread_start(move || {
+                std::mem::forget(crate::config::test_env::DataDirOverride::set(&root));
+            })
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let ran = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&ran);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                flag.store(true, Ordering::SeqCst);
+            });
+            let answer = call().await;
+            (ran.load(Ordering::SeqCst), answer)
+        })
+    }
+
+    /// A live configuration of `accounts` for a method under test.
+    pub(crate) fn config(
+        accounts: Vec<crate::config::AccountConfig>,
+    ) -> std::sync::Arc<super::ConfigStore> {
+        std::sync::Arc::new(super::ConfigStore::new(
+            std::path::PathBuf::from("/c/config.toml"),
+            super::super::config::ConfigState::Ok,
+            crate::config::GlobalConfig {
+                accounts,
+                ..Default::default()
+            },
+            false,
+        ))
+    }
+
+    /// An empty canonical state for a method under test.
+    pub(crate) fn canonical() -> std::sync::Arc<super::CanonicalState> {
+        std::sync::Arc::new(super::CanonicalState::new(
+            crate::daemon::state::InstanceId::new("test"),
+            Vec::new(),
+        ))
+    }
+
+    /// The connection of an in-process call, with no socket behind it.
+    pub(crate) fn ctx() -> super::super::dispatch::ClientCtx {
+        super::super::dispatch::ClientCtx {
+            connection_id: 1,
+            kind: super::super::dispatch::ClientKind::Gui,
+            protocol: 1,
+            capabilities: Vec::new(),
+            rows: None,
+        }
     }
 
     /// The store opens and statement prepares on this thread of `read`'s

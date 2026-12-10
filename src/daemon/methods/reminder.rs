@@ -104,7 +104,7 @@ impl Method for ReminderMethod {
         Box::pin(async move {
             let accounts = self.config.accounts();
             let answer = match self.spec.name {
-                "calendar.reminders" => self.list(&params, &accounts).map(Outcome::query),
+                "calendar.reminders" => self.list(&params, &accounts).await.map(Outcome::query),
                 "calendar.dismiss_reminder" => self.decide(&params, &accounts, false),
                 _ => self.decide(&params, &accounts, true),
             };
@@ -117,7 +117,7 @@ impl ReminderMethod {
     /// `calendar.reminders`: the pending reminders of every reminding account
     /// or of those named, the earliest start first, each with the presenter
     /// as it stands now.
-    fn list(&self, params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcError> {
+    async fn list(&self, params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcError> {
         only_params("calendar.reminders", params, &["accounts"])?;
         let request: CalendarRemindersParams = serde_json::from_value(params.clone())
             .map_err(|e| invalid_params(format!("calendar.reminders: {e}")))?;
@@ -132,16 +132,11 @@ impl ReminderMethod {
                 .collect(),
             None => reminding.iter().collect(),
         };
+        let names = selected.into_iter().map(|a| a.name.clone()).collect();
         let now = self.reminders.now();
         let viewer = crate::calendar_view::local_zone();
+        let mut reminders = pending(names, now, viewer).await?;
         let presenter = self.canonical.presenter();
-        let mut reminders = Vec::new();
-        for account in selected {
-            let store = super::read_store(&account.name)?;
-            let listed = engine::pending(&store, &account.name, now, viewer)
-                .map_err(|e| server_error(&account.name, &e))?;
-            reminders.extend(listed);
-        }
         reminders.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.event.cmp(&b.event)));
         for reminder in &mut reminders {
             engine::present(reminder, presenter);
@@ -257,6 +252,36 @@ fn tell_the_server(account: AccountConfig, event: String, decision: Decision) {
     });
 }
 
+/// The pending reminders of the accounts `names`, unsorted and without a
+/// presenter, read on the blocking pool: each account borrows its read pool,
+/// which may wait.
+async fn pending(
+    names: Vec<String>,
+    now: chrono::DateTime<chrono::Utc>,
+    viewer: crate::calendar_model::Tz,
+) -> Result<Vec<mp_protocol::reminder::CalendarReminder>, RpcError> {
+    super::read_off_thread("calendar.reminders", move || {
+        pending_of(&names, now, viewer)
+    })
+    .await
+}
+
+/// [`pending`] on the calling thread.
+fn pending_of(
+    names: &[String],
+    now: chrono::DateTime<chrono::Utc>,
+    viewer: crate::calendar_model::Tz,
+) -> Result<Vec<mp_protocol::reminder::CalendarReminder>, RpcError> {
+    let mut reminders = Vec::new();
+    for name in names {
+        let store = super::read_store(name)?;
+        let listed =
+            engine::pending(&store, name, now, viewer).map_err(|e| server_error(name, &e))?;
+        reminders.extend(listed);
+    }
+    Ok(reminders)
+}
+
 fn open_store(name: &str) -> Result<Store, RpcError> {
     Store::open(crate::config::store_path(name)).map_err(|e| server_error(name, &e))
 }
@@ -277,5 +302,55 @@ mod tests {
             kinds,
             [MethodKind::Command, MethodKind::Query, MethodKind::Command]
         );
+    }
+
+    /// `calendar.reminders` reads each account's events and reminder rows
+    /// through the runtime's read pool: once warm, a call opens no store and
+    /// prepares no statement, where the cold one prepared its statements.
+    #[test]
+    fn the_reminder_listing_borrows_the_pool_and_prepares_nothing() {
+        let _alice = super::super::pooled::alice();
+        let names = ["alice".to_string()];
+        let now = chrono::Utc::now();
+        let viewer = crate::calendar_view::local_zone();
+        let (_, cold_before) = crate::store::counters::on_this_thread();
+        pending_of(&names, now, viewer).unwrap();
+        let (_, cold_after) = crate::store::counters::on_this_thread();
+        assert!(cold_after > cold_before, "the cold read prepared nothing");
+        let counts = super::super::pooled::second_run(|| pending_of(&names, now, viewer).unwrap());
+        assert_eq!(
+            counts,
+            (0, 0),
+            "(opens, prepares) of a warm calendar.reminders"
+        );
+    }
+
+    /// `calendar.reminders` waits for a busy pool on the blocking pool:
+    /// another task of the runtime runs meanwhile, and the listing still
+    /// answers the busy pool's `-32603`.
+    #[test]
+    fn the_reminder_listing_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::pooled;
+        let (ran, answer) = pooled::while_busy(|| async {
+            let method = ReminderMethod {
+                spec: MethodSpec::new("calendar.reminders", MethodKind::Query, 1),
+                config: pooled::config(vec![AccountConfig {
+                    name: "alice".to_string(),
+                    calendar_backend: Some(crate::config::CalendarBackendKind::Graph),
+                    ..Default::default()
+                }]),
+                canonical: pooled::canonical(),
+                reminders: Arc::new(Reminders::new(engine::ReminderClock::real())),
+            };
+            method
+                .call(&pooled::ctx(), serde_json::json!({}), CancelToken::new())
+                .await
+                .map(|_| ())
+        });
+        assert!(
+            ran,
+            "calendar.reminders held the runtime's thread while it waited"
+        );
+        assert_eq!(answer.map_err(|e| e.code()), Err(-32603));
     }
 }
