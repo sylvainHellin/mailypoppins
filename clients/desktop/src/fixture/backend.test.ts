@@ -14,6 +14,80 @@ describe("the fixture's printed mp commands", () => {
   });
 });
 
+describe("the fixture's draft.resolve, as the daemon's (PERSO-395)", () => {
+  beforeEach(() => resetMock());
+
+  /** angebot-antwort's conflict copy `angebot-antwort.conflict.md`, under its own id. */
+  function withCopy(id = "angebot-antwort-c", file = "angebot-antwort.conflict.md") {
+    const [draft] = mock.drafts.work.drafts;
+    draft.server = { state: "conflict", synced_at: null };
+    const copy = { ...draft, id, path: `/fixture/work/drafts/${file}`, server: { state: "conflict" as const, synced_at: null } };
+    mock.drafts.work.drafts.push(copy);
+    return { draft, copy };
+  }
+
+  const refused = (why: string) => `draft.resolve: the daemon refused the call: ${why} (-32602)`;
+  const ids = () => mock.drafts.work.drafts.map((d) => d.id);
+
+  it("keeps the local text of a pair, retiring the draft", async () => {
+    withCopy();
+    const out = await invoke("draft_resolve", { account: "work", id: "angebot-antwort", keep: "local" });
+    expect(out).toMatchObject({ id: "angebot-antwort-c", path: "/fixture/work/drafts/angebot-antwort.md", kept: "local", dropped: "angebot-antwort" });
+    expect(ids()).not.toContain("angebot-antwort");
+  });
+
+  it("promotes a copy whose draft is gone on keep local, dropping nothing", async () => {
+    const { draft } = withCopy();
+    mock.drafts.work.drafts.splice(mock.drafts.work.drafts.indexOf(draft), 1);
+    const out = await invoke("draft_resolve", { account: "work", id: "angebot-antwort-c", keep: "local" });
+    expect(out).toMatchObject({ id: "angebot-antwort-c", path: "/fixture/work/drafts/angebot-antwort.md", kept: "local", dropped: null });
+    expect(mock.drafts.work.drafts.find((d) => d.id === "angebot-antwort-c")?.path).toBe("/fixture/work/drafts/angebot-antwort.md");
+  });
+
+  it("refuses keep server on a copy whose draft is gone, in the daemon's words", async () => {
+    const { draft } = withCopy();
+    mock.drafts.work.drafts.splice(mock.drafts.work.drafts.indexOf(draft), 1);
+    await expect(invoke("draft_resolve", { account: "work", id: "angebot-antwort-c", keep: "server" })).rejects.toMatchObject({
+      code: -32602,
+      message: refused(
+        "mp://work/drafts/angebot-antwort-c is the conflict copy of mp://work/drafts/angebot-antwort, which is no longer in the drafts directory: there is no server text to keep, only --keep local",
+      ),
+    });
+    expect(ids()).toContain("angebot-antwort-c");
+  });
+
+  it("refuses a draft with several copies, naming each", async () => {
+    withCopy();
+    withCopy("angebot-antwort-c2", "angebot-antwort.conflict-2.md");
+    await expect(invoke("draft_resolve", { account: "work", id: "angebot-antwort", keep: "server" })).rejects.toMatchObject({
+      message: refused(
+        "mp://work/drafts/angebot-antwort has 2 conflict copies (mp://work/drafts/angebot-antwort-c, mp://work/drafts/angebot-antwort-c2); resolve each of them on its own",
+      ),
+    });
+    expect(ids()).toEqual(expect.arrayContaining(["angebot-antwort", "angebot-antwort-c", "angebot-antwort-c2"]));
+  });
+
+  it("refuses either side while the copy's draft file does not parse", async () => {
+    const { draft } = withCopy();
+    mock.drafts.work.drafts.splice(mock.drafts.work.drafts.indexOf(draft), 1);
+    mock.drafts.work.skipped.push({ path: "/fixture/work/drafts/angebot-antwort.md", error: "frontmatter: expected a mapping" });
+    for (const keep of ["local", "server"]) {
+      await expect(invoke("draft_resolve", { account: "work", id: "angebot-antwort-c", keep })).rejects.toMatchObject({
+        message: refused(
+          "mp://work/drafts/angebot-antwort-c is the conflict copy of mp://work/drafts/angebot-antwort, whose file /fixture/work/drafts/angebot-antwort.md does not parse: fix or close it first",
+        ),
+      });
+    }
+    expect(mock.drafts.work.drafts.find((d) => d.id === "angebot-antwort-c")?.path).toBe("/fixture/work/drafts/angebot-antwort.conflict.md");
+  });
+
+  it("refuses a draft with no copy as not in conflict", async () => {
+    await expect(invoke("draft_resolve", { account: "work", id: "angebot-antwort", keep: "local" })).rejects.toMatchObject({
+      message: refused("mp://work/drafts/angebot-antwort is not in conflict"),
+    });
+  });
+});
+
 describe("the performance harness's hooks (scripts/perf/)", () => {
   beforeEach(() => resetMock());
 

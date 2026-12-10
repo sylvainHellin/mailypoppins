@@ -2384,27 +2384,53 @@ async function answer(cmd: string, args: Record<string, unknown> = {}): Promise<
       return { account, id: d.id, selector: d.selector, path: d.path, status: d.status };
     }
     case "draft_resolve": {
-      // `draft.resolve` (PERSO-395): the conflict copy `<name>.conflict.md` and
-      // its draft `<name>.md`, either named; the side not kept leaves the listing.
+      // `draft.resolve` (PERSO-395), as `draft_mirror::resolve` settles it: a
+      // conflict copy `<name>.conflict.md` or `<name>.conflict-<n>.md`, or the
+      // draft `<name>.md` of exactly one; the side not kept leaves the listing.
+      // The fixture has no frontmatter, so the file names pair them, and the
+      // draft's id is its file's stem. A send holding either draft is not
+      // refused: the fixture's outbox rows name no draft.
       knownAccount(cmd, account);
       const drafts = draftsOf(account).drafts;
       const named = findDraft("draft.resolve", account, String(args.id));
-      if (named.server?.state !== "conflict") {
-        throw refusedRow("draft.resolve", `${draftSelector(account, named.id)} is not in conflict`);
+      const sel = (id: string) => draftSelector(account, id);
+      const originalPath = (d: DraftEntry) => d.path.match(/^(.*)\.conflict(-\d+)?\.md$/)?.[1];
+      let copy = named;
+      if (originalPath(named) === undefined) {
+        const copies = drafts.filter((d) => originalPath(d) === named.path.replace(/\.md$/, ""));
+        if (copies.length === 0) throw refusedRow("draft.resolve", `${sel(named.id)} is not in conflict`);
+        if (copies.length > 1) {
+          const names = copies.map((d) => sel(d.id)).join(", ");
+          throw refusedRow("draft.resolve", `${sel(named.id)} has ${copies.length} conflict copies (${names}); resolve each of them on its own`);
+        }
+        copy = copies[0];
       }
-      const isCopy = (d: DraftEntry) => stemOf(d.path).endsWith(".conflict");
-      const original = isCopy(named) ? drafts.find((d) => d.path === named.path.replace(/\.conflict\.md$/, ".md")) : named;
-      const copy = isCopy(named) ? named : drafts.find((d) => d.path === named.path.replace(/\.md$/, ".conflict.md"));
-      if (!original || !copy) throw refusedRow("draft.resolve", `${draftSelector(account, named.id)} has no conflict pair`);
+      const draftPath = `${originalPath(copy)}.md`;
+      const originalId = stemOf(draftPath);
+      const original = drafts.find((d) => d.path === draftPath);
+      if (!original && draftsOf(account).skipped.some((k) => k.path === draftPath)) {
+        throw refusedRow(
+          "draft.resolve",
+          `${sel(copy.id)} is the conflict copy of ${sel(originalId)}, whose file ${draftPath} does not parse: fix or close it first`,
+        );
+      }
       const keep = String(args.keep);
-      const [kept, gone] = keep === "local" ? [copy, original] : [original, copy];
-      if (keep === "local") kept.path = original.path;
+      if (keep === "server" && !original) {
+        throw refusedRow(
+          "draft.resolve",
+          `${sel(copy.id)} is the conflict copy of ${sel(originalId)}, which is no longer in the drafts directory: there is no server text to keep, only --keep local`,
+        );
+      }
+      const [kept, gone] = keep === "local" ? [copy, original] : [original!, copy];
+      if (keep === "local") kept.path = draftPath;
       // The local text is owed to the server; the server's text is what it holds.
       kept.server = { state: keep === "local" ? "pending" : "synced", synced_at: kept.server?.synced_at ?? null };
-      drafts.splice(drafts.indexOf(gone), 1);
-      emitEnvelope("state.remove", { resource: `draft:${account}/${gone.id}` });
+      if (gone) {
+        drafts.splice(drafts.indexOf(gone), 1);
+        emitEnvelope("state.remove", { resource: `draft:${account}/${gone.id}` });
+      }
       draftChanged(account, kept);
-      return { account, id: kept.id, selector: draftSelector(account, kept.id), path: kept.path, kept: keep, dropped: gone.id };
+      return { account, id: kept.id, selector: sel(kept.id), path: kept.path, kept: keep, dropped: gone?.id ?? null };
     }
     case "message_attachments": {
       // `message.attachments`: reading order, each part keeping its stored index.
