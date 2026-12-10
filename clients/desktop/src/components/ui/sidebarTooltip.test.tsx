@@ -351,6 +351,10 @@ describe("sidebar tooltips loading on demand", () => {
     await arriveWith(() => {
       press = enterPress();
     });
+    // Enter clicks on keydown, on the old node, so the click never depended
+    // on the hold; what this guards is that the button stays put while
+    // Enter is down.
+    expect(inbox()).not.toHaveAttribute("data-base-ui-tooltip-trigger");
     expect(document.activeElement).toBe(inbox());
     press.release();
     await settle();
@@ -369,6 +373,7 @@ describe("sidebar tooltips loading on demand", () => {
     expect(document.activeElement).toBe(sent());
   });
 
+  // Documents behaviour that never depended on the fix: the new node is a plain trigger with the same handlers.
   it("acts once on a press that starts right after React applied the layer", async () => {
     const onInbox = vi.fn();
     render(<Rail onInbox={onInbox} />);
@@ -398,6 +403,23 @@ describe("sidebar tooltips loading on demand", () => {
     expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger");
     pointerPress(inbox()).release();
     expect(onInbox).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps a second press held while the first press's lift comes due, and acts on both", async () => {
+    const onInbox = vi.fn();
+    render(<Rail onInbox={onInbox} />);
+    act(() => {
+      void tooltipLayer.load().catch(() => undefined);
+    });
+    pointerPress(inbox()).release();
+    const second = pointerPress(inbox());
+    // The first press's lift would fire here, with the second still down.
+    await settle();
+    await arrive();
+    second.release();
+    expect(onInbox).toHaveBeenCalledTimes(2);
+    await settle();
+    expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger");
   });
 
   it("leaves no listener behind when the button unmounts during a press", async () => {
