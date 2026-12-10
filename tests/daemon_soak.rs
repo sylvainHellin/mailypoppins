@@ -17,7 +17,7 @@
 //! | a | 200 connect/bootstrap/disconnect cycles from 8 threads | descriptors and `clients` return to their baseline |
 //! | b | one client that never reads, under an event burst, while four drain | RSS bounded, exactly one `resync`, every `sync.completed` delivered |
 //! | c | 200 `sync.quick` passes on one account | RSS bounded, `operations.active` back to 0, `store.size_bytes` stable |
-//! | d | 300 `message.list` / `message.search` calls from 4 clients | no error frame, p50 and p95 within a factor of the same reads taken alone, the lone client's p50 and p95 under a loose bound, RSS bounded |
+//! | d | 300 `message.list` / `message.search` calls from 4 clients | no error frame, p50 and p95 within a factor of the same reads taken alone, the lone client's p50 and p95 within a factor of a yardstick timed beside them, RSS bounded |
 //! | e | 100 draft files written then deleted under the watched directory | one event per draft either way, descriptors stable |
 //! | f | 50 held sends armed and cancelled from alternating clients | `holds` back to 0, the ledger empty, the draft still approved |
 //! | g | all of the above at once for `MAILYPOPPINS_SOAK_SECS` | RSS and descriptors stable, and a clean `daemon.stop` |
@@ -150,10 +150,11 @@ const FD_MARGIN: usize = 12;
 ///
 /// Measured on the home server (12 threads, debug build): with no convoy the
 /// four clients' p50 is 1.2 to 1.3 times the lone client's on an idle machine
-/// and 1.3 to 2.0 times at a load of 20 to 35. With one lock held across every
-/// read (the convoy, injected) it is 7 to 11 times, idle or loaded, because
-/// the median read waits behind three others whose mix includes the slow
-/// searches. Three sits between the two with room on both sides.
+/// and 1.2 to 2.0 times at a load of 20 to 100. With one lock held across
+/// every read (the convoy, injected) it is 7 to 11 times, idle or at a load
+/// of 135, because the median read waits behind three others whose mix
+/// includes the slow searches. Three sits between the two with room on both
+/// sides.
 const CONVOY_FACTOR: f64 = 3.0;
 
 /// How many times slower the p95 read in row (d) may be among four clients
@@ -162,28 +163,40 @@ const CONVOY_FACTOR: f64 = 3.0;
 /// The median is what shows a convoy: the injected one moves the p95 ratio
 /// only to about 2, since the slowest reads are the searches that cost the
 /// most even alone. The tail is held to a looser bound that a busy machine
-/// stays under (1.3 to 2.3 measured at a load of 20 to 35) and a read that
+/// stays under (1.2 to 2.7 measured at a load of 20 to 100) and a read that
 /// stalls now and then while the median looks fine does not.
 const TAIL_FACTOR: f64 = 6.0;
 
-/// How slow row (d)'s lone client may be, at its p50 and its p95, in
-/// milliseconds.
+/// How many times as long as row (d)'s [`yardstick`] the lone client's p50
+/// and p95 may take.
 ///
 /// The two factors above compare the four clients with the lone one, so a read
 /// that gets slower for every caller, a search that loses its index and scans,
 /// moves both sides alike and passes them. These bounds catch it. The lone
 /// client shares the daemon with nobody, so the convoy the factors look for
-/// does not touch them; machine load does, which is why they are loose.
+/// does not touch them; machine load does, so they are not milliseconds but
+/// multiples of the yardstick, a fixed piece of work the test process times
+/// beside each lone read and which the same load slows. A ceiling in
+/// milliseconds (200 for the p50) failed at a load of about 100 with a p50 of
+/// 226 ms and nothing wrong (PERSO-424).
 ///
-/// Measured on the home server (12 threads, debug build): the lone p50 is 11
-/// to 15 ms at a load of 4 to 10 and 34 to 50 ms at a load of 30 to 40, and
-/// the lone p95 is 90 to 132 ms and 386 to 578 ms. The p50 falls on a
-/// `message.list` and the p95 on the `invoice` search, the costliest read,
-/// so the p50 bound catches a slowdown of every read and the p95 bound one
-/// of the searches alone. Each is about four times the worst loaded figure:
-/// an idle machine fails them at about fifteen times its usual latency, or
-/// at a few hundred milliseconds added to every read.
-const LONE_CEILING_MS: (f64, f64) = (200.0, 2000.0);
+/// Measured on the home server (12 threads, debug build): the yardstick takes
+/// 16 to 28 ms at a load of 20 to 30 and 134 to 285 ms at a load of 90 to
+/// 140, and the lone p50 is 0.73 to 1.7 times it and the lone p95 5.5 to 12.7
+/// times it at any of those loads, while in milliseconds the lone p50 went
+/// from 17 to 291. The p50 falls on a `message.list` and the p95 on the
+/// `invoice` search, the costliest read, so the p50 bound catches a slowdown
+/// of every read and the p95 bound one of the searches alone. Each is about
+/// three times the worst measured ratio: 300 ms added to every
+/// `message.list` and `message.search` (injected) took the lone p50 to 12
+/// times the yardstick and failed the row while both factors above stayed at
+/// 1.09.
+const LONE_FACTOR: (f64, f64) = (5.0, 40.0);
+
+/// How many JSON round trips one [`yardstick`] takes: about 20 ms on the home
+/// server at rest, as long as a `message.list` alone, so the timer's
+/// resolution and one scheduling hiccup are small beside it.
+const YARDSTICK_TRIPS: usize = 20;
 
 /// How many rounds row (d) alternates, each one pass of the lone client and
 /// one pass of the four, so a load that comes and goes during the row lands on
@@ -1466,6 +1479,39 @@ fn spread(latencies: &mut [Duration]) -> (Duration, Duration, Duration) {
     )
 }
 
+/// A page of fifty list rows, the shape of what a `message.list` answers.
+fn yardstick_page() -> Value {
+    let rows: Vec<Value> = (0..50)
+        .map(|n| {
+            json!({
+                "id": format!("{n:016x}"),
+                "subject": format!("Quarterly invoice {n} for the soak fixture"),
+                "from": {"name": "Robin Example", "address": "robin@example.com"},
+                "date": "2026-01-01T09:00:00Z",
+                "flags": ["seen", "flagged"],
+                "snippet": "The fixture's body text, long enough to look like a preview line.",
+            })
+        })
+        .collect();
+    json!({ "messages": rows, "total": 50 })
+}
+
+/// A fixed piece of work timed in the test process: [`YARDSTICK_TRIPS`]
+/// encodes and decodes of `page`, the kind of work a read costs the daemon.
+///
+/// Row (d) times one beside every lone read, so a busy machine slows the
+/// yardstick as it slows the read, and the lone client's latency is held to a
+/// multiple of it ([`LONE_FACTOR`]) rather than to milliseconds.
+fn yardstick(page: &Value) -> Duration {
+    let at = Instant::now();
+    for _ in 0..YARDSTICK_TRIPS {
+        let bytes = serde_json::to_vec(std::hint::black_box(page)).expect("a page encodes");
+        let back: Value = serde_json::from_slice(&bytes).expect("a page decodes");
+        std::hint::black_box(back);
+    }
+    at.elapsed()
+}
+
 /// `churn` over `quiet`, as a factor.
 fn ratio(churn: Duration, quiet: Duration) -> f64 {
     churn.as_secs_f64() / quiet.as_secs_f64().max(f64::MIN_POSITIVE)
@@ -1478,9 +1524,10 @@ fn ratio(churn: Duration, quiet: Duration) -> f64 {
 /// clients take them at once. The four clients' p50 and p95 are compared
 /// with the lone client's, which the same machine load slows as much, rather
 /// than with a number of milliseconds ([`CONVOY_FACTOR`], [`TAIL_FACTOR`]).
-/// The lone client's own p50 and p95 are held to a loose bound in
-/// milliseconds ([`LONE_CEILING_MS`]), which catches a read that gets slower
-/// for every caller.
+/// The lone client's own p50 and p95 are held to a multiple of a
+/// [`yardstick`] timed beside each of its reads ([`LONE_FACTOR`]): the
+/// machine's load slows the yardstick as it slows the reads, and a read that
+/// gets slower for every caller does not slow it.
 #[test]
 fn search_churn_from_four_clients_queues_no_read_behind_another() {
     let root = SoakRoot::new();
@@ -1495,16 +1542,19 @@ fn search_churn_from_four_clients_queues_no_read_behind_another() {
     let (_, rss_before) = warmed_baseline(pid, root.path());
     let started = Instant::now();
 
-    let (mut quiet, mut churn) = runtime().block_on(async {
+    let page = yardstick_page();
+    let (mut quiet, mut sticks, mut churn) = runtime().block_on(async {
         let mut alone = connect(root.path()).await;
         let mut crowd = Vec::new();
         for _ in 0..clients {
             crowd.push(connect(root.path()).await);
         }
         let mut quiet = Vec::new();
+        let mut sticks = Vec::new();
         let mut churn = Vec::new();
         for round in 0..rounds {
             for (method, params) in read_calls() {
+                sticks.push(yardstick(&page));
                 quiet.push(timed_read(&mut alone, "the quiet client", method, &params).await);
             }
             let mut tasks = Vec::new();
@@ -1526,7 +1576,7 @@ fn search_churn_from_four_clients_queues_no_read_behind_another() {
                 churn.extend(taken);
             }
         }
-        (quiet, churn)
+        (quiet, sticks, churn)
     });
     let elapsed = started.elapsed();
 
@@ -1536,10 +1586,13 @@ fn search_churn_from_four_clients_queues_no_read_behind_another() {
     assert_eq!(churn.len(), rounds * clients * read_calls().len());
     let (q50, q95, quiet_worst) = spread(&mut quiet);
     let (c50, c95, worst) = spread(&mut churn);
+    let (s50, _, _) = spread(&mut sticks);
     let (r50, r95) = (ratio(c50, q50), ratio(c95, q95));
+    let (l50, l95) = (ratio(q50, s50), ratio(q95, s50));
     let measured = format!(
         "{} reads from {clients} clients: p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms; {} alone: \
-         p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms; p50 x{r50:.2}, p95 x{r95:.2}",
+         p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms; p50 x{r50:.2}, p95 x{r95:.2}; yardstick \
+         p50 {:.1} ms, alone p50 x{l50:.2} and p95 x{l95:.2} of it",
         churn.len(),
         c50.as_secs_f64() * 1000.0,
         c95.as_secs_f64() * 1000.0,
@@ -1548,6 +1601,7 @@ fn search_churn_from_four_clients_queues_no_read_behind_another() {
         q50.as_secs_f64() * 1000.0,
         q95.as_secs_f64() * 1000.0,
         quiet_worst.as_secs_f64() * 1000.0,
+        s50.as_secs_f64() * 1000.0,
     );
     assert!(
         r50 < CONVOY_FACTOR,
@@ -1558,11 +1612,11 @@ fn search_churn_from_four_clients_queues_no_read_behind_another() {
         r95 < TAIL_FACTOR,
         "the slowest reads stall among the other clients': {measured}, factor {TAIL_FACTOR}"
     );
-    let (p50_ceiling, p95_ceiling) = LONE_CEILING_MS;
+    let (p50_factor, p95_factor) = LONE_FACTOR;
     assert!(
-        q50.as_secs_f64() * 1000.0 < p50_ceiling && q95.as_secs_f64() * 1000.0 < p95_ceiling,
-        "the reads are slow for a client alone: {measured}, ceilings p50 {p50_ceiling} ms, \
-         p95 {p95_ceiling} ms"
+        l50 < p50_factor && l95 < p95_factor,
+        "the reads are slow for a client alone: {measured}, factors of the yardstick p50 \
+         {p50_factor}, p95 {p95_factor}"
     );
 
     println!(
