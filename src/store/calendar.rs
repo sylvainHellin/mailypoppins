@@ -376,11 +376,10 @@ pub fn set_calendar_visible(
 pub fn calendar_visible(store: &Store, account: &str, calendar_id: &str) -> Result<bool> {
     let visible: Option<bool> = store
         .conn()
-        .query_row(
-            &format!("SELECT visible FROM {PREFS_TABLE} WHERE account = ?1 AND calendar_id = ?2"),
-            [account, calendar_id],
-            |row| row.get(0),
-        )
+        .prepare_cached(&format!(
+            "SELECT visible FROM {PREFS_TABLE} WHERE account = ?1 AND calendar_id = ?2"
+        ))?
+        .query_row([account, calendar_id], |row| row.get(0))
         .optional()
         .context("reading a calendar's visibility")?;
     Ok(visible.unwrap_or(true))
@@ -437,7 +436,7 @@ pub fn remember_invite_event(
 /// The calendars of `account` in the server's order, each with its local
 /// visibility.
 pub fn list_calendars(store: &Store, account: &str) -> Result<Vec<Calendar>> {
-    let mut stmt = store.conn().prepare(&format!(
+    let mut stmt = store.conn().prepare_cached(&format!(
         "SELECT c.account, c.id, c.name, c.color, c.is_default, c.can_edit,
                 COALESCE(p.visible, 1), c.online_meeting_providers,
                 COALESCE(c.offers_free_busy, 1), COALESCE(c.leaves_scheduling, 0)
@@ -760,7 +759,7 @@ pub fn events_in_range(
         sql.push_str(&format!(" AND e.account IN ({})", marks.join(", ")));
         values.extend(accounts.iter().map(|a| a.to_string().into()));
     }
-    let mut stmt = store.conn().prepare(&sql)?;
+    let mut stmt = store.conn().prepare_cached(&sql)?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(values), |row| {
             row.get::<_, String>(0)
@@ -797,7 +796,7 @@ pub struct EventVersion {
 /// what an invitation mail's copy of an event is matched against: its
 /// dedup key, calendar, `SEQUENCE` and organizer.
 pub fn event_versions(store: &Store, account: &str) -> Result<Vec<EventVersion>> {
-    let mut stmt = store.conn().prepare(&format!(
+    let mut stmt = store.conn().prepare_cached(&format!(
         "SELECT uid, recurrence_id, calendar_id, json_extract(event_json, '$.sequence'),
                 json_extract(event_json, '$.organizer')
          FROM {EVENTS_TABLE} WHERE account = ?1"
@@ -824,7 +823,7 @@ pub fn event_versions(store: &Store, account: &str) -> Result<Vec<EventVersion>>
 /// Every cached event of `account` with the `UID` `uid`: an event, or the
 /// occurrences of a series.
 pub fn events_with_uid(store: &Store, account: &str, uid: &str) -> Result<Vec<Event>> {
-    let mut stmt = store.conn().prepare(&format!(
+    let mut stmt = store.conn().prepare_cached(&format!(
         "SELECT event_json FROM {EVENTS_TABLE} WHERE account = ?1 AND uid = ?2"
     ))?;
     let events = stmt
@@ -1063,14 +1062,11 @@ pub fn series_by_transaction(
 pub fn get_event(store: &Store, account: &str, id: &str) -> Result<Option<Event>> {
     let json: Option<String> = store
         .conn()
-        .query_row(
-            &format!(
-                "SELECT event_json FROM {EVENTS_TABLE} WHERE account = ?1 AND event_id = ?2
-                 LIMIT 1"
-            ),
-            [account, id],
-            |row| row.get(0),
-        )
+        .prepare_cached(&format!(
+            "SELECT event_json FROM {EVENTS_TABLE} WHERE account = ?1 AND event_id = ?2
+             LIMIT 1"
+        ))?
+        .query_row([account, id], |row| row.get(0))
         .optional()
         .context("reading a cached calendar event")?;
     Ok(json.as_deref().and_then(parse_event))
@@ -1203,7 +1199,7 @@ fn series_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SeriesInfo> {
 
 /// The series of `account` the store has resolved.
 pub fn load_series(store: &Store, account: &str) -> Result<Vec<SeriesInfo>> {
-    let mut stmt = store.conn().prepare(&format!(
+    let mut stmt = store.conn().prepare_cached(&format!(
         "SELECT {SERIES_COLUMNS} FROM {SERIES_TABLE} WHERE account = ?1 ORDER BY master_id"
     ))?;
     let series = stmt
@@ -1218,14 +1214,11 @@ pub fn load_series(store: &Store, account: &str) -> Result<Vec<SeriesInfo>> {
 pub fn get_series(store: &Store, account: &str, master_id: &str) -> Result<Option<SeriesInfo>> {
     store
         .conn()
-        .query_row(
-            &format!(
-                "SELECT {SERIES_COLUMNS} FROM {SERIES_TABLE}
-                 WHERE account = ?1 AND master_id = ?2"
-            ),
-            params![account, master_id],
-            series_row,
-        )
+        .prepare_cached(&format!(
+            "SELECT {SERIES_COLUMNS} FROM {SERIES_TABLE}
+             WHERE account = ?1 AND master_id = ?2"
+        ))?
+        .query_row(params![account, master_id], series_row)
         .optional()
         .context("reading a calendar series")
 }

@@ -137,7 +137,7 @@ impl ReminderMethod {
         let presenter = self.canonical.presenter();
         let mut reminders = Vec::new();
         for account in selected {
-            let store = open_store(&account.name)?;
+            let store = super::read_store(&account.name)?;
             let listed = engine::pending(&store, &account.name, now, viewer)
                 .map_err(|e| server_error(&account.name, &e))?;
             reminders.extend(listed);

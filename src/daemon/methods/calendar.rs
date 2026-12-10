@@ -347,7 +347,7 @@ pub fn list(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
     let mut calendars = Vec::new();
     for account in selected {
         let name = account.name.as_str();
-        let store = open_store(name)?;
+        let store = super::read_store(name)?;
         if has_backend(account) {
             let backend = account.calendar_backend().as_str();
             let listed = cache::list_calendars(&store, name).map_err(|e| server_error(name, &e))?;
@@ -3500,6 +3500,21 @@ fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, RpcError> {
 
 #[cfg(test)]
 mod tests {
+    /// `calendar.list` reads every store through the runtime's read pool:
+    /// once warm, a call opens no store and prepares no statement.
+    #[test]
+    fn calendar_list_borrows_the_pool_and_prepares_nothing() {
+        let _alice = super::super::pooled::alice();
+        let accounts = vec![AccountConfig {
+            name: "alice".to_string(),
+            ..Default::default()
+        }];
+        let counts = super::super::pooled::second_run(|| {
+            list(&serde_json::json!({"account": "alice"}), &accounts).unwrap()
+        });
+        assert_eq!(counts, (0, 0), "(opens, prepares) of a warm calendar.list");
+    }
+
     use super::super::super::dispatch::CancelScope;
     use super::super::super::operations::OperationState;
     use super::*;

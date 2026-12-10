@@ -310,10 +310,108 @@ fn server_error(account: &str, error: &anyhow::Error) -> RpcError {
     }
 }
 
+/// The store of `name` for a request that only reads it, on a connection of
+/// the account's read pool while its runtime is up; a store that cannot be
+/// read, a pool that stayed busy past its wait among the reasons, is
+/// [`server_error`]'s `-32603` with `{account}`.
+fn read_store(name: &str) -> Result<crate::store::pool::Reader, RpcError> {
+    crate::store::pool::read_store(&crate::config::store_path(name))
+        .map_err(|e| server_error(name, &e))
+}
+
 /// The secrets backend, which the daemon opens at startup once a configuration
 /// loaded ([`crate::daemon::config::open_secrets_backend`]); opened again here
 /// for a daemon that had none to select one from, or whose open failed, as
 /// `config.set_password` and the mutation slice do. The opener is idempotent.
 fn open_secrets(account: &str, kind: crate::secrets::SecretsBackendKind) -> Result<(), RpcError> {
     crate::secrets::init(kind).map_err(|e| server_error(account, &anyhow::anyhow!("{e}")))
+}
+
+/// What the count tests of the reads share: `alice`'s store in a data
+/// directory of its own, read through a pool of one connection as the
+/// account's runtime reads it, and the opens and prepares of a read's run
+/// once it is warm.
+#[cfg(test)]
+pub(crate) mod pooled {
+    use crate::config::test_env::TestDataDir;
+    use crate::reconcile::tests::{fixture_in, Fixture};
+    use crate::store::pool::ReadPool;
+
+    /// Dropped in field order: the store and the pool close before the data
+    /// directory goes.
+    pub(crate) struct Pooled {
+        pub(crate) fx: Fixture,
+        _pool: ReadPool,
+        _data: TestDataDir,
+    }
+
+    /// `alice` with one plain message in `inbox`, her store served by a pool.
+    pub(crate) fn alice() -> Pooled {
+        crate::store::counters::arm();
+        let data = TestDataDir::new();
+        let fx = fixture_in(&crate::config::account_dir("alice"));
+        fx.ingest_plain("inbox", 1, "Receipt");
+        let pool = ReadPool::open(&crate::config::store_path("alice"), 1).unwrap();
+        Pooled {
+            fx,
+            _pool: pool,
+            _data: data,
+        }
+    }
+
+    /// A pool of one connection over `path` that is checked out and waits
+    /// 20 ms for it: registered last, it is the one every read of the store
+    /// borrows from, and each such read fails as the daemon's would once its
+    /// pool stayed busy past its wait.
+    pub(crate) struct Busy {
+        _held: crate::store::pool::PooledRead,
+        _pool: ReadPool,
+    }
+
+    pub(crate) fn busy(path: &std::path::Path) -> Busy {
+        let pool =
+            ReadPool::open_with_wait(path, 1, std::time::Duration::from_millis(20)).unwrap();
+        let held = pool.try_get().unwrap();
+        Busy {
+            _held: held,
+            _pool: pool,
+        }
+    }
+
+    /// `alice`'s store with an INBOX and a `\Archive` folder the server
+    /// names `Archives`, which the configured mailboxes alone would call
+    /// `archive`.
+    pub(crate) fn list_archives(store: &crate::store::Store) {
+        use crate::catalogue::{listing, Catalogue, ListedFolder};
+        listing::replace(
+            store,
+            "alice",
+            &[
+                ListedFolder::named("INBOX"),
+                ListedFolder::named("Archives").with_attributes(&["\\Archive"]),
+            ],
+        )
+        .unwrap();
+        let alice = crate::config::AccountConfig {
+            name: "alice".to_string(),
+            ..Default::default()
+        };
+        let catalogue = Catalogue::from_store(store, &alice);
+        assert_eq!(catalogue.server_for_key("archive"), "Archives");
+        assert_eq!(
+            Catalogue::resolve(&alice, &[]).server_for_key("archive"),
+            "archive",
+            "the configured mailboxes alone guess another folder"
+        );
+    }
+
+    /// The store opens and statement prepares on this thread of `read`'s
+    /// second run, the first having warmed the pool's statement cache.
+    pub(crate) fn second_run<T>(mut read: impl FnMut() -> T) -> (u64, u64) {
+        read();
+        let (opens, prepares) = crate::store::counters::on_this_thread();
+        read();
+        let (opens_after, prepares_after) = crate::store::counters::on_this_thread();
+        (opens_after - opens, prepares_after - prepares)
+    }
 }

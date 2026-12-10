@@ -376,8 +376,10 @@ pub fn has_invitations(store: &Store, account: &str) -> bool {
     crate::store::read::list_invites(store, account).is_ok_and(|rows| !rows.is_empty())
 }
 
-fn open_store(account: &str) -> Result<Store> {
-    Store::open(crate::config::store_path(account))
+/// The store of `account` to read from, on a connection of its runtime's read
+/// pool in the daemon.
+fn open_store(account: &str) -> Result<crate::store::pool::Reader> {
+    crate::store::pool::read_store(&crate::config::store_path(account))
         .with_context(|| format!("opening the store of {account}"))
 }
 
@@ -652,6 +654,30 @@ pub const MAX_VIEW_DAYS: i64 = 400;
 
 #[cfg(test)]
 mod tests {
+    /// `calendar.view` and `event.get` read every store through the
+    /// runtime's read pool: once warm, a call opens no store and prepares no
+    /// statement.
+    #[test]
+    fn a_view_and_an_event_borrow_the_pool_and_prepare_nothing() {
+        let _alice = crate::daemon::methods::pooled::alice();
+        let alice = AccountConfig {
+            name: "alice".to_string(),
+            ..Default::default()
+        };
+        let range = CalendarWindow {
+            start: "2026-01-01T00:00:00Z".parse().unwrap(),
+            end: "2026-12-31T00:00:00Z".parse().unwrap(),
+        };
+        let viewer = chrono_tz::Europe::Berlin;
+        let counts = crate::daemon::methods::pooled::second_run(|| {
+            view(&[&alice], range.clone(), viewer, &ViewFilter::default()).unwrap()
+        });
+        assert_eq!(counts, (0, 0), "(opens, prepares) of a warm calendar.view");
+        let counts =
+            crate::daemon::methods::pooled::second_run(|| get(&alice, "absent", viewer).unwrap());
+        assert_eq!(counts, (0, 0), "(opens, prepares) of a warm event.get");
+    }
+
     use super::*;
     use mp_protocol::calendar::{EventAttendee, EventFrontmatter};
 
