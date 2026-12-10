@@ -7,6 +7,8 @@
 // docs/baselines/perf-campaign/desktop-README.md): a timing by its
 // calibrated spread, anything else by its raw spread. Counts of renders,
 // commits, invokes, bytes, rows and DOM nodes were identical in all three.
+// The invalidate.* and ipc.*_per_invalidate metrics changed meaning at
+// commit fef15cd6 and were decided again on two full runs of that commit.
 
 export const NOISY: [RegExp, string][] = [
   [/^selection\.down100\.longtasks\.count@1000$/, "1 000-row tasks sit near the 50 ms long-task threshold, so the count flips with host load; 354.7% raw spread over 3 runs"],
@@ -38,7 +40,6 @@ export const NOISY: [RegExp, string][] = [
   [/^startup\.first_row_paint@1000$/, "timing on a shared host whose load moved within and between runs; 31.3% calibrated spread over 3 runs"],
   [/^startup\.interactive@1000$/, "timing on a shared host whose load moved within and between runs; 31.3% calibrated spread over 3 runs"],
   [/^startup\.script@10000$/, "timing on a shared host whose load moved within and between runs; 31.0% calibrated spread over 3 runs"],
-  [/^invalidate\.consistent@10000$/, "timing on a shared host whose load moved within and between runs; 29.6% calibrated spread over 3 runs"],
   [/^calibration@50000$/, "measures the host's load by design; 27.5% raw spread over 3 runs"],
   [/^startup\.style@50000$/, "timing on a shared host whose load moved within and between runs; 25.9% calibrated spread over 3 runs"],
   [/^selection\.down\.reader_shown@10000$/, "timing on a shared host whose load moved within and between runs; 25.3% calibrated spread over 3 runs"],
@@ -58,7 +59,7 @@ export const NOISY: [RegExp, string][] = [
   [/^selection\.down10\.longtasks\.total@10000$/, "timing on a shared host whose load moved within and between runs; 18.4% calibrated spread over 3 runs"],
   [/^selection\.down10\.wall@10000$/, "timing on a shared host whose load moved within and between runs; 18.4% calibrated spread over 3 runs"],
   [/^selection\.down10\.style@10000$/, "timing on a shared host whose load moved within and between runs; 18.2% calibrated spread over 3 runs"],
-  [/^invalidate\.consistent@1000$/, "timing on a shared host whose load moved within and between runs; 18.1% calibrated spread over 3 runs"],
+  [/^invalidate\.consistent@1000$/, "timing on a shared host whose load moved within and between runs; 15.1% calibrated spread over 2 runs of commit fef15cd6"],
   [/^startup\.layout@50000$/, "timing on a shared host whose load moved within and between runs; 17.7% calibrated spread over 3 runs"],
   [/^selection\.down100\.layout@1000$/, "timing on a shared host whose load moved within and between runs; 17.6% calibrated spread over 3 runs"],
   [/^jump\.G\.reader_shown@50000$/, "1 sample(s): the 50 000-row gestures run on one page; 17.1% calibrated spread over 3 runs"],

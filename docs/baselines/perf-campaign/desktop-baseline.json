@@ -33,7 +33,7 @@
       "per_invalidate": {
         "list_messages": {
           "calls": 1,
-          "bytes": 498332
+          "bytes": 498333
         },
         "list_mailboxes": {
           "calls": 1,
@@ -55,7 +55,7 @@
       "per_invalidate": {
         "list_messages": {
           "calls": 1,
-          "bytes": 4844153
+          "bytes": 4844154
         },
         "list_mailboxes": {
           "calls": 1,
@@ -77,7 +77,7 @@
       "per_invalidate": {
         "list_messages": {
           "calls": 1,
-          "bytes": 24357309
+          "bytes": 24357310
         },
         "list_mailboxes": {
           "calls": 1,
@@ -589,10 +589,10 @@
       "name": "invalidate.consistent",
       "scale": 1000,
       "unit": "ms",
-      "p50": 32.3,
-      "p95": 37.23,
+      "p50": 144.7,
+      "p95": 221,
       "n": 15,
-      "noisy": "timing on a shared host whose load moved within and between runs; 18.1% calibrated spread over 3 runs"
+      "noisy": "timing on a shared host whose load moved within and between runs; 15.1% calibrated spread over 2 runs of commit fef15cd6"
     },
     {
       "name": "invalidate.react_commits",
@@ -606,8 +606,8 @@
       "name": "invalidate.react_renders",
       "scale": 1000,
       "unit": "count",
-      "p50": 800,
-      "p95": 800,
+      "p50": 8653,
+      "p95": 8653,
       "n": 15
     },
     {
@@ -622,8 +622,8 @@
       "name": "ipc.bytes_per_invalidate",
       "scale": 1000,
       "unit": "B",
-      "p50": 498955,
-      "p95": 498955,
+      "p50": 498956,
+      "p95": 498956,
       "n": 15
     },
     {
@@ -992,10 +992,9 @@
       "name": "invalidate.consistent",
       "scale": 10000,
       "unit": "ms",
-      "p50": 265.4,
-      "p95": 307.5,
-      "n": 10,
-      "noisy": "timing on a shared host whose load moved within and between runs; 29.6% calibrated spread over 3 runs"
+      "p50": 1517.4,
+      "p95": 2043.1,
+      "n": 10
     },
     {
       "name": "invalidate.react_commits",
@@ -1009,8 +1008,8 @@
       "name": "invalidate.react_renders",
       "scale": 10000,
       "unit": "count",
-      "p50": 800,
-      "p95": 800,
+      "p50": 77253,
+      "p95": 77253,
       "n": 10
     },
     {
@@ -1025,8 +1024,8 @@
       "name": "ipc.bytes_per_invalidate",
       "scale": 10000,
       "unit": "B",
-      "p50": 4844781,
-      "p95": 4844781,
+      "p50": 4844781.5,
+      "p95": 4844782,
       "n": 10
     },
     {
@@ -1370,8 +1369,8 @@
       "name": "invalidate.consistent",
       "scale": 50000,
       "unit": "ms",
-      "p50": 1130.5,
-      "p95": 1213.3,
+      "p50": 6375.2,
+      "p95": 7479.8,
       "n": 5
     },
     {
@@ -1386,8 +1385,8 @@
       "name": "invalidate.react_renders",
       "scale": 50000,
       "unit": "count",
-      "p50": 800,
-      "p95": 800,
+      "p50": 384715,
+      "p95": 384715,
       "n": 5
     },
     {
@@ -1402,8 +1401,8 @@
       "name": "ipc.bytes_per_invalidate",
       "scale": 50000,
       "unit": "B",
-      "p50": 24357937,
-      "p95": 24357937,
+      "p50": 24357938,
+      "p95": 24357938,
       "n": 5
     },
     {
@@ -1420,5 +1419,19 @@
       "unit": "count",
       "value": 5
     }
-  ]
+  ],
+  "spliced": {
+    "from": "20261209T234804Z_fef15cd6.json",
+    "git": {
+      "sha": "fef15cd6",
+      "dirty": false
+    },
+    "started": "2026-12-09T23:48:04.332Z",
+    "load_avg": [
+      40.94,
+      39.49,
+      32.83
+    ],
+    "metrics": "invalidate.*, ipc.*_per_invalidate and details[\"commands@<scale>\"].per_invalidate"
+  }
 }

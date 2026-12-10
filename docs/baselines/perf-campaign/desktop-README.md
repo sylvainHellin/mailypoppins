@@ -12,6 +12,7 @@ pnpm perf:compare BEFORE.json AFTER.json   # every metric, before, after, change
 ```
 
 A result lands in `/var/tmp/mp-perf-desktop/results/<UTC timestamp>_<git short sha>.json`.
+When a page's run fails (a gesture or an invalidation that never shows on screen, a page that does not load), the result still holds what was measured and lists the failure, and `pnpm perf` exits 1.
 `MP_PERF_SKIP_BUILD=1` reuses the last builds; `MP_PERF_SCALES=1000` measures one scale.
 `MP_PERF_RUNS`, `MP_PERF_GESTURE_RUNS`, `MP_PERF_DOWN`, `MP_PERF_UP`, `MP_PERF_BURST`, `MP_PERF_JUMPS` and `MP_PERF_INVALIDATIONS` override the plan of every scale.
 A full run takes 10 to 20 minutes on the current code, depending on the host's load; most of it goes to the slow moves at 10 000 and 50 000 rows, and it shortens as moves get faster.
@@ -73,8 +74,10 @@ A move's time runs from the `keydown` event's timestamp.
 
 ### Invalidation
 
-- `invalidate.consistent`: from emitting one `state.invalidate` for the inbox's counts, as a flag change on another client would, to the frame after the last commit of the refetch it caused.
-- `invalidate.react_commits`, `invalidate.react_renders`, `ipc.invokes_per_invalidate`, `ipc.bytes_per_invalidate`, with `details["commands@<scale>"].per_invalidate`.
+- `invalidate.consistent`: one flag change on another client. The harness flips `seen` on the inbox row next to the cursor in the fixture (back again on the next invalidation of the page), emits the `state.invalidate` for the inbox's counts that the daemon would, and stops the clock at the frame after the DOM shows the change: the row's `aria-label` differs from before, and the sidebar's inbox names the fixture's new unread count.
+  If the DOM does not show both within the startup budget (30 s, or 4 ms per row above that), the page's run fails, as a gesture that does not reach its frame does.
+- `invalidate.react_commits`, `invalidate.react_renders`, `ipc.invokes_per_invalidate`, `ipc.bytes_per_invalidate`, with `details["commands@<scale>"].per_invalidate`: what happened from the event to that frame, a call counted once its answer arrived.
+  An app that patches the row from the event without a refetch legitimately reaches zero invokes, but still has to show the change.
 - `final.dom_nodes`: after all gestures.
 
 ### Calibration
@@ -94,18 +97,20 @@ On a shared host the raw timings of an unchanged tree moved by up to 2x between 
 
 ## Stability
 
-The baseline was run three times on commit `11fb8220`, and `desktop-baseline.json` is the second of the three runs.
+The baseline was run three times on commit `11fb8220`, and `desktop-baseline.json` is the second of the three runs, with one splice.
+Commit `fef15cd6` changed what the invalidation measures (a real change the DOM must show, in place of an event that changed nothing), so the `invalidate.*` and `ipc.*_per_invalidate` metrics and `details["commands@<scale>"].per_invalidate` come from the first of two full runs of that commit, and the file's `spliced` field names that run; every other metric is still the run of `11fb8220`.
 `scripts/perf/noisy.ts` lists the metrics whose median moved more than 10% between those runs, by metric and scale, with the reason and the spread; each result and `pnpm perf:compare` mark them `noisy`.
+The invalidation metrics were decided on the two runs of `fef15cd6`, the rest on the three of `11fb8220`.
 A timing counts as noisy when its calibrated value moved more than 10%; any other metric counts as noisy when its raw value did.
-66 of the 154 metric and scale pairs are noisy:
+65 of the 154 metric and scale pairs are noisy:
 
 - 12 gesture metrics at 50 000 rows, which have 1 to 3 samples because the gestures at that scale run on one page.
 - The long-task counts and totals at 1 000 rows: a move there takes 50 to 200 ms, so whether a task crosses the 50 ms threshold depends on the host's load.
 - `selection.fixture_invoke_per_move`, a fraction of a millisecond at the browser timer's 0.1 ms resolution.
 - `calibration` itself, which measures the load by design.
-- 44 other timings, most of the startup and per-move times at 1 000 and 10 000 rows, whose calibrated spread reached 10 to 42% because the host's load changed within a run, between one calibration and the next.
+- 43 other timings, most of the startup and per-move times at 1 000 and 10 000 rows, whose calibrated spread reached 10 to 42% because the host's load changed within a run, between one calibration and the next.
 
-Renders, commits, invokes, answer bytes, list rows and DOM nodes were identical in all three runs, and the JS heap moved by less than 0.1%.
+Renders, commits, invokes, answer bytes, list rows and DOM nodes were identical in all three runs of `11fb8220` and, for the invalidation, in both runs of `fef15cd6`, and the JS heap moved by less than 0.1%.
 These counts show a 10% change at any scale; a timing marked noisy shows a change only well beyond its spread in `noisy.ts`.
 Without the calibration, three earlier runs of the same code at load averages from 40 to 80 had moved 91 of 151 medians by more than 10%, some by a factor of 2.
 
