@@ -145,16 +145,16 @@ fn golden_reminders_overlay() {
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
-/// The Calendar view's status line on a 111-column terminal, the narrowest
+/// The Calendar view's status line on a 141-column terminal, the narrowest
 /// that holds every hint ahead of the key to the other views beside the mode
-/// pill: with a reminder waiting, the compact badge takes the place of
-/// `a/d/w Layout`, so `c Calendars` and `n New` stay in full either way, with
-/// no ellipsis.
+/// pill and the week's pills (`week 32`, `3 to answer`): with a reminder
+/// waiting, the compact badge takes the place of `a/d/w Layout`, so
+/// `c Calendars` and `n New` stay in full either way, with no ellipsis.
 #[test]
-fn the_calendar_hint_bar_fits_111_columns_with_a_reminder() {
+fn the_calendar_hint_bar_fits_141_columns_with_a_reminder() {
     let bar = |waiting: Vec<Value>| {
         let (mut app, _) = app_with(waiting);
-        let rows = text_rows(&render_buffer(&mut app, 111, 30));
+        let rows = text_rows(&render_buffer(&mut app, 141, 30));
         rows.lines()
             .find(|row| row.contains(" CALENDAR "))
             .unwrap_or_else(|| panic!("no hint bar in\n{rows}"))

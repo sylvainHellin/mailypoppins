@@ -46,7 +46,7 @@ expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 40 |│                      │ │                                                                                                                                     │
 41 |╰──────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 42 |
-43 |  CALENDAR                                                     j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New  Space Views
+43 |  CALENDAR   week 32   󰃭 3 to answer                       j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@28..40 bold@146..153 bold@155..158
 02 |bold@28..37
@@ -57,7 +57,7 @@ expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 20 |strike@112..126
 24 |bold@2..20
 38 |bold@2..3 bold@5..8
-43 |bold@2..12 bold@65..68 bold@77..80 bold@91..96 bold@105..110 bold@117..118 bold@128..129 bold@141..142 bold@148..153
+43 |bold@2..12 bold@27..42 bold@65..68 bold@77..80 bold@91..96 bold@105..110 bold@117..118 bold@128..129 bold@141..142 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..13 fg:border+bg:bg@13..24 fg:border_focused+bg:bg@25..28 fg:bg+bg:border_focused@28..37 fg:border_focused+bg:bg@37..39 fg:text_muted+bg:bg@39..60 fg:border_focused+bg:bg@60..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@159..160

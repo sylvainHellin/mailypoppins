@@ -32,11 +32,11 @@ expression: "frame_snapshot(&mut app, 70, 30)"
 26 |│ ▎Thu 6  10:00-11:00  ?  Jour fixe               Enter for the card │
 27 |╰────────────────────────────────────────────────────────────────────╯
 28 |
-29 |  CALENDAR        j/k Events  h/l Day/week  Enter Card  Space Views
+29 |  CALENDAR   week 32   󰃭 3 to answer    j/k Events  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@28..40 bold@56..63 bold@65..68
 02 |bold@3..12
 11 |bg:surface@8..9 bg:surface+bold@9..68
 12 |bg:surface@8..68
 26 |bold@23..35 bold@50..55
-29 |bold@2..12 bold@20..23 bold@32..35 bold@46..51 bold@58..63
+29 |bold@2..12 bold@27..42 bold@46..49 bold@58..63

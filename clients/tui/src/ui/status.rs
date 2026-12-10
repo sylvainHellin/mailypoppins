@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use chrono::Datelike;
 use mp_core::sync_health::SyncHealth;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -226,7 +227,8 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
 
     // The pills in the order they stand: the mode, the profile, the Mail
     // view's mailbox, the open message's place in its conversation and the
-    // list position, the sync state, the waiting calendar
+    // list position, the Calendar view's week and the invitations in it
+    // waiting for an answer, the sync state, the waiting calendar
     // reminders (PERSO-255) with the key that opens them, from every view.
     // On the narrow tier the list card's own title and foot show the
     // mailbox and the position (figure cards-05), so the line leaves them out.
@@ -246,6 +248,20 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         if !app.visible.is_empty() {
             let text = format!(" {}/{} ", app.list_index + 1, app.visible.len());
             pills.push(StatusPill::new(text, t.soft, t.text, 5));
+        }
+    }
+    if app.view == View::Calendar {
+        // The week the grid shows, the first to give way: on the wide tier
+        // the week card's title names it too (figure cards-03).
+        let cv = &app.calendar_view;
+        let week = cv.layout.days(cv.anchor).0.iso_week().week();
+        pills.push(StatusPill::new(format!(" week {week} "), t.soft, t.text, 5));
+        // The shown invitations still waiting for an answer, none at zero;
+        // they give way before the sync state.
+        let waiting = to_answer(app);
+        if waiting > 0 {
+            let text = format!(" {} {waiting} to answer ", glyphs::INVITE.rich);
+            pills.push(StatusPill::new(text, t.signal, t.ink, 4));
         }
     }
     pills.extend(sync_pill(app));
@@ -367,14 +383,38 @@ fn hints_that_fit(hints: &[Hint], room: usize) -> Vec<bool> {
     kept
 }
 
-/// The pill of the active account's last sync: green when it went through,
-/// red when it failed, none before the first one has reported.
+/// How many of the events the Calendar view shows wait for the user's
+/// answer (`needs-action`), each counted once however many days it covers.
+fn to_answer(app: &App) -> usize {
+    let cv = &app.calendar_view;
+    let mut waiting: Vec<usize> = cv
+        .entries
+        .iter()
+        .map(|entry| entry.event)
+        .filter(|&i| {
+            cv.events
+                .get(i)
+                .is_some_and(|e| e.own_response == "needs-action")
+        })
+        .collect();
+    waiting.sort_unstable();
+    waiting.dedup();
+    waiting.len()
+}
+
+/// The pill of the active account's last sync: green with its time, in the
+/// zone the TUI shows its times in, when it went through, red when it
+/// failed, none before the first one has reported. A sync under way leaves
+/// the last one's pill standing.
 fn sync_pill(app: &App) -> Option<StatusPill> {
     let t = theme::active();
     let (glyph, label, fill) = match &app.accounts.get(app.active_account)?.sync_health {
         SyncHealth::Unknown => return None,
-        SyncHealth::Ok { .. } => (glyphs::SYNC_DONE, "synced", t.success),
-        SyncHealth::Failed { .. } => (glyphs::SYNC_FAILED, "sync failed", t.error),
+        SyncHealth::Ok { at } => {
+            let time = at.with_timezone(&app.calendar_view.zone).format("%H:%M");
+            (glyphs::SYNC_DONE, format!("synced {time}"), t.success)
+        }
+        SyncHealth::Failed { .. } => (glyphs::SYNC_FAILED, "sync failed".to_string(), t.error),
     };
     Some(StatusPill::new(
         format!(" {} {label} ", glyph.rich),
@@ -759,18 +799,19 @@ mod tests {
     }
 
     /// The sync pill says what the active account's last sync did: green
-    /// when it went through, red when it failed, and nothing before the
+    /// with its time when it went through, an `Ok` at 08:40 UTC reading
+    /// 09:40 in Europe/Berlin, red when it failed, and nothing before the
     /// first one has reported.
     #[test]
     fn the_sync_pill_reports_the_active_accounts_last_sync() {
         use mp_core::sync_health::SyncHealth;
         let t = crate::theme::active();
-        let at = chrono::Local::now();
+        let at = at_0840_utc();
         let cases = [
             (SyncHealth::Unknown, None),
             (
                 SyncHealth::Ok { at },
-                Some((glyphs::SYNC_DONE.rich, "synced", t.success)),
+                Some((glyphs::SYNC_DONE.rich, "synced 09:40", t.success)),
             ),
             (
                 SyncHealth::Failed {
@@ -786,6 +827,7 @@ mod tests {
             let mut account = crate::app::AccountState::new(app.account_config.clone());
             account.sync_health = health.clone();
             app.accounts = vec![account];
+            app.calendar_view.zone = "Europe/Berlin".parse().unwrap();
             let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
             let row = gf::row_text(&buffer, gf::HEIGHT - 1);
             let Some((glyph, label, fill)) = expected else {
@@ -800,6 +842,159 @@ mod tests {
             let cell = &buffer[(x, gf::HEIGHT - 1)];
             assert_eq!((cell.bg, cell.fg), (fill, t.ink), "{health:?}");
         }
+    }
+
+    /// 08:40 UTC on a winter day: 09:40 in Europe/Berlin, 03:40 in New York.
+    fn at_0840_utc() -> chrono::DateTime<chrono::Local> {
+        "2026-11-30T08:40:00Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap()
+            .with_timezone(&chrono::Local)
+    }
+
+    /// `app` with one account whose last sync ended in `health`.
+    fn with_health(mut app: App, health: mp_core::sync_health::SyncHealth) -> App {
+        let mut account = crate::app::AccountState::new(app.account_config.clone());
+        account.sync_health = health;
+        app.accounts = vec![account];
+        app
+    }
+
+    /// The sync time is read in the zone the TUI shows its times in, not
+    /// the host's: the same instant reads 03:40 in New York.
+    #[test]
+    fn the_sync_time_follows_the_tuis_zone() {
+        use mp_core::sync_health::SyncHealth;
+        let mut app = with_health(gf::mail_fixture(), SyncHealth::Ok { at: at_0840_utc() });
+        app.calendar_view.zone = "America/New_York".parse().unwrap();
+        let row = hint_row(&mut app);
+        let pill = format!("[ {} synced 03:40 ]", glyphs::SYNC_DONE.rich);
+        assert!(row.contains(&pill), "{row}");
+    }
+
+    /// A failed sync names no time: the pill says it failed, as before.
+    #[test]
+    fn a_failed_sync_shows_no_time() {
+        use mp_core::sync_health::SyncHealth;
+        let health = SyncHealth::Failed {
+            reason: "timeout".into(),
+            at: at_0840_utc(),
+            consecutive: 1,
+        };
+        let mut app = with_health(gf::mail_fixture(), health);
+        app.calendar_view.zone = "Europe/Berlin".parse().unwrap();
+        let row = hint_row(&mut app);
+        let pill = format!("[ {} sync failed ]", glyphs::SYNC_FAILED.rich);
+        assert!(row.contains(&pill), "{row}");
+        assert!(!row.contains("09:40") && !row.contains("synced"), "{row}");
+    }
+
+    /// The fixture's week with only the first `keep` of its invitations
+    /// still waiting for an answer, the others accepted.
+    fn week_with_invitations(keep: usize) -> App {
+        let mut app = gf::calendar_week_app();
+        let waiting = app
+            .calendar_view
+            .events
+            .iter_mut()
+            .filter(|event| event.own_response == "needs-action");
+        for event in waiting.skip(keep) {
+            event.own_response = "accepted".into();
+        }
+        app
+    }
+
+    /// The pill counting the shown week's invitations waiting for an answer.
+    fn to_answer(n: usize) -> String {
+        format!("[ {} {n} to answer ]", glyphs::INVITE.rich)
+    }
+
+    /// One invitation waiting in the shown week reads `1 to answer` in an
+    /// orange pill after the week's; none shows no pill.
+    #[test]
+    fn the_calendar_counts_the_weeks_invitations_to_answer() {
+        let t = crate::theme::active();
+        let buffer = render_buffer(&mut week_with_invitations(1), gf::WIDTH, gf::HEIGHT);
+        let row = gf::row_text(&buffer, gf::HEIGHT - 1);
+        let week = row.find("[ week 32 ]").expect(&row);
+        let at = row.find(&to_answer(1)).expect(&row);
+        assert!(week < at, "{row}");
+        let x = row[..at].chars().count() as u16 + 2;
+        let cell = &buffer[(x, gf::HEIGHT - 1)];
+        assert_eq!((cell.bg, cell.fg), (t.signal, t.ink), "{row}");
+
+        let row = hint_row(&mut week_with_invitations(0));
+        assert!(row.contains("[ week 32 ]"), "{row}");
+        assert!(!row.contains("to answer"), "{row}");
+
+        let row = hint_row(&mut week_with_invitations(3));
+        assert!(row.contains(&to_answer(3)), "{row}");
+    }
+
+    /// The week and to-answer pills are the Calendar view's alone.
+    #[test]
+    fn the_mail_view_shows_no_week_or_to_answer_pill() {
+        let mut app = week_with_invitations(3);
+        app.view = View::Mail;
+        let row = hint_row(&mut app);
+        assert!(
+            !row.contains("week ") && !row.contains("to answer"),
+            "{row}"
+        );
+    }
+
+    /// The week pill names the week the grid shows and follows `l` and `h`.
+    #[test]
+    fn the_week_pill_follows_h_and_l() {
+        let mut app = gf::calendar_week_app();
+        assert!(hint_row(&mut app).contains("[ week 32 ]"));
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        let row = hint_row(&mut app);
+        assert!(row.contains("[ week 33 ]"), "{row}");
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('h')));
+        let row = hint_row(&mut app);
+        assert!(row.contains("[ week 31 ]"), "{row}");
+    }
+
+    /// On a short line the week pill gives way first, then the to-answer
+    /// pill, then the sync pill, the reminders after it; the pills never
+    /// run into the hints, and at 80 columns the view keys still close the
+    /// line.
+    #[test]
+    fn the_calendar_pills_give_way_week_first() {
+        use mp_core::sync_health::SyncHealth;
+        let mut app = with_health(
+            week_with_invitations(1),
+            SyncHealth::Ok { at: at_0840_utc() },
+        );
+        app.calendar_view.zone = "Europe/Berlin".parse().unwrap();
+        app.profile = Some("demo".to_string());
+        app.reminders = vec![reminder(), reminder()];
+        let reminders = format!("[ {} 2 (R) ]", glyphs::REMINDER.rich);
+        let sync = format!("[ {} synced 09:40 ]", glyphs::SYNC_DONE.rich);
+        let (mut answer_alone, mut sync_alone) = (false, false);
+        for width in 40..=160 {
+            let row = hint_row_at(&mut app, width);
+            let week = row.contains("[ week 32 ]");
+            let answer = row.contains(&to_answer(1));
+            let synced = row.contains(&sync);
+            assert!(!week || answer, "{width}: {row}");
+            assert!(!answer || synced, "{width}: {row}");
+            assert!(!synced || row.contains(&reminders), "{width}: {row}");
+            answer_alone |= answer && !week;
+            sync_alone |= synced && !answer;
+            assert_eq!(row.chars().count(), usize::from(width), "{row}");
+            if row.contains("Views") {
+                assert!(hints_of(&row).starts_with("   "), "{width}: {row}");
+            }
+        }
+        assert!(answer_alone && sync_alone, "each pill gives way on its own");
+        let full = hint_row_at(&mut app, 160);
+        assert!(full.contains("[ week 32 ]"), "{full}");
+        let row = hint_row_at(&mut app, 80);
+        assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
+        assert!(hints_of(&row).starts_with("   "), "{row}");
     }
 
     /// The waiting reminders stand in an orange pill of their own, with
@@ -1107,9 +1302,7 @@ mod tests {
     /// status line carries its green pill.
     fn synced(mut app: App) -> App {
         let mut account = crate::app::AccountState::new(app.account_config.clone());
-        account.sync_health = mp_core::sync_health::SyncHealth::Ok {
-            at: chrono::Local::now(),
-        };
+        account.sync_health = mp_core::sync_health::SyncHealth::Ok { at: at_0840_utc() };
         app.accounts = vec![account];
         app
     }
@@ -1167,7 +1360,7 @@ mod tests {
         let row = hint_row_at(&mut synced(gf::mail_fixture()), w);
         let done = glyphs::SYNC_DONE.rich;
         assert!(
-            row.starts_with(&format!(" [ MAIL ] [ {done} synced ]   ")),
+            row.starts_with(&format!(" [ MAIL ] [ {done} synced 09:40 ]   ")),
             "{row}"
         );
         assert_eq!(
