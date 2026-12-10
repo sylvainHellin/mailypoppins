@@ -502,7 +502,42 @@ fn row_style(is_cursor: bool, is_in_selection: bool, read: bool) -> Style {
     }
 }
 
+thread_local! {
+    /// The rows the last frame drawn on this thread built, read back by
+    /// [`rows_built`].
+    static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Builds a row for every entry of the list, the builder before the
+    /// windowed one, so a test can compare the frames of the two cell by cell.
+    pub(super) static FULL_BUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How many list rows the last frame drawn on this thread built: at most the
+/// rows the pane shows, whatever the length of the list (the harness's
+/// `tui.rows_built_per_frame` and the tests read it).
+pub(super) fn rows_built() -> usize {
+    ROWS_BUILT.get()
+}
+
+/// The rows `start..end` of a list of `len` a pane of `shown` rows draws with
+/// the cursor on `cursor`: the first page until the cursor passes it, then
+/// the page that ends on the cursor, which is where the table, scrolling from
+/// its top to keep the selected row in view, puts them.
+fn list_window(cursor: usize, len: usize, shown: u16) -> (usize, usize) {
+    let shown = usize::from(shown);
+    if len == 0 || shown == 0 {
+        return (0, 0);
+    }
+    let selected = cursor.min(len - 1);
+    let start = (selected + 1).saturating_sub(shown);
+    (start, (start + shown).min(len))
+}
+
 pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
+    ROWS_BUILT.set(0);
     let border_style = pane_border_style(app.focus, Focus::List);
     // Two independent narrowings, so the title names whichever are on (#0079).
     let mut narrowings: Vec<&str> = Vec::new();
@@ -630,8 +665,22 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
     let spacing = 3;
 
     let has_selection = !app.selection.is_empty();
-    let visible: Vec<&EmailEntry> = app.visible_emails().collect();
-    let places = places(&visible);
+    let (start, end) = list_window(app.list_index, app.visible.len(), app.list_viewport_rows);
+    #[cfg(test)]
+    let (start, end) = if FULL_BUILD.get() {
+        (0, app.visible.len())
+    } else {
+        (start, end)
+    };
+    // The rows the pane shows, plus the one below them: a member's tree
+    // glyph depends on whether the next row goes on with its conversation.
+    let lookahead = (end + 1).min(app.visible.len());
+    let window: Vec<&EmailEntry> = app.visible[start..lookahead]
+        .iter()
+        .filter_map(|&i| app.emails.get(i))
+        .collect();
+    let mut places = places(&window);
+    places.truncate(end - start);
 
     // Status marker column is always present (2 chars): unread, answered or
     // forwarded, one glyph at a time (#TKT-0051).
@@ -667,7 +716,7 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
     )
     .height(1);
 
-    let rows: Vec<Row> = visible
+    let rows: Vec<Row> = window
         .iter()
         .zip(&places)
         .enumerate()
@@ -676,12 +725,13 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
                 app,
                 email,
                 place,
-                i == app.list_index,
+                start + i == app.list_index,
                 has_selection,
                 layout,
             )
         })
         .collect();
+    ROWS_BUILT.set(rows.len());
 
     let mut constraints = Vec::new();
     if has_selection {
@@ -708,8 +758,11 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         );
 
+    // The table scrolls its rows to keep the selected one in view; given the
+    // window alone, with the cursor at its own place in it, it draws what it
+    // drew from every row.
     let mut state = TableState::default();
-    state.select(Some(app.list_index));
+    state.select(Some(app.list_index.saturating_sub(start)));
     frame.render_stateful_widget(table, list_area, &mut state);
     if let Some(prompt) = app.note_prompt.as_ref() {
         render_note_presets(prompt, frame, list_area);

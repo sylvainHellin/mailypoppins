@@ -12,6 +12,8 @@ mod contacts;
 pub mod golden_frames;
 mod headers;
 mod list;
+#[cfg(test)]
+mod list_window_tests;
 mod overlays;
 pub mod preview;
 mod reminders;
@@ -110,6 +112,12 @@ fn split_left_column(app: &App, area: ratatui::layout::Rect, sidebar_height: u16
         middle: rows[1],
         activity: rows.get(2).copied(),
     }
+}
+
+/// How many rows of the email list the last frame drawn on this thread
+/// built: at most the rows the pane shows, whatever the length of the list.
+pub fn list_rows_built() -> usize {
+    list::rows_built()
 }
 
 /// Render the entire UI from the current app state.
