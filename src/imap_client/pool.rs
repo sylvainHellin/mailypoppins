@@ -194,6 +194,9 @@ pub struct PooledSession {
     /// `None` only after `into_inner`; a borrowed session always holds one.
     session: Option<ImapSession>,
     poisoned: bool,
+    /// Lent through [`command`](Self::command) and not yet settled by
+    /// [`check`](Self::check).
+    in_flight: bool,
 }
 
 impl PooledSession {
@@ -211,6 +214,15 @@ impl PooledSession {
             .expect("a borrowed session is present")
     }
 
+    /// The session for a command whose result [`check`](Self::check) will
+    /// read. Until then the borrow counts as mid-command, so a borrower
+    /// dropped before it, as a future cancelled mid-answer is (PERSO-396),
+    /// drops the connection rather than lending out its unread answer.
+    pub fn command(&mut self) -> &mut ImapSession {
+        self.in_flight = true;
+        self.session()
+    }
+
     /// Do not return this connection to the pool: its state is unknown.
     ///
     /// The case that matters is a command whose response was not read to the
@@ -222,8 +234,10 @@ impl PooledSession {
     }
 
     /// Poison on error and pass the result through, so a call site can write
-    /// `let mbox = pooled.check(op.await)?;` and cannot forget.
+    /// `let mbox = pooled.check(op.await)?;` and cannot forget. The command
+    /// [`command`](Self::command) lent the session for has ended either way.
     pub fn check<T, E>(&mut self, result: Result<T, E>) -> Result<T, E> {
+        self.in_flight = false;
         if result.is_err() {
             self.poison();
         }
@@ -244,6 +258,13 @@ impl Drop for PooledSession {
         };
         if self.poisoned {
             debug!("IMAP pool: dropping a poisoned session for {}", self.key);
+            return;
+        }
+        if self.in_flight {
+            debug!(
+                "IMAP pool: dropping a session left mid-command for {}",
+                self.key
+            );
             return;
         }
         // A connection that went silent fails every command from then on,
@@ -303,6 +324,7 @@ pub async fn checkout(config: &ImapConfig) -> Result<PooledSession> {
         caps,
         session: Some(session),
         poisoned: false,
+        in_flight: false,
     })
 }
 
@@ -350,6 +372,7 @@ fn borrowed(key: String, idle: Idle) -> PooledSession {
         caps: idle.caps,
         session: Some(idle.session),
         poisoned: false,
+        in_flight: false,
     }
 }
 
@@ -482,6 +505,37 @@ mod tests {
             err.to_string().contains("Failed to connect"),
             "the surfaced error is the last real one, not a retry wrapper: {err}"
         );
+    }
+
+    /// A session lent for a command and dropped before `check` read its
+    /// result, as a listing future cancelled mid-answer is (PERSO-396), is
+    /// not lent out again, since its answer may still be on the wire; one
+    /// whose command `check` settled goes back to the pool.
+    #[test]
+    fn a_session_dropped_mid_command_is_not_lent_again() {
+        use super::super::fake_imap::{LoginPolicy, RejectingImapServer};
+
+        let server = RejectingImapServer::start_with(LoginPolicy::Accept);
+        let config = ImapConfig {
+            accept_invalid_certs: true,
+            ..config(server.port())
+        };
+        futures::executor::block_on(async {
+            let mut settled = checkout(&config).await.expect("a session");
+            let selected = settled.command().select("INBOX").await;
+            settled.check(selected).expect("INBOX");
+            drop(settled);
+            let mut cut = checkout(&config).await.expect("a session");
+            assert_eq!(server.logins(), 1, "the settled session was lent again");
+            let _ = cut.command();
+            drop(cut);
+            let _fresh = checkout(&config).await.expect("a session");
+            assert_eq!(
+                server.logins(),
+                2,
+                "the session dropped mid-command was not lent again"
+            );
+        });
     }
 
     /// A login the server refuses is an answer about the password, not a blip

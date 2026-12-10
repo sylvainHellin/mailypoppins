@@ -151,6 +151,49 @@ fn a_refusal_worded_like_a_silence_skips_only_its_mailbox() {
     assert_eq!(result.saved, 1, "the healthy Archive is synced");
 }
 
+/// A server that falls silent at the SELECT of a pass's listings ends the
+/// fan-out at the first mailbox that hears nothing (PERSO-396): every
+/// mailbox after it answers with the same silence and waits out none of its
+/// own, so a pass over many mailboxes pays one limit, not one per batch.
+#[tokio::test]
+async fn a_server_silent_at_select_ends_the_listing_fan_out_at_its_first_silence() {
+    use crate::sync::{SyncBackend, SyncTarget};
+    use crate::types::MailboxRole;
+
+    let server = server();
+    let config = config(&server);
+    let _limit = super::silence::limit_on_this_thread(Duration::from_millis(300));
+    let targets: Vec<SyncTarget> = (0..40)
+        .map(|i| SyncTarget::new(MailboxRole::Other(format!("Box{i}")), format!("Box{i}")))
+        .collect();
+    let knowns = targets.iter().map(|_| Default::default()).collect();
+    server.fall_silent(Some(Silence::Select));
+    let mut backend = super::ImapBackend::new(&config);
+    let listed = tokio::time::timeout(
+        Duration::from_secs(60),
+        backend.list_targets(&targets, usize::MAX, knowns, None),
+    )
+    .await
+    .expect("the listings ended");
+    assert_eq!(listed.len(), targets.len(), "one answer per mailbox");
+    for (target, answer) in targets.iter().zip(&listed) {
+        let error = answer
+            .as_ref()
+            .err()
+            .unwrap_or_else(|| panic!("{} listed against a silent server", target.server_name));
+        assert!(
+            super::went_silent(error).is_some(),
+            "{} answers with the silence: {error:#}",
+            target.server_name
+        );
+    }
+    assert!(
+        server.silences() <= config.fetch_concurrency,
+        "the fan-out stopped at its first silence: {} mailboxes waited one out",
+        server.silences()
+    );
+}
+
 /// A watch round whose mailbox never changes waits out its IDLE in a
 /// silence far past the connection's limit, which is no silence: the IDLE
 /// wait is exempt, so the round expires as it always did, with its DONE

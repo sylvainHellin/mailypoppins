@@ -147,34 +147,51 @@ impl SyncBackend for ImapBackend<'_> {
                 return targets.iter().map(|_| Err(copy_of(&e))).collect();
             }
         }
-        let listed: Vec<Result<(MailboxListing, BodyPlan)>> = futures::stream::iter(
-            targets
-                .iter()
-                .zip(knowns)
-                .map(|(target, known)| async move {
-                    // One borrowed session per mailbox, not one shared one: IMAP allows
-                    // a single SELECTed mailbox per connection, so N mailboxes need N
-                    // connections to overlap their latency. What #0041 changed is that
-                    // they are borrowed and returned rather than opened and logged out.
-                    let mut pooled = pool::checkout(config).await?;
-                    // The capability gate travels with the connection that advertised
-                    // it: `caps` is what *this* server said after *this* login, never a
-                    // remembered or configured answer (#0041).
-                    let caps = pooled.caps();
-                    let out = list_mailbox_on_session(
-                        pooled.session(),
-                        &target.server_name,
-                        Some(target.limit(limit)),
-                        known,
-                        caps,
-                    )
-                    .await;
-                    pooled.check(out)
-                }),
-        )
-        .buffered(concurrency)
-        .collect()
-        .await;
+        let mut listings = futures::stream::iter(targets.iter().zip(knowns).map(
+            |(target, known)| async move {
+                // One borrowed session per mailbox, not one shared one: IMAP allows
+                // a single SELECTed mailbox per connection, so N mailboxes need N
+                // connections to overlap their latency. What #0041 changed is that
+                // they are borrowed and returned rather than opened and logged out.
+                let mut pooled = pool::checkout(config).await?;
+                // The capability gate travels with the connection that advertised
+                // it: `caps` is what *this* server said after *this* login, never a
+                // remembered or configured answer (#0041).
+                let caps = pooled.caps();
+                // Through `command`, so a listing cut off mid-answer by the
+                // silence below drops its connection rather than pooling it.
+                let out = list_mailbox_on_session(
+                    pooled.command(),
+                    &target.server_name,
+                    Some(target.limit(limit)),
+                    known,
+                    caps,
+                )
+                .await;
+                pooled.check(out)
+            },
+        ))
+        .buffered(concurrency);
+        let mut listed: Vec<Result<(MailboxListing, BodyPlan)>> = Vec::with_capacity(targets.len());
+        while let Some(result) = listings.next().await {
+            // A server gone silent is silent for every mailbox still to list
+            // (PERSO-396): the fan-out stops at the first, so the pass waits out
+            // one limit and not one per batch of `concurrency` mailboxes, and
+            // every mailbox after it answers with that same silence, which is
+            // what ends the pass.
+            let silence = match &result {
+                Err(e) if super::silence::went_silent(e).is_some() => Some(copy_of(e)),
+                _ => None,
+            };
+            listed.push(result);
+            if let Some(e) = silence {
+                while listed.len() < targets.len() {
+                    listed.push(Err(copy_of(&e)));
+                }
+                break;
+            }
+        }
+        drop(listings);
         listed
             .into_iter()
             .map(|listed| match listed {

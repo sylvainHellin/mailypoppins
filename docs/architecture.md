@@ -552,6 +552,7 @@ A move into a folder the server says it does not have (`ops::MailboxMissingOnSer
 The `account:<name>` health check names such a folder before a move is refused, from the store's last listing (`catalogue::unlisted_role_folders`).
 
 IMAP allows one SELECTed mailbox per connection, so the mailboxes are listed in parallel, each on its own borrowed session, up to `imap.fetch_concurrency` at once (default 4, clamped to [1, 8]); #0005.
+The fan-out stops at the first listing whose server went silent (PERSO-396): the listings still in flight are dropped, every mailbox from there on answers with that silence, and the pass pays one silence limit rather than one per batch; a listing borrows its session through `PooledSession::command`, so a session dropped before `check` settled its command is never pooled with its answer unread.
 The store reads that seed each listing happen serially first, the listings overlap, and the bodies are then downloaded and ingested serially in target order, a chunk at a time, so `buffered` (which preserves input order) keeps the #0072 prune ordering and the single-writer SQLite discipline intact.
 A mailbox's body pass borrows a session at its first chunk, `SELECT`s the mailbox again and checks its UIDVALIDITY against the listing's, and returns the session when the pass ends (PERSO-300).
 Per mailbox, `UID SEARCH ALL` gives the UID list, the last `limit` UIDs are the window, pass 1 fetches `(UID FLAGS)` over the whole window and pass 2 downloads `BODY.PEEK[]` only for UIDs the store does not hold.

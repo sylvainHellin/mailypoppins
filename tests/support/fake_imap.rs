@@ -361,6 +361,8 @@ pub enum Silence {
     Fetch,
     /// Takes an APPEND's message, files nothing and answers nothing.
     Append,
+    /// Takes a SELECT or EXAMINE and answers nothing.
+    Select,
 }
 
 impl Shared {
@@ -1377,6 +1379,9 @@ async fn serve(
                     ));
                 }
                 format!("{reply}{tag} OK LIST completed\r\n").into_bytes()
+            }
+            "SELECT" | "EXAMINE" if shared.silent_at(Silence::Select) => {
+                return hold_silent(&mut tls, &shared).await;
             }
             "SELECT" | "EXAMINE" => {
                 let name = args.first().map(Token::text).unwrap_or_default();
