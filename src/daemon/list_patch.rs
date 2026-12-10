@@ -446,6 +446,7 @@ pub fn publish(canonical: &CanonicalState, patch: &ListPatch) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn row(id: i64, subject: String) -> ListRow {
         ListRow {
@@ -584,6 +585,92 @@ mod tests {
         drop(held);
         flush(&state, "a");
         assert_eq!(seen_in_patches(&mut queue, id), vec![true]);
+    }
+
+    /// Every `list.patch` the queue holds, applied to a client that holds
+    /// each mailbox's ids: the ids each mailbox ends with.
+    fn applied(
+        queue: &mut super::super::state::EventQueue,
+        mut held: BTreeMap<String, BTreeSet<i64>>,
+    ) -> BTreeMap<String, BTreeSet<i64>> {
+        for (_, event) in queue.drain_all() {
+            let Event::Patch { payload } = event else {
+                continue;
+            };
+            let patch: ListPatch = serde_json::from_value(payload).unwrap();
+            let rows = held.entry(patch.mailbox.clone()).or_default();
+            for op in patch.ops {
+                match op {
+                    ListPatchOp::Insert { row } | ListPatchOp::Update { row } => {
+                        rows.insert(row.id);
+                    }
+                    ListPatchOp::Remove { id, .. } => {
+                        rows.remove(&id);
+                    }
+                    other => panic!("{other:?} in {}", patch.mailbox),
+                }
+            }
+        }
+        held.retain(|_, rows| !rows.is_empty());
+        held
+    }
+
+    /// Opus F3: a settled move A to B commits, a second call moves the row on
+    /// to C and hands its job over first, the settled one hands its job over
+    /// after. The client that held the row in A ends with it in C only.
+    #[test]
+    fn list_patch_a_row_moved_on_during_a_settle_leaves_its_first_source() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO messages (account, mailbox, uid, message_id, date_sort) \
+                 VALUES ('a', 'A', 1, '<m1@x>', 1700000000)",
+                [],
+            )
+            .unwrap();
+        let id = store.conn().last_insert_rowid();
+        let state = state();
+        let conn = super::super::state::ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        let job = |from: &str, to: &str| Job {
+            store: store.path().to_path_buf(),
+            account: "a".to_string(),
+            kind: JobKind::Move {
+                destination: to.to_string(),
+            },
+            rows: vec![Touched {
+                id,
+                message_id: "<m1@x>".to_string(),
+                mailbox: from.to_string(),
+                ord: Some([1700000000, id]),
+            }],
+            notes: dir.path().join("notes.md"),
+        };
+        let move_to = |mailbox: &str| {
+            store
+                .conn()
+                .execute(
+                    "UPDATE messages SET mailbox = ?1 WHERE id = ?2",
+                    rusqlite::params![mailbox, id],
+                )
+                .unwrap();
+        };
+
+        let held = state.list_patches().hold("a");
+        move_to("B");
+        move_to("C");
+        enqueue(&state, job("B", "C"));
+        enqueue(&state, job("A", "B"));
+        drop(held);
+        flush(&state, "a");
+        let client = BTreeMap::from([("A".to_string(), BTreeSet::from([id]))]);
+        assert_eq!(
+            applied(&mut queue, client),
+            BTreeMap::from([("C".to_string(), BTreeSet::from([id]))])
+        );
     }
 
     /// Ops whose JSON passes 64 kB are one `reset`, under 200 ops.
