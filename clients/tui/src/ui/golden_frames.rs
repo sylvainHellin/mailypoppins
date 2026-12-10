@@ -1016,6 +1016,15 @@ fn the_inline_prompts_name_enter_and_esc() {
             text.contains(keys),
             "the {name} prompt does not say {keys:?}:\n{text}"
         );
+
+        // An overlay takes the keys before any input (`App::text_input`), so
+        // the prompt under it names none.
+        app.overlay = Overlay::Help;
+        let text = text_rows(&render_buffer(&mut app, WIDTH, HEIGHT));
+        assert!(
+            !text.contains(keys),
+            "the {name} prompt says {keys:?} under the help overlay:\n{text}"
+        );
     }
 }
 
