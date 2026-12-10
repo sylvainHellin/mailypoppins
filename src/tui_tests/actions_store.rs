@@ -1904,21 +1904,22 @@ Content-Transfer-Encoding: base64\r\nContent-Disposition: inline; filename=\"log
     }
 
     /// `[reader] remote_images` chooses the policy of the file the TUI writes
-    /// itself, a server-only hit's markup, and is read from `config.toml` at
-    /// that call (PERSO-352): the TUI's own copy of the configuration is as
-    /// old as its start or its last `sc`, so an edit made elsewhere would
-    /// leave it deciding with a value the file no longer holds. Every remote
-    /// image is blocked when the file says so, has no such key, is missing or
-    /// does not load.
+    /// itself, a server-only hit's markup, and comes from the daemon's
+    /// `config.get`: the setting the daemon loaded, which the desktop follows
+    /// too. Neither the TUI's own copy of the configuration (as old as its
+    /// start or its last `sc`) nor `config.toml` as it stands, missing, stale,
+    /// keyless or broken, has a say, and every remote image is blocked when
+    /// the daemon does not answer.
+    ///
+    /// This replaced the pin that the policy is read from `config.toml` at
+    /// that call (PERSO-352), the behaviour PERSO-407 retired.
     #[test]
-    fn the_reader_setting_of_a_search_hits_rendition_is_read_from_the_file() {
+    fn the_reader_setting_of_a_search_hits_rendition_comes_from_the_daemon() {
         let _fx = Fixture::new();
         let home = tempfile::tempdir().unwrap();
         let env = crate::config::test_env::ConfigDirOverride::new(home.path());
         env.set_config_dir(home.path());
         let config = home.path().join("config.toml");
-        let mut app = App::default_for_tests();
-        app.account_config.name = "alice".to_string();
         let html = fixture_email("Newsletter").html_body.unwrap();
         let tag = |remote_images: bool| {
             format!(
@@ -1926,30 +1927,57 @@ Content-Transfer-Encoding: base64\r\nContent-Disposition: inline; filename=\"log
                 mp_core::parse::csp_policy(remote_images)
             )
         };
+        let daemon = |remote_images: bool| {
+            let mut global = crate::config::GlobalConfig {
+                accounts: vec![crate::config::AccountConfig {
+                    name: "alice".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            global.reader.remote_images = remote_images;
+            TestDaemon::with_config(global).session()
+        };
+        let app_on = |session: Option<crate::tui::session::Session>, own: bool| {
+            let mut app = App::default_for_tests();
+            app.account_config.name = "alice".to_string();
+            app.global_config.reader.remote_images = own;
+            app.session = session;
+            app
+        };
         let written = |app: &mut App| {
             let page = html_rendition(app, &html, "search-8").unwrap();
             std::fs::read_to_string(&page).unwrap()
         };
 
-        // The TUI was started with the key on; the file has since lost it.
-        app.global_config.reader.remote_images = true;
-        let no_file = written(&mut app);
-        assert!(no_file.starts_with(&tag(false)), "{no_file}");
+        // The daemon loaded the key on; the TUI's copy and the file say off,
+        // or the file has no such key, is missing or does not load.
+        let mut app = app_on(Some(daemon(true)), false);
+        let on = written(&mut app);
+        assert!(on.starts_with(&tag(true)), "the daemon says on: {on}");
         std::fs::write(&config, "[reader]\nremote_images = false\n").unwrap();
-        assert_eq!(written(&mut app), no_file, "the file says off");
+        assert_eq!(written(&mut app), on, "the file says off");
         std::fs::write(&config, "theme = \"terminal\"\n").unwrap();
-        assert_eq!(written(&mut app), no_file, "the file has no [reader]");
-        std::fs::write(&config, "[reader\nremote_images = true\n").unwrap();
-        assert_eq!(written(&mut app), no_file, "the file does not load");
+        assert_eq!(written(&mut app), on, "the file has no [reader]");
+        std::fs::write(&config, "[reader\nremote_images = false\n").unwrap();
+        assert_eq!(written(&mut app), on, "the file does not load");
+        drop(app);
 
-        // And the other way round: started with it off, turned on since.
-        app.global_config.reader.remote_images = false;
+        // And the other way round: the daemon loaded it off, while the TUI's
+        // copy and the file say on.
         std::fs::write(&config, "[reader]\nremote_images = true\n").unwrap();
+        let mut app = app_on(Some(daemon(false)), true);
+        let off = written(&mut app);
         assert_eq!(
-            written(&mut app),
-            no_file.replace(&tag(false), &tag(true)),
-            "the file says on"
+            off,
+            on.replace(&tag(true), &tag(false)),
+            "the daemon says off"
         );
+        drop(app);
+
+        // No daemon answers: strict, whatever the TUI's copy and the file say.
+        let mut app = app_on(None, true);
+        assert_eq!(written(&mut app), off, "no daemon answers");
     }
 
     /// `o`, `O`, `e` and `y` on a server-only hit ask the daemon with the

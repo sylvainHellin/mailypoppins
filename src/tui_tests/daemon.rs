@@ -89,18 +89,38 @@ impl TestDaemon {
         )
     }
 
+    /// A daemon over the ambient data root that loaded `global`, for a test
+    /// of a setting a client takes from the daemon's `config.get` rather
+    /// than from `config.toml` as it stands.
+    pub(super) fn with_config(global: GlobalConfig) -> TestDaemon {
+        TestDaemon::serving_config(
+            global,
+            crate::daemon::methods::message_eml::server_fetcher(),
+        )
+    }
+
     fn serving(
         accounts: Vec<AccountConfig>,
+        fetcher: crate::daemon::server_copies::Fetcher,
+    ) -> TestDaemon {
+        TestDaemon::serving_config(
+            GlobalConfig {
+                accounts,
+                ..Default::default()
+            },
+            fetcher,
+        )
+    }
+
+    fn serving_config(
+        global: GlobalConfig,
         fetcher: crate::daemon::server_copies::Fetcher,
     ) -> TestDaemon {
         let root = crate::config::mailypoppins_data_dir();
         let config = Arc::new(ConfigStore::new(
             root.join("config.toml"),
             ConfigState::Ok,
-            GlobalConfig {
-                accounts,
-                ..Default::default()
-            },
+            global,
             false,
         ));
         let state = DaemonState::with_fetcher(
