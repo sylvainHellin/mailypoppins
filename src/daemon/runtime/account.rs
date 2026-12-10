@@ -2546,10 +2546,12 @@ mod tests {
         assert_eq!(*lock(&seen), [TickKind::Quick, TickKind::Full]);
     }
 
-    /// A quick request and a full one that find a full tick in flight join
-    /// it: it covers whatever either asked for.
+    /// A quick tick and a full one that find a full tick in flight (the
+    /// scheduler's, the watcher's) join it: it covers whatever either asked
+    /// for. Two client passes that find it wait for it instead and share one
+    /// full tick that starts after it (PERSO-258).
     #[tokio::test]
-    async fn every_request_joins_a_full_tick_in_flight() {
+    async fn ticks_join_a_full_tick_in_flight_and_client_passes_share_one_after_it() {
         let dir = tempfile::tempdir().expect("tempdir");
         let seen = Arc::new(Mutex::new(Vec::new()));
         let entered = Arc::new(tokio::sync::Notify::new());
@@ -2576,6 +2578,17 @@ mod tests {
                 tokio::spawn(async move { runtime.tick(kind).await })
             })
             .collect();
+        let passes: Vec<_> = (0..2)
+            .map(|_| {
+                let runtime = Arc::clone(&runtime);
+                tokio::spawn(async move {
+                    let cancel = CancelToken::new();
+                    runtime
+                        .tick_until(TickKind::Full, None, None, Some(&cancel))
+                        .await
+                })
+            })
+            .collect();
         tokio::time::sleep(Duration::from_millis(50)).await;
         release.notify_one();
         assert!(!full.await.expect("the full tick").joined);
@@ -2583,7 +2596,26 @@ mod tests {
             let joined = joiner.await.expect("a joiner");
             assert!(joined.joined && joined.kind == TickKind::Full, "{joined:?}");
         }
-        assert_eq!(*lock(&seen), [TickKind::Full], "one body ran");
+
+        // The follow-up may already be in: the passes decide again the
+        // instant the full tick reports, as the ticks that joined it return.
+        tokio::time::timeout(Duration::from_secs(2), entered.notified())
+            .await
+            .unwrap_or_else(|_| panic!("no follow-up ran: {:?}", lock(&seen)));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        release.notify_one();
+        let mut ran = 0;
+        for pass in passes {
+            let pass = pass.await.expect("a client pass");
+            assert!(pass.kind == TickKind::Full && !pass.stopped, "{pass:?}");
+            ran += usize::from(!pass.joined);
+        }
+        assert_eq!(ran, 1, "one pass ran the follow-up and the other joined it");
+        assert_eq!(
+            *lock(&seen),
+            [TickKind::Full, TickKind::Full],
+            "one body ran for the ticks and one more for both passes"
+        );
     }
 
     /// A full request cancelled while it waits behind a quick tick ends
