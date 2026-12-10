@@ -43,7 +43,7 @@ pub async fn add_flag_in_mailboxes(
     let mut pooled = pool::checkout(imap_config)
         .await
         .map_err(|e| super::words::reworded(&e, format!("IMAP connection failed: {e}")))?;
-    let session = pooled.session();
+    let session = pooled.command();
 
     let mut outcome = Ok(());
     for mailbox in mailboxes {

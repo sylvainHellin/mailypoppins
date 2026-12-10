@@ -366,10 +366,10 @@ async fn fetch_thread_ids(
     uids: &[u32],
 ) -> Result<std::collections::HashMap<u32, u64>> {
     let mut pooled = pool::checkout(config).await?;
-    if !pooled.session().get_ref().offers_gmail() {
+    if !pooled.stream().offers_gmail() {
         return Err(anyhow!("the server no longer offers Gmail's extensions"));
     }
-    let selected = pooled.session().select(&plan.mailbox).await.map_err(|e| {
+    let selected = pooled.command().select(&plan.mailbox).await.map_err(|e| {
         crate::imap_client::words::keeping_silence(
             &e,
             anyhow!(
@@ -390,7 +390,7 @@ async fn fetch_thread_ids(
     }
     let mut threads = std::collections::HashMap::new();
     for chunk in uids.chunks(RETHREAD_CHUNK) {
-        let fetched = fetch_thread_ids_on_session(pooled.session(), chunk).await;
+        let fetched = fetch_thread_ids_on_session(pooled.command(), chunk).await;
         threads.extend(pooled.check(fetched)?);
     }
     Ok(threads)
@@ -405,7 +405,7 @@ async fn fetch_next_chunk(
     if pass.session.is_none() {
         let mut pooled = pool::checkout(config).await?;
         let selected = pooled
-            .session()
+            .command()
             .select(&pass.plan.mailbox)
             .await
             .map_err(|e| {
@@ -435,7 +435,7 @@ async fn fetch_next_chunk(
         .pop_front()
         .expect("the caller checked a chunk is left");
     let session = pass.session.as_mut().expect("selected above");
-    let fetched = fetch_body_chunk_on_session(session.session(), &chunk).await;
+    let fetched = fetch_body_chunk_on_session(session.command(), &chunk).await;
     let fetched = session.check(fetched)?;
     let mut batch = fetched.messages;
     batch.extend(
@@ -566,7 +566,7 @@ pub struct ServerMailbox {
 /// name-only [`list_mailboxes`] drops.
 pub async fn list_mailboxes_detailed(imap_config: &ImapConfig) -> Result<Vec<ServerMailbox>> {
     let mut pooled = pool::checkout(imap_config).await?;
-    let listed = list_detailed_on(pooled.session()).await;
+    let listed = list_detailed_on(pooled.command()).await;
     pooled.check(listed)
 }
 
@@ -634,7 +634,7 @@ pub async fn status_counts(
         return Ok(Vec::new());
     }
     let mut pooled = pool::checkout(imap_config).await?;
-    let session = pooled.session();
+    let session = pooled.command();
     let counted = async {
         let mut counts = Vec::with_capacity(names.len());
         for name in names {
@@ -694,7 +694,7 @@ pub async fn folder_identities(
         return Ok(Vec::new());
     }
     let mut pooled = pool::checkout(imap_config).await?;
-    let probed = identities_on(pooled.session(), names, samples).await;
+    let probed = identities_on(pooled.command(), names, samples).await;
     pooled.check(probed)
 }
 

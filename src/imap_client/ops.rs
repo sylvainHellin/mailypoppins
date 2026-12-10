@@ -30,7 +30,8 @@ use crate::ops::ServerCopy;
 ///   previous borrower was doing, or on nothing at all;
 /// - a failed op poisons the session rather than returning it, because a
 ///   command whose response was not read to the end leaves bytes in the stream
-///   that the next borrower would misread as its own answer;
+///   that the next borrower would misread as its own answer, and so does an
+///   op whose future is dropped before it ended (PERSO-415);
 /// - the session is *not* logged out; dropping the guard returns it.
 ///
 /// The op is handed what the server advertised at login, for the commands
@@ -46,7 +47,7 @@ where
 {
     let mut pooled = pool::checkout(imap_config).await?;
     let caps = pooled.caps();
-    let out = op(pooled.session(), caps).await;
+    let out = op(pooled.command(), caps).await;
     pooled.check(out)
 }
 

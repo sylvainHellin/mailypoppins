@@ -179,12 +179,16 @@ impl ImapDraftsFolder {
             .ok_or_else(|| anyhow!("the drafts folder was used before it was selected"))
     }
 
-    /// Run one command, poisoning and dropping the session when it fails.
+    /// Settle one command, poisoning and dropping the session when it
+    /// failed. A command left unsettled, its future dropped mid-answer,
+    /// keeps the session from going back to the pool (PERSO-415).
     fn settle<T>(&mut self, result: Result<T>) -> Result<T> {
+        let result = match self.session.as_mut() {
+            Some(session) => session.check(result),
+            None => result,
+        };
         if result.is_err() {
-            if let Some(mut session) = self.session.take() {
-                session.poison();
-            }
+            self.session = None;
         }
         result
     }
@@ -195,7 +199,7 @@ impl DraftsFolder for ImapDraftsFolder {
         let result = async {
             let pooled = self.pooled().await?;
             let uidplus = pooled.caps().uidplus;
-            let selected = pooled.session().select(mailbox).await.map_err(|e| {
+            let selected = pooled.command().select(mailbox).await.map_err(|e| {
                 crate::imap_client::words::keeping_silence(
                     &e,
                     anyhow!(
@@ -220,7 +224,7 @@ impl DraftsFolder for ImapDraftsFolder {
     async fn append(&mut self, raw: &[u8]) -> Result<Option<u32>> {
         let mailbox = self.mailbox()?;
         let result = async {
-            let session = self.pooled().await?.session();
+            let session = self.pooled().await?.command();
             crate::imap_client::append_with_uid(session, &mailbox, "(\\Draft \\Seen)", raw)
                 .await
                 .map_err(|e| anyhow!("Failed to APPEND to '{mailbox}': {e}"))
@@ -242,7 +246,7 @@ impl DraftsFolder for ImapDraftsFolder {
             let found = self
                 .pooled()
                 .await?
-                .session()
+                .command()
                 .uid_search_checked(&query)
                 .await
                 .map_err(|e| {
@@ -273,7 +277,7 @@ impl DraftsFolder for ImapDraftsFolder {
             .join(",");
         let uidplus = self.uidplus;
         let result = async {
-            let session = self.pooled().await?.session();
+            let session = self.pooled().await?.command();
             session
                 .uid_store_checked(&set, "+FLAGS (\\Deleted)")
                 .await
@@ -314,7 +318,7 @@ impl DraftsFolder for ImapDraftsFolder {
             ));
         }
         let result = async {
-            let session = self.pooled().await?.session();
+            let session = self.pooled().await?.command();
             claim_on(session, uids).await
         }
         .await;
@@ -326,7 +330,7 @@ impl DraftsFolder for ImapDraftsFolder {
 
     async fn heads(&mut self) -> Result<Vec<ServerHead>> {
         let result = async {
-            let session = self.pooled().await?.session();
+            let session = self.pooled().await?.command();
             let undeleted = session.uid_search_checked("UNDELETED").await.map_err(|e| {
                 crate::imap_client::words::keeping_silence(
                     &e,
@@ -379,7 +383,7 @@ impl DraftsFolder for ImapDraftsFolder {
             let fetched = self
                 .pooled()
                 .await?
-                .session()
+                .command()
                 .uid_fetch_checked(&uid.to_string(), "(UID BODY.PEEK[])")
                 .await
                 .map_err(|e| {
@@ -720,6 +724,37 @@ mod tests {
             Some(raw.to_vec()),
             "the copy's bytes, not the flag update before them"
         );
+    }
+
+    /// The folder hands its session back to the pool once its commands
+    /// were answered, and drops it when it is dropped with one cut off
+    /// mid-answer, as a reconcile under a timeout is (PERSO-415).
+    #[tokio::test]
+    async fn a_drafts_folder_cut_off_mid_command_does_not_pool_its_session() {
+        use crate::imap_client::fake_imap::Silence;
+        use crate::imap_client::silence_tests::{config, logins_after_a_cut, server};
+        let server = server();
+        server.set_mail("Drafts", 5, Vec::new());
+        let config = config(&server);
+
+        let mut answered = ImapDraftsFolder::new(config.clone());
+        answered.select("Drafts").await.expect("selected");
+        answered.heads().await.expect("listed");
+        drop(answered);
+        let logins = server.logins();
+        drop(
+            crate::imap_client::checkout(&config)
+                .await
+                .expect("a session"),
+        );
+        assert_eq!(server.logins(), logins, "the answered session was pooled");
+
+        let mut cut = ImapDraftsFolder::new(config.clone());
+        let added = logins_after_a_cut(&server, &config, Silence::Select, async move {
+            cut.select("Drafts").await
+        })
+        .await;
+        assert_eq!(added, 1, "the session cut off mid-SELECT was lent again");
     }
 
     /// The listing asks for the linking headers by name, so the draft source

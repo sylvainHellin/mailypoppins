@@ -345,6 +345,8 @@ struct Shared {
     silence: Mutex<Option<Silence>>,
     /// How many connections fell silent.
     silences: AtomicUsize,
+    /// Wakes [`RejectingImapServer::fallen_silent`] each time one does.
+    fell_silent: tokio::sync::Notify,
 }
 
 /// Where the server falls silent ([`RejectingImapServer::fall_silent`]): it
@@ -379,6 +381,7 @@ async fn hold_silent(
     shared: &Shared,
 ) -> std::io::Result<()> {
     shared.silences.fetch_add(1, Ordering::SeqCst);
+    shared.fell_silent.notify_waiters();
     let mut sink = [0u8; 4096];
     while stream.read(&mut sink).await? > 0 {}
     Ok(())
@@ -476,6 +479,7 @@ impl RejectingImapServer {
             thread_id_refusal: Mutex::new(None),
             silence: Mutex::new(None),
             silences: AtomicUsize::new(0),
+            fell_silent: tokio::sync::Notify::new(),
         });
         let served = Arc::clone(&shared);
         let acceptor = acceptor();
@@ -684,6 +688,23 @@ impl RejectingImapServer {
     /// How many connections fell silent so far.
     pub fn silences(&self) -> usize {
         self.shared.silences.load(Ordering::SeqCst)
+    }
+
+    /// Return once `count` connections have fallen silent, as soon as the
+    /// last one has, so a test can cut a client off mid-command without
+    /// sleeping (PERSO-415).
+    pub async fn fallen_silent(&self, count: usize) {
+        loop {
+            let fell = self.shared.fell_silent.notified();
+            futures::pin_mut!(fell);
+            // Registered before the count is read, so a silence between the
+            // read and the wait still wakes it.
+            fell.as_mut().enable();
+            if self.silences() >= count {
+                return;
+            }
+            fell.await;
+        }
     }
 
     /// Offer UIDPLUS (RFC 4315) or not, from the next CAPABILITY on: the

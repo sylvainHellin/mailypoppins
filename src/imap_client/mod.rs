@@ -13,7 +13,7 @@ pub mod search;
 mod sent;
 mod silence;
 #[cfg(test)]
-mod silence_tests;
+pub(crate) mod silence_tests;
 mod store_sync;
 #[cfg(test)]
 mod thread_id_tests;

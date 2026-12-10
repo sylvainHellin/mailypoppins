@@ -35,6 +35,11 @@
 //!   so a connection abandoned mid-response can never hand its leftover bytes
 //!   to the next borrower. Every conversion of a call site does this through
 //!   [`PooledSession::check`].
+//! - A borrower reaches the session for a command only through
+//!   [`PooledSession::command`], which counts it mid-command until `check`
+//!   settles the result, so a borrower dropped before then, a future cut off
+//!   by a timeout, a cancelled pass or a `select!`, drops the connection
+//!   rather than lend out its unread answer (PERSO-396, PERSO-415).
 //!
 //! # What is deliberately not pooled
 //!
@@ -186,8 +191,8 @@ fn key_of(config: &ImapConfig) -> String {
 /// A borrowed session, returned to the pool when dropped.
 ///
 /// Deliberately not `Deref<Target = ImapSession>`: the borrow has to go through
-/// [`session`](Self::session) so that call sites read as "this is pooled" and
-/// the poisoning discipline stays visible at the point where it matters.
+/// [`command`](Self::command) so that call sites read as "this is pooled" and
+/// the settling discipline stays visible at the point where it matters.
 pub struct PooledSession {
     key: String,
     caps: ServerCaps,
@@ -205,22 +210,38 @@ impl PooledSession {
         self.caps
     }
 
-    /// The session itself. Every borrower must `SELECT` before it assumes a
-    /// mailbox: the previous borrower left the connection selected on
-    /// something else.
-    pub fn session(&mut self) -> &mut ImapSession {
+    /// The connection under the session, for what it says of itself without
+    /// a command (whether it offers Gmail's extensions).
+    pub fn stream(&self) -> &super::ImapStream {
+        self.session
+            .as_ref()
+            .expect("a borrowed session is present")
+            .get_ref()
+    }
+
+    /// The session for a command whose result [`check`](Self::check) will
+    /// read, the only way a borrower reaches it to send one. Until then the
+    /// borrow counts as mid-command, so a borrower dropped before it, as a
+    /// future cancelled mid-answer is (PERSO-396, PERSO-415), drops the
+    /// connection rather than lending out its unread answer.
+    ///
+    /// Every borrower must `SELECT` before it assumes a mailbox: the previous
+    /// borrower left the connection selected on something else.
+    pub fn command(&mut self) -> &mut ImapSession {
+        self.in_flight = true;
         self.session
             .as_mut()
             .expect("a borrowed session is present")
     }
 
-    /// The session for a command whose result [`check`](Self::check) will
-    /// read. Until then the borrow counts as mid-command, so a borrower
-    /// dropped before it, as a future cancelled mid-answer is (PERSO-396),
-    /// drops the connection rather than lending out its unread answer.
-    pub fn command(&mut self) -> &mut ImapSession {
-        self.in_flight = true;
-        self.session()
+    /// The session without the mid-command guard, for a test that leaves a
+    /// connection in a state of its choosing (selected on a mailbox, say)
+    /// and hands it back to the pool unsettled.
+    #[cfg(test)]
+    pub(crate) fn session(&mut self) -> &mut ImapSession {
+        self.session
+            .as_mut()
+            .expect("a borrowed session is present")
     }
 
     /// Do not return this connection to the pool: its state is unknown.

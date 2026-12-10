@@ -69,8 +69,8 @@ impl ImapNotesFolder {
         if self.session.is_none() {
             let mut session = crate::imap_client::checkout(&self.config).await?;
             if let Some(mailbox) = &self.mailbox {
-                if let Err(e) = session.session().select(mailbox).await {
-                    session.poison();
+                let selected = session.command().select(mailbox).await;
+                if let Err(e) = session.check(selected) {
                     return Err(crate::imap_client::words::keeping_silence(
                         &e,
                         anyhow!(
@@ -91,11 +91,16 @@ impl ImapNotesFolder {
             .ok_or_else(|| anyhow!("the notes folder was used before it was opened"))
     }
 
+    /// Settle one command, poisoning and dropping the session when it
+    /// failed. A command left unsettled, its future dropped mid-answer,
+    /// keeps the session from going back to the pool (PERSO-415).
     fn settle<T>(&mut self, result: Result<T>) -> Result<T> {
+        let result = match self.session.as_mut() {
+            Some(session) => session.check(result),
+            None => result,
+        };
         if result.is_err() {
-            if let Some(mut session) = self.session.take() {
-                session.poison();
-            }
+            self.session = None;
         }
         result
     }
@@ -158,7 +163,7 @@ impl NotesFolder for ImapNotesFolder {
         let result = async {
             let pooled = self.pooled().await?;
             let uidplus = pooled.caps().uidplus;
-            let session = pooled.session();
+            let session = pooled.command();
             let words = |e: &async_imap::error::Error| crate::imap_client::words::server_words(e);
             let (mailbox, missing) = locate(session).await?;
             // The other machine may create the folder between the LIST and
@@ -186,7 +191,7 @@ impl NotesFolder for ImapNotesFolder {
 
     async fn entries(&mut self) -> Result<Vec<Entry>> {
         let result = async {
-            let session = self.pooled().await?.session();
+            let session = self.pooled().await?.command();
             let words = |e: &async_imap::error::Error| crate::imap_client::words::server_words(e);
             let undeleted = session.uid_search_checked("UNDELETED").await.map_err(|e| {
                 crate::imap_client::words::keeping_silence(
@@ -241,7 +246,7 @@ impl NotesFolder for ImapNotesFolder {
             let fetched = self
                 .pooled()
                 .await?
-                .session()
+                .command()
                 .uid_fetch_checked(&uid.to_string(), "(UID BODY.PEEK[])")
                 .await
                 .map_err(|e| {
@@ -266,7 +271,7 @@ impl NotesFolder for ImapNotesFolder {
     async fn append(&mut self, raw: &[u8]) -> Result<()> {
         let mailbox = self.mailbox()?;
         let result = async {
-            let session = self.pooled().await?.session();
+            let session = self.pooled().await?.command();
             crate::imap_client::append_with_uid(session, &mailbox, "(\\Seen)", raw)
                 .await
                 .map_err(|e| {
@@ -287,7 +292,7 @@ impl NotesFolder for ImapNotesFolder {
         let set = handles.join(",");
         let uidplus = self.uidplus;
         let result = async {
-            let session = self.pooled().await?.session();
+            let session = self.pooled().await?.command();
             let words = |e: &async_imap::error::Error| crate::imap_client::words::server_words(e);
             session
                 .uid_store_checked(&set, "+FLAGS (\\Deleted)")

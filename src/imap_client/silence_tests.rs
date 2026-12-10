@@ -14,7 +14,7 @@ use crate::outbox::SentMailbox;
 const NEVER: Duration = Duration::from_secs(600);
 
 /// A server that takes the login and holds `INBOX` with one message, `one`.
-fn server() -> RejectingImapServer {
+pub(crate) fn server() -> RejectingImapServer {
     let server = RejectingImapServer::start_with(LoginPolicy::Accept);
     server.set_folders(Vec::new());
     server.set_mail(
@@ -33,7 +33,7 @@ fn server() -> RejectingImapServer {
 
 /// An account of its own on `server`, so the pool and the login gate keep
 /// it apart from the other tests'.
-fn config(server: &RejectingImapServer) -> ImapConfig {
+pub(crate) fn config(server: &RejectingImapServer) -> ImapConfig {
     ImapConfig {
         account: format!("silence-{}", server.port()),
         host: "127.0.0.1".into(),
@@ -431,4 +431,68 @@ async fn a_server_silent_mid_append_fails_the_append_and_the_next_reconnects() {
         .await
         .expect("the next append goes through");
     assert_eq!(server.contents("Sent").len(), 1, "one copy filed");
+}
+
+/// Drive `operation` until `server` falls silent at `point`, then drop it
+/// there, as a timeout around it or a cancelled pass does, and borrow a
+/// session for `config` afterwards: the logins that borrow added, 1 when the
+/// session cut off mid-command was dropped and 0 when the pool lent it out
+/// again with the command's answer still owed (PERSO-415). The session
+/// borrowed answers a command of its own either way the count comes out 1.
+pub(crate) async fn logins_after_a_cut<T>(
+    server: &RejectingImapServer,
+    config: &ImapConfig,
+    point: Silence,
+    operation: impl std::future::Future<Output = T>,
+) -> usize {
+    use super::checked::Checked;
+
+    let silent = server.silences() + 1;
+    server.fall_silent(Some(point));
+    tokio::select! {
+        _ = operation => panic!("the operation ended against a server silent at {point:?}"),
+        () = server.fallen_silent(silent) => {}
+    }
+    server.fall_silent(None);
+    let logins = server.logins();
+    let mut next = super::pool::checkout(config).await.expect("a session");
+    let added = server.logins() - logins;
+    if added == 1 {
+        let answered = next.command().noop_checked().await;
+        next.check(answered).expect("the fresh session answers");
+    }
+    added
+}
+
+/// A per-message op cut off mid-command, as a timeout around a queued move
+/// is, does not hand its session back to the pool (PERSO-415).
+#[tokio::test]
+async fn an_op_cut_off_mid_command_does_not_pool_its_session() {
+    let server = server();
+    let config = config(&server);
+    let added = logins_after_a_cut(
+        &server,
+        &config,
+        Silence::Select,
+        super::ops::add_flag_on_server(&config, "<one@example.com>", "INBOX", None, "\\Flagged"),
+    )
+    .await;
+    assert_eq!(added, 1, "the session cut off mid-SELECT was lent again");
+}
+
+/// The post-send flag walked down several mailboxes, cut off mid-command,
+/// does not hand its session back to the pool (PERSO-415).
+#[tokio::test]
+async fn a_flag_walk_cut_off_mid_command_does_not_pool_its_session() {
+    let server = server();
+    let config = config(&server);
+    let mailboxes = ["INBOX".to_string(), "Sent".to_string()];
+    let added = logins_after_a_cut(
+        &server,
+        &config,
+        Silence::Select,
+        super::add_flag_in_mailboxes(&config, "<one@example.com>", &mailboxes, "\\Answered"),
+    )
+    .await;
+    assert_eq!(added, 1, "the session cut off mid-SELECT was lent again");
 }

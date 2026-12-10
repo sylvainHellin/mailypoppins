@@ -1673,3 +1673,34 @@ fn a_note_on_a_mirrored_draft_crosses_to_the_same_draft() {
     assert_eq!(note.text, "polish the offer, then send");
     assert_eq!(folder.messages.len(), 1);
 }
+
+/// The notes folder hands its session back to the pool once its commands
+/// were answered, and drops it when it is dropped with one cut off
+/// mid-answer, as a notes pass under a timeout is (PERSO-415).
+#[tokio::test]
+async fn a_notes_folder_cut_off_mid_command_does_not_pool_its_session() {
+    use crate::imap_client::fake_imap::{FakeFolder, Silence};
+    use crate::imap_client::silence_tests::{config, logins_after_a_cut, server};
+    let server = server();
+    server.set_folders(vec![FakeFolder::empty("INBOX"), FakeFolder::empty(FOLDER)]);
+    let config = config(&server);
+
+    let mut answered = ImapNotesFolder::new(config.clone());
+    answered.open().await.expect("opened");
+    answered.entries().await.expect("listed");
+    drop(answered);
+    let logins = server.logins();
+    drop(
+        crate::imap_client::checkout(&config)
+            .await
+            .expect("a session"),
+    );
+    assert_eq!(server.logins(), logins, "the answered session was pooled");
+
+    let mut cut = ImapNotesFolder::new(config.clone());
+    let added = logins_after_a_cut(&server, &config, Silence::Select, async move {
+        cut.open().await
+    })
+    .await;
+    assert_eq!(added, 1, "the session cut off mid-SELECT was lent again");
+}
