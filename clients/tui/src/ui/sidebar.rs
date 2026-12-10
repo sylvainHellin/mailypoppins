@@ -128,6 +128,32 @@ fn wrap_to(text: &str, width: usize, rows: usize) -> Vec<String> {
     if width == 0 || rows == 0 {
         return vec![String::new(); rows];
     }
+    let mut lines = wrap_words(text, width);
+    let overflowed = lines.len() > rows;
+    lines.truncate(rows);
+    if overflowed {
+        if let Some(last) = lines.last_mut() {
+            let mut kept = last.clone();
+            while display_width(&kept) + 1 > width {
+                if kept.pop().is_none() {
+                    break;
+                }
+            }
+            kept.push('\u{2026}');
+            *last = kept;
+        }
+    }
+    lines.resize(rows, String::new());
+    lines
+}
+
+/// Hard-wrap `text` on word boundaries into as many lines of at most `width`
+/// display cells as it takes, breaking a word longer than `width`. A `width`
+/// of zero yields no lines.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
     for word in text.split_whitespace() {
@@ -171,21 +197,6 @@ fn wrap_to(text: &str, width: usize, rows: usize) -> Vec<String> {
     if !current.is_empty() {
         lines.push(current);
     }
-    let overflowed = lines.len() > rows;
-    lines.truncate(rows);
-    if overflowed {
-        if let Some(last) = lines.last_mut() {
-            let mut kept = last.clone();
-            while display_width(&kept) + 1 > width {
-                if kept.pop().is_none() {
-                    break;
-                }
-            }
-            kept.push('\u{2026}');
-            *last = kept;
-        }
-    }
-    lines.resize(rows, String::new());
     lines
 }
 
@@ -295,35 +306,49 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
         return;
     }
 
+    // An entry wraps over as many rows as it needs, its continuation rows
+    // indented under the message, so a refusal that names the line of a draft
+    // reads whole instead of ending in an ellipsis (PERSO-359). The newest
+    // rows stay at the bottom; the oldest scroll off the top.
     let visible = inner.height as usize;
-    let skip = app.status_log.len().saturating_sub(visible);
-
-    let lines: Vec<Line> = app
-        .status_log
-        .iter()
-        .skip(skip)
-        .take(visible)
-        .map(|entry| {
-            let time = entry.timestamp.format("%H:%M").to_string();
-            let color = match entry.level {
-                StatusLevel::Success => theme::active().success,
-                StatusLevel::Error => theme::active().error,
-                StatusLevel::Warning => theme::active().warning,
-                StatusLevel::Info => theme::active().info,
-                StatusLevel::Progress => theme::active().accent_alt,
-            };
-            Line::from(vec![
-                Span::styled(
-                    format!(" {time} "),
-                    Style::default().fg(theme::active().text_faint),
-                ),
-                Span::styled(
-                    truncate(&entry.message, inner.width.saturating_sub(7) as usize),
-                    Style::default().fg(color),
-                ),
-            ])
-        })
-        .collect();
+    let width = inner.width.saturating_sub(7) as usize;
+    let mut lines: Vec<Line> = Vec::new();
+    for entry in app.status_log.iter().rev() {
+        if lines.len() >= visible {
+            break;
+        }
+        let time = entry.timestamp.format("%H:%M").to_string();
+        let color = match entry.level {
+            StatusLevel::Success => theme::active().success,
+            StatusLevel::Error => theme::active().error,
+            StatusLevel::Warning => theme::active().warning,
+            StatusLevel::Info => theme::active().info,
+            StatusLevel::Progress => theme::active().accent_alt,
+        };
+        let mut rows = wrap_words(&entry.message, width);
+        if rows.is_empty() {
+            rows.push(String::new());
+        }
+        let mut entry_lines: Vec<Line> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let gutter = if i == 0 {
+                    format!(" {time} ")
+                } else {
+                    " ".repeat(7)
+                };
+                Line::from(vec![
+                    Span::styled(gutter, Style::default().fg(theme::active().text_faint)),
+                    Span::styled(row, Style::default().fg(color)),
+                ])
+            })
+            .collect();
+        entry_lines.extend(lines);
+        lines = entry_lines;
+    }
+    let skip = lines.len().saturating_sub(visible);
+    let lines: Vec<Line> = lines.into_iter().skip(skip).collect();
 
     let content = Paragraph::new(lines);
     frame.render_widget(content, inner);
@@ -456,6 +481,59 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// The rendered Activity pane, one string per terminal row.
+    fn render_activity(app: &App, width: u16, height: u16) -> Vec<String> {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| render_activity_log(app, frame, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    /// An entry longer than the pane wraps under its message instead of being
+    /// cut, and the newest rows stay at the bottom while the oldest scroll off
+    /// the top (PERSO-359).
+    #[test]
+    fn the_activity_pane_wraps_an_entry_and_keeps_the_newest_at_the_bottom() {
+        let mut app = App::default_for_tests();
+        app.push_status("oldest entry".to_string(), StatusLevel::Info);
+        app.push_status("Synced".to_string(), StatusLevel::Success);
+        app.push_status(
+            "Approve failed: line 12: the key attachments is written twice".to_string(),
+            StatusLevel::Error,
+        );
+        // 30 wide leaves 28 inside the border and 21 beside the time; 7 tall
+        // leaves 5 rows: the refusal takes four, `Synced` one, and the
+        // oldest entry is pushed off the top.
+        let rows = render_activity(&app, 30, 7);
+        let inner: Vec<&str> = rows[1..6].iter().map(|r| r.as_str()).collect();
+        let text = inner.join("\n");
+        assert!(
+            !text.contains("oldest"),
+            "the oldest row scrolls off: {text}"
+        );
+        assert!(inner[0].contains("Synced"), "{text}");
+        assert!(inner[1].contains("Approve failed: line"), "{text}");
+        assert!(inner[2].contains("12: the key"), "{text}");
+        assert!(inner[3].contains("attachments is"), "{text}");
+        assert!(inner[4].contains("written twice"), "{text}");
+        assert!(
+            inner[2..]
+                .iter()
+                .all(|row| row.starts_with(&format!("\u{2502}{}", " ".repeat(7)))),
+            "continuation rows are indented under the message: {text}"
+        );
+        assert!(!text.contains('\u{2026}'), "nothing is cut: {text}");
     }
 
     /// A sidebar shorter than its mailboxes scrolls to keep the open one, or
