@@ -178,7 +178,7 @@ describe("the windowed message list", () => {
     expect(document.activeElement).toBe(cursorRow());
   });
 
-  it("j and k cross the window's edge with the cursor row mounted, focused and in view", async () => {
+  it("j and k past the viewport's bottom and top edges scroll by the rows crossed, the cursor row focused and in view", async () => {
     const { user } = await bigApp();
     // The viewport holds 12.5 rows: the 14th row is the first past its bottom edge.
     await user.keyboard("j".repeat(14));
