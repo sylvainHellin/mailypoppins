@@ -15,21 +15,19 @@ const SOURCE: Record<InterceptedUrl["source"], string> = {
 
 /**
  * The intercepted-URL log. `intercepted_urls` drains the Rust log, so what it
- * answers is merged into the model's copy, which this lists newest first.
+ * answers is merged into the model's copy, which this lists newest first,
+ * even when the dialog has closed or remounted meanwhile: an answer dropped
+ * is an entry lost.
  */
 export function InterceptedLinksDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const s = useAppState();
   const dispatch = useDispatch();
   useEffect(() => {
     if (!open) return;
-    let live = true;
     cmd
       .interceptedUrls()
-      .then((urls) => live && dispatch({ type: "intercepted_fetched", urls }))
+      .then((urls) => dispatch({ type: "intercepted_fetched", urls }))
       .catch(() => {});
-    return () => {
-      live = false;
-    };
   }, [open, dispatch]);
 
   const entries = [...s.intercepted].reverse();
