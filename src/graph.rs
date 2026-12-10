@@ -4165,18 +4165,22 @@ mod tests {
     /// deadline: it ends at the deadline, as no refusal, naming the step.
     ///
     /// The endpoint answers only after the test's life, and the bound on the
-    /// refresh sits an order of magnitude below that wait: a refresh that
-    /// waited for the endpoint cannot pass, and a loaded machine that holds
-    /// the test's thread off the CPU for seconds cannot fail it (PERSO-419).
+    /// refresh sits an order of magnitude below that wait and 100 times above
+    /// the deadline: a refresh that waited for the endpoint, or for a deadline
+    /// of its own as long as [`DEADLINE`], fails at the bound instead of
+    /// hanging, and a loaded machine that holds the test's thread off the CPU
+    /// for seconds cannot fail it (PERSO-419).
     async fn silent_refresh(account: &str) {
         const ENDPOINT_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-        const BOUND: std::time::Duration = std::time::Duration::from_secs(60);
+        const BOUND: std::time::Duration = std::time::Duration::from_secs(20);
         let started = std::time::Instant::now();
         let silent = gated_token(account, std::time::Duration::from_millis(200), || async {
             async_std::task::sleep(ENDPOINT_WAIT).await;
             Ok(String::new())
         });
-        let refreshed = silent.await;
+        let refreshed = async_std::future::timeout(BOUND, silent)
+            .await
+            .expect("the refresh ended at its deadline, not at the endpoint's answer");
         let elapsed = started.elapsed();
         assert!(
             elapsed < BOUND,
