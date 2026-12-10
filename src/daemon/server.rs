@@ -1709,6 +1709,38 @@ mod tests {
         assert!(answer.is_ok(), "a busy pool only skips the listing check");
     }
 
+    /// The refresh a runtime's report and the sweep run on a runtime task
+    /// borrows from the same busy pool for a serving account's listing
+    /// check, and waits with its runtime worker handed on.
+    #[test]
+    fn a_health_refresh_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::methods::pooled;
+        let (ran, ()) = pooled::while_busy(|| async {
+            let state = state_with_one_account("alice");
+            let quiet: super::super::runtime::account::DrainHook =
+                Arc::new(|_ctx| futures::FutureExt::boxed(async { String::new() }));
+            let hooks = super::super::runtime::account::TickHooks {
+                outbox: Arc::clone(&quiet),
+                mutations: quiet,
+                body: Arc::new(|_ctx| futures::FutureExt::boxed(async { Ok(()) })),
+            };
+            let lock_dir = tempfile::tempdir().unwrap();
+            let cfg = crate::config::AccountConfig {
+                name: "alice".to_string(),
+                ..Default::default()
+            };
+            let runtime =
+                AccountRuntime::start_at_with_hooks(lock_dir.path(), cfg, 1, hooks).unwrap();
+            state.runtimes.insert(Arc::new(runtime));
+            assert_eq!(state.runtimes.health_of("alice"), RuntimeHealth::Ready);
+            state.diagnostics.refresh();
+        });
+        assert!(
+            ran,
+            "a health refresh held the runtime's thread while it waited"
+        );
+    }
+
     /// A tick whose body fails, so the commit path is exercised without an
     /// IMAP server: the hooks are injected, and the failure is what makes the
     /// committed severity distinguishable from a default.

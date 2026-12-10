@@ -152,18 +152,12 @@ impl Method for MessageServerLeg {
             let fetch = self.spec.name == "message.fetch";
             // Everything a caller can get wrong is answered here, before an id
             // is issued: an operation whose parameters are wrong is a refusal
-            // a client has to unpick, not work that started. Resolving the
-            // folder reads the catalogue from the account's read pool, whose
-            // borrow waits while the pool is busy, so it runs off the
-            // runtime's thread.
-            let request = super::read_off_thread(self.spec.name, move || {
-                Ok(if fetch {
-                    Request::Fetch(fetch_request(&params, &snapshot)?)
-                } else {
-                    Request::Search(search_request(&params, &snapshot)?)
-                })
-            })
-            .await?;
+            // a client has to unpick, not work that started.
+            let request = if fetch {
+                Request::Fetch(fetch_request(&params, &snapshot)?)
+            } else {
+                Request::Search(search_request(&params, &snapshot)?)
+            };
             let (id, handle) = self.operations.start(
                 ConnectionId(ctx.connection_id),
                 self.spec.cancel_scope,
@@ -2173,9 +2167,9 @@ mod tests {
         );
     }
 
-    /// `message.fetch` waits for a busy read pool on the blocking pool: the
-    /// runtime's one thread stays free for the task beside it, and the fetch
-    /// is refused before its operation starts.
+    /// `message.fetch` waits for a busy read pool with its runtime worker
+    /// handed on: the task beside it runs, and the fetch is refused before
+    /// its operation starts.
     #[test]
     fn a_fetch_waits_for_a_busy_pool_off_the_runtime_thread() {
         use crate::daemon::methods::pooled;

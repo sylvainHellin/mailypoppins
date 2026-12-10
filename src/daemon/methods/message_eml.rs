@@ -184,13 +184,10 @@ async fn raw_message(
     params: &Value,
     server: ServerLeg<'_>,
 ) -> Result<(MessageRow, Vec<u8>, Vec<String>), RpcError> {
+    let name = account.name.as_str();
     let row = {
-        let (params, name) = (params.clone(), account.name.clone());
-        super::read_off_thread("message address", move || {
-            let store = open_store(&name)?;
-            super::message::address(&params, &store, &name)
-        })
-        .await?
+        let store = open_store(name)?;
+        super::message::address(params, &store, name)?
     };
     let (bytes, pinned) = raw_of_row(account, &row, server).await?;
     Ok((row, bytes, pinned))
@@ -207,15 +204,12 @@ pub(super) async fn raw_of_row(
     row: &MessageRow,
     server: ServerLeg<'_>,
 ) -> Result<(Vec<u8>, Vec<String>), RpcError> {
+    let name = account.name.as_str();
     let stored = {
-        let (name, row_id) = (account.name.clone(), row.id);
-        super::read_off_thread("stored raw message", move || {
-            let store = open_store(&name)?;
-            let blobs = BlobStore::new(crate::config::blobs_dir(&name));
-            Ok(read::blob_hash_of_kind(&store, row_id, "raw")
-                .and_then(|hash| read::read_blob(&blobs, row_id, &hash).map(|bytes| (bytes, hash))))
-        })
-        .await?
+        let store = open_store(name)?;
+        let blobs = BlobStore::new(crate::config::blobs_dir(name));
+        read::blob_hash_of_kind(&store, row.id, "raw")
+            .and_then(|hash| read::read_blob(&blobs, row.id, &hash).map(|bytes| (bytes, hash)))
     };
     if let Some((bytes, hash)) = stored {
         return Ok((bytes, vec![hash]));
@@ -302,7 +296,7 @@ pub(super) async fn raw_of_hit(
     server: ServerLeg<'_>,
 ) -> Result<(String, Vec<u8>, Vec<String>), RpcError> {
     let name = account.name.as_str();
-    if let Some(row) = held_row(name, hit).await? {
+    if let Some(row) = held_row(name, hit)? {
         let (bytes, pinned) = raw_of_row(account, &row, server).await?;
         return Ok((name_of_row(&row), bytes, pinned));
     }
@@ -314,17 +308,12 @@ pub(super) async fn raw_of_hit(
 
 /// The row the store has caught up with since the search found `hit`, by its
 /// `Message-ID` across the account, as `message.fetch` looks one up.
-/// Off the runtime's thread, since a busy read pool makes the borrow wait.
-async fn held_row(name: &str, hit: &Hit) -> Result<Option<MessageRow>, RpcError> {
-    let (name, message_id) = (name.to_string(), hit.message_id.clone());
-    super::read_off_thread("held row", move || {
-        let store = open_store(&name)?;
-        Ok(read::find_by_message_id(&store, &name, &message_id)
-            .map_err(|e| internal(format!("looking up {message_id} in {name}: {e:#}")))?
-            .into_iter()
-            .next())
-    })
-    .await
+fn held_row(name: &str, hit: &Hit) -> Result<Option<MessageRow>, RpcError> {
+    let store = open_store(name)?;
+    Ok(read::find_by_message_id(&store, name, &hit.message_id)
+        .map_err(|e| internal(format!("looking up {} in {name}: {e:#}", hit.message_id)))?
+        .into_iter()
+        .next())
 }
 
 /// Whether `params` address a server-search hit, `hit: {message_id,
@@ -369,7 +358,7 @@ pub(super) async fn hit_message(
     server: ServerLeg<'_>,
 ) -> Result<HitMessage, RpcError> {
     let name = account.name.as_str();
-    if let Some(row) = held_row(name, hit).await? {
+    if let Some(row) = held_row(name, hit)? {
         return Ok(HitMessage::Held(Box::new(row)));
     }
     let bytes = server
@@ -566,18 +555,10 @@ async fn fetch_raw(
     // The folder behind the key from the catalogue (#0141), which knows a
     // discovered folder and a role found on the server as well as a
     // configured one. An unreadable catalogue, a read pool that stayed busy
-    // among the reasons, is an error rather than a guessed folder; read off
-    // the runtime's thread, since a busy pool makes the borrow wait.
-    let server_name = {
-        let (reads, key) = (account.clone(), mailbox.to_string());
-        super::read_off_thread("server copy", move || {
-            crate::catalogue::Catalogue::try_load(&reads)
-                .map(|catalogue| catalogue.server_for_key(&key))
-                .map_err(|e| internal(format!("reading the mailboxes of {}: {e:#}", reads.name)))
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!(e.message))?
-    };
+    // among the reasons, is an error rather than a guessed folder.
+    let server_name = crate::catalogue::Catalogue::try_load(account)
+        .map_err(|e| e.context(format!("reading the mailboxes of {}", account.name)))?
+        .server_for_key(mailbox);
     let imap = crate::config::ImapConfig::load(account)?;
     let mut session = crate::imap_client::open_imap_session(&imap).await?;
     let found =
@@ -759,9 +740,93 @@ JVBERi0xLjQK\r\n\
         let error = fetch_raw(&alice, "<m@x>", "archive")
             .await
             .expect_err("a busy pool is an error");
-        let error = format!("{error:#}");
-        assert!(error.contains("reading the mailboxes of alice"), "{error}");
-        assert!(error.contains("stayed checked out"), "{error}");
+        let chain = format!("{error:#}");
+        assert!(chain.contains("reading the mailboxes of alice"), "{chain}");
+        assert!(chain.contains("stayed checked out"), "{chain}");
+        // What the client reads is [`server_fetcher`]'s answer, the context
+        // alone: the cause chain names the store's path.
+        assert_eq!(
+            super::super::server_error("alice", &error).message,
+            "reading the mailboxes of alice"
+        );
+    }
+
+    /// A row's `.eml` export waits for a busy read pool with its runtime
+    /// worker handed on: the task beside it runs, and the export answers the
+    /// pool's error.
+    #[test]
+    fn an_export_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use crate::daemon::methods::pooled;
+        let (ran, answer) = pooled::while_busy(|| async {
+            let (fetcher, _) = crate::daemon::server_copies::tests::counting(b"raw");
+            let method = MessageEml {
+                config: pooled::config(vec![AccountConfig {
+                    name: "alice".to_string(),
+                    ..Default::default()
+                }]),
+                handles: Arc::new(HandleTable::new(std::time::Duration::from_secs(60))),
+                copies: Arc::new(ServerCopies::new(fetcher)),
+            };
+            let params = serde_json::json!({"account": "alice", "row_id": 1});
+            method
+                .call(&pooled::ctx(), params, CancelToken::new())
+                .await
+                .map(|_| ())
+        });
+        assert!(ran, "message.eml held the runtime's thread while it waited");
+        assert_eq!(answer.map_err(|e| e.code()), Err(-32603));
+    }
+
+    /// Each later borrow of an export, a hit's reads and a server copy waits
+    /// for a busy read pool with its runtime worker handed on: the task
+    /// beside it runs, and the read answers the pool's error. Called one by
+    /// one, since the export above stops at its first borrow.
+    #[test]
+    fn the_eml_borrows_wait_for_a_busy_pool_off_the_runtime_thread() {
+        use crate::daemon::methods::pooled;
+        let mut held = Vec::new();
+        for site in ["raw_of_row", "held_row", "Hit::from_param", "fetch_raw"] {
+            let (ran, refused) = pooled::while_busy(move || async move {
+                let alice = AccountConfig {
+                    name: "alice".to_string(),
+                    ..Default::default()
+                };
+                let hit = || Hit {
+                    mailbox: "inbox".to_string(),
+                    message_id: "<m@x>".to_string(),
+                };
+                match site {
+                    "raw_of_row" => {
+                        // Read past the pool, which is busy.
+                        let store = Store::open(&crate::config::store_path("alice")).unwrap();
+                        let row = read::find_by_id(&store, 1).unwrap().expect("row 1");
+                        drop(store);
+                        let (fetcher, _) = crate::daemon::server_copies::tests::counting(b"raw");
+                        let copies = ServerCopies::new(fetcher);
+                        let server = ServerLeg {
+                            secrets: Default::default(),
+                            copies: &copies,
+                        };
+                        raw_of_row(&alice, &row, server).await.is_err()
+                    }
+                    "held_row" => held_row("alice", &hit()).is_err(),
+                    "Hit::from_param" => Hit::from_param(
+                        &alice,
+                        &serde_json::json!({"message_id": "<m@x>", "mailbox": "inbox"}),
+                    )
+                    .is_err(),
+                    _ => fetch_raw(&alice, "<m@x>", "inbox").await.is_err(),
+                }
+            });
+            assert!(refused, "{site} on a busy pool");
+            if !ran {
+                held.push(site);
+            }
+        }
+        assert!(
+            held.is_empty(),
+            "{held:?} held the runtime's thread while they waited"
+        );
     }
 
     /// A hit's `.eml` export and its forward as attachment address the hit's
@@ -805,31 +870,5 @@ JVBERi0xLjQK\r\n\
             "an ignored folder"
         );
         assert_eq!(hit("Nowhere").err().map(|e| e.code), Some(-32602));
-    }
-
-    /// A row's `.eml` export waits for a busy read pool on the blocking pool:
-    /// the runtime's one thread stays free for the task beside it, and the
-    /// export answers the pool's error.
-    #[test]
-    fn an_export_waits_for_a_busy_pool_off_the_runtime_thread() {
-        use crate::daemon::methods::pooled;
-        let (ran, answer) = pooled::while_busy(|| async {
-            let (fetcher, _) = crate::daemon::server_copies::tests::counting(b"raw");
-            let method = MessageEml {
-                config: pooled::config(vec![AccountConfig {
-                    name: "alice".to_string(),
-                    ..Default::default()
-                }]),
-                handles: Arc::new(HandleTable::new(std::time::Duration::from_secs(60))),
-                copies: Arc::new(ServerCopies::new(fetcher)),
-            };
-            let params = serde_json::json!({"account": "alice", "row_id": 1});
-            method
-                .call(&pooled::ctx(), params, CancelToken::new())
-                .await
-                .map(|_| ())
-        });
-        assert!(ran, "message.eml held the runtime's thread while it waited");
-        assert_eq!(answer.map_err(|e| e.code()), Err(-32603));
     }
 }
