@@ -1842,16 +1842,25 @@ A row that left its mailbox through `message.move`, `message.archive`, `message.
 A removal is a fact about a moment and is never merged with anything, in either direction, including another removal of the same resource.
 
 `list.patch` says which rows of one mailbox a user action changed, with a payload of `{account, mailbox, total, ops}` (`mp_protocol::listing::ListPatch`), for a client holding windows of `message.list_window`.
-`mailbox` is the mailbox's store key, as a window answer echoes it, and `total` is how many messages it holds after the change, as a window's `total`.
+It describes the flat rows of a mailbox only; a window of conversations, and a per-conversation summary, are not patched by it.
+`mailbox` is the mailbox's store key, as a window answer echoes it.
+`total` is required, and is how many messages the whole mailbox holds after the change, the `total` of an unfiltered window answer.
+This build serves no filtered window, and a client that holds a filtered view of the rows or a `message.search` result keeps its own count: the patch's `total` is not the size of either.
+A row in a patch carries its `key` as a window row does, and the client joins it with the `selector_prefix` of its own window answer of that mailbox; a move, a delete or a block that adds or removes a copy of the same message in a mailbox sends an `update` of the other copy, whose `key` changed with it.
 `ops` is a list applied in order, each an object tagged by `op` (`ListPatchOp`):
 
 - `{"op": "insert", "row": ListRow}` is a row that joined the mailbox, a whole window row with its `ord`; a client holding the gap that `ord` falls in places it there, and one holding the row already treats it as an update.
 - `{"op": "update", "row": ListRow}` is a row that changed in place, sent whole; a client replaces the row with the same `id`, and one not holding it does nothing.
 - `{"op": "remove", "id": i64, "ord": [i64, i64]}` is a row that left the mailbox: `id` names the row a client holds, and `ord` is the place it had, for a client that holds the gap but not the row (a removal above its window shifts its `position`); a client not holding it does nothing.
-- `{"op": "reset"}`, alone in `ops`, says the change was too large to list: a client reads its windows of the mailbox again. It is sent when the ops would pass 200 rows (`mp_protocol::listing::LIST_PATCH_MAX_OPS`) or 64 kB of serialised ops (`LIST_PATCH_MAX_BYTES`).
+- `{"op": "reset"}`, alone in `ops`, says the change was too large to list: a client reads its windows of the mailbox again. It is sent when the ops would pass 200 rows (`mp_protocol::listing::LIST_PATCH_MAX_OPS`) or 65,536 bytes of serialised ops (`LIST_PATCH_MAX_BYTES`).
 
-The daemon publishes it after the store committed the change and after the action's `state.remove` events and its `state.invalidate` of the destination's listing; the counts' `state.invalidate` may come before or after it. A client that ignores the kind hears exactly what it heard before: `message.set_read` and `message.set_flag` publish an `update` in the row's mailbox, `message.delete` a `remove`, `message.move` and `message.archive` a `remove` patch for the source mailbox then an `insert` patch for the destination, and `sender.block` the same pair per account for the Inbox rows it moved to Junk; an undo is the inverse call and publishes as one.
-A call that is refused, before the commit or by the server on a settle, publishes no patch, since the row is where it was.
+An op whose `op` a client does not know, from a later daemon, is applied as a `reset`, and the client still applies the ops around it: one new kind of op never makes it refuse the whole patch. `mp_protocol` decodes such an op as `ListPatchOp::Unknown` and the desktop app's `listPatchOf` as `{"op": "unknown"}`; the daemon never sends one.
+
+The daemon publishes it after the store committed the change and after the action's `state.remove` events and its `state.invalidate` of the destination's listing; the counts' `state.invalidate` may come before or after it, and so may the call's answer.
+One publisher per account takes the actions one after the other and reads each row when it publishes the patch, so the rows of a later patch never hold an older state than an earlier patch's.
+A client that ignores the kind hears exactly what it heard before: `message.set_read` and `message.set_flag` publish an `update` in the row's mailbox, `message.delete` a `remove`, `message.move` and `message.archive` a `remove` patch for the source mailbox then an `insert` patch for the destination, and `sender.block` the same pair per account for the Inbox rows it moved to Junk; an undo is the inverse call and publishes as one.
+A row that a later call moved on before the patch was read is still removed from the mailbox the first call took it out of, and inserted only where it is now.
+A call that is refused, before the commit or by the server on a settle, publishes no patch, since the row is where it was, and neither does a flag write that leaves the row's flags as they were.
 The changes sync brings (new mail, flags and removals from the server, a queued op the server refuses later) and the blocked-senders runner publish no patch yet: they travel only as `state.invalidate` and `state.remove`.
 A window client applies a patch whose `revision` is above its window's `as_of` and drops one at or below it, as for every event ([The windowed listing](#the-windowed-listing)).
 It is a domain event: an overflow discards it and the re-bootstrap the client is asked for reads its windows again. Two patches are never merged, since each is an edit applied in order.
