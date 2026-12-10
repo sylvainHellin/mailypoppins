@@ -294,9 +294,12 @@ impl GraphClient {
         Ok(removed(resp).await? == DraftRemoval::Removed)
     }
 
-    /// The `changeKey` the draft `id` holds now, `None` when no item has the
-    /// id: `GET /me/messages/{id}?$select=changeKey`.
-    pub async fn draft_change_key(&self, id: &str) -> Result<Option<String>> {
+    /// The version the item `id` holds now and the folder it sits in, `None`
+    /// when no item has the id: `GET /me/messages/{id}?$select=changeKey,
+    /// parentFolderId`. An item removed for good keeps answering from
+    /// Recoverable Items/Purges, so only its folder tells it from a draft
+    /// ([`GraphDraftVersion::live_in`]).
+    pub async fn draft_version(&self, id: &str) -> Result<Option<GraphDraftVersion>> {
         let what = "Reading a Graph draft's change key";
         let resp = self.change_key_request(id)?.send().await.context(what)?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
@@ -305,11 +308,11 @@ impl GraphClient {
         if !resp.status().is_success() {
             return Err(status_error(resp, what).await);
         }
-        let version: ChangeKey = resp
+        let version: GraphDraftVersion = resp
             .json()
             .await
             .with_context(|| format!("{what}: reading the answer"))?;
-        Ok(Some(version.change_key))
+        Ok(Some(version))
     }
 
     fn change_key_request(&self, id: &str) -> Result<reqwest::RequestBuilder> {
@@ -318,7 +321,7 @@ impl GraphClient {
         url.path_segments_mut()
             .map_err(|()| anyhow!("the Graph messages URL cannot take a path"))?
             .push(id);
-        url.set_query(Some("$select=changeKey"));
+        url.set_query(Some("$select=changeKey,parentFolderId"));
         Ok(self.item_request(reqwest::Method::GET, url))
     }
 
@@ -354,7 +357,9 @@ fn if_match(change_key: &str) -> String {
 pub enum DraftRemoval {
     /// This request removed it.
     Removed,
-    /// No item has the id any more (404): another session removed it.
+    /// Another session removed it: no item has the id any more (404), or
+    /// the item sits in Recoverable Items/Purges, which answers a second
+    /// `permanentDelete` with 403 `ErrorCannotDeleteObject` (PERSO-378).
     Gone,
     /// The item holds another version than the one named (412, or a
     /// `changeKey` read that differs): an edit saved since, which stays.
@@ -363,18 +368,54 @@ pub enum DraftRemoval {
 
 /// What a removal's answer says.
 async fn removed(resp: reqwest::Response) -> Result<DraftRemoval> {
-    match resp.status() {
+    let status = resp.status();
+    if status.is_success() {
+        return removal(status, "");
+    }
+    let body = resp.text().await.unwrap_or_default();
+    removal(status, &body)
+}
+
+/// What a removal answered with `status` and `body` says, the one reading
+/// of it the live client and the tests' fake mailbox share. An item removed
+/// for good already sits in Recoverable Items/Purges, whose id a second
+/// `permanentDelete` answers with 403 `ErrorCannotDeleteObject` rather than
+/// 404 (PERSO-378): gone too.
+pub(crate) fn removal(status: reqwest::StatusCode, body: &str) -> Result<DraftRemoval> {
+    match status {
         reqwest::StatusCode::NOT_FOUND => Ok(DraftRemoval::Gone),
+        reqwest::StatusCode::FORBIDDEN if body.contains(CANNOT_DELETE) => Ok(DraftRemoval::Gone),
         reqwest::StatusCode::PRECONDITION_FAILED => Ok(DraftRemoval::OtherVersion),
         status if status.is_success() => Ok(DraftRemoval::Removed),
-        _ => Err(status_error(resp, REMOVE_WHAT).await),
+        _ => Err(anyhow!("{REMOVE_WHAT} failed (HTTP {status}): {body}")),
     }
 }
 
-#[derive(Debug, Deserialize)]
+/// The error code of a `permanentDelete` of an item already removed for good.
+const CANNOT_DELETE: &str = "ErrorCannotDeleteObject";
+
+/// The version an item holds and the folder it sits in, as
+/// [`GraphClient::draft_version`] reads them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChangeKey {
-    change_key: String,
+pub struct GraphDraftVersion {
+    pub change_key: String,
+    #[serde(default)]
+    pub parent_folder_id: Option<String>,
+}
+
+impl GraphDraftVersion {
+    /// The `changeKey` of a draft still in the folder `drafts_folder`, by
+    /// its id; `None` for an item elsewhere: one removed for good, which
+    /// keeps answering from Recoverable Items/Purges (PERSO-378), or moved to
+    /// Deleted Items. An answer without a folder is read as in Drafts, as a
+    /// 200 was before Graph was seen to keep removed items.
+    pub fn live_in(&self, drafts_folder: &str) -> Option<String> {
+        match self.parent_folder_id.as_deref() {
+            Some(folder) if folder != drafts_folder => None,
+            _ => Some(self.change_key.clone()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -455,7 +496,10 @@ mod tests {
             .unwrap();
         assert_eq!(version.method(), reqwest::Method::GET);
         assert_eq!(version.url().path(), "/v1.0/me/messages/AAMk-1");
-        assert_eq!(version.url().query(), Some("$select=changeKey"));
+        assert_eq!(
+            version.url().query(),
+            Some("$select=changeKey,parentFolderId")
+        );
         assert_eq!(remove.method(), reqwest::Method::POST);
         assert_eq!(
             remove.url().path(),
@@ -500,6 +544,41 @@ mod tests {
             text.contains("too large") && text.contains("stays local"),
             "{text}"
         );
+    }
+
+    /// A `permanentDelete` of an item already removed for good answers 403
+    /// `ErrorCannotDeleteObject` from Recoverable Items/Purges (PERSO-378):
+    /// the draft is gone. Any other refusal stays an error.
+    #[test]
+    fn a_second_removal_of_a_purged_draft_reads_as_gone() {
+        let purged =
+            r#"{"error":{"code":"ErrorCannotDeleteObject","message":"Object cannot be deleted."}}"#;
+        assert_eq!(
+            removal(reqwest::StatusCode::FORBIDDEN, purged).unwrap(),
+            DraftRemoval::Gone
+        );
+        let denied = r#"{"error":{"code":"ErrorAccessDenied","message":"Access is denied."}}"#;
+        let error = removal(reqwest::StatusCode::FORBIDDEN, denied).unwrap_err();
+        assert!(error.to_string().contains("HTTP 403"), "{error}");
+        assert_eq!(
+            removal(reqwest::StatusCode::NOT_FOUND, "").unwrap(),
+            DraftRemoval::Gone
+        );
+    }
+
+    /// The version read of a draft asks where it sits, so a draft removed
+    /// for good, whose id still answers from Purges, is told from a live one.
+    #[test]
+    fn a_draft_in_another_folder_than_drafts_is_not_live() {
+        let version: GraphDraftVersion = serde_json::from_value(serde_json::json!({
+            "@odata.etag": "W/\"CQAB\"",
+            "id": "AAMk-1",
+            "changeKey": "CQAB",
+            "parentFolderId": "AAMk-purges"
+        }))
+        .unwrap();
+        assert_eq!(version.live_in("AAMk-drafts"), None);
+        assert_eq!(version.live_in("AAMk-purges"), Some("CQAB".to_string()));
     }
 
     /// A listing page as Graph answers it: recipients by address, the reply

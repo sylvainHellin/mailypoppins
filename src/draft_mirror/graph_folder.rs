@@ -33,9 +33,16 @@
 //!   left this way beside the push's new copy is an edit of an older draft
 //!   saved after that copy ([`DraftsFolder::concurrent_edit`]), and the
 //!   reconcile keeps the local text as a conflict copy.
+//! - A draft removed for good is not gone by its id: Graph keeps it in
+//!   Recoverable Items/Purges, where the id still answers with a new
+//!   `changeKey` and the same MIME, and a second `permanentDelete` answers
+//!   403 `ErrorCannotDeleteObject` (PERSO-378). So every read of a draft by
+//!   its id also asks its `parentFolderId`, and a draft outside the Drafts
+//!   folder, whose id is read once per session, is gone; so is a removal
+//!   answered with that 403.
 //! - A claim is such a removal this call made: a copy another session
-//!   removed first (404) or one edited since it was found (a changed
-//!   `changeKey`, 412) is not claimed.
+//!   removed first (404, or found in Purges) or one edited since it was
+//!   found (a changed `changeKey`, 412) is not claimed.
 //! - The listing leaves out a draft a Graph staged send created, which
 //!   carries an outbox row's `Message-ID`, so a message on its way out is
 //!   never imported as a draft.
@@ -50,7 +57,7 @@ use log::{info, warn};
 
 use super::folder::{bare_message_id, header_value, Claim, DraftsFolder, FolderInfo, ServerHead};
 use crate::config::GraphConfig;
-use crate::graph::drafts::{DraftRemoval, GraphDraftHead};
+use crate::graph::drafts::{DraftRemoval, GraphDraftHead, GraphDraftVersion};
 use crate::graph::{GraphClient, OutgoingAttachment};
 use crate::store::{graph_draft_versions, Store};
 
@@ -85,8 +92,13 @@ pub trait GraphDraftsApi {
     /// The MIME content of the draft `id`, `None` when it is gone.
     fn mime(&mut self, id: &str) -> impl Future<Output = Result<Option<Vec<u8>>>>;
 
-    /// The `changeKey` the draft `id` holds now, `None` when it is gone.
-    fn change_key(&mut self, id: &str) -> impl Future<Output = Result<Option<String>>>;
+    /// The `changeKey` the item `id` holds now and the folder it sits in,
+    /// `None` when no item has the id.
+    fn version(&mut self, id: &str) -> impl Future<Output = Result<Option<GraphDraftVersion>>>;
+
+    /// The id of the mailbox's Drafts folder, which a version's
+    /// `parentFolderId` is compared against.
+    fn drafts_folder_id(&mut self) -> impl Future<Output = Result<String>>;
 
     /// Remove the version `change_key` of the draft `id` for good, and no
     /// other; a draft that holds another version stays.
@@ -139,8 +151,12 @@ impl GraphDraftsApi for LiveGraphDrafts {
         self.client().await?.draft_mime(id).await
     }
 
-    async fn change_key(&mut self, id: &str) -> Result<Option<String>> {
-        self.client().await?.draft_change_key(id).await
+    async fn version(&mut self, id: &str) -> Result<Option<GraphDraftVersion>> {
+        self.client().await?.draft_version(id).await
+    }
+
+    async fn drafts_folder_id(&mut self) -> Result<String> {
+        self.client().await?.drafts_folder_id().await
     }
 
     async fn remove(&mut self, id: &str, change_key: &str) -> Result<DraftRemoval> {
@@ -157,6 +173,8 @@ pub struct GraphDraftsFolder<'s, A> {
     account: String,
     api: A,
     folder: Option<String>,
+    /// The id of the Drafts folder, read once on first use.
+    drafts_id: Option<String>,
 }
 
 impl<'s, A: GraphDraftsApi> GraphDraftsFolder<'s, A> {
@@ -166,7 +184,27 @@ impl<'s, A: GraphDraftsApi> GraphDraftsFolder<'s, A> {
             account: account.to_string(),
             api,
             folder: None,
+            drafts_id: None,
         }
+    }
+
+    /// The `changeKey` the draft `id` holds now, `None` when it is gone: no
+    /// item has the id, or the item left Drafts. A draft removed for good
+    /// keeps answering by its id from Recoverable Items/Purges (PERSO-378),
+    /// so only its folder tells it from a live one.
+    async fn live_key(&mut self, id: &str) -> Result<Option<String>> {
+        let Some(version) = self.api.version(id).await? else {
+            return Ok(None);
+        };
+        let drafts = match &self.drafts_id {
+            Some(drafts) => drafts.clone(),
+            None => {
+                let drafts = self.api.drafts_folder_id().await?;
+                self.drafts_id = Some(drafts.clone());
+                drafts
+            }
+        };
+        Ok(version.live_in(&drafts))
     }
 
     /// The requests, for a test that looks at what the folder asked.
@@ -227,7 +265,7 @@ impl<'s, A: GraphDraftsApi> GraphDraftsFolder<'s, A> {
         if self.current(key)?.is_none() {
             return Ok(DraftRemoval::OtherVersion);
         }
-        let removal = match self.api.change_key(&version.graph_id).await? {
+        let removal = match self.live_key(&version.graph_id).await? {
             None => DraftRemoval::Gone,
             Some(now) if now != version.change_key => DraftRemoval::OtherVersion,
             Some(_) => {
@@ -263,7 +301,7 @@ impl<'s, A: GraphDraftsApi> GraphDraftsFolder<'s, A> {
             }
         }
         let version = match uploaded {
-            Ok(()) => self.api.change_key(&created.id).await,
+            Ok(()) => self.live_key(&created.id).await,
             Err(e) => Err(e),
         };
         match version {
@@ -298,7 +336,7 @@ impl<'s, A: GraphDraftsApi> GraphDraftsFolder<'s, A> {
     /// Remove the copy `id` a build left unfinished, and forget the build
     /// once it is gone; a removal that fails leaves both for the next try.
     async fn discard_build(&mut self, id: &str) {
-        let removal = match self.api.change_key(id).await {
+        let removal = match self.live_key(id).await {
             Ok(None) => Ok(DraftRemoval::Gone),
             Ok(Some(change_key)) => self.api.remove(id, &change_key).await,
             Err(e) => Err(e),
@@ -544,26 +582,52 @@ impl<A: GraphDraftsApi> DraftsFolder for GraphDraftsFolder<'_, A> {
             && newer.key > linked.key)
     }
 
+    /// The bytes of the version `key` names, `None` when it is gone. The
+    /// draft is asked where it sits after its MIME is read: an item removed
+    /// for good still answers its bytes from Purges (PERSO-378).
     async fn fetch(&mut self, key: u32) -> Result<Option<Vec<u8>>> {
-        match self.current(key)? {
-            Some(version) => self.api.mime(&version.graph_id).await,
-            None => Ok(None),
-        }
+        let Some(version) = self.current(key)? else {
+            return Ok(None);
+        };
+        let Some(raw) = self.api.mime(&version.graph_id).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .live_key(&version.graph_id)
+            .await?
+            .is_some()
+            .then_some(raw))
     }
 }
 
 /// An in-memory Graph mailbox's Drafts folder for the mirror's tests: drafts
 /// created from MIME, edited in place, removed, and switches that make it
 /// behave as the cases need.
+///
+/// A removed item stays, as on the server (PERSO-378): its immutable id
+/// keeps answering 200, with a new `changeKey`, its MIME and a
+/// `parentFolderId` outside Drafts, and a second `permanentDelete` of it
+/// answers 403 `ErrorCannotDeleteObject`.
 #[cfg(test)]
 pub mod fake {
     use super::*;
 
-    /// One item of the fake folder.
+    /// The id of the fake mailbox's Drafts folder.
+    pub const DRAFTS_ID: &str = "AAMk-folder-drafts";
+    /// Recoverable Items/Purges, where `permanentDelete` leaves an item.
+    pub const PURGES_ID: &str = "AAMk-folder-purges";
+    /// Deleted Items, where a delete in Outlook moves a draft.
+    pub const DELETED_ID: &str = "AAMk-folder-deleted";
+
+    /// What Graph answers a `permanentDelete` of an item already in Purges.
+    const CANNOT_DELETE: &str =
+        r#"{"error":{"code":"ErrorCannotDeleteObject","message":"Object cannot be deleted."}}"#;
+
+    /// One item of the fake mailbox.
     #[derive(Clone, Debug)]
     pub struct Item {
         pub id: String,
-        /// Bumped by every edit.
+        /// Bumped by every edit and every move.
         pub version: u32,
         pub raw: Vec<u8>,
         /// The names of the files added to it one request each.
@@ -571,6 +635,9 @@ pub mod fake {
         pub is_draft: bool,
         /// When it was last modified, on the fake's clock.
         pub modified: u32,
+        /// The id of the folder it sits in, [`DRAFTS_ID`] for a draft of
+        /// the Drafts folder.
+        pub folder: String,
     }
 
     #[derive(Debug, Default)]
@@ -598,6 +665,12 @@ pub mod fake {
         /// names, just before the read: a save that landed while a push
         /// uploaded its new copy.
         pub edit_before_read: Option<Vec<u8>>,
+        /// Another session removes for good the item the next change-key
+        /// read names, just before the read.
+        pub purge_before_read: bool,
+        /// Another session removes for good the item the next MIME read
+        /// names, just before the read.
+        pub purge_before_mime: bool,
         /// The next removal fails before it reaches the item, as a 503 or a
         /// lost connection does: nothing is removed.
         pub fail_next_remove: bool,
@@ -642,6 +715,7 @@ pub mod fake {
                 attachments: Vec::new(),
                 is_draft: true,
                 modified,
+                folder: DRAFTS_ID.to_string(),
             });
             id
         }
@@ -660,14 +734,35 @@ pub mod fake {
             item.modified = modified;
         }
 
-        /// Remove the draft `id`, as a send or a delete in Outlook does.
+        /// Move the draft `id` out of Drafts, as a delete in Outlook does:
+        /// it goes to Deleted Items, where its id keeps answering.
         pub fn drop_item(&mut self, id: &str) {
-            self.items.retain(|item| item.id != id);
+            self.move_item(id, DELETED_ID);
         }
 
-        /// The drafts.
+        /// Remove the draft `id` for good, as a `permanentDelete` from
+        /// another session does: it goes to Recoverable Items/Purges, where
+        /// its id keeps answering.
+        pub fn purge(&mut self, id: &str) {
+            self.move_item(id, PURGES_ID);
+        }
+
+        /// Move the item `id` to `folder`, which gives it a new version.
+        fn move_item(&mut self, id: &str, folder: &str) {
+            let modified = self.tick();
+            if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+                item.folder = folder.to_string();
+                item.version += 1;
+                item.modified = modified;
+            }
+        }
+
+        /// The drafts of the Drafts folder.
         pub fn drafts(&self) -> Vec<&Item> {
-            self.items.iter().filter(|item| item.is_draft).collect()
+            self.items
+                .iter()
+                .filter(|item| item.is_draft && item.folder == DRAFTS_ID)
+                .collect()
         }
 
         fn head(item: &Item) -> GraphDraftHead {
@@ -724,8 +819,12 @@ pub mod fake {
             (**self).mime(id).await
         }
 
-        async fn change_key(&mut self, id: &str) -> Result<Option<String>> {
-            (**self).change_key(id).await
+        async fn version(&mut self, id: &str) -> Result<Option<GraphDraftVersion>> {
+            (**self).version(id).await
+        }
+
+        async fn drafts_folder_id(&mut self) -> Result<String> {
+            (**self).drafts_folder_id().await
         }
 
         async fn remove(&mut self, id: &str, change_key: &str) -> Result<DraftRemoval> {
@@ -803,6 +902,9 @@ pub mod fake {
 
         async fn mime(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
             self.check()?;
+            if std::mem::take(&mut self.purge_before_mime) {
+                self.purge(id);
+            }
             Ok(self
                 .items
                 .iter()
@@ -810,16 +912,28 @@ pub mod fake {
                 .map(|item| item.raw.clone()))
         }
 
-        async fn change_key(&mut self, id: &str) -> Result<Option<String>> {
+        /// An item answers from whatever folder it sits in, Purges included.
+        async fn version(&mut self, id: &str) -> Result<Option<GraphDraftVersion>> {
             self.check()?;
             if let Some(raw) = self.edit_before_read.take() {
                 self.edit(id, &raw);
+            }
+            if std::mem::take(&mut self.purge_before_read) {
+                self.purge(id);
             }
             Ok(self
                 .items
                 .iter()
                 .find(|item| item.id == id)
-                .map(|item| format!("ck{}", item.version)))
+                .map(|item| GraphDraftVersion {
+                    change_key: format!("ck{}", item.version),
+                    parent_folder_id: Some(item.folder.clone()),
+                }))
+        }
+
+        async fn drafts_folder_id(&mut self) -> Result<String> {
+            self.check()?;
+            Ok(DRAFTS_ID.to_string())
         }
 
         /// `permanentDelete` with `If-Match`: a draft that holds another
@@ -833,24 +947,30 @@ pub mod fake {
             if let Some(raw) = self.edit_before_remove.take() {
                 self.edit(id, &raw);
             }
+            if self.removed_elsewhere {
+                self.purge(id);
+            }
             let Some(item) = self.items.iter().find(|item| item.id == id) else {
                 self.log.push(format!("remove {id}"));
                 return Ok(DraftRemoval::Gone);
             };
+            if item.folder == PURGES_ID {
+                self.log.push(format!("remove {id}"));
+                return crate::graph::drafts::removal(
+                    reqwest::StatusCode::FORBIDDEN,
+                    CANNOT_DELETE,
+                );
+            }
             if format!("ck{}", item.version) != change_key {
                 self.log.push(format!("remove {id} refused"));
                 return Ok(DraftRemoval::OtherVersion);
             }
             self.log.push(format!("remove {id}"));
-            self.drop_item(id);
+            self.purge(id);
             if std::mem::take(&mut self.lose_next_remove_answer) {
                 return Err(anyhow!("Removing a Graph draft: the connection dropped"));
             }
-            Ok(if self.removed_elsewhere {
-                DraftRemoval::Gone
-            } else {
-                DraftRemoval::Removed
-            })
+            Ok(DraftRemoval::Removed)
         }
     }
 }
@@ -1019,6 +1139,34 @@ mod tests {
         let keys = block_on(folder.uids_of("<a@x>")).unwrap();
         block_on(folder.delete(&keys)).unwrap();
         assert!(folder.api().drafts().is_empty());
+    }
+
+    /// A copy another session removed for good, or Outlook moved to Deleted
+    /// Items, still answers under its id with a new `changeKey` (PERSO-378):
+    /// its removal is gone, not an edit, it is neither claimed nor named as
+    /// edited, no `permanentDelete` is sent, and it fetches as gone.
+    #[test]
+    fn a_copy_that_left_drafts_is_gone_though_its_id_still_answers() {
+        let (_dir, store) = store();
+        let mut graph = FakeGraph::default();
+        let a = graph.put(&message("<a@x>", "A", "x"));
+        let b = graph.put(&message("<b@x>", "B", "y"));
+        let mut folder = GraphDraftsFolder::new(&store, "evoqs", graph);
+        block_on(folder.select("drafts")).unwrap();
+        let ka = block_on(folder.uids_of("<a@x>")).unwrap();
+        let kb = block_on(folder.uids_of("<b@x>")).unwrap();
+        folder.api().purge(&a);
+        folder.api().drop_item(&b);
+
+        assert_eq!(block_on(folder.fetch(ka[0])).unwrap(), None);
+        for key in [ka[0], kb[0]] {
+            assert_eq!(
+                block_on(folder.remove_exact(key)).unwrap(),
+                DraftRemoval::Gone
+            );
+        }
+        assert_eq!(block_on(folder.claim(&ka)).unwrap(), Claim::default());
+        assert!(folder.api().log.is_empty(), "{:?}", folder.api().log);
     }
 
     /// A draft a Graph staged send created, under the outbox row's

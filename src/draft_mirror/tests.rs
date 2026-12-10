@@ -4520,6 +4520,86 @@ fn a_half_built_graph_copy_is_removed_and_never_read_as_the_draft() {
     assert_eq!(graph.drafts()[0].attachments, ["plan.bin"]);
 }
 
+/// A half-built copy whose removal went through but whose answer was lost
+/// sits in Recoverable Items/Purges, where its id still answers 200 and a
+/// second `permanentDelete` answers 403 (PERSO-378): the next reconcile
+/// reads it as gone and forgets the build, asking for no removal.
+#[test]
+fn a_half_built_graph_copy_already_purged_is_forgotten() {
+    let fx = graph_fixture();
+    large_graph_draft(&fx);
+    let mut graph = FakeGraph::default();
+    graph.fail_next_attachment = true;
+    graph.lose_next_remove_answer = true;
+    block_on(push::push(
+        &fx.mirror(1000),
+        &mut on_graph(&fx.store, &mut graph),
+        "d1",
+    ))
+    .unwrap_err();
+    assert!(graph.drafts().is_empty());
+    assert_eq!(
+        crate::store::graph_draft_versions::builds(&fx.store, "tum")
+            .unwrap()
+            .len(),
+        1,
+        "the lost answer keeps the build"
+    );
+
+    graph.log.clear();
+    graph_reconciled(&fx, &mut graph);
+    assert!(
+        crate::store::graph_draft_versions::builds(&fx.store, "tum")
+            .unwrap()
+            .is_empty(),
+        "{:?}",
+        graph.log
+    );
+    assert!(graph.log.is_empty(), "{:?}", graph.log);
+}
+
+/// A copy another session removes for good while its attachments are added
+/// is not taken for the draft's copy: its id still answers, from Purges, and
+/// the push fails without a row (PERSO-378).
+#[test]
+fn a_graph_copy_purged_while_its_attachments_are_added_fails_the_push() {
+    let fx = graph_fixture();
+    large_graph_draft(&fx);
+    let mut graph = FakeGraph::default();
+    graph.purge_before_read = true;
+    let failed = block_on(push::push(
+        &fx.mirror(1000),
+        &mut on_graph(&fx.store, &mut graph),
+        "d1",
+    ))
+    .unwrap_err();
+    assert!(
+        format!("{failed:#}").contains("went from Drafts"),
+        "{failed:#}"
+    );
+    assert_eq!(fx.row("d1"), None);
+}
+
+/// An Outlook draft removed for good between the listing and the read of its
+/// MIME is not imported: its id still answers with the bytes it had, from
+/// Purges, but it is no longer in Drafts (PERSO-378).
+#[test]
+fn a_graph_draft_purged_after_the_listing_is_not_imported() {
+    let fx = graph_fixture();
+    let mut graph = FakeGraph::default();
+    graph.put(&outlook_copy(
+        "<outlook.1@evoqs.de>",
+        "robin@example.com",
+        "Angebot",
+        "<p>Hallo</p>",
+    ));
+    graph.purge_before_mime = true;
+    let report = graph_reconciled(&fx, &mut graph);
+    assert_eq!(report.imported, 0, "{report:?}");
+    let (active, _) = drafts_and_copies();
+    assert!(active.is_empty(), "{active:?}");
+}
+
 /// A draft whose text alone is above one Graph request is refused before
 /// anything is posted, as an op the drain does not retry for the same bytes:
 /// it stays local and can still be sent, and an edit pushes it again.

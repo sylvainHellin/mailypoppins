@@ -3221,7 +3221,7 @@ impl GraphClient {
 
     /// The Graph id of the Drafts folder, which `parentFolderId` is compared
     /// against.
-    async fn drafts_folder_id(&self) -> Result<String> {
+    pub(crate) async fn drafts_folder_id(&self) -> Result<String> {
         let url = reqwest::Url::parse(&format!("{GRAPH_BASE}/me/mailFolders/drafts?$select=id"))
             .context("parsing the Drafts folder URL")?;
         let folder: FolderId = self.get_json(url).await?;
