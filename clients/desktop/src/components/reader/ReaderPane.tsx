@@ -19,7 +19,8 @@ import { conversationDraft, filteredDrafts, isStale, readerKey, summaryDraft, ty
 
 // The invitation card and the calendar's event card it draws load in their
 // own chunk, like the calendar view that shares the event card: most mail
-// is no invitation, and the chunk is in once the app is idle after its first paint.
+// is no invitation, and the chunk is in once the app is idle after its first
+// paint. Its fallback is nothing: the reader holds an invitation back until it is in.
 const InviteCard = lazyView(() => import("@/components/reader/InviteCard").then((m) => m.InviteCard), null);
 
 /**
@@ -126,7 +127,13 @@ export function ReaderPane() {
   const draftRow = listed && !(s.draftFollow?.account === account && s.draftFollow.path === listed.path) ? listed : undefined;
   const serverHit = s.search && s.selection.hit ? s.search.hits.find((h) => h.key === s.selection.hit) : undefined;
   const key = account && message ? readerKey(account, message.row_id) : null;
-  const ready = key !== null && s.reader.key === key && s.reader.meta !== null;
+  const fetched = key !== null && s.reader.key === key && s.reader.meta !== null;
+  // An invitation's headers and body wait for its card's chunk (normally in
+  // since the idle preload), so the card draws with them and never pushes a
+  // shown body down.
+  const invite = fetched && Boolean(s.reader.meta?.invite);
+  const cardIn = InviteCard.useSettled(invite);
+  const ready = fetched && (cardIn || !invite);
   const loading = key !== null && (!ready || isStale(s.reader.load)) && !s.reader.load.error;
   const meta = ready ? s.reader.meta : null;
   // The message view stays from message to message, so the next one starts at

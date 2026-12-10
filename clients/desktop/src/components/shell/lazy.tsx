@@ -31,6 +31,16 @@ export function preloadLazy(): Promise<unknown> {
 
 type Shown = { onLoaded?: () => void };
 
+export type LazyComponent<P> = ComponentType<P & Shown> & {
+  /**
+   * Whether the chunk has settled: loaded, or its last load failed (the
+   * component then retries when shown). With `wanted`, it starts the load and
+   * renders the caller again once it settles, so a caller can hold back what
+   * the component would push aside until it can draw in the same commit.
+   */
+  useSettled: (wanted: boolean) => boolean;
+};
+
 /**
  * `load` resolves to the component; `isOpen` reads from its props whether it
  * is shown; `fallback` is drawn in its place while it loads. Escape typed
@@ -41,18 +51,38 @@ export function lazyComponent<P extends object>(
   load: () => Promise<ComponentType<P>>,
   isOpen: (props: P) => boolean,
   fallback: ReactNode = null,
-): ComponentType<P & Shown> {
+): LazyComponent<P> {
   let component: ComponentType<P> | null = null;
   let loading: Promise<ComponentType<P>> | null = null;
+  let failed = false;
   const start = () =>
     (loading ??= load().then(
-      (c) => (component = c),
+      (c) => {
+        failed = false;
+        return (component = c);
+      },
       (e: unknown) => {
         loading = null;
+        failed = true;
         throw e;
       },
     ));
   chunks.push({ start, loaded: () => component !== null });
+
+  function useSettled(wanted: boolean): boolean {
+    const [, rerender] = useState(0);
+    const waiting = wanted && component === null && !failed;
+    useEffect(() => {
+      if (!waiting) return;
+      let live = true;
+      const settle = () => live && rerender((n) => n + 1);
+      start().then(settle, settle);
+      return () => {
+        live = false;
+      };
+    }, [waiting]);
+    return component !== null || failed;
+  }
 
   function Lazy({ onLoaded, ...rest }: P & Shown) {
     const props = rest as P;
@@ -90,11 +120,11 @@ export function lazyComponent<P extends object>(
     return Component ? <Component {...props} /> : waiting ? fallback : null;
   }
   Lazy.displayName = "Lazy";
-  return Lazy;
+  return Object.assign(Lazy, { useSettled });
 }
 
 /** A dialog whose props say it is shown with `open`, `dialog` or `prompt`. */
-export function lazyOverlay<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P & Shown> {
+export function lazyOverlay<P extends object>(load: () => Promise<ComponentType<P>>): LazyComponent<P> {
   return lazyComponent(load, (p) => {
     const q = p as { open?: boolean; dialog?: unknown; prompt?: unknown };
     return Boolean(q.open ?? q.dialog ?? q.prompt);
@@ -102,7 +132,7 @@ export function lazyOverlay<P extends object>(load: () => Promise<ComponentType<
 }
 
 /** A component shown whenever it is rendered, such as a full-pane view, `fallback` until it loads. */
-export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>, fallback: ReactNode): ComponentType<P & Shown> {
+export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>, fallback: ReactNode): LazyComponent<P> {
   return lazyComponent(load, () => true, fallback);
 }
 
