@@ -1084,8 +1084,11 @@ pub(crate) fn well_known_folder(folder: &str) -> Option<&'static str> {
     })
 }
 
-/// How deep [`GraphClient::list_folder_tree`] walks the folder tree.
-const MAX_FOLDER_DEPTH: usize = 8;
+/// How deep [`GraphClient::list_folder_tree`] walks the folder tree:
+/// Exchange Online's own "maximum folder hierarchy depth" of 300 levels
+/// (Exchange Online limits, mailbox folder limits), so a mailbox Exchange
+/// accepts is never cut.
+const MAX_FOLDER_DEPTH: usize = 300;
 
 /// Whether a configured folder already is a Graph folder id.
 ///
@@ -1145,34 +1148,51 @@ impl GraphClient {
             all.extend(page.value);
             match page.next_link {
                 Some(next) => url = next,
-                None => break,
+                None => return Ok(all),
             }
         }
-        Ok(all)
+        // A level listed short would read every folder past the cut as
+        // deleted, and the catalogue would mark it missing.
+        Err(anyhow!(
+            "List folders stopped after {MAX_ENUMERATION_PAGES} pages with more to come; \
+             not listing the level short"
+        ))
     }
 
     /// Every mail folder of the mailbox, the whole tree (#0141), each with
     /// the `Parent/Child` path [`Self::folder_path`] resolves back to it.
     ///
     /// Breadth-first, one request per level of each folder that has children,
-    /// and bounded at [`MAX_FOLDER_DEPTH`] levels, so a pathological tree
-    /// cannot keep a tick listing forever.
+    /// and bounded at [`MAX_FOLDER_DEPTH`] levels. A tree deeper than that,
+    /// or a level longer than [`MAX_ENUMERATION_PAGES`] pages, is an error
+    /// rather than a short listing, which the catalogue would read as the
+    /// cut folders having been deleted.
     pub async fn list_folder_tree(&self) -> Result<Vec<(String, GraphMailFolder)>> {
+        self.folder_tree_under(GRAPH_BASE, MAX_FOLDER_DEPTH).await
+    }
+
+    /// [`Self::list_folder_tree`] against the Graph endpoint at `base`, at
+    /// most `max_depth` levels below the top one.
+    async fn folder_tree_under(
+        &self,
+        base: &str,
+        max_depth: usize,
+    ) -> Result<Vec<(String, GraphMailFolder)>> {
         let mut out = Vec::new();
         let mut level: Vec<(String, GraphMailFolder)> = self
-            .list_folders()
+            .list_folder_level(&format!("{base}/me/mailFolders?$top=100"))
             .await?
             .into_iter()
             .map(|folder| (folder.display_name.clone(), folder))
             .collect();
-        for _ in 0..MAX_FOLDER_DEPTH {
+        for _ in 0..max_depth {
             let mut next = Vec::new();
             for (path, folder) in &level {
                 if folder.child_folder_count > 0 {
                     let children = self
                         .list_folder_level(&format!(
-                            "{}/me/mailFolders/{}/childFolders?$top=100",
-                            GRAPH_BASE, folder.id
+                            "{base}/me/mailFolders/{}/childFolders?$top=100",
+                            folder.id
                         ))
                         .await?;
                     next.extend(
@@ -1187,6 +1207,14 @@ impl GraphClient {
                 break;
             }
             level = next;
+        }
+        // The walk ran out of levels with folders still below the last one:
+        // dropping them would make the catalogue mark them missing.
+        if let Some((path, _)) = level.iter().find(|(_, f)| f.child_folder_count > 0) {
+            return Err(anyhow!(
+                "The folder tree goes deeper than {max_depth} levels below '{path}'; \
+                 not listing it short"
+            ));
         }
         out.append(&mut level);
         Ok(out)
@@ -7587,11 +7615,12 @@ mod tests {
         assert!(orphan.next_link.is_none() && orphan.delta_link.is_none());
     }
 
-    /// A local HTTP endpoint answering its `n`th request with `page(n, base)`
-    /// as JSON, one connection a request, recording each request's path and
-    /// query. `base` is its own `http://127.0.0.1:port`, for a next link.
+    /// A local HTTP endpoint answering its `n`th request, for the path and
+    /// query `target`, with `page(n, target, base)` as JSON, one connection a
+    /// request, recording each target. `base` is its own
+    /// `http://127.0.0.1:port`, for a next link.
     fn page_stub(
-        page: impl Fn(usize, &str) -> serde_json::Value + Send + 'static,
+        page: impl Fn(usize, &str, &str) -> serde_json::Value + Send + 'static,
     ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{BufRead, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -7611,10 +7640,10 @@ mod tests {
                 let target = request_line.split(' ').nth(1).unwrap_or("").to_string();
                 let n = {
                     let mut asked = served.lock().unwrap();
-                    asked.push(target);
+                    asked.push(target.clone());
                     asked.len() - 1
                 };
-                let body = page(n, &served_base).to_string();
+                let body = page(n, &target, &served_base).to_string();
                 write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
@@ -7632,7 +7661,7 @@ mod tests {
     /// second page is found (PERSO-250).
     #[tokio::test]
     async fn a_message_id_lookup_follows_the_next_link() {
-        let (base, asked) = page_stub(|n, base| match n {
+        let (base, asked) = page_stub(|n, _, base| match n {
             0 => serde_json::json!({
                 "value": [{ "id": "first" }],
                 "@odata.nextLink": format!("{base}/next?$skip=1"),
@@ -7654,7 +7683,7 @@ mod tests {
     /// never ran (PERSO-250).
     #[tokio::test]
     async fn a_message_id_lookup_stops_at_the_page_bound() {
-        let (base, asked) = page_stub(|n, base| {
+        let (base, asked) = page_stub(|n, _, base| {
             serde_json::json!({
                 "value": [{ "id": format!("copy-{n}") }],
                 "@odata.nextLink": format!("{base}/next?$skip={}", n + 1),
@@ -7667,5 +7696,66 @@ mod tests {
             format!("{err:#}").contains(&format!("{MAX_ENUMERATION_PAGES} pages")),
             "{err:#}"
         );
+    }
+
+    /// A level of the folder tree whose next-link chain does not end stops at
+    /// the page bound and fails, rather than answering with the folders read
+    /// so far: the catalogue marks a folder a listing leaves out as missing
+    /// and stops syncing it (PERSO-250).
+    #[tokio::test]
+    async fn a_folder_level_stops_at_the_page_bound() {
+        let (base, asked) = page_stub(|n, _, base| {
+            serde_json::json!({
+                "value": [{ "id": format!("f{n}"), "displayName": format!("F{n}") }],
+                "@odata.nextLink": format!("{base}/next?$skip={}", n + 1),
+            })
+        });
+        let err = GraphClient::for_tests()
+            .list_folder_level(&format!("{base}/me/mailFolders?$top=100"))
+            .await
+            .unwrap_err();
+        assert_eq!(asked.lock().unwrap().len(), MAX_ENUMERATION_PAGES);
+        assert!(
+            format!("{err:#}").contains(&format!("{MAX_ENUMERATION_PAGES} pages")),
+            "{err:#}"
+        );
+    }
+
+    /// A chain of folders `L0/L1/.../L5`, each the one child of the one before.
+    fn folder_chain_stub() -> String {
+        let (base, _) = page_stub(|_, target, _| {
+            let depth = match target.strip_prefix("/me/mailFolders/f") {
+                Some(rest) => rest.split('/').next().unwrap().parse::<usize>().unwrap() + 1,
+                None => 0,
+            };
+            serde_json::json!({ "value": [{
+                "id": format!("f{depth}"),
+                "displayName": format!("L{depth}"),
+                "childFolderCount": i64::from(depth < 5),
+            }] })
+        });
+        base
+    }
+
+    /// A folder tree deeper than the walk's bound fails rather than leaving
+    /// the folders below the bound out: a listed folder moved below it would
+    /// read as missing and stop syncing. A tree within the bound is listed
+    /// whole (PERSO-250).
+    #[tokio::test]
+    async fn a_folder_tree_deeper_than_the_bound_fails() {
+        let client = GraphClient::for_tests();
+        let whole = client
+            .folder_tree_under(&folder_chain_stub(), 5)
+            .await
+            .unwrap();
+        let paths: Vec<&str> = whole.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(paths.len(), 6, "{paths:?}");
+        assert_eq!(paths[5], "L0/L1/L2/L3/L4/L5");
+
+        let err = client
+            .folder_tree_under(&folder_chain_stub(), 4)
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("L0/L1/L2/L3/L4"), "{err:#}");
     }
 }
