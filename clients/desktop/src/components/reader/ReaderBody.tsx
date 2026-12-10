@@ -22,10 +22,11 @@
 // the app's own surface in its theme, with no frame. It flows in the reader's
 // scroll container, so the reader's scroll keys move it.
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { FileText } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cachedText, isQuoted, readText } from "@/app/readerMode";
+import { bodyPace } from "@/app/readerPace";
 import { readerKey } from "@/app/state";
 import * as cmd from "@/lib/commands";
 import { asGuiError, type GuiError } from "@/lib/gui-types";
@@ -113,8 +114,12 @@ export function draftReaderUrl(account: string, id: string): string {
 }
 
 export type ReaderBodyProps = {
-  /** `MessageMeta.html_url`, as the Rust layer hands it over, or a draft's `draftReaderUrl`. */
-  htmlUrl: string;
+  /**
+   * `MessageMeta.html_url`, as the Rust layer hands it over, or a draft's
+   * `draftReaderUrl`; null while the next message's headers load, which keeps
+   * the frame, hidden, for that message.
+   */
+  htmlUrl: string | null;
   /**
    * How many `message.body_fetched` events named the message (`AppState.bodyRevs`):
    * a plain-text message whose evicted body the daemon was fetching loads
@@ -127,36 +132,78 @@ export type ReaderBodyProps = {
   label?: string;
 };
 
-export function ReaderBody({ htmlUrl, bodyRev = 0, subject, label }: ReaderBodyProps) {
-  // Keyed on the URL, so a new message starts with the skeleton again, and
-  // on the body revision, so a fetched body replaces the "being fetched" page.
-  return <ReaderFrame key={`${htmlUrl}@${bodyRev}`} htmlUrl={htmlUrl} subject={subject} label={label} />;
-}
+/** What the frame shows: a document, its body revision, and the frame's accessible name. */
+type Target = { src: string; rev: number; title: string };
 
-function ReaderFrame({ htmlUrl, subject, label = "Message body" }: ReaderBodyProps) {
-  const [loaded, setLoaded] = useState(false);
+/**
+ * The frame the reader shows: one element from message to message, its `src`
+ * set to the next message's document, so a move swaps a document instead of
+ * building a frame. A navigation is a new document in a new opaque origin, so
+ * nothing of the last message (its scroll, its remote images, its form state)
+ * reaches the next one, and the sandbox, the referrer policy and the CSP the
+ * scheme sends stay as they were. The frame is rebuilt instead when the last
+ * document has not loaded yet, so a load still on its way can never stand for
+ * the next message, and on a new body revision of the same document, which a
+ * fetched body replaces. Until the document asked for loaded, the frame is
+ * hidden behind the skeleton, and a held key or burst sets no `src` until it
+ * stops (`paced`), so the messages it passes over load no body.
+ */
+export function ReaderBody({ htmlUrl, bodyRev = 0, subject, label = "Message body" }: ReaderBodyProps) {
+  const want: Target | null = htmlUrl === null ? null : { src: readerSrc(htmlUrl), rev: bodyRev, title: `${label}: ${subject ?? "(no subject)"}` };
+  const wantKey = want ? `${want.src}@${want.rev}` : null;
+  // The document the frame was told to load, the element that loads it
+  // (`epoch`, a new one each time the frame is rebuilt), and whether it loaded.
+  const [shown, setShown] = useState<{ target: Target; epoch: number; loaded: boolean } | null>(() =>
+    want ? { target: want, epoch: 0, loaded: false } : null,
+  );
+  const shownKey = shown ? `${shown.target.src}@${shown.target.rev}` : null;
+  const wantRef = useRef(want);
+  wantRef.current = want;
+
+  const swap = (next: Target) =>
+    setShown((cur) => {
+      const reuse = cur !== null && cur.loaded && cur.target.src !== next.src;
+      return { target: next, epoch: cur === null ? 0 : reuse ? cur.epoch : cur.epoch + 1, loaded: false };
+    });
+  // A move after a pause loads the next document in the same commit as its
+  // headers; one in a held key or burst waits until the moves stop (below).
+  if (want !== null && wantKey !== shownKey && bodyPace.delay(wantKey!) === 0) swap(want);
+
+  useEffect(() => {
+    if (wantKey === null || wantKey === shownKey) return;
+    // The last document is hidden from this render on; the next one loads once the moves stop.
+    return bodyPace.paced(wantKey, () => swap(wantRef.current!));
+  }, [wantKey, shownKey]);
+
+  if (!shown) return <div data-slot="reader-body" className="relative min-h-80 flex-1">{bodyLoading}</div>;
+  const visible = shown.loaded && wantKey === shownKey;
+  // A title change of the shown document (its subject, once the headers came) needs no load.
+  const title = wantKey === shownKey && want ? want.title : shown.target.title;
   return (
     <div data-slot="reader-body" className="relative min-h-80 flex-1">
-      {loaded ? null : (
-        <div aria-hidden="true" data-slot="reader-body-loading" className="absolute inset-0 flex flex-col gap-3 p-5">
-          <Skeleton className="h-4 w-3/4" />
-          <Skeleton className="h-4 w-2/3" />
-          <Skeleton className="h-4 w-1/2" />
-          <Skeleton className="mt-2 h-40 w-full" />
-        </div>
-      )}
+      {visible ? null : bodyLoading}
       <iframe
+        key={shown.epoch}
         data-slot="reader-frame"
-        src={readerSrc(htmlUrl)}
+        src={shown.target.src}
         sandbox={READER_SANDBOX}
         referrerPolicy="no-referrer"
-        title={`${label}: ${subject ?? "(no subject)"}`}
-        onLoad={() => setLoaded(true)}
-        className={`absolute inset-0 size-full border-0 bg-reader-canvas ${loaded ? "" : "invisible"}`}
+        title={title}
+        onLoad={() => setShown((cur) => (cur && cur.epoch === shown.epoch && cur.target === shown.target ? { ...cur, loaded: true } : cur))}
+        className={`absolute inset-0 size-full border-0 bg-reader-canvas ${visible ? "" : "invisible"}`}
       />
     </div>
   );
 }
+
+const bodyLoading = (
+  <div aria-hidden="true" data-slot="reader-body-loading" className="absolute inset-0 flex flex-col gap-3 p-5">
+    <Skeleton className="h-4 w-3/4" />
+    <Skeleton className="h-4 w-2/3" />
+    <Skeleton className="h-4 w-1/2" />
+    <Skeleton className="mt-2 h-40 w-full" />
+  </div>
+);
 
 export type ReaderTextProps = {
   /** The daemon instance the row id belongs to: a restarted daemon may give the id to another message. */

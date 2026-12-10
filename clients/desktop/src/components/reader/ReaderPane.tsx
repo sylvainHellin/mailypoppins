@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Cloud, CloudDownload, FileDown, FileText, Forward, Globe, Paperclip, Reply, ReplyAll } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -122,6 +123,13 @@ export function ReaderPane() {
   const key = account && message ? readerKey(account, message.row_id) : null;
   const ready = key !== null && s.reader.key === key && s.reader.meta !== null;
   const loading = key !== null && (!ready || isStale(s.reader.load)) && !s.reader.load.error;
+  const meta = ready ? s.reader.meta : null;
+  // The message view stays from message to message, so the next one starts at
+  // the top only because this puts it there, before it is painted.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [key]);
   // The embedded editor the reader area shows in place of the selection, or
   // its draft's summary once it exited with 0 (docs/shell.md, "Compose").
   const shown = s.composeShown;
@@ -152,6 +160,7 @@ export function ReaderPane() {
     >
       <div
         id={READER_SCROLL_ID}
+        ref={scrollRef}
         tabIndex={0}
         data-roving="active"
         aria-label="Message"
@@ -182,36 +191,46 @@ export function ReaderPane() {
           <p role="alert" className="p-5 text-sm text-destructive">
             This message did not load: {s.reader.load.error.message}
           </p>
-        ) : ready && s.reader.meta ? (
-          <article aria-label={s.reader.meta.subject ?? "Message"} className="flex flex-1 flex-col">
-            <ReaderToolbar meta={s.reader.meta} />
-            <ReaderHeader meta={s.reader.meta} />
-            {s.reader.meta.invite ? <InviteCard meta={s.reader.meta} /> : null}
-            <NoteBand />
+        ) : (
+          // One element for the selected message, loaded or loading, so its
+          // frame stays from message to message (ReaderBody): an article once
+          // the headers came, the skeleton while they load.
+          <div
+            role={meta ? "article" : undefined}
+            aria-label={meta ? (meta.subject ?? "Message") : "Loading message"}
+            className="flex flex-1 flex-col"
+          >
+            {meta ? (
+              <ReaderToolbar meta={meta} />
+            ) : (
+              <div className="flex flex-col gap-3 p-5">
+                <Skeleton className="h-6 w-2/3" />
+                <Skeleton className="h-4 w-1/2" />
+                <Skeleton className="h-4 w-1/3" />
+              </div>
+            )}
+            {meta ? <ReaderHeader meta={meta} /> : null}
+            {meta?.invite ? <InviteCard meta={meta} /> : null}
+            {meta ? <NoteBand /> : null}
             {s.readerMode === "text" ? (
-              <ReaderText
-                instance={s.bootstrap?.instance_id ?? ""}
-                account={s.reader.meta.account}
-                rowId={s.reader.meta.row_id}
-                messageId={s.reader.meta.message_id}
-                version={s.reader.load.loadedGen}
-                bodyRev={s.bodyRevs[readerKey(s.reader.meta.account, s.reader.meta.row_id)] ?? 0}
-                subject={s.reader.meta.subject}
-              />
+              meta ? (
+                <ReaderText
+                  instance={s.bootstrap?.instance_id ?? ""}
+                  account={meta.account}
+                  rowId={meta.row_id}
+                  messageId={meta.message_id}
+                  version={s.reader.load.loadedGen}
+                  bodyRev={s.bodyRevs[readerKey(meta.account, meta.row_id)] ?? 0}
+                  subject={meta.subject}
+                />
+              ) : null
             ) : (
               <ReaderBody
-                htmlUrl={s.reader.meta.html_url}
-                bodyRev={s.bodyRevs[readerKey(s.reader.meta.account, s.reader.meta.row_id)] ?? 0}
-                subject={s.reader.meta.subject}
+                htmlUrl={meta?.html_url ?? null}
+                bodyRev={meta ? (s.bodyRevs[readerKey(meta.account, meta.row_id)] ?? 0) : 0}
+                subject={meta?.subject ?? null}
               />
             )}
-          </article>
-        ) : (
-          <div className="flex flex-col gap-3 p-5" aria-label="Loading message">
-            <Skeleton className="h-6 w-2/3" />
-            <Skeleton className="h-4 w-1/2" />
-            <Skeleton className="h-4 w-1/3" />
-            <Skeleton className="mt-4 h-40 w-full" />
           </div>
         )}
       </div>
