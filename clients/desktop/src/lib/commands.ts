@@ -42,6 +42,7 @@ import type {
 import type {
   AccountDraft,
   AccountInfo,
+  AgentSendOutcome,
   AgentSettings,
   CancelOutcome,
   ConfigInitialised,
@@ -344,6 +345,14 @@ export const noteHandoff = (ids?: string[]): Promise<NoteExport> => invoke<NoteE
 
 /** The agent `[agent]` of config.toml names, and where the desktop opens it; a bad `default` is `setup`. */
 export const agentSettings = (): Promise<AgentSettings> => invoke<AgentSettings>("agent_settings");
+
+/**
+ * Send the batch prompt `text` to the agent through hc, as the TUI's `x`
+ * does (PERSO-428): into the running agent, or a new one in a tab of the
+ * Herdr app, else in the background; `date` is today, `YYYY-MM-DD`.
+ * `not_routable` (no hc, or not pi) starts nothing; a refusal is `setup`.
+ */
+export const agentSend = (text: string, date: string): Promise<AgentSendOutcome> => invoke<AgentSendOutcome>("agent_send", { text, date });
 
 /**
  * Start the agent with a detached `paseo run` on the batch prompt `text`;

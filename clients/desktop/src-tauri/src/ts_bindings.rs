@@ -126,6 +126,7 @@ fn export_into(dir: &Path) -> usize {
         editor::EditorSource,
         agent::AgentRoute,
         agent::AgentSettings,
+        agent::AgentSendOutcome,
         editor::EditorLaunch,
         editor::EditorSetting,
         editor::EditorRoute,

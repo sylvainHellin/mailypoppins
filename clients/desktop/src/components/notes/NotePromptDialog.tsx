@@ -3,16 +3,18 @@
 // preset needs one, and on a done note its result, Backspace to clear it or
 // a letter for a new instruction. Nothing is written until a letter that
 // needs no text, Enter on the text line, Backspace on a done note, or a button.
+// As in the TUI (PERSO-428), a preset's capital letter, or ⌘S on the text
+// line, saves and then sends the open notes to the agent.
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { dropNote, saveNote } from "@/app/noteActions";
+import { dropNote, handOffNotes, saveNote } from "@/app/noteActions";
 import { noteInstruction } from "@/app/notes";
 import type { NotePrompt } from "@/app/state";
-import { useDispatch } from "@/app/store";
+import { useDispatch, useGetState } from "@/app/store";
 
 export type NotePromptDialogProps = { prompt: NotePrompt | null };
 
@@ -24,10 +26,12 @@ export const NOTE_TEXT_ID = "mp-note-text";
  * free text; on the text step the field takes the keys and Enter saves; on a
  * done note, which shows its result, Backspace clears it and a letter or
  * Space gives it a new instruction. Escape closes, back to the notes list
- * when the prompt came from it.
+ * when the prompt came from it. A preset's capital letter picks it to save
+ * and then send; ⌘S (Ctrl+S) on the text line does the same.
  */
 export function NotePromptDialog({ prompt }: NotePromptDialogProps) {
   const dispatch = useDispatch();
+  const getState = useGetState();
   const panelRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLInputElement>(null);
   const open = prompt !== null;
@@ -52,14 +56,16 @@ export function NotePromptDialog({ prompt }: NotePromptDialogProps) {
   const latest = useRef({ prompt, busy });
   latest.current = { prompt, busy };
 
-  const save = async (preset: string | null, line: string) => {
+  /** Saves the note; with `send`, then sends the open notes to the agent. */
+  const save = async (preset: string | null, line: string, send: boolean) => {
     const { prompt: p, busy: b } = latest.current;
     if (!p || b) return;
     if (preset === null && !line.trim()) return setError("A note needs a preset or a text");
     setBusy(true);
     const out = await saveNote(p, preset, line, dispatch);
     setBusy(false);
-    if (!out.ok) setError(out.error);
+    if (!out.ok) return setError(out.error);
+    if (send) handOffNotes(getState(), dispatch);
   };
   const clear = async () => {
     const { prompt: p, busy: b } = latest.current;
@@ -70,13 +76,13 @@ export function NotePromptDialog({ prompt }: NotePromptDialogProps) {
     if (out.ok) close();
     else setError(out.error);
   };
-  /** A preset's letter or button: saved at once when it needs no text, else the text line. */
-  const pick = (key: string | null) => {
+  /** A preset's letter or button: saved at once when it needs no text, else the text line; `send` then sends. */
+  const pick = (key: string | null, send = false) => {
     const p = latest.current.prompt;
     if (!p) return;
     const preset = key === null ? null : p.presets.find((x) => x.key === key);
-    if (preset && !preset.needs_text) return void save(preset.key, "");
-    dispatch({ type: "note_prompt_pick", preset: preset ? preset.key : null });
+    if (preset && !preset.needs_text) return void save(preset.key, "", send);
+    dispatch({ type: "note_prompt_pick", preset: preset ? preset.key : null, send });
   };
   const actions = useRef({ save, clear, pick });
   actions.current = { save, clear, pick };
@@ -93,6 +99,9 @@ export function NotePromptDialog({ prompt }: NotePromptDialogProps) {
       if (p.step === "done" && e.key === "Backspace") return e.preventDefault(), void actions.current.clear();
       if (e.key === " ") return e.preventDefault(), actions.current.pick(null);
       if (e.key.length === 1 && p.presets.some((x) => x.key === e.key)) return e.preventDefault(), actions.current.pick(e.key);
+      // A capital whose lower case is a preset (and no preset itself) picks it to send.
+      const lower = e.key.toLowerCase();
+      if (e.key.length === 1 && lower !== e.key && p.presets.some((x) => x.key === lower)) return e.preventDefault(), actions.current.pick(lower, true);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -173,13 +182,40 @@ export function NotePromptDialog({ prompt }: NotePromptDialogProps) {
                 placeholder={picked ? "Your gist, then Enter" : "What the agent should do, then Enter"}
                 onChange={(e) => setText(e.currentTarget.value)}
                 onKeyDown={(e) => {
-                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  if (e.nativeEvent.isComposing) return;
+                  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "s") {
+                    e.preventDefault();
+                    return void save(prompt.preset, text, true);
+                  }
+                  if (e.key !== "Enter") return;
                   e.preventDefault();
-                  void save(prompt.preset, text);
+                  void save(prompt.preset, text, prompt.send);
                 }}
               />
             </label>
           ) : null}
+          <p data-slot="note-prompt-hint" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {prompt?.step === "text" ? (
+              prompt.send ? (
+                <span>
+                  <Kbd aria-hidden="true">Enter</Kbd> save and send
+                </span>
+              ) : (
+                <>
+                  <span>
+                    <Kbd aria-hidden="true">Enter</Kbd> save
+                  </span>
+                  <span>
+                    <Kbd aria-hidden="true">⌘S</Kbd> save and send
+                  </span>
+                </>
+              )
+            ) : (
+              <span>
+                <Kbd aria-hidden="true">⇧key</Kbd> save, then send to agent
+              </span>
+            )}
+          </p>
         </div>
         <p role="alert" data-slot="note-prompt-error" className="min-h-5 text-sm text-destructive">
           {error}

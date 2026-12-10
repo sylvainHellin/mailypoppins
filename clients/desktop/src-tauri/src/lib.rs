@@ -329,6 +329,7 @@ pub fn run() {
             handoff::agent_settings,
             handoff::agent_spawn,
             handoff::agent_paseo,
+            handoff::agent_send,
             editor::editor_open,
             editor::editor_setting_get,
             editor::editor_setting_set,

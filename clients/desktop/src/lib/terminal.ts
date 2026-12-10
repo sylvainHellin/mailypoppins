@@ -60,7 +60,8 @@ export const tauriBridge: TerminalBridge = {
 /**
  * The agent's bridge (src-tauri/src/handoff.rs): `agent_spawn` writes the
  * batch prompt and starts the `[agent]` command on it; the session is then a
- * terminal session as an editor's.
+ * terminal session as an editor's. Only the desktop-panel path spawns here;
+ * every other send goes through `agent_send` (lib/commands.ts).
  */
 export const agentBridge: TerminalBridge<AgentRun> = {
   spawn(req, sink) {

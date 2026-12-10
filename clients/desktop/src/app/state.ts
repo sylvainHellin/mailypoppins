@@ -936,6 +936,8 @@ export type NotePrompt = {
   preset: string | null;
   /** The text the field starts with. */
   text: string;
+  /** Whether saving then sends the open notes to the agent (a preset's capital letter, PERSO-428). */
+  send: boolean;
   /** Where Escape and a save go back to: the notes list the prompt was opened from, or nothing. */
   returnTo: "notes" | null;
 };

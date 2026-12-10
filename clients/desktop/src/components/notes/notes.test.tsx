@@ -1,6 +1,7 @@
 // The notes on mail in the shell (PERSO-315): `n`'s prompt, the glyph beside
-// the star, `fN`, the reader's band, `N`'s list and the hand-off to the agent
-// in the panel beside the reader, against the fixture backend.
+// the star, `fN`, the reader's band, `N`'s list and the send to the agent,
+// through hc (PERSO-428) or in the panel beside the reader, against the
+// fixture backend.
 
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -74,6 +75,42 @@ describe("the note prompt", () => {
     await user.keyboard("ask Robin for the second quote{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
     expect(callsOf("note_set").slice(-1)[0]).toEqual({ params: { account: "work", selector: SECOND, text: "ask Robin for the second quote" } });
+  });
+
+  it("a preset's capital letter, or Ctrl+S on the line, saves the note and then sends the open notes to the agent (PERSO-428)", async () => {
+    const { user } = await onFirstRow();
+    let dialog = await prompt(user);
+    expect(dialog).toHaveTextContent("⇧key save, then send to agent");
+    await user.keyboard("S");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
+    expect(callsOf("note_set")).toEqual([{ params: { account: "work", selector: FIRST, preset: "s", text: "" } }]);
+    await waitFor(() => expect(callsOf("agent_send")).toHaveLength(1));
+    expect(await screen.findByText("Started the agent on 1 note")).toBeInTheDocument();
+
+    // A capital whose preset needs a text: Enter on its line saves and sends.
+    await user.keyboard("j");
+    dialog = await prompt(user);
+    await user.keyboard("R");
+    let field = await within(dialog).findByRole("textbox", { name: "Note text" });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(dialog).toHaveTextContent("Enter save and send");
+    await user.keyboard("yes, Tuesday works{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
+    expect(callsOf("note_set").slice(-1)[0]).toEqual({ params: { account: "work", selector: SECOND, preset: "r", text: "yes, Tuesday works" } });
+    await waitFor(() => expect(callsOf("agent_send")).toHaveLength(2));
+
+    // The lower-case letter saves only; Ctrl+S on its line saves and sends.
+    await user.keyboard("j");
+    dialog = await prompt(user);
+    await user.keyboard(" ");
+    field = await within(dialog).findByRole("textbox", { name: "Note text" });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(dialog).toHaveTextContent("Enter save⌘S save and send");
+    await user.keyboard("ask Robin{Control>}s{/Control}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
+    expect(callsOf("note_set").slice(-1)[0]).toMatchObject({ params: { text: "ask Robin" } });
+    await waitFor(() => expect(callsOf("agent_send")).toHaveLength(3));
+    expect(callsOf("note_handoff")).toHaveLength(3);
   });
 
   it("on marked rows the note goes on each through note_set_many", async () => {
@@ -246,8 +283,50 @@ describe("the notes list and the hand-off", () => {
     await waitFor(() => expect(row(1001)).toHaveAttribute("data-cursor", "true"));
   });
 
-  it("x opens the agent in the panel beside the reader, and marks the notes handed off once it started", async () => {
-    const { user } = await withNotes();
+  it("x sends the open notes to the agent through hc, marks them once it has them, and names what happened", async () => {
+    const { user, dialog } = await withNotes();
+    const ids = mock.notes.notes.map((n) => n.id).reverse();
+    expect(within(dialog).getByRole("button", { name: /^Send to agent/ })).toBeEnabled();
+    await user.keyboard("x");
+    await waitFor(() => expect(callsOf("agent_send")).toHaveLength(1));
+    expect(callsOf("agent_send")).toEqual([
+      {
+        text: expect.stringMatching(/^I have notes on 2 emails\./),
+        date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      },
+    ]);
+    await waitFor(() => expect(callsOf("note_handoff")).toEqual([{ ids }]));
+    expect(await screen.findByText("Started the agent on 2 notes")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Agent" })).toBeNull();
+    expect(mock.terminal.of("agent")).toEqual([]);
+  });
+
+  it("an agent that waits for an answer refuses the send, and the notes stay open", async () => {
+    const { user } = await withNotes(() => {
+      mock.agentSendAnswer = { kind: "setup", message: "the agent in `email` is waiting for an answer; answer it, then send again" };
+    });
+    await user.keyboard("x");
+    expect(await screen.findByText("Cannot send the notes: the agent in `email` is waiting for an answer; answer it, then send again; the notes stay open")).toBeInTheDocument();
+    expect(callsOf("note_handoff")).toEqual([]);
+    expect(mock.notes.notes.every((n) => n.state === "open")).toBe(true);
+    expect(screen.queryByRole("complementary", { name: "Agent" })).toBeNull();
+  });
+
+  it("a send hc cannot route (no hc, or not pi) opens the agent in the panel, as before", async () => {
+    const { user } = await withNotes(() => {
+      mock.agentSendAnswer = "not_routable";
+    });
+    await user.keyboard("x");
+    await screen.findByRole("complementary", { name: "Agent" });
+    await waitFor(() => expect(mock.terminal.of("agent")).toHaveLength(1));
+    expect(callsOf("agent_send")).toHaveLength(1);
+    expect(await screen.findByText("Handed 2 notes to the agent")).toBeInTheDocument();
+  });
+
+  it("open_in = desktop-panel opens the agent in the panel beside the reader, and marks the notes handed off once it started", async () => {
+    const { user } = await withNotes(() => {
+      mock.agent.route = "panel";
+    });
     const ids = mock.notes.notes.map((n) => n.id).reverse();
     await user.keyboard("x");
     const panel = await screen.findByRole("complementary", { name: "Agent" });
@@ -284,6 +363,7 @@ describe("the notes list and the hand-off", () => {
 
   it("the agent's terminal draws in the terminal font stored in desktop.json", async () => {
     const { user } = await withNotes(() => {
+      mock.agent.route = "panel";
       mock.settings.set("terminal_font_family", "JetBrainsMono Nerd Font Mono");
       mock.settings.set("terminal_font_size", "16");
     });
@@ -294,7 +374,9 @@ describe("the notes list and the hand-off", () => {
   });
 
   it("an agent that does not start leaves the notes open and says why", async () => {
-    const { user } = await withNotes();
+    const { user } = await withNotes(() => {
+      mock.agent.route = "panel";
+    });
     mock.terminal.spawnFailure = { kind: "setup", message: "`pi` from [agent] was not found on the login shell's PATH; set its full path in [agent.commands] of config.toml." };
     await user.keyboard("x");
     expect(await screen.findByText(/^The agent did not start: `pi` from \[agent\] was not found/)).toBeInTheDocument();
@@ -334,13 +416,13 @@ describe("the notes' keys", () => {
     expect(row("notes_list")).toMatchObject({ section: "GLOBAL", label: "Notes for the agent (every account)", keys: ["N"] });
     expect(row("toggle_noted_only")).toMatchObject({ section: "EMAIL LIST", label: "Show noted only (toggle)", keys: ["fN"] });
     expect(row("copy_notes_prompt")).toMatchObject({ section: "NOTES", label: "Copy the batch prompt of the open notes", keys: ["y"] });
-    expect(row("hand_off_notes")).toMatchObject({ section: "NOTES", label: "Hand the open notes to the agent ([agent] open_in)", keys: ["x"] });
+    expect(row("hand_off_notes")).toMatchObject({ section: "NOTES", label: "Send the open notes to the agent ([agent] open_in)", keys: ["x"] });
     const notesIds = ["note", "notes_list", "toggle_noted_only", "copy_notes_prompt", "hand_off_notes", "toggle_agent_panel"];
     expect(GUI_ENTRIES.filter((e) => e.section === "NOTES" || (e.id !== null && notesIds.includes(e.id)))).toEqual([
       { section: "NOTES", label: "Agent panel: show / hide", keys: [], id: "toggle_agent_panel", badge: null },
     ]);
     const listKeys = rows.filter((e) => e.section === "NOTES" && e.badge === "key").map((e) => e.keys[0]);
-    expect(listKeys).toEqual(["j/k", "Enter", "a", "e", "d", "D", "Esc / q"]);
+    expect(listKeys).toEqual(["j/k", "Enter", "a", "e", "d", "D", "Ctrl+S", "Esc / q"]);
   });
 
   it("the palette runs n and N, and from another view n says to go back to Mail first", async () => {

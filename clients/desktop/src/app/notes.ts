@@ -5,9 +5,12 @@
 // which replaces the model's list, and the shown listing is read again so
 // its rows carry their note state.
 //
-// The agent opens in the terminal panel beside the reader, whatever `open_in`
-// says, but `clipboard` (copy only) and `paseo` (a detached `paseo run`). A
-// note is marked handed off once its agent started, never before.
+// The notes go to the agent through hc as the TUI's (PERSO-428): the daemon
+// renders the batch, the Rust layer sends it to the running `email` agent or
+// starts one, and `sentLine` names what happened. `open_in = desktop-panel`
+// opens the agent in the terminal panel beside the reader instead, as does a
+// send hc cannot route; `clipboard` copies only and `paseo` runs a detached
+// `paseo run`. A note is marked handed off once delivered, never before.
 
 import {
   draftItems,
@@ -18,7 +21,7 @@ import {
   type AppState,
   type NotePrompt,
 } from "@/app/state";
-import type { GuiError } from "@/lib/gui-types";
+import type { AgentSendOutcome, GuiError } from "@/lib/gui-types";
 import type { Note, NotePreset, NoteState } from "@/protocol/types";
 
 /** The words that name a note state, the glyph's label beside the flag star. */
@@ -53,6 +56,7 @@ export function promptFor(
     step: existing === null ? "keys" : live ? "text" : "done",
     preset: live ? (existing.preset ?? null) : null,
     text: live ? existing.text : "",
+    send: false,
     returnTo,
   };
 }
@@ -61,6 +65,25 @@ export function promptFor(
 export function localDate(now: Date = new Date()): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
+/**
+ * What a send through hc did to `n` notes, in the TUI's words (PERSO-428):
+ * the agent took them now, after its turn, inside its turn, or started on
+ * them.
+ */
+export function sentLine(outcome: Exclude<AgentSendOutcome, "not_routable">, n: number): string {
+  const notes = `${n} ${n === 1 ? "note" : "notes"}`;
+  switch (outcome) {
+    case "sent":
+      return `Sent ${notes} to the agent`;
+    case "queued":
+      return `Queued ${notes} for the agent after its turn`;
+    case "steered":
+      return `Sent ${notes} into the agent's current turn`;
+    case "started":
+      return `Started the agent on ${notes}`;
+  }
 }
 
 /** Whether the panel's agent still runs, or is starting. */

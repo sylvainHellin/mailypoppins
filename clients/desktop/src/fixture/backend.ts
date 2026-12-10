@@ -63,6 +63,7 @@ import { comparableAddress, entryRefusal, mailboxAddresses, ownAddresses, ownMai
 import type {
   AccountDraft,
   AccountInfo,
+  AgentSendOutcome,
   AgentSettings,
   ConfigSnapshot,
   ConnectionStatus,
@@ -209,7 +210,7 @@ export const UPDATE_STATUS_FIXTURE: UpdateStatus = { current: "0.1.0", enabled: 
 
 /** The built-in `[agent]` as `agent_settings` answers it in fixture mode (src-tauri/src/agent.rs). */
 export const FIXTURE_AGENT: AgentSettings = {
-  route: "panel",
+  route: "send",
   name: "pi",
   command: ["pi", "--name", "mail notes {date}", "@{batch}", "Work through these notes."],
   cwd: "/home/fixture/pi-remote",
@@ -417,8 +418,10 @@ export const mock = {
   notes: freshNotes(),
   /** Every `agent_paseo` start, oldest first: the batch prompt and the date. */
   paseoRuns: [] as { text: string; date: string }[],
-  /** What `agent_settings` answers: the built-in `[agent]`, which opens in the panel. */
+  /** What `agent_settings` answers: the built-in `[agent]`, which sends through hc. */
   agent: { ...FIXTURE_AGENT },
+  /** What `agent_send` answers: an outcome, or the error it throws (a refusal is `setup`). */
+  agentSendAnswer: "started" as AgentSendOutcome | GuiError,
   /** `config.get`'s `state`: `absent` makes `config_open` refuse with fixture.rs's `NO_CONFIG`. */
   configState: "ok" as "ok" | "absent" | "invalid",
   /** Whether the daemon's log file exists, which `log_open` checks. */
@@ -724,6 +727,7 @@ export function resetMock(): void {
   mock.notes = freshNotes();
   mock.paseoRuns = [];
   mock.agent = { ...FIXTURE_AGENT, command: [...FIXTURE_AGENT.command] };
+  mock.agentSendAnswer = "started";
   mock.configState = "ok";
   mock.logExists = true;
   mock.configRevision = 0;
@@ -1886,6 +1890,9 @@ function noteAnswer(cmd: string, args: Record<string, unknown>): unknown {
       return n.export(noteWorld, (args.ids as string[] | null | undefined) ?? null, cmd === "note_handoff");
     case "agent_settings":
       return structuredClone(mock.agent);
+    case "agent_send":
+      if (typeof mock.agentSendAnswer !== "string") throw structuredClone(mock.agentSendAnswer);
+      return mock.agentSendAnswer;
     case "agent_paseo":
       mock.paseoRuns.push({ text: String(args.text), date: String(args.date) });
       return "fixture";

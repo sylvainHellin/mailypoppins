@@ -991,8 +991,8 @@ These rows, and the notes list's under NOTES, are keymap.json's, bound in `src/k
 
 | Step | Keys |
 |---|---|
-| letters | a preset's letter picks it: one that needs no text saves at once, one that needs a text goes to the text line; Space goes to free text |
-| text | the line takes the keys, Enter saves; on a noted mail the prompt opens here, its preset and text filled in |
+| letters | a preset's letter picks it: one that needs no text saves at once, one that needs a text goes to the text line; its capital letter does the same and then sends the open notes to the agent; Space goes to free text |
+| text | the line takes the keys, Enter saves (and sends, after a capital letter); ⌘S or Ctrl+S saves, then sends the open notes to the agent; on a noted mail the prompt opens here, its preset and text filled in |
 | done | a done note shows its instruction and result; Backspace clears it (`note_clear`), a letter or Space gives it a new instruction |
 
 Escape writes nothing and closes, back to the notes list when the prompt came from it.
@@ -1017,7 +1017,7 @@ Every `note.changed`, from this window, another client or the agent's `mp notes 
 | `d` | drop the cursor note | `note_clear` |
 | `D` | clear every done note | `note_clear_done` |
 | `y` | copy the batch prompt of the open notes, changing nothing | `note_export` |
-| `x` | hand the open notes to the agent | `agent_settings`, `note_export`, then the start, then `note_handoff` |
+| `x` | send the open notes to the agent | `agent_settings`, `note_export`, then the send or the start, then `note_handoff` |
 | Escape, `q` | close | none |
 
 `y` hands the clipboard a `ClipboardItem` of the pending prompt within the key press (`copyLater` in `src/lib/clipboard.ts`), which keeps WebKit's user activation across the daemon call.
@@ -1025,7 +1025,9 @@ Every `note.changed`, from this window, another client or the agent's `mp notes 
 ### The hand-off and the agent panel
 
 `x` reads `[agent]` (`agent_settings`) and the prompt (`note_export`); with no open note it says so.
-By `open_in`: `clipboard` copies the prompt and marks nothing; `paseo` starts a detached `paseo run` (`agent_paseo`) and then marks the exported notes handed off; anything else opens the agent in the panel beside the reader, whatever the TUI would use.
+By `open_in`: `clipboard` copies the prompt and marks nothing; `paseo` starts a detached `paseo run` (`agent_paseo`) and then marks the exported notes handed off; `desktop-panel` opens the agent in the panel beside the reader; anything else sends the notes as the TUI does (`agent_send`, PERSO-428), to the pi in the hc terminal `email`, starting one in a new tab of the Herdr app's first space on this machine, or detached where the app does not run.
+The notice names what happened: "Sent 3 notes to the agent", "Queued 3 notes for the agent after its turn", "Sent 3 notes into the agent's current turn" or "Started the agent on 3 notes"; a refused send ("Cannot send the notes: …") leaves the notes open.
+A harness other than pi, or no `hc` on the login shell's `PATH`, answers `not_routable`, and the hand-off opens the panel instead.
 The panel (`AgentPanel.tsx`) is a terminal session of its own (`agent_spawn`), the embedded editor's xterm.js on the Rust layer's PTY: `AgentHost` lives under AppShell and lays the terminal over the slot `AgentSlot` renders to the right of the reader, so the agent keeps running across mails, views and a hidden panel.
 Once the start answered, `note_handoff` marks the exported ids handed off, never other notes, and never for an agent that did not start; a refused start leaves the notes open and says why.
 The panel's header names the agent's state (starting, working, done, exited with its code, did not start); its Hide button and the palette's "Agent panel: show / hide" hide it, a thin tab at the reader's edge shows it again, and Close (Stop while the agent runs) kills the agent and frees the session.

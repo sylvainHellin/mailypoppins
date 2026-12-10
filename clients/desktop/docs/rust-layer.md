@@ -22,7 +22,7 @@ The frontend calls the commands below with `invoke` and listens on one ordered e
 | `signatures.rs` | The Signatures dialog's reads and changes over `mp_core::signatures` |
 | `notes.rs` | The notes on mail: one `note.*` call per command |
 | `agent.rs` | `[agent]` as the desktop reads it: the route, the command, the batch file and the `{batch}`/`{date}` words |
-| `handoff.rs` | Starting the agent the notes are handed to: in a terminal session of the panel, or a detached `paseo run` |
+| `handoff.rs` | Sending the notes to the agent through hc, or starting it in a terminal session of the panel or a detached `paseo run` |
 | `daemon_files.rs` | The daemon's `config.toml` and its log file in the editor |
 | `configuration.rs` | The Settings view's `config.get`, reload and password store, the account wizard's writes and the device-code sign-in |
 | `reader.rs` | The `mpmsg` scheme serving `message.html`, and `draft.html` for a draft |
@@ -525,11 +525,12 @@ The fixture keeps the notes in memory (`src/fixture/notes.rs`) with the daemon's
 `src/agent.rs` reads `[agent]`, and `src/handoff.rs` starts the agent the notes are handed to.
 The daemon does not serve `[agent]` (`config.get` answers the keys the Settings view shows), so the Rust layer reads it as the TUI does, with `mp_core::config::load_global_config`, from the `config.toml` the daemon reads (the connector refuses a daemon of another config directory), again at every hand-off; fixture mode takes the built-in defaults.
 
-- `agent_settings` answers `{route, name, command, cwd}`: `route` is `clipboard` or `paseo` when `open_in` says so and `panel` for every other `open_in`, `command` is the default command before substitution, `cwd` has `~` expanded; a `default` naming no command is `setup`.
+- `agent_settings` answers `{route, name, command, cwd}`: `route` is `clipboard` or `paseo` when `open_in` says so, `panel` for `desktop-panel` and `send` for every other `open_in`, `command` is the default command before substitution, `cwd` has `~` expanded; a `default` naming no command is `setup`.
 - `agent_spawn {text, date, cols, rows, theme, output}` writes `text` to `<data>/notes/batch-<date>-<millis>.md` (the directory private to the user), replaces `{batch}` and `{date}` in every word of the command, locates its program as a terminal editor's is, and runs it in a terminal session ("Terminal sessions") in `cwd`, with the editor's environment; it answers `TerminalStarted` with `source: "agent"`, and `terminal_write`, `terminal_resize` and `terminal_kill` drive it as an editor's session. A `date` other than `YYYY-MM-DD` is `protocol`; a program found nowhere and a `cwd` that does not exist are `setup`.
 - `agent_paseo {text, date}` writes the batch the same way and runs `paseo run --background --provider <name> --title "mail notes <date>" --cwd <cwd> "Work through the notes in <batch>."`, answering what it printed; a failed run is `setup` with its stderr.
+- `agent_send {text, date}` gives the batch to the agent as the TUI does (`mp_core::agent_send`, PERSO-428), `hc` and `herdr-app` located on the login shell's `PATH`: it answers `sent`, `queued` or `steered` when pi runs in the hc terminal `email`, `started` when it started one in a new tab of the first Herdr app space with no `machine` (`herdr-app do tab.new`), or detached (`hc run --bg`) where the app does not run, and `not_routable`, writing nothing, for a harness other than pi or no `hc`. A refusal (the agent waits for an answer, the terminal runs something else, an `hc` call failed) is `setup` with the core's sentence.
 
-Neither marks a note: the frontend calls `note_handoff` with the exported ids once the start answered.
+None marks a note: the frontend calls `note_handoff` with the exported ids once the start or the send answered with a delivered outcome.
 In fixture mode nothing starts: the command is journaled as `editor_open` journals one, and the batch goes under the fixture's root.
 
 ## config.toml, the daemon log and a message's Markdown rendition

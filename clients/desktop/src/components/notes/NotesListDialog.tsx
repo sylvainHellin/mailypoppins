@@ -1,7 +1,7 @@
 // The notes list (`N`, PERSO-315), the TUI's overlay: every note of every
 // account, newest first, live on `note.changed`. Enter opens the note's mail,
 // `a` adds a note asking for a new email, `e` edits, `d` drops, `D` clears
-// the done notes, `y` copies the batch prompt and `x` hands the open notes
+// the done notes, `y` copies the batch prompt and `x` sends the open notes
 // to the agent.
 
 import { useEffect, useId, useRef, useState } from "react";
@@ -182,7 +182,7 @@ export function NotesListDialog({ open, onOpenChange }: NotesListDialogProps) {
         <DialogHeader>
           <DialogTitle>Notes</DialogTitle>
           <DialogDescription>
-            Every account's notes for the agent, newest first; {open_} open. x hands the open ones to the agent, which drafts and never
+            Every account's notes for the agent, newest first; {open_} open. x sends the open ones to the agent, which drafts and never
             sends.
           </DialogDescription>
         </DialogHeader>
@@ -246,7 +246,7 @@ export function NotesListDialog({ open, onOpenChange }: NotesListDialogProps) {
             Copy prompt <Kbd aria-hidden="true">y</Kbd>
           </Button>
           <Button size="sm" disabled={open_ === 0} onClick={() => actions.handOff()}>
-            Hand off <Kbd aria-hidden="true">x</Kbd>
+            Send to agent <Kbd aria-hidden="true">x</Kbd>
           </Button>
         </DialogFooter>
       </DialogContent>

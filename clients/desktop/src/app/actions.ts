@@ -347,7 +347,7 @@ export function runAction(id: ActionId, s: AppState, dispatch: Dispatch<Action>,
     case "copy_notes_prompt":
       return copyNotesExport(dispatch);
     case "toggle_agent_panel":
-      if (!s.agent) return dispatch({ type: "notice", text: "No agent yet: x in the notes list (N) hands the open notes to one" });
+      if (!s.agent) return dispatch({ type: "notice", text: "No agent yet: x in the notes list (N) sends the open notes to one" });
       return dispatch({ type: "agent_toggle" });
     case "reply":
     case "reply_all":

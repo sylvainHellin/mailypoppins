@@ -62,9 +62,12 @@ describe("the fixture's notes", () => {
     await expect(cmd.noteClear(fresh.id)).rejects.toMatchObject({ message: `no note has the id ${fresh.id}` });
   });
 
-  it("the agent's settings are the built-in ones, and paseo and the panel's spawn are recorded", async () => {
-    expect(await cmd.agentSettings()).toEqual({ route: "panel", name: "pi", command: ["pi", "--name", "mail notes {date}", "@{batch}", "Work through these notes."], cwd: "/home/fixture/pi-remote" });
+  it("the agent's settings are the built-in ones, and the send, paseo and the panel's spawn are recorded", async () => {
+    expect(await cmd.agentSettings()).toEqual({ route: "send", name: "pi", command: ["pi", "--name", "mail notes {date}", "@{batch}", "Work through these notes."], cwd: "/home/fixture/pi-remote" });
     expect(await cmd.agentPaseo("prompt", "2026-11-16")).toBe("fixture");
     expect(mock.paseoRuns).toEqual([{ text: "prompt", date: "2026-11-16" }]);
+    expect(await cmd.agentSend("prompt", "2026-11-16")).toBe("started");
+    mock.agentSendAnswer = { kind: "setup", message: "hc ls exited 1: no server" };
+    await expect(cmd.agentSend("prompt", "2026-11-16")).rejects.toMatchObject({ kind: "setup", message: "hc ls exited 1: no server" });
   });
 });

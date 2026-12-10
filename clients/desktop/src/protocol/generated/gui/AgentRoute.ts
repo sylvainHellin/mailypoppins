@@ -3,4 +3,4 @@
 /**
  * Where the desktop app opens the agent.
  */
-export type AgentRoute = "panel" | "clipboard" | "paseo";
+export type AgentRoute = "send" | "panel" | "clipboard" | "paseo";

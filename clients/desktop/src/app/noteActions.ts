@@ -4,7 +4,7 @@
 
 import type { Dispatch } from "react";
 import { actionItems, type Action } from "@/app/reducer";
-import { draftSelector, localDate, agentRunning, noteTitle, promptFor } from "@/app/notes";
+import { draftSelector, localDate, agentRunning, noteTitle, promptFor, sentLine } from "@/app/notes";
 import { draftItems, expandedMember, listedRow, readerKey, type AppState, type NotePrompt } from "@/app/state";
 import * as cmd from "@/lib/commands";
 import { copyLater } from "@/lib/clipboard";
@@ -172,18 +172,17 @@ export function copyNotesExport(dispatch: Dispatch<Action>): void {
 }
 
 /**
- * `x` in the list: hand every open note to the agent `[agent]` names. The
+ * `x` in the list: send every open note to the agent `[agent]` names. The
  * batch prompt is `note_export`'s; `clipboard` copies it and marks nothing,
  * `paseo` starts a detached `paseo run` and marks the notes once it started,
- * and anything else opens the agent in the panel, whose start marks them
- * (`agentStarted`). An agent still running in the panel is not replaced.
- * Called from the key press, so a copy keeps its activation.
+ * `desktop-panel` opens the agent in the panel, whose start marks them
+ * (`agentStarted`), and every other `open_in` sends through hc as the TUI
+ * does (`agent_send`, PERSO-428), marking the notes once the agent has them;
+ * a send hc cannot route (no hc, or not pi) opens the panel instead. An
+ * agent still running in the panel is not replaced. Called from the key
+ * press, so a copy keeps its activation.
  */
 export function handOffNotes(s: AppState, dispatch: Dispatch<Action>): void {
-  if (agentRunning(s.agent)) {
-    dispatch({ type: "notice", text: "An agent is already running in the panel; stop it there before handing off again" });
-    return;
-  }
   const date = localDate();
   const prepared = Promise.all([cmd.agentSettings(), cmd.noteExport()]);
   const failed = (e: unknown) => dispatch({ type: "notice", text: `The hand-off failed: ${asGuiError(e).message}`, level: "error" });
@@ -193,8 +192,14 @@ export function handOffNotes(s: AppState, dispatch: Dispatch<Action>): void {
     return exported.text;
   });
   copied.catch(() => {});
+  const panelBusy = () => {
+    if (!agentRunning(s.agent)) return false;
+    dispatch({ type: "notice", text: "An agent is already running in the panel; stop it there before sending again" });
+    return true;
+  };
   void prepared.then(async ([settings, exported]) => {
-    if (!exported.text) return dispatch({ type: "notice", text: "No open note to hand off" });
+    if (settings.route === "panel" && panelBusy()) return;
+    if (!exported.text) return dispatch({ type: "notice", text: "No open note to send" });
     if (settings.route === "clipboard") {
       await copyLater(copied, "the notes' prompt; open_in = clipboard starts no agent", dispatch);
       return;
@@ -210,8 +215,28 @@ export function handOffNotes(s: AppState, dispatch: Dispatch<Action>): void {
       }
       return;
     }
+    if (settings.route === "send") {
+      let outcome;
+      try {
+        outcome = await cmd.agentSend(exported.text, date);
+      } catch (e: unknown) {
+        return dispatch({ type: "notice", text: `Cannot send the notes: ${asGuiError(e).message}; the notes stay open`, level: "error" });
+      }
+      if (outcome !== "not_routable") return agentSent(exported.ids, outcome, dispatch);
+    }
+    if (panelBusy()) return;
     dispatch({ type: "agent_open", text: exported.text, ids: exported.ids, date });
   }, failed);
+}
+
+/** The agent has the notes through hc: they are marked handed off, and the notice says how it took them. */
+async function agentSent(ids: string[], outcome: Parameters<typeof sentLine>[0], dispatch: Dispatch<Action>): Promise<void> {
+  try {
+    await cmd.noteHandoff(ids);
+    dispatch({ type: "notice", text: sentLine(outcome, ids.length) });
+  } catch (e: unknown) {
+    dispatch({ type: "notice", text: `${sentLine(outcome, ids.length)}, but they were not marked handed off: ${asGuiError(e).message}`, level: "warning" });
+  }
 }
 
 /** The panel's agent started: its notes are marked handed off. */

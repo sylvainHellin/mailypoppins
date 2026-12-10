@@ -43,7 +43,7 @@ describe("the palette's ranking", () => {
       "Note for the agent (a preset, or Space for free text)",
       "Show noted only (toggle)",
       "Copy the batch prompt of the open notes",
-      "Hand the open notes to the agent ([agent] open_in)",
+      "Send the open notes to the agent ([agent] open_in)",
       "Show a test reminder notification",
       "Dismiss the newest notice",
       "Dismiss all notices",
@@ -53,6 +53,7 @@ describe("the palette's ranking", () => {
       "Edit the note",
       "Drop the note",
       "Clear every done note",
+      "In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)",
       "Agent panel: show / hide",
       "Close the list",
     ]);

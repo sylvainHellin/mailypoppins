@@ -277,7 +277,8 @@ const BY_SECTION: Record<string, Badge> = {};
 export const SECTION_OVERRIDES: Record<string, Record<string, Binding>> = {
   // The notes list's own keys (NotesListDialog.tsx, PERSO-315), which act
   // inside the open list only, but its `y` and `x`, which the palette runs
-  // on the open notes from anywhere.
+  // on the open notes from anywhere; Ctrl+S acts in the note prompt
+  // (NotePromptDialog.tsx, PERSO-428).
   NOTES: {
     "Navigate notes": { badge: "key" },
     "Open the mail (a note for a new email: edit it)": { badge: "key" },
@@ -286,7 +287,8 @@ export const SECTION_OVERRIDES: Record<string, Record<string, Binding>> = {
     "Drop the note": { badge: "key" },
     "Clear every done note": { badge: "key" },
     "Copy the batch prompt of the open notes": { id: "copy_notes_prompt" },
-    "Hand the open notes to the agent ([agent] open_in)": { id: "hand_off_notes" },
+    "Send the open notes to the agent ([agent] open_in)": { id: "hand_off_notes" },
+    "In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)": { badge: "key" },
     "Close the list": { badge: "key" },
   },
   BODY: { "Half-page down / up": { badge: "key" } },

@@ -1,4 +1,5 @@
-// The agent's terminal panel beside the reader (PERSO-315): a hand-off opens
+// The agent's terminal panel beside the reader (PERSO-315): a hand-off with
+// `open_in = desktop-panel`, or one hc cannot route (PERSO-428), opens
 // the `[agent]` command on the batch prompt in a terminal session, the
 // embedded editor's xterm.js on the Rust layer's PTY, and the panel stays
 // until it is closed, shown or hidden, whatever mail the reader shows.

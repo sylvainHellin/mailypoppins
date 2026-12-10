@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentRunning, bandNote, bandWanted, localDate, noteInstruction, noteTitle, notesLoaded, promptFor } from "@/app/notes";
+import { agentRunning, bandNote, bandWanted, localDate, noteInstruction, noteTitle, notesLoaded, promptFor, sentLine } from "@/app/notes";
 import { noteTargets } from "@/app/noteActions";
 import { reducer, visibleItems, type Action } from "@/app/reducer";
 import { filteredDrafts, filteredRows, initialState, isStale, type AppState } from "@/app/state";
@@ -148,15 +148,18 @@ describe("the notes model", () => {
 
   it("a prompt on a new note waits for a letter; on an open one it edits the text; on a done one it shows the result, to clear or instruct anew", () => {
     const targets = { selectors: ["mp://work/inbox/a@x"], account: "work", title: "Lunch" };
-    expect(promptFor(targets, PRESETS, null)).toMatchObject({ step: "keys", preset: null, text: "", editing: null, returnTo: null });
+    expect(promptFor(targets, PRESETS, null)).toMatchObject({ step: "keys", preset: null, text: "", editing: null, send: false, returnTo: null });
     expect(promptFor(targets, PRESETS, note({ preset: "r", text: "yes" }))).toMatchObject({ step: "text", preset: "r", text: "yes" });
     const done = promptFor(targets, PRESETS, note({ state: "done", result: "Drafted" }), "notes");
     expect(done).toMatchObject({ step: "done", preset: null, text: "", returnTo: "notes" });
     let s = run(initialState(), { type: "open_note_prompt", prompt: done });
     expect(s.overlay).toBe("note_prompt");
     // A letter whose preset needs a text, on a done note, is a new instruction.
-    s = run(s, { type: "note_prompt_pick", preset: "r" });
-    expect(s.notePrompt).toMatchObject({ step: "text", preset: "r" });
+    s = run(s, { type: "note_prompt_pick", preset: "r", send: false });
+    expect(s.notePrompt).toMatchObject({ step: "text", preset: "r", send: false });
+    // Its capital letter also sends once saved (PERSO-428).
+    s = run(s, { type: "note_prompt_pick", preset: "r", send: true });
+    expect(s.notePrompt).toMatchObject({ step: "text", preset: "r", send: true });
     s = run(s, { type: "overlay", overlay: null });
     expect(s.notePrompt).toBeNull();
   });
@@ -183,5 +186,15 @@ describe("the notes model", () => {
     expect(noteInstruction(note({ preset: "s", text: " in German " }), PRESETS)).toBe("Summarize: in German");
     expect(noteInstruction(note({ preset: "z" }), PRESETS)).toBe("Preset z");
     expect(localDate(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
+  });
+});
+
+describe("the send to the agent (PERSO-428)", () => {
+  it("names what the shared routing did, as the TUI's status line does", () => {
+    expect(sentLine("sent", 3)).toBe("Sent 3 notes to the agent");
+    expect(sentLine("queued", 3)).toBe("Queued 3 notes for the agent after its turn");
+    expect(sentLine("started", 3)).toBe("Started the agent on 3 notes");
+    expect(sentLine("steered", 3)).toBe("Sent 3 notes into the agent's current turn");
+    expect(sentLine("sent", 1)).toBe("Sent 1 note to the agent");
   });
 });

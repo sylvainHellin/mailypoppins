@@ -5,6 +5,7 @@ export type { AccountDraftOverride } from "./AccountDraftOverride";
 export type { AccountDraftServer } from "./AccountDraftServer";
 export type { AccountInfo } from "./AccountInfo";
 export type { AgentRoute } from "./AgentRoute";
+export type { AgentSendOutcome } from "./AgentSendOutcome";
 export type { AgentSettings } from "./AgentSettings";
 export type { Attachment } from "./Attachment";
 export type { AuthMethod } from "./AuthMethod";

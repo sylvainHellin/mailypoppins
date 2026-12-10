@@ -21,10 +21,12 @@ pub fn batch_path(dir: &Path, stamp: &str) -> PathBuf {
     dir.join(format!("batch-{stamp}.md"))
 }
 
-/// Write the batch prompt to [`batch_path`], creating `dir`, and prune the
-/// batch files there older than [`BATCH_KEPT_FOR`].
+/// Write the batch prompt to [`batch_path`], creating `dir` private to the
+/// user (the notes quote mail), and prune the batch files there older than
+/// [`BATCH_KEPT_FOR`].
 pub fn write_batch(dir: &Path, stamp: &str, text: &str) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    crate::config::create_private_dir_all(dir)
+        .map_err(|e| format!("creating {}: {e:#}", dir.display()))?;
     let path = batch_path(dir, stamp);
     std::fs::write(&path, text).map_err(|e| format!("writing {}: {e}", path.display()))?;
     prune_batches(dir, SystemTime::now());
@@ -107,7 +109,7 @@ mod tests {
     }
 
     /// The batch file lands in its directory under its moment's name, the
-    /// directory created.
+    /// directory created private to the user, since the notes quote mail.
     #[test]
     fn the_batch_file_is_written_under_its_moment() {
         let dir = tempfile::tempdir().expect("a scratch dir");
@@ -115,6 +117,12 @@ mod tests {
         let path = write_batch(&notes, "20261116-101500", "I have notes").expect("written");
         assert_eq!(path, notes.join("batch-20261116-101500.md"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "I have notes");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&notes).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{mode:o}");
+        }
     }
 
     /// Writing a batch deletes the batch files older than a week and keeps
