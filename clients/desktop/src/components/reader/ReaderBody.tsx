@@ -22,7 +22,7 @@
 // the app's own surface in its theme, with no frame. It flows in the reader's
 // scroll container, so the reader's scroll keys move it.
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { FileText } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,6 +32,7 @@ import { readerKey } from "@/app/state";
 import * as cmd from "@/lib/commands";
 import { asGuiError, type GuiError } from "@/lib/gui-types";
 import { readerSrc } from "@/lib/tauri";
+import { replaceFrameDocument } from "@/components/reader/frameNav";
 
 /** The exact sandbox the reader frame runs in; a test pins it, and that it never holds `allow-same-origin`. */
 export const READER_SANDBOX = "allow-popups allow-scripts";
@@ -137,35 +138,60 @@ export type ReaderBodyProps = {
 type Target = { src: string; rev: number; title: string };
 
 /**
- * The frame the reader shows: one element from message to message, its `src`
- * set to the next message's document, so a move swaps a document instead of
- * building a frame. A navigation is a new document in a new opaque origin, so
- * nothing of the last message (its scroll, its remote images, its form state)
- * reaches the next one, and the sandbox, the referrer policy and the CSP the
- * scheme sends stay as they were. The frame is rebuilt instead when the last
- * document has not loaded yet, so a load still on its way can never stand for
- * the next message, and on a new body revision of the same document, which a
- * fetched body replaces. Until the document asked for loaded, the frame is
- * hidden behind the skeleton, and a held key or burst sets no `src` until it
- * stops (`paced`), so the messages it passes over load no body.
+ * What the frame was told to load: the document (`target`), the element that
+ * loads it (`epoch`, a new one each time the frame is rebuilt), the `src` that
+ * element was built with (`first`), how many documents replaced that one
+ * (`nav`), and whether the last one loaded.
+ */
+type Shown = { target: Target; epoch: number; first: string; nav: number; loaded: boolean };
+
+/**
+ * The frame the reader shows: one element from message to message, which
+ * replaces its document with the next message's (`replaceFrameDocument`), so
+ * a move swaps a document instead of building a frame, and adds no history
+ * entry a Back could take the frame to an earlier message by. The `src` stays
+ * the one the element was built with: setting it again would push an entry.
+ * A navigation is a new document in a new opaque origin, so nothing of the
+ * last message (its scroll, its remote images, its form state) reaches the
+ * next one, and the sandbox, the referrer policy and the CSP the scheme sends
+ * stay as they were. The frame is rebuilt instead when the last document has
+ * not loaded yet, so a load still on its way can never stand for the next
+ * message, and on a new body revision of the same document, which a fetched
+ * body replaces. Until the document asked for loaded, the frame is hidden
+ * behind the skeleton, and a held key or burst loads nothing until it stops
+ * (`paced`), so the messages it passes over load no body.
  */
 export function ReaderBody({ htmlUrl, bodyRev = 0, subject, label = "Message body" }: ReaderBodyProps) {
   const want: Target | null = htmlUrl === null ? null : { src: readerSrc(htmlUrl), rev: bodyRev, title: `${label}: ${subject ?? "(no subject)"}` };
   const wantKey = want ? `${want.src}@${want.rev}` : null;
-  // The document the frame was told to load, the element that loads it
-  // (`epoch`, a new one each time the frame is rebuilt), and whether it loaded.
-  const [shown, setShown] = useState<{ target: Target; epoch: number; loaded: boolean } | null>(() =>
-    want ? { target: want, epoch: 0, loaded: false } : null,
-  );
+  const [shown, setShown] = useState<Shown | null>(() => (want ? { target: want, epoch: 0, first: want.src, nav: 0, loaded: false } : null));
   const shownKey = shown ? `${shown.target.src}@${shown.target.rev}` : null;
   const wantRef = useRef(want);
   wantRef.current = want;
+  const frameRef = useRef<HTMLIFrameElement>(null);
 
+  const rebuild = (cur: Shown | null, next: Target): Shown => ({
+    target: next,
+    epoch: cur === null ? 0 : cur.epoch + 1,
+    first: next.src,
+    nav: 0,
+    loaded: false,
+  });
   const swap = (next: Target) =>
-    setShown((cur) => {
-      const reuse = cur !== null && cur.loaded && cur.target.src !== next.src;
-      return { target: next, epoch: cur === null ? 0 : reuse ? cur.epoch : cur.epoch + 1, loaded: false };
-    });
+    setShown((cur) =>
+      cur !== null && cur.loaded && cur.target.src !== next.src ? { ...cur, target: next, nav: cur.nav + 1, loaded: false } : rebuild(cur, next),
+    );
+
+  // A reused frame's next document, requested in the commit that asked for
+  // it; a frame with no document to replace is built again for it.
+  const epoch = shown?.epoch;
+  const nav = shown?.nav ?? 0;
+  useLayoutEffect(() => {
+    if (nav === 0 || !shown) return;
+    const f = frameRef.current;
+    if (!f || !replaceFrameDocument(f, shown.target.src)) setShown((cur) => (cur === shown ? rebuild(cur, cur.target) : cur));
+    // One request per replacement: `shown` is that replacement's.
+  }, [epoch, nav]);
   // A frame with no message loaded takes the next document in this commit.
   // One showing a message keeps it, hidden from this render on, until the
   // animation frame that paints the cursor's move (`bodyPace` waits for it),
@@ -188,8 +214,9 @@ export function ReaderBody({ htmlUrl, bodyRev = 0, subject, label = "Message bod
       {visible ? null : bodyLoading}
       <iframe
         key={shown.epoch}
+        ref={frameRef}
         data-slot="reader-frame"
-        src={shown.target.src}
+        src={shown.first}
         sandbox={READER_SANDBOX}
         referrerPolicy="no-referrer"
         title={title}

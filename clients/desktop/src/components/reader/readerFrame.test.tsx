@@ -1,12 +1,75 @@
 // One reader frame reused from message to message, carrying nothing of one
 // message into the next: its sandbox and attributes as they were, the last
-// message hidden until the next one loaded, and the reader back at the top.
+// message hidden until the next one loaded, the reader back at the top, and
+// no history entry a Back could take the frame to an earlier message by.
 
 import { act, fireEvent, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FRAME_FALLBACK_MS } from "@/app/readerPace";
 import { renderApp, shellReady } from "@/test/render";
 import { frame, press, reader, scroller, selectedRow } from "@/test/reader";
+
+// jsdom navigates no frame by `location.replace` and keeps no frame history,
+// so the replacements are recorded here: what a browser would have loaded.
+const replaced = vi.hoisted(() => [] as { frame: HTMLIFrameElement; src: string }[]);
+vi.mock("@/components/reader/frameNav", () => ({
+  replaceFrameDocument: (frame: HTMLIFrameElement, src: string) => {
+    replaced.push({ frame, src });
+    return true;
+  },
+}));
+beforeEach(() => {
+  replaced.length = 0;
+});
+
+/** The document a frame was last told to load: its last replacement, else its `src`. */
+function doc(f: HTMLIFrameElement): string | null {
+  const mine = replaced.filter((r) => r.frame === f);
+  const last = mine[mine.length - 1];
+  return last ? last.src : f.getAttribute("src");
+}
+
+describe("the reader frame's history", () => {
+  it("replaces the reused frame's document on each move, so a move adds no history entry", async () => {
+    const { user } = renderApp();
+    await shellReady();
+    const entries = window.history.length;
+    await press(user, "j");
+    const f = frame()!;
+    const first = f.getAttribute("src");
+    fireEvent.load(f);
+    const docs: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const label = await press(user, "j");
+      await waitFor(() => expect(doc(f)).not.toBe(docs.length > 0 ? docs[docs.length - 1] : first));
+      expect(frame()).toBe(f);
+      expect(f.getAttribute("title")).toBe(`Message body: ${label}`);
+      docs.push(doc(f)!);
+      fireEvent.load(f);
+    }
+    // The `src` a navigation would push an entry for is never set again.
+    expect(f.getAttribute("src")).toBe(first);
+    expect(replaced).toEqual(docs.map((src) => ({ frame: f, src })));
+    expect(new Set([first, ...docs]).size).toBe(4);
+    expect(window.history.length).toBe(entries);
+  });
+
+  it("takes the frame back to the first message's document when the cursor returns to it", async () => {
+    const { user } = renderApp();
+    await shellReady();
+    await press(user, "j");
+    const f = frame()!;
+    const first = f.getAttribute("src")!;
+    fireEvent.load(f);
+    await press(user, "j");
+    await waitFor(() => expect(doc(f)).not.toBe(first));
+    fireEvent.load(f);
+    await press(user, "k");
+    await waitFor(() => expect(doc(f)).toBe(first));
+    expect(frame()).toBe(f);
+    expect(replaced[replaced.length - 1]?.src).toBe(first);
+  });
+});
 
 describe("the reader frame across messages", () => {
   it("is the same frame for the next message, hidden until that message loaded, its sandbox unchanged", async () => {
@@ -20,8 +83,8 @@ describe("the reader frame across messages", () => {
     const label = await press(user, "j");
     const next = frame()!;
     expect(next).toBe(first);
-    await waitFor(() => expect(next.getAttribute("src")).not.toBe(firstSrc));
-    expect(next.getAttribute("src")).toMatch(/^mpmsg:\/\/localhost\/work\/\d+$/);
+    await waitFor(() => expect(doc(next)).not.toBe(firstSrc));
+    expect(doc(next)).toMatch(/^mpmsg:\/\/localhost\/work\/\d+$/);
     expect(next.getAttribute("title")).toBe(`Message body: ${label}`);
     expect(next.getAttribute("sandbox")).toBe("allow-popups allow-scripts");
     expect(next.getAttribute("referrerpolicy")).toBe("no-referrer");
@@ -50,7 +113,7 @@ describe("the reader frame across messages", () => {
     await shellReady();
     await press(user, "j");
     fireEvent.load(frame()!);
-    const before = frame()!.getAttribute("src");
+    const before = doc(frame()!);
     const row = selectedRow();
     // The pause press() leaves read the next row ahead, so the move needs no read.
     const frames: FrameRequestCallback[] = [];
@@ -69,16 +132,16 @@ describe("the reader frame across messages", () => {
         await new Promise((r) => setTimeout(r, 0));
       });
       expect(selectedRow()).not.toBe(row);
-      expect(frame()!.getAttribute("src")).toBe(before);
+      expect(doc(frame()!)).toBe(before);
       // Read inside the frame's callbacks, before anything else runs: the
       // navigation must be requested before that frame paints.
       let inFrame: string | null = null;
       act(() => {
         for (const cb of frames.splice(0)) cb(performance.now());
-        inFrame = frame()!.getAttribute("src");
+        inFrame = doc(frame()!);
       });
       expect(inFrame).not.toBe(before);
-      expect(frame()!.getAttribute("src")).toBe(inFrame);
+      expect(doc(frame()!)).toBe(inFrame);
     } finally {
       timers.mockRestore();
       raf.mockRestore();
