@@ -156,6 +156,12 @@ pub const METHOD_MESSAGE_LIST_WINDOW: &str = "message.list_window";
 /// it, then `before` to what is left.
 pub const LIST_WINDOW_MAX_ROWS: u32 = 1000;
 
+/// `ord[0]` of a row stored without a stamp, `-2^53`: below every stamp
+/// the daemon writes (no parsed date reaches it) and the lowest integer a
+/// double holds with its neighbours, so a JavaScript client sends it back
+/// as it came.
+pub const ORD_UNDATED: i64 = -(1 << 53);
+
 /// One row of a `message.list_window` answer: the fields a list draws, its
 /// selector key and its place in the order.
 ///
@@ -196,9 +202,10 @@ pub struct ListRow {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub note: Option<crate::note::NoteState>,
     /// The row's place in the order, `[date, id]`: the integer stamp the
-    /// mailbox sorts by (the lowest 64-bit integer for a row stored without
-    /// one) and the row id. A row is above another when its `ord` is the
-    /// greater pair, compared member by member.
+    /// mailbox sorts by ([`ORD_UNDATED`] for a row stored without one) and
+    /// the row id. A row is above another when its `ord` is the greater pair,
+    /// compared member by member. Both members are integers a double holds
+    /// exactly, so a JavaScript client sends them back unchanged.
     pub ord: [i64; 2],
     /// The `Subject:` header, `""` when the message carried none.
     #[serde(default)]
@@ -1485,13 +1492,13 @@ mod tests {
             is_invite: false,
             key: "x%2Fy@example.com/12".into(),
             note: None,
-            ord: [i64::MIN, 7],
+            ord: [ORD_UNDATED, 7],
             subject: String::new(),
             to: String::new(),
             uid: 12,
         };
         let value = serde_json::to_value(&row).unwrap();
-        assert_eq!(value["ord"], serde_json::json!([i64::MIN, 7]));
+        assert_eq!(value["ord"], serde_json::json!([ORD_UNDATED, 7]));
         assert!(value.get("note").is_none());
         assert_eq!(serde_json::from_value::<ListRow>(value).unwrap(), row);
     }

@@ -1326,7 +1326,7 @@ There is no `filtered_total` yet: the answer windows the whole mailbox, and `tot
 A row is `mp_protocol::listing::ListRow`: `message.list`'s row without `message_id`, `cc`, `reply_to`, `bcc` and `selector`, which only a reading pane shows, and with `key` and `ord`.
 `key` is the last segment of the row's selector, already percent-encoded, with the `/<uid>` of a row whose mailbox holds a twin under the same `Message-ID` (PERSO-244).
 The row's selector is the answer's `selector_prefix` followed by its `key`; a client joins the two daemon-issued parts and nothing else, and still never builds a selector from a `Message-ID` of its own.
-`ord` is the row's place in the order, `[date, id]`: the integer stamp the mailbox sorts by, or `-9223372036854775808` for a row stored without one, and the row id.
+`ord` is the row's place in the order, `[date, id]`: the integer stamp the mailbox sorts by, or `-9007199254740992` (`-2^53`) for a row stored without one, and the row id.
 A row is above another when its `ord` is the greater pair, compared member by member; `date_sort` is the text to show and not the order, since a leap-second date sorts below the `:59` of the same minute although its text is the greater.
 `note` is as `message.list`'s.
 

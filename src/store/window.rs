@@ -7,10 +7,13 @@
 //! `date_sort DESC, id DESC`, which is the `messages_list` index's own order.
 //! Each row's place in it is its [`ListKey`], `(date_sort, id)`, with the
 //! `NULL` of a row written without a `date_sort` read as [`UNDATED`]: SQLite
-//! sorts `NULL` below every integer, so `i64::MIN` keeps the key's order the
-//! listing's. Ingest stamps every row it writes (`0` for a `Date:` it cannot
+//! sorts `NULL` below every integer, and `-2^53` is below every stamp ingest
+//! writes (a parsed date's unix time is above `-2^43`), so it keeps the key's
+//! order the listing's while staying an integer a JavaScript client holds
+//! exactly. Ingest stamps every row it writes (`0` for a `Date:` it cannot
 //! parse), so an undated row is a legacy one, but a window must still list it
-//! where the listing does.
+//! where the listing does. A gap below [`BOTTOM`], which only a hand-made
+//! cursor or `ord` names, is the bottom.
 //!
 //! ## Gaps
 //!
@@ -33,14 +36,15 @@
 //! the dated ones. All statements of one window read one snapshot.
 
 use anyhow::{Context, Result};
+use mp_protocol::listing::ORD_UNDATED;
 use rusqlite::{OptionalExtension, ToSql};
 
 use super::read::{listing_select, row_from_sql, DatedRow, MAILBOX_TOTAL_SQL};
 use super::Store;
 
 /// The key of a row stored without a `date_sort`, which sorts below every
-/// dated row.
-pub const UNDATED: i64 = i64::MIN;
+/// dated row: the protocol's [`ORD_UNDATED`].
+pub const UNDATED: i64 = ORD_UNDATED;
 
 /// A row's place in the listing order: `(date_sort, id)`, compared as a pair,
 /// greater meaning nearer the top.
@@ -159,6 +163,7 @@ pub fn list_window(
         },
         Anchor::Date(stamp) => ((stamp, i64::MAX), None),
     };
+    let gap = gap.max(BOTTOM);
 
     let mut rows = read.above(gap, before)?;
     rows.reverse();
@@ -733,7 +738,18 @@ mod tests {
     fn list_window_takes_any_gap_without_panicking() {
         let fx = fixture();
         mixed(&fx);
-        let extremes = [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
+        let extremes = [
+            i64::MIN,
+            i64::MIN + 1,
+            UNDATED - 1,
+            UNDATED,
+            UNDATED + 1,
+            -1,
+            0,
+            1,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
         for date in extremes {
             for id in extremes {
                 let page = window(&fx, Anchor::Gap((date, id)), 3, 3);

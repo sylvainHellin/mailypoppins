@@ -33,6 +33,7 @@ use tempfile::TempDir;
 use mp_client::{ClientError, ClientInfo, ClientKind, Connection, Identity};
 use mp_protocol::listing::{
     ListRow, MessageListRow, MessageListWindow, MessageListing, METHOD_MESSAGE_LIST_WINDOW,
+    ORD_UNDATED,
 };
 
 use mailypoppins::ingest::{ingest_message, IngestInput};
@@ -600,6 +601,101 @@ fn list_window_an_anchored_row_keeps_its_place_after_an_insert_above() {
             "an old cursor still names its gap"
         );
         assert_eq!(below_again.position, below.position + 1);
+    });
+}
+
+/// How `JSON.stringify` spells an integer a JavaScript client holds as a
+/// double: the shortest digits that read back as the same double, without
+/// an exponent below `1e21`. Rust's float `Display` spells it the same way.
+fn javascript_spelling(n: i64) -> String {
+    format!("{}", n as f64)
+}
+
+/// Every number in `value` is an integer a double holds exactly, so a
+/// JavaScript client reads it unchanged.
+fn assert_exact_in_a_double(value: &Value, path: &str) {
+    const EXACT: u64 = 1 << 53;
+    match value {
+        Value::Number(n) => {
+            let exact = n
+                .as_i64()
+                .map(i64::unsigned_abs)
+                .or_else(|| n.as_u64())
+                .is_some_and(|n| n <= EXACT);
+            assert!(exact, "{path} is {n}, which a double does not hold");
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                assert_exact_in_a_double(item, &format!("{path}[{i}]"));
+            }
+        }
+        Value::Object(members) => {
+            for (key, member) in members {
+                assert_exact_in_a_double(member, &format!("{path}.{key}"));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A JavaScript client holds every number as a double and sends it back as
+/// `JSON.stringify` spells it: every number of an answer is one a double
+/// holds exactly, and the `ord` of each bottom row (an unparsable date, a
+/// date before 1970, a row stored without a stamp) and the cursors read back
+/// to the same place.
+#[test]
+fn list_window_ord_and_cursors_survive_a_javascript_round_trip() {
+    let slice = Slice::start();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    runtime.block_on(async {
+        let mut conn = slice.connect().await;
+        let top = window(&mut conn, json!({"anchor": {"edge": "start"}, "after": 3})).await;
+        let bottom = window(&mut conn, json!({"anchor": {"edge": "end"}, "before": 3})).await;
+        let total = bottom.total;
+        assert_eq!(
+            bottom.rows[2].ord[0], ORD_UNDATED,
+            "the row stored without a stamp"
+        );
+
+        // No row holds this id, so the window opens where the ord says.
+        let missing = javascript_spelling((1 << 53) - 1);
+        for (i, row) in bottom.rows.iter().enumerate() {
+            let raw = format!(
+                r#"{{"account":"{}","mailbox":"inbox","anchor":{{"id":{missing},"ord":[{},{}]}},"before":1,"after":1}}"#,
+                fixture::ACCOUNT,
+                javascript_spelling(row.ord[0]),
+                javascript_spelling(row.ord[1]),
+            );
+            let params: Value = serde_json::from_str(&raw).expect("the request parses");
+            let page = window(&mut conn, params).await;
+            let at = total - 3 + i as u64;
+            assert_eq!(page.anchor_index, 1, "{raw}");
+            assert_eq!(page.rows[1].id, row.id, "{raw}");
+            assert_eq!(page.position, at - 1, "{raw}");
+        }
+
+        for page in [&top, &bottom] {
+            for (side, cursor) in [("after", &page.after_cursor), ("before", &page.before_cursor)] {
+                let spelled = serde_json::to_string(cursor).unwrap();
+                let raw = format!(
+                    r#"{{"account":"{}","mailbox":"inbox","anchor":{{"{side}":{spelled}}},"before":2,"after":2}}"#,
+                    fixture::ACCOUNT,
+                );
+                let params: Value = serde_json::from_str(&raw).expect("the request parses");
+                let read_back = window(&mut conn, params).await;
+                let direct = window(
+                    &mut conn,
+                    json!({"anchor": {side: cursor}, "before": 2, "after": 2}),
+                )
+                .await;
+                assert_eq!(ids(&read_back.rows), ids(&direct.rows), "{raw}");
+                assert_eq!(read_back.position, direct.position, "{raw}");
+            }
+        }
+
+        for page in [&top, &bottom] {
+            assert_exact_in_a_double(&serde_json::to_value(page).unwrap(), "answer");
+        }
     });
 }
 
