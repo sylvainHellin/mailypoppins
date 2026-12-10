@@ -1,7 +1,7 @@
 // The adaptive layout: wide (sidebar + list + reader), medium (icon rail +
 // list + reader), narrow (one view at a time).
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { LIST_WIDTH_MAX, LIST_WIDTH_MIN, READER_MIN, type Layout } from "@/app/state";
 
 export const WIDE_MIN = 1100;
@@ -51,21 +51,46 @@ export function listWidthFor(stored: number, paneWidth: number): { width: number
   return { width: Math.max(LIST_WIDTH_MIN, Math.min(stored, max)), max };
 }
 
+/** The width of an element's content box, as a ResizeObserver reports it. */
+function contentWidth(el: HTMLElement): number {
+  const cs = getComputedStyle(el);
+  const px = (v: string) => parseFloat(v) || 0;
+  const edges = px(cs.paddingLeft) + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth);
+  return Math.round(el.getBoundingClientRect().width - edges);
+}
+
 /**
- * A callback ref and the width a ResizeObserver last reported for its
- * element, 0 until then; a remounted element is observed again.
+ * A callback ref and its element's width: measured by the ref when the
+ * element mounts, then as a ResizeObserver reports a change; 0 without an
+ * element, and a remounted element is measured and observed again. Waiting
+ * for the observer's first report would render the owner once more, in an
+ * update React does not gather with the store's, which renders at once
+ * (app/store.tsx); a report of the width already shown renders nothing.
  */
 export function useWidth(): [(el: HTMLElement | null) => void, number] {
   const [el, setEl] = useState<HTMLElement | null>(null);
   const [width, setWidth] = useState(0);
+  const shown = useRef(0);
+  const show = useCallback((w: number) => {
+    if (w === shown.current) return;
+    shown.current = w;
+    setWidth(w);
+  }, []);
+  const ref = useCallback(
+    (node: HTMLElement | null) => {
+      setEl(node);
+      if (node) show(contentWidth(node));
+    },
+    [show],
+  );
   useEffect(() => {
     if (!el || typeof ResizeObserver !== "function") return;
     const ro = new ResizeObserver((entries) => {
       const w = entries[entries.length - 1]?.contentRect.width;
-      if (w !== undefined) setWidth(Math.round(w));
+      if (w !== undefined) show(Math.round(w));
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [el]);
-  return [setEl, width];
+  }, [el, show]);
+  return [ref, width];
 }

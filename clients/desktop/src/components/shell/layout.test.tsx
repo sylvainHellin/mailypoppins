@@ -1,6 +1,6 @@
-import { act, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { layoutFor, listWidthFor } from "@/app/layout";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { layoutFor, listWidthFor, useWidth } from "@/app/layout";
 import { READER_MIN } from "@/app/state";
 import { renderApp, shellReady } from "@/test/render";
 import { emitMenu } from "@/test/tauri-mock";
@@ -129,6 +129,33 @@ describe("the adaptive layout", () => {
     expect(listWidthFor(720, 850)).toEqual({ width: 530, max: 530 });
     expect(listWidthFor(400, 850)).toEqual({ width: 400, max: 530 });
     expect(listWidthFor(720, 400)).toEqual({ width: 260, max: 260 });
+  });
+
+  it("measures the pane row when it mounts, before its observer reports", () => {
+    const Real = globalThis.ResizeObserver;
+    // An observer that never reports: what the row shows is what the mount measured.
+    class Silent {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = Silent as unknown as typeof ResizeObserver;
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 850.4 } as DOMRect);
+    try {
+      function Row() {
+        const [ref, width] = useWidth();
+        return (
+          <div ref={ref} data-testid="row">
+            {width}
+          </div>
+        );
+      }
+      render(<Row />);
+      expect(screen.getByTestId("row")).toHaveTextContent("850");
+    } finally {
+      rect.mockRestore();
+      globalThis.ResizeObserver = Real;
+    }
   });
 
   it("medium: a persisted 720 px list leaves the reader its minimum", async () => {
