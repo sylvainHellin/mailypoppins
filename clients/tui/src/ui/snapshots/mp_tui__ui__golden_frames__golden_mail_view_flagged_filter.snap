@@ -15,11 +15,11 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 09 |│                                        │ │                                                                           │
 10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
 11 |
-12 |╭  Inbox (flagged)  ───────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
+12 |╭  Inbox (flagged)  2 unread ──────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│    DATE       SUBJECT                  │ │ Danke, sieht gut aus.                                                     │
-15 |│    2026-07-27  Re: Statusbericht KW…  │ │                                                                           │
-16 |│    2026-07-24  Wochenrückblick: seh…  │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
+14 |│▎  Anna Weber <an… Re: Sta…        Mon │ │ Danke, sieht gut aus.                                                     │
+15 |│   TUM Newsletter… Wochenr…     24 Jul │ │                                                                           │
+16 |│                                        │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
 17 |│                                        │ │                                                                           │
 18 |│                                        │ │                                                                           │
 19 |│                                        │ │                                                                           │
@@ -31,7 +31,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 25 |│                                        │ │                                                                           │
 26 |│                                        │ │                                                                           │
 27 |│                                        │ │                                                                           │
-28 |╰────────────────────────────────────────╯ │                                                                           │
+28 |╰─────────────────────────────────── 1/2 ╯ │                                                                           │
 29 |                                           │                                                                           │
 30 |╭ Activity ──────────────────────────────╮ │                                                                           │
 31 |│                                        │ │                                                                           │
@@ -49,7 +49,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 05 |bold@45..50
 06 |bold@45..52
 07 |bold@45..52
-12 |bold@3..20
-15 |bg:surface+fg:selection+bold@2..40
+12 |bold@3..20 bold@22..23
+14 |bg:surface@1..41
 16 |bg:surface+fg:selection@73..79
 39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

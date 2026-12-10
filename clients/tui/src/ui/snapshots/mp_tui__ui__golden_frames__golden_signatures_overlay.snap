@@ -15,14 +15,14 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 09 |│                                        │ │                                                                           │
 10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
 11 |
-12 |╭  Inbox  ─────────────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
+12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│    DATE       SUBJECT                  │ │ Bauprojekt Ubergabe                                                       │
-15 |│   2026-07-28 󰃭  Einladung: Baustel…  │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
-16 |│    2026-07-27 Re: Statu╭ Signatures ────────────────────────────────────────────────────────╮                        │
-17 |│   2026-07-26  Scan 20│Default: work                                                       │                        │
-18 |│    2026-07-24 Wochenrüc│  casual                                                            │                        │
-19 |│    2026-07-21  Rechnun│★ work                                                              │change (no Graph in     │
+14 |│▎ Planung Muller… Einla… 󰃭        Tue │ │ Bauprojekt Ubergabe                                                       │
+15 |│   Anna Weber <an… Re: Statu…       Mon │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
+16 |│  scanner@exampl… Scan ╭ Signatures ────────────────────────────────────────────────────────╮                        │
+17 |│   TUM Newsletter… Woche│Default: work                                                       │                        │
+18 |│   buchhaltung@ex… Rechn│  casual                                                            │                        │
+19 |│                        │★ work                                                              │change (no Graph in     │
 20 |│                        │  work-external                                                     │                        │
 21 |│                        │                                                                    │                        │
 22 |│                        │j/k nav  Enter default  e edit  n new  r rename  d delete  Esc close│────────────────────────╯
@@ -31,7 +31,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 25 |│                                        │ │                                                                           │
 26 |│                                        │ │ Hallo Sylvain,                                                            │
 27 |│                                        │ │                                                                           │
-28 |╰────────────────────────────────────────╯ │ anbei der Plan für die Übergabe.                                          │
+28 |╰─────────────────────────────────── 1/5 ╯ │ anbei der Plan für die Übergabe.                                          │
 29 |                                           │                                                                           │
 30 |╭ Activity ──────────────────────────────╮ │ │ Bitte bis Freitag bestätigen.                                           │
 31 |│                                        │ │                                                                           │
@@ -50,8 +50,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |bold@45..52
 07 |bold@45..52
 08 |bold@45..54
-12 |bold@3..10
-14 |bold@45..64
-15 |bg:surface+fg:selection+bold@2..40 bold@45..51
-17 |bold@2..25
+12 |bold@3..10 bold@12..13
+14 |bg:surface@1..4 bg:surface+bold@4..19 bg:surface@19..41 bold@45..64
+15 |bold@45..51
+16 |bold@4..19
 19 |bg:surface@26..32

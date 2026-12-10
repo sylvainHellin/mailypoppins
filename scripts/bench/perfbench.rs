@@ -2388,7 +2388,7 @@ mod tui {
             std::thread::spawn(move || {
                 let credentials = queries::account_credentials(&handle, &name).ok();
                 let counts = queries::mailbox_counts_once_open(&handle, &name, &mailboxes)
-                    .unwrap_or_else(|_| vec![0; mailboxes.len()]);
+                    .unwrap_or_else(|_| queries::MailboxCounts::zero(mailboxes.len()));
                 let _ = tx.send(BgResult::AccountOpened {
                     account_index: i,
                     counts,

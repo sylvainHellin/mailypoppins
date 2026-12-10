@@ -5,14 +5,14 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                           2 
 01 |
-02 |╭  Inbox  ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+02 |╭  Inbox  2 unread ──────────────────────────────────────────────────────────────────────────────────────────────────╮
 03 |│                                                                                                                      │
-04 |│    DATE       CONTACT         SUBJECT                                                                                │
-05 |│   2026-07-28 Planung Muller… 󰃭  Einladung: Baustellenübergabe — 会 議  ✓                                             │
-06 |│    2026-07-27 Anna Weber <an… Re: Statusbericht KW31                                                                 │
-07 |│   2026-07-26 scanner@exampl…  Scan 2026-07-26 (3 Seiten)                                                           │
-08 |│    2026-07-24 TUM Newsletter… Wochenrückblick: sehr langer Betreff der garantiert abgeschnitten wird                 │
-09 |│    2026-07-21 buchhaltung@ex…  Rechnung 2026-0714                                                                   │
+04 |│▎ Planung Muller <p… Einladung: Baustellenübergabe — 会 議  ✓                                            󰃭        Tue │
+05 |│   Anna Weber <anna.… Re: Statusbericht KW31                                                                      Mon │
+06 |│  scanner@example.n… Scan 2026-07-26 (3 Seiten)                                                                 Sun │
+07 |│   TUM Newsletter <n… Wochenrückblick: sehr langer Betreff der garantiert abgeschnitten wird                   24 Jul │
+08 |│   buchhaltung@examp… Rechnung 2026-0714                                                                      21 Jul │
+09 |│                                                                                                                      │
 10 |│                                                                                                                      │
 11 |│                                                                                                                      │
 12 |│                                                                                                                      │
@@ -40,12 +40,12 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 34 |│                                                                                                                      │
 35 |│                                                                                                                      │
 36 |│                                                                                                                      │
-37 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+37 |╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────── 1/5 ╯
 38 |
 39 |  MAIL ZOOM   󰅲 Inbox   1/5          j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@115..118
-02 |bold@3..10
-05 |bg:surface+fg:selection+bold@2..69 bg:surface+fg:selection+bold@70..71 bg:surface+fg:selection+bold@72..118
-07 |bold@2..118
+02 |bold@3..10 bold@12..13
+04 |bg:surface@1..4 bg:surface+bold@4..22 bg:surface@22..56 bg:surface@57..58 bg:surface@59..119
+06 |bold@4..22
 39 |bold@2..13 bold@43..46 bold@57..58 bold@67..72 bold@84..89 bold@96..97 bold@108..113

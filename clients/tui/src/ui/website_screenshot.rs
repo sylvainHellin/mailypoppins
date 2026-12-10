@@ -331,6 +331,9 @@ fn website_screenshot_html() {
         cols.parse()
             .expect("MP_TUI_SCREENSHOT_COLS is a column count")
     });
+    // The evening of the demo's latest mail, so its list reads times,
+    // `Yesterday` and weekdays (PERSO-429).
+    let _now = crate::app::test_clock::PinnedNow::set("2026-11-30T16:00:00Z".parse().unwrap());
     let mut app = frame_app();
     let buffer = render_buffer(&mut app, width, HEIGHT);
     std::fs::write(&out, html(&buffer, &fonts)).expect("the page is written");

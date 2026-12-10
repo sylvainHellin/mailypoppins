@@ -15,14 +15,14 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 09 |│                                        │ │                                                                           │
 10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
 11 |
-12 |╭  Inbox  ─────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
+12 |╭  Inbox  2 unread ────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│       DATE       SUBJECT               │ │ Danke, sieht gut aus.                                                     │
-15 |│ 󰄴    2026-07-28 󰃭  Einladung: Baus…  │ │                                                                           │
-16 |│ 󰄱     2026-07-27 Re: Statusbericht K…  │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
-17 |│ 󰄴    2026-07-26  Scan 2026-07-26 (…  │ │                                                                           │
-18 |│ 󰄱     2026-07-24 Wochenrückblick: se…  │ │                                                                           │
-19 |│ 󰄱     2026-07-21  Rechnung 2026-0714  │ │                                                                           │
+14 |│ 󰄴 Planung Muller… Einla… 󰃭        Tue │ │ Danke, sieht gut aus.                                                     │
+15 |│▎󰄱 Anna Weber <an… Re: Statu…       Mon │ │                                                                           │
+16 |│ 󰄴 scanner@exampl… Scan 20…        Sun │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
+17 |│ 󰄱 TUM Newsletter… Wochenrüc…    24 Jul │ │                                                                           │
+18 |│ 󰄱 buchhaltung@ex… Rechnun…     21 Jul │ │                                                                           │
+19 |│                                        │ │                                                                           │
 20 |│                                        │ │                                                                           │
 21 |│                                        │ │                                                                           │
 22 |│                                        │ │                                                                           │
@@ -31,7 +31,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 25 |│                                        │ │                                                                           │
 26 |│                                        │ │                                                                           │
 27 |│                                        │ │                                                                           │
-28 |╰────────────────────────────────────────╯ │                                                                           │
+28 |╰─────────────────────────────────── 2/5 ╯ │                                                                           │
 29 |                                           │                                                                           │
 30 |╭ Activity ──────────────────────────────╮ │                                                                           │
 31 |│                                        │ │                                                                           │
@@ -49,8 +49,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 05 |bold@45..50
 06 |bold@45..52
 07 |bold@45..52
-12 |bold@3..10
-15 |fg:selection+bold@2..5 bold@5..6 fg:selection+bold@6..40
-16 |bg:surface+fg:selection+bold@2..40 bg:surface+fg:selection@73..79
-17 |fg:selection+bold@2..5 bold@5..6 fg:selection+bold@6..40
+12 |bold@3..10 bold@12..13
+14 |fg:selection@2..3 fg:selection+bold@4..19 fg:selection@20..26
+15 |bg:surface@1..41
+16 |fg:selection@2..3 fg:selection+bold@4..19 fg:selection@20..28 bg:surface+fg:selection@73..79
 39 |bold@2..14 bold@43..46 bold@57..58 bold@67..72 bold@84..89 bold@96..97 bold@108..113

@@ -15,14 +15,14 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 09 |│                                                      │ │                                                                                                     │
 10 |╰──────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────╯
 11 |
-12 |╭  Inbox  ──────────────────────────────────────╭ Command palette ─────────────────────────────────────────╮─────────────────────────────────────────────────╮
+12 |╭  Inbox  2 unread ─────────────────────────────╭ Command palette ─────────────────────────────────────────╮─────────────────────────────────────────────────╮
 13 |│                                                 │> █                                                       │                                                 │
-14 |│    DATE       CONTACT         SUBJECT           │Quit                                                      │                                                 │
-15 |│   2026-07-28 Planung Muller… 󰃭  Einladung: Bau│Cycle focus forward                                       │0:00+02:00                                       │
-16 |│    2026-07-27 Anna Weber <an… Re: Statusbericht │Cycle focus backward                                      │                                                 │
-17 |│   2026-07-26 scanner@exampl…  Scan 2026-07-26 │Toggle this help                                          │                                                 │
-18 |│    2026-07-24 TUM Newsletter… Wochenrückblick: s│Zoom / unzoom the focused pane                            │                                                 │
-19 |│    2026-07-21 buchhaltung@ex…  Rechnung 2026-07│Toggle activity log                                       │hange (no Graph in v1). Press V to respond.      │
+14 |│▎ Planung Muller <p… Einladung: Baust… 󰃭       │Quit                                                      │                                                 │
+15 |│   Anna Weber <anna.… Re: Statusbericht KW…      │Cycle focus forward                                       │0:00+02:00                                       │
+16 |│  scanner@example.n… Scan 2026-07-26 (3…       │Cycle focus backward                                      │                                                 │
+17 |│   TUM Newsletter <n… Wochenrückblick: seh…    24│Toggle this help                                          │                                                 │
+18 |│   buchhaltung@examp… Rechnung 2026-0714      21│Zoom / unzoom the focused pane                            │                                                 │
+19 |│                                                 │Toggle activity log                                       │hange (no Graph in v1). Press V to respond.      │
 20 |│                                                 │Calendar reminders (snooze, dismiss, open)                │                                                 │
 21 |│                                                 │Send current draft (approve + send)                       │─────────────────────────────────────────────────╯
 22 |│                                                 │Notes for the agent (every account)                       │
@@ -35,7 +35,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 29 |│                                                 │Go to mailbox (fuzzy picker)                              │                                                 │
 30 |│                                                 │type filter  ↑/↓ nav  Enter run  Esc cancel               │                                                 │
 31 |│                                                 ╰──────────────────────────────────────────────────────────╯                                                 │
-32 |╰──────────────────────────────────────────────────────╯ │                                                                                                     │
+32 |╰───────────────────────────────────────────────── 1/5 ╯ │                                                                                                     │
 33 |                                                         │                                                                                                     │
 34 |╭ Activity ────────────────────────────────────────────╮ │                                                                                                     │
 35 |│                                                      │ │                                                                                                     │
@@ -54,10 +54,9 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 06 |bold@59..66
 07 |bold@59..66
 08 |bold@59..68
-12 |bold@3..10
-14 |bg:surface@51..55
-15 |bg:surface+fg:selection+bold@2..50
-17 |bold@2..50
+12 |bold@3..10 bold@12..13
+14 |bg:surface@1..4 bg:surface+bold@4..22 bg:surface@22..50 bg:surface@51..55
+16 |bold@4..22
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..56 fg:border+bg:bg@57..59 fg:text_muted+bg:bg@59..66 fg:border+bg:bg@66..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
@@ -68,7 +67,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 08 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
 09 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
 10 |fg:border+bg:bg@0..56 fg:border+bg:bg@57..160
-12 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..110 fg:border+bg:bg@110..160
+12 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..12 fg:unread+bg:bg@12..13 fg:text_muted+bg:bg@13..20 fg:border_focused+bg:bg@20..110 fg:border+bg:bg@110..160
 13 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 14 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 15 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
@@ -88,7 +87,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 29 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 30 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 31 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..110 fg:border+bg:bg@159..160
-32 |fg:border_focused+bg:bg@0..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+32 |fg:border_focused+bg:bg@0..51 fg:text_faint+bg:bg@51..54 fg:border_focused+bg:bg@54..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
 33 |fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
 34 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..10 fg:border+bg:bg@10..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
 35 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160

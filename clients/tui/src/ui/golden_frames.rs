@@ -106,6 +106,10 @@ pub fn render_buffer(app: &mut App, width: u16, height: u16) -> Buffer {
     draw_only(app, width, height)
 }
 
+/// The instant a frame is drawn at when its test pinned none: a day after
+/// the fixtures' latest mail, so their dates read the same in any zone.
+pub const FRAME_NOW: &str = "2026-07-31T12:00:00Z";
+
 /// Draw one frame of `app` without the step before it, for a test that pins
 /// what the draw alone does.
 pub fn draw_only(app: &mut App, width: u16, height: u16) -> Buffer {
@@ -114,6 +118,11 @@ pub fn draw_only(app: &mut App, width: u16, height: u16) -> Buffer {
     // real one gets it from the resize handler), so it must match the backend.
     app.terminal_width = width;
     app.terminal_height = height;
+    // The list's dates read against now (PERSO-429): a frame holds one
+    // instant unless its test pinned its own.
+    let _now = crate::app::test_clock::pinned()
+        .is_none()
+        .then(|| crate::app::test_clock::PinnedNow::set(FRAME_NOW.parse().unwrap()));
 
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).unwrap();
@@ -478,6 +487,9 @@ pub fn invite_frontmatter() -> EventFrontmatter {
 /// still contributes its own bold run to the legend.
 pub fn mail_fixture() -> App {
     let mut app = App::default_for_tests();
+    // The list reads its dates in this zone (PERSO-429): fixed, so a frame
+    // reads the same on any machine.
+    app.calendar_view.zone = "Europe/Berlin".parse().unwrap();
 
     app.mailboxes = vec![
         mailbox("Inbox", "\u{f0172}", MailboxKind::Inbox),

@@ -15,14 +15,14 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 09 |│                                        │ │                                                                           │
 10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
 11 |
-12 |╭  Inbox  ─────────────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
+12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│    DATE       SUBJECT                  │ │ Bauprojekt Ubergabe                                                       │
-15 |│   2026-07-28 󰃭  Einladung:╭──────────────────────────────────────────────────────────╮3T10:30:00+02:00             │
-16 |│    2026-07-27 Re: Statusberi│Block sender                                     esc close│                             │
-17 |│   2026-07-26  Scan 2026-07│offers@shop.example  this address                         │                             │
-18 |│    2026-07-24 Wochenrückblic│@shop.example        everyone at this domain              │                             │
-19 |│    2026-07-21  Rechnung 202│                                                          │to Exchange (no Graph in     │
+14 |│▎ Planung Muller… Einla… 󰃭        Tue │ │ Bauprojekt Ubergabe                                                       │
+15 |│   Anna Weber <an… Re: Statu…╭──────────────────────────────────────────────────────────╮3T10:30:00+02:00             │
+16 |│  scanner@exampl… Scan 20… │Block sender                                     esc close│                             │
+17 |│   TUM Newsletter… Wochenrüc…│offers@shop.example  this address                         │                             │
+18 |│   buchhaltung@ex… Rechnun… │@shop.example        everyone at this domain              │                             │
+19 |│                             │                                                          │to Exchange (no Graph in     │
 20 |│                             │Its mail in every account's Inbox moves to Junk,          │                             │
 21 |│                             │now and as it arrives. Unblock it with s b.               │                             │
 22 |│                             │                                                          │─────────────────────────────╯
@@ -31,7 +31,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 25 |│                                        │ │                                                                           │
 26 |│                                        │ │ Hallo Sylvain,                                                            │
 27 |│                                        │ │                                                                           │
-28 |╰────────────────────────────────────────╯ │ anbei der Plan für die Übergabe.                                          │
+28 |╰─────────────────────────────────── 1/5 ╯ │ anbei der Plan für die Übergabe.                                          │
 29 |                                           │                                                                           │
 30 |╭ Activity ──────────────────────────────╮ │ │ Bitte bis Freitag bestätigen.                                           │
 31 |│                                        │ │                                                                           │
@@ -50,9 +50,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |bold@45..52
 07 |bold@45..52
 08 |bold@45..54
-12 |bold@3..10
-14 |bold@45..64
-15 |bg:surface+fg:selection+bold@2..30
-16 |bold@31..43 bold@79..89
-17 |bold@2..30
+12 |bold@3..10 bold@12..13
+14 |bg:surface@1..4 bg:surface+bold@4..19 bg:surface@19..41 bold@45..64
+16 |bold@4..19 bold@31..43 bold@79..89
 18 |bg:surface@31..50

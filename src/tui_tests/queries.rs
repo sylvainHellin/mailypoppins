@@ -482,9 +482,14 @@ fn daemon_backed_mailbox_counts_match_the_store_backed_ones() {
         ..Default::default()
     });
     let daemon = mailbox_counts(&fixture, ACCOUNT, &mailboxes).expect("the daemon counts");
-    assert_eq!(daemon, count_all_emails(ACCOUNT, &mailboxes));
+    assert_eq!(daemon.totals, count_all_emails(ACCOUNT, &mailboxes));
     assert_eq!(
-        daemon.len(),
+        daemon.totals.len(),
+        mailboxes.len(),
+        "index-aligned with the sidebar"
+    );
+    assert_eq!(
+        daemon.unread.len(),
         mailboxes.len(),
         "index-aligned with the sidebar"
     );

@@ -44,7 +44,8 @@ pub mod test_clock {
         static PINNED: Cell<Option<DateTime<Utc>>> = const { Cell::new(None) };
     }
 
-    pub(super) fn pinned() -> Option<DateTime<Utc>> {
+    /// The instant pinned on this thread, `None` while nothing holds one.
+    pub fn pinned() -> Option<DateTime<Utc>> {
         PINNED.with(Cell::get)
     }
 

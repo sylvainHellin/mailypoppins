@@ -1,14 +1,16 @@
+use chrono::{DateTime, Datelike, NaiveDateTime, Utc};
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
-use super::super::app::{App, EmailEntry, Focus, NotePrompt, NoteStage, TextInput};
+use super::super::app::{App, EmailEntry, Focus, NotePrompt, NoteStage, TextInput, Tz};
 use super::super::glyphs;
 use super::super::theme;
 use super::util::{display_width, truncate};
-use super::widgets::card;
+use super::widgets::card_titled;
 
 /// The glyph of a draft's server state, `None` for one that is not mirrored.
 fn draft_sync_glyph(state: mp_protocol::state::DraftSyncState) -> Option<&'static str> {
@@ -94,53 +96,6 @@ const OWN_SENDER: &str = "Me";
 /// which says more than [`OWN_SENDER`] about a message not sent yet.
 const DRAFT_SENDER: &str = "Draft";
 
-/// The contact cell of one row.
-///
-/// A flat row, and a conversation of one message, shows the mailbox's contact
-/// as it always did. A conversation of several shows its participants and the
-/// `(n)` count, the count kept whole and the names truncated before it. An
-/// expanded member shows its sender (PERSO-179), hung under its header
-/// (#0142), so the column holds a contact on every row and the member's
-/// mailbox goes to the subject cell, where the desktop puts its chip.
-fn contact_cell(app: &App, email: &EmailEntry, place: Place, width: usize) -> Cell<'static> {
-    if email.member_mailbox().is_some() {
-        let room = width.saturating_sub(display_width(place.branch()));
-        return Cell::from(Line::from(vec![
-            Span::raw(place.branch()),
-            Span::raw(truncate(member_sender(email), room)),
-        ]));
-    }
-    Cell::from(contact_text(app, email, width))
-}
-
-/// The contact text of a row that is not an expanded member.
-fn contact_text(app: &App, email: &EmailEntry, width: usize) -> String {
-    match email.header() {
-        Some(header) if header.count > 1 => {
-            let count = format!(" ({})", header.count);
-            let names = header.participants.join(", ");
-            let room = width.saturating_sub(display_width(&count));
-            format!("{}{count}", truncate(&names, room))
-        }
-        _ => truncate(email.display_contact(app.active_kind()), width),
-    }
-}
-
-/// The mailbox label of an expanded member: in the theme's `accent` colour
-/// when the member is the user's own message (PERSO-179), so the
-/// user's own messages stand apart from the others in a conversation, and in
-/// the row's own style otherwise. `accent` is the desktop's link ocean in the
-/// mailypoppins themes, the tint the desktop gives the same chip. On the
-/// cursor row the highlight style paints over it, as the desktop's chip takes
-/// the selection foreground there.
-fn member_label_span(label: String, own: bool) -> Span<'static> {
-    if own {
-        Span::styled(label, Style::default().fg(theme::active().accent))
-    } else {
-        Span::raw(label)
-    }
-}
-
 /// What an expanded member names as its sender (PERSO-179): [`DRAFT_SENDER`]
 /// for a draft, [`OWN_SENDER`] for the user's own, the sender's display name
 /// otherwise.
@@ -154,172 +109,334 @@ fn member_sender(email: &EmailEntry) -> &str {
     }
 }
 
-/// What the subject column of a row prints after its badges in the narrow
-/// layout, which has no contact column.
-///
-/// An expanded member prints its sender there (PERSO-179), after the mailbox
-/// label [`narrow_subject_prefix`] leads with: the header above it already
-/// prints the conversation's subject, and a member carries no subject of its
-/// own, so repeating it on every member told the rows apart by nothing but
-/// their mailbox.
-fn row_text(email: &EmailEntry) -> &str {
-    if email.member_mailbox().is_none() {
-        &email.subject
-    } else {
-        member_sender(email)
+/// The marker column at the head of a row: the unread dot, or the selection
+/// checkbox while a selection is on.
+const MARKER_W: u16 = 2;
+
+/// The sender column of a wide terminal (the cards design, PERSO-429).
+const SENDER_W: u16 = 18;
+
+/// The sender column of a terminal narrower than [`NARROW_TERMINAL`].
+const SENDER_W_NARROW: u16 = 16;
+
+/// The terminal width below which the sender column narrows.
+const NARROW_TERMINAL: u16 = 100;
+
+/// The date column, right-aligned at the end of the row: `09:12`,
+/// `Yesterday`, `Tue`, `3 Dec`, `3 Dec 24`.
+const DATE_W: u16 = 9;
+
+/// What the subject keeps before the sender column gives way to it.
+const SUBJECT_MIN: u16 = 10;
+
+/// Where the columns of a row start, in cells from the left edge of the
+/// card's content: the marker at 0, the sender, a gap, the subject, the state
+/// glyphs right before the date, the date at the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Columns {
+    sender_x: u16,
+    sender_w: u16,
+    subject_x: u16,
+    date_x: u16,
+}
+
+impl Columns {
+    /// The columns of a content `width` cells wide, the sender column
+    /// [`SENDER_W_NARROW`] on a narrow terminal and never so wide that the
+    /// subject keeps less than [`SUBJECT_MIN`].
+    fn new(width: u16, narrow: bool) -> Self {
+        let base = if narrow { SENDER_W_NARROW } else { SENDER_W };
+        let sender_w = base.min(width.saturating_sub(MARKER_W + 1 + SUBJECT_MIN + 1 + DATE_W));
+        Self {
+            sender_x: MARKER_W,
+            sender_w,
+            subject_x: MARKER_W + sender_w + 1,
+            date_x: width.saturating_sub(DATE_W),
+        }
     }
 }
 
-/// The lead of a row's subject in the narrow layout, which has no contact
-/// column: a member names its mailbox before its sender, and a conversation
-/// its count before the subject (#0142). `width` is the subject column's.
-fn narrow_subject_prefix(
+/// The date column of a row (PERSO-429): the time for today, `Yesterday`,
+/// the weekday within the week, the day and month within the year, the year
+/// after them before it, each in `zone` against `now`. `date_sort` is the
+/// sort key, UTC `%Y-%m-%dT%H:%M:%S`; `None` when it does not parse. A date
+/// after today takes the dated form.
+fn relative_date(date_sort: &str, now: DateTime<Utc>, zone: Tz) -> Option<String> {
+    let at = NaiveDateTime::parse_from_str(date_sort.get(..19)?, "%Y-%m-%dT%H:%M:%S")
+        .ok()?
+        .and_utc()
+        .with_timezone(&zone);
+    let day = at.date_naive();
+    let today = now.with_timezone(&zone).date_naive();
+    Some(match (today - day).num_days() {
+        0 => at.format("%H:%M").to_string(),
+        1 => "Yesterday".to_string(),
+        2..=6 => at.format("%a").to_string(),
+        _ if day.year() == today.year() => format!("{} {}", day.day(), at.format("%b")),
+        _ => format!("{} {}", day.day(), at.format("%b %y")),
+    })
+}
+
+/// The state glyphs of a row, in the order they stand before its date:
+/// invitation, answered, forwarded, note, flag, attachment, a draft in the
+/// conversation, the draft's server state. The flag takes the `flag` slot,
+/// the others `text_muted`; a parse-skipped draft (#0080) shows the warning
+/// glyph alone, in `error`.
+fn state_glyphs(email: &EmailEntry) -> Vec<Span<'static>> {
+    let theme = theme::active();
+    if email.skip.is_some() {
+        return vec![Span::styled(
+            glyphs::PARSE_SKIP.rich,
+            Style::default().fg(theme.error),
+        )];
+    }
+    let muted = Style::default().fg(theme.text_muted);
+    let flag = Style::default().fg(theme.flag);
+    [
+        email.is_invite.then_some((glyphs::INVITE.rich, muted)),
+        email.answered.then_some((glyphs::ANSWERED.rich, muted)),
+        email.forwarded.then_some((glyphs::FORWARDED.rich, muted)),
+        email.note.map(|state| (note_glyph(state).0, muted)),
+        email.flagged.then_some((glyphs::FLAG.rich, flag)),
+        email
+            .has_attachments
+            .then_some((glyphs::ATTACHMENT.rich, muted)),
+        email
+            .header()
+            .is_some_and(|h| h.has_draft)
+            .then_some((glyphs::DRAFTS.rich, muted)),
+        email
+            .draft_sync
+            .and_then(draft_sync_glyph)
+            .map(|glyph| (glyph, muted)),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(glyph, style)| Span::styled(glyph, style))
+    .collect()
+}
+
+/// What one row of the list draws, column by column, before the cursor
+/// decides its ground.
+struct RowSpec {
+    /// The unread dot, or the checkbox while a selection is on.
+    marker: Option<Span<'static>>,
+    /// The branch an expanded member hangs from, empty on other rows.
+    branch: &'static str,
+    sender: String,
+    sender_style: Style,
+    /// The ` 3` of a conversation of several, kept whole after the sender.
+    count: Option<String>,
+    /// The subject, or the mailbox of an expanded member.
+    subject: String,
+    subject_style: Style,
+    glyphs: Vec<Span<'static>>,
+    date: String,
+    unread: bool,
+    /// The `panel_bg` of an expanded conversation (PERSO-179), off the cursor.
+    tint: Option<Color>,
+}
+
+/// The [`RowSpec`] of `email`.
+///
+/// A flat row names its contact; a conversation of several its
+/// participants and its count, the count faint after them; an expanded
+/// member its sender on its branch (PERSO-179) and its mailbox in the
+/// subject column, in `accent` for the user's own message. An unread row
+/// carries the dot, its sender in bold and its subject and date in `text`; a
+/// read row its subject in `text_muted`. A toggle-selected row takes the
+/// `selection` foreground and a parse-skipped draft (#0080) `error`.
+fn row_spec(
     app: &App,
     email: &EmailEntry,
     place: Place,
-    width: usize,
-) -> Vec<Span<'static>> {
-    if let Some(mailbox) = email.member_mailbox() {
-        return member_lead(place, &app.mailbox_label(mailbox), email, width);
+    has_selection: bool,
+    now: DateTime<Utc>,
+    zone: Tz,
+) -> RowSpec {
+    let theme = theme::active();
+    let unread = !email.read;
+    let selected = has_selection && app.is_selected(email);
+    let marker = if has_selection {
+        Some(if selected {
+            Span::styled(
+                glyphs::CHECKBOX_CHECKED_OUTLINE.rich,
+                Style::default().fg(theme.selection),
+            )
+        } else {
+            Span::styled(
+                glyphs::CHECKBOX_BLANK.rich,
+                Style::default().fg(theme.text_faint),
+            )
+        })
+    } else {
+        unread.then(|| Span::styled(glyphs::UNREAD.rich, Style::default().fg(theme.signal)))
+    };
+    let over = |own: Color| {
+        if email.skip.is_some() {
+            theme.error
+        } else if selected {
+            theme.selection
+        } else {
+            own
+        }
+    };
+    let mut sender_style = Style::default().fg(over(theme.text));
+    if unread {
+        sender_style = sender_style.add_modifier(Modifier::BOLD);
     }
-    match email.header() {
-        Some(header) if header.count > 1 => vec![Span::raw(format!("({}) ", header.count))],
+    let subject_fg = if unread { theme.text } else { theme.text_muted };
+    let (branch, sender, count, subject, subject_fg) = match email.member_mailbox() {
+        Some(mailbox) => (
+            place.branch(),
+            member_sender(email).to_string(),
+            None,
+            app.mailbox_label(mailbox),
+            if email.member_own() {
+                theme.accent
+            } else {
+                subject_fg
+            },
+        ),
+        None => {
+            let (sender, count) = match email.header() {
+                Some(header) if header.count > 1 && !header.participants.is_empty() => (
+                    header.participants.join(", "),
+                    Some(format!(" {}", header.count)),
+                ),
+                _ => (email.display_contact(app.active_kind()).to_string(), None),
+            };
+            ("", sender, count, email.subject.clone(), subject_fg)
+        }
+    };
+    RowSpec {
+        marker,
+        branch,
+        sender,
+        sender_style,
+        count,
+        subject,
+        subject_style: Style::default().fg(over(subject_fg)),
+        glyphs: state_glyphs(email),
+        date: relative_date(email.list_date_sort(), now, zone)
+            .unwrap_or_else(|| email.list_date_display().to_string()),
+        unread,
+        tint: place.grouped().then_some(theme.panel_bg),
+    }
+}
+
+/// The cursor on a row: none, the focused list's, or the unfocused list's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowCursor {
+    Off,
+    /// The `surface` fill and the orange [`glyphs::CURSOR_BAR`].
+    Focused,
+    /// The `soft` fill, no bar: the list keeps its place without the focus.
+    Soft,
+}
+
+/// Draw `row` on the line of `fill`, the card's inner width with its padding
+/// columns, its columns `cols` counted from `content_x`.
+///
+/// The cursor fills the whole of `fill`; the focused one sets its bar in the
+/// left padding column, and turns the faint count and date `text_muted` so
+/// they hold on the `surface` fill. The text keeps its own colours on the
+/// cursor row. The sender is truncated before its count, the subject before
+/// the state glyphs, every cut on a whole cell.
+fn draw_row(
+    buf: &mut Buffer,
+    fill: Rect,
+    content_x: u16,
+    cols: Columns,
+    row: &RowSpec,
+    cursor: RowCursor,
+) {
+    let theme = theme::active();
+    let ground = match cursor {
+        RowCursor::Focused => Some(theme.surface),
+        RowCursor::Soft => Some(theme.soft),
+        RowCursor::Off => row.tint,
+    };
+    if let Some(bg) = ground {
+        buf.set_style(fill, Style::default().bg(bg));
+    }
+    if cursor == RowCursor::Focused {
+        buf.set_string(
+            fill.x,
+            fill.y,
+            glyphs::CURSOR_BAR.rich,
+            Style::default().fg(theme.signal),
+        );
+    }
+    let faint = Style::default().fg(if cursor == RowCursor::Focused {
+        theme.text_muted
+    } else {
+        theme.text_faint
+    });
+    let y = fill.y;
+    let x = |offset: u16| content_x + offset;
+
+    if let Some(marker) = &row.marker {
+        buf.set_span(x(0), y, marker, MARKER_W);
+    }
+
+    let count_w = row.count.as_deref().map_or(0, display_width);
+    let room = usize::from(cols.sender_w).saturating_sub(count_w);
+    let name = truncate(&row.sender, room.saturating_sub(display_width(row.branch)));
+    let (after, _) = buf.set_stringn(x(cols.sender_x), y, row.branch, room, faint);
+    let (after, _) = buf.set_stringn(after, y, &name, room, row.sender_style);
+    if let Some(count) = &row.count {
+        buf.set_stringn(after, y, count, count_w, faint);
+    }
+
+    let date = truncate(&row.date, usize::from(DATE_W));
+    let date_style = if row.unread {
+        Style::default().fg(theme.text)
+    } else {
+        faint
+    };
+    let date_x = cols.date_x + DATE_W - display_width(&date) as u16;
+    buf.set_string(x(date_x), y, &date, date_style);
+
+    // Each glyph takes two cells, its own and a space, the last one's space
+    // the gap before the date.
+    let fit = usize::from(cols.date_x.saturating_sub(cols.subject_x + 1) / 2);
+    let shown = &row.glyphs[..row.glyphs.len().min(fit)];
+    let subject_end = if shown.is_empty() {
+        cols.date_x.saturating_sub(1)
+    } else {
+        let gx = cols.date_x - 2 * shown.len() as u16;
+        for (i, glyph) in shown.iter().enumerate() {
+            buf.set_span(x(gx + 2 * i as u16), y, glyph, 2);
+        }
+        gx.saturating_sub(1)
+    };
+    let width = usize::from(subject_end.saturating_sub(cols.subject_x));
+    buf.set_stringn(
+        x(cols.subject_x),
+        y,
+        truncate(&row.subject, width),
+        width,
+        row.subject_style,
+    );
+}
+
+/// The title of the list card after its name: the mailbox's unread count in
+/// `signal` and ` unread` in `text_muted`, nothing when none is unread.
+fn unread_title(app: &App) -> Vec<Span<'static>> {
+    let theme = theme::active();
+    match app.mailbox_unread.get(app.active_mailbox) {
+        Some(&n) if n > 0 => vec![
+            Span::styled(
+                n.to_string(),
+                Style::default()
+                    .fg(theme.signal)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" unread", Style::default().fg(theme.text_muted)),
+        ],
         _ => Vec::new(),
     }
-}
-
-/// A member's lead in the narrow layout: its branch, its mailbox label and
-/// `": "`, the label truncated with an ellipsis (PERSO-179) so the sender
-/// after it stays visible: the label takes what the sender leaves of the
-/// subject column, and never more than half of it while the sender needs it.
-fn member_lead(place: Place, label: &str, email: &EmailEntry, width: usize) -> Vec<Span<'static>> {
-    let marks = 2 * (usize::from(email.flagged) + usize::from(email.note.is_some()));
-    let sender = display_width(&format!(
-        "{}{}",
-        invite_and_attachment_prefix(email),
-        member_sender(email)
-    ));
-    let avail = width.saturating_sub(marks + display_width(place.branch()) + 2);
-    let room = avail.saturating_sub(sender).max(avail / 2);
-    vec![
-        Span::raw(place.branch()),
-        member_label_span(truncate(label, room), email.member_own()),
-        Span::raw(": "),
-    ]
-}
-
-/// The one marker the status column shows for a message.
-///
-/// The column is two cells wide and the axis is a set (#TKT-0051), so three
-/// booleans have to collapse into one glyph. The precedence is unread,
-/// answered, forwarded, read:
-///
-/// - unread wins over everything, because new mail is the one thing the list
-///   exists to surface; hiding it behind a history glyph would be a regression
-///   of the read/unread axis the second one is supposed to sit beside;
-/// - answered outranks forwarded, because a message you replied to is settled
-///   and one you merely passed on may still be yours to answer;
-/// - a read message with no history keeps the blank cell it always had.
-fn status_marker(email: &EmailEntry) -> Span<'static> {
-    if !email.read {
-        Span::styled(
-            glyphs::UNREAD.rich,
-            Style::default().fg(theme::active().unread),
-        )
-    } else if email.answered {
-        Span::styled(
-            glyphs::ANSWERED.rich,
-            Style::default().fg(theme::active().success),
-        )
-    } else if email.forwarded {
-        Span::styled(
-            glyphs::FORWARDED.rich,
-            Style::default().fg(theme::active().accent_alt),
-        )
-    } else {
-        Span::styled(" ", Style::default())
-    }
-}
-
-/// The subject cell of the wide layout: the invite/attachment badges plus the
-/// truncated subject, with a coloured flag glyph prepended when the message is
-/// starred (#0007).
-///
-/// The flag rides its own [`Span`] in the `warning` colour, the way the status
-/// marker has its own; the badges and subject stay in the row's own style, and
-/// on the cursor row the table's highlight style paints over every span. When
-/// flagged, the glyph plus its space costs two columns, so the subject is
-/// truncated to what is left.
-///
-/// An expanded member has no subject of its own (the header prints the
-/// conversation's), so its cell names the mailbox it lives in (#0142), tinted
-/// when it is the user's own (PERSO-179), with its sender in the contact
-/// column: the desktop's chip in the subject's place.
-fn subject_cell(app: &App, email: &EmailEntry, width: usize) -> Cell<'static> {
-    match email.member_mailbox() {
-        Some(mailbox) => subject_cell_with(
-            email,
-            Vec::new(),
-            &app.mailbox_label(mailbox),
-            email.member_own(),
-            width,
-        ),
-        None => subject_cell_after(email, Vec::new(), width),
-    }
-}
-
-/// The subject cell with `lead` before the badges, which the narrow layout
-/// fills for a conversation row; the text after the badges is [`row_text`]'s,
-/// truncated to what the flag and the lead leave.
-fn subject_cell_after(email: &EmailEntry, lead: Vec<Span<'static>>, width: usize) -> Cell<'static> {
-    subject_cell_with(email, lead, row_text(email), false, width)
-}
-
-/// The subject cell with `lead` and then `body` after the badges, the badges
-/// and `body` in the theme's `accent` when `tinted` (a member label of the
-/// user's own, [`member_label_span`]).
-fn subject_cell_with(
-    email: &EmailEntry,
-    lead: Vec<Span<'static>>,
-    body: &str,
-    tinted: bool,
-    width: usize,
-) -> Cell<'static> {
-    Cell::from(Line::from(subject_spans(email, lead, body, tinted, width)))
-}
-
-/// The spans of [`subject_cell_with`]: the flag and the note glyph, each
-/// with its space, then `lead`, then the badges and `body` in what is left.
-fn subject_spans(
-    email: &EmailEntry,
-    lead: Vec<Span<'static>>,
-    body: &str,
-    tinted: bool,
-    width: usize,
-) -> Vec<Span<'static>> {
-    let text = format!("{}{body}", invite_and_attachment_prefix(email));
-    let lead_width: usize = lead.iter().map(|span| display_width(&span.content)).sum();
-    let mut spans = Vec::new();
-    let mut room = width.saturating_sub(lead_width);
-    for mark in [flag_span(email), note_span(email)].into_iter().flatten() {
-        spans.push(mark);
-        spans.push(Span::raw(" "));
-        room = room.saturating_sub(2);
-    }
-    spans.extend(lead);
-    spans.push(member_label_span(truncate(&text, room), tinted));
-    spans
-}
-
-/// The coloured flag glyph for a starred message, or `None` for an unflagged
-/// one (#0007), in its own span so it takes the `warning` colour.
-fn flag_span(email: &EmailEntry) -> Option<Span<'static>> {
-    email.flagged.then(|| {
-        Span::styled(
-            glyphs::FLAG.rich,
-            Style::default().fg(theme::active().warning),
-        )
-    })
 }
 
 /// The glyph of a note's state and its colour (PERSO-315): the accent while
@@ -332,13 +449,6 @@ pub(super) fn note_glyph(state: mp_protocol::note::NoteState) -> (&'static str, 
         NoteState::HandedOff => (glyphs::NOTE_HANDED_OFF.rich, theme.accent_alt),
         NoteState::Done => (glyphs::NOTE_DONE.rich, theme.success),
     }
-}
-
-/// The glyph of the note on a row, or `None` for a row with no note, in its
-/// own span so it takes its state's colour.
-fn note_span(email: &EmailEntry) -> Option<Span<'static>> {
-    let (glyph, colour) = note_glyph(email.note?);
-    Some(Span::styled(glyph, Style::default().fg(colour)))
 }
 
 /// The note prompt's one line (PERSO-315), over the list or over the notes
@@ -392,94 +502,6 @@ pub(super) fn note_prompt_line(prompt: &NotePrompt, width: usize, choices: bool)
             }
             Line::from(spans)
         }
-    }
-}
-
-/// Build the subject-cell prefix: invite calendar badge (if any) followed by
-/// the attachment paperclip (if any). Both, one, or neither may apply.
-fn invite_and_attachment_prefix(email: &EmailEntry) -> String {
-    let mut prefix = String::new();
-    if email.skip.is_some() {
-        // A parse-skipped draft carries neither invite nor attachment badge;
-        // the warning triangle stands in for both and names the error row.
-        prefix.push_str(glyphs::PARSE_SKIP.rich);
-        prefix.push(' ');
-        return prefix;
-    }
-    if email.is_invite {
-        prefix.push_str(glyphs::INVITE.rich);
-        prefix.push(' ');
-    }
-    if email.has_attachments {
-        prefix.push_str(glyphs::ATTACHMENT.rich);
-        prefix.push(' ');
-    }
-    if email.header().is_some_and(|h| h.has_draft) {
-        prefix.push_str(glyphs::DRAFTS.rich);
-        prefix.push(' ');
-    }
-    if let Some(glyph) = email.draft_sync.and_then(draft_sync_glyph) {
-        prefix.push_str(glyph);
-        prefix.push(' ');
-    }
-    prefix
-}
-
-/// The style one list row is drawn in, error rows included.
-///
-/// A parse-skipped draft (#0080) is drawn in the theme's `error` colour so it
-/// reads as the broken file it is; the cursor fill still wins on the selected
-/// row, applied by the table's `row_highlight_style`, so the user can see
-/// which row the keys act on. Every other row defers to [`row_style`].
-///
-/// The rows of an expanded conversation, its header and its members, sit on
-/// the theme's `panel_bg` (PERSO-179), a quieter tone than the cursor's
-/// `surface`, so the conversation reads as one block that ends where the tint
-/// does; the cursor's fill still wins on its own row.
-fn list_row_style(
-    email: &EmailEntry,
-    place: Place,
-    is_cursor: bool,
-    is_in_selection: bool,
-) -> Style {
-    if email.skip.is_some() {
-        return Style::default().fg(theme::active().error);
-    }
-    let style = row_style(is_cursor, is_in_selection, email.read);
-    if place.grouped() && !is_cursor {
-        style.bg(theme::active().panel_bg)
-    } else {
-        style
-    }
-}
-
-/// Style for one list row.
-///
-/// The `surface` fill is the cursor's alone: it is the only way to tell
-/// which email the next keystroke acts on (an expanded conversation's quieter
-/// `panel_bg` tint is [`list_row_style`]'s). Toggle-selected rows carry the
-/// checked checkbox in the marker column plus the selection foreground, so a
-/// multi-select stays visible without a second full-row highlight competing
-/// with the cursor (a selected row the cursor had left used to keep its
-/// background, leaving the focused email ambiguous).
-fn row_style(is_cursor: bool, is_in_selection: bool, read: bool) -> Style {
-    if is_cursor {
-        Style::default()
-            .bg(theme::active().surface)
-            .fg(theme::active().selection)
-    } else if is_in_selection {
-        let style = Style::default().fg(theme::active().selection);
-        if read {
-            style
-        } else {
-            style.add_modifier(Modifier::BOLD)
-        }
-    } else if !read {
-        Style::default()
-            .fg(theme::active().text)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(theme::active().text_muted)
     }
 }
 
@@ -542,16 +564,34 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
     // names none while a text input holds the keyboard, and the prompt's own
     // row is the typed text's. It reads the input the dispatcher sends the
     // keys to, so an overlay over an armed prompt hides the keys too.
+    // Otherwise the border names the cursor's place in the list.
     let prompt_keys = match app.text_input() {
         Some(TextInput::JumpDate) => Some(" Enter: go | Esc: cancel "),
         Some(TextInput::AttachFile) => Some(" Enter: attach | Esc: cancel "),
         _ => None,
     };
-    let block = card(
-        &title,
-        focused,
-        prompt_keys.map(|keys| Line::from(keys).alignment(Alignment::Center)),
-    );
+    let bottom = match prompt_keys {
+        Some(keys) => Some(Line::from(keys).alignment(Alignment::Center)),
+        None if !app.visible.is_empty() => Some(
+            Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    format!(
+                        "{}/{}",
+                        app.list_index.min(app.visible.len() - 1) + 1,
+                        app.visible.len()
+                    ),
+                    Style::default().fg(theme::active().text_faint),
+                ),
+                Span::raw(" "),
+            ])
+            .alignment(Alignment::Right),
+        ),
+        None => None,
+    };
+    let block = card_titled(&title, unread_title(app), focused, bottom);
+    // The cursor fills the card's padding columns too.
+    let framed = Block::bordered().inner(area);
 
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -576,7 +616,8 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
         (None, inner)
     };
     // The paging keys read this back; the table's column header takes a row.
-    app.list_viewport_rows = list_area.height.saturating_sub(1);
+    // The paging keys read this back: the rows have no header above them.
+    app.list_viewport_rows = list_area.height;
 
     if let (Some(search_rect), Some(prompt)) = (search_area, app.note_prompt.as_ref()) {
         // The note prompt (PERSO-315) takes the slot over the search line.
@@ -638,110 +679,55 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
         return;
     }
 
-    let available_width = list_area.width as usize;
-    let date_width = 10;
-    let spacing = 3;
-
     let has_selection = !app.selection.is_empty();
     let (start, end) = list_window(app.list_index, app.visible.len(), app.list_viewport_rows);
+    // The rows built: the page drawn, or in a test every row of the list,
+    // the build before the windowed one, of which the same page is drawn.
+    let (first, last) = (start, end);
     #[cfg(test)]
-    let (start, end) = if FULL_BUILD.get() {
+    let (first, last) = if FULL_BUILD.get() {
         (0, app.visible.len())
     } else {
-        (start, end)
+        (first, last)
     };
-    // The rows the pane shows, plus the one below them: a member's tree
-    // glyph depends on whether the next row goes on with its conversation.
-    let lookahead = (end + 1).min(app.visible.len());
-    let window: Vec<&EmailEntry> = app.visible[start..lookahead]
+    // The rows built, plus the one below them: a member's tree glyph
+    // depends on whether the next row goes on with its conversation.
+    let lookahead = (last + 1).min(app.visible.len());
+    let window: Vec<&EmailEntry> = app.visible[first..lookahead]
         .iter()
         .filter_map(|&i| app.emails.get(i))
         .collect();
     let mut places = places(&window);
-    places.truncate(end - start);
+    places.truncate(last - first);
 
-    // Status marker column is always present (2 chars): unread, answered or
-    // forwarded, one glyph at a time (#TKT-0051).
-    let unread_col_width: usize = 2;
-
-    let checkbox_extra: usize = if has_selection { 3 } else { 0 };
-    let layout = if available_width > 45 {
-        let effective_width = available_width.saturating_sub(checkbox_extra + unread_col_width + 1);
-        let contact = 15.min(effective_width.saturating_sub(date_width + spacing + 10));
-        RowLayout::Wide {
-            contact,
-            subject: effective_width.saturating_sub(date_width + contact + spacing),
-        }
-    } else {
-        RowLayout::Narrow {
-            subject: available_width
-                .saturating_sub(date_width + 2 + checkbox_extra + unread_col_width + 1),
-        }
-    };
-
-    let mut titles = vec!["", "DATE"];
-    if has_selection {
-        titles.insert(0, "");
-    }
-    if matches!(layout, RowLayout::Wide { .. }) {
-        titles.push("CONTACT");
-    }
-    titles.push("SUBJECT");
-    let header = Row::new(
-        titles
-            .into_iter()
-            .map(|title| Cell::from(title).style(Style::default().fg(theme::active().text_muted))),
-    )
-    .height(1);
-
-    let rows: Vec<Row> = window
+    let now = crate::app::calendar_now();
+    let zone = app.calendar_view.zone;
+    let rows: Vec<RowSpec> = window
         .iter()
         .zip(&places)
-        .enumerate()
-        .map(|(i, (&email, &place))| {
-            list_row(
-                app,
-                email,
-                place,
-                start + i == app.list_index,
-                has_selection,
-                layout,
-            )
-        })
+        .map(|(&email, &place)| row_spec(app, email, place, has_selection, now, zone))
         .collect();
     ROWS_BUILT.set(rows.len());
 
-    let mut constraints = Vec::new();
-    if has_selection {
-        constraints.push(Constraint::Length(2));
-    }
-    constraints.push(Constraint::Length(unread_col_width as u16));
-    constraints.push(Constraint::Length(date_width as u16));
-    let subject_width = match layout {
-        RowLayout::Wide { contact, subject } => {
-            constraints.push(Constraint::Length(contact as u16));
-            subject
+    let cols = Columns::new(list_area.width, app.terminal_width < NARROW_TERMINAL);
+    let buf = frame.buffer_mut();
+    for (index, row) in (first..).zip(&rows) {
+        if !(start..end).contains(&index) {
+            continue;
         }
-        RowLayout::Narrow { subject } => subject,
-    };
-    constraints.push(Constraint::Min(subject_width as u16));
-
-    let table = Table::new(rows, constraints)
-        .header(header)
-        .column_spacing(1)
-        .row_highlight_style(
-            Style::default()
-                .bg(theme::active().surface)
-                .fg(theme::active().selection)
-                .add_modifier(Modifier::BOLD),
-        );
-
-    // The table scrolls its rows to keep the selected one in view; given the
-    // window alone, with the cursor at its own place in it, it draws what it
-    // drew from every row.
-    let mut state = TableState::default();
-    state.select(Some(app.list_index.saturating_sub(start)));
-    frame.render_stateful_widget(table, list_area, &mut state);
+        let y = list_area.y + (index - start) as u16;
+        let cursor = match (index == app.list_index, focused) {
+            (false, _) => RowCursor::Off,
+            (true, true) => RowCursor::Focused,
+            (true, false) => RowCursor::Soft,
+        };
+        let fill = Rect {
+            y,
+            height: 1,
+            ..framed
+        };
+        draw_row(buf, fill, list_area.x, cols, row, cursor);
+    }
     if let Some(prompt) = app.note_prompt.as_ref() {
         render_note_presets(prompt, frame, list_area);
     }
@@ -818,61 +804,141 @@ pub(super) fn render_note_presets(prompt: &NotePrompt, frame: &mut Frame, area: 
     frame.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
-/// The columns a list row fills, by the width of the pane: the wide layout
-/// has a contact column of its own, the narrow one folds what a row needs of
-/// it into the subject column.
-#[derive(Debug, Clone, Copy)]
-enum RowLayout {
-    Wide { contact: usize, subject: usize },
-    Narrow { subject: usize },
-}
+/// The list card of the cards design (PERSO-429, unit 4), drawn whole on the
+/// golden mail fixture: its cursor row, its title and its bottom border.
+#[cfg(test)]
+mod card_frame_tests {
+    use std::sync::Arc;
 
-/// One row of the list in either layout: the selection checkbox while a
-/// selection is on, the status marker, the date, the contact cell in the wide
-/// layout, then the subject cell with its badges and the flag star (#0007),
-/// led in the narrow layout by what the missing contact column would have held.
-fn list_row(
-    app: &App,
-    email: &EmailEntry,
-    place: Place,
-    is_cursor: bool,
-    has_selection: bool,
-    layout: RowLayout,
-) -> Row<'static> {
-    let is_in_selection = has_selection && app.is_selected(email);
-    let mut cells = Vec::new();
-    if has_selection {
-        let icon = if is_in_selection {
-            Span::styled(
-                glyphs::CHECKBOX_CHECKED_OUTLINE.rich,
-                Style::default().fg(theme::active().selection),
-            )
-        } else {
-            Span::styled(
-                glyphs::CHECKBOX_BLANK.rich,
-                Style::default().fg(theme::active().text_faint),
-            )
-        };
-        cells.push(Cell::from(icon));
-    }
-    // Read/answered/forwarded indicator (#TKT-0051).
-    cells.push(Cell::from(status_marker(email)));
-    cells.push(Cell::from(email.list_date_display().to_string()));
-    match layout {
-        RowLayout::Wide { contact, subject } => {
-            cells.push(contact_cell(app, email, place, contact));
-            cells.push(subject_cell(app, email, subject));
+    use ratatui::buffer::Buffer;
+
+    use super::super::golden_frames::{mail_fixture, render_buffer, text_rows, HEIGHT, WIDTH};
+    use super::*;
+
+    /// The first cell `(x, y)` of the first run of cells that spells
+    /// `needle` in `rows` and the columns before `right`.
+    fn find(
+        buffer: &Buffer,
+        needle: &str,
+        rows: std::ops::Range<u16>,
+        right: u16,
+    ) -> Option<(u16, u16)> {
+        let wanted: Vec<String> = needle.chars().map(String::from).collect();
+        for y in rows {
+            for x in 0..right.saturating_sub(wanted.len() as u16) {
+                let spells = wanted
+                    .iter()
+                    .enumerate()
+                    .all(|(i, c)| buffer[(x + i as u16, y)].symbol() == c);
+                if spells {
+                    return Some((x, y));
+                }
+            }
         }
-        RowLayout::Narrow { subject } => {
-            let lead = narrow_subject_prefix(app, email, place, subject);
-            cells.push(subject_cell_after(email, lead, subject));
-        }
+        None
     }
-    Row::new(cells).style(list_row_style(email, place, is_cursor, is_in_selection))
+
+    /// Where `needle` first stands anywhere in the frame.
+    fn at(buffer: &Buffer, needle: &str) -> (u16, u16) {
+        let area = *buffer.area();
+        find(buffer, needle, 0..area.height, area.width)
+            .unwrap_or_else(|| panic!("no cell spells {needle}:\n{}", text_rows(buffer)))
+    }
+
+    /// Where `needle` first stands inside the list card, below its title
+    /// and left of its right border: the reader beside it repeats the
+    /// sender and the subject.
+    fn in_list(buffer: &Buffer, needle: &str) -> (u16, u16) {
+        let (tx, ty) = at(buffer, "unread");
+        let right = (tx..buffer.area().width)
+            .find(|&x| buffer[(x, ty)].symbol() == "\u{256e}")
+            .expect("the card's top right corner");
+        find(buffer, needle, ty + 1..buffer.area().height, right)
+            .unwrap_or_else(|| panic!("no list cell spells {needle}:\n{}", text_rows(buffer)))
+    }
+
+    /// The `x` of the cursor bar on row `y`, if any.
+    fn bar_on(buffer: &Buffer, y: u16) -> Option<u16> {
+        (0..buffer.area().width).find(|&x| buffer[(x, y)].symbol() == glyphs::CURSOR_BAR.rich)
+    }
+
+    /// The focused cursor row: the `surface` fill, the orange bar in the
+    /// card's padding column, and the text in its own colours, the subject of
+    /// an unread letter in `text`, its dot in `signal`.
+    #[test]
+    fn the_focused_cursor_row_is_filled_and_barred_and_keeps_its_colours() {
+        let mut app = mail_fixture();
+        let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
+        let theme = theme::active();
+        let (sx, y) = in_list(&buffer, "Einla");
+        assert_eq!(buffer[(sx, y)].fg, theme.text, "the unread subject");
+        assert_eq!(buffer[(sx, y)].bg, theme.surface);
+        let bar = bar_on(&buffer, y).expect("the cursor bar");
+        assert_eq!(buffer[(bar, y)].fg, theme.signal);
+        assert_eq!(buffer[(bar, y)].bg, theme.surface);
+        // The bar sits in the padding column, the dot two cells after it.
+        assert_eq!(buffer[(bar + 1, y)].symbol(), glyphs::UNREAD.rich);
+        assert_eq!(buffer[(bar + 1, y)].fg, theme.signal);
+        let (px, _) = in_list(&buffer, "Planung");
+        assert_eq!(px, bar + 3, "marker of two before the sender");
+        assert_eq!(buffer[(px, y)].fg, theme.text);
+        assert!(buffer[(px, y)].modifier.contains(Modifier::BOLD));
+    }
+
+    /// An unfocused list keeps its cursor as a `soft` fill with no bar.
+    #[test]
+    fn the_unfocused_cursor_row_is_soft_and_has_no_bar() {
+        let mut app = mail_fixture();
+        app.focus = Focus::Sidebar;
+        let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
+        let (sx, y) = in_list(&buffer, "Einla");
+        assert_eq!(buffer[(sx, y)].bg, theme::active().soft);
+        assert_eq!(bar_on(&buffer, y), None);
+    }
+
+    /// No column header row; the title names the unread letters beside its
+    /// pill, the bottom border the cursor's position.
+    #[test]
+    fn the_card_has_no_header_and_names_unread_and_position() {
+        let mut app = mail_fixture();
+        app.list_index = 1;
+        let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
+        let text = text_rows(&buffer);
+        for header in ["CONTACT", "SUBJECT", "DATE"] {
+            assert!(!text.contains(header), "{header}: {text}");
+        }
+        let (x, y) = at(&buffer, "2 unread");
+        assert_eq!(buffer[(x, y)].fg, theme::active().signal);
+        assert_eq!(buffer[(x + 2, y)].fg, theme::active().text_muted);
+        let (px, py) = at(&buffer, " 2/5 ");
+        assert_eq!(buffer[(px + 1, py)].fg, theme::active().text_faint);
+        assert!(py > y, "in the bottom border");
+        let (_, row) = in_list(&buffer, "Planung");
+        assert_eq!(row, y + 2, "the first row right under the top padding");
+    }
+
+    /// A flagged letter shows the flag in the `flag` slot before its date,
+    /// a read one its subject in `text_muted`.
+    #[test]
+    fn the_flag_sits_before_the_date_in_its_own_slot() {
+        let mut app = mail_fixture();
+        Arc::make_mut(&mut app.emails)[1].flagged = true;
+        app.rebuild_visible();
+        let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
+        let (sx, y) = in_list(&buffer, "Re: Sta");
+        assert_eq!(buffer[(sx, y)].fg, theme::active().text_muted);
+        let flag = (0..buffer.area().width)
+            .find(|&x| buffer[(x, y)].symbol() == glyphs::FLAG.rich)
+            .expect("the flag");
+        assert!(flag > sx);
+        assert_eq!(buffer[(flag, y)].fg, theme::active().flag);
+    }
 }
 
 #[cfg(test)]
-mod badge_tests {
+mod row_tests {
+    use chrono::TimeZone;
+
     use super::*;
 
     fn entry(is_invite: bool, has_att: bool) -> EmailEntry {
@@ -921,19 +987,288 @@ mod badge_tests {
         e.conv = Some(crate::app::ConvRole::Header(crate::app::ConvHeader {
             thread_id: "<t@example.com>".into(),
             count: 3,
+            participants: vec!["Ada Lovelace".into(), "Bob Builder".into()],
             expanded,
             ..Default::default()
         }));
         e
     }
 
-    /// PERSO-179: an expanded conversation is one block, its header and
-    /// members on the quieter panel tone, its members hung on tees and the
-    /// last one on a corner; the row after it, and a collapsed conversation,
-    /// stand alone on the pane's own background.
+    fn zone() -> Tz {
+        "Europe/Berlin".parse().unwrap()
+    }
+
+    /// Wednesday 10 December 2026, 15:00 in Berlin.
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 10, 14, 0, 0).unwrap()
+    }
+
+    fn spec(email: &EmailEntry, place: Place) -> RowSpec {
+        crate::theme::init(crate::theme::DEFAULT_THEME_NAME);
+        row_spec(
+            &App::default_for_tests(),
+            email,
+            place,
+            false,
+            now(),
+            zone(),
+        )
+    }
+
+    /// `row` drawn on a line of `width` cells, the content inset one padding
+    /// cell each side, the narrow sender column with `narrow`.
+    fn drawn(row: &RowSpec, width: u16, narrow: bool, cursor: RowCursor) -> Buffer {
+        let mut buf = Buffer::empty(Rect::new(0, 0, width, 1));
+        let cols = Columns::new(width - 2, narrow);
+        draw_row(&mut buf, Rect::new(0, 0, width, 1), 1, cols, row, cursor);
+        buf
+    }
+
+    /// The text of cells `from..to`, a wide glyph once for its two cells.
+    fn cells(buf: &Buffer, from: u16, to: u16) -> String {
+        let mut text = String::new();
+        let mut x = from;
+        while x < to {
+            let symbol = buf[(x, 0)].symbol();
+            text.push_str(symbol);
+            x += display_width(symbol).max(1) as u16;
+        }
+        text
+    }
+
+    /// The columns of the cards grammar: the marker, an 18-cell sender (16
+    /// on a narrow terminal), a gap, the subject, the 9-cell date at the end.
+    #[test]
+    fn the_columns_at_64_and_80_cells() {
+        assert_eq!(
+            Columns::new(64, false),
+            Columns {
+                sender_x: 2,
+                sender_w: 18,
+                subject_x: 21,
+                date_x: 55
+            }
+        );
+        assert_eq!(
+            Columns::new(80, true),
+            Columns {
+                sender_x: 2,
+                sender_w: 16,
+                subject_x: 19,
+                date_x: 71
+            }
+        );
+        let tight = Columns::new(30, false);
+        assert_eq!(tight.sender_w, 7, "the subject keeps its ten cells");
+        assert_eq!(tight.date_x - tight.subject_x - 1, 10);
+    }
+
+    /// A sender of wide characters is cut on a whole cell: the CJK name and
+    /// the emoji never overflow the column nor leave half a glyph.
+    #[test]
+    fn a_wide_sender_is_cut_on_a_whole_cell() {
+        let mut e = entry(false, false);
+        e.read = true;
+        e.from = "\u{5c71}\u{7530}\u{592a}\u{90ce} \u{1f389} Yamada Corporation".into();
+        let row = spec(&e, Place::Alone);
+        let buf = drawn(&row, 66, false, RowCursor::Off);
+        let sender = cells(&buf, 3, 3 + 18);
+        assert_eq!(sender.trim_end(), truncate(&e.from, 18), "{sender:?}");
+        assert!(display_width(sender.trim_end()) <= 18);
+        assert!(sender.trim_end().ends_with('\u{2026}'));
+        assert_eq!(buf[(3 + 18, 0)].symbol(), " ", "the gap stays blank");
+        assert_eq!(buf[(3 + 19, 0)].symbol(), "S", "the subject in its column");
+    }
+
+    /// A conversation of several names its participants with the count
+    /// faint after them, kept whole while the names are cut before it.
+    #[test]
+    fn a_conversation_row_keeps_its_count_after_the_cut_names() {
+        let row = spec(&header(false), Place::Alone);
+        assert_eq!(row.count.as_deref(), Some(" 3"));
+        let buf = drawn(&row, 66, false, RowCursor::Off);
+        let sender = cells(&buf, 3, 3 + 18);
+        assert_eq!(sender, "Ada Lovelace, B\u{2026} 3");
+        assert_eq!(buf[(3 + 17, 0)].fg, theme::active().text_faint);
+    }
+
+    /// An expanded member hangs its sender on its branch, its mailbox in the
+    /// subject column, in `accent` for the user's own; the conversation sits
+    /// on `panel_bg` (PERSO-179).
+    #[test]
+    fn a_member_hangs_on_its_branch_with_its_mailbox_as_subject() {
+        let own = spec(&member(true), Place::Member);
+        assert_eq!((own.branch, own.sender.as_str()), (MEMBER_BRANCH, "Me"));
+        assert_eq!(own.subject_style.fg, Some(theme::active().accent));
+        assert_eq!(own.tint, Some(theme::active().panel_bg));
+        let last = spec(&member(false), Place::LastMember);
+        assert_eq!((last.branch, last.sender.as_str()), (MEMBER_LAST, "Ivana"));
+        assert_ne!(last.subject_style.fg, Some(theme::active().accent));
+        let buf = drawn(&last, 66, false, RowCursor::Off);
+        assert_eq!(cells(&buf, 3, 3 + 9), "  \u{2514} Ivana");
+        assert_eq!(buf[(10, 0)].bg, theme::active().panel_bg);
+        assert_eq!(buf[(0, 0)].bg, theme::active().panel_bg, "padding too");
+        assert_eq!(spec(&entry(false, false), Place::Alone).tint, None);
+    }
+
+    /// The focused cursor fills the whole line, its bar orange in the
+    /// padding column; an unread subject keeps `text` and the dot `signal`.
+    #[test]
+    fn the_cursor_row_of_an_unread_letter_keeps_text_for_its_subject() {
+        let row = spec(&entry(false, false), Place::Alone);
+        let buf = drawn(&row, 66, false, RowCursor::Focused);
+        let theme = theme::active();
+        assert_eq!(buf[(0, 0)].symbol(), glyphs::CURSOR_BAR.rich);
+        assert_eq!(buf[(0, 0)].fg, theme.signal);
+        assert_eq!(buf[(1, 0)].symbol(), glyphs::UNREAD.rich);
+        assert_eq!(buf[(1, 0)].fg, theme.signal);
+        assert_eq!(buf[(22, 0)].symbol(), "S");
+        assert_eq!(buf[(22, 0)].fg, theme.text);
+        assert!((0..66).all(|x| buf[(x, 0)].bg == theme.surface));
+
+        let soft = drawn(&row, 66, false, RowCursor::Soft);
+        assert_ne!(soft[(0, 0)].symbol(), glyphs::CURSOR_BAR.rich);
+        assert!((0..66).all(|x| soft[(x, 0)].bg == theme.soft));
+    }
+
+    /// The date stands right-aligned in the last nine cells of the content,
+    /// the state glyphs before it, the flag in its own slot.
+    #[test]
+    fn the_state_glyphs_stand_before_the_right_aligned_date() {
+        let mut e = entry(false, true);
+        e.read = true;
+        e.flagged = true;
+        e.date_sort = "2026-12-03T10:00:00".into();
+        let row = spec(&e, Place::Alone);
+        let buf = drawn(&row, 66, false, RowCursor::Off);
+        assert_eq!(cells(&buf, 56, 65), "    3 Dec");
+        assert_eq!(buf[(61, 0)].fg, theme::active().text_faint);
+        assert_eq!(
+            cells(&buf, 52, 56),
+            format!("{} {} ", glyphs::FLAG.rich, glyphs::ATTACHMENT.rich)
+        );
+        assert_eq!(buf[(52, 0)].fg, theme::active().flag);
+        assert_eq!(buf[(54, 0)].fg, theme::active().text_muted);
+        assert_eq!(
+            buf[(22, 0)].fg,
+            theme::active().text_muted,
+            "a read subject"
+        );
+    }
+
+    #[test]
+    fn today_reads_its_local_time() {
+        let date = relative_date("2026-12-10T08:12:00", now(), zone());
+        assert_eq!(date.as_deref(), Some("09:12"));
+    }
+
+    #[test]
+    fn the_day_before_reads_yesterday() {
+        // 23:30 UTC on the 9th is already the 10th in Berlin.
+        assert_eq!(
+            relative_date("2026-12-09T23:30:00", now(), zone()).as_deref(),
+            Some("00:30")
+        );
+        assert_eq!(
+            relative_date("2026-12-09T10:00:00", now(), zone()).as_deref(),
+            Some("Yesterday")
+        );
+    }
+
+    #[test]
+    fn a_day_within_the_week_reads_its_weekday() {
+        assert_eq!(
+            relative_date("2026-12-08T10:00:00", now(), zone()).as_deref(),
+            Some("Tue")
+        );
+        assert_eq!(
+            relative_date("2026-12-04T10:00:00", now(), zone()).as_deref(),
+            Some("Fri")
+        );
+    }
+
+    #[test]
+    fn an_older_day_of_the_year_reads_day_and_month() {
+        assert_eq!(
+            relative_date("2026-12-03T10:00:00", now(), zone()).as_deref(),
+            Some("3 Dec")
+        );
+        assert_eq!(
+            relative_date("2026-12-24T10:00:00", now(), zone()).as_deref(),
+            Some("24 Dec"),
+            "a date after today"
+        );
+    }
+
+    #[test]
+    fn a_day_of_another_year_reads_its_year_and_fits_the_column() {
+        let date = relative_date("2025-12-03T10:00:00", now(), zone()).unwrap();
+        assert_eq!(date, "3 Dec 25");
+        assert!(display_width(&date) <= usize::from(DATE_W));
+        assert_eq!(relative_date("", now(), zone()), None, "no date");
+    }
+
+    /// The marker shows unread alone; answered and forwarded join the state
+    /// glyphs, in their order before the date.
+    #[test]
+    fn the_state_glyphs_follow_their_order() {
+        let mut e = entry(true, true);
+        e.answered = true;
+        e.forwarded = true;
+        e.flagged = true;
+        e.note = Some(mp_protocol::note::NoteState::Open);
+        e.draft_sync = Some(mp_protocol::state::DraftSyncState::Pending);
+        let glyphs: Vec<String> = state_glyphs(&e)
+            .iter()
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(
+            glyphs,
+            [
+                glyphs::INVITE.rich,
+                glyphs::ANSWERED.rich,
+                glyphs::FORWARDED.rich,
+                glyphs::NOTE_OPEN.rich,
+                glyphs::FLAG.rich,
+                glyphs::ATTACHMENT.rich,
+                glyphs::SYNC_PENDING.rich,
+            ]
+        );
+        assert!(state_glyphs(&entry(false, false)).is_empty());
+        let read = {
+            let mut r = entry(false, false);
+            r.read = true;
+            r.answered = true;
+            r
+        };
+        assert!(spec(&read, Place::Alone).marker.is_none());
+        let dot = spec(&entry(false, false), Place::Alone).marker.unwrap();
+        assert_eq!(dot.content, glyphs::UNREAD.rich);
+    }
+
+    /// A parse-skipped draft (#0080) shows the warning glyph alone and its
+    /// text in `error`.
+    #[test]
+    fn a_parse_skipped_draft_renders_as_an_error_row() {
+        let mut e = entry(true, true);
+        e.msg = None;
+        e.skip = Some(mp_protocol::draft::DraftSkip {
+            path: "/d/broken.md".to_string(),
+            error: "boom".into(),
+        });
+        let glyphs = state_glyphs(&e);
+        assert_eq!(glyphs.len(), 1);
+        assert_eq!(glyphs[0].content, glyphs::PARSE_SKIP.rich);
+        let row = spec(&e, Place::Alone);
+        assert_eq!(row.subject_style.fg, Some(theme::active().error));
+        assert_eq!(row.sender_style.fg, Some(theme::active().error));
+    }
+
+    /// PERSO-179: an expanded conversation is one block, its members hung on
+    /// tees and the last one on a corner; the row after it, and a collapsed
+    /// conversation, stand alone.
     #[test]
     fn an_expanded_conversation_is_one_block_that_ends_on_its_last_member() {
-        crate::theme::init(crate::theme::DEFAULT_THEME_NAME);
         let (open, first, last, after) = (
             header(true),
             member(true),
@@ -956,298 +1291,40 @@ mod badge_tests {
             places(&[&open, &first, &header(true)])[1],
             Place::LastMember
         );
-
         assert_eq!(Place::Member.branch(), MEMBER_BRANCH);
         assert_eq!(Place::LastMember.branch(), MEMBER_LAST);
-        assert!(MEMBER_BRANCH.contains('\u{251c}') && MEMBER_LAST.contains('\u{2514}'));
-
-        let panel = Some(theme::active().panel_bg);
-        for place in [Place::OpenHeader, Place::Member, Place::LastMember] {
-            assert_eq!(
-                list_row_style(&first, place, false, false).bg,
-                panel,
-                "{place:?}"
-            );
-        }
-        assert_eq!(list_row_style(&after, Place::Alone, false, false).bg, None);
-        assert_eq!(
-            list_row_style(&first, Place::Member, true, false).bg,
-            Some(theme::active().surface),
-            "the cursor's fill wins on its own row"
-        );
-        assert_ne!(
-            theme::active().panel_bg,
-            theme::active().bg,
-            "a visible tint"
-        );
-        assert_ne!(theme::active().panel_bg, theme::active().surface);
     }
 
-    /// PERSO-179: a member prints its sender where other rows print the
-    /// subject, "Me" for the user's own and "Draft" for a draft, as the
-    /// desktop does; any other row keeps its subject.
+    /// PERSO-179: a member names "Me" for the user's own, "Draft" for a
+    /// draft, its sender otherwise.
     #[test]
     fn a_member_names_its_sender_and_the_users_own_reads_me() {
-        assert_eq!(row_text(&member(true)), OWN_SENDER);
+        assert_eq!(member_sender(&member(true)), OWN_SENDER);
         let mut draft = member(true);
         draft.msg = None;
         draft.draft_id = Some("d1".into());
-        assert_eq!(row_text(&draft), "Draft");
-        assert_eq!(row_text(&member(false)), "Ivana");
-        assert_eq!(row_text(&entry(false, false)), "S");
-        assert!(member(true).member_own());
-        assert!(!member(false).member_own());
+        assert_eq!(member_sender(&draft), DRAFT_SENDER);
+        assert_eq!(member_sender(&member(false)), "Ivana");
         assert!(!entry(false, false).member_own(), "a flat row is no member");
     }
 
-    /// PERSO-179: the mailbox label of the user's own member takes the theme's
-    /// `accent` colour in its own span; another
-    /// member's label keeps the row's style.
+    /// The note glyph names its state, each in its own colour where the
+    /// reader shows it (PERSO-315).
     #[test]
-    fn the_users_own_member_label_is_tinted() {
-        crate::theme::init(crate::theme::DEFAULT_THEME_NAME);
-        let own = member_label_span("Sent".into(), true);
-        assert_eq!(own.style.fg, Some(theme::active().accent));
-        let other = member_label_span("Inbox".into(), false);
-        assert_eq!(other.style, Style::default());
-    }
-
-    /// PERSO-179: in the narrow layout a long mailbox label is cut with an
-    /// ellipsis so the sender after it stays visible, the label keeping what a
-    /// short sender leaves and half the room against a long one.
-    #[test]
-    fn a_long_mailbox_label_gives_way_to_the_sender_in_the_narrow_layout() {
-        let label = "Archive/2024/Projects";
-        let lead_of = |email: &EmailEntry, width: usize| -> (String, usize) {
-            let lead = member_lead(Place::Member, label, email, width);
-            let width = lead.iter().map(|s| display_width(&s.content)).sum();
-            (lead[1].content.to_string(), width)
-        };
-        let short = member(false);
-        let (cut, lead) = lead_of(&short, 24);
-        assert!(cut.ends_with('\u{2026}'), "{cut}");
-        assert_eq!(lead + display_width("Ivana"), 24, "the sender fits whole");
-
-        let mut long = member(false);
-        long.from = "Ivana Petrova-Schmidt".into();
-        let (cut, lead) = lead_of(&long, 24);
-        assert!(cut.ends_with('\u{2026}'), "{cut}");
-        assert_eq!(display_width(&cut), 9, "half the room after the branch");
-        assert!(24 - lead >= 9, "the sender keeps the other half");
-
-        let (whole, _) = lead_of(&short, 60);
-        assert_eq!(whole, label, "a label that fits is not cut");
-    }
-
-    #[test]
-    fn invite_badge_precedes_attachment_paperclip() {
-        let p = invite_and_attachment_prefix(&entry(true, true));
-        assert!(p.starts_with(glyphs::INVITE.rich), "prefix={p:?}");
-        assert!(p.contains('\u{f0c6}'), "paperclip missing: {p:?}");
-    }
-
-    /// A mirrored draft leads with the glyph of its server state (#0143); one
-    /// that is not mirrored, and received mail, show none.
-    #[test]
-    fn a_mirrored_draft_shows_its_server_state() {
-        use mp_protocol::state::DraftSyncState;
-        let mut e = entry(false, false);
-        for (state, glyph) in [
-            (DraftSyncState::Synced, glyphs::SYNC_DONE.rich),
-            (DraftSyncState::Pending, glyphs::SYNC_PENDING.rich),
-            (DraftSyncState::Conflict, glyphs::SYNC_CONFLICT.rich),
-            (DraftSyncState::Failed, glyphs::SYNC_FAILED.rich),
-        ] {
-            e.draft_sync = Some(state);
-            assert_eq!(invite_and_attachment_prefix(&e), format!("{glyph} "));
-        }
-        e.draft_sync = Some(DraftSyncState::Local);
-        assert_eq!(invite_and_attachment_prefix(&e), "");
-    }
-
-    #[test]
-    fn no_badge_for_plain_email() {
-        assert_eq!(invite_and_attachment_prefix(&entry(false, false)), "");
-    }
-
-    #[test]
-    fn invite_only_has_calendar_no_paperclip() {
-        let p = invite_and_attachment_prefix(&entry(true, false));
-        assert!(p.starts_with(glyphs::INVITE.rich));
-        assert!(!p.contains('\u{f0c6}'));
-    }
-
-    /// A parse-skipped draft (#0080) is drawn as an error row: the warning
-    /// glyph stands in for the invite/attachment badges, and the row takes the
-    /// theme's `error` colour whenever it is not the cursor row (the cursor
-    /// fill wins by design). The badges never show beside the warning glyph.
-    #[test]
-    fn a_parse_skipped_draft_renders_as_an_error_row() {
-        crate::theme::init(crate::theme::DEFAULT_THEME_NAME);
-        let mut e = entry(true, true);
-        e.msg = None;
-        e.skip = Some(mp_protocol::draft::DraftSkip {
-            path: "/d/broken.md".to_string(),
-            error: "boom".into(),
-        });
-
-        let prefix = invite_and_attachment_prefix(&e);
-        assert!(
-            prefix.starts_with(glyphs::PARSE_SKIP.rich),
-            "prefix={prefix:?}"
-        );
-        assert!(
-            !prefix.contains(glyphs::INVITE.rich),
-            "no invite badge on an error row"
-        );
-        assert!(!prefix.contains('\u{f0c6}'), "no paperclip on an error row");
-
-        let off_cursor = list_row_style(&e, Place::Alone, false, false);
-        assert_eq!(off_cursor.fg, Some(theme::active().error));
-    }
-
-    /// The status column shows one glyph for a set of three (#TKT-0051), and
-    /// the order is unread, answered, forwarded, read. Unread wins over the
-    /// history glyphs because new mail is what the list exists to surface.
-    #[test]
-    fn the_status_marker_follows_the_precedence_unread_answered_forwarded_read() {
-        let marker = |read, answered, forwarded| {
-            let mut e = entry(false, false);
-            e.read = read;
-            e.answered = answered;
-            e.forwarded = forwarded;
-            status_marker(&e).content.to_string()
-        };
-
-        assert_eq!(marker(false, true, true), glyphs::UNREAD.rich);
-        assert_eq!(marker(true, true, true), glyphs::ANSWERED.rich);
-        assert_eq!(marker(true, false, true), glyphs::FORWARDED.rich);
-        assert_eq!(marker(true, false, false), " ");
-    }
-
-    /// The flag star is orthogonal to the status axis (#0007): it shows for a
-    /// starred message whether it is read or unread, in the theme's warning
-    /// colour, and is absent otherwise.
-    #[test]
-    fn the_flag_star_shows_for_a_starred_message_in_its_own_colour() {
-        let mut e = entry(false, false);
-        assert!(flag_span(&e).is_none(), "an unflagged row has no star");
-        e.flagged = true;
-        let star = flag_span(&e).expect("a flagged row shows the star");
-        assert_eq!(star.content, glyphs::FLAG.rich);
-        assert_eq!(star.style.fg, Some(theme::active().warning));
-        // Orthogonal to the read axis: still starred once read.
-        e.read = true;
-        assert!(flag_span(&e).is_some());
-    }
-
-    /// The note glyph (PERSO-315) names its state, each in its own colour,
-    /// and follows the star, both costing the subject two columns each.
-    #[test]
-    fn the_note_glyph_names_its_state_after_the_star() {
+    fn the_note_glyph_names_its_state() {
         use mp_protocol::note::NoteState;
-        let mut e = entry(false, false);
-        assert!(note_span(&e).is_none(), "a row with no note has no glyph");
-        for (state, glyph, colour) in [
-            (
-                NoteState::Open,
-                glyphs::NOTE_OPEN.rich,
-                theme::active().accent,
-            ),
-            (
-                NoteState::HandedOff,
-                glyphs::NOTE_HANDED_OFF.rich,
-                theme::active().accent_alt,
-            ),
-            (
-                NoteState::Done,
-                glyphs::NOTE_DONE.rich,
-                theme::active().success,
-            ),
-        ] {
-            e.note = Some(state);
-            let span = note_span(&e).expect("a noted row shows the glyph");
-            assert_eq!(span.content, glyph, "{state:?}");
-            assert_eq!(span.style.fg, Some(colour), "{state:?}");
-        }
-        e.flagged = true;
-        let spans = subject_spans(&e, Vec::new(), "Hello", false, 40);
-        let contents: Vec<&str> = spans.iter().map(|s| s.content.as_ref()).collect();
+        let theme = theme::active();
         assert_eq!(
-            contents[..4],
-            [glyphs::FLAG.rich, " ", glyphs::NOTE_DONE.rich, " "]
-        );
-        assert_eq!(contents[4], "Hello");
-    }
-
-    /// Each glyph carries its own colour slot, so a theme can tell the three
-    /// states apart without reading the subject line.
-    #[test]
-    fn each_status_marker_carries_its_own_colour() {
-        let mut e = entry(false, false);
-        assert_eq!(status_marker(&e).style.fg, Some(theme::active().unread));
-        e.read = true;
-        e.forwarded = true;
-        assert_eq!(status_marker(&e).style.fg, Some(theme::active().accent_alt));
-        e.answered = true;
-        assert_eq!(status_marker(&e).style.fg, Some(theme::active().success));
-    }
-}
-
-#[cfg(test)]
-mod row_style_tests {
-    use super::*;
-
-    /// The background fill marks the focused row and nothing else: a
-    /// toggle-selected row the cursor has left used to keep it, so two rows
-    /// looked equally focused and the target of the next keystroke was
-    /// ambiguous.
-    #[test]
-    fn only_the_cursor_row_gets_a_background() {
-        assert_eq!(
-            row_style(true, false, true).bg,
-            Some(theme::active().surface)
+            note_glyph(NoteState::Open),
+            (glyphs::NOTE_OPEN.rich, theme.accent)
         );
         assert_eq!(
-            row_style(true, true, true).bg,
-            Some(theme::active().surface)
+            note_glyph(NoteState::HandedOff),
+            (glyphs::NOTE_HANDED_OFF.rich, theme.accent_alt)
         );
-        assert_eq!(row_style(false, true, true).bg, None);
-        assert_eq!(row_style(false, true, false).bg, None);
-        assert_eq!(row_style(false, false, true).bg, None);
-        assert_eq!(row_style(false, false, false).bg, None);
-    }
-
-    /// Without a background, the selection foreground is what still sets a
-    /// selected row apart from its unselected neighbours (on top of the
-    /// checkbox glyph in the marker column).
-    #[test]
-    fn selected_rows_keep_the_selection_foreground_and_unread_bold() {
         assert_eq!(
-            row_style(false, true, true).fg,
-            Some(theme::active().selection)
+            note_glyph(NoteState::Done),
+            (glyphs::NOTE_DONE.rich, theme.success)
         );
-        assert!(!row_style(false, true, true)
-            .add_modifier
-            .contains(Modifier::BOLD));
-        assert_eq!(
-            row_style(false, true, false).fg,
-            Some(theme::active().selection)
-        );
-        assert!(row_style(false, true, false)
-            .add_modifier
-            .contains(Modifier::BOLD));
-    }
-
-    /// Unselected rows are untouched by the fix: unread bold, read muted.
-    #[test]
-    fn unselected_rows_keep_their_read_state_styling() {
-        let unread = row_style(false, false, false);
-        assert_eq!(unread.fg, Some(theme::active().text));
-        assert!(unread.add_modifier.contains(Modifier::BOLD));
-
-        let read = row_style(false, false, true);
-        assert_eq!(read.fg, Some(theme::active().text_muted));
-        assert!(!read.add_modifier.contains(Modifier::BOLD));
     }
 }

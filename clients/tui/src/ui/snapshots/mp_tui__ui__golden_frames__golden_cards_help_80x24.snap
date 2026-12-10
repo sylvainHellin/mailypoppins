@@ -13,7 +13,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 07 |│              │  ?           Toggle this help                  │              │
 08 |╰──────────────│  :           Command palette (run an action by │──────────────╯
 09 |               │  Ctrl+p      Command palette (run an action by │
-10 |╭  Inbox  ───│  z           Zoom / unzoom the focused pane    │──────────────╮
+10 |╭  Inbox  2 u│  z           Zoom / unzoom the focused pane    │──────────────╮
 11 |│              │  !           Toggle activity log               │              │
 12 |╰──────────────│  R           Calendar reminders (snooze, dismis│              │
 13 |               │  x           Send current draft (approve + send│              │
@@ -30,7 +30,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@75..78
 02 |bold@16..24
-10 |bold@3..10
+10 |bold@3..10 bold@12..13
 23 |bold@2..8
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 01 |fg:accent+bg:bg@15..65
@@ -42,7 +42,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 07 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
 08 |fg:border+bg:bg@0..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
 09 |fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65
-10 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
+10 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
 11 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
 12 |fg:border_focused+bg:bg@0..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
 13 |fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80

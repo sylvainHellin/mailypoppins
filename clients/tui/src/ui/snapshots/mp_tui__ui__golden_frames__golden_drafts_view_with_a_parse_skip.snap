@@ -17,9 +17,9 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |
 12 |╭  Drafts  ────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│    DATE       SUBJECT                  │ │ This draft could not be parsed, so it is not listed.                      │
-15 |│    2026-07-30  2026-07-30-reply-to-…  │ │                                                                           │
-16 |│    2026-07-29 Re: Statusbericht KW31   │ │ /home/u/.local/share/mailypoppins/work/drafts/2026-07-30-reply-to-anna.md │
+14 |│▎                  2026-07…  Yesterday │ │ This draft could not be parsed, so it is not listed.                      │
+15 |│   anna.weber@exa… Re: Statu…       Wed │ │                                                                           │
+16 |│                                        │ │ /home/u/.local/share/mailypoppins/work/drafts/2026-07-30-reply-to-anna.md │
 17 |│                                        │ │                                                                           │
 18 |│                                        │ │ Parse error:                                                              │
 19 |│                                        │ │ Failed to parse frontmatter: attachments[0]: invalid type: string "/x"    │
@@ -31,7 +31,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 25 |│                                        │ │                                                                           │
 26 |│                                        │ │                                                                           │
 27 |│                                        │ │                                                                           │
-28 |╰────────────────────────────────────────╯ │                                                                           │
+28 |╰─────────────────────────────────── 1/2 ╯ │                                                                           │
 29 |                                           │                                                                           │
 30 |╭ Activity ──────────────────────────────╮ │                                                                           │
 31 |│                                        │ │                                                                           │
@@ -50,5 +50,5 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |bold@45..52
 07 |bold@45..52
 12 |bold@3..11
-15 |bg:surface+fg:selection+bold@2..40
+14 |bg:surface@1..20 bg:surface+fg:error@20..28 bg:surface@28..29 bg:surface+fg:error@29..30 bg:surface@30..41
 39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

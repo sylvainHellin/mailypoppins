@@ -354,6 +354,7 @@ fn account_state() -> crate::tui::app::AccountState {
         drafts_dir: None,
         mailboxes: Vec::new(),
         mailbox_counts: vec![0],
+        mailbox_unread: vec![0],
         email_cache: vec![None],
         sidebar_index: 0,
         active_mailbox: 0,
@@ -441,18 +442,22 @@ fn golden_conversation_collapsed() {
     );
 
     let frame = frame_snapshot(&mut fx.app, WIDTH, HEIGHT);
+    let header_row = frame
+        .lines()
+        .find(|line| line.contains("Alice Martin\u{2026}"))
+        .unwrap_or_else(|| panic!("no header row:\n{frame}"));
     assert!(
-        frame.contains("(4) \u{f03eb} Re: Frage"),
+        header_row.contains("\u{2026} 4 Re: Fra") && header_row.contains("\u{f03eb}"),
         "the count and the draft marker:\n{frame}"
     );
     assert_snapshot!(frame);
 
-    // The list zoomed is the wide layout, whose contact column carries the
+    // The list zoomed is the wide layout, whose sender column carries the
     // participants and the count.
     fx.app.zoomed = true;
     let wide = frame_snapshot(&mut fx.app, WIDTH, HEIGHT);
     assert!(
-        wide.contains("Alice Mart\u{2026} (4)"),
+        wide.contains("Alice Martin, I\u{2026} 4 Re: Frage zum Bericht"),
         "the participants:\n{wide}"
     );
     assert!(
@@ -516,8 +521,16 @@ fn golden_conversation_expanded() {
         Some(DRAFT_ID.to_string())
     );
     let frame = frame_snapshot(&mut fx.app, WIDTH, HEIGHT);
-    for label in ["\u{2514} Inbox", "\u{251c} Sent", "\u{251c} Drafts"] {
-        assert!(frame.contains(label), "{label} is missing:\n{frame}");
+    for (sender, mailbox) in [
+        ("\u{2514} Ivana", "Inbox"),
+        ("\u{251c} Me", "Sent"),
+        ("\u{251c} Draft", "Drafts"),
+    ] {
+        let row = frame
+            .lines()
+            .find(|line| line.contains(sender))
+            .unwrap_or_else(|| panic!("{sender} is missing:\n{frame}"));
+        assert!(row.contains(mailbox), "{mailbox} is missing:\n{frame}");
     }
     assert!(
         frame.contains("der Bericht folgt morgen."),
@@ -577,22 +590,30 @@ fn an_expanded_conversation_reads_as_one_block_with_a_visible_end() {
     let text = text_rows(&buffer);
     assert_eq!(text.matches("\u{251c} ").count(), 4, "{text}");
     assert_eq!(text.matches("\u{2514} ").count(), 1, "{text}");
-    assert!(text.contains("\u{2514} Inbox: Ivana Petrova"), "{text}");
+    let last = text
+        .lines()
+        .find(|line| line.contains("\u{2514} Ivana Petr"))
+        .unwrap_or_else(|| panic!("no last member:\n{text}"));
+    assert!(last.contains(" Inbox "), "{text}");
     let theme = crate::tui::theme::active();
-    assert_eq!(bg_of(&buffer, "(4)"), Some(theme.panel_bg), "the header");
-    assert_eq!(bg_of(&buffer, "Drafts:"), Some(theme.panel_bg));
     assert_eq!(
-        bg_of(&buffer, "Inbox: Ivana"),
+        bg_of(&buffer, "Alice Martin\u{2026}"),
+        Some(theme.panel_bg),
+        "the header"
+    );
+    assert_eq!(bg_of(&buffer, "\u{251c} Draft "), Some(theme.panel_bg));
+    assert_eq!(
+        bg_of(&buffer, "\u{2514} Ivana"),
         Some(theme.panel_bg),
         "the last member"
     );
     assert_eq!(
-        bg_of(&buffer, "Sent: Me"),
+        bg_of(&buffer, "\u{251c} Me "),
         Some(theme.surface),
         "the cursor row"
     );
     assert_eq!(
-        bg_of(&buffer, "Wochenbericht"),
+        bg_of(&buffer, "Wochenber"),
         Some(theme.bg),
         "after the block"
     );
@@ -601,7 +622,8 @@ fn an_expanded_conversation_reads_as_one_block_with_a_visible_end() {
 /// PERSO-179: the members from the account's own address (Alice's two
 /// replies and her draft) name her "Me", the draft "Draft" as the desktop
 /// names it, where the others name their sender, and their mailbox label
-/// takes the theme's accent off the cursor row.
+/// takes the theme's accent, on the cursor row too (PERSO-429: the cursor
+/// row keeps its colours).
 #[test]
 fn the_users_own_members_read_me_with_a_tinted_label() {
     let mut fx = Fixture::new();
@@ -614,26 +636,38 @@ fn the_users_own_members_read_me_with_a_tinted_label() {
     );
     fx.char('j');
 
+    let lines = zoomed_list_lines(&mut fx.app);
+    let text = lines.join("\n");
+    let row = |needle: &str| -> String {
+        lines
+            .iter()
+            .find(|line| line.contains(needle))
+            .cloned()
+            .unwrap_or_else(|| panic!("no row holds {needle}:\n{text}"))
+    };
+    assert!(row("\u{251c} Me ").contains(" Sent "), "{text}");
+    assert!(row("\u{2514} Ivana Petrova").contains(" Inbox "), "{text}");
+    assert!(!text.contains("\u{251c} Alice"), "{text}");
+    assert!(row("\u{251c} Draft ").contains(" Drafts "), "{text}");
+    assert!(!row(" Drafts ").contains("\u{251c} Me "), "{text}");
+
+    fx.app.focus = Focus::List;
+    fx.app.zoomed = true;
     let buffer = crate::tui::ui::golden_frames::render_buffer(&mut fx.app, WIDTH, HEIGHT);
-    let text = text_rows(&buffer);
-    assert!(text.contains("\u{251c} Sent: Me"), "{text}");
-    assert!(text.contains("\u{2514} Inbox: Ivana Petrova"), "{text}");
-    assert!(!text.contains("Sent: Alice"), "{text}");
-    assert!(text.contains("Drafts: Draft"), "{text}");
-    assert!(!text.contains("Drafts: Me"), "{text}");
+    fx.app.zoomed = false;
     let accent = crate::tui::theme::active().accent;
-    assert_eq!(fg_of(&buffer, "Sent:"), Some(accent));
-    assert_ne!(fg_of(&buffer, "Inbox:"), Some(accent));
+    assert_eq!(fg_of(&buffer, "Sent "), Some(accent));
+    assert_ne!(fg_of(&buffer, "Inbox    "), Some(accent));
     assert_eq!(
-        fg_of(&buffer, "Drafts:"),
-        Some(crate::tui::theme::active().selection),
-        "the cursor row's highlight paints over the tint"
+        fg_of(&buffer, "Drafts "),
+        Some(accent),
+        "the cursor row keeps the tint"
     );
 }
 
-/// PERSO-179: in the wide layout every column holds what its header names: a
-/// member's sender, hung on its branch, under CONTACT, and its mailbox under
-/// SUBJECT, where the desktop puts its chip, tinted for the user's own.
+/// PERSO-179: in the wide layout a member's sender, hung on its branch,
+/// stands in the sender column and its mailbox in the subject column, where
+/// the desktop puts its chip, tinted for the user's own.
 #[test]
 fn a_wide_member_puts_its_sender_under_contact_and_its_mailbox_under_subject() {
     let mut fx = Fixture::new();
@@ -647,19 +681,22 @@ fn a_wide_member_puts_its_sender_under_contact_and_its_mailbox_under_subject() {
             .cloned()
             .unwrap_or_else(|| panic!("no row holds {needle}:\n{}", lines.join("\n")))
     };
-    let header = row("CONTACT");
-    let contact = col(&header, "CONTACT").expect("the contact column");
-    let subject = col(&header, "SUBJECT").expect("the subject column");
-    for (sender, mailbox) in [
+    // The conversation's header: its participants in the sender column, its
+    // subject in the subject column.
+    let header = row("Re: Frage zum Bericht");
+    let subject = col(&header, "Re: Frage zum Bericht").expect("the subject column");
+    let sender = col(&header, "Alice").expect("the sender column");
+    for (name, mailbox) in [
         ("\u{251c} Draft ", "Drafts"),
         ("\u{251c} Me ", "Sent"),
         ("\u{2514} Ivana", "Inbox"),
     ] {
-        let line = row(sender);
-        assert_eq!(col(&line, sender), Some(contact + 2), "{line}");
+        let line = row(name);
+        assert_eq!(col(&line, name), Some(sender + 2), "{line}");
         assert_eq!(col(&line, mailbox), Some(subject), "{line}");
     }
 
+    fx.app.focus = Focus::List;
     fx.app.zoomed = true;
     let buffer = crate::tui::ui::golden_frames::render_buffer(&mut fx.app, WIDTH, HEIGHT);
     fx.app.zoomed = false;

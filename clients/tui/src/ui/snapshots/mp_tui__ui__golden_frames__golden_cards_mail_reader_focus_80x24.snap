@@ -13,9 +13,9 @@ expression: "cards_frame_snapshot(&mut mail_view_reader_focus_app(), w, h)"
 07 |│                          │ │                                                 │
 08 |╰──────────────────────────╯ ╰─────────────────────────────────────────────────╯
 09 |
-10 |╭ Inbox ───────────────────╮ ╭ 󰃭 Invitation ───────────────────────────────────╮
+10 |╭ Inbox · 2 unread ────────╮ ╭ 󰃭 Invitation ───────────────────────────────────╮
 11 |│                          │ │                                                 │
-12 |╰──────────────────────────╯ │ Bauprojekt Ubergabe                             │
+12 |╰───────────────────── 1/5 ╯ │ Bauprojekt Ubergabe                             │
 13 |                             │ When: 2026-08-03T09:00:00+02:00  →              │
 14 |╭ Activity ────────────────╮ │                                                 │
 15 |│                          │ ╰─────────────────────────────────────────────────╯
@@ -32,6 +32,7 @@ expression: "cards_frame_snapshot(&mut mail_view_reader_focus_app(), w, h)"
 04 |bold@31..38
 05 |bold@31..36
 06 |bold@31..38
+10 |bold@10..11
 12 |bold@31..50
 13 |bold@31..37
 17 |bold@32..38
@@ -44,9 +45,9 @@ expression: "cards_frame_snapshot(&mut mail_view_reader_focus_app(), w, h)"
 06 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
 07 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
 08 |fg:border+bg:bg@0..28 fg:border+bg:bg@29..80
-10 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..7 fg:border+bg:bg@7..28 fg:border+bg:bg@29..31 fg:text_muted+bg:bg@31..43 fg:border+bg:bg@43..80
+10 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..7 fg:text_faint+bg:bg@7..10 fg:unread+bg:bg@10..11 fg:text_muted+bg:bg@11..18 fg:border+bg:bg@18..28 fg:border+bg:bg@29..31 fg:text_muted+bg:bg@31..43 fg:border+bg:bg@43..80
 11 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
-12 |fg:border+bg:bg@0..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
+12 |fg:border+bg:bg@0..23 fg:text_faint+bg:bg@23..26 fg:border+bg:bg@26..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
 13 |fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
 14 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..10 fg:border+bg:bg@10..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
 15 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..80

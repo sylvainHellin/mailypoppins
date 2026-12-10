@@ -1627,6 +1627,7 @@ fn account_state(name: &str) -> crate::tui::app::AccountState {
         drafts_dir: None,
         mailboxes: Vec::new(),
         mailbox_counts: vec![0],
+        mailbox_unread: vec![0],
         email_cache: vec![None],
         sidebar_index: 0,
         active_mailbox: 0,

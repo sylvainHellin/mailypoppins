@@ -15,14 +15,14 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 09 |│                                        │ │                                                                           │
 10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
 11 |
-12 |╭  Inbox  ─────────────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
+12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
-14 |│    DATE   ╭──────────────────────────────────────────────────────────────────────────────────────────────╮           │
-15 |│   2026-07│Notes for the agent                                                                  esc close│           │
-16 |│    2026-07│ work  New email  ·  Ask Anna for the slides of Thursday                                     │           │
-17 |│   2026-07│ work  Subject of m3@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
-18 |│    2026-07│ work  Subject of m2@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
-19 |│    2026-07│ work  Subject of m1@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │aph in     │
+14 |│▎ Planung ╭──────────────────────────────────────────────────────────────────────────────────────────────╮           │
+15 |│   Anna Web│Notes for the agent                                                                  esc close│           │
+16 |│  scanner@│ work  New email  ·  Ask Anna for the slides of Thursday                                     │           │
+17 |│   TUM News│ work  Subject of m3@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
+18 |│   buchhalt│ work  Subject of m2@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
+19 |│           │ work  Subject of m1@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │aph in     │
 20 |│           │                                                                                              │           │
 21 |│           │From Stefan Fuchs <s.fuchs@example.org>                                                       │           │
 22 |│           │Reply: Yes for Tuesday, ask for the agenda                                                    │───────────╯
@@ -31,7 +31,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 25 |│           │note: Ask Anna█  Enter save  Ctrl+S save and send                                             │           │
 26 |│           ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
 27 |│                                        │ │                                                                           │
-28 |╰────────────────────────────────────────╯ │ anbei der Plan für die Übergabe.                                          │
+28 |╰─────────────────────────────────── 1/5 ╯ │ anbei der Plan für die Übergabe.                                          │
 29 |                                           │                                                                           │
 30 |╭ Activity ──────────────────────────────╮ │ │ Bitte bis Freitag bestätigen.                                           │
 31 |│                                        │ │                                                                           │
@@ -50,7 +50,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |bold@45..52
 07 |bold@45..52
 08 |bold@45..54
-12 |bold@3..10
-15 |bg:surface+fg:selection+bold@2..12 bold@13..32 bold@97..107
-17 |bold@2..12
+12 |bold@3..10 bold@12..13
+14 |bg:surface@1..4 bg:surface+bold@4..12
+15 |bold@13..32 bold@97..107
+16 |bold@4..12
 18 |bg:surface@15..93

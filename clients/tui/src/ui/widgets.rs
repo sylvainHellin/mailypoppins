@@ -216,26 +216,49 @@ pub(super) fn card(
     focused: bool,
     bottom_title: Option<Line<'static>>,
 ) -> Block<'static> {
+    card_titled(title, Vec::new(), focused, bottom_title)
+}
+
+/// A [`card`] whose title goes on after its name with `after`, as the list
+/// card names its unread count (PERSO-429): one space after the focused
+/// card's pill, a [`glyphs::SEPARATOR`] after the unfocused card's plain
+/// name. An empty `after` draws the title [`card`] draws.
+pub(super) fn card_titled(
+    title: &str,
+    after: Vec<Span<'static>>,
+    focused: bool,
+    bottom_title: Option<Line<'static>>,
+) -> Block<'static> {
     let theme = super::super::theme::active();
     let name = title.trim();
-    let (frame_colour, title) = if focused {
-        let mut spans = vec![Span::raw(" ")];
+    let mut spans = vec![Span::raw(" ")];
+    let frame_colour = if focused {
         spans.extend(pill(
             format!(" {name} "),
             theme.border_focused,
             theme.ink,
             true,
         ));
-        spans.push(Span::raw(" "));
-        (theme.border_focused, Line::from(spans))
+        if !after.is_empty() {
+            spans.push(Span::raw(" "));
+        }
+        theme.border_focused
     } else {
-        let line = Line::from(vec![
-            Span::raw(" "),
-            Span::styled(name.to_string(), Style::default().fg(theme.text_muted)),
-            Span::raw(" "),
-        ]);
-        (theme.border, line)
+        spans.push(Span::styled(
+            name.to_string(),
+            Style::default().fg(theme.text_muted),
+        ));
+        if !after.is_empty() {
+            spans.push(Span::styled(
+                format!(" {} ", glyphs::SEPARATOR.rich),
+                Style::default().fg(theme.text_faint),
+            ));
+        }
+        theme.border
     };
+    spans.extend(after);
+    spans.push(Span::raw(" "));
+    let title = Line::from(spans);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)

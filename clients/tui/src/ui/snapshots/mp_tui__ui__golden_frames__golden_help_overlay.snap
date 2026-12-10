@@ -15,14 +15,14 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 09 |│                                  │  Ctrl+p      Command palette (run an action by │                                  │
 10 |╰──────────────────────────────────│  z           Zoom / unzoom the focused pane    │──────────────────────────────────╯
 11 |                                   │  !           Toggle activity log               │
-12 |╭  Inbox  ───────────────────────│  R           Calendar reminders (snooze, dismis│──────────────────────────────────╮
+12 |╭  Inbox  2 unread ──────────────│  R           Calendar reminders (snooze, dismis│──────────────────────────────────╮
 13 |│                                  │  x           Send current draft (approve + send│                                  │
-14 |│    DATE       SUBJECT            │  N           Notes for the agent (every account│                                  │
-15 |│   2026-07-28 󰃭  Einladung: Baus│  ff          Search all mail (sender, subject, │-08-03T10:30:00+02:00             │
-16 |│    2026-07-27 Re: Statusbericht K│  cn          New draft                         │                                  │
-17 |│   2026-07-26  Scan 2026-07-26 (│  cs          Manage signatures                 │                                  │
-18 |│    2026-07-24 Wochenrückblick: se│  gm          Go to mailboxes (sidebar)         │                                  │
-19 |│    2026-07-21  Rechnung 2026-071│  gl          Go to message list                │nced to Exchange (no Graph in     │
+14 |│▎ Planung Muller… Einla… 󰃭      │  N           Notes for the agent (every account│                                  │
+15 |│   Anna Weber <an… Re: Statu…     │  ff          Search all mail (sender, subject, │-08-03T10:30:00+02:00             │
+16 |│  scanner@exampl… Scan 20…      │  cn          New draft                         │                                  │
+17 |│   TUM Newsletter… Wochenrüc…    2│  cs          Manage signatures                 │                                  │
+18 |│   buchhaltung@ex… Rechnun…     2│  gm          Go to mailboxes (sidebar)         │                                  │
+19 |│                                  │  gl          Go to message list                │nced to Exchange (no Graph in     │
 20 |│                                  │  gr          Go to reader (body)               │                                  │
 21 |│                                  │  gf          Go to mailbox (fuzzy picker)      │                                  │
 22 |│                                  │  ga          Switch account                    │──────────────────────────────────╯
@@ -46,8 +46,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@115..118
 02 |bold@36..44
-12 |bold@3..10
-15 |bg:surface+fg:selection+bold@2..35
-17 |bold@2..35
+12 |bold@3..10 bold@12..13
+14 |bg:surface@1..4 bg:surface+bold@4..19 bg:surface@19..35
+16 |bold@4..19
 34 |bold@36..67
 39 |bold@2..8

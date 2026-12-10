@@ -18,9 +18,9 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 12 |╭  Drafts  ────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
 13 |│                                        │ │                                                                           │
 14 |│ attach: ~/Documents/report.pdf█        │ │                                                                           │
-15 |│    DATE       SUBJECT                  │ │                                                                           │
-16 |│    2026-07-30  2026-07-30-reply-to-…  │ │                                                                           │
-17 |│    2026-07-29 Re: Statusbericht KW31   │ │                                                                           │
+15 |│                   2026-07…  Yesterday │ │                                                                           │
+16 |│▎  anna.weber@exa… Re: Statu…       Wed │ │                                                                           │
+17 |│                                        │ │                                                                           │
 18 |│                                        │ │                                                                           │
 19 |│                                        │ │                                                                           │
 20 |│                                        │ │                                                                           │
@@ -50,5 +50,5 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |bold@45..52
 07 |bold@45..52
 12 |bold@3..11
-16 |fg:error@2..40
-17 |bg:surface+fg:selection+bold@2..40
+15 |fg:error@20..28 fg:error@29..30
+16 |bg:surface@1..41
