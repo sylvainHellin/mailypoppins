@@ -283,11 +283,16 @@ pub enum Rollback {
     None,
 }
 
-/// The JSON payload of a `pending_ops` row: the op to run and how to undo it.
+/// The JSON payload of a `pending_ops` row: the op to run, how to undo it and
+/// the mail its target row held when it was committed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Payload {
     op: ServerOp,
     rollback: Rollback,
+    /// [`PendingOp::message`]; absent from the rows queued before it was
+    /// recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 /// One decoded `pending_ops` row.
@@ -304,6 +309,38 @@ pub struct PendingOp {
     pub last_error: Option<String>,
     pub created: i64,
     pub updated: i64,
+    /// The `Message-ID` the `messages` row `target_message_id` held when the
+    /// op was committed (PERSO-251). SQLite hands a deleted row's id to the
+    /// next mail, so the row id alone does not name the mail an op is on.
+    /// `None` for an op with no target and for one queued before it was
+    /// recorded.
+    pub message: Option<String>,
+}
+
+impl PendingOp {
+    /// The mail the op was made for: [`PendingOp::message`], or for a move
+    /// queued before that was recorded the `Message-ID` its rollback carries.
+    fn mail(&self) -> Option<&str> {
+        self.message.as_deref().or(match &self.rollback {
+            Rollback::Move(previous) => Some(previous.message_id.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Whether `self` and `other`, on one target row, are on one mail rather
+    /// than on two mails that held the row id in turn (PERSO-251).
+    fn on_mail_of(&self, other: &PendingOp) -> bool {
+        same_mail(self.mail(), other.mail())
+    }
+}
+
+/// Whether two ops on one row id, made for the mails `a` and `b`, are on one
+/// mail: an op that recorded none is taken to be, as before it was recorded.
+fn same_mail(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -316,7 +353,8 @@ pub struct PendingOp {
 /// the local store change and calls this in the same transaction, so the two
 /// commit together. The `apply_*` functions below are the composed callers;
 /// this is exposed so a future call site can compose its own local write with
-/// the enqueue when it needs to.
+/// the enqueue when it needs to. The mail the target row holds is recorded
+/// with the op ([`PendingOp::message`]), so the target must still stand.
 pub fn enqueue(
     conn: &Connection,
     account: &str,
@@ -324,21 +362,72 @@ pub fn enqueue(
     op: &ServerOp,
     rollback: &Rollback,
 ) -> Result<i64> {
-    insert(conn, account, target_message_id, op, rollback, STATE_QUEUED)
+    let message = match target_message_id {
+        Some(target) => message_in(conn, target)?,
+        None => None,
+    };
+    let op_row = OpRow {
+        account,
+        target_message_id,
+        message: message.as_deref(),
+    };
+    insert(conn, op_row, op, rollback, STATE_QUEUED)
+}
+
+/// Who a new `pending_ops` row is for: its account, its target row and the
+/// mail that row holds ([`PendingOp::message`]).
+#[derive(Clone, Copy)]
+struct OpRow<'a> {
+    account: &'a str,
+    target_message_id: Option<i64>,
+    message: Option<&'a str>,
+}
+
+impl<'a> OpRow<'a> {
+    /// The op row of a change to the message row `previous` stands for.
+    fn of(account: &'a str, previous: &'a MutatedRow) -> OpRow<'a> {
+        OpRow {
+            account,
+            target_message_id: Some(previous.id),
+            message: Some(&previous.message_id),
+        }
+    }
+}
+
+/// The `Message-ID` the `messages` row `id` holds, `None` once it is gone.
+fn message_in(conn: &Connection, id: i64) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT message_id FROM messages WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()
+    .context("reading the Message-ID of a message row")
+}
+
+/// Whether the `messages` row `id` still holds `mail`, the mail an op was
+/// made for, or is gone; an op that recorded no mail is taken to be on it.
+fn holds_mail_of(conn: &Connection, id: i64, mail: Option<&str>) -> Result<bool> {
+    Ok(message_in(conn, id)?.is_none_or(|now| same_mail(Some(&now), mail)))
 }
 
 /// [`enqueue`], in the state its runner starts it in.
 fn insert(
     conn: &Connection,
-    account: &str,
-    target_message_id: Option<i64>,
+    row: OpRow<'_>,
     op: &ServerOp,
     rollback: &Rollback,
     state: &str,
 ) -> Result<i64> {
+    let OpRow {
+        account,
+        target_message_id,
+        message,
+    } = row;
     let payload = serde_json::to_string(&Payload {
         op: op.clone(),
         rollback: rollback.clone(),
+        message: message.map(str::to_string),
     })
     .context("encoding the pending op payload")?;
     let now = unix_now();
@@ -383,8 +472,7 @@ pub fn apply_move(
     .context("moving the message row")?;
     let op_id = insert(
         &tx,
-        account,
-        Some(id),
+        OpRow::of(account, &previous),
         &op,
         &Rollback::Move(previous.clone()),
         state,
@@ -422,7 +510,13 @@ pub fn apply_delete(
     for hash in &hashes {
         unreferenced.absorb(blobs.release(&tx, hash)?);
     }
-    let op_id = insert(&tx, account, Some(id), &op, &Rollback::None, state)?;
+    let op_id = insert(
+        &tx,
+        OpRow::of(account, &previous),
+        &op,
+        &Rollback::None,
+        state,
+    )?;
     crate::sync::departures::record(store, account, &op);
     tx.commit().context("committing the delete and its op")?;
     unreferenced.remove();
@@ -474,13 +568,15 @@ fn apply_flag_change(
     let tx = store
         .immediate_transaction()
         .context("opening the flag-and-enqueue transaction")?;
-    let current: Option<Option<String>> = tx
-        .query_row("SELECT flags FROM messages WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })
+    let current: Option<(Option<String>, String)> = tx
+        .query_row(
+            "SELECT flags, message_id FROM messages WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .optional()
         .context("reading a message's flags")?;
-    let Some(current) = current else {
+    let Some((current, message)) = current else {
         return Ok(None);
     };
     let old = current.unwrap_or_default();
@@ -490,14 +586,12 @@ fn apply_flag_change(
         rusqlite::params![id, new],
     )
     .context("setting a message's flags")?;
-    let op_id = insert(
-        &tx,
+    let op_row = OpRow {
         account,
-        Some(id),
-        &op,
-        &Rollback::Flags { id, flags: old },
-        state,
-    )?;
+        target_message_id: Some(id),
+        message: Some(&message),
+    };
+    let op_id = insert(&tx, op_row, &op, &Rollback::Flags { id, flags: old }, state)?;
     tx.commit()
         .context("committing the flag change and its op")?;
     info!(
@@ -719,6 +813,7 @@ fn rewrite_queued(store: &Store, row: &PendingOp, op: &ServerOp) -> Result<()> {
     let payload = serde_json::to_string(&Payload {
         op: op.clone(),
         rollback: row.rollback.clone(),
+        message: row.message.clone(),
     })
     .context("encoding the pending op payload")?;
     store
@@ -870,6 +965,7 @@ fn row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<PendingOp> {
         last_error: row.get(7)?,
         created: row.get(8).unwrap_or(0),
         updated: row.get(9).unwrap_or(0),
+        message: decoded.message,
     })
 }
 
@@ -1032,7 +1128,7 @@ pub struct DrainResult {
 ///
 /// The ops on one message reach the server in the order they were committed
 /// (PERSO-236, PERSO-243): a `queued` row waits while an older op on its
-/// message is still owed, an older `settling` row ([`settling_targets`]) or an
+/// message is still owed, an older `settling` row ([`settling_owed`]) or an
 /// older `queued` row this pass leaves owed (its backoff has not elapsed, it
 /// was refused short of the budget, or it waits itself). A waiting row is
 /// counted as still open, is not run and spends no attempt, so its own
@@ -1069,7 +1165,7 @@ pub(crate) async fn drain<E: OpExecutor>(
     // The oldest op still owed on each message: the settling ones now, and
     // every queued one this pass leaves owed as the pass reaches it. Rows run
     // oldest first, so a queued row only ever waits for a smaller id.
-    let mut owed = settling_targets(store, account)?;
+    let mut owed = settling_owed(store, account)?;
     for listed in queued {
         // Read again, since the list is a snapshot: a refusal on its message
         // since then, this pass's or a caller's settle, may have parked the
@@ -1086,7 +1182,11 @@ pub(crate) async fn drain<E: OpExecutor>(
         let waits = row
             .target_message_id
             .and_then(|target| owed.get(&target))
-            .is_some_and(|&oldest| oldest < row.id);
+            .is_some_and(|ahead| {
+                ahead
+                    .iter()
+                    .any(|(id, mail)| *id < row.id && same_mail(mail.as_deref(), row.mail()))
+            });
         if waits {
             result.still_open += 1;
             continue;
@@ -1181,27 +1281,27 @@ pub(crate) async fn drain<E: OpExecutor>(
     Ok(result)
 }
 
-/// The oldest `settling` op id of every message of `account` a caller is
-/// settling an op on, keyed by `target_message_id` (PERSO-236).
+/// The ops a drain pass finds still owed, by `target_message_id`: each one's
+/// id and the mail it was made for ([`PendingOp::mail`]).
+type Owed = HashMap<i64, Vec<(i64, Option<String>)>>;
+
+/// The `settling` ops of `account`, the ops a caller is settling, keyed by
+/// `target_message_id` (PERSO-236).
 ///
 /// The `messages` row id is the key because it is what names one message
 /// across its ops: a move keeps the row id and changes only its mailbox and
 /// uid, so a move, a star and a second move of one message all carry the
 /// same target, while the `Message-ID` in the [`ServerOp`] is shared by every
-/// copy of a message in other folders. A drafts-mirror op has no target and
-/// is never deferred, and a delete defers nothing ([`orders_later_ops`]).
-fn settling_targets(store: &Store, account: &str) -> Result<HashMap<i64, i64>> {
-    let mut stmt = store.conn().prepare(
-        "SELECT target_message_id, MIN(id) FROM pending_ops
-         WHERE account = ?1 AND state = ?2 AND target_message_id IS NOT NULL AND kind <> ?3
-         GROUP BY target_message_id",
-    )?;
-    let rows = stmt.query_map(
-        rusqlite::params![account, STATE_SETTLING, KIND_DELETE],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-    )?;
-    rows.collect::<rusqlite::Result<HashMap<i64, i64>>>()
-        .context("listing the messages a caller is settling an op on")
+/// copy of a message in other folders. The `Message-ID` each op recorded
+/// tells which mail held the row id ([`PendingOp::on_mail_of`], PERSO-251).
+/// A drafts-mirror op has no target and is never deferred, and a delete
+/// defers nothing ([`orders_later_ops`]).
+fn settling_owed(store: &Store, account: &str) -> Result<Owed> {
+    let mut owed = Owed::new();
+    for row in rows_in_state(store, account, STATE_SETTLING)? {
+        still_owed(&mut owed, &row);
+    }
+    Ok(owed)
 }
 
 /// The `kind` of a [`ServerOp::Delete`] row.
@@ -1216,21 +1316,23 @@ const KIND_DELETE: &str = "delete";
 /// row had the largest id. An op committed later with the same target is on
 /// a new mail that reused the id, and owes nothing to the delete: holding it
 /// behind one in backoff, or rolling it back with one refused for good,
-/// would stall or undo a change to another message.
+/// would stall or undo a change to another message. The same holds behind
+/// an older op whose delete was discarded unrun, which is why ops order one
+/// another only on one mail ([`PendingOp::on_mail_of`], PERSO-251).
 fn orders_later_ops(op: &ServerOp) -> bool {
     !matches!(op, ServerOp::Delete { .. })
 }
 
 /// Record that `row` stays owed after this drain pass, so the later rows on
 /// its message wait for it (PERSO-243).
-fn still_owed(owed: &mut HashMap<i64, i64>, row: &PendingOp) {
+fn still_owed(owed: &mut Owed, row: &PendingOp) {
     if !orders_later_ops(&row.op) {
         return;
     }
     if let Some(target) = row.target_message_id {
         owed.entry(target)
-            .and_modify(|oldest| *oldest = (*oldest).min(row.id))
-            .or_insert(row.id);
+            .or_default()
+            .push((row.id, row.mail().map(str::to_string)));
     }
 }
 
@@ -1354,9 +1456,10 @@ fn refuse(
 /// oldest first: `queued` ones the drain holds behind it and `settling` ones
 /// whose callers wait for it.
 ///
-/// They end at the first delete among them, which is the message's last op:
-/// what follows it on the row is on a new mail that reused the row id
-/// ([`orders_later_ops`]).
+/// They leave out the ops made for another mail that held the row id
+/// ([`PendingOp::on_mail_of`], PERSO-251), and end at the first delete among
+/// them, which is the message's last op: what follows it on the row is on a
+/// new mail that reused the row id ([`orders_later_ops`]).
 fn later_on_message(conn: &Connection, row: &PendingOp) -> Result<Vec<PendingOp>> {
     let Some(target) = row.target_message_id.filter(|_| orders_later_ops(&row.op)) else {
         return Ok(Vec::new());
@@ -1375,6 +1478,7 @@ fn later_on_message(conn: &Connection, row: &PendingOp) -> Result<Vec<PendingOp>
         )?
         .collect::<rusqlite::Result<Vec<_>>>()
         .context("listing the ops owed after a refused one on its message")?;
+    later.retain(|op| op.on_mail_of(row));
     let end = later
         .iter()
         .position(|op| !orders_later_ops(&op.op))
@@ -1727,7 +1831,7 @@ async fn wait_for_older(store: &Store, row: &PendingOp, older: &OlderOps<'_>) ->
     let mut spent = Duration::ZERO;
     let mut nudged = false;
     loop {
-        let ahead = older_owed(store, &row.account, target, row.id)?;
+        let ahead = older_owed(store, row, target)?;
         match row_by_id(store, row.id)? {
             Some(own) if own.state == STATE_SETTLING => {}
             Some(own) => anyhow::bail!(
@@ -1793,12 +1897,14 @@ async fn wait_for_older(store: &Store, row: &PendingOp, older: &OlderOps<'_>) ->
     }
 }
 
-/// The ops of `account` committed before op `before` on message `target` that
-/// are still owed to the server, oldest first: `queued` ones the drain runs and
-/// `settling` ones another caller is running (PERSO-241). A delete is left
-/// out: an op after it on its row is on another message
-/// ([`orders_later_ops`]).
-fn older_owed(store: &Store, account: &str, target: i64, before: i64) -> Result<Vec<PendingOp>> {
+/// The ops committed before `row` on its message that are still owed to the
+/// server, oldest first: `queued` ones the drain runs and `settling` ones
+/// another caller is running (PERSO-241). A delete is left out: an op after
+/// it on its row is on another message ([`orders_later_ops`]). So is an op
+/// made for another mail that held the row id before, whose delete was
+/// discarded unrun ([`PendingOp::on_mail_of`], PERSO-251).
+fn older_owed(store: &Store, row: &PendingOp, target: i64) -> Result<Vec<PendingOp>> {
+    let (account, before) = (&row.account, row.id);
     let mut stmt = store.conn().prepare(
         "SELECT id, account, kind, target_message_id, payload, state, attempts,
                 last_error, created, updated
@@ -1818,8 +1924,11 @@ fn older_owed(store: &Store, account: &str, target: i64, before: i64) -> Result<
         ],
         row_from_sql,
     )?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .context("listing the older ops owed on a message")
+    let mut owed = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .context("listing the older ops owed on a message")?;
+    owed.retain(|op| op.on_mail_of(row));
+    Ok(owed)
 }
 
 /// Retire a settled op on success, or roll its local half back and discard it
@@ -2052,7 +2161,17 @@ impl FlagBit {
 /// is left to it; that op's own rollback is pointed at the value from
 /// before the refused one instead, the value the server keeps if it is
 /// refused in turn, since it was taken over a write the server never got.
+///
+/// A row that now holds another mail is left alone: the op's mail was
+/// deleted and the row id handed to a new one (PERSO-251).
 fn roll_flag_back(conn: &Connection, row: &PendingOp, id: i64, old: &str) -> Result<()> {
+    if !holds_mail_of(conn, id, row.mail())? {
+        info!(
+            "[pending_ops] row {id} holds another mail than op {}'s; left its flags alone",
+            row.id
+        );
+        return Ok(());
+    }
     let Some(bit) = FlagBit::of(&row.op) else {
         conn.execute(
             "UPDATE messages SET flags = ?2 WHERE id = ?1",
@@ -2099,6 +2218,7 @@ fn rewrite_rollback(conn: &Connection, row: &PendingOp, rollback: &Rollback) -> 
     let payload = serde_json::to_string(&Payload {
         op: row.op.clone(),
         rollback: rollback.clone(),
+        message: row.message.clone(),
     })
     .context("encoding the pending op payload")?;
     conn.execute(
@@ -2118,6 +2238,9 @@ fn rewrite_rollback(conn: &Connection, row: &PendingOp, rollback: &Rollback) -> 
 /// `UNIQUE (account, mailbox, uid)`; the refetched row already stands for the
 /// message, so the placeholder is the duplicate and goes.
 ///
+/// A row that now holds another mail is left alone: the moved mail was
+/// deleted and the row id handed to a new one (PERSO-251).
+///
 /// Runs inside the caller's transaction ([`refuse`]), under a savepoint of
 /// its own, and answers the blob files a dropped placeholder held alone.
 fn roll_move_back(
@@ -2126,6 +2249,13 @@ fn roll_move_back(
     previous: &MutatedRow,
 ) -> Result<crate::store::Unreferenced> {
     let mut unreferenced = crate::store::Unreferenced::default();
+    if !holds_mail_of(tx, previous.id, Some(&previous.message_id))? {
+        info!(
+            "[pending_ops] row {} holds another mail than {}; left it where it is",
+            previous.id, previous.message_id
+        );
+        return Ok(unreferenced);
+    }
     let holder: Option<i64> = tx
         .query_row(
             "SELECT other.id FROM messages AS other
@@ -3040,6 +3170,188 @@ mod tests {
         assert_eq!(
             read::find_by_id(&fx.store, new).unwrap().unwrap().mailbox,
             "archive"
+        );
+    }
+
+    /// Delete the row `id`, whose `older` op is owed in backoff, the way a
+    /// caller's settle does when it gives up on the older op: the row stays
+    /// deleted and the delete op is discarded, so the row id is free for the
+    /// next mail while `older` is still owed on it (PERSO-251).
+    async fn delete_discarded_behind(fx: &crate::reconcile::tests::Fixture, id: i64, older: i64) {
+        bump_attempt(&fx.store, older, "connection reset").unwrap();
+        let scope = SettleScope::open(&fx.store);
+        let (_prev, delete) = apply_delete(
+            &fx.store,
+            &fx.blobs,
+            "alice",
+            id,
+            ServerOp::Delete {
+                message_id: "<inbox-1@example.com>".to_string(),
+                source_mailbox: "INBOX".to_string(),
+                copy: None,
+                graph_copy: None,
+            },
+            Runner::Caller(&scope),
+        )
+        .unwrap()
+        .unwrap();
+        let gave_up = run_and_settle(
+            &fx.store,
+            &fx.blobs,
+            &scope,
+            delete,
+            &mut FakeExecutor::always_ok(),
+            OlderOps::wait_for(Duration::ZERO, &nobody),
+        )
+        .await;
+        assert!(gave_up.is_err(), "the delete waits for no move in backoff");
+        assert!(row_by_id(&fx.store, delete).unwrap().is_none());
+        assert!(read::find_by_id(&fx.store, id).unwrap().is_none());
+    }
+
+    /// PERSO-251: a move in backoff on a mail whose delete its caller
+    /// discarded is still owed on the row id, which SQLite hands to the next
+    /// mail. The move held the new mail's star back in the drain and its read
+    /// toggle in a settle, and refused for good it rolled back the new mail's
+    /// own move and then put the new mail's row on its old slot. The ops on
+    /// the row id go by the mail they were made for.
+    #[tokio::test]
+    async fn an_older_move_owed_on_a_reused_row_id_touches_no_op_of_the_new_mail() {
+        let fx = fixture();
+        let old = fx.ingest_plain("inbox", 1, "Old");
+        let (_prev, old_move) = apply_move(
+            &fx.store,
+            "alice",
+            old,
+            "archive",
+            move_op("<inbox-1@example.com>"),
+            Runner::Drain,
+        )
+        .unwrap()
+        .unwrap();
+        delete_discarded_behind(&fx, old, old_move).await;
+        let new = fx.ingest_plain("inbox", 2, "New");
+        assert_eq!(new, old, "the new mail reused the deleted row's id");
+
+        let star = ServerOp::SetFlagged {
+            message_id: "<inbox-2@example.com>".to_string(),
+            mailbox: "INBOX".to_string(),
+            flagged: true,
+            copy: None,
+        };
+        apply_set_flagged(&fx.store, "alice", new, true, star.clone(), Runner::Drain)
+            .unwrap()
+            .unwrap();
+        let mut exec = FakeExecutor::always_ok();
+        let result = drain(&fx.store, &fx.blobs, "alice", &mut exec, unix_now() + 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            exec.seen,
+            [star],
+            "the old move is in backoff, the star is not"
+        );
+        assert_eq!((result.completed, result.still_open), (1, 1));
+
+        let scope = SettleScope::open(&fx.store);
+        let mark_read = apply_set_read(
+            &fx.store,
+            "alice",
+            new,
+            true,
+            ServerOp::SetRead {
+                message_id: "<inbox-2@example.com>".to_string(),
+                mailbox: "INBOX".to_string(),
+                read: true,
+                copy: None,
+                graph_copy: None,
+            },
+            Runner::Caller(&scope),
+        )
+        .unwrap()
+        .unwrap();
+        let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        run_and_settle(
+            &fx.store,
+            &fx.blobs,
+            &scope,
+            mark_read,
+            &mut CountingExecutor::new(&runs),
+            OlderOps::wait_for(Duration::ZERO, &nobody),
+        )
+        .await
+        .unwrap();
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let (_prev, archive) = apply_move(
+            &fx.store,
+            "alice",
+            new,
+            "archive",
+            move_op("<inbox-2@example.com>"),
+            Runner::Drain,
+        )
+        .unwrap()
+        .unwrap();
+        let parked = refuse(&fx.store, &fx.blobs, old_move, "NO refused", Refusal::Park).unwrap();
+        assert!(parked.is_empty(), "parked {parked:?} with the old move");
+        assert_eq!(queued_row(&fx.store, archive).attempts, 0);
+        let row = read::find_by_id(&fx.store, new).unwrap().unwrap();
+        assert_eq!((row.mailbox.as_str(), row.uid), ("archive", -new));
+        assert_eq!(
+            row_by_id(&fx.store, old_move).unwrap().unwrap().state,
+            STATE_FAILED
+        );
+    }
+
+    /// PERSO-251: a star refused for good restores its flag on the mail it
+    /// was made for, never on a new mail that reused the row id after the
+    /// starred mail's delete was discarded.
+    #[tokio::test]
+    async fn an_older_star_refused_on_a_reused_row_id_keeps_the_new_mail_flags() {
+        let fx = fixture();
+        let old = fx.ingest_plain("inbox", 1, "Old");
+        let old_star = apply_set_flagged(
+            &fx.store,
+            "alice",
+            old,
+            true,
+            ServerOp::SetFlagged {
+                message_id: "<inbox-1@example.com>".to_string(),
+                mailbox: "INBOX".to_string(),
+                flagged: true,
+                copy: None,
+            },
+            Runner::Drain,
+        )
+        .unwrap()
+        .unwrap();
+        delete_discarded_behind(&fx, old, old_star).await;
+        let new = fx.ingest_plain("inbox", 2, "New");
+        assert_eq!(new, old, "the new mail reused the deleted row's id");
+        let new_star = apply_set_flagged(
+            &fx.store,
+            "alice",
+            new,
+            true,
+            ServerOp::SetFlagged {
+                message_id: "<inbox-2@example.com>".to_string(),
+                mailbox: "INBOX".to_string(),
+                flagged: true,
+                copy: None,
+            },
+            Runner::Drain,
+        )
+        .unwrap()
+        .unwrap();
+        retire(&fx.store, new_star).unwrap();
+
+        let parked = refuse(&fx.store, &fx.blobs, old_star, "NO refused", Refusal::Park).unwrap();
+        assert!(parked.is_empty(), "parked {parked:?} with the old star");
+        let flags = read::find_by_id(&fx.store, new).unwrap().unwrap().flags;
+        assert!(
+            MessageFlags::parse(flags.as_deref().unwrap_or_default()).flagged,
+            "the new mail lost the star the server has: {flags:?}"
         );
     }
 
