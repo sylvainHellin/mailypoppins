@@ -523,6 +523,40 @@ impl Wire {
         }
     }
 
+    /// Every `state.event` that arrives until the connection has been quiet
+    /// for `quiet`: their bytes and their count by kind.
+    fn events_until_quiet(&mut self, quiet: Duration) -> Result<(u64, BTreeMap<String, u64>)> {
+        self.writer.set_read_timeout(Some(quiet))?;
+        let (mut bytes, mut kinds) = (0, BTreeMap::new());
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match self.reader.read_until(b'\n', &mut buf) {
+                Ok(0) => bail!("the daemon closed the connection"),
+                Ok(n) => {
+                    let frame: Value = serde_json::from_slice(&buf)?;
+                    if frame["method"] == "state.event" {
+                        bytes += n as u64;
+                        let kind = frame["params"]["kind"].as_str().unwrap_or("?");
+                        *kinds.entry(kind.to_string()).or_insert(0) += 1;
+                    }
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    break
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        self.writer
+            .set_read_timeout(Some(Duration::from_secs(120)))?;
+        Ok((bytes, kinds))
+    }
+
     /// A streamed listing (`message.list_stream`, `message.list_conversations`):
     /// done once the answer has come and the chunks hold `total` rows.
     fn stream(&mut self, method: &str, chunk: &str, params: Value) -> Result<Streamed> {
@@ -2656,38 +2690,7 @@ mod counts {
         if let Err(e) = watcher.call("state.bootstrap", json!({}))?.result {
             bail!("state.bootstrap refused: {e}");
         }
-        let heard = |watcher: &mut Wire| -> Result<(u64, BTreeMap<String, u64>)> {
-            watcher.writer.set_read_timeout(Some(EVENTS_QUIET))?;
-            let (mut bytes, mut kinds) = (0, BTreeMap::new());
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                match watcher.reader.read_until(b'\n', &mut buf) {
-                    Ok(0) => bail!("the daemon closed the watcher"),
-                    Ok(n) => {
-                        let frame: Value = serde_json::from_slice(&buf)?;
-                        if frame["method"] == "state.event" {
-                            bytes += n as u64;
-                            let kind = frame["params"]["kind"].as_str().unwrap_or("?");
-                            *kinds.entry(kind.to_string()).or_insert(0) += 1;
-                        }
-                    }
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) =>
-                    {
-                        break
-                    }
-                    Err(e) => return Err(e.into()),
-                }
-            }
-            watcher
-                .writer
-                .set_read_timeout(Some(Duration::from_secs(120)))?;
-            Ok((bytes, kinds))
-        };
+        let heard = |watcher: &mut Wire| watcher.events_until_quiet(EVENTS_QUIET);
         heard(&mut watcher)?;
         let toggle = |wire: &mut Wire, i: u64| -> Result<Answer> {
             let answer = wire.call(
@@ -2986,6 +2989,85 @@ impl Side {
     }
 }
 
+/// The row [`user_writes`] stars and the row it moves, `Bulk` rows of every
+/// fixture scale that no other case reads.
+const FLAGGED_ROW: &str = "Bulk/3";
+const MOVED_ROW: &str = "Bulk/5";
+
+/// How long a watcher of [`user_writes`] hears nothing before its events of
+/// one round are all in; the round's timed calls are behind it.
+const WRITE_EVENTS_QUIET: Duration = Duration::from_millis(20);
+
+/// What a user write costs with another client listening (D3b): per round,
+/// one `message.set_flag` toggle of [`FLAGGED_ROW`] and one `message.move` of
+/// [`MOVED_ROW`] between `Bulk` and the Archive, both queued (`settle:
+/// false`, the TUI's and the desktop's call), on each side in alternating
+/// order. Each side has a second, bootstrapped connection that hears the
+/// events, as an open client would, read between rounds so the daemon never
+/// waits on a full socket. The rounds are even, so the moved row ends back
+/// in `Bulk` (under a new id: a move gives the row a placeholder uid) and
+/// the starred one unstarred.
+fn user_writes(sides: &mut [Side; 2]) -> Result<Vec<Paired>> {
+    let mut watchers = Vec::with_capacity(2);
+    for side in sides.iter() {
+        let mut watcher = Wire::open(&side.paths.socket(), &side.paths)?;
+        if let Err(e) = watcher.call("state.bootstrap", json!({}))?.result {
+            bail!("state.bootstrap refused: {e}");
+        }
+        watchers.push(watcher);
+    }
+    // The moved row's selector on each side, from the last move's answer: a
+    // move gives the row a placeholder uid, so its `<mailbox>/<uid>` id no
+    // longer names it.
+    let mut moving: [Option<String>; 2] = [None, None];
+    let write = |side: &mut Side, method: &str, params: Value| -> Result<(f64, Value)> {
+        let answer = side.wire.call(method, params)?;
+        match answer.result {
+            Ok(result) => Ok((ms(answer.elapsed), result)),
+            Err(e) => bail!("{method} refused: {e}"),
+        }
+    };
+    let mut flag = Paired::new("write.message.set_flag.latency");
+    let mut moved = Paired::new("write.message.move.latency");
+    // Two warm rounds, then the timed ones; all even, see above.
+    let rounds = 2 + WARM_RUNS + WARM_RUNS % 2;
+    for round in 0..rounds {
+        let flagged = round % 2 == 0;
+        let destination = if round % 2 == 0 { "archive" } else { "Bulk" };
+        let mut took = [[0.0; 2]; 2];
+        let order = if round % 2 == 0 { [0, 1] } else { [1, 0] };
+        for at in order {
+            let side = &mut sides[at];
+            let (t, _) = write(
+                side,
+                "message.set_flag",
+                json!({"account": "alpha", "id": FLAGGED_ROW, "flagged": flagged, "settle": false}),
+            )?;
+            took[at][0] = t;
+            let mut params =
+                json!({"account": "alpha", "destination": destination, "settle": false});
+            match &moving[at] {
+                Some(selector) => params["selector"] = json!(selector),
+                None => params["id"] = json!(MOVED_ROW),
+            }
+            let (t, result) = write(side, "message.move", params)?;
+            took[at][1] = t;
+            let selector = result["moved_to"]["selector"]
+                .as_str()
+                .ok_or_else(|| anyhow!("message.move answered no moved_to.selector: {result}"))?;
+            moving[at] = Some(selector.to_string());
+        }
+        for watcher in &mut watchers {
+            watcher.events_until_quiet(WRITE_EVENTS_QUIET)?;
+        }
+        if round >= 2 {
+            flag.push(took[0][0], took[1][0]);
+            moved.push(took[0][1], took[1][1]);
+        }
+    }
+    Ok(vec![flag, moved])
+}
+
 /// TUI driver passes per side in [`ab`], in alternating order; each gives
 /// every move, burst and draw of the pass as a sample, paired by position
 /// with the other side's pass of the same turn.
@@ -3130,6 +3212,9 @@ fn ab(
         }
         paired.extend(latency);
         paired.extend(ttfc.into_iter().filter(|p| !p.old.is_empty()));
+
+        phase("user writes, a watcher attached");
+        paired.extend(user_writes(&mut sides)?);
 
         phase("cli");
         let commands = cli_commands();
