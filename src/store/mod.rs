@@ -65,6 +65,7 @@ pub mod reminders;
 pub mod schema;
 pub mod search;
 pub mod sweep;
+pub mod window;
 pub mod write;
 
 use std::collections::HashMap;

@@ -272,7 +272,8 @@ fn listing<T>(
 }
 
 /// How many rows one mailbox holds, as [`list_mailbox_page`] counts them.
-const MAILBOX_TOTAL_SQL: &str = "SELECT COUNT(*) FROM messages WHERE account = ?1 AND mailbox = ?2";
+pub(super) const MAILBOX_TOTAL_SQL: &str =
+    "SELECT COUNT(*) FROM messages WHERE account = ?1 AND mailbox = ?2";
 
 /// The SQL [`list_mailbox`] runs, factored out so the query-plan regression
 /// test (`the_listing_is_served_by_the_messages_list_index`) checks the exact
@@ -290,7 +291,7 @@ fn list_mailbox_sql() -> String {
 /// [`row_from_sql`] columns with the invite predicate from the join, then
 /// `date_sort` at index 16. No `WHERE` and no `ORDER BY`, which are each
 /// statement's own.
-fn listing_select() -> String {
+pub(super) fn listing_select() -> String {
     listing_select_with("")
 }
 
