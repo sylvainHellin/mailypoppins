@@ -82,13 +82,6 @@ pub enum Placement<'a> {
     /// A detached terminal no Herdr space shows (the CLI, the desktop app
     /// with no space configured).
     Background,
-    /// A new tab of Herdr app space `space` with the fresh tab id `tab`,
-    /// started under `path` (the caller's `PATH`).
-    Tab {
-        space: String,
-        tab: String,
-        path: String,
-    },
     /// A pane the caller opens (a Herdr app split) running the argv it is
     /// handed: `hc run` in the foreground, so the pane shows the named
     /// terminal.
@@ -442,10 +435,6 @@ pub fn send(hc: &mut dyn Hc, request: Request<'_>) -> Result<Outcome, SendError>
             match request.placement {
                 Placement::Background => {
                     run_ok(hc, &start_args(terminal, request.cwd, &argv, None))?;
-                }
-                Placement::Tab { space, tab, path } => {
-                    let tab = Some((space.as_str(), tab.as_str(), path.as_str()));
-                    run_ok(hc, &start_args(terminal, request.cwd, &argv, tab))?;
                 }
                 Placement::Pane(open) => {
                     open(&pane_argv(terminal, request.cwd, &argv)).map_err(SendError::Hc)?;
@@ -866,23 +855,18 @@ mod tests {
         );
     }
 
-    /// A tab of the TUI's space carries the space and tab labels and runs pi
-    /// under the TUI's `PATH`.
+    /// A tab of a Herdr space (the TUI's start where no app runs) carries
+    /// the space and tab labels and runs pi under the caller's `PATH`.
     #[test]
-    fn no_agent_starts_one_as_a_tab_of_the_space() {
-        let command = pi_command();
-        let mut hc = Script::new(vec![(0, &ls("")), (0, "{}")]);
-        let placement = Placement::Tab {
-            space: "sp7".to_string(),
-            tab: "tb00ff".to_string(),
-            path: "/usr/bin:/bin".to_string(),
-        };
+    fn a_tab_start_carries_the_space_and_tab_labels() {
+        let argv = agent_argv(&pi_command(), Path::new(BATCH), "2026-11-16");
         assert_eq!(
-            send(&mut hc, request(&command, placement)),
-            Ok(Outcome::Started)
-        );
-        assert_eq!(
-            hc.calls[1],
+            start_args(
+                "email",
+                Path::new("/home/me/pi-remote"),
+                &argv,
+                Some(("sp7", "tb00ff", "/usr/bin:/bin")),
+            ),
             words(&[
                 "run",
                 "--bg",

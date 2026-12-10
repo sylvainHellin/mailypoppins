@@ -1,7 +1,8 @@
 //! The batch files a hand-off writes for the coding agent (PERSO-315): the
 //! TUI, `mp notes send` and the desktop app each write the batch prompt to a
-//! file named `batch-<stamp>.md` under `<data_dir>/notes/` and give the agent
-//! it, then prune the ones an agent has long read, with this one rule.
+//! new file named `batch-<stamp>.md` (`batch-<stamp>-2.md` and on for a
+//! second hand-off of the same moment) under `<data_dir>/notes/` and give the
+//! agent it, then prune the ones an agent has long read, with this one rule.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -15,22 +16,51 @@ pub fn batch_dir() -> PathBuf {
     crate::config::mailypoppins_data_dir().join("notes")
 }
 
-/// The batch file of one hand-off under `dir`, named by its moment so a
-/// second hand-off never rewrites the file an agent may still be reading.
-pub fn batch_path(dir: &Path, stamp: &str) -> PathBuf {
-    dir.join(format!("batch-{stamp}.md"))
+/// How many hand-offs of one moment get a file of their own before the
+/// write gives up.
+const SAME_MOMENT_MAX: u32 = 1000;
+
+/// The `n`th batch file of the moment `stamp` under `dir`:
+/// `batch-<stamp>.md`, then `batch-<stamp>-2.md`, `-3` and on. The suffix
+/// is digits and a dash only, so the line naming the file stays typeable key
+/// by key (`agent_send::keys`).
+pub fn batch_path(dir: &Path, stamp: &str, n: u32) -> PathBuf {
+    if n <= 1 {
+        dir.join(format!("batch-{stamp}.md"))
+    } else {
+        dir.join(format!("batch-{stamp}-{n}.md"))
+    }
 }
 
-/// Write the batch prompt to [`batch_path`], creating `dir` private to the
-/// user (the notes quote mail), and prune the batch files there older than
-/// [`BATCH_KEPT_FOR`].
+/// Write the batch prompt to a new file at the first free [`batch_path`] of
+/// `stamp`, created exclusively, so a second hand-off of the same second
+/// never rewrites the file an agent may not have read yet; create `dir`
+/// private to the user (the notes quote mail), and prune the batch files
+/// there older than [`BATCH_KEPT_FOR`].
 pub fn write_batch(dir: &Path, stamp: &str, text: &str) -> Result<PathBuf, String> {
+    use std::io::Write;
     crate::config::create_private_dir_all(dir)
         .map_err(|e| format!("creating {}: {e:#}", dir.display()))?;
-    let path = batch_path(dir, stamp);
-    std::fs::write(&path, text).map_err(|e| format!("writing {}: {e}", path.display()))?;
-    prune_batches(dir, SystemTime::now());
-    Ok(path)
+    for n in 1..=SAME_MOMENT_MAX {
+        let path = batch_path(dir, stamp, n);
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("creating {}: {e}", path.display())),
+        };
+        file.write_all(text.as_bytes())
+            .map_err(|e| format!("writing {}: {e}", path.display()))?;
+        prune_batches(dir, SystemTime::now());
+        return Ok(path);
+    }
+    Err(format!(
+        "{SAME_MOMENT_MAX} batch files of {stamp} already exist in {}",
+        dir.display()
+    ))
 }
 
 /// Whether `name` is a batch file's, `batch-<stamp>.md` with a stamp of
@@ -122,6 +152,30 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&notes).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700, "{mode:o}");
+        }
+    }
+
+    /// Two hand-offs in the same second write two files, each with its own
+    /// notes: the second never overwrites the first, which an agent busy with
+    /// its turn may not have read yet. Each name stays a batch file's, and
+    /// the line naming it stays typeable key by key.
+    #[test]
+    fn two_batches_of_the_same_moment_keep_their_own_files() {
+        let dir = tempfile::tempdir().expect("a scratch dir");
+        let first = write_batch(dir.path(), "20261116-101500", "first").expect("written");
+        let second = write_batch(dir.path(), "20261116-101500", "second").expect("written");
+        let third = write_batch(dir.path(), "20261116-101500", "third").expect("written");
+        assert_eq!(first, dir.path().join("batch-20261116-101500.md"));
+        assert_eq!(second, dir.path().join("batch-20261116-101500-2.md"));
+        assert_eq!(third, dir.path().join("batch-20261116-101500-3.md"));
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "first");
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "second");
+        assert_eq!(std::fs::read_to_string(&third).unwrap(), "third");
+        for path in [&first, &second, &third] {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(is_batch_name(name), "{name}");
+            let line = crate::agent_send::message(&Path::new("/d/notes").join(name));
+            assert!(crate::agent_send::keys(&line).is_some(), "{line}");
         }
     }
 

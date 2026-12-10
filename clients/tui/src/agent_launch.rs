@@ -281,19 +281,15 @@ pub fn send_to_agent(
         match run(&herdr_app_split(pane, cwd)) {
             Ok(_) => Ok(()),
             // No app here (the home server): a new tab of the space, the
-            // agent started detached under its name, as `hc_tab` does.
+            // agent started detached under its name.
             Err(failure) if no_app_here(&failure) => {
                 let path = std::env::var("PATH").unwrap_or_default();
                 let tab = tab_id(random_bytes());
                 let argv = send::agent_argv(command, batch, date);
-                let mut hc = vec!["hc".to_string()];
-                hc.extend(send::start_args(
-                    terminal,
-                    cwd,
-                    &argv,
-                    Some((space, &tab, &path)),
-                ));
-                run_to_end(&hc).map(|_| ())
+                let start = agent_tab(terminal, cwd, &argv, (space, &tab, &path));
+                output_of(start)
+                    .map(|_| ())
+                    .map_err(|failure| failure.message)
             }
             Err(failure) => Err(failure.message),
         }
@@ -309,6 +305,27 @@ pub fn send_to_agent(
             placement: Placement::Pane(&mut open),
         },
     )
+}
+
+/// The `hc run` that starts the routed agent `argv` in `cwd` as the terminal
+/// `terminal` and a new tab of Herdr app space `space` with the fresh tab id
+/// `tab`, under `path` (the TUI's `PATH`): mp-core's
+/// [`start_args`](mp_core::agent_send::start_args) through its
+/// [`hc_command`](mp_core::agent_send::hc_command), so without
+/// `HC_TERMINAL_ID`, as every other `hc` call of a hand-off.
+pub fn agent_tab(
+    terminal: &str,
+    cwd: &Path,
+    argv: &[String],
+    (space, tab, path): (&str, &str, &str),
+) -> Command {
+    use mp_core::agent_send as send;
+    send::hc_command(&send::start_args(
+        terminal,
+        cwd,
+        argv,
+        Some((space, tab, path)),
+    ))
 }
 
 /// `herdr-app do pane.split`, which splits the app's focused pane, the TUI's
@@ -431,20 +448,26 @@ pub struct RunFailure {
 /// Run `argv` to its end, its output captured, telling a missing program
 /// from one that failed.
 pub fn run(argv: &[String]) -> Result<String, RunFailure> {
+    let (program, args) = argv.split_first().ok_or_else(|| RunFailure {
+        missing: false,
+        message: "an empty command".to_string(),
+    })?;
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null());
+    output_of(command)
+}
+
+/// Run `command` to its end, its output captured, telling a missing program
+/// from one that failed.
+fn output_of(mut command: Command) -> Result<String, RunFailure> {
     let failure = |missing, message| RunFailure { missing, message };
-    let (program, args) = argv
-        .split_first()
-        .ok_or_else(|| failure(false, "an empty command".to_string()))?;
-    let output = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            failure(
-                e.kind() == std::io::ErrorKind::NotFound,
-                format!("{program}: {e}"),
-            )
-        })?;
+    let program = command.get_program().to_string_lossy().into_owned();
+    let output = command.output().map_err(|e| {
+        failure(
+            e.kind() == std::io::ErrorKind::NotFound,
+            format!("{program}: {e}"),
+        )
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(failure(
@@ -692,6 +715,54 @@ mod tests {
             format!("tb{}", "ab".repeat(16)),
             "tb and 32 hex digits"
         );
+    }
+
+    /// A routed hand-off with no agent and no app here starts the agent as
+    /// a tab of the TUI's space through mp-core's `hc_command`: the space
+    /// and tab labels, the TUI's `PATH`, and `HC_TERMINAL_ID` removed, so
+    /// the TUI's own terminal id never reaches the agent's terminal.
+    #[test]
+    fn the_agent_tab_starts_without_hc_terminal_id() {
+        let argv = words(&["pi", "--name", "email", "@/d/notes/batch-1.md"]);
+        let command = agent_tab(
+            "email",
+            Path::new("/home/me/pi-remote"),
+            &argv,
+            ("sp7", "tb00ff", "/usr/bin:/bin"),
+        );
+        assert_eq!(command.get_program(), "hc");
+        assert_eq!(
+            command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            words(&[
+                "run",
+                "--bg",
+                "--no-parent",
+                "--name",
+                "email",
+                "--cwd",
+                "/home/me/pi-remote",
+                "--label",
+                "herdr.space=sp7",
+                "--label",
+                "herdr.tab=tb00ff",
+                "--",
+                "env",
+                "PATH=/usr/bin:/bin",
+                "pi",
+                "--name",
+                "email",
+                "@/d/notes/batch-1.md",
+            ])
+        );
+        let removed: Vec<_> = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_os_string())
+            .collect();
+        assert_eq!(removed, vec![std::ffi::OsString::from(HC_TERMINAL_ID)]);
     }
 
     /// The space comes from `hc get`'s labels; no label, an empty one or no
