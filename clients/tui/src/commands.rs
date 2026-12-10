@@ -1167,8 +1167,9 @@ fn sync_status_line(account: &str, settled: &Value) -> String {
     {
         return mp_client::format::calendar_synced_line(&synced);
     }
-    // A pass that joined a sync already running with a smaller bound (`sS`
-    // beside the scheduler's quick tick) has no outcome of its own.
+    // A pass that joined a sync already running with a smaller bound (one
+    // another pass started after both waited out a tick) has no outcome of
+    // its own.
     if let Some(limit) = settled["joined"]["limit"].as_u64() {
         return mp_client::format::sync_joined_line(account, limit);
     }
@@ -2389,8 +2390,9 @@ mod tests {
     };
     use crate::queries::Queries;
 
-    /// A pass that joined a sync already running with a smaller bound (`sS`
-    /// beside the scheduler's quick tick) settles with no outcome of its own
+    /// A pass that joined a sync already running with a smaller bound (one
+    /// another pass started after both waited out a tick) settles with no
+    /// outcome of its own
     /// and `joined`, and the status line says the running sync's bound
     /// applied, as `mp sync` does, instead of staying empty.
     #[test]

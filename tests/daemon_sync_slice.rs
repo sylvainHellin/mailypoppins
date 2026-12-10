@@ -2218,14 +2218,16 @@ mod wire {
         );
     }
 
-    /// A bounded `mp sync` that arrives while a tick with the usual bound
-    /// runs joins that tick rather than running a second pass beside it, and
-    /// prints that tick's summary, as the `mp sync` that ran it does.
-    /// `-n 150` asked for more than the running tick takes, so it says in one
-    /// line first that the smaller bound applied; `-n 2` got more than it
-    /// asked for, which needs no line.
+    /// Two bounded `mp sync`s that arrive while a tick runs wait for it and
+    /// then share one pass that starts after it (PERSO-258), never a second
+    /// pass beside it: the first of the two to decide again runs that pass
+    /// at its own bound and the other joins it. Which one runs it is a race,
+    /// so both orders are spelled out. When `-n 2` runs it, `-n 150` asked
+    /// for more than it takes and says so in one line before the summary;
+    /// when `-n 150` runs it, `-n 2` got more than it asked for, which needs
+    /// no line.
     #[test]
-    fn a_bounded_sync_joins_a_tick_already_running_and_says_when_it_got_less() {
+    fn bounded_syncs_during_a_running_tick_share_one_pass_after_it_and_say_when_it_got_less() {
         use mailypoppins::daemon::state::FAKE_COMMIT_HOLD_ENV;
 
         let mut wire = WireRoot::new();
@@ -2249,31 +2251,39 @@ mod wire {
         });
         let more = sync(&["sync", "-n", "150"]);
         let fewer = sync(&["sync", "-n", "2"]);
-        // Long enough for both bounded passes to reach the tick and join it.
+        // Long enough for both bounded passes to reach the tick and wait on it.
         std::thread::sleep(std::time::Duration::from_millis(500));
         super::support::send_fixture::release_commit_hold(&hold, "sync.quick");
 
         let running = running.wait_with_output().expect("mp sync's output");
         assert_ok(&running, "mp sync");
+        assert_eq!(stdout(&running), "✓ Synced: 3 email(s) ingested\n");
         let more = more.wait_with_output().expect("mp sync -n 150's output");
         assert_ok(&more, "mp sync -n 150");
-        let summary = stdout(&running);
-        assert!(summary.starts_with('✓'), "{summary}");
-        assert_eq!(
-            stdout(&more),
-            format!(
-                "ℹ Joined the sync of {ACCOUNT} already running, which takes only the \
-                 newest 100 messages per mailbox, fewer than this sync asked for; sync again \
-                 once it is over for the rest\n{summary}"
-            )
-        );
         let fewer = fewer.wait_with_output().expect("mp sync -n 2's output");
         assert_ok(&fewer, "mp sync -n 2");
-        assert_eq!(
-            stdout(&fewer),
-            summary,
-            "a pass that got more than it asked says no more than the summary"
-        );
+        // `-n 2` got at least what it asked for whichever pass ran, so it
+        // prints the shared pass's summary alone; that summary is not the
+        // running tick's, which ingested the three before the pass began.
+        let summary = stdout(&fewer);
+        match summary.as_str() {
+            "✓ Synced: 0 new, 2 already present\n" => assert_eq!(
+                stdout(&more),
+                format!(
+                    "ℹ Joined the sync of {ACCOUNT} already running, which takes only the \
+                     newest 2 messages per mailbox, fewer than this sync asked for; sync again \
+                     once it is over for the rest\n{summary}"
+                ),
+                "-n 150 joined the pass -n 2 ran after the tick and says it got less"
+            ),
+            "✓ Synced: 0 new, 3 already present\n" => assert_eq!(
+                stdout(&more),
+                summary,
+                "-n 2 joined the pass -n 150 ran after the tick, and a pass that got more \
+                 than it asked says no more than the summary"
+            ),
+            other => panic!("not the summary of one pass after the tick: {other:?}"),
+        }
         assert_eq!(
             wire.local("inbox").len(),
             3,

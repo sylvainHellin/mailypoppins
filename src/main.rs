@@ -4758,7 +4758,8 @@ fn say_settled_pass(
         return Synced::Ran;
     }
     // A pass that joined a sync already running with a smaller bound
-    // (`mp sync -n 150` beside the scheduler's tick) carries that sync's
+    // (`mp sync -n 150` beside an `mp sync -n 2` that started the pass both
+    // waited for, PERSO-258) carries that sync's
     // outcome: the line says it took fewer messages than asked, and the
     // summary below is the sync it joined.
     if let Some(limit) = result["joined"]["limit"].as_u64() {
