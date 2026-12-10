@@ -642,7 +642,9 @@ impl RejectingImapServer {
 
     /// Wait `delay` before answering each later LOGIN, as a server delays a
     /// refused login by seconds: a login in flight that long, for a test of
-    /// the dials racing it (PERSO-296).
+    /// the dials racing it (PERSO-296). A LOGIN already waiting goes by the
+    /// delay set last, so a long delay lowered to zero holds a LOGIN until
+    /// the test lets it be answered.
     pub fn set_login_delay(&self, delay: std::time::Duration) {
         let millis = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
         self.shared.login_delay_ms.store(millis, Ordering::SeqCst);
@@ -1375,9 +1377,13 @@ async fn serve(
         let answer: Vec<u8> = match command.as_str() {
             "LOGIN" => {
                 shared.logins.fetch_add(1, Ordering::SeqCst);
-                let delay = shared.login_delay_ms.load(Ordering::SeqCst);
-                if delay > 0 {
-                    async_std::task::sleep(std::time::Duration::from_millis(delay)).await;
+                // The delay is read again on each slice, so a test lowering it
+                // answers a LOGIN already waiting.
+                let received = std::time::Instant::now();
+                while received.elapsed().as_millis()
+                    < u128::from(shared.login_delay_ms.load(Ordering::SeqCst))
+                {
+                    async_std::task::sleep(std::time::Duration::from_millis(10)).await;
                 }
                 shared
                     .passwords

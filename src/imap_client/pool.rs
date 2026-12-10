@@ -856,23 +856,32 @@ mod tests {
         assert_eq!(server.logins(), 3);
     }
 
-    /// The dial of `config` with a 300 ms deadline, which must end at it
-    /// rather than at the server's answer, as no refusal, with an error
-    /// naming the server and `step`.
+    /// How long a test dial has. The deadline also runs through the greeting,
+    /// STARTTLS and the TLS handshake before the step a test holds, which a
+    /// loaded machine stretched past 300 ms: these seconds are for them, and
+    /// the held step never answers within them.
+    const DIAL_DEADLINE: Duration = Duration::from_secs(3);
+
+    /// How long a test holds the step its dial must not get past, far beyond
+    /// [`DIAL_DEADLINE`]: a server answer arriving after it.
+    const HELD: Duration = Duration::from_secs(30);
+
+    /// The dial of `config` with [`DIAL_DEADLINE`], against a server holding
+    /// `step` for [`HELD`] or more, which must end at the deadline rather
+    /// than at the server's answer, as no refusal, with an error naming the
+    /// server and `step`.
     fn dial_past_the_deadline(config: &ImapConfig, step: &str) {
         use super::super::open_imap_session_within;
         let started = Instant::now();
-        let err = match futures::executor::block_on(open_imap_session_within(
-            config,
-            Duration::from_millis(300),
-        )) {
+        let err = match futures::executor::block_on(open_imap_session_within(config, DIAL_DEADLINE))
+        {
             Ok(_) => panic!("the dial got no answer"),
             Err(e) => e,
         };
+        let took = started.elapsed();
         assert!(
-            started.elapsed() < Duration::from_millis(900),
-            "the dial ended at its deadline, not at the server's answer: {:?}",
-            started.elapsed()
+            took >= DIAL_DEADLINE && took < HELD,
+            "the dial ended at its deadline, not before it nor at the server's answer: {took:?}"
         );
         assert!(
             crate::login_gate::login_rejected(&err).is_none(),
@@ -906,12 +915,16 @@ mod tests {
         assert!(futures::executor::block_on(open_imap_session(&rejected)).is_err());
         crate::login_gate::forget(&login);
 
-        server.set_login_delay(Duration::from_millis(800));
+        server.set_login_delay(HELD);
         dial_past_the_deadline(&rejected, "login");
         assert_eq!(in_a_row_for_test(&login, "wrong"), 2, "a step of the hold");
         // The server's late NO comes and goes.
-        std::thread::sleep(Duration::from_millis(800));
         server.set_login_delay(Duration::ZERO);
+        let late = Instant::now();
+        while server.passwords().len() < 2 {
+            assert!(late.elapsed() < HELD, "the held LOGIN was answered");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let err = match futures::executor::block_on(open_imap_session(&rejected)) {
             Ok(_) => panic!("the fake server accepts no login"),
             Err(e) => e,
@@ -938,7 +951,7 @@ mod tests {
             ..config(server.port())
         };
         let login = Login::Imap(fresh.login());
-        server.set_login_delay(Duration::from_millis(800));
+        server.set_login_delay(HELD);
         dial_past_the_deadline(&fresh, "login");
         assert_eq!(in_a_row_for_test(&login, "fresh"), 0, "nothing recorded");
 
