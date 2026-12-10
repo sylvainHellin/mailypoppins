@@ -45,6 +45,10 @@ pub struct Queued {
     /// which is how the daemon names its removal to a client (PERSO-286);
     /// `None` for a flag change, which leaves the row where it was.
     pub departed: Option<write::MutatedRow>,
+    /// Whether the row a client shows changed: always for a move or a
+    /// delete, and for a flag change only when the flags differ from the
+    /// ones the row had.
+    pub changed: bool,
 }
 
 /// A mailbox as a queued op names it: the store's key for it and the server
@@ -201,6 +205,7 @@ pub fn queue_move(
                 row_id,
                 op_id,
                 departed: Some(previous),
+                changed: true,
             }),
             Ok(None) => log::warn!(
                 "[store] message {row_id} is gone or left {}; nothing to move",
@@ -244,6 +249,7 @@ pub fn queue_delete(
                 row_id,
                 op_id,
                 departed: Some(previous),
+                changed: true,
             }),
             Ok(None) => log::warn!(
                 "[store] message {row_id} is gone or left {}; nothing to delete",
@@ -283,11 +289,16 @@ pub fn queue_read_flag(
             copy,
             graph_copy,
         };
-        match pending_ops::apply_set_read(store, account, &at, read, op, runner) {
-            Ok(Some(op_id)) => out.push(Queued {
+        let write =
+            pending_ops::apply_flag_change(store, account, (&at).into(), op, runner, |flags| {
+                flags.with_seen(read)
+            });
+        match write {
+            Ok(Some(write)) => out.push(Queued {
                 row_id,
-                op_id,
+                op_id: write.op_id,
                 departed: None,
+                changed: write.changed,
             }),
             Ok(None) => log::warn!(
                 "[store] message {row_id} is gone or left {}; nothing to flag",
@@ -328,11 +339,16 @@ pub fn queue_flag(
             flagged,
             copy,
         };
-        match pending_ops::apply_set_flagged(store, account, &at, flagged, op, runner) {
-            Ok(Some(op_id)) => out.push(Queued {
+        let write =
+            pending_ops::apply_flag_change(store, account, (&at).into(), op, runner, |flags| {
+                flags.with_flagged(flagged)
+            });
+        match write {
+            Ok(Some(write)) => out.push(Queued {
                 row_id,
-                op_id,
+                op_id: write.op_id,
                 departed: None,
+                changed: write.changed,
             }),
             Ok(None) => log::warn!(
                 "[store] message {row_id} is gone or left {}; nothing to flag",

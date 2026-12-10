@@ -604,9 +604,10 @@ pub fn apply_set_read<'a>(
     op: ServerOp,
     runner: Runner<'_>,
 ) -> Result<Option<i64>> {
-    apply_flag_change(store, account, target.into(), op, runner, |flags| {
+    let write = apply_flag_change(store, account, target.into(), op, runner, |flags| {
         flags.with_seen(read)
-    })
+    })?;
+    Ok(write.map(|write| write.op_id))
 }
 
 /// Set (or clear) `\Flagged` on a row and enqueue the server op, atomically;
@@ -619,23 +620,36 @@ pub fn apply_set_flagged<'a>(
     op: ServerOp,
     runner: Runner<'_>,
 ) -> Result<Option<i64>> {
-    apply_flag_change(store, account, target.into(), op, runner, |flags| {
+    let write = apply_flag_change(store, account, target.into(), op, runner, |flags| {
         flags.with_flagged(flagged)
-    })
+    })?;
+    Ok(write.map(|write| write.op_id))
+}
+
+/// What [`apply_flag_change`] committed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlagWrite {
+    /// The queued op.
+    pub op_id: i64,
+    /// Whether the row's flags differ from the ones it had: a write that
+    /// sets a flag already set still queues its op, since the server may
+    /// not hold it yet, but changes no row a client shows.
+    pub changed: bool,
 }
 
 /// The shared read-modify-write behind the two flag toggles: read the row's
 /// flags, apply `f`, write the canonical string back and enqueue the op, all in
 /// one transaction. The rollback carries the *old* string, from which a
 /// refused op restores the one bit `f` changed ([`roll_flag_back`]).
-fn apply_flag_change(
+/// `Ok(None)` and the error as [`apply_move`].
+pub fn apply_flag_change(
     store: &Store,
     account: &str,
     target: Target<'_>,
     op: ServerOp,
     runner: Runner<'_>,
     f: impl FnOnce(crate::types::MessageFlags) -> crate::types::MessageFlags,
-) -> Result<Option<i64>> {
+) -> Result<Option<FlagWrite>> {
     let id = target.id();
     let state = state_for(store, runner)?;
     let tx = store
@@ -665,7 +679,9 @@ fn apply_flag_change(
     }
     let message = at.message_id;
     let old = current.unwrap_or_default();
-    let new = f(crate::types::MessageFlags::parse(&old)).to_flag_string();
+    let before = crate::types::MessageFlags::parse(&old);
+    let new = f(before).to_flag_string();
+    let changed = new != before.to_flag_string();
     tx.execute(
         "UPDATE messages SET flags = ?2 WHERE id = ?1",
         rusqlite::params![id, new],
@@ -683,7 +699,7 @@ fn apply_flag_change(
         "[pending_ops] queued a {} for row {id} as op {op_id}",
         op.kind()
     );
-    Ok(Some(op_id))
+    Ok(Some(FlagWrite { op_id, changed }))
 }
 
 /// What [`apply_post_send_flag`] did.

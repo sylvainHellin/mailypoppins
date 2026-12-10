@@ -2427,6 +2427,7 @@ async fn mutate_with<E: OpExecutor>(
     // Announced once the row is where the call leaves it: after the commit
     // for a queued op, after the server took a settled one, and never for a
     // settle the server refused, whose rollback put the row back (PERSO-286).
+    let changed = queued.iter().any(|q| q.changed);
     let departed: Vec<_> = queued.into_iter().filter_map(|q| q.departed).collect();
     super::super::runtime::publish::publish_departures(
         canonical,
@@ -2436,7 +2437,10 @@ async fn mutate_with<E: OpExecutor>(
     );
     // Read and published by the account's publisher once this call has
     // answered, in the order the calls hand their jobs over (D3b).
-    let rows = if departed.is_empty() && matches!(kind, Kind::SetRead | Kind::SetFlag) {
+    // A flag write that left the flags as they were changes no row (Q2).
+    let rows = if !changed {
+        Vec::new()
+    } else if departed.is_empty() && matches!(kind, Kind::SetRead | Kind::SetFlag) {
         vec![super::super::list_patch::Touched {
             id: row.id,
             message_id: row.message_id.clone(),
@@ -4768,6 +4772,44 @@ mod tests {
                 )
                 .unwrap();
             assert!(payload.contains("\"Archives\""), "{payload}");
+        }
+
+        /// Opus Q2: a flag write that leaves the row's flags as they were
+        /// publishes no `list.patch`; the one that changes them does.
+        #[tokio::test]
+        async fn a_flag_write_that_changes_nothing_publishes_no_list_patch() {
+            use crate::daemon::state::events::Event;
+            use crate::daemon::state::ConnectionId;
+            let daemon = seeded();
+            let conn = ConnectionId(1);
+            let mut events = daemon.canonical.subscribe(conn);
+            daemon.canonical.bootstrap(conn);
+            events.drain_all();
+            let write = |key: &str, value: bool| {
+                let mut params = by_row(daemon.id);
+                params[key] = json!(value);
+                params["settle"] = json!(false);
+                params
+            };
+            let patches = |events: &mut crate::daemon::state::EventQueue| {
+                crate::daemon::list_patch::flush(&daemon.canonical, "alice");
+                events
+                    .drain_all()
+                    .into_iter()
+                    .filter(|(_, event)| matches!(event, Event::Patch { .. }))
+                    .count()
+            };
+
+            // The row was ingested unread and unstarred.
+            let unread = write("read", false);
+            daemon.call(Kind::SetRead, unread, no_server).await.unwrap();
+            assert_eq!(patches(&mut events), 0, "an unread row marked unread");
+            let star = write("flagged", true);
+            daemon.call(Kind::SetFlag, star, no_server).await.unwrap();
+            assert_eq!(patches(&mut events), 1, "a star");
+            let star = write("flagged", true);
+            daemon.call(Kind::SetFlag, star, no_server).await.unwrap();
+            assert_eq!(patches(&mut events), 0, "a starred row starred again");
         }
 
         /// PERSO-241 through the daemon: the TUI stars a message
