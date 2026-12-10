@@ -88,6 +88,7 @@ use crate::types::MessageFlags;
 const SNIPPET_CHARS: usize = 200;
 
 /// One message handed to [`ingest_message`].
+#[derive(Clone, Copy)]
 pub struct IngestInput<'a> {
     pub account: &'a str,
     pub mailbox: &'a str,
@@ -196,6 +197,120 @@ struct BlobRef {
     /// What an `attachment` reference records about its part (PERSO-165);
     /// `None` for every other kind, which leaves both columns `NULL`.
     inline: Option<InlineMark>,
+}
+
+impl BlobRef {
+    /// The reference `planned` becomes once its bytes are stored as `hash`.
+    fn of(planned: &PlannedRef<'_>, hash: BlobHash) -> Self {
+        BlobRef {
+            kind: planned.kind,
+            ordinal: planned.ordinal,
+            hash,
+            filename: planned.filename.clone(),
+            size: planned.bytes.len() as u64,
+            inline: planned.inline.clone(),
+        }
+    }
+}
+
+/// A blob reference of one message before its bytes are stored: what
+/// [`BlobRef`] records, and the bytes whose hash it will name.
+struct PlannedRef<'a> {
+    kind: &'static str,
+    ordinal: i64,
+    filename: Option<String>,
+    inline: Option<InlineMark>,
+    bytes: &'a [u8],
+}
+
+impl<'a> PlannedRef<'a> {
+    /// A reference that is no attachment: the body, the raw message or the
+    /// HTML part.
+    fn part(kind: &'static str, bytes: &'a [u8]) -> Self {
+        PlannedRef {
+            kind,
+            ordinal: 0,
+            filename: None,
+            inline: None,
+            bytes,
+        }
+    }
+}
+
+/// The blob references of one message, in the order a row records them: the
+/// body, then the raw message or, with none, the HTML part, then the
+/// attachments ([`attachment_plan`]).
+fn planned_refs<'a>(input: &IngestInput<'a>) -> Vec<PlannedRef<'a>> {
+    let email = input.email;
+    let mut planned = vec![PlannedRef::part(KIND_BODY, email.body_text.as_bytes())];
+    match (input.raw, email.html_body.as_deref()) {
+        (Some(raw), _) => planned.push(PlannedRef::part(KIND_RAW, raw)),
+        // No RFC822 to fall back on (the Graph path), so the HTML part is
+        // kept as its own blob: it is the body the sender actually wrote,
+        // and the plain-text rendition beside it is a downgrade the read
+        // path should not be forced to display (#0038).
+        (None, Some(html)) => planned.push(PlannedRef::part(KIND_HTML, html.as_bytes())),
+        (None, None) => {}
+    }
+    planned.extend(attachment_plan(
+        email.html_body.as_deref(),
+        email.calendar_ics.as_deref(),
+        &email.attachments,
+    ));
+    planned
+}
+
+/// The blob files of one message, written, synced and renamed into place,
+/// waiting for the transaction that writes the message's row
+/// ([`stage_blobs`], [`ingest_listed_staged`]).
+pub struct StagedBlobs<'a> {
+    input: IngestInput<'a>,
+    refs: Vec<BlobRef>,
+    /// The bytes of each of `refs`, in its order, to write a file again that
+    /// is gone by the time the row commits.
+    bytes: Vec<&'a [u8]>,
+}
+
+impl StagedBlobs<'_> {
+    /// The UID of the message whose blobs these are.
+    pub fn uid(&self) -> i64 {
+        self.input.uid
+    }
+}
+
+/// Write the blob files of every message of `inputs` at once, and answer one
+/// result per message in their order: its blobs, durable on disk, or the
+/// first error that left one of them unwritten.
+///
+/// The sync engine stages a whole batch this way before it commits any of
+/// its rows, so the batch's `fsync`s wait on the disk together
+/// ([`BlobStore::write_many`]) instead of one message's after the other's.
+/// Every file is synced and renamed into place by the time this returns,
+/// which keeps ingest's rule: a row commits only after every blob it
+/// references is durable.
+pub fn stage_blobs<'a>(
+    blobs: &BlobStore,
+    inputs: &[IngestInput<'a>],
+) -> Vec<Result<StagedBlobs<'a>>> {
+    let plans: Vec<Vec<PlannedRef<'a>>> = inputs.iter().map(planned_refs).collect();
+    let items: Vec<&[u8]> = plans.iter().flatten().map(|p| p.bytes).collect();
+    let mut written = blobs.write_many(&items).into_iter();
+    inputs
+        .iter()
+        .zip(plans)
+        .map(|(input, plan)| {
+            let hashes: Vec<Result<BlobHash>> = written.by_ref().take(plan.len()).collect();
+            let mut refs = Vec::with_capacity(plan.len());
+            for (planned, hash) in plan.iter().zip(hashes) {
+                refs.push(BlobRef::of(planned, hash?));
+            }
+            Ok(StagedBlobs {
+                input: *input,
+                refs,
+                bytes: plan.iter().map(|p| p.bytes).collect(),
+            })
+        })
+        .collect()
 }
 
 /// The `content_id` and `is_inline` columns of one attachment reference.
@@ -392,60 +507,68 @@ fn ingest_guarded(
     hints: Option<&ThreadHints>,
     departed: Option<&dyn Fn(&str) -> bool>,
 ) -> Result<IngestOutcome> {
-    let mut span = TimingSpan::with_context(
+    let mut span = ingest_span(input);
+    // Blob files first: outside the transaction, idempotent, content-addressed.
+    let staged = stage_blobs(blobs, std::slice::from_ref(input))
+        .pop()
+        .unwrap_or_else(|| Err(anyhow::anyhow!("no blobs were staged")))?;
+    span.mark("blobs_written");
+    commit_staged(store, blobs, staged, rebind, hints, departed, &mut span)
+}
+
+/// The timing span of one message's ingest.
+fn ingest_span(input: &IngestInput<'_>) -> TimingSpan {
+    TimingSpan::with_context(
         "store_ingest",
         format!("{}/{}#{}", input.account, input.mailbox, input.uid),
-    );
+    )
+}
 
-    let email = input.email;
-    let message_id = resolve_message_id(email, input.raw);
-    let body_bytes = email.body_text.as_bytes();
-
-    // Blob files first: outside the transaction, idempotent, content-addressed.
-    let mut refs: Vec<BlobRef> = Vec::new();
-    refs.push(BlobRef {
-        kind: KIND_BODY,
-        ordinal: 0,
-        hash: blobs.write(body_bytes)?,
-        filename: None,
-        size: body_bytes.len() as u64,
-        inline: None,
-    });
-    match (input.raw, email.html_body.as_deref()) {
-        (Some(raw), _) => {
-            refs.push(BlobRef {
-                kind: KIND_RAW,
-                ordinal: 0,
-                hash: blobs.write(raw)?,
-                filename: None,
-                size: raw.len() as u64,
-                inline: None,
-            });
-        }
-        (None, Some(html)) => {
-            // No RFC822 to fall back on (the Graph path), so the HTML part is
-            // kept as its own blob: it is the body the sender actually wrote,
-            // and the plain-text rendition beside it is a downgrade the read
-            // path should not be forced to display (#0038).
-            let bytes = html.as_bytes();
-            refs.push(BlobRef {
-                kind: KIND_HTML,
-                ordinal: 0,
-                hash: blobs.write(bytes)?,
-                filename: None,
-                size: bytes.len() as u64,
-                inline: None,
-            });
-        }
-        (None, None) => {}
-    }
-    refs.extend(attachment_refs(
+/// [`ingest_listed`], for a message whose blob files [`stage_blobs`] has
+/// already written: only the transaction that writes its row is left.
+///
+/// A blob file a commit earlier in the batch has removed since, because it
+/// released the file's last reference, is written again before this one
+/// opens its transaction, so the row never commits over a missing file.
+pub fn ingest_listed_staged(
+    store: &Store,
+    blobs: &BlobStore,
+    staged: StagedBlobs<'_>,
+    rebind: &RebindPolicy<'_>,
+    hints: Option<&ThreadHints>,
+    departed: &dyn Fn(&str) -> bool,
+) -> Result<IngestOutcome> {
+    let mut span = ingest_span(&staged.input);
+    commit_staged(
+        store,
         blobs,
-        email.html_body.as_deref(),
-        email.calendar_ics.as_deref(),
-        &email.attachments,
-    )?);
-    span.mark("blobs_written");
+        staged,
+        rebind,
+        hints,
+        Some(departed),
+        &mut span,
+    )
+}
+
+/// The row half of every ingest: check the staged files are still there,
+/// then write the row and its references in one transaction.
+fn commit_staged(
+    store: &Store,
+    blobs: &BlobStore,
+    staged: StagedBlobs<'_>,
+    rebind: &RebindPolicy<'_>,
+    hints: Option<&ThreadHints>,
+    departed: Option<&dyn Fn(&str) -> bool>,
+    span: &mut TimingSpan,
+) -> Result<IngestOutcome> {
+    let StagedBlobs { input, refs, bytes } = staged;
+    let input = &input;
+    for (r, bytes) in refs.iter().zip(bytes) {
+        if !blobs.contains(&r.hash) {
+            blobs.write(bytes)?;
+        }
+    }
+    let message_id = resolve_message_id(input.email, input.raw);
 
     let (in_reply_to, references) = match input.raw {
         Some(raw) => threading_headers(raw),
@@ -552,35 +675,48 @@ fn attachment_refs(
     calendar_ics: Option<&[u8]>,
     attachments: &[crate::parse::AttachmentData],
 ) -> Result<Vec<BlobRef>> {
+    let plan = attachment_plan(html, calendar_ics, attachments);
+    let items: Vec<&[u8]> = plan.iter().map(|p| p.bytes).collect();
+    plan.iter()
+        .zip(blobs.write_many(&items))
+        .map(|(planned, hash)| Ok(BlobRef::of(planned, hash?)))
+        .collect()
+}
+
+/// The attachment references of one message before their bytes are stored,
+/// as [`attachment_refs`] writes them.
+fn attachment_plan<'a>(
+    html: Option<&str>,
+    calendar_ics: Option<&'a [u8]>,
+    attachments: &'a [crate::parse::AttachmentData],
+) -> Vec<PlannedRef<'a>> {
     let html_lower = html.map(str::to_ascii_lowercase);
-    let mut refs = Vec::new();
+    let mut planned = Vec::new();
     let mut ordinal = 0i64;
     if let Some(ics) = calendar_ics {
         // The iMIP payload is an attachment blob like any other, under the
         // sidecar name the rest of the codebase already knows it by, so the
         // read path can find an invite without re-walking the MIME tree.
-        refs.push(BlobRef {
+        planned.push(PlannedRef {
             kind: KIND_ATTACHMENT,
             ordinal,
-            hash: blobs.write(ics)?,
             filename: Some(crate::parse::CALENDAR_SIDECAR_NAME.to_string()),
-            size: ics.len() as u64,
             inline: Some(InlineMark::none()),
+            bytes: ics,
         });
         ordinal += 1;
     }
     for att in attachments {
-        refs.push(BlobRef {
+        planned.push(PlannedRef {
             kind: KIND_ATTACHMENT,
             ordinal,
-            hash: blobs.write(&att.content)?,
             filename: Some(att.filename.clone()),
-            size: att.content.len() as u64,
             inline: Some(InlineMark::of(html_lower.as_deref(), att)),
+            bytes: &att.content,
         });
         ordinal += 1;
     }
-    Ok(refs)
+    planned
 }
 
 /// The threading signals of one message, as [`ingest_in_tx`] writes them.
@@ -3674,6 +3810,57 @@ mod tests {
         assert!(id.starts_with("<sha256-"), "{id}");
         assert!(id.ends_with("@local.invalid>"), "{id}");
         assert_eq!(id.len(), "<sha256-".len() + 16 + "@local.invalid>".len());
+    }
+
+    /// A staged batch whose first message releases the last reference to a
+    /// blob its second one references: the first commit removes the file the
+    /// stage found in place, and the second row still commits over a file.
+    #[test]
+    fn a_staged_row_commits_over_a_blob_an_earlier_commit_of_its_batch_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = BlobStore::new(dir.path().join("blobs"));
+        let input = |uid: i64, email: &'static FetchedEmail| IngestInput {
+            account: "acct",
+            mailbox: "inbox",
+            uid,
+            email,
+            raw: None,
+        };
+        let with = |id: &str, body: &str| -> &'static FetchedEmail {
+            let mut e = email(id);
+            e.message_id = Some(format!("<{id}@example.com>"));
+            e.body_text = body.into();
+            Box::leak(Box::new(e))
+        };
+        let shared = BlobHash::of(b"shared body");
+        ingest_message(&store, &blobs, &input(1, with("one", "shared body"))).unwrap();
+        assert!(blobs.contains(&shared));
+
+        let batch = [
+            input(1, with("one", "a new body")),
+            input(2, with("two", "shared body")),
+        ];
+        for staged in stage_blobs(&blobs, &batch) {
+            ingest_listed_staged(
+                &store,
+                &blobs,
+                staged.unwrap(),
+                &RebindPolicy::Always,
+                None,
+                &|_| false,
+            )
+            .unwrap();
+        }
+
+        let body_of_two: String = store
+            .conn()
+            .query_row("SELECT body_blob FROM messages WHERE uid = 2", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(body_of_two, shared.as_str());
+        assert_eq!(blobs.read(&shared).unwrap(), b"shared body");
     }
 
     /// PERSO-333 review: a failure counts towards the give-up only once

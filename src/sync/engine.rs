@@ -202,6 +202,18 @@ enum Failure<'a> {
     Refused(&'a str),
 }
 
+/// A downloaded message ingest can write, with what it writes it from: the
+/// email, the raw bytes it keeps, the threading signals and the server's
+/// handle on the copy. A raw message carries the first two and its threading
+/// headers in its bytes, a parsed one beside its email (PERSO-213).
+#[derive(Clone, Copy)]
+struct Ready<'a> {
+    email: &'a crate::parse::FetchedEmail,
+    raw: Option<&'a [u8]>,
+    hints: Option<&'a ingest::ThreadHints>,
+    item: Option<&'a str>,
+}
+
 /// What one target's pass did, as far as its cursor is concerned.
 struct Closed<'a> {
     /// Every UID whose body came back, written or not.
@@ -817,16 +829,78 @@ async fn run_pass<B: SyncBackend>(
                     .count();
                 continue;
             }
-            for message in &batch {
-                // The email, the raw bytes ingest keeps, the threading signals
-                // and the server's handle on the copy: a raw message carries
-                // the first two and its threading headers in its bytes, a
-                // parsed one beside its email (PERSO-213).
-                let from_raw;
-                let raw_hints;
-                let (email, raw, hints, item) = match &message.body {
-                    FetchedBody::Raw(raw) => {
-                        let Some(mut email) = parse_rfc822_to_fetched_email(raw) else {
+            // The batch is parsed whole, and the blob files of every message
+            // ingest can write are staged together, so their fsyncs wait on
+            // the disk at once instead of one message's after the other's.
+            // The rows are then written one transaction per message, in the
+            // batch's order, each once every blob it references is synced and
+            // renamed into place ([`ingest::stage_blobs`]).
+            let from_raw: Vec<Option<(crate::parse::FetchedEmail, Option<ingest::ThreadHints>)>> =
+                batch
+                    .iter()
+                    .map(|message| match &message.body {
+                        FetchedBody::Raw(raw) => {
+                            parse_rfc822_to_fetched_email(raw).map(|mut email| {
+                                email.flags = message.flags;
+                                // The headers are in the bytes; the
+                                // conversation id the server answered beside
+                                // them is not (PERSO-211).
+                                let hints = ingest::ThreadHints::conversation(
+                                    message.conversation_id.as_deref(),
+                                );
+                                (email, hints)
+                            })
+                        }
+                        FetchedBody::Parsed(_) | FetchedBody::Refused(_) => None,
+                    })
+                    .collect();
+            let ready: Vec<Option<Ready<'_>>> = batch
+                .iter()
+                .zip(&from_raw)
+                .map(|(message, from_raw)| match (&message.body, from_raw) {
+                    (FetchedBody::Raw(raw), Some((email, hints))) => Some(Ready {
+                        email,
+                        raw: Some(raw.as_slice()),
+                        hints: hints.as_ref(),
+                        item: None,
+                    }),
+                    (FetchedBody::Parsed(parsed), _) => Some(Ready {
+                        email: &parsed.email,
+                        raw: None,
+                        hints: Some(&parsed.threading),
+                        item: Some(parsed.item.as_str()),
+                    }),
+                    (FetchedBody::Raw(_), None) | (FetchedBody::Refused(_), _) => None,
+                })
+                .collect();
+            let inputs: Vec<IngestInput<'_>> = batch
+                .iter()
+                .zip(&ready)
+                .filter_map(|(message, ready)| {
+                    ready.map(|ready| IngestInput {
+                        account,
+                        mailbox: target.role.as_str(),
+                        uid: message.uid,
+                        email: ready.email,
+                        raw: ready.raw,
+                    })
+                })
+                .collect();
+            let mut staged = ingest::stage_blobs(blobs, &inputs).into_iter();
+            for (message, ready) in batch.iter().zip(&ready) {
+                let Some(Ready {
+                    email, hints, item, ..
+                }) = *ready
+                else {
+                    match &message.body {
+                        FetchedBody::Refused(words) => {
+                            warn!(
+                                "Skipping UID {} in '{}': the server refused to send it: {words}",
+                                message.uid, target.server_name
+                            );
+                            note_failure(message.uid, None, Failure::Refused(words));
+                        }
+                        FetchedBody::Raw(_) | FetchedBody::Parsed(_) => {
                             warn!(
                                 "Skipping UID {} in '{}': the message did not parse",
                                 message.uid, target.server_name
@@ -836,64 +910,45 @@ async fn run_pass<B: SyncBackend>(
                                 None,
                                 Failure::Unwritable("the message did not parse"),
                             );
-                            continue;
-                        };
-                        email.flags = message.flags;
-                        from_raw = email;
-                        // The headers are in the bytes; the conversation id
-                        // the server answered beside them is not (PERSO-211).
-                        raw_hints =
-                            ingest::ThreadHints::conversation(message.conversation_id.as_deref());
-                        (&from_raw, Some(raw.as_slice()), raw_hints.as_ref(), None)
+                        }
                     }
-                    FetchedBody::Parsed(parsed) => (
-                        &parsed.email,
-                        None,
-                        Some(&parsed.threading),
-                        Some(parsed.item.as_str()),
-                    ),
-                    FetchedBody::Refused(words) => {
-                        warn!(
-                            "Skipping UID {} in '{}': the server refused to send it: {words}",
-                            message.uid, target.server_name
-                        );
-                        note_failure(message.uid, None, Failure::Refused(words));
-                        continue;
-                    }
+                    continue;
                 };
 
-                let outcome = ingest::ingest_listed(
-                    store,
-                    blobs,
-                    &IngestInput {
-                        account,
-                        mailbox: target.role.as_str(),
-                        uid: message.uid,
-                        email,
-                        raw,
-                    },
-                    &RebindPolicy::UnlessListed(&server_uids),
-                    hints,
-                    // A copy with a handle of its own is asked about by it
-                    // (PERSO-245); a UID no IMAP server issues names no copy
-                    // the watch could have journalled.
-                    &|message_id| match item {
-                        Some(item) => {
-                            departures.departed_item(&target.server_name, message_id, item)
-                        }
-                        None => u32::try_from(message.uid).is_ok_and(|uid| {
-                            departures.departed(
-                                message_id,
-                                &super::departures::Listed {
-                                    source: &target.server_name,
-                                    uid,
-                                    uidvalidity: uid_validity,
-                                    folder: folder.as_ref(),
-                                },
-                            )
-                        }),
-                    },
-                );
+                let staged = staged.next().unwrap_or_else(|| {
+                    Err(anyhow::anyhow!(
+                        "no blobs were staged for UID {}",
+                        message.uid
+                    ))
+                });
+                let outcome = staged.and_then(|staged| {
+                    ingest::ingest_listed_staged(
+                        store,
+                        blobs,
+                        staged,
+                        &RebindPolicy::UnlessListed(&server_uids),
+                        hints,
+                        // A copy with a handle of its own is asked about by it
+                        // (PERSO-245); a UID no IMAP server issues names no copy
+                        // the watch could have journalled.
+                        &|message_id| match item {
+                            Some(item) => {
+                                departures.departed_item(&target.server_name, message_id, item)
+                            }
+                            None => u32::try_from(message.uid).is_ok_and(|uid| {
+                                departures.departed(
+                                    message_id,
+                                    &super::departures::Listed {
+                                        source: &target.server_name,
+                                        uid,
+                                        uidvalidity: uid_validity,
+                                        folder: folder.as_ref(),
+                                    },
+                                )
+                            }),
+                        },
+                    )
+                });
                 match outcome {
                     Ok(outcome) => {
                         written += 1;
@@ -1581,6 +1636,169 @@ mod tests {
             SyncTarget::new(MailboxRole::Inbox, "INBOX"),
             SyncTarget::new(MailboxRole::Archive, "Archive"),
         ]
+    }
+
+    /// The `messages` rows a transaction writes, noted by an update hook and
+    /// handed to the blob store's durability log as one `Committed` event by
+    /// a commit hook, so the log orders row commits among blob syncs and
+    /// renames.
+    struct CommitWatch {
+        log: crate::store::blobs::DurabilityLog,
+        rows: std::cell::RefCell<Vec<i64>>,
+    }
+
+    unsafe extern "C" fn note_row(
+        watch: *mut std::os::raw::c_void,
+        _op: std::os::raw::c_int,
+        _db: *const std::os::raw::c_char,
+        table: *const std::os::raw::c_char,
+        rowid: i64,
+    ) {
+        // SAFETY: `watch` is the `CommitWatch` `watching_commits` registered,
+        // alive until it unregisters the hooks; `table` is a NUL-terminated
+        // name valid for the callback.
+        let (watch, table) = unsafe {
+            (
+                &*(watch as *const CommitWatch),
+                std::ffi::CStr::from_ptr(table),
+            )
+        };
+        if table.to_bytes() == b"messages" {
+            watch.rows.borrow_mut().push(rowid);
+        }
+    }
+
+    unsafe extern "C" fn note_commit(watch: *mut std::os::raw::c_void) -> std::os::raw::c_int {
+        // SAFETY: as in `note_row`.
+        let watch = unsafe { &*(watch as *const CommitWatch) };
+        let rows = std::mem::take(&mut *watch.rows.borrow_mut());
+        if !rows.is_empty() {
+            watch
+                .log
+                .lock()
+                .unwrap()
+                .push(crate::store::blobs::DurabilityEvent::Committed(rows));
+        }
+        0
+    }
+
+    unsafe extern "C" fn forget_rows(watch: *mut std::os::raw::c_void) {
+        // SAFETY: as in `note_row`.
+        let watch = unsafe { &*(watch as *const CommitWatch) };
+        watch.rows.borrow_mut().clear();
+    }
+
+    /// Run `work` with every commit on `store` noted in `log`.
+    fn watching_commits(
+        store: &Store,
+        log: &crate::store::blobs::DurabilityLog,
+        work: impl FnOnce(),
+    ) {
+        use rusqlite::ffi;
+        let watch = CommitWatch {
+            log: log.clone(),
+            rows: Default::default(),
+        };
+        let ctx = &watch as *const CommitWatch as *mut std::os::raw::c_void;
+        // SAFETY: the handle is the open connection's, which outlives both
+        // blocks; the hooks are unregistered below, before `watch` drops, and
+        // run on this thread only, the connection's.
+        let handle = unsafe { store.conn().handle() };
+        unsafe {
+            ffi::sqlite3_update_hook(handle, Some(note_row), ctx);
+            ffi::sqlite3_commit_hook(handle, Some(note_commit), ctx);
+            ffi::sqlite3_rollback_hook(handle, Some(forget_rows), ctx);
+        }
+        work();
+        unsafe {
+            ffi::sqlite3_update_hook(handle, None, std::ptr::null_mut());
+            ffi::sqlite3_commit_hook(handle, None, std::ptr::null_mut());
+            ffi::sqlite3_rollback_hook(handle, None, std::ptr::null_mut());
+        }
+    }
+
+    /// Ingest's rule, through the engine's batched path: for every message of
+    /// a batch, each blob its row references is synced, then renamed into
+    /// place, before the transaction that writes the row commits. The batch's
+    /// blobs are staged together, so all of them are durable before the
+    /// first row commits.
+    #[test]
+    fn every_row_of_a_batch_commits_after_its_blobs_are_durable() {
+        use crate::store::blobs::DurabilityEvent;
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path().join("store.sqlite3")).unwrap();
+        let (blobs, log) = BlobStore::recording(tmp.path().join("blobs"));
+        let fx = Fixture {
+            _tmp: tmp,
+            store,
+            blobs,
+        };
+        let names = ["one", "two", "three", "four"];
+        let mut backend = FakeBackend::default();
+        backend.script(
+            "INBOX",
+            vec![Ok(fetch(
+                names
+                    .iter()
+                    .zip(1..)
+                    .map(|(name, uid)| (uid, raw(name)))
+                    .collect(),
+            ))],
+        );
+        watching_commits(&fx.store, &log, || {
+            fx.run(&mut backend, &targets());
+        });
+        assert_eq!(fx.rows("inbox"), vec![1, 2, 3, 4]);
+
+        let log = log.lock().unwrap().clone();
+        let position = |event: &DurabilityEvent| log.iter().position(|e| e == event);
+        let first_commit = |row: i64| {
+            log.iter()
+                .position(|e| matches!(e, DurabilityEvent::Committed(rows) if rows.contains(&row)))
+        };
+        let conn = fx.store.conn();
+        let mut rows = conn
+            .prepare("SELECT rowid FROM messages ORDER BY uid")
+            .unwrap();
+        let rows: Vec<i64> = rows
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let mut hashes_of = conn
+            .prepare("SELECT hash FROM message_blobs WHERE message_row = ?1")
+            .unwrap();
+        for row in rows {
+            let committed = first_commit(row).unwrap_or_else(|| panic!("row {row}: {log:?}"));
+            let hashes: Vec<String> = hashes_of
+                .query_map([row], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert!(hashes.len() >= 2, "row {row}: {hashes:?}");
+            for hash in hashes {
+                let hash = crate::store::BlobHash::parse(&hash).unwrap();
+                let synced = position(&DurabilityEvent::Synced(hash.clone()));
+                let renamed = position(&DurabilityEvent::Renamed(hash.clone()));
+                let (Some(synced), Some(renamed)) = (synced, renamed) else {
+                    panic!("row {row}: blob {hash} was never synced and renamed: {log:?}");
+                };
+                assert!(
+                    synced < renamed && renamed < committed,
+                    "row {row} committed at {committed}, its blob {hash} synced at {synced} \
+                     and renamed at {renamed}: {log:?}"
+                );
+            }
+        }
+        let last_rename = log
+            .iter()
+            .rposition(|e| matches!(e, DurabilityEvent::Renamed(_)))
+            .unwrap();
+        let first_row_commit = log
+            .iter()
+            .position(|e| matches!(e, DurabilityEvent::Committed(_)))
+            .unwrap();
+        assert!(last_rename < first_row_commit, "{log:?}");
     }
 
     struct Fixture {

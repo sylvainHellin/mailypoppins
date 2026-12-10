@@ -92,12 +92,40 @@ fn hex(bytes: &[u8]) -> String {
 /// nothing.
 pub struct BlobStore {
     root: PathBuf,
+    #[cfg(test)]
+    log: Option<DurabilityLog>,
 }
+
+/// How many threads [`BlobStore::write_many`] writes with at most, its
+/// caller's included: enough for a sync batch's blobs (three or four per
+/// message, twenty messages) to wait on the disk in a few rounds, few enough
+/// that a batch of large attachments does not hold that many buffers in
+/// flight at once.
+pub const MAX_WRITERS: usize = 16;
+
+/// One step of a blob write, as a [`BlobStore::recording`] store notes it;
+/// `Committed` is for a test's own commit hook to note beside them, with the
+/// `messages` rows the commit wrote.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DurabilityEvent {
+    Synced(BlobHash),
+    Renamed(BlobHash),
+    Committed(Vec<i64>),
+}
+
+/// The events a [`BlobStore::recording`] store notes, in order.
+#[cfg(test)]
+pub(crate) type DurabilityLog = std::sync::Arc<std::sync::Mutex<Vec<DurabilityEvent>>>;
 
 impl BlobStore {
     /// A store rooted at `root` (the directory that holds the `ab/cd/` fan-out).
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            #[cfg(test)]
+            log: None,
+        }
     }
 
     /// The store for a named account: `<account_dir>/blobs/`.
@@ -141,12 +169,108 @@ impl BlobStore {
     /// transaction that writes the row holding the hash.
     pub fn write(&self, bytes: &[u8]) -> Result<BlobHash> {
         let hash = BlobHash::of(bytes);
+        self.write_hashed(&hash, bytes)?;
+        Ok(hash)
+    }
+
+    /// [`BlobStore::write`] for every item of `items`, answering one result
+    /// per item in their order.
+    ///
+    /// Bytes that appear twice are written once. The distinct blobs are
+    /// written by up to [`MAX_WRITERS`] threads at once, the caller's among
+    /// them, so their `fsync`s wait on the disk together instead of one after
+    /// the other: on a journaling filesystem the waits of concurrent syncs
+    /// share journal commits, which is where the time goes. Each blob is
+    /// still synced before its rename, and every one of them has been both by
+    /// the time this returns, so a caller commits the rows that reference
+    /// them only after the call, exactly as it does after [`BlobStore::write`].
+    pub fn write_many(&self, items: &[&[u8]]) -> Vec<Result<BlobHash>> {
+        let hashes: Vec<BlobHash> = items.iter().map(|bytes| BlobHash::of(bytes)).collect();
+        // The first item of each distinct hash is the one written.
+        let mut first_of: std::collections::HashMap<&BlobHash, usize> =
+            std::collections::HashMap::new();
+        let mut distinct: Vec<usize> = Vec::new();
+        for (i, hash) in hashes.iter().enumerate() {
+            first_of.entry(hash).or_insert_with(|| {
+                distinct.push(i);
+                i
+            });
+        }
+
+        let mut outcomes: Vec<Option<Result<()>>> = (0..items.len()).map(|_| None).collect();
+        let write_one = |i: usize| self.write_hashed(&hashes[i], items[i]);
+        let writers = distinct.len().min(MAX_WRITERS);
+        if writers <= 1 {
+            for &i in &distinct {
+                outcomes[i] = Some(write_one(i));
+            }
+        } else {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let work = || {
+                let mut done = Vec::new();
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&i) = distinct.get(k) else {
+                        return done;
+                    };
+                    done.push((i, write_one(i)));
+                }
+            };
+            let finished = std::thread::scope(|scope| {
+                // A thread the system will not start leaves its share to the
+                // others: the caller's own loop below drains whatever is left.
+                let helpers: Vec<_> = (1..writers)
+                    .filter_map(|_| {
+                        std::thread::Builder::new()
+                            .name("blob-writer".into())
+                            .spawn_scoped(scope, work)
+                            .ok()
+                    })
+                    .collect();
+                let mut finished = work();
+                for helper in helpers {
+                    match helper.join() {
+                        Ok(done) => finished.extend(done),
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    }
+                }
+                finished
+            });
+            for (i, outcome) in finished {
+                outcomes[i] = Some(outcome);
+            }
+        }
+
+        let mut results: Vec<Result<BlobHash>> = Vec::with_capacity(items.len());
+        for (i, hash) in hashes.iter().enumerate() {
+            let first = first_of[hash];
+            let result = if i == first {
+                match outcomes[i].take() {
+                    Some(Ok(())) => Ok(hash.clone()),
+                    Some(Err(e)) => Err(e),
+                    None => Err(anyhow!("blob {hash} was never written")),
+                }
+            } else {
+                // An error is not `Clone`: a duplicate gets its words.
+                match &results[first] {
+                    Ok(hash) => Ok(hash.clone()),
+                    Err(e) => Err(anyhow!("{e:#}")),
+                }
+            };
+            results.push(result);
+        }
+        results
+    }
+
+    /// Write `bytes`, whose hash is `hash`, unless the file under the name
+    /// already holds them.
+    fn write_hashed(&self, hash: &BlobHash, bytes: &[u8]) -> Result<()> {
         let mut span = TimingSpan::with_context("blob_write", format!("{} bytes", bytes.len()));
 
-        let final_path = self.path_for(&hash);
+        let final_path = self.path_for(hash);
         if holds_exactly(&final_path, bytes) {
             span.mark("deduped");
-            return Ok(hash);
+            return Ok(());
         }
 
         let dir = final_path
@@ -169,8 +293,14 @@ impl BlobStore {
             file.sync_all()
                 .with_context(|| format!("syncing blob temp file {}", tmp.display()))?;
             drop(file);
-            fs::rename(&tmp, &final_path)
-                .with_context(|| format!("renaming {} to {}", tmp.display(), final_path.display()))
+            #[cfg(test)]
+            self.record(DurabilityEvent::Synced(hash.clone()));
+            fs::rename(&tmp, &final_path).with_context(|| {
+                format!("renaming {} to {}", tmp.display(), final_path.display())
+            })?;
+            #[cfg(test)]
+            self.record(DurabilityEvent::Renamed(hash.clone()));
+            Ok(())
         })();
         if write_result.is_err() {
             let _ = fs::remove_file(&tmp);
@@ -178,7 +308,24 @@ impl BlobStore {
         write_result?;
 
         span.mark("written");
-        Ok(hash)
+        Ok(())
+    }
+
+    /// A store that notes every blob it syncs and renames, in the order it
+    /// does, for a test that checks what comes before a commit.
+    #[cfg(test)]
+    pub(crate) fn recording(root: impl Into<PathBuf>) -> (Self, DurabilityLog) {
+        let log = DurabilityLog::default();
+        let mut store = Self::new(root);
+        store.log = Some(log.clone());
+        (store, log)
+    }
+
+    #[cfg(test)]
+    fn record(&self, event: DurabilityEvent) {
+        if let Some(log) = &self.log {
+            log.lock().unwrap().push(event);
+        }
     }
 
     /// Read a blob and verify it.
@@ -492,6 +639,81 @@ mod tests {
             );
             assert_eq!(count_blob_files(blobs.root()), 1, "no temp file is left");
         }
+    }
+
+    /// A batch comes back in its own order, one hash per item, and bytes
+    /// that appear twice in it are one file written once.
+    #[test]
+    fn write_many_answers_in_order_and_writes_each_blob_once() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let items: Vec<Vec<u8>> = (0..40)
+            .map(|i| format!("blob number {}", i % 30).into_bytes())
+            .collect();
+        let slices: Vec<&[u8]> = items.iter().map(Vec::as_slice).collect();
+
+        let hashes: Vec<BlobHash> = blobs
+            .write_many(&slices)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+
+        for (bytes, hash) in items.iter().zip(&hashes) {
+            assert_eq!(*hash, BlobHash::of(bytes));
+            assert_eq!(blobs.read(hash).unwrap(), *bytes);
+        }
+        assert_eq!(count_blob_files(blobs.root()), 30, "no temp file is left");
+        let events = log.lock().unwrap();
+        let synced = events
+            .iter()
+            .filter(|e| matches!(e, DurabilityEvent::Synced(_)))
+            .count();
+        assert_eq!(synced, 30, "each distinct blob is synced once: {events:?}");
+    }
+
+    /// Every blob of a batch is synced, then renamed into place, and both
+    /// have happened by the time the batch returns.
+    #[test]
+    fn write_many_syncs_each_blob_before_renaming_it() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let items: Vec<Vec<u8>> = (0..25).map(|i| vec![i as u8; 1000 + i]).collect();
+        let slices: Vec<&[u8]> = items.iter().map(Vec::as_slice).collect();
+
+        let hashes: Vec<BlobHash> = blobs
+            .write_many(&slices)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+
+        let events = log.lock().unwrap().clone();
+        for hash in &hashes {
+            let synced = events
+                .iter()
+                .position(|e| *e == DurabilityEvent::Synced(hash.clone()));
+            let renamed = events
+                .iter()
+                .position(|e| *e == DurabilityEvent::Renamed(hash.clone()));
+            match (synced, renamed) {
+                (Some(s), Some(r)) => assert!(s < r, "{hash} renamed before it was synced"),
+                _ => panic!("{hash} was not both synced and renamed: {events:?}"),
+            }
+        }
+    }
+
+    /// A batch whose blobs cannot be written answers an error for each of
+    /// them, the duplicates included.
+    #[test]
+    fn write_many_answers_an_error_for_every_blob_it_could_not_write() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("blobs");
+        fs::write(&root, b"a file where the blob root should be").unwrap();
+        let blobs = BlobStore::new(&root);
+
+        let results = blobs.write_many(&[b"one".as_slice(), b"two", b"one"]);
+
+        assert_eq!(results.len(), 3);
+        assert!(results.iter().all(Result::is_err), "{results:?}");
     }
 
     #[test]
