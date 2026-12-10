@@ -419,6 +419,37 @@ fn a_kind_the_tui_does_not_read_is_ignored() {
     );
 }
 
+/// `list.patch` names rows the TUI holds but no TUI surface applies it yet:
+/// it is ignored like any kind the TUI does not read, with no reload, no row
+/// change and no status line, while the `state.*` events of the same action
+/// keep driving the list.
+#[test]
+fn list_patch_is_a_kind_the_tui_ignores() {
+    let fixture = Fixture::new();
+    seed_inbox();
+    let mut app = app_on_inbox(&fixture);
+    watermarked(&mut app);
+    let rows = app.emails.len();
+    let status = app.status_message.clone();
+
+    let applied = app.apply_event(&envelope(
+        INSTANCE,
+        WATERMARK + 1,
+        mp_protocol::events::KIND_LIST_PATCH,
+        json!({
+            "account": "work",
+            "mailbox": "inbox",
+            "total": 0,
+            "ops": [{"op": "remove", "id": 1, "ord": [1_700_000_000, 1]}, {"op": "reset"}],
+        }),
+    ));
+
+    assert_eq!(applied, Applied::Ignored);
+    assert!(app.pending_actions.is_empty(), "a patch reloads nothing");
+    assert_eq!(app.emails.len(), rows, "a patch removes no row");
+    assert_eq!(app.status_message, status, "a patch shows nothing");
+}
+
 // ---------------------------------------------------------------------------
 // (b) the watcher's work, as events
 // ---------------------------------------------------------------------------

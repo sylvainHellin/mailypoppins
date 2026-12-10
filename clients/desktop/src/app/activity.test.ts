@@ -4,6 +4,7 @@ import {
   ACTIVITY_LOG_CAP,
   configChangedLine,
   configInvalidLine,
+  eventLine,
   FAILURES,
   filterLog,
   LEVEL_FLOOR_LABEL,
@@ -125,6 +126,12 @@ describe("the activity log", () => {
     expect(syncLine(tick({ non_converging: ["INBOX"], pruned: 3 }))).toBe(
       "Synced work: 2 new, 40 existing, 3 no longer in this mailbox, fetch not converging on INBOX (see the log)",
     );
+  });
+
+  it("has no line for a list.patch, a kind it does not know", () => {
+    const payload = { account: "work", mailbox: "inbox", total: 0, ops: [{ op: "reset" }] };
+    expect(eventLine("list.patch", payload)).toBeNull();
+    expect(lines(run(initialState(), envelope("list.patch", payload)))).toEqual([]);
   });
 
   it("logs a hold's end once: fired by its event, cancelled by its notice", () => {

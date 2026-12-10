@@ -229,6 +229,22 @@ describe("the reducer", () => {
     expect(next).toBe(s);
   });
 
+  it("leaves everything as it was on a list.patch, a kind this client does not apply yet", () => {
+    const s = booted();
+    const payload = {
+      account: "work",
+      mailbox: "inbox",
+      total: 3,
+      ops: [{ op: "remove", id: 1001, ord: 0 }, { op: "reset" }],
+    };
+    const next = run(s, { type: "gui_event", event: { type: "event", event: { instance_id: "fixture-instance-1", revision: 101, kind: "list.patch", payload } } });
+    // The reader cache, the activity log and the list are the same objects: nothing dropped, logged or marked stale.
+    expect(next).toBe(s);
+    expect(next.readerCache).toBe(s.readerCache);
+    expect(next.activityLog).toBe(s.activityLog);
+    expect(isStale(next.messages)).toBe(false);
+  });
+
   describe("the default account from list_accounts", () => {
     const accounts = (def: string): AccountInfo[] =>
       ["work", "home"].map((name) => ({
