@@ -13,7 +13,8 @@
 // also keeps the cursor row mounted while a wheel or scrollbar scroll takes
 // the window away from it, so the focused element never unmounts.
 
-import { useLayoutEffect, useState, type CSSProperties, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
 export const ROW_HEIGHT = 64;
 /** The rows mounted above and below the viewport. */
@@ -80,15 +81,33 @@ export function useWindow(
     }
   }
 
+  // The position the last commit rendered, which a scroll event compares against.
+  const committed = useRef<View>(view);
+  useLayoutEffect(() => {
+    committed.current = view;
+  }, [view]);
+
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const update = () => {
+    const measure = (): View | null => {
       const top = el.scrollTop;
       const height = el.clientHeight || FALLBACK_HEIGHT;
-      setView((v) => (v.top === top && v.height === height ? v : { top, height, apply: false }));
+      const v = committed.current;
+      return v.top === top && v.height === height ? null : { top, height, apply: false };
     };
-    update();
+    // A scroll or resize renders at once, and only when the box moved. An
+    // update left in the queue, even one that changes nothing (the event a
+    // jump's own scroll fires), sits there at a lower priority than a key's
+    // render; that render skips it, and React's next render rebases on the
+    // state before it and drops the reveal set during the key's render, so
+    // `gg` after `G` scrolled back to the bottom.
+    const update = () => {
+      const next = measure();
+      if (next) flushSync(() => setView(next));
+    };
+    const first = measure();
+    if (first) setView(first);
     el.addEventListener("scroll", update, { passive: true });
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
     ro?.observe(el);

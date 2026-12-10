@@ -8,7 +8,7 @@
 // the window reads as its 800 px fallback, and setting `scrollTop` fires no
 // scroll event, so a test that scrolls dispatches the event itself.
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import App from "@/App";
@@ -112,6 +112,29 @@ describe("the windowed message list", () => {
     await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
     expect(inView(cursorRow())).toBe(true);
     expect(scrollBox().scrollTop).toBe(0);
+  });
+
+  it("gg after G shows the first row even after the scroll event G's own scroll fires", async () => {
+    // A browser answers G's scroll with a scroll event at the position the
+    // window already holds; that event once left React an update that made
+    // the next render drop gg's reveal and put the box back at the bottom.
+    const { user } = await bigApp();
+    await user.keyboard("j");
+    await user.keyboard("G");
+    await waitFor(() => expect(pos(cursorRow())).toBe(N));
+    expect(scrollBox().scrollTop).toBe(N * ROW_HEIGHT - VIEWPORT);
+    act(() => {
+      fireEvent.scroll(scrollBox());
+    });
+    await user.keyboard("gg");
+    await waitFor(() => expect(pos(cursorRow())).toBe(1));
+    // The reader's load re-renders the list after the move.
+    await waitFor(() => expect(within(screen.getByRole("complementary", { name: "Reader" })).getByRole("heading", { name: "Message 1" })).toBeInTheDocument());
+    await user.keyboard("j");
+    await waitFor(() => expect(pos(cursorRow())).toBe(2));
+    expect(scrollBox().scrollTop).toBe(0);
+    expect(inView(cursorRow())).toBe(true);
+    expect(document.activeElement).toBe(cursorRow());
   });
 
   it("j and k cross the window's edge with the cursor row mounted, focused and in view", async () => {
