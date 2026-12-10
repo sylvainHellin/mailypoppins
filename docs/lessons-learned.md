@@ -4352,3 +4352,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 
 - Graph `permanentDelete` moves an item to the hidden Purges folder, where its id still answers 200; check the item's `parentFolderId` against the folder it should live in, and read a 403 `ErrorCannotDeleteObject` on delete as already gone.
 - Never `unwrap_or_default()` a fetch: empty bytes parse as a valid blank draft, which then overwrites the local file and dooms the older copy that still holds the text. A fetch that answers None skips the copy; the next pass sees it gone.
+
+## Graph silent token refresh test flaky under load (2026-12-10, PERSO-419)
+
+- A wall-clock bound must sit an order of magnitude from both the deadline it checks and the wait it separates: the test's 200 ms deadline, a 20 s bound, an endpoint that answers after 10 minutes.
+- Await the operation under a timeout of the bound itself, so a regression that waits for the endpoint fails at the bound instead of hanging the run.
+- The test pins the deadline `gated_token` is given, not `LOGIN_DEADLINE`; nothing pins that constant's value.
