@@ -4404,3 +4404,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - SQLite reuses the highest deleted rowid, so an op owed to the server records its mail's Message-ID and the hold-back and rollbacks skip ops made for another mail; a row id alone can point at a newer mail.
 - An address read outside a commit's transaction is re-checked inside it, on mailbox and Message-ID only: a sync can rebind a moved message's placeholder UID without the op going stale, and checking the UID dropped valid stars (found in review).
 - A stale address is a skip, logged as one, not an error logged as a failure.
+
+## On the preview harness, desktop startup grows with the mailbox through the fixture, not the app (2026-12-10)
+
+- From 1,000 to 50,000 messages, `startup.interactive` grows by about 1,575 ms, and two costs of the harness account for all of it: the seeded generator (`fixture-gen.js`, about 900 ms more) and the fixture backend building the `list_messages` answer with its conversations (`conversationListing`, `strip`, `noted`, the address parsing, about 750 ms more). The app's own phases (module evaluation to `subscribe_events`, the bootstrap's `Shell` render, the list render after the answer) stay near 270 ms at every scale.
+- The first requests already go out in parallel waves: one `setting_get`, then seven requests with `subscribe_events`, then the seven loads the bootstrap unlocks, `list_messages` among them and not behind `list_accounts`. The longest chain is three round trips.
+- A cold page load (the browser's first) overstates the app's costs: `shortDate` builds an `Intl` formatter per row and took 145 ms cold against about 20 ms warm. `scripts/perf/startup-trace.ts` loads the page once untraced before it traces, and gives the phases, the waterfall and the long tasks per scale; run it before choosing a startup change, since `startup.interactive` alone cannot tell the app from the fixture.

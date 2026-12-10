@@ -59,6 +59,9 @@ Times run from navigation start.
 - `startup.script`, `.layout`, `.style`, `.task`: CPU time from CDP `Performance.getMetrics` (thread ticks).
 - `startup.react_commits`, `startup.list_rows`, `load.dom_nodes`, `load.js_heap` (after a forced garbage collection).
 
+`node scripts/perf/startup-trace.ts <perf dist> [scales] [runs]` breaks startup down for a unit's findings, outside the scoring: per scale it prints the phases from navigation to the first row, each fixture `invoke` with its start, end and answer bytes, the long tasks with the functions that ran in them, and the cost of parsing the whole `list_messages` answer against a 200-row window.
+A perf build with `--minify false` gives the functions their names.
+
 ### Selection
 
 A move's time runs from the `keydown` event's timestamp.
