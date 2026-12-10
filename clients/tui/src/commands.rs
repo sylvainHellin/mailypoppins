@@ -301,9 +301,11 @@ pub fn dispatch(app: &mut App, commands: &dyn Queries, action: &Action) -> bool 
             true
         }
         Action::BatchToggleRead(msgs) => {
-            let any_unread = msgs
+            let picked: HashSet<MessageRef> = msgs.iter().copied().collect();
+            let any_unread = app
+                .emails
                 .iter()
-                .any(|m| app.emails.iter().any(|e| e.msg == Some(*m) && !e.read));
+                .any(|e| !e.read && e.msg.is_some_and(|m| picked.contains(&m)));
             let count = msgs.len();
             if set_read_flag(app, commands, msgs, any_unread) {
                 app.selection.clear();
@@ -397,9 +399,11 @@ pub fn dispatch(app: &mut App, commands: &dyn Queries, action: &Action) -> bool 
             true
         }
         Action::BatchToggleFlag(msgs) => {
-            let any_unflagged = msgs
+            let picked: HashSet<MessageRef> = msgs.iter().copied().collect();
+            let any_unflagged = app
+                .emails
                 .iter()
-                .any(|m| app.emails.iter().any(|e| e.msg == Some(*m) && !e.flagged));
+                .any(|e| !e.flagged && e.msg.is_some_and(|m| picked.contains(&m)));
             let count = msgs.len();
             if set_flag(app, commands, msgs, any_unflagged) {
                 app.selection.clear();
