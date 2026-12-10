@@ -55,14 +55,17 @@ const SetupScreen = lazyView(
   <ConnectingScreen reason={null} />,
 );
 // The failure screens show only when the daemon cannot be reached or runs
-// another version; the connecting screen stays up while one loads.
+// another version; the connecting screen stays up while one loads, and the
+// idle preload leaves them out (the files are local, so the load is quick).
 const DaemonUnavailableScreen = lazyView(
   () => import("@/components/screens/DaemonUnavailableScreen").then((m) => m.DaemonUnavailableScreen),
   <ConnectingScreen reason={null} />,
+  { preload: false },
 );
 const VersionMismatchScreen = lazyView(
   () => import("@/components/screens/VersionMismatchScreen").then((m) => m.VersionMismatchScreen),
   <ConnectingScreen reason={null} />,
+  { preload: false },
 );
 // It reads its overlay from the store; `open` only tells the wrapper when to load it.
 const ComposeLeaveDialog = lazyComponent<{ open: boolean }>(
