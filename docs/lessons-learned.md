@@ -4542,3 +4542,8 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - The order test cannot hope for the race. `list_patch::hold` stops an account's publisher, the test commits two writes and hands over their jobs in the opposite order, then releases it and `flush` waits for the queue; the same seam lets the settle test drain its events once they are all out.
 - A move that adds or removes a second copy of a message in a mailbox changes the `key` of the copy that stayed, so the publisher sends an `update` of every other copy in each mailbox a move, delete or block touched; only the replay test, which applies the patches to a window and compares with a fresh `message.list_window`, caught the missing update.
 - `#[serde(other)]` on a unit variant gives an internally tagged enum a catch-all, so a client decodes a patch whose op it does not know (`ListPatchOp::Unknown`) and applies that op as a `reset`, instead of refusing the whole event.
+
+## A unit test that checks a warning reads the one logger of its test binary (2026-12-10)
+
+`log::set_logger` succeeds once per process, and every unit test of the library runs in one binary, so a second test that installs its own capture logger panics, or finds the first one's logger and sees nothing.
+`crate::test_log::warnings(target)` installs one capture for the whole binary and filters it by target; a test calls it once before the code it checks, since a warning logged before the first call is lost, and tells its own lines apart by a name of its own (an account, a draft id).

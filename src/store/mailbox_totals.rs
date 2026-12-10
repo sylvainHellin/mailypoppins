@@ -72,6 +72,11 @@ pub fn ensure(conn: &Connection, present: &HashSet<String>) -> Result<()> {
 }
 
 /// How many rows `account`/`mailbox` holds, as `COUNT(*)` would answer.
+///
+/// A count the triggers no longer keep (a store written by a build without
+/// them) answers 0 and logs a warning: a negative count, or no count for a
+/// mailbox that holds rows. Only a missing count costs a second read, an
+/// indexed probe of `messages`; a present one costs the one lookup.
 pub fn total(store: &Store, account: &str, mailbox: &str) -> Result<u64> {
     let total: Option<i64> = store
         .cached_row(
@@ -81,7 +86,31 @@ pub fn total(store: &Store, account: &str, mailbox: &str) -> Result<u64> {
         )
         .optional()
         .with_context(|| format!("reading the total of {account}/{mailbox}"))?;
-    Ok(total.and_then(|t| u64::try_from(t).ok()).unwrap_or(0))
+    match total {
+        Some(total) => Ok(u64::try_from(total).unwrap_or_else(|_| {
+            log::warn!(
+                "[mailbox_totals] {account}/{mailbox} counts {total} rows; \
+                 the totals drifted from the store, answering 0"
+            );
+            0
+        })),
+        None => {
+            let holds_rows: bool = store
+                .cached_row(
+                    "SELECT EXISTS (SELECT 1 FROM messages WHERE account = ?1 AND mailbox = ?2)",
+                    (account, mailbox),
+                    |row| row.get(0),
+                )
+                .with_context(|| format!("probing the rows of {account}/{mailbox}"))?;
+            if holds_rows {
+                log::warn!(
+                    "[mailbox_totals] {account}/{mailbox} holds rows but has no total; \
+                     the totals drifted from the store, answering 0"
+                );
+            }
+            Ok(0)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -153,5 +182,50 @@ mod tests {
                 count(&store, "a", mailbox)
             );
         }
+    }
+
+    /// A total the triggers no longer keep is logged: a missing row for a
+    /// mailbox that holds rows, and a negative count. A present count and
+    /// a mailbox with neither rows nor a total log nothing.
+    #[test]
+    fn mailbox_totals_log_a_missing_or_negative_total() {
+        // Installs the logger before anything here logs.
+        crate::test_log::warnings("mailypoppins::store::mailbox_totals");
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let account = "totals-drift";
+        let conn = store.conn();
+        for (mailbox, uid) in [("kept", 1), ("lost", 2), ("negative", 3)] {
+            conn.execute(
+                "INSERT INTO messages (account, mailbox, uid, message_id) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![account, mailbox, uid, format!("<d{uid}@x>")],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "DELETE FROM mailbox_totals WHERE account = ?1 AND mailbox = 'lost'",
+            [account],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE mailbox_totals SET total = -2 WHERE account = ?1 AND mailbox = 'negative'",
+            [account],
+        )
+        .unwrap();
+        let logged = |mailbox: &str| {
+            crate::test_log::warnings("mailypoppins::store::mailbox_totals")
+                .into_iter()
+                .filter(|line| line.contains(&format!("{account}/{mailbox}")))
+                .count()
+        };
+
+        assert_eq!(total(&store, account, "kept").unwrap(), 1);
+        assert_eq!(total(&store, account, "empty").unwrap(), 0);
+        assert_eq!(total(&store, account, "lost").unwrap(), 0);
+        assert_eq!(total(&store, account, "negative").unwrap(), 0);
+        assert_eq!(logged("kept"), 0);
+        assert_eq!(logged("empty"), 0);
+        assert_eq!(logged("lost"), 1);
+        assert_eq!(logged("negative"), 1);
     }
 }

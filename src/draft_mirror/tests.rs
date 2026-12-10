@@ -3395,35 +3395,10 @@ fn an_outlook_edited_forward_of_a_plain_text_original_imports_with_its_quote_mar
 // Every refusal of the send guard is in the daemon log (2026-10-23)
 // ---------------------------------------------------------------------------
 
-/// The warnings the drafts mirror logged in this test binary, captured by a
-/// logger installed once; tests tell theirs apart by a draft id of their own.
+/// The warnings the drafts mirror logged in this test binary; tests tell
+/// theirs apart by a draft id of their own.
 fn mirror_warnings() -> Vec<String> {
-    use std::sync::{Mutex, OnceLock};
-    struct Capture(Mutex<Vec<String>>);
-    impl log::Log for Capture {
-        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-            metadata.level() <= log::Level::Warn
-        }
-        fn log(&self, record: &log::Record<'_>) {
-            if self.enabled(record.metadata())
-                && record.target().starts_with("mailypoppins::draft_mirror")
-            {
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push(format!("{} {}", record.level(), record.args()));
-            }
-        }
-        fn flush(&self) {}
-    }
-    static CAPTURE: OnceLock<&'static Capture> = OnceLock::new();
-    let capture = CAPTURE.get_or_init(|| {
-        let capture: &'static Capture = Box::leak(Box::new(Capture(Mutex::new(Vec::new()))));
-        log::set_logger(capture).expect("no other logger in the test binary");
-        log::set_max_level(log::LevelFilter::Warn);
-        capture
-    });
-    capture.0.lock().unwrap().clone()
+    crate::test_log::warnings("mailypoppins::draft_mirror")
 }
 
 /// Each refusal names the account, the draft and its `Message-ID` in a

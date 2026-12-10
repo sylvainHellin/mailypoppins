@@ -65,6 +65,10 @@ mod tui_tests;
 #[path = "../tests/support/gate.rs"]
 pub(crate) mod gate;
 
+/// The warnings logged in the unit-test binary, behind its one logger.
+#[cfg(test)]
+pub(crate) mod test_log;
+
 /// A localhost port that refuses every connect while its guard lives, the
 /// one `tests/support/closed_port.rs` gives the integration tests (PERSO-342).
 #[cfg(test)]
