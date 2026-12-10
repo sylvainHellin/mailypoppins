@@ -6726,6 +6726,31 @@ mod tests {
         assert_eq!(app.view, View::Calendar);
     }
 
+    /// A relative jump counts from the day the view's clock calls today, so
+    /// a clock pinned 1 ms before a local midnight decides it, whatever day
+    /// the test runs on (PERSO-411).
+    #[test]
+    fn a_relative_jump_counts_from_the_pinned_today() {
+        use chrono::TimeZone;
+        let day = |raw: &str| chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").unwrap();
+        let midnight = chrono::Local
+            .with_ymd_and_hms(2026, 8, 5, 0, 0, 0)
+            .single()
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let _now =
+            crate::app::test_clock::PinnedNow::set(midnight - chrono::Duration::milliseconds(1));
+        let mut app = app_in_calendar();
+        app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('t')));
+        for c in "yesterday".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.jump_date_input.is_none());
+        assert_eq!(app.calendar_view.anchor, day("2026-08-03"));
+    }
+
     /// `Enter` opens the event card; `Esc` closes it.
     #[test]
     fn calendar_enter_opens_the_event_card() {
