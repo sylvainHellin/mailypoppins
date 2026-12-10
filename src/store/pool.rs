@@ -316,6 +316,19 @@ pub fn read_store(path: &Path) -> Result<Reader> {
     }
 }
 
+/// Whether a live read pool of this process serves the store file at `path`.
+///
+/// Such a file was opened, and so validated, by [`Store::open`] when the
+/// pool was built, and it is still the same file: the registry is keyed by
+/// its identity, so a file rebuilt or replaced since is not served.
+pub fn serves(path: &Path) -> bool {
+    file_id(path).is_some_and(|file| {
+        lock(&POOLS)
+            .get(&file)
+            .is_some_and(|pool| pool.strong_count() > 0)
+    })
+}
+
 /// [`read_store`] for a caller that wants only a store that already exists,
 /// as [`open_store_in`](super::open_store_in) does: `None` when the file is
 /// missing or cannot be read, with the failure logged.
@@ -327,7 +340,10 @@ pub fn read_existing(path: &Path) -> Option<Reader> {
     match read_store(path) {
         Ok(reader) => Some(reader),
         Err(e) => {
-            log::warn!("[store] could not read the store at {}: {e:#}", path.display());
+            log::warn!(
+                "[store] could not read the store at {}: {e:#}",
+                path.display()
+            );
             None
         }
     }

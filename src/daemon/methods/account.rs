@@ -284,9 +284,16 @@ fn opening(name: &str) -> RpcError {
 /// structural checks [`crate::store::Store::open`] validates with, minus the
 /// `integrity_check` a listing has no business paying for. A store that passes
 /// here is one `message.list` may then open normally.
+///
+/// A file a read pool of this daemon serves is ready without a probe: the
+/// pool's own open validated that very file, and every read request asks
+/// this question, so a probe there would open a connection per request.
 pub fn state_of_path(path: &Path) -> &'static str {
     if !path.exists() {
         return STATE_BLOCKED;
+    }
+    if crate::store::pool::serves(path) {
+        return STATE_READY;
     }
     match probe(path) {
         Ok(()) => STATE_READY,
@@ -296,9 +303,12 @@ pub fn state_of_path(path: &Path) -> &'static str {
 
 /// Read-only structural probe of a store file: it opens as a database, it is
 /// stamped with the current schema version, and every required table is there.
+#[track_caller]
 fn probe(path: &Path) -> anyhow::Result<()> {
+    crate::store::counters::opened(std::panic::Location::caller());
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .with_context(|| format!("opening {} read-only", path.display()))?;
+    crate::store::counters::watch(&conn);
     match schema::stamped_version(&conn)? {
         Some(schema::SCHEMA_VERSION) => {}
         Some(other) => bail!(

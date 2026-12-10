@@ -51,7 +51,8 @@ fn armed() -> bool {
 /// The counts so far.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
-    /// Store connections opened ([`Store::open`](super::Store::open)).
+    /// Store connections opened ([`Store::open`](super::Store::open) and the
+    /// daemon's read-only probe of a store file).
     pub opens: u64,
     /// Statements prepared and run on a watched connection.
     pub prepares: u64,
@@ -96,7 +97,7 @@ pub fn on_this_thread() -> (u64, u64) {
 }
 
 /// Count one store open made from `site`.
-pub(super) fn opened(site: &Location<'_>) {
+pub(crate) fn opened(site: &Location<'_>) {
     if !armed() {
         return;
     }
@@ -111,7 +112,7 @@ pub(super) fn opened(site: &Location<'_>) {
 }
 
 /// Count the statements `conn` prepares from now on.
-pub(super) fn watch(conn: &Connection) {
+pub(crate) fn watch(conn: &Connection) {
     if !armed() {
         return;
     }
@@ -180,12 +181,20 @@ mod tests {
         run("SELECT count(*) FROM messages");
         run("SELECT count(*) FROM messages");
         run("SELECT count(*) FROM messages");
-        assert_eq!(on_this_thread().1 - after_open.1, 1, "one prepare, two cached runs");
+        assert_eq!(
+            on_this_thread().1 - after_open.1,
+            1,
+            "one prepare, two cached runs"
+        );
 
         let _: i64 = store
             .conn()
             .query_row("SELECT count(*) FROM messages", [], |row| row.get(0))
             .expect("row");
-        assert_eq!(on_this_thread().1 - after_open.1, 2, "an uncached run prepares");
+        assert_eq!(
+            on_this_thread().1 - after_open.1,
+            2,
+            "an uncached run prepares"
+        );
     }
 }
