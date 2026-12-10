@@ -123,12 +123,17 @@ pub fn render_collisions(collisions: &[DraftCollision]) -> String {
         .collect()
 }
 
-/// `mp validate`, from the account's reports.
+/// `mp validate`, from the account's reports and the files that would not
+/// parse.
+///
+/// A file that would not parse is an invalid draft named by its path, after
+/// the reports as `mp list` names it after the listing (PERSO-298), so a
+/// directory of broken drafts is never "no drafts".
 ///
 /// The exit code is the caller's: this returns the lines and
 /// [`invalid_count`] the number that decides it.
 pub fn render_validation(validation: &DraftValidation) -> String {
-    if validation.reports.is_empty() {
+    if validation.reports.is_empty() && validation.skipped.is_empty() {
         return format!("No drafts to validate for {}\n", validation.account);
     }
     let mut out = String::new();
@@ -149,23 +154,34 @@ pub fn render_validation(validation: &DraftValidation) -> String {
             )),
         }
     }
+    for skip in &validation.skipped {
+        out.push_str(&format!(
+            "{} {} - {}\n",
+            "\u{2717}".red(),
+            skip.path,
+            skip.error
+        ));
+    }
+    let invalid = invalid_count(validation);
     out.push_str(&format!(
         "\nValidation complete: {} valid, {} invalid\n",
-        (validation.reports.len() - invalid_count(validation))
+        (validation.reports.len() + validation.skipped.len() - invalid)
             .to_string()
             .green(),
-        invalid_count(validation).to_string().red()
+        invalid.to_string().red()
     ));
     out
 }
 
-/// How many reports failed, which is what makes `mp validate` exit 1.
+/// How many reports failed, and how many files would not parse, which is
+/// what makes `mp validate` exit 1.
 pub fn invalid_count(validation: &DraftValidation) -> usize {
     validation
         .reports
         .iter()
         .filter(|report| !report.valid)
         .count()
+        + validation.skipped.len()
 }
 
 /// The bare-selector dry run, from the preview the daemon rendered.
@@ -253,4 +269,57 @@ pub fn render_send_preview(preview: &DraftPreview) -> String {
         )),
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mp_protocol::draft::DraftReport;
+
+    fn skip() -> DraftSkip {
+        DraftSkip {
+            path: "/data/accounts/tum/drafts/kaputt.md".to_string(),
+            error: "Failed to parse frontmatter: line 4: found unexpected end of stream"
+                .to_string(),
+        }
+    }
+
+    /// A drafts directory whose every file is broken is no empty directory:
+    /// `mp validate` names each file with the line that stops it and counts
+    /// it invalid, so the command exits 1 (PERSO-298).
+    #[test]
+    fn validation_names_each_file_that_does_not_parse_as_invalid() {
+        colored::control::set_override(false);
+        let only_broken = DraftValidation {
+            account: "tum".to_string(),
+            reports: Vec::new(),
+            skipped: vec![skip()],
+        };
+        assert_eq!(
+            render_validation(&only_broken),
+            "\u{2717} /data/accounts/tum/drafts/kaputt.md - Failed to parse frontmatter: line 4: \
+             found unexpected end of stream\n\
+             \nValidation complete: 0 valid, 1 invalid\n"
+        );
+        assert_eq!(invalid_count(&only_broken), 1);
+
+        let beside_a_valid_one = DraftValidation {
+            reports: vec![DraftReport {
+                id: "d-one".to_string(),
+                selector: "mp://tum/drafts/d-one".to_string(),
+                valid: true,
+                error: None,
+                warnings: Vec::new(),
+            }],
+            ..only_broken
+        };
+        assert_eq!(
+            render_validation(&beside_a_valid_one),
+            "\u{2713} mp://tum/drafts/d-one\n\
+             \u{2717} /data/accounts/tum/drafts/kaputt.md - Failed to parse frontmatter: line 4: \
+             found unexpected end of stream\n\
+             \nValidation complete: 1 valid, 1 invalid\n"
+        );
+        assert_eq!(invalid_count(&beside_a_valid_one), 1);
+    }
 }

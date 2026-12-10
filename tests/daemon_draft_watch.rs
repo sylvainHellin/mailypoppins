@@ -2595,6 +2595,61 @@ async fn every_draft_method_answers_the_stem_of_an_unparseable_file_with_its_lin
     );
 }
 
+/// `draft.validate` of a whole account names each file that does not parse
+/// beside the reports of the drafts that do, as `draft.list` names it, rather
+/// than answering as if the file were not there (PERSO-298).
+#[tokio::test]
+async fn validating_an_account_names_each_file_that_does_not_parse() {
+    let sandbox = Sandbox::with_accounts(&["alpha"]);
+    let _daemon = sandbox.start_daemon().await;
+    let mut conn = subscribed(&sandbox).await;
+
+    let path = sandbox.write_draft("alpha", "kaputt", &unparseable_document("d-broken"));
+    next_event_of_kind(&mut conn, KIND_DRAFT_INVALID).await;
+
+    let validation = call_ok(&mut conn, "draft.validate", json!({"account": "alpha"})).await;
+    assert_eq!(
+        validation["reports"],
+        json!([]),
+        "no draft parses: {validation}"
+    );
+    let skipped = validation["skipped"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the broken file is named: {validation}"));
+    assert_eq!(skipped.len(), 1, "{validation}");
+    assert_eq!(skipped[0]["path"], json!(path.display().to_string()));
+    let error = skipped[0]["error"].as_str().expect("an error line");
+    assert!(
+        error.contains("line ") && !error.contains('\n'),
+        "the error names the line that stops the file, on one line: {error:?}"
+    );
+
+    sandbox.write_draft(
+        "alpha",
+        "angebot",
+        &draft_document("d-one", "robin@example.com", "Angebot", "draft", "Body."),
+    );
+    next_event_of_kind(&mut conn, KIND_DRAFT_CHANGED).await;
+    let validation = call_ok(&mut conn, "draft.validate", json!({"account": "alpha"})).await;
+    assert_eq!(validation["reports"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        validation["skipped"].as_array().map(Vec::len),
+        Some(1),
+        "a valid draft beside it does not hide it: {validation}"
+    );
+
+    let one = call_ok(
+        &mut conn,
+        "draft.validate",
+        json!({"account": "alpha", "id": "d-one"}),
+    )
+    .await;
+    assert!(
+        one.get("skipped").is_none(),
+        "a validation of one draft names no other file: {one}"
+    );
+}
+
 #[tokio::test]
 async fn approving_a_draft_rewrites_only_its_status_line_and_publishes_the_change() {
     let sandbox = Sandbox::with_accounts(&["alpha"]);

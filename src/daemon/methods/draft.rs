@@ -407,13 +407,7 @@ fn list(params: &Value, accounts: &[AccountConfig], watch: &DraftWatch) -> Resul
                 }
             })
             .collect(),
-        skipped: skipped
-            .iter()
-            .map(|skip| DraftSkip {
-                path: skip.path.display().to_string(),
-                error: skip.error.clone(),
-            })
-            .collect(),
+        skipped: wire_skips(&skipped),
         collisions: collisions
             .iter()
             .map(|collision| DraftCollision {
@@ -456,13 +450,18 @@ fn entry(account: &str, row: &DraftRow, draft: &EmailDraft) -> DraftEntry {
     }
 }
 
-/// The `result` of `draft.validate`: one report per draft, in listing order, or
-/// one for the draft a selector names.
+/// The `result` of `draft.validate`: one report per draft, in listing order,
+/// and the files that would not parse, or one report for the draft a
+/// selector names.
 ///
 /// The daemon refuses nothing about the drafts themselves: an invalid draft is
-/// an answer, and the exit code stays the client's decision.
+/// an answer, and the exit code stays the client's decision. A file that does
+/// not parse is one too, named by path as `draft.list` names it (PERSO-298):
+/// leaving it out would report a directory of broken drafts as one with
+/// nothing to validate.
 fn validate(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcError> {
     let account = configured(accounts, &string_param(params, "account")?)?;
+    let mut skipped = Vec::new();
     let reports: Vec<DraftReport> = match addressed(params, &account.name)? {
         Some(key) => match resolve(&account.name, &key) {
             Ok(row) => vec![report(
@@ -484,19 +483,35 @@ fn validate(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
             }
             Err(miss) => return Err(miss),
         },
-        None => crate::store::drafts::index_dir_parsed(&crate::config::drafts_dir(&account.name))
-            .0
-            .into_iter()
-            .map(|(row, draft)| report(&account.name, &row, Ok(draft)))
-            .collect(),
+        None => {
+            let (rows, _, skips) =
+                crate::store::drafts::index_dir_parsed(&crate::config::drafts_dir(&account.name));
+            skipped = wire_skips(&skips);
+            rows.into_iter()
+                .map(|(row, draft)| report(&account.name, &row, Ok(draft)))
+                .collect()
+        }
     };
     to_value(
         "draft.validate",
         &DraftValidation {
             account: account.name.clone(),
             reports,
+            skipped,
         },
     )
+}
+
+/// The files a scan skipped, as the wire names them: by path, with the
+/// scan's one-line parse error.
+fn wire_skips(skipped: &[crate::store::drafts::SkippedDraft]) -> Vec<DraftSkip> {
+    skipped
+        .iter()
+        .map(|skip| DraftSkip {
+            path: skip.path.display().to_string(),
+            error: skip.error.clone(),
+        })
+        .collect()
 }
 
 /// One draft's diagnostics, in the two fields `mp validate` prints: the single

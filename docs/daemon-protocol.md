@@ -871,7 +871,8 @@ The result types are `mp_protocol::draft`, beside `mp_protocol::events`: they ar
 `cc` and `date` are the index's own columns and joined the row in P5-U4, for a client that lists drafts beside received mail: such a list prints the Cc line and sorts a draft by its `date:` field, falling back to the `YYYY-MM-DD-…` stem of `path` when the file has none.
 `mp list` reads neither.
 `bcc` is the file's `bcc:` field and joined the row in #0131, for a recipients dialog that edits all three recipient fields from the row it lists.
-`DraftValidation` is `{account, reports}`, whose reports are `{id, selector, valid, error, warnings}`.
+`DraftValidation` is `{account, reports, skipped?}`, whose reports are `{id, selector, valid, error, warnings}` and whose `skipped` is `draft.list`'s, `[{path, error}]`: a validation of the whole account names each file that will not parse there, since such a file is an invalid draft with no id to report it under, and the CLI prints it as an invalid line and counts it in its exit code (PERSO-298).
+`skipped` is absent when there is none, from a validation of one draft, and from an older daemon, so a client reads a missing member as empty.
 `DraftLocation` is `{account, id, selector, path, status}` and `DraftPreview` is the dry run's record, whose body is cut at 500 characters while `body_truncated` is decided on 500 bytes, unless `full: true` asks for the whole body (the desktop's preview, PERSO-101), and whose `signature` is `null` for the CLI, because the body already carries it (#0099).
 
 **A reply or a forward addresses its source three ways and may override its headers.**

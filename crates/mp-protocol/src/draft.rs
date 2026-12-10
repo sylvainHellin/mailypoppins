@@ -165,7 +165,8 @@ pub struct DraftReport {
     pub warnings: Vec<String>,
 }
 
-/// The `result` of `draft.validate`: one report per draft, in listing order.
+/// The `result` of `draft.validate`: one report per draft, in listing order,
+/// and the files that would not parse.
 ///
 /// An invalid draft is an answer rather than a refusal, and the exit code stays
 /// the client's decision.
@@ -176,6 +177,13 @@ pub struct DraftValidation {
     pub account: String,
     /// The reports, in listing order.
     pub reports: Vec<DraftReport>,
+    /// The files of the account's drafts directory that would not parse, as
+    /// `draft.list` names them (PERSO-298): each is an invalid draft with no
+    /// id to report it under. Only a validation of the whole account carries
+    /// them; absent when there are none, and from an older daemon.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DraftSkip>>", optional))]
+    pub skipped: Vec<DraftSkip>,
 }
 
 /// The `result` of `draft.path`, the family's resolver: what the user typed,

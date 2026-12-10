@@ -3371,17 +3371,21 @@ impl State {
                 Ok((answer, self.watch_events(&path)))
             }
             "draft.validate" => {
-                let rows: Vec<DraftEntry> = match params["id"].as_str() {
-                    Some(id) => vec![self.draft(method, &account, id)?.clone()],
+                // The daemon's: a whole account's validation also names the
+                // files that do not parse (PERSO-298), one draft's does not.
+                let (rows, skipped): (Vec<DraftEntry>, Vec<DraftSkip>) = match params["id"].as_str()
+                {
+                    Some(id) => (vec![self.draft(method, &account, id)?.clone()], Vec::new()),
                     None => self
                         .drafts
                         .get(&account)
-                        .map(|l| l.drafts.clone())
+                        .map(|l| (l.drafts.clone(), l.skipped.clone()))
                         .unwrap_or_default(),
                 };
                 let answer = DraftValidation {
                     account: account.clone(),
                     reports: rows.iter().map(|row| report(&account, row)).collect(),
+                    skipped,
                 };
                 Ok((serde_json::to_value(answer)?, Vec::new()))
             }
