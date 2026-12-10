@@ -17,7 +17,7 @@
 //! | a | 200 connect/bootstrap/disconnect cycles from 8 threads | descriptors and `clients` return to their baseline |
 //! | b | one client that never reads, under an event burst, while four drain | RSS bounded, exactly one `resync`, every `sync.completed` delivered |
 //! | c | 200 `sync.quick` passes on one account | RSS bounded, `operations.active` back to 0, `store.size_bytes` stable |
-//! | d | 300 `message.list` / `message.search` calls from 4 clients | no error frame, p50 and p95 within a factor of the same reads taken alone, the lone client's p50 and p95 within a factor of a yardstick timed beside them, RSS bounded |
+//! | d | 300 `message.list` / `message.search` calls from 4 clients | no error frame, p50 and p95 within a factor of the same reads taken alone, the lone client's p50 and p95 within a factor of a yardstick timed beside them or under a floor in milliseconds, RSS bounded |
 //! | e | 100 draft files written then deleted under the watched directory | one event per draft either way, descriptors stable |
 //! | f | 50 held sends armed and cancelled from alternating clients | `holds` back to 0, the ledger empty, the draft still approved |
 //! | g | all of the above at once for `MAILYPOPPINS_SOAK_SECS` | RSS and descriptors stable, and a clean `daemon.stop` |
@@ -168,35 +168,52 @@ const CONVOY_FACTOR: f64 = 3.0;
 const TAIL_FACTOR: f64 = 6.0;
 
 /// How many times as long as row (d)'s [`yardstick`] the lone client's p50
-/// and p95 may take.
+/// and p95 may take once they are also past [`LONE_FLOOR`].
 ///
 /// The two factors above compare the four clients with the lone one, so a read
 /// that gets slower for every caller, a search that loses its index and scans,
 /// moves both sides alike and passes them. These bounds catch it. The lone
 /// client shares the daemon with nobody, so the convoy the factors look for
-/// does not touch them; machine load does, so they are not milliseconds but
-/// multiples of the yardstick, a fixed piece of work the test process times
-/// beside each lone read and which the same load slows. A ceiling in
-/// milliseconds (200 for the p50) failed at a load of about 100 with a p50 of
-/// 226 ms and nothing wrong (PERSO-424).
+/// does not touch them; machine load does, so above the floor they are not
+/// milliseconds but multiples of the yardstick, a fixed piece of work the test
+/// process times beside each lone read and which the same load slows. A
+/// ceiling in milliseconds alone (200 for the p50) failed at a load of about
+/// 100 with a p50 of 226 ms and nothing wrong (PERSO-424).
 ///
-/// Measured on the home server (12 threads, debug build): the yardstick takes
-/// 16 to 28 ms at a load of 20 to 30 and 134 to 285 ms at a load of 90 to
-/// 140, and the lone p50 is 0.73 to 1.7 times it and the lone p95 5.5 to 12.7
-/// times it at any of those loads, while in milliseconds the lone p50 went
-/// from 17 to 291. The p50 falls on a `message.list` and the p95 on the
-/// `invoice` search, the costliest read, so the p50 bound catches a slowdown
-/// of every read and the p95 bound one of the searches alone. Each is about
-/// three times the worst measured ratio: 300 ms added to every
-/// `message.list` and `message.search` (injected) took the lone p50 to 12
-/// times the yardstick and failed the row while both factors above stayed at
-/// 1.09.
+/// The yardstick is CPU work on a thread already running, which slows only
+/// once the cores are oversubscribed, while a lone read pays several wakeups
+/// across two processes, which slow earlier; so the ratio swings most at a
+/// middling load. Measured on the home server (12 threads, debug build): the
+/// yardstick takes 16 to 28 ms at a load of 20 to 45 and 134 to 285 ms at a
+/// load of 90 to 140; the lone p50 is 0.73 to 3.71 times it (3.71 with a 22.6
+/// ms yardstick and an 84 ms p50 at a load of 35 to 45, 1.09 in the next run
+/// at the same load) and the lone p95 5.5 to 12.7 times it, while in
+/// milliseconds the lone p50 went from 17 to 291. The p50 falls on a
+/// `message.list` and the p95 on the `invoice` search, the costliest read, so
+/// the p50 bound catches a slowdown of every read and the p95 bound one of the
+/// searches alone. 300 ms added to every `message.list` and `message.search`
+/// (injected) took the lone p50 to 12 times the yardstick and failed the row
+/// while both factors above stayed at 1.09.
 const LONE_FACTOR: (f64, f64) = (5.0, 40.0);
+
+/// The lone client's p50 and p95 below which row (d) never fails, whatever
+/// their ratio to the yardstick.
+///
+/// These are the old ceilings: on an idle machine they are the bound, and the
+/// ratio ([`LONE_FACTOR`]) takes over only once load has pushed the reads past
+/// them, so a short yardstick against a read that paid one slow wakeup cannot
+/// fail the row alone.
+const LONE_FLOOR: (Duration, Duration) = (Duration::from_millis(200), Duration::from_millis(2000));
 
 /// How many JSON round trips one [`yardstick`] takes: about 20 ms on the home
 /// server at rest, as long as a `message.list` alone, so the timer's
 /// resolution and one scheduling hiccup are small beside it.
 const YARDSTICK_TRIPS: usize = 20;
+
+/// The shortest yardstick p50 row (d) divides by, so a dependency built with
+/// optimisations, which runs the round trips in microseconds, cannot turn
+/// every lone read into a huge ratio.
+const YARDSTICK_FLOOR: Duration = Duration::from_millis(5);
 
 /// How many rounds row (d) alternates, each one pass of the lone client and
 /// one pass of the four, so a load that comes and goes during the row lands on
@@ -1312,8 +1329,15 @@ fn a_slow_client_under_a_sync_burst_keeps_memory_bounded_and_loses_no_outcome() 
                         );
                     }
                 }
-                // Nothing more is coming: the queue is drained and poisoned.
-                Ok(None) | Err(_) => break,
+                // The connection closed: nothing more can come.
+                Ok(None) => break,
+                // A quiet half second once the marker is in means the queue
+                // is drained and poisoned. Before it, the daemon's writer may
+                // just not have woken yet on a busy machine, and the marker
+                // queued behind the events it is still sending is waited for
+                // until the deadline.
+                Err(_) if resyncs > 0 => break,
+                Err(_) => {}
             }
         }
         assert!(seen > 0, "the slow client was sent nothing at all");
@@ -1525,9 +1549,10 @@ fn ratio(churn: Duration, quiet: Duration) -> f64 {
 /// with the lone client's, which the same machine load slows as much, rather
 /// than with a number of milliseconds ([`CONVOY_FACTOR`], [`TAIL_FACTOR`]).
 /// The lone client's own p50 and p95 are held to a multiple of a
-/// [`yardstick`] timed beside each of its reads ([`LONE_FACTOR`]): the
-/// machine's load slows the yardstick as it slows the reads, and a read that
-/// gets slower for every caller does not slow it.
+/// [`yardstick`] timed beside each of its reads ([`LONE_FACTOR`]) once they
+/// are past the old fixed ceilings ([`LONE_FLOOR`]): the machine's load slows
+/// the yardstick as it slows the reads, and a read that gets slower for every
+/// caller does not slow it.
 #[test]
 fn search_churn_from_four_clients_queues_no_read_behind_another() {
     let root = SoakRoot::new();
@@ -1587,6 +1612,7 @@ fn search_churn_from_four_clients_queues_no_read_behind_another() {
     let (q50, q95, quiet_worst) = spread(&mut quiet);
     let (c50, c95, worst) = spread(&mut churn);
     let (s50, _, _) = spread(&mut sticks);
+    let s50 = s50.max(YARDSTICK_FLOOR);
     let (r50, r95) = (ratio(c50, q50), ratio(c95, q95));
     let (l50, l95) = (ratio(q50, s50), ratio(q95, s50));
     let measured = format!(
@@ -1613,10 +1639,15 @@ fn search_churn_from_four_clients_queues_no_read_behind_another() {
         "the slowest reads stall among the other clients': {measured}, factor {TAIL_FACTOR}"
     );
     let (p50_factor, p95_factor) = LONE_FACTOR;
+    let (p50_floor, p95_floor) = LONE_FLOOR;
+    let slow_p50 = l50 >= p50_factor && q50 >= p50_floor;
+    let slow_p95 = l95 >= p95_factor && q95 >= p95_floor;
     assert!(
-        l50 < p50_factor && l95 < p95_factor,
+        !slow_p50 && !slow_p95,
         "the reads are slow for a client alone: {measured}, factors of the yardstick p50 \
-         {p50_factor}, p95 {p95_factor}"
+         {p50_factor}, p95 {p95_factor}, past floors of {} and {} ms",
+        p50_floor.as_millis(),
+        p95_floor.as_millis(),
     );
 
     println!(
