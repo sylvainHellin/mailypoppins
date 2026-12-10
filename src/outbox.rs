@@ -2548,20 +2548,17 @@ pub fn counts(store: &Store, account: &str) -> Result<OutboxCounts> {
     Ok(counts)
 }
 
-/// The counts for an account whose store may not exist yet. Never an error: a
-/// badge is not worth failing a redraw over.
-pub fn counts_for_account(account: &str) -> OutboxCounts {
+/// The counts for an account whose store may not exist yet: zero when it
+/// does not, an error when it exists and cannot be read (in the daemon, a
+/// read pool that stayed busy past its wait among the reasons), so the
+/// caller keeps the counts it holds rather than publishing zeros.
+pub fn counts_for_account(account: &str) -> Result<OutboxCounts> {
     let path = crate::config::store_path(account);
     if !path.exists() {
-        return OutboxCounts::default();
+        return Ok(OutboxCounts::default());
     }
-    match crate::store::pool::read_store(&path).and_then(|store| counts(&store, account)) {
-        Ok(counts) => counts,
-        Err(e) => {
-            warn!("[outbox] could not read the outbox counts for {account}: {e:#}");
-            OutboxCounts::default()
-        }
-    }
+    let store = crate::store::pool::read_store(&path)?;
+    counts(&store, account)
 }
 
 /// Map one selected row. A state or hash the schema should have made

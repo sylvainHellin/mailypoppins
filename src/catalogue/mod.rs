@@ -319,11 +319,31 @@ impl Catalogue {
     /// The catalogue of `account` from its store, or from its config alone
     /// when it has no store or the server was never listed: exactly the
     /// mailboxes `config.toml` names, which is the pre-#0141 behaviour.
+    ///
+    /// A store that exists and cannot be read (in the daemon, a read pool
+    /// that stayed busy past its wait among the reasons) also gives the
+    /// configured mailboxes alone, with a warning naming the account and the
+    /// caller; a caller whose answer lists the mailboxes as the account's
+    /// whole set asks [`Catalogue::try_load`] instead.
+    #[track_caller]
     pub fn load(account: &AccountConfig) -> Catalogue {
-        match crate::store::read_account_store(&account.name) {
+        Catalogue::try_load(account).unwrap_or_else(|e| {
+            log::warn!(
+                "[catalogue] serving the configured mailboxes of {} alone to {}: {e:#}",
+                account.name,
+                std::panic::Location::caller(),
+            );
+            Catalogue::resolve(account, &[])
+        })
+    }
+
+    /// [`Catalogue::load`], with a store that exists and cannot be read an
+    /// error rather than the configured mailboxes alone.
+    pub fn try_load(account: &AccountConfig) -> anyhow::Result<Catalogue> {
+        Ok(match crate::store::read_account_store(&account.name)? {
             Some(store) => Catalogue::from_store(&store, account),
             None => Catalogue::resolve(account, &[]),
-        }
+        })
     }
 
     /// The catalogue of `account` from a store already open.

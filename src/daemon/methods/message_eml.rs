@@ -272,7 +272,10 @@ impl Hit {
             ));
         }
         let wanted = string_param(value, "mailbox")?;
-        let catalogue = crate::catalogue::Catalogue::load(account);
+        // An unreadable catalogue is an error of its own, not a hit's folder
+        // looked up among the configured mailboxes alone.
+        let catalogue = crate::catalogue::Catalogue::try_load(account)
+            .map_err(|e| internal(format!("reading the mailboxes of {}: {e:#}", account.name)))?;
         let (mailbox, _server) =
             super::message_server::fetch_storage(account, &catalogue, &wanted)?;
         Ok(Self {

@@ -119,7 +119,12 @@ pub(super) fn listing_reads(
         Some(_) => return Err(super::invalid_params("mailbox is a string")),
     };
     let account = super::account::ready_account(accounts, &name)?;
-    let mailboxes = super::message::listable(account, &Catalogue::load(account));
+    // The listing of the whole account lists every mailbox the catalogue
+    // holds: a catalogue that could not be read is an error, not the
+    // configured mailboxes alone passed off as the account's.
+    let catalogue = Catalogue::try_load(account)
+        .map_err(|e| internal(format!("reading the mailboxes of {name}: {e:#}")))?;
+    let mailboxes = super::message::listable(account, &catalogue);
     let selected = match wanted {
         Some(wanted) => vec![super::message::pick_listable(account, &mailboxes, wanted)?],
         None => mailboxes.iter().collect(),
@@ -174,19 +179,25 @@ pub fn list(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
     // rows, then every listed folder of the account's catalogue. The counts
     // are looked up by slug, and a mailbox the store has no rows for keeps its
     // slot at zero.
-    let catalogue = Catalogue::load(account);
+    // A store that cannot be read is an error, as the counts' read below is:
+    // the configured mailboxes alone, or a Drafts row at zero, would be a
+    // shorter sidebar a client shows as the whole one.
+    let catalogue = Catalogue::try_load(account)
+        .map_err(|e| internal(format!("reading the mailboxes of {name}: {e:#}")))?;
     let rows = sidebar(account, &catalogue);
     let counts = counts_by_mailbox(&name)?;
 
     let mut mailboxes: Vec<Value> = rows
         .iter()
-        .map(|row| {
+        .map(|row| -> Result<Value, RpcError> {
             // Drafts are local files and not `messages` rows, so the grouped
             // query cannot see them: their total is the draft index's, the same
             // one the TUI sidebar prints, and they have no read state. A
             // `status-only` folder shows the server's counts.
             let (total, unread) = if row.slug == crate::selector::DRAFTS_MAILBOX {
-                (draft_count(&name) as u64, 0)
+                let drafts = draft_count(&name)
+                    .map_err(|e| internal(format!("counting the drafts of {name}: {e:#}")))?;
+                (drafts as u64, 0)
             } else {
                 row.counts(
                     counts
@@ -194,7 +205,7 @@ pub fn list(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
                         .map(|grouped| (grouped.total as u64, grouped.unread as u64)),
                 )
             };
-            json!({
+            Ok(json!({
                 "role": row.role,
                 "slug": row.slug,
                 "label": row.label,
@@ -203,9 +214,9 @@ pub fn list(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
                 "total": total,
                 "unread": unread,
                 "badge": total,
-            })
+            }))
         })
-        .collect();
+        .collect::<Result<_, RpcError>>()?;
     if ignored {
         mailboxes.extend(
             catalogue
@@ -335,6 +346,56 @@ mod tests {
     use crate::catalogue::{listing, ListedFolder};
     use crate::config::{MailboxMapping, MailboxesConfig};
     use crate::store::Store;
+
+    /// A read pool that stays busy past its wait makes the combined listing
+    /// an error, not a listing of the configured mailboxes alone that a
+    /// client would show as the whole account, and the catalogue a caller
+    /// lists the account's mailboxes from an error as well.
+    #[test]
+    fn a_busy_read_pool_fails_the_listing_rather_than_shortening_it() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let account = AccountConfig {
+            name: "tum".to_string(),
+            ..Default::default()
+        };
+        crate::config::create_private_dir_all(crate::config::account_dir("tum")).unwrap();
+        let store = Store::open_account("tum").unwrap();
+        listing::replace(
+            &store,
+            "tum",
+            &[ListedFolder::named("INBOX"), ListedFolder::named("Spesen")],
+        )
+        .unwrap();
+        drop(store);
+        let pool = crate::store::pool::ReadPool::open_with_wait(
+            &crate::config::store_path("tum"),
+            1,
+            std::time::Duration::from_millis(50),
+        )
+        .unwrap();
+        let params = json!({"account": "tum", "messages": {"limit": 5}});
+        let accounts = std::slice::from_ref(&account);
+
+        let held = pool.try_get().expect("the one connection is free");
+        assert!(Catalogue::try_load(&account).is_err());
+        let listed = listing_reads(&params, accounts).map(|reads| reads.is_some());
+        assert!(listed.is_err(), "a busy pool listed {listed:?}");
+        // A listed folder asked for by name is not refused as unknown
+        // (-32602) against the configured mailboxes alone.
+        let resolved = super::super::message::resolve_mailbox(&account, "Spesen");
+        assert_eq!(
+            resolved.map_err(|e| e.code),
+            Err(-32603),
+            "a busy pool is an internal error"
+        );
+
+        drop(held);
+        let reads = listing_reads(&params, accounts).unwrap().unwrap();
+        assert!(
+            reads.reads.iter().any(|(label, _)| label == "Spesen"),
+            "a free pool lists the listed folders"
+        );
+    }
 
     /// The received list both clients render never holds the server Drafts
     /// folder (#0143): its drafts reach the Drafts view through the mirror,

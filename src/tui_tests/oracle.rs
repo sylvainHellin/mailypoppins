@@ -105,7 +105,10 @@ pub(super) fn count_all_emails(account: &str, mailboxes: &[MailboxInfo]) -> Vec<
         .map(|mb| {
             let key = mailbox_key(mb);
             if key == crate::selector::DRAFTS_MAILBOX {
-                crate::draft::draft_count(account)
+                crate::draft::draft_count(account).unwrap_or_else(|e| {
+                    log::warn!("[drafts] counting the drafts of {account} failed: {e:#}");
+                    0
+                })
             } else {
                 counts.get(&key).copied().unwrap_or(0)
             }
@@ -146,7 +149,10 @@ pub(super) fn load_message_body(account: &str, msg: MessageRef) -> Option<String
 /// *partial* send, or one with no durable record, keeps it, marked `sent` and
 /// addressable.
 pub(super) fn load_drafts(account: &str) -> Vec<EmailEntry> {
-    let (rows, skipped) = crate::draft::indexed_drafts(account);
+    let (rows, skipped) = crate::draft::indexed_drafts(account).unwrap_or_else(|e| {
+        log::warn!("[drafts] listing the drafts of {account} failed: {e:#}");
+        Default::default()
+    });
     // The unparseable files lead the list: they are the ones the user is
     // hunting for ("my draft disappeared"), and they have no date to sort by,
     // so pinning them to the top is both honest and useful (#0080).

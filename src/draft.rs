@@ -311,20 +311,20 @@ use mp_protocol::draft::{DraftEntry, DraftSkip};
 /// The indexed drafts of one account: the single answer the Drafts list and
 /// the sidebar count both read.
 ///
-/// [`Store::open`] rather than [`open_store`](crate::store::open_store), and
-/// the refresh is paid here
+/// [`read_store`](crate::store::pool::read_store) rather than
+/// [`open_store`](crate::store::open_store), and the refresh is paid here
 /// rather than assumed: drafts are local-only files, so an account that has
-/// never synced has no store *file* and still has drafts, and a count that
-/// opened differently or skipped the refresh would contradict the list it
-/// labels.
-pub fn indexed_drafts(account: &str) -> (Vec<DraftEntry>, Vec<DraftSkip>) {
-    let store = match crate::store::pool::read_store(&crate::config::store_path(account)) {
-        Ok(store) => store,
-        Err(e) => {
-            log::warn!("[drafts] could not open the store for {account}: {e:#}");
-            return (Vec::new(), Vec::new());
-        }
-    };
+/// never synced has no store *file* and still has drafts, and `read_store`
+/// with no pool serving the file opens, and so creates, the store as
+/// [`Store::open`] does; a count that opened differently or skipped the
+/// refresh would contradict the list it labels.
+///
+/// A store that cannot be read (in the daemon, a read pool that stayed busy
+/// past its wait among the reasons) is an error rather than an empty list,
+/// which a client would show as an account with no drafts.
+pub fn indexed_drafts(account: &str) -> Result<(Vec<DraftEntry>, Vec<DraftSkip>)> {
+    let store = crate::store::pool::read_store(&crate::config::store_path(account))
+        .with_context(|| format!("reading the drafts index of {account}"))?;
     let dir = crate::config::drafts_dir(account);
     // The reporting refresh hands back the files it skipped for a parse
     // failure, so the Drafts list can show them as error rows instead of
@@ -338,13 +338,13 @@ pub fn indexed_drafts(account: &str) -> (Vec<DraftEntry>, Vec<DraftSkip>) {
             }
         };
     match crate::store::drafts::list(&store, account, None) {
-        Ok(rows) => (
+        Ok(rows) => Ok((
             rows.iter().map(|row| draft_to_wire(account, row)).collect(),
             skipped,
-        ),
+        )),
         Err(e) => {
             log::warn!("[drafts] listing the index of {account} failed: {e:#}");
-            (Vec::new(), skipped)
+            Ok((Vec::new(), skipped))
         }
     }
 }
@@ -402,9 +402,9 @@ fn skip_to_wire(skip: &crate::store::drafts::SkippedDraft) -> DraftSkip {
 /// (#0126, P5-U10e): a daemon method reading its answer out of `src/tui/` was
 /// the shape P5-U10c-I2 fixed for the agenda, and the TUI is about to become a
 /// crate the daemon may not reach into.
-pub fn draft_count(account: &str) -> usize {
-    let (rows, skipped) = indexed_drafts(account);
-    rows.len() + skipped.len()
+pub fn draft_count(account: &str) -> Result<usize> {
+    let (rows, skipped) = indexed_drafts(account)?;
+    Ok(rows.len() + skipped.len())
 }
 
 #[cfg(test)]
@@ -414,6 +414,31 @@ mod tests {
     use gray_matter::{engine::YAML, Matter};
     use std::fs;
     use std::path::Path;
+
+    /// A read pool that stays busy past its wait makes the drafts index an
+    /// error, not an empty list and a zero count a client would show as an
+    /// account with no drafts.
+    #[test]
+    fn the_drafts_index_is_an_error_when_the_read_pool_stays_busy() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let path = crate::config::store_path("alpha");
+        crate::config::create_private_dir_all(path.parent().unwrap()).unwrap();
+        let pool = crate::store::pool::ReadPool::open_with_wait(
+            &path,
+            1,
+            std::time::Duration::from_millis(50),
+        )
+        .unwrap();
+        let held = pool.try_get().expect("the one connection is free");
+
+        let listed = indexed_drafts("alpha");
+        assert!(listed.is_err(), "a busy pool listed {:?}", listed.ok());
+        let counted = draft_count("alpha");
+        assert!(counted.is_err(), "a busy pool counted {:?}", counted.ok());
+
+        drop(held);
+        assert_eq!(draft_count("alpha").unwrap(), 0, "a free pool counts");
+    }
 
     /// A draft carrying `date:` plus a field no struct models.
     fn draft_with_unknown_fields(dir: &Path, status: &str) -> PathBuf {

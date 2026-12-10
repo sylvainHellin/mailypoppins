@@ -108,6 +108,9 @@ struct PoolInner {
     free: Condvar,
     /// The path the pool was opened with, for an error.
     path: PathBuf,
+    /// How long a checkout waits for a connection: [`READ_WAIT`], shorter
+    /// only in a test ([`ReadPool::open_with_wait`]).
+    wait: Duration,
     /// The file the connections were opened on, which is the pool's key in
     /// [`POOLS`]; `None` when it could not be read, and then the pool is
     /// not registered.
@@ -145,6 +148,18 @@ impl ReadPool {
     /// The connections are opened serially, so the first one creates the store
     /// (and validates it) before the rest attach to it.
     pub fn open(store_path: &Path, size: usize) -> Result<Self> {
+        Self::open_waiting(store_path, size, READ_WAIT)
+    }
+
+    /// [`ReadPool::open`] whose checkouts give up after `wait` rather than
+    /// [`READ_WAIT`]: the seam a test exhausts a pool through without
+    /// waiting half a minute for every read it fails.
+    #[cfg(test)]
+    pub(crate) fn open_with_wait(store_path: &Path, size: usize, wait: Duration) -> Result<Self> {
+        Self::open_waiting(store_path, size, wait)
+    }
+
+    fn open_waiting(store_path: &Path, size: usize, wait: Duration) -> Result<Self> {
         let size = size.max(1);
         let mut idle = Vec::with_capacity(size);
         for _ in 0..size {
@@ -164,6 +179,7 @@ impl ReadPool {
             idle: Mutex::new(idle),
             free: Condvar::new(),
             path: store_path.to_path_buf(),
+            wait,
             file: file_id(store_path),
         });
         if let Some(file) = inner.file {
@@ -183,7 +199,7 @@ impl ReadPool {
     /// Blocking, so a caller on an async runtime reaches it through
     /// `spawn_blocking` exactly as it reaches any other store read.
     pub fn get(&self) -> Result<PooledRead> {
-        self.get_within(READ_WAIT)
+        self.get_within(self.inner.wait)
     }
 
     /// [`ReadPool::get`], giving up after `wait`.
@@ -327,7 +343,7 @@ pub fn read_store(path: &Path) -> Result<Reader> {
     let file = file_id(path);
     let pool = file.and_then(|file| lock(&POOLS).get(&file).and_then(Weak::upgrade));
     match pool {
-        Some(pool) => Ok(Reader::Pooled(checkout(&pool, READ_WAIT)?)),
+        Some(pool) => Ok(Reader::Pooled(checkout(&pool, pool.wait)?)),
         None => Ok(Reader::Owned(Store::open(path)?)),
     }
 }
@@ -347,22 +363,14 @@ pub fn serves(path: &Path) -> bool {
 
 /// [`read_store`] for a caller that wants only a store that already exists,
 /// as [`open_store_in`](super::open_store_in) does: `None` when the file is
-/// missing or cannot be read, with the failure logged.
+/// missing, an error when it cannot be read (a pool that stayed busy past
+/// its wait among the reasons), which the caller logs or answers with.
 #[track_caller]
-pub fn read_existing(path: &Path) -> Option<Reader> {
+pub fn read_existing(path: &Path) -> Result<Option<Reader>> {
     if !path.exists() {
-        return None;
+        return Ok(None);
     }
-    match read_store(path) {
-        Ok(reader) => Some(reader),
-        Err(e) => {
-            log::warn!(
-                "[store] could not read the store at {}: {e:#}",
-                path.display()
-            );
-            None
-        }
-    }
+    read_store(path).map(Some)
 }
 
 #[cfg(test)]

@@ -104,8 +104,25 @@ pub async fn publish_changed_counts(canonical: &Arc<CanonicalState>, account: &A
 pub async fn publish_changed_outbox(canonical: &CanonicalState, account: &str) {
     let name = account.to_string();
     match tokio::task::spawn_blocking(move || crate::outbox::counts_for_account(&name)).await {
-        Ok(counts) => commit_changed_outbox(canonical, account, counts),
+        Ok(read) => commit_read_outbox(canonical, account, read),
         Err(e) => warn!("[daemon] the outbox count task for {account} {e}"),
+    }
+}
+
+/// [`commit_changed_outbox`] for the counts a read gave, or for none: a read
+/// that failed (a read pool that stayed busy past its wait among the
+/// reasons) keeps the counts held, because zeros published for a store that
+/// could not be read would clear a badge whose rows are still there.
+fn commit_read_outbox(
+    canonical: &CanonicalState,
+    account: &str,
+    read: anyhow::Result<crate::outbox::OutboxCounts>,
+) {
+    match read {
+        Ok(counts) => commit_changed_outbox(canonical, account, counts),
+        Err(e) => {
+            warn!("[daemon] publish_changed_outbox kept the outbox counts {account} holds: {e:#}")
+        }
     }
 }
 
@@ -467,6 +484,45 @@ mod tests {
             state.revision().get(),
             before + 2,
             "a row the hierarchy just gained is announced even at 0/0"
+        );
+    }
+
+    /// An outbox count that could not be read (the read pool stayed busy
+    /// past its wait) keeps the counts the state holds: publishing zeros
+    /// would clear a badge whose rows are still in the outbox. The read runs
+    /// on the test's thread, whose data dir the override points at, which a
+    /// `spawn_blocking` thread would not see.
+    #[test]
+    fn an_unread_outbox_count_keeps_the_held_counts() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let path = crate::config::store_path("alpha");
+        crate::config::create_private_dir_all(path.parent().unwrap()).unwrap();
+        let pool = crate::store::pool::ReadPool::open_with_wait(
+            &path,
+            1,
+            std::time::Duration::from_millis(50),
+        )
+        .unwrap();
+        let state = seeded_state();
+        let parked = crate::outbox::OutboxCounts {
+            open: 1,
+            failed: 2,
+            ..Default::default()
+        };
+        commit_changed_outbox(&state, "alpha", parked);
+        let before = state.revision().get();
+
+        let held = pool.try_get().expect("the one connection is free");
+        commit_read_outbox(&state, "alpha", crate::outbox::counts_for_account("alpha"));
+        assert_eq!(state.outbox_counts("alpha"), Some((1, 2)), "kept");
+        assert_eq!(state.revision().get(), before, "nothing published");
+
+        drop(held);
+        commit_read_outbox(&state, "alpha", crate::outbox::counts_for_account("alpha"));
+        assert_eq!(
+            state.outbox_counts("alpha"),
+            Some((0, 0)),
+            "a store read publishes its counts"
         );
     }
 

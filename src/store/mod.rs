@@ -349,8 +349,13 @@ pub fn open_store(account: &str) -> Option<Store> {
 /// [`open_store`] for a caller that only reads: a connection of the read
 /// pool of the runtime serving the account when this process runs one (the
 /// daemon), a store opened for the read otherwise ([`pool::read_existing`]).
+///
+/// `Ok(None)` when the account has no store; unlike [`open_store`], a store
+/// that cannot be read is an error, because under the pool it can also be
+/// one that is only busy, and the caller decides whether to answer with it
+/// or to serve less.
 #[track_caller]
-pub fn read_account_store(account: &str) -> Option<pool::Reader> {
+pub fn read_account_store(account: &str) -> Result<Option<pool::Reader>> {
     // The same guard as `open_store`'s, for the same reason (PERSO-329).
     #[cfg(test)]
     assert!(

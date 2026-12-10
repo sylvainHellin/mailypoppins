@@ -3021,8 +3021,13 @@ pub(super) fn limit_param(params: &Value) -> Result<Option<usize>, RpcError> {
 /// unknown one is `-32602` naming the mailboxes this account has, because the
 /// caller asked for something that does not exist rather than for something the
 /// daemon refuses.
+///
+/// A catalogue that could not be read is an error of its own, not an unknown
+/// mailbox named against the configured mailboxes alone.
 pub(super) fn resolve_mailbox(account: &AccountConfig, wanted: &str) -> Result<String, RpcError> {
-    resolve_in(account, &crate::catalogue::Catalogue::load(account), wanted)
+    let catalogue = crate::catalogue::Catalogue::try_load(account)
+        .map_err(|e| internal(format!("reading the mailboxes of {}: {e:#}", account.name)))?;
+    resolve_in(account, &catalogue, wanted)
 }
 
 /// [`resolve_mailbox`] against a catalogue already in hand, which is the part
