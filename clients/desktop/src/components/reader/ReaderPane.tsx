@@ -6,7 +6,7 @@ import { ComposeSummary, DraftPreview } from "@/components/compose/DraftPreview"
 import { TerminalSlot } from "@/components/compose/TerminalHost";
 import { ReaderBody, ReaderText } from "@/components/reader/ReaderBody";
 import { ReaderHeader } from "@/components/reader/ReaderHeader";
-import { InviteCard } from "@/components/reader/InviteCard";
+import { lazyView } from "@/components/shell/lazy";
 import { ReaderToolbar } from "@/components/reader/ReaderToolbar";
 import { InterceptedLinkNotice } from "@/components/reader/InterceptedLinkNotice";
 import { NoteBand } from "@/components/notes/NoteBand";
@@ -16,6 +16,11 @@ import { exportMessage, fetchHit, openHtml } from "@/app/attachments";
 import { useAppState, useDispatch } from "@/app/store";
 import { usePaneFocused } from "@/hooks/use-pane-focused";
 import { conversationDraft, filteredDrafts, isStale, readerKey, summaryDraft, type SearchHit } from "@/app/state";
+
+// The invitation card and the calendar's event card it draws load in their
+// own chunk, like the calendar view that shares the event card: most mail
+// is no invitation, and the chunk is in once the app is idle after its first paint.
+const InviteCard = lazyView(() => import("@/components/reader/InviteCard").then((m) => m.InviteCard), null);
 
 /**
  * A server-only search hit: the store holds no row, so there is no body to
