@@ -17,29 +17,18 @@ export type Store = {
   subscribe: (listener: () => void) => () => void;
 };
 
-/** The events whose updates React renders before the next frame, as its own event priorities sort them. */
-const INPUT_EVENTS = new Set(
-  (
-    "keydown keyup keypress click auxclick dblclick contextmenu mousedown mouseup pointerdown pointerup pointercancel " +
-    "touchstart touchend touchcancel touchmove input change beforeinput submit focusin focusout focus blur " +
-    "copy cut paste compositionstart compositionupdate compositionend dragstart dragend drop drag dragenter dragleave dragover " +
-    "scroll wheel pointermove pointerenter pointerleave pointerover pointerout mousemove mouseenter mouseleave mouseover mouseout " +
-    "select selectionchange toggle resize"
-  ).split(" "),
-);
-
 /**
- * Whether subscribers learn of a change at once: in a user's input event
- * (a key, a click, a scroll) or a message another window posted (a key the
- * reader frame forwards), and in a test's act scope, which renders them when
- * it ends. A message on a port, such as React's own scheduling task, is no
- * input: `window.event` is set during it and the promise callbacks it runs.
+ * Whether subscribers learn of a change at once: in a browser event (a key,
+ * a click, a message another window posted, such as a key the reader frame
+ * forwards), whose updates React renders before the next frame, and in a
+ * test's act scope, which renders them when it ends. A message on a port,
+ * such as React's own scheduling task, is no such event: `window.event` is
+ * set during it and the promise callbacks it runs, daemon answers among them.
  */
 function urgent(): boolean {
   if ((globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT) return true;
-  const e = typeof window === "undefined" ? undefined : window.event;
-  if (e === undefined) return false;
-  return INPUT_EVENTS.has(e.type) || (e.type === "message" && (e as MessageEvent).source !== null);
+  const e = typeof window === "undefined" ? undefined : (window.event as MessageEvent | undefined);
+  return e !== undefined && !(e.type === "message" && e.source === null);
 }
 
 /**

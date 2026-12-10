@@ -12,8 +12,6 @@ import { Splitter } from "@/components/shell/Splitter";
 import { StatusRegion } from "@/components/shell/StatusRegion";
 import { ActivityStack } from "@/components/mutations/ActivityStack";
 import { EditingBanner } from "@/components/compose/EditingBanner";
-import { ConfigProblemBanner } from "@/components/settings/ConfigProblemBanner";
-import { ReminderBanner } from "@/components/reminders/ReminderBanner";
 import { ViewHost } from "@/components/views/ViewHost";
 import { AgentSlot, AgentTab } from "@/components/notes/AgentPanel";
 import { VIEW_TITLES } from "@/app/views";
@@ -26,6 +24,9 @@ const OutboxView = lazyView(
   () => import("@/components/outbox/OutboxView").then((m) => m.OutboxView),
   <ViewLoading label="outbox" />,
 );
+// So are the banners a session seldom shows, mounted only while they show.
+const ConfigProblemBanner = lazyView(() => import("@/components/settings/ConfigProblemBanner").then((m) => m.ConfigProblemBanner), null);
+const ReminderBanner = lazyView(() => import("@/components/reminders/ReminderBanner").then((m) => m.ReminderBanner), null);
 
 /**
  * Move DOM focus to the focused pane's roving item when the model asks. A
@@ -79,6 +80,8 @@ function shellSlice(s: AppState) {
     agentShown: s.agent?.shown ?? false,
     listWidth: s.prefs.listWidth,
     sidebarCollapsed: s.prefs.sidebarCollapsed,
+    configProblem: s.configProblem !== null,
+    reminders: (s.reminders.data?.length ?? 0) > 0,
   };
 }
 
@@ -126,8 +129,8 @@ export function Shell({ listGeometry }: { listGeometry?: RefObject<ListGeometry 
       {narrow && s.focus === "sidebar" ? null : (
         <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
           <StatusRegion />
-          <ConfigProblemBanner />
-          <ReminderBanner />
+          {s.configProblem ? <ConfigProblemBanner /> : null}
+          {s.reminders ? <ReminderBanner /> : null}
           <EditingBanner />
           {narrow ? (
             <NarrowBar view={view ? "list" : s.focus} title={view ? VIEW_TITLES[view] : undefined} onUp={() => dispatch({ type: "up" })} />
