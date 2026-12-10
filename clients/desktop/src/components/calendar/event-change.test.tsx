@@ -536,6 +536,13 @@ describe("a settled change of an invitation mail", () => {
     expect(changedText(run("update"), { account: "home", event: event() })).toBe("Updated Budget");
   });
 
+  // PERSO-389: a cancel of an invitation nobody else was invited to sends no mail and says why, as mp event cancel does.
+  it("says no mail was sent when nobody else was invited", () => {
+    expect(changedText(run("cancel"), { account: "home", event: "imip:4", notified: [], nobody_invited: true })).toBe(
+      "Cancelled Budget; no mail was sent: nobody else was invited",
+    );
+  });
+
   it("names who it waits in the outbox for and who is parked there, never as failed", () => {
     const queued = [{ address: "bob@example.com", role: "To", delivered: false, error: "451 4.7.1 try again later" }];
     const parked = [{ address: "eve@example.com", role: "To", delivered: false, error: "connection reset" }];

@@ -360,15 +360,18 @@ const VERB = { update: ["Updating", "Updated"], cancel: ["Cancelling", "Cancelle
 /** The attendees an invitation mail's change did not reach yet, under what became of them, each with the server's reason (PERSO-204). */
 /**
  * What a settled change says: what was done, for a cancel who was told,
- * and for an invitation mail's change each attendee it did not reach yet:
+ * or that no mail was sent when nobody else was invited (PERSO-389), and
+ * for an invitation mail's change each attendee it did not reach yet:
  * waiting in the outbox for a later sync, parked there with no verdict,
  * parked there never having reached the server, or refused for good.
  */
 export function changedText(run: EventChangeRun, result: unknown): string {
   let text = `${VERB[run.kind][1]} ${run.summary}`;
-  const told = run.kind === "cancel" ? ((result as EventCancelResult | null)?.notified ?? []) : [];
+  const cancelled = run.kind === "cancel" ? (result as EventCancelResult | null) : null;
+  const told = cancelled?.notified ?? [];
   if (told.length === 1) text = `${text}; told ${told[0]}`;
   else if (told.length > 1) text = `${text}; told ${told.length} people`;
+  if (cancelled?.nobody_invited) text = `${text}; no mail was sent: nobody else was invited`;
   return `${text}${unreachedText(result)}`;
 }
 

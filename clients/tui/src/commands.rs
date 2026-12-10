@@ -1040,8 +1040,9 @@ fn remove_event(app: &mut App, commands: &dyn Queries, removal: &super::app::Eve
     );
 }
 
-/// A settled change as the status line: `done`, for a cancel who was told,
-/// and for an invitation mail's change each attendee it did not reach yet
+/// A settled change as the status line: `done`, for a cancel who was told
+/// or that no mail was sent when nobody else was invited (PERSO-389), and
+/// for an invitation mail's change each attendee it did not reach yet
 /// under what became of them (PERSO-204): waiting in the outbox for a later
 /// sync, parked there with no verdict, parked there never having reached the
 /// server (PERSO-330), or refused for good.
@@ -1064,6 +1065,9 @@ fn changed_line(done: &str, settled: &Value) -> String {
         [one] => format!("{done}; told {one}"),
         many => format!("{done}; told {} people", many.len()),
     };
+    if settled["nobody_invited"].as_bool().unwrap_or(false) {
+        line.push_str("; no mail was sent: nobody else was invited");
+    }
     let queued = addresses("queued");
     if !queued.is_empty() {
         line.push_str(&format!(
@@ -2596,6 +2600,19 @@ mod tests {
                                      "delivered": false, "error": "550 no such user"}]})
             ),
             "Cancelled Budget review; told 2 people; refused for good: cy@example.com"
+        );
+    }
+
+    /// A cancel of an invitation nobody else was invited to says no mail
+    /// was sent and why, as `mp event cancel` does (PERSO-389).
+    #[test]
+    fn a_changed_line_says_no_mail_went_to_an_invitation_to_nobody_else() {
+        assert_eq!(
+            changed_line(
+                "Cancelled Budget review",
+                &json!({"event": {}, "notified": [], "nobody_invited": true})
+            ),
+            "Cancelled Budget review; no mail was sent: nobody else was invited"
         );
     }
 
