@@ -39,9 +39,10 @@
 //! - Blob *files* whose refcount row did not survive are deleted by the same
 //!   pass, so a rebuild cannot leave the blob directory full of orphans that
 //!   nothing reclaims. The blobs the carried outbox rows point at are what the
-//!   sweep keeps. It walks `<account_dir>/blobs/` only when that is a real
-//!   directory; a symlinked blob root is left untouched rather than deleted
-//!   through.
+//!   sweep keeps, and every other open of the file waits for the rebuild to
+//!   end ([`REBUILD_GATES`]), so no writer's blob is swept with them. It
+//!   walks `<account_dir>/blobs/` only when that is a real directory; a
+//!   symlinked blob root is left untouched rather than deleted through.
 //!
 //! This module knows nothing about IMAP, MIME or Markdown. It owns the file,
 //! the pragmas and the schema; everything above it speaks SQL.
@@ -71,7 +72,7 @@ pub mod write;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
@@ -110,37 +111,71 @@ impl Store {
                 .with_context(|| format!("creating store directory {}", parent.display()))?;
         }
 
-        // Set when the existing file had to go, to the reason it had to go.
-        // The salvaged outbox rows travel with it: they are read before the
-        // deletion and replayed after the new file exists.
-        let mut dropped: Option<(String, rebuild::Salvage)> = None;
-
-        if path.exists() {
+        // A usable file is opened under a shared hold of its gate, so opens
+        // run side by side; one that has to create or rebuild the file waits
+        // for the sole hold, so no other open in this process gets a
+        // connection to the new file, and writes a blob for a row of it,
+        // before its rebuild has swept the blob root.
+        let gate = rebuild_gate(&path);
+        let (seen, judged) = {
+            let generation = gate.read().unwrap_or_else(PoisonError::into_inner);
+            let judged = if path.exists() {
+                match open_validated(&path) {
+                    Ok(conn) => {
+                        span.mark("validated");
+                        return Ok(Self { conn, path });
+                    }
+                    Err(err) => Some(err),
+                }
+            } else {
+                None
+            };
+            (*generation, judged)
+        };
+        let mut generation = gate.write().unwrap_or_else(PoisonError::into_inner);
+        // Another open created or rebuilt the file while this one waited:
+        // judge the file that is there now. Otherwise the verdict stands, and
+        // a corrupt file is not walked a second time.
+        let judged = if *generation == seen {
+            judged
+        } else if path.exists() {
             match open_validated(&path) {
                 Ok(conn) => {
                     span.mark("validated");
                     return Ok(Self { conn, path });
                 }
-                Err(err) => {
-                    // Not a user-visible error: the store holds no truth.
-                    warn!(
-                        "[store] {} is unusable ({err:#}); dropping and rebuilding",
-                        path.display()
-                    );
-                    let mut salvaged = rebuild::salvage_outbox(&path);
-                    salvaged.cleanups = rebuild::salvage_cleanups(&path);
-                    salvaged.calendar_prefs = rebuild::salvage_calendar_prefs(&path);
-                    salvaged.calendar_reminders = rebuild::salvage_calendar_reminders(&path);
-                    salvaged.deleted_addresses = rebuild::salvage_deleted_addresses(&path);
-                    // The file about to be created is a different file, so the
-                    // "already checked this incarnation" note must go with the
-                    // one being deleted.
-                    forget_integrity_check(&path);
-                    remove_store_files(&path)?;
-                    span.mark("dropped");
-                    dropped = Some((format!("{err:#}"), salvaged));
-                }
+                Err(err) => Some(err),
             }
+        } else {
+            None
+        };
+        // Moved before the file is touched, so a waiter that comes after a
+        // failure below judges again rather than trusting a stale verdict.
+        *generation = generation.wrapping_add(1);
+
+        // Set when the existing file had to go, to the reason it had to go.
+        // The salvaged outbox rows travel with it: they are read before the
+        // deletion and replayed after the new file exists.
+        let mut dropped: Option<(String, rebuild::Salvage)> = None;
+
+        if let Some(err) = judged {
+            // Not a user-visible error: the store holds no truth.
+            warn!(
+                "[store] {} is unusable ({err:#}); dropping and rebuilding",
+                path.display()
+            );
+            let mut salvaged = rebuild::salvage_outbox(&path);
+            salvaged.cleanups = rebuild::salvage_cleanups(&path);
+            salvaged.calendar_prefs = rebuild::salvage_calendar_prefs(&path);
+            salvaged.calendar_reminders = rebuild::salvage_calendar_reminders(&path);
+            salvaged.deleted_addresses = rebuild::salvage_deleted_addresses(&path);
+            // The file about to be created is a different file, so the
+            // "already checked this incarnation" note must go with the
+            // one being deleted.
+            forget_integrity_check(&path);
+            remove_store_files(&path)?;
+            span.mark("dropped");
+            dropped = Some((format!("{err:#}"), salvaged));
         }
 
         let conn = create_fresh(&path)?;
@@ -425,6 +460,41 @@ fn note_integrity_check(path: &Path) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     *registry.entry(integrity_key(path)).or_insert(0) += 1;
+}
+
+/// Per store file, the gate [`Store::open`] passes: a shared hold to open a
+/// usable file, the sole hold to create or rebuild one. The count it guards
+/// moves each time a sole holder goes on to touch the file, so an open that
+/// waited for the sole hold knows whether the verdict it reached under the
+/// shared one is still about the file that is there.
+///
+/// It is what keeps a rebuild's orphan sweep ([`rebuild`]) from deleting a
+/// blob of this process: every connection to a store comes from
+/// [`Store::open`], and a blob is written for a row of a connection, so no
+/// writer of the rebuilt file exists until the sweep is over. The blob write
+/// path takes nothing. A second process is not excluded; the daemon is the
+/// only process that opens a store.
+static REBUILD_GATES: OnceLock<Mutex<HashMap<PathBuf, Arc<RwLock<u64>>>>> = OnceLock::new();
+
+/// The gate of the store file at `path`, keyed by its folder's canonical
+/// path, since the file itself may not exist yet.
+fn rebuild_gate(path: &Path) -> Arc<RwLock<u64>> {
+    let key = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => {
+            let parent = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            fs::canonicalize(parent).map_or_else(|_| path.to_path_buf(), |dir| dir.join(name))
+        }
+        _ => path.to_path_buf(),
+    };
+    let mut gates = REBUILD_GATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(gates.entry(key).or_default())
 }
 
 /// Drop the note for a file that is about to be deleted, so the replacement

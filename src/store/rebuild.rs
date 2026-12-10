@@ -66,10 +66,16 @@
 //! not name, within the same budget, and whatever is still unreachable is
 //! counted against `COUNT(*)` and named in the note (#0066 review follow-up).
 //!
-//! The sweep assumes the rebuild is the only thing touching the account
-//! directory: a blob written by a concurrent ingest whose row has not
-//! committed yet would be swept as an orphan. The cost is a refetch, which is
-//! the same cost the rebuild itself pays. It walks `<account_dir>/blobs/` only
+//! The sweep deletes every file the retained set it read does not name and
+//! every folder that emptied, so it must be the only thing writing blobs
+//! under the account directory: an ingest's blob whose row has not committed
+//! yet, an outbox raw blob whose row commits during the walk, and a writer's
+//! fresh fan-out folder would all go. The whole rebuild runs under the sole
+//! hold of the store file's gate in [`Store::open`](super::Store::open), and
+//! every connection to the file comes from there, so no other open in the
+//! process holds a connection to the new file, and no writer has a row to
+//! write a blob for, until the sweep is over. Another process is not held
+//! off; only the daemon opens a store. It walks `<account_dir>/blobs/` only
 //! when that is a real directory: a symlinked blob root is left alone, both
 //! because deleting through it would reach files the rebuild has no business
 //! touching and because a user pointing `blobs/` at another disk deserves
@@ -1211,6 +1217,8 @@ fn sweep_orphan_blobs(conn: &Connection, blobs: &BlobStore) -> Result<(u64, u64)
     for hash in hashes {
         retained.insert(hash?);
     }
+    #[cfg(test)]
+    sweep_held::reached(root);
 
     let mut files = 0u64;
     let mut bytes = 0u64;
@@ -1251,6 +1259,47 @@ fn sweep_orphan_blobs(conn: &Connection, blobs: &BlobStore) -> Result<(u64, u64)
         }
     }
     Ok((files, bytes))
+}
+
+/// Test-only: stop a sweep between reading the retained set and walking the
+/// blob root, the window in which a writer the sweep does not exclude would
+/// lose its file or its fan-out level.
+#[cfg(test)]
+pub(crate) mod sweep_held {
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::sync::Mutex;
+
+    type Hold = (PathBuf, Sender<()>, Receiver<()>);
+
+    static HOLDS: Mutex<Vec<Hold>> = Mutex::new(Vec::new());
+
+    /// Stop the next sweep of the blob root `root`. The sweep signals the
+    /// first receiver returned when it stops, and goes on once the sender
+    /// returned sends or is dropped.
+    pub(crate) fn hold(root: &Path) -> (Receiver<()>, Sender<()>) {
+        let (stopped, on_stop) = channel();
+        let (release, released) = channel();
+        HOLDS
+            .lock()
+            .unwrap()
+            .push((root.to_path_buf(), stopped, released));
+        (on_stop, release)
+    }
+
+    pub(super) fn reached(root: &Path) {
+        let hold = {
+            let mut holds = HOLDS.lock().unwrap_or_else(|e| e.into_inner());
+            holds
+                .iter()
+                .position(|(at, _, _)| at == root)
+                .map(|at| holds.remove(at))
+        };
+        if let Some((_, stopped, released)) = hold {
+            let _ = stopped.send(());
+            let _ = released.recv();
+        }
+    }
 }
 
 /// Write the human-readable note that says what the rebuild kept and what it
@@ -1766,6 +1815,148 @@ mod tests {
             notice_file(dir.path()).is_none(),
             "a rebuild that touched no outbox row needs no note"
         );
+    }
+
+    /// How long a test waits for a thread that is expected to get somewhere
+    /// before failing, rather than hanging, when it never does.
+    const BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// How long a test gives a second opener to get past `Store::open`
+    /// while a rebuild is held: long enough for an open that is not
+    /// excluded to do so, and only spent where the exclusion holds.
+    const GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+
+    /// A store whose next open rebuilds it, with an orphaned blob so the
+    /// blob root exists and the rebuild's sweep walks it.
+    fn store_to_rebuild() -> (TempDir, PathBuf, BlobStore) {
+        let (dir, path, blobs) = account_dir();
+        Store::open(&path).unwrap();
+        blobs
+            .write(b"an orphan from the file the rebuild drops")
+            .unwrap();
+        stamp_a_wrong_version(&path);
+        (dir, path, blobs)
+    }
+
+    /// Start the rebuild of `path` on a thread and wait until its sweep has
+    /// read the retained set; the sweep goes on once the returned sender
+    /// sends, and the thread reports when the open returned.
+    fn rebuild_held_at_the_sweep(
+        path: &Path,
+        blobs: &BlobStore,
+    ) -> (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<bool>) {
+        let (stopped, release) = sweep_held::hold(blobs.root());
+        let (done, opened) = std::sync::mpsc::channel();
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = done.send(Store::open(&path).is_ok());
+        });
+        stopped
+            .recv_timeout(BOUND)
+            .expect("the rebuild did not reach its sweep within 30 s");
+        (release, opened)
+    }
+
+    #[test]
+    fn a_blob_committed_while_the_rebuild_sweeps_survives_the_sweep() {
+        let (_dir, path, blobs) = store_to_rebuild();
+        let (release, rebuilt) = rebuild_held_at_the_sweep(&path, &blobs);
+
+        // A second opener of the same file, the way a daemon method opens
+        // its own store beside a runtime's first open: blob first, then the
+        // row that references it.
+        let (done, enqueued) = std::sync::mpsc::channel();
+        {
+            let path = path.clone();
+            let blobs = BlobStore::new(blobs.root());
+            std::thread::spawn(move || {
+                let outcome = std::panic::catch_unwind(|| {
+                    let store = Store::open(&path).unwrap();
+                    enqueue(&store, &blobs, "<b@example.com>", "pending_send", b"raw b");
+                });
+                let _ = done.send(outcome.map_err(|panic| {
+                    panic
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                        .unwrap_or_default()
+                }));
+            });
+        }
+        let early = enqueued.recv_timeout(GRACE).ok();
+        release.send(()).unwrap();
+        assert!(
+            rebuilt.recv_timeout(BOUND).expect("the rebuild hung"),
+            "the rebuild failed"
+        );
+        let outcome = early.unwrap_or_else(|| {
+            enqueued
+                .recv_timeout(BOUND)
+                .expect("the second opener did not enqueue within 30 s")
+        });
+        assert_eq!(outcome, Ok(()), "the second opener failed to enqueue");
+
+        let store = Store::open(&path).unwrap();
+        let raw_blob: String = store
+            .conn()
+            .query_row(
+                "SELECT raw_blob FROM outbox WHERE message_id = '<b@example.com>'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let hash = BlobHash::parse(&raw_blob).unwrap();
+        assert_eq!(
+            blobs.read(&hash).ok().as_deref(),
+            Some(&b"raw b"[..]),
+            "the sweep deleted the bytes of a row committed beside it"
+        );
+    }
+
+    #[test]
+    fn a_writer_whose_level_the_sweep_would_prune_still_writes() {
+        use crate::store::blobs::durability::{self, Stage};
+
+        let (_dir, path, blobs) = store_to_rebuild();
+        let raw: &[u8] = b"bytes whose fan-out level does not exist yet";
+        let level = blobs
+            .path_for(&BlobHash::of(raw))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        assert!(!level.exists(), "the orphan must sit in another level");
+        let (release, rebuilt) = rebuild_held_at_the_sweep(&path, &blobs);
+
+        // The writer stops once it has created its (still empty) level and
+        // before it creates the file in it.
+        let (writer_stopped, writer_release) = durability::hold(Stage::Created, &level);
+        let (done, written) = std::sync::mpsc::channel();
+        {
+            let path = path.clone();
+            let blobs = BlobStore::new(blobs.root());
+            std::thread::spawn(move || {
+                let _store = Store::open(&path).unwrap();
+                let _ = done.send(blobs.write(raw).map_err(|e| format!("{e:#}")));
+            });
+        }
+        let stopped_beside_the_sweep = writer_stopped.recv_timeout(GRACE).is_ok();
+        release.send(()).unwrap();
+        assert!(
+            rebuilt.recv_timeout(BOUND).expect("the rebuild hung"),
+            "the rebuild failed"
+        );
+        if !stopped_beside_the_sweep {
+            durability::wait_until_stopped(&writer_stopped, "the writer creating its level");
+        }
+        writer_release.send(()).unwrap();
+        let result = written
+            .recv_timeout(BOUND)
+            .expect("the writer did not finish within 30 s");
+        assert!(
+            result.is_ok(),
+            "a writer lost the level it had just created to the sweep: {result:?}"
+        );
+        assert!(blobs.path_for(&BlobHash::of(raw)).is_file());
     }
 
     #[test]
