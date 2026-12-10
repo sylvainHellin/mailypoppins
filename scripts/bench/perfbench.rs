@@ -2401,12 +2401,27 @@ mod counts {
     }
 
     /// Read methods no timed pass calls, counted here as well: a thread
-    /// and a message's parts.
+    /// and a message's parts, and `mailbox.list` with its listings.
     fn counted_only() -> Vec<Case> {
         let at = json!({"account": "alpha", "id": "Bulk/16"});
+        let messages = json!({"limit": 20});
         vec![
             Case::new("message.thread", "message.thread", None, at.clone()),
             Case::new("message.attachments", "message.attachments", None, at),
+            // The combined listing `mp list-messages` asks for: every
+            // mailbox of the account, then one of them.
+            Case::new(
+                "mailbox.list.messages",
+                "mailbox.list",
+                None,
+                json!({"account": "alpha", "messages": messages.clone()}),
+            ),
+            Case::new(
+                "mailbox.list.messages.bulk",
+                "mailbox.list",
+                None,
+                json!({"account": "alpha", "mailbox": "Bulk", "messages": messages}),
+            ),
         ]
     }
 
