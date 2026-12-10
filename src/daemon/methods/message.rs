@@ -188,7 +188,7 @@ impl Method for MessageReadMethod {
                 {
                     super::message_eml::attachments_hit(&params, &accounts, server).await
                 }
-                "message.list" => list_off_thread(&params, &accounts).await,
+                "message.list" => list_off_thread(params, accounts).await,
                 // The other reads borrow the read pool, whose wait for a
                 // busy pool would hold the runtime's thread.
                 name => {
@@ -256,25 +256,17 @@ pub fn list(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
     }
 }
 
-/// [`list`] as the dispatcher runs it: the `list` projection's store read on
-/// the blocking pool, everything else where it was called.
-///
-/// Only the read moves. The parameters, the account gate and the store path
-/// are resolved here, on the calling thread, so the worker is handed a path
-/// rather than resolving one: a test fixture points the data root at a
-/// tempdir for its own thread only (`docs/lessons-learned.md`, "The
-/// data-root override is thread-local"), and a worker that resolved
-/// `store_path` itself would read the developer's own tree. The envelope
-/// projection stays on the calling thread for the same reason, since
-/// [`crate::dump::collect_records`] resolves its own paths.
-async fn list_off_thread(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcError> {
-    if is_envelope_projection(params)? {
-        return envelopes(params, accounts);
+/// [`list`] as the dispatcher runs it: the `list` projection on the blocking
+/// pool, the mailbox's resolution against the catalogue included, since both
+/// borrow the read pool; the envelope projection where it was called.
+async fn list_off_thread(
+    params: Value,
+    accounts: Arc<Vec<AccountConfig>>,
+) -> Result<Value, RpcError> {
+    if is_envelope_projection(&params)? {
+        return envelopes(&params, &accounts);
     }
-    let read = list_read(params, accounts)?;
-    tokio::task::spawn_blocking(move || read.run())
-        .await
-        .map_err(|e| internal(format!("the listing worker did not finish: {e}")))?
+    super::read_off_thread("message.list", move || list_read(&params, &accounts)?.run()).await
 }
 
 /// Whether `projection` asks for envelopes rather than rows; an unknown one is
@@ -315,9 +307,10 @@ fn list_read(params: &Value, accounts: &[AccountConfig]) -> Result<ListRead, Rpc
 impl ListRead {
     /// The read of `mailbox`, a resolved id, of the ready account `name`.
     ///
-    /// The store and notes paths are resolved here, on the calling thread, so
-    /// [`ListRead::run`] can move to a worker that does not share a test's
-    /// thread-local data root.
+    /// The store and notes paths are resolved here, from the thread's data
+    /// root: a caller off the runtime thread goes through
+    /// [`super::read_off_thread`], which carries a unit test's root to its
+    /// worker.
     pub(super) fn new(name: String, mailbox: String, limit: Option<usize>) -> ListRead {
         let path = crate::config::store_path(&name);
         ListRead {
@@ -697,32 +690,28 @@ async fn start_stream(
 ) -> Result<Outcome, DomainError> {
     only_params(spec.name, &params, &["account", "mailbox"])?;
     let accounts = config.accounts();
-    // The parameters, the account gate and the store path resolve on the
-    // calling thread, for the reason `list_off_thread` gives: the data-root
-    // override of a test fixture is thread-local.
-    let ListRead {
-        name,
-        mailbox,
-        path,
-        notes,
-        ..
-    } = list_read(&params, &accounts)?;
+    // The whole read before the answer, on the blocking pool, the mailbox's
+    // resolution against the catalogue included: every refusal is the
+    // call's own error, no operation id is issued for a call that cannot
+    // succeed, and `total` is exactly what the stream will carry.
+    let (name, mailbox, rows, marks) = super::read_off_thread(spec.name, move || {
+        let ListRead {
+            name,
+            mailbox,
+            path,
+            notes,
+            ..
+        } = list_read(&params, &accounts)?;
+        let marks = NoteMarks::load(&notes);
+        read(&name, &mailbox, &path).map(|rows| (name, mailbox, rows, marks))
+    })
+    .await?;
     let Some(sink) = ctx.rows.clone() else {
         return Err(DomainError::internal(format!(
             "{} needs a connection to stream to, and this caller has none",
             spec.name
         )));
     };
-
-    // The whole read before the answer, on the blocking pool: every refusal
-    // is the call's own error, no operation id is issued for a call that
-    // cannot succeed, and `total` is exactly what the stream will carry.
-    let (name, mailbox, rows, marks) = tokio::task::spawn_blocking(move || {
-        let marks = NoteMarks::load(&notes);
-        read(&name, &mailbox, &path).map(|rows| (name, mailbox, rows, marks))
-    })
-    .await
-    .map_err(|e| internal(format!("the listing worker did not finish: {e}")))??;
     let total = rows.len();
 
     let (id, handle) = operations.start(
@@ -4941,6 +4930,10 @@ mod tests {
                 json!({"account": "alice", "query": "Receipt"}),
             ),
             ("message.invite", row),
+            (
+                "message.list",
+                json!({"account": "alice", "mailbox": "inbox"}),
+            ),
         ];
         for (name, params) in reads {
             let (ran, answer) = pooled::while_busy(|| async move {
@@ -4966,6 +4959,51 @@ mod tests {
                         bodies,
                     })
                 };
+                method
+                    .call(&pooled::ctx(), params, CancelToken::new())
+                    .await
+                    .map(|_| ())
+            });
+            assert!(ran, "{name} held the runtime's thread while it waited");
+            assert_eq!(
+                answer.map_err(|e| e.code()),
+                Err(-32603),
+                "{name} on a busy pool"
+            );
+        }
+    }
+
+    /// The streamed listings resolve their mailbox against the catalogue,
+    /// read from the read pool, and wait for a busy pool on the blocking
+    /// pool as the listing itself does.
+    #[test]
+    fn a_streamed_listing_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::pooled;
+        let names = [
+            "message.list_stream",
+            mp_protocol::listing::METHOD_MESSAGE_LIST_CONVERSATIONS,
+        ];
+        for name in names {
+            let (ran, answer) = pooled::while_busy(|| async move {
+                let config = pooled::config(vec![AccountConfig {
+                    name: "alice".to_string(),
+                    ..Default::default()
+                }]);
+                let operations = Arc::new(OperationRegistry::new());
+                let method: Box<dyn Method> = if name == "message.list_stream" {
+                    Box::new(MessageListStream {
+                        config,
+                        operations,
+                        chunk_bytes: ROWS_CHUNK_BYTES,
+                    })
+                } else {
+                    Box::new(MessageListConversations {
+                        config,
+                        operations,
+                        chunk_bytes: ROWS_CHUNK_BYTES,
+                    })
+                };
+                let params = json!({"account": "alice", "mailbox": "inbox"});
                 method
                     .call(&pooled::ctx(), params, CancelToken::new())
                     .await
