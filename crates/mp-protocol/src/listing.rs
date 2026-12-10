@@ -147,6 +147,183 @@ pub struct MessageListing {
     pub messages: Vec<MessageListRow>,
 }
 
+/// The windowed listing: a run of about two hundred rows of one mailbox
+/// around a place, with the mailbox's total and the run's position, instead
+/// of the whole mailbox.
+pub const METHOD_MESSAGE_LIST_WINDOW: &str = "message.list_window";
+
+/// The most rows one `message.list_window` answer carries: `after` is cut to
+/// it, then `before` to what is left.
+pub const LIST_WINDOW_MAX_ROWS: u32 = 1000;
+
+/// One row of a `message.list_window` answer: the fields a list draws, its
+/// selector key and its place in the order.
+///
+/// Leaner than [`MessageListRow`]: no `message_id`, `cc`, `reply_to` or
+/// `bcc`, which only a reading pane shows, and the selector without the
+/// account and mailbox every row of one answer shares.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ListRow {
+    /// As [`MessageListRow::date_display`].
+    #[serde(default)]
+    pub date_display: String,
+    /// As [`MessageListRow::date_sort`]: a string to show, not to compare;
+    /// `ord` is the order.
+    #[serde(default)]
+    pub date_sort: String,
+    /// The four axes.
+    #[serde(default)]
+    pub flags: MessageFlags,
+    /// The `From:` header, `""` when the message carried none.
+    #[serde(default)]
+    pub from: String,
+    /// As [`MessageListRow::has_attachments`].
+    #[serde(default)]
+    pub has_attachments: bool,
+    /// As [`MessageListRow::id`].
+    pub id: i64,
+    /// As [`MessageListRow::is_invite`].
+    #[serde(default)]
+    pub is_invite: bool,
+    /// The last segment of the row's selector, already percent-encoded: the
+    /// `Message-ID` key, with `/<uid>` when its mailbox holds another row
+    /// under the same one. The selector is the answer's `selector_prefix`
+    /// followed by this key, and a client joins the two and nothing else.
+    pub key: String,
+    /// As [`MessageListRow::note`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub note: Option<crate::note::NoteState>,
+    /// The row's place in the order, `[date, id]`: the integer stamp the
+    /// mailbox sorts by (the lowest 64-bit integer for a row stored without
+    /// one) and the row id. A row is above another when its `ord` is the
+    /// greater pair, compared member by member.
+    pub ord: [i64; 2],
+    /// The `Subject:` header, `""` when the message carried none.
+    #[serde(default)]
+    pub subject: String,
+    /// The `To:` header, `""` when the message carried none.
+    #[serde(default)]
+    pub to: String,
+    /// As [`MessageListRow::uid`].
+    #[serde(default)]
+    pub uid: i64,
+}
+
+/// The end of a mailbox a `message.list_window` anchor names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum WindowEdge {
+    /// The newest row.
+    Start,
+    /// The oldest row.
+    End,
+}
+
+/// Where a `message.list_window` is read around: the gap between two rows its
+/// `before` rows are read above and its `after` rows below.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum WindowAnchor {
+    /// Just above row `id`; when the mailbox no longer holds it, the place
+    /// `ord` names (the `ord` the row had), else the top.
+    Id {
+        id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        ord: Option<[i64; 2]>,
+    },
+    /// The top or the bottom.
+    Edge { edge: WindowEdge },
+    /// `YYYY-MM-DD`: just above the newest row dated on or before that UTC
+    /// day.
+    Date { date: String },
+    /// Just above the row at this index of the order, the bottom past the
+    /// last row.
+    Position { position: u64 },
+    /// A cursor of an earlier answer; `after` and `before` name the same gap,
+    /// and the request's own `before` and `after` say which way to read.
+    After { after: String },
+    /// As `After`.
+    Before { before: String },
+}
+
+/// What a `message.list_window` lists: one row per message, the only view
+/// this build serves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum WindowView {
+    #[default]
+    Messages,
+}
+
+/// The `params` of `message.list_window`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct MessageListWindowParams {
+    pub account: String,
+    pub mailbox: String,
+    #[serde(default)]
+    pub view: WindowView,
+    pub anchor: WindowAnchor,
+    /// How many rows to read above the anchor's gap.
+    #[serde(default)]
+    pub before: u32,
+    /// How many rows to read below it, the anchor's own row first.
+    #[serde(default)]
+    pub after: u32,
+}
+
+/// The `message.list_window` answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct MessageListWindow {
+    /// The account that was listed.
+    pub account: String,
+    /// The cursor of the gap just below the last row, which a request
+    /// anchored on it reads on downwards from with `after`.
+    pub after_cursor: String,
+    /// How many of `rows` are above the anchor's gap: the index of the
+    /// anchor's own row when it has one.
+    #[serde(default)]
+    pub anchor_index: u64,
+    /// The daemon's event revision, read before the rows: a later event with a
+    /// revision at or below it is already in them.
+    #[serde(default)]
+    pub as_of: u64,
+    /// Whether the last row is the mailbox's last: nothing is below the
+    /// window.
+    #[serde(default)]
+    pub at_end: bool,
+    /// Whether `rows[0]` is the mailbox's first row: nothing is above the
+    /// window.
+    #[serde(default)]
+    pub at_start: bool,
+    /// The cursor of the gap just above `rows[0]`, which a request anchored
+    /// on it reads on upwards from with `before`. Both cursors name the
+    /// anchor's gap when no row was read.
+    pub before_cursor: String,
+    /// The mailbox id the daemon resolved, not the spelling that was sent.
+    pub mailbox: String,
+    /// The index of `rows[0]` in the mailbox's order, of the anchor's gap
+    /// when no row was read.
+    #[serde(default)]
+    pub position: u64,
+    /// The rows, in `date_sort DESC, id DESC`.
+    #[serde(default)]
+    pub rows: Vec<ListRow>,
+    /// `mp://<account>/<mailbox>/`, which each row's `key` completes into its
+    /// selector.
+    pub selector_prefix: String,
+    /// How many messages the mailbox holds.
+    #[serde(default)]
+    pub total: u64,
+}
+
 /// The operation that streams one whole mailbox to the calling connection
 /// (#0138).
 ///
@@ -1223,6 +1400,152 @@ mod tests {
             first.selector, "mp://work/inbox/Bericht@example.com",
             "every row carries the daemon's own spelling of its selector"
         );
+    }
+
+    /// The committed `message.list_window` fixtures decode into their typed
+    /// shapes and serialise back to the same JSON, and a window row carries
+    /// the listing row's fields, its `key` completing `selector_prefix` into
+    /// the listing row's selector.
+    #[test]
+    fn list_row_fixtures_decode_whole_and_join_into_the_listing_selector() {
+        let raw = include_str!("../fixtures/message.list_window.request.json");
+        let request: serde_json::Value = serde_json::from_str(raw).expect("the fixture is JSON");
+        let params: MessageListWindowParams =
+            serde_json::from_value(request["params"].clone()).expect("the params decode");
+        assert_eq!(params.view, WindowView::Messages);
+        assert_eq!(
+            params.anchor,
+            WindowAnchor::Id {
+                id: 3140,
+                ord: None
+            }
+        );
+        assert_eq!((params.before, params.after), (1, 1));
+        assert_eq!(serde_json::to_value(&params).unwrap(), request["params"]);
+
+        let raw = include_str!("../fixtures/message.list_window.response.json");
+        let response: serde_json::Value = serde_json::from_str(raw).expect("the fixture is JSON");
+        let window: MessageListWindow =
+            serde_json::from_value(response["result"].clone()).expect("the result decodes");
+        assert_eq!(serde_json::to_value(&window).unwrap(), response["result"]);
+        assert_eq!(window.rows.len(), 2);
+        assert_eq!(window.anchor_index, 1);
+        assert_eq!(
+            window.rows[1].id, 3140,
+            "the anchor's row is at anchor_index"
+        );
+        assert!(
+            window.rows[0].ord > window.rows[1].ord,
+            "rows run down the order"
+        );
+
+        let listing: MessageListing = serde_json::from_str::<serde_json::Value>(include_str!(
+            "../fixtures/message.list.response.json"
+        ))
+        .map(|response| serde_json::from_value(response["result"].clone()).unwrap())
+        .unwrap();
+        for (lean, full) in window.rows.iter().zip(&listing.messages) {
+            assert_eq!(
+                format!("{}{}", window.selector_prefix, lean.key),
+                full.selector
+            );
+            assert_eq!(
+                (
+                    lean.id,
+                    lean.uid,
+                    &lean.date_sort,
+                    &lean.subject,
+                    lean.flags
+                ),
+                (
+                    full.id,
+                    full.uid,
+                    &full.date_sort,
+                    &full.subject,
+                    full.flags
+                )
+            );
+        }
+    }
+
+    /// A row round-trips through JSON, its `ord` as a two-member array and an
+    /// absent note left out rather than written as `null`.
+    #[test]
+    fn list_row_round_trips() {
+        let row = ListRow {
+            date_display: "Mon, 30 Jun 2025 23:59:60 +0000".into(),
+            date_sort: "2025-06-30T23:59:60".into(),
+            flags: MessageFlags {
+                seen: true,
+                ..MessageFlags::default()
+            },
+            from: "a@example.com".into(),
+            has_attachments: true,
+            id: 7,
+            is_invite: false,
+            key: "x%2Fy@example.com/12".into(),
+            note: None,
+            ord: [i64::MIN, 7],
+            subject: String::new(),
+            to: String::new(),
+            uid: 12,
+        };
+        let value = serde_json::to_value(&row).unwrap();
+        assert_eq!(value["ord"], serde_json::json!([i64::MIN, 7]));
+        assert!(value.get("note").is_none());
+        assert_eq!(serde_json::from_value::<ListRow>(value).unwrap(), row);
+    }
+
+    /// Each anchor form decodes from the object the protocol documents, and
+    /// the view defaults to messages.
+    #[test]
+    fn list_window_anchors_decode_from_their_documented_objects() {
+        let cases = [
+            (
+                json!({"id": 5, "ord": [10, 5]}),
+                WindowAnchor::Id {
+                    id: 5,
+                    ord: Some([10, 5]),
+                },
+            ),
+            (
+                json!({"edge": "end"}),
+                WindowAnchor::Edge {
+                    edge: WindowEdge::End,
+                },
+            ),
+            (
+                json!({"date": "2026-11-01"}),
+                WindowAnchor::Date {
+                    date: "2026-11-01".into(),
+                },
+            ),
+            (
+                json!({"position": 4900}),
+                WindowAnchor::Position { position: 4900 },
+            ),
+            (
+                json!({"after": "c"}),
+                WindowAnchor::After { after: "c".into() },
+            ),
+            (
+                json!({"before": "c"}),
+                WindowAnchor::Before { before: "c".into() },
+            ),
+        ];
+        for (raw, anchor) in cases {
+            assert_eq!(
+                serde_json::from_value::<WindowAnchor>(raw.clone()).unwrap(),
+                anchor
+            );
+            assert_eq!(serde_json::to_value(&anchor).unwrap(), raw);
+        }
+        let params: MessageListWindowParams = serde_json::from_value(
+            json!({"account": "a", "mailbox": "m", "anchor": {"edge": "start"}}),
+        )
+        .unwrap();
+        assert_eq!(params.view, WindowView::Messages);
+        assert_eq!((params.before, params.after), (0, 0));
     }
 
     /// The two committed `message.list_stream` fixtures decode into their typed

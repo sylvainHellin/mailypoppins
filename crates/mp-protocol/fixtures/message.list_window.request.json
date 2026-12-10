@@ -1,0 +1,15 @@
+{
+  "id": 4,
+  "jsonrpc": "2.0",
+  "method": "message.list_window",
+  "params": {
+    "account": "work",
+    "after": 1,
+    "anchor": {
+      "id": 3140
+    },
+    "before": 1,
+    "mailbox": "inbox",
+    "view": "messages"
+  }
+}
