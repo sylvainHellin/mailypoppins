@@ -7,9 +7,14 @@
 
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import App from "@/App";
 import { initialState } from "@/app/state";
+import { StoreProvider } from "@/app/store";
+import { ReaderBody, ReaderText } from "@/components/reader/ReaderBody";
+import { ReaderHeader } from "@/components/reader/ReaderHeader";
+import type { MessageMeta } from "@/lib/gui-types";
 import { renderApp, shellReady } from "@/test/render";
 import { countRenders, type Renders } from "@/test/renders";
 import { flatState } from "@/test/prefs";
@@ -115,6 +120,59 @@ describe.each(MODES)("a cursor move in the $mode list", (mode) => {
     await settle();
     const r = stop();
     for (const name of READER) expect([name, r.count(name)]).toEqual([name, 0]);
+  });
+});
+
+// The pane renders on a move and on a change of its own slice; its header
+// and body, given the same props, stay as they are. The tests above cannot
+// tell: a move hands them new props, and a change outside the pane's slice
+// does not render the pane.
+describe("the reader's header and body, given the same props as before", () => {
+  const META: MessageMeta = {
+    row_id: 1,
+    html_url: "mpmsg://localhost/work/1",
+    selector: "mp://work/inbox/1",
+    account: "work",
+    mailbox: "INBOX",
+    message_id: "<1@x.example>",
+    from: "Jane Doe <jane@x.example>",
+    to: "robin@y.example",
+    cc: null,
+    subject: "Angebot",
+    date: null,
+    flags: [],
+    invite: false,
+    attachments: [],
+  };
+  let again = () => {};
+  /** Renders `draw()` afresh each time `again()` is called. */
+  function Parent({ draw }: { draw: () => ReactNode }) {
+    const [, rerender] = useState(0);
+    again = () => rerender((n) => n + 1);
+    return <>{draw()}</>;
+  }
+
+  it.each([
+    ["ReaderHeader", () => <ReaderHeader meta={META} />],
+    ["ReaderBody", () => <ReaderBody htmlUrl={META.html_url} bodyRev={0} subject={META.subject} />],
+    [
+      "ReaderText",
+      () => <ReaderText instance="fixture-instance-1" account="work" rowId={1} messageId={META.message_id} version={1} bodyRev={0} subject={META.subject} />,
+    ],
+  ])("%s does not render again when its parent does", async (name, draw) => {
+    resetMock();
+    render(
+      <StoreProvider>
+        <Parent draw={draw} />
+      </StoreProvider>,
+    );
+    await settle();
+    const stop = countRenders();
+    act(() => again());
+    await settle();
+    const r = stop();
+    expect(r.count("Parent")).toBe(1);
+    expect([name, r.count(name)]).toEqual([name, 0]);
   });
 });
 
