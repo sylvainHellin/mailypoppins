@@ -1033,6 +1033,11 @@ enum ThreadSource {
 /// `In-Reply-To` names another parent means the Message-ID was reused by
 /// another message; it stays, and the replies naming that Message-ID, which
 /// could answer either, stay too.
+///
+/// `+account` in [`COPIES_SQL`] and [`MOVE_COPIES_SQL`]: without statistics
+/// the planner prefers `messages_in_reply_to (account, …)` to
+/// `messages_message_id` and walks every row of the account, once per
+/// message (see [`REBINDABLE_ROW_SQL`]).
 fn gather_into_thread(
     tx: &Transaction<'_>,
     account: &str,
@@ -1042,15 +1047,9 @@ fn gather_into_thread(
     thread: &str,
     source: ThreadSource,
 ) -> Result<()> {
-    // `+account` in both statements: without statistics the planner prefers
-    // `messages_in_reply_to (account, …)` to `messages_message_id` and walks
-    // every row of the account, once per message (see `REBINDABLE_ROW_SQL`).
     let (copies, reused): (i64, bool) = tx
         .query_row(
-            "SELECT COUNT(*), COALESCE(MAX(
-                 in_reply_to IS NOT NULL AND ?4 IS NOT NULL AND in_reply_to <> ?4
-             ), 0)
-             FROM messages WHERE +account = ?1 AND message_id = ?2 AND id <> ?3",
+            COPIES_SQL,
             rusqlite::params![account, message_id, row_id, in_reply_to],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -1058,10 +1057,7 @@ fn gather_into_thread(
     let follows_headers = source == ThreadSource::Headers;
     if follows_headers && copies > 0 {
         tx.execute(
-            "UPDATE messages SET thread_id = ?5
-             WHERE +account = ?1 AND message_id = ?2 AND id <> ?3
-               AND thread_id IS NOT ?5
-               AND (in_reply_to IS NULL OR ?4 IS NULL OR in_reply_to = ?4)",
+            MOVE_COPIES_SQL,
             rusqlite::params![account, message_id, row_id, in_reply_to, thread],
         )
         .context("moving a message's earlier copies into its thread")?;
@@ -1098,6 +1094,20 @@ fn gather_into_thread(
     }
     Ok(())
 }
+
+/// How many other rows of the account carry the Message-ID, and whether one
+/// of them answers another parent than `?4` ([`gather_into_thread`]).
+const COPIES_SQL: &str = "SELECT COUNT(*), COALESCE(MAX(
+                 in_reply_to IS NOT NULL AND ?4 IS NOT NULL AND in_reply_to <> ?4
+             ), 0)
+             FROM messages WHERE +account = ?1 AND message_id = ?2 AND id <> ?3";
+
+/// Moves the Message-ID's other copies in the account into thread `?5`
+/// ([`gather_into_thread`]).
+const MOVE_COPIES_SQL: &str = "UPDATE messages SET thread_id = ?5
+             WHERE +account = ?1 AND message_id = ?2 AND id <> ?3
+               AND thread_id IS NOT ?5
+               AND (in_reply_to IS NULL OR ?4 IS NULL OR in_reply_to = ?4)";
 
 /// The thread of the nearest ancestor the headers name and the store holds.
 fn thread_from_headers(

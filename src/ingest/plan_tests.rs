@@ -214,6 +214,94 @@ fn a_new_message_costs_the_same_in_a_large_mailbox_as_in_a_small_one() {
     );
 }
 
+/// The mean VM steps of ingesting one new message into a mailbox that
+/// already holds `rows`, when `copies` rows of another mailbox of the
+/// account carry its Message-ID and its headers name a stored parent: the
+/// shape that runs the copies count and the copies move of
+/// `gather_into_thread`.
+fn steps_per_new_copy(rows: i64, copies: i64) -> u64 {
+    const SAMPLES: i64 = 10;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+    let blobs = BlobStore::new(dir.path().join("blobs"));
+    fill(&store, "Bulk", rows);
+    fill(&store, "inbox", 200);
+    ingest(
+        &store,
+        &blobs,
+        "inbox",
+        1_000,
+        &email("parent", "<parent@x>"),
+    );
+    for k in 0..=SAMPLES {
+        store
+            .conn()
+            .execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
+                 INSERT INTO messages (account, mailbox, uid, message_id, thread_id)
+                 SELECT 'acct', 'archive', ?1 * 1000 + i, '<copy-' || ?1 || '@x>',
+                        '<elsewhere-' || ?1 || '@x>'
+                 FROM n",
+                rusqlite::params![k, copies],
+            )
+            .unwrap();
+    }
+    let hints = ThreadHints {
+        in_reply_to: Some("<parent@x>".into()),
+        references: Some("<parent@x>".into()),
+        conversation_id: None,
+    };
+    let copy = |k: i64| {
+        let email = email("copy", &format!("<copy-{k}@x>"));
+        ingest_message_threaded(
+            &store,
+            &blobs,
+            &IngestInput {
+                account: "acct",
+                mailbox: "Bulk",
+                uid: rows + 1 + k,
+                email: &email,
+                raw: None,
+            },
+            &RebindPolicy::Always,
+            Some(&hints),
+        )
+        .unwrap();
+    };
+    // One first, so a sample does not pay for creating the blob directories.
+    copy(0);
+    let steps = steps_of(store.conn(), || (1..=SAMPLES).for_each(copy));
+    let moved: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE mailbox = 'archive' AND thread_id = '<parent@x>'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        moved,
+        (SAMPLES + 1) * copies,
+        "every copy follows its new row"
+    );
+    steps / SAMPLES as u64
+}
+
+/// The cost of ingesting a copy of a stored Message-ID, which counts and
+/// moves the other copies, grows with the copies and not with the mailbox
+/// or the account. Both statements walked the account through
+/// `messages_in_reply_to (account, …)`.
+#[test]
+fn a_new_copy_costs_the_same_in_a_large_mailbox_as_in_a_small_one() {
+    let small = steps_per_new_copy(1_000, 30);
+    let large = steps_per_new_copy(20_000, 30);
+    eprintln!("VM steps per new copy of 30: 1000 -> {small}, 20000 -> {large}");
+    assert!(
+        large * 2 <= small * 3,
+        "a new copy costs {large} steps at 20000 rows against {small} at 1000"
+    );
+}
+
 /// Every statement one ingest runs, over the shapes the per-message path
 /// takes: a new row threaded by its headers, by its server conversation and
 /// by neither, a rebind onto a parked copy, a squatter unbound, a re-ingest
@@ -472,6 +560,187 @@ fn the_rebind_lookup_answers_what_the_walking_one_answered() {
         several_copies_mixed_signs > 20,
         "the stores hold copies on both sides of zero: {several_copies_mixed_signs}"
     );
+}
+
+/// The copies count of `gather_into_thread` as `2f2c0e40` wrote it, planned
+/// as an account walk.
+const WALKING_COPIES_SQL: &str = "SELECT COUNT(*), COALESCE(MAX(
+                 in_reply_to IS NOT NULL AND ?4 IS NOT NULL AND in_reply_to <> ?4
+             ), 0)
+             FROM messages WHERE account = ?1 AND message_id = ?2 AND id <> ?3";
+
+/// The copies move of `gather_into_thread` as `2f2c0e40` wrote it, planned
+/// as an account walk.
+const WALKING_MOVE_COPIES_SQL: &str = "UPDATE messages SET thread_id = ?5
+             WHERE account = ?1 AND message_id = ?2 AND id <> ?3
+               AND thread_id IS NOT ?5
+               AND (in_reply_to IS NULL OR ?4 IS NULL OR in_reply_to = ?4)";
+
+/// The thread the copies move into; no generated row is in it.
+const GATHERED: &str = "<gathered@x>";
+
+/// What a copies count and a copies move do for one new row: the count's
+/// answer, the rows the move reports changed and the ids it moved into
+/// [`GATHERED`]. The move is rolled back, so every case starts from the
+/// same store.
+type CopiesOutcome = ((i64, bool), usize, Vec<i64>);
+
+fn copies_outcome(
+    conn: &Connection,
+    count_sql: &str,
+    move_sql: &str,
+    (account, mid, row_id, in_reply_to): (&str, &str, i64, Option<&str>),
+) -> CopiesOutcome {
+    let counted = conn
+        .query_row(
+            count_sql,
+            rusqlite::params![account, mid, row_id, in_reply_to],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    conn.execute_batch("SAVEPOINT probe").unwrap();
+    let changed = conn
+        .execute(
+            move_sql,
+            rusqlite::params![account, mid, row_id, in_reply_to, GATHERED],
+        )
+        .unwrap();
+    let moved = conn
+        .prepare("SELECT id FROM messages WHERE thread_id = ?1 ORDER BY id")
+        .unwrap()
+        .query_map([GATHERED], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    conn.execute_batch("ROLLBACK TO probe; RELEASE probe")
+        .unwrap();
+    (counted, changed, moved)
+}
+
+/// A store of 600 rows over two accounts, three mailboxes and seven
+/// Message-IDs (the empty one among them), each row answering no parent or
+/// one of two, in no thread or one of four.
+fn copies_store(seed: u64) -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+    let mut rng = Lcg(seed);
+    for _ in 0..600 {
+        let parent = ["", "<p0@x>", "<p1@x>"][rng.below(3) as usize];
+        let thread = (rng.below(4) != 0).then(|| format!("<t{}@x>", rng.below(4)));
+        store
+            .conn()
+            .execute(
+                "INSERT OR IGNORE INTO messages
+                     (id, account, mailbox, uid, message_id, in_reply_to, thread_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULLIF(?6, ''), ?7)",
+                rusqlite::params![
+                    1 + rng.below(100_000) as i64,
+                    ["a", "b"][rng.below(2) as usize],
+                    ["inbox", "Bulk", "sent"][rng.below(3) as usize],
+                    rng.below(401) as i64 - 200,
+                    COPY_MIDS[rng.below(COPY_MIDS.len() as u64) as usize],
+                    parent,
+                    thread,
+                ],
+            )
+            .unwrap();
+    }
+    (dir, store)
+}
+
+const COPY_MIDS: [&str; 7] = [
+    "", "<m0@x>", "<m1@x>", "<m2@x>", "<m3@x>", "<m4@x>", "<m5@x>",
+];
+
+/// Where `count_sql` and `move_sql` part from the walking statements on the
+/// store of `seed`, and how many cases had copies in both accounts and in
+/// several mailboxes of one, with at least one row moved.
+fn copies_disagreement(seed: u64, count_sql: &str, move_sql: &str) -> Result<usize, String> {
+    let (_dir, store) = copies_store(seed);
+    let conn = store.conn();
+    let mut rng = Lcg(seed ^ 0xC0FFEE);
+    let mut spread = 0;
+    for account in ["a", "b", "missing"] {
+        for mid in COPY_MIDS.iter().copied().chain(["<absent@x>"]) {
+            let ids: Vec<i64> = conn
+                .prepare("SELECT id FROM messages WHERE message_id = ?1 ORDER BY id")
+                .unwrap()
+                .query_map([mid], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            // No row of the store, and two of the rows carrying the
+            // Message-ID, whichever account they are in.
+            let mut row_ids = vec![0];
+            for _ in 0..2 {
+                if !ids.is_empty() {
+                    row_ids.push(ids[rng.below(ids.len() as u64) as usize]);
+                }
+            }
+            let (accounts, mailboxes): (i64, i64) = conn
+                .query_row(
+                    "SELECT COUNT(DISTINCT account),
+                            (SELECT COUNT(DISTINCT mailbox) FROM messages
+                             WHERE account = ?2 AND message_id = ?1)
+                     FROM messages WHERE message_id = ?1",
+                    [mid, account],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            for row_id in row_ids {
+                for in_reply_to in [None, Some("<p0@x>"), Some("<p1@x>")] {
+                    let case = (account, mid, row_id, in_reply_to);
+                    let before =
+                        copies_outcome(conn, WALKING_COPIES_SQL, WALKING_MOVE_COPIES_SQL, case);
+                    let after = copies_outcome(conn, count_sql, move_sql, case);
+                    if after != before {
+                        return Err(format!(
+                            "seed {seed}, {case:?}: {after:?} against the walking {before:?}"
+                        ));
+                    }
+                    if accounts == 2 && mailboxes >= 2 && before.1 > 0 {
+                        spread += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok(spread)
+}
+
+/// The copies count and the copies move answer and change what they did
+/// before they stopped walking the account, on stores where one Message-ID
+/// sits in several mailboxes of both accounts, answers different parents,
+/// is empty, or is absent.
+#[test]
+fn the_copies_count_and_move_answer_what_the_walking_ones_answered() {
+    let mut spread = 0;
+    for seed in 1..=6u64 {
+        spread += copies_disagreement(seed, COPIES_SQL, MOVE_COPIES_SQL)
+            .unwrap_or_else(|why| panic!("{why}"));
+    }
+    assert!(
+        spread > 50,
+        "cases with copies across accounts and mailboxes: {spread}"
+    );
+}
+
+/// The differential above has teeth: a count or a move that forgets the
+/// account is caught.
+#[test]
+fn the_copies_differential_catches_a_statement_that_forgets_the_account() {
+    let count_any_account = COPIES_SQL.replace("+account = ?1 AND ", "");
+    let move_any_account = MOVE_COPIES_SQL.replace("+account = ?1 AND ", "");
+    assert_ne!(count_any_account, COPIES_SQL);
+    assert_ne!(move_any_account, MOVE_COPIES_SQL);
+    for (count_sql, move_sql) in [
+        (count_any_account.as_str(), MOVE_COPIES_SQL),
+        (COPIES_SQL, move_any_account.as_str()),
+    ] {
+        let why = copies_disagreement(1, count_sql, move_sql)
+            .expect_err("a statement that forgets the account is caught");
+        eprintln!("caught: {why}");
+    }
 }
 
 /// The threading headers are read from the message's header block alone,
