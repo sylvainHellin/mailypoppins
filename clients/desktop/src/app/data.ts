@@ -413,12 +413,16 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
 
   // Read ahead: once the reader shows the selection and the app is idle,
   // the headers of the next row the way the cursor last moved, so the next
-  // move shows them at once.
+  // move shows them at once. Each neighbour is read ahead once per shown
+  // message: a list reload unverifies the selection until the new list finds
+  // it again, and the event behind it (a sync tick) may have dropped the
+  // neighbour from the cache, which a move would then read anyway.
   const shownKey =
     account && message?.verified && reader.meta !== null && !isStale(reader.load) && reader.key === readerKey(account, message.row_id)
       ? reader.key
       : null;
   const ahead = state.readerAhead;
+  const readAheadDone = useRef<string | null>(null);
   useEffect(() => {
     if (!hasBootstrap || !shownKey) return;
     return whenIdle(() => {
@@ -426,6 +430,9 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
       const next = readAhead(s);
       if (!next) return;
       const key = readerKey(next.account, next.rowId);
+      const pair = `${shownKey}>${key}`;
+      if (readAheadDone.current === pair) return;
+      readAheadDone.current = pair;
       if (cachedMeta(s.readerCache, key) || s.reader.key === key) return;
       const cacheGen = s.readerCache.gen;
       readMeta(s, next.account, next.rowId).then(
