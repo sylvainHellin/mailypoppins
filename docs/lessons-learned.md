@@ -4440,3 +4440,8 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A batch's parsed messages are staged under a byte budget (`ingest::STAGE_BYTES`, 8 MiB, split by `ingest::stage_ranges`), so a batch of twenty large messages holds one parsed message at a time, as the one-message-at-a-time ingest did; staging the whole batch at once raised the peak resident size from about 730 MiB to 1.2 GB on twenty 25 MiB attachments.
 - Linux test binaries interpose `fsync` and `rename` (`src/store/blobs/durability.rs`) to record the real calls, so a test that orders a row's commit after its blobs' syncs fails when the sync is deleted; a marker recorded beside the `sync_all` line stayed green without it.
 - rusqlite is built without its `hooks` feature, so a test that orders commits among other events registers `sqlite3_update_hook` and `sqlite3_commit_hook` through `rusqlite::ffi` on `conn.handle()`, as `every_row_of_a_batch_commits_after_its_blobs_are_durable` in `src/sync/engine.rs` does.
+
+## A client's refresh must start after its request (2026-12-10, PERSO-258)
+
+- Joining a tick in flight returns data read before the request; a client pass waits for it and runs one that starts after it asked, while the daemon's own ticks may still join.
+- When passes with different bounds share one run, the one that waited never rides a smaller bound than it asked for; it waits that run out and takes the slot itself.

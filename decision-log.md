@@ -725,3 +725,113 @@ Why: lines typed one under the other are meant as lines, as in a GitHub comment;
 Rejected: hard breaks in the signature block only; going back to `\` hard breaks in the signature (they show in the plain part).
 Source: Sylvain's decision in chat, 2026-12-04.
 Status: accepted
+
+
+## 2026-12-10 - A reply whose headers name a parent in another server conversation joins the parent's thread on Graph accounts as on Gmail, and only the message's own copies and the replies its headers link move with it (PERSO-363)
+
+Why: Graph rows go through the same `resolve_thread_id` as Gmail rows, and the headers are the stronger signal on both, so a merge limited to Gmail would leave a Graph reply's thread to depend on which folder a pass reaches first.
+`gather_into_thread` moves only the stored rows that the headers link: a copy of the same message whose `In-Reply-To` agrees or is unknown, and the rows whose `In-Reply-To` names it (the `messages_in_reply_to` index), so a parent stored after its reply gathers it.
+A row that shares the reply's server conversation and no header link stays where it is.
+Rejected: applying the merge to Gmail rows only (the Graph threading would still depend on folder order); moving the reply's whole server conversation into the header thread (the first version of the fix: it pulled in unrelated mail, and a reused `Message-ID` merged two distinct conversations so that the conversation view hid one of them).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - A drafts-mirror conflict copy whose draft is deleted, sent or retired becomes a draft of its own, and a draft that comes back from the server returns as a conflict copy of it (PERSO-395)
+
+Why: with its draft gone, the copy holds the only text left, and as a conflict it stayed unpushed with nothing to resolve it against.
+The reconcile and `enqueue_owed` promote it once the original is in `drafts/.retired/` and no longer in `drafts/` (`reconcile::promote_orphaned_copies`); a copy whose original is merely missing, not retired, stays a conflict.
+The promoted draft names the original in its own `replaces:` frontmatter, so the lineage survives a store rebuild and travels in the carrier on IMAP and Graph.
+When the other machine pushes the original again, `reconcile::revive_as_conflict` brings it back as a conflict copy of the promoted draft under a fresh id, so one draft stays active and the text of neither is lost.
+Rejected: reviving the original as a second active draft beside the promoted one (two unlinked drafts of one message); waiting one more reconcile before promoting (narrows the window without closing it).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - The TUI test that pinned reading `config.toml` for a search hit's remote-images policy is replaced by one that pins the policy the daemon serves (PERSO-407)
+
+Why: `the_reader_setting_of_a_search_hits_rendition_is_read_from_the_file` asserted the behaviour PERSO-407 reports as the bug, that the TUI read `[reader] remote_images` from `config.toml` instead of asking the daemon.
+`the_reader_setting_of_a_search_hits_rendition_comes_from_the_daemon` now pins the policy that `config.get` serves: a stale or broken `config.toml` has no say, and no answer from the daemon means strict.
+Rejected: keeping the old test and the file read beside the daemon's answer (two sources for one setting, and the TUI could serve a looser policy than the daemon loaded).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - A cancellation sent to nobody is kept on the server's Sent folder on every IMAP account, and by an outbox record row where no server copy may be made (PERSO-389)
+
+Why: the first version filed the cancellation only in the local Sent mailbox under a synthetic UID when the account lets the server file its own sent copies (Gmail, Proton Bridge) or has `save_to_sent = "never"`, and a store rebuild dropped it, so the event read as live again.
+Nothing is submitted, so no server copy will ever exist: on an IMAP account the outbox APPENDs the cancellation to the server's Sent folder, on a Gmail or Proton account too, and a hidden outbox row keeps the local copy until it is there.
+With `save_to_sent = "never"` no server copy is made, and the record row (`OutboxRow::is_record`) keeps the local copy and its blob for good, which `refile_discarded` restores after a rebuild.
+A Graph account cancels no invitation by mail at all and refuses before anything is filed.
+Rejected: the local copy alone (lost at a store rebuild); a separate record under the data directory that the agenda reads (a second mechanism where the outbox's rows already survive a rebuild).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - The 15 rows of the CSP parity fixture that kept the old stripping's bug now hold the fixed rendition (PERSO-412)
+
+Why: `crates/mp-core/tests/fixtures/inject_csp_meta_at_307d2565.txt` compares the stripping with the outputs of commit 307d2565, and that commit kept a sender's CSP tag written in another attribute order or quoting, the bug PERSO-412 reports.
+Those rows, marked PERSO-412 in the table, take the rendition a browser's parse gives: a CSP tag goes whatever the order, quoting, case and spacing of its attributes; a tag cut by a nested one goes whole when its outer tag holds a CSP `http-equiv`, and its tail stays as text with no `<`; a mismatched quote that leaves the `http-equiv` reading `Content-Security-Policy'  content='a` is no CSP tag and stays.
+No other row changed, and the test's doc comment says how to produce the outputs again from 307d2565.
+The "CSP cut inside an attribute name" shape left the shared pass-limit check for a check of its own, since it never reaches the limit and adds no declaration.
+Rejected: keeping the old outputs and stripping in the old way (the fixture would pin the bug); regenerating the whole table from the fixed code (it would compare the code with itself).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - The IMAP pool's LOGIN-deadline tests start their deadline at LOGIN through a test-only seam, and their time bound stays below the server's hold (PERSO-414)
+
+Why: one dial deadline covers the greeting, STARTTLS, the TLS handshake and LOGIN, and on a loaded machine a starved handshake ate the 300 ms before LOGIN was written.
+The `cfg(test)` thread-local `deadline_from_login::during` (`src/imap_client/mod.rs`) makes a dial on the test's thread start its deadline at LOGIN and leave the earlier steps unbounded; production keeps one deadline over every step, and the greeting test, which runs without the seam, pins that the deadline covers the steps before LOGIN.
+`dial_past_the_deadline` in `src/imap_client/pool.rs` keeps its upper bound at `HELD` (30 s), since a dial that waited for the server's answer takes at least that long, and it asserts that the error names the deadline ("within 300ms").
+Rejected: raising the test deadline to 3 s (still failed at a load of 51); a bound tighter than `HELD` (it would race the machine's load again).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - The TUI's Activity pane keeps the start of an entry taller than the pane and ends its last row in an ellipsis (PERSO-359)
+
+Why: the start of a draft refusal names the line that stops the draft ("Approve failed: line 12: ..."), and at 80 and 100 columns the Mail view's pane has four inner rows, so keeping an entry's newest rows cut that line away, a regression from the ellipsis cut that kept the start before the pane wrapped entries.
+An entry that fits keeps its whole wrap.
+Rejected: keeping an over-tall entry's last rows as a scroll would (the Sonnet reviewer's reading, which hides what the change exists to show).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - The Graph silent-refresh test bounds the refresh at 20 s and awaits it under an outer timeout of that bound (PERSO-419)
+
+Why: the endpoint answers after 10 minutes and the refresh's deadline is 200 ms; 20 s is 100 times the deadline, well above the 3 s the old bound tripped on near a load of 50, and well below `LOGIN_DEADLINE` (60 s), so a refresh that waits on a fixed deadline of its own fails it.
+The outer `async_std::future::timeout` makes a regression fail at the bound instead of hanging for the endpoint.
+Rejected: 60 s without an outer timeout (the worker's first fix: a refresh with a deadline of its own between 3 and 60 s would pass, and a regression would hang for 10 minutes).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - The flaky cancel of a pass that joined another client's sync tick is a test race, not a lost cancel (PERSO-420)
+
+Why: an `operation.cancel` reply means the joining pass's token is shut, and the cancelled client reads "cancelled" from the operation registry; a cancel that lands after the tick passed its stop point is too late, and the tick's "succeeded" describes a pass that did finish.
+The test released the tick as soon as the cancel replied, before the joiner asked the tick to stop; it now waits for the daemon's "joined" and "stopping that tick" log lines.
+The daemon stores the stop flag before it writes that line, a change of order only, so the line witnesses the flag.
+Rejected: treating it as a production bug with a red test and a daemon fix (no window was found in which a cancel is lost).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - Graph listings fail at their page bound instead of answering short, and the folder walk goes 300 levels deep (PERSO-250)
+
+Why: a short listing read as complete made a folder past the cut read as missing (the catalogue marked it so), and a lookup by `Message-ID` that stopped at its first page missed a folder's later copies for a move, a delete or a reply mark.
+The lookup follows `@odata.nextLink` and, like `list_folder_level`, errors once `MAX_ENUMERATION_PAGES` (250) pages still have more to come.
+`MAX_FOLDER_DEPTH` is 300, Exchange Online's own maximum folder depth, so a mailbox Exchange accepts is never cut, and a tree deeper than that is an error.
+Rejected: keeping the silent truncation at the page cap; keeping the old 8-level folder walk (it dropped deeper folders with no signal).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+## 2026-12-10 - A queued message change names its mail, and its commit re-checks the row's mailbox and `Message-ID`, never its UID (PERSO-251, PERSO-249)
+
+Why: SQLite reuses the highest deleted row id, so an op that named its mail by row id alone held back or rolled back a new mail's changes; each op now records the mail it was made for.
+An op is addressed from a read before its commit, and a refusal committed in between can roll the row back to another folder, so `Target::At` (`src/pending_ops.rs`) re-checks the row inside the commit's transaction.
+A sync can give the row a new UID in the same folder without the op going stale (binding the `-id` placeholder after a move, unbinding a squatter), and the server half finds its copy by `Message-ID` when the UID no longer holds it; comparing the UID would drop a star or read toggle made just as a moved message gets its new UID.
+A row whose mailbox or `Message-ID` changed is skipped and logged as a skip, and the client's answer stays as before.
+Ops written before the change, with no recorded mail, still hold back and roll back on their message as they did.
+Rejected: comparing the whole row, UID included (the reviewers' finding on the first version); reporting a stale address as a failed queueing.
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
+
+
+## 2026-12-10 - A client's sync pass waits out a tick in flight and never takes a smaller bound than it asked for (PERSO-258)
+
+Why: a pass that joined the tick already running answered with mail read before the request, so a move or flag made just before `mp sync` did not show. Client passes now wait for that tick and share one pass that starts after them; a pass that waited and then meets a follow-up bounded below its own (`mp sync -n 150` behind `-n 2`) waits that one out too. The daemon's report for a pass that joined a smaller one stays, unreachable today, as a guard and for clients talking to an older daemon.
+Rejected: letting a larger pass ride a smaller follow-up and saying it got less (the first version of the fix); removing the now unreachable report (it is the only signal if the rule changes).
+Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
+Status: accepted
