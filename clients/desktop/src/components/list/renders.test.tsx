@@ -4,16 +4,17 @@
 // row that gains it, and leaves the closed dialogs, the sidebar and the
 // status line alone; a change the list does not show renders no row.
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import App from "@/App";
+import { FILTER_INPUT_ID } from "@/app/actions";
 import { initialState } from "@/app/state";
 import { shellReady } from "@/test/render";
 import { countRenders, type Renders } from "@/test/renders";
 import { flatState } from "@/test/prefs";
 import { setWidth } from "@/test/setup";
-import { emitEnvelope, mock, resetMock } from "@/test/tauri-mock";
+import { CANNED_THREAD, emitEnvelope, mock, resetMock } from "@/test/tauri-mock";
 
 type Row = (typeof mock.rows)["work"]["inbox"][number];
 
@@ -131,5 +132,79 @@ describe.each(MODES)("a cursor move in the $mode list", (mode) => {
     act(() => emitEnvelope("operation.progress", { operation_id: "op-renders", phase: "fetch", done: 3, total: 10 }));
     await settle();
     expect(stop().count("DataSync")).toBe(0);
+  });
+});
+
+// The other rows a cursor walks, a conversation's members, the drafts and
+// the search hits, hand their controls a handler the list keeps across
+// moves, so a move renders none of their controls either; a handler made
+// afresh at each render, in the row or in the list, would render them all.
+describe("a cursor move among the other rows", () => {
+  const CONTROLS = ["MarkBox", "UnreadToggle", "FlagToggle", "NoteGlyph"];
+  const cursorRow = () => document.querySelector<HTMLElement>('[role="option"][data-cursor="true"]');
+
+  /** The renders of one `j` from the cursor row, until the cursor stands on the next row. */
+  async function oneMoveFrom(user: ReturnType<typeof userEvent.setup>): Promise<Renders> {
+    await settle();
+    const from = cursorRow();
+    expect(from).not.toBeNull();
+    const stop = countRenders();
+    await user.keyboard("j");
+    await waitFor(() => expect(cursorRow()).not.toBe(from));
+    await settle();
+    return stop();
+  }
+
+  function onTheApp(initial: () => ReturnType<typeof initialState>) {
+    resetMock();
+    setWidth(1400);
+    const user = userEvent.setup();
+    render(<App initial={initial()} />);
+    return user;
+  }
+
+  function expectNoControl(r: Renders, row: string) {
+    expect(r.count(row)).toBeGreaterThan(0);
+    for (const name of CONTROLS) expect([name, r.count(name)]).toEqual([name, 0]);
+  }
+
+  it("renders none of the controls of a conversation's members", async () => {
+    const user = onTheApp(() => initialState());
+    await shellReady();
+    const offsite = () => document.querySelector<HTMLElement>(`[role="option"][data-thread-id="${CANNED_THREAD}"]`)!;
+    await waitFor(() => expect(offsite()).not.toBeNull());
+    await user.click(offsite());
+    await user.keyboard("l");
+    await waitFor(() => expect(document.querySelectorAll('[role="option"][data-member]')).toHaveLength(4));
+    await user.keyboard("jj");
+    await waitFor(() => expect(cursorRow()?.getAttribute("data-member")).toBe("row:1000"));
+    const r = await oneMoveFrom(user);
+    expect(cursorRow()?.getAttribute("data-member")).toBe("row:1010");
+    expectNoControl(r, "ConversationMemberRow");
+  });
+
+  it("renders none of the controls of the drafts", async () => {
+    const user = onTheApp(flatState);
+    await shellReady();
+    await user.keyboard("2");
+    await screen.findByRole("listbox", { name: "Drafts messages" });
+    // The cursor stands on the first of the two drafts.
+    await waitFor(() => expect(cursorRow()?.getAttribute("aria-posinset")).toBe("1"));
+    const r = await oneMoveFrom(user);
+    expect(cursorRow()?.getAttribute("aria-posinset")).toBe("2");
+    expectNoControl(r, "DraftRow");
+  });
+
+  it("renders none of the controls of the search hits", async () => {
+    const user = onTheApp(flatState);
+    await shellReady();
+    await user.click(document.getElementById(FILTER_INPUT_ID)!);
+    await user.keyboard("ledger{Meta>}{Enter}{/Meta}");
+    const hits = await screen.findByRole("listbox", { name: /^Search results for/ });
+    await waitFor(() => expect(within(hits).getAllByRole("option")).toHaveLength(3));
+    await user.keyboard("j");
+    await waitFor(() => expect(cursorRow()).not.toBeNull());
+    const r = await oneMoveFrom(user);
+    expectNoControl(r, "SearchHitRow");
   });
 });
