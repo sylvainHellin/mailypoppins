@@ -798,7 +798,7 @@ JVBERi0xLjQK\r\n\
                 match site {
                     "raw_of_row" => {
                         // Read past the pool, which is busy.
-                        let store = Store::open(&crate::config::store_path("alice")).unwrap();
+                        let store = Store::open(crate::config::store_path("alice")).unwrap();
                         let row = read::find_by_id(&store, 1).unwrap().expect("row 1");
                         drop(store);
                         let (fetcher, _) = crate::daemon::server_copies::tests::counting(b"raw");
