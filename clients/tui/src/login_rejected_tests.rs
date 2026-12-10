@@ -249,7 +249,18 @@ fn a_rejected_shared_password_names_the_command_that_sets_both() {
 
     *daemon.shared.lock().unwrap() = true;
     *daemon.rejected.lock().unwrap() = Some(RejectedLogin::Imap);
-    app.apply_event(&check_changed(2, &account_check(CheckStatus::Warn)));
+    // The daemon words the check's detail for the shared password too, and
+    // the Activity pane shows that detail whole.
+    let check = HealthCheck {
+        detail: mp_core::mp_command::login_rejected_detail(
+            ACCOUNT,
+            RejectedLogin::Imap,
+            true,
+            None,
+        ),
+        ..account_check(CheckStatus::Warn)
+    };
+    app.apply_event(&check_changed(2, &check));
 
     let screen = drawn(&mut app);
     assert!(
