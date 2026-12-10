@@ -196,6 +196,7 @@ All notable changes to this project are documented in this file.
 - TUI: the hint bar at the bottom is one line without a box and the View box under the mailboxes is gone, so the panes gain its rows; the line ends on `Space Views`, which lists the three views when pressed; a pending leader lists only the keys that run in the view the user is in, and while a text input holds the keyboard (the mail filter, the jump-to-date, attach-file and note prompts, the contacts search) the bar names no key (PERSO-361).
 
 ### Fixed
+- Cancelling an invitation you organize that nobody else was invited to cancels it without sending mail, stays cancelled after a sync, a restart and a store rebuild on every account, and the CLI, the TUI and the desktop say no mail was sent (PERSO-389).
 - TUI: the jump-to-date and attach prompts name Enter and Esc on the list pane's border, and an overlay over an armed prompt hides them (PERSO-403).
 - Drafts mirror: a conflict copy whose original draft is deleted, sent or retired becomes a draft of its own and is pushed, instead of staying in conflict and unpushed; if the old draft comes back from the server, it returns as a conflict copy of the new one, which names it in `replaces:` (PERSO-395).
 - Tests no longer reach the real config or data directories from blocking threads: a thread without a path override resolves into a per-process sandbox, and every program entry point opts back into the real directories (PERSO-369).

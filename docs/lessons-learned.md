@@ -4248,3 +4248,8 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - The drafts watcher announces the drafts already on disk a poll and a debounce after it starts; a test asserting silence waits for that announcement first, or it catches the bootstrap and flakes.
 - Concurrent saves in the login gate wait for the lock instead of racing the file; a save kept waiting gives up until the retry rather than dropping a row.
 - A border hint and the key dispatcher must read the same source (`app.text_input()`), or an overlay over an armed prompt shows keys that do nothing; a golden frame with the overlay open catches the divergence.
+
+## A local-only filing needs a row that outlives a store rebuild (2026-12-10, PERSO-389)
+
+- A copy filed locally under a synthetic UID survives a store rebuild only if an outbox row carries it: `refile_discarded` refiles outbox rows and nothing else. Give every local-only filing a row; a row with no server target is a record row (`OutboxRow::is_record`) that no drain ends, no count includes and no discard removes.
+- "The server files its own Sent copy" holds only for mail the server submitted. A message mp files without sending (an iMIP cancel to nobody) has no server copy, so on Gmail and Proton mp appends it to Sent itself; `save_to_sent = "never"` keeps it local under a record row.
