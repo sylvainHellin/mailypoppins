@@ -51,6 +51,7 @@ use crate::app::{
     ComposeWizard, EmailEntry, EntryKey, MailboxInfo, MailboxKind, MessageRef, Overlay,
     SearchField, SearchOverlayFocus, SignaturesMode, SignaturesOverlay, View,
 };
+use crate::glyphs;
 use crate::theme::{self, Theme};
 use mp_core::types::EventFrontmatter;
 
@@ -118,6 +119,18 @@ pub fn draw_only(app: &mut App, width: u16, height: u16) -> Buffer {
     let mut terminal = Terminal::new(backend).unwrap();
     terminal.draw(|frame| super::view(app, frame)).unwrap();
     terminal.backend().buffer().clone()
+}
+
+/// Row `y` of `buffer` as text, each pill cap drawn as `[` or `]`, so a
+/// pill reads `[ MAIL ]` in an assertion.
+pub fn row_text(buffer: &Buffer, y: u16) -> String {
+    (0..buffer.area().width)
+        .map(|x| match buffer[(x, y)].symbol() {
+            s if s == glyphs::PILL_LEFT.rich => "[",
+            s if s == glyphs::PILL_RIGHT.rich => "]",
+            s => s,
+        })
+        .collect()
 }
 
 /// The rendered glyphs, one line per row, prefixed with the row number so a

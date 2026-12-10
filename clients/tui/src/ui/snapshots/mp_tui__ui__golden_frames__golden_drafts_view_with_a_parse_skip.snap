@@ -3,51 +3,52 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
-01 |│                                        │ │                                                                           │
-02 |│   󰅲 Inbox  5                           │ │  From:                                                                    │
-03 |│ > 󰏫 Drafts  2                          │ │  To:                                                                      │
-04 |│   󰑫 Sent 41                            │ │  Subj: 2026-07-30-reply-to-anna.md                                        │
-05 |│   󰄼 Archive 128                        │ │  Date: 2026-07-30  [error]                                                │
-06 |│                                        │ │                                                                           │
-07 |│                                        │ │                                                                           │
-08 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-09 |
-10 |╭  Drafts  ────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
-11 |│                                        │ │                                                                           │
-12 |│    DATE       SUBJECT                  │ │ This draft could not be parsed, so it is not listed.                      │
-13 |│    2026-07-30  2026-07-30-reply-to-…  │ │                                                                           │
-14 |│    2026-07-29 Re: Statusbericht KW31   │ │ /home/u/.local/share/mailypoppins/work/drafts/2026-07-30-reply-to-anna.md │
-15 |│                                        │ │                                                                           │
-16 |│                                        │ │ Parse error:                                                              │
-17 |│                                        │ │ Failed to parse frontmatter: attachments[0]: invalid type: string "/x"    │
-18 |│                                        │ │                                                                           │
-19 |│                                        │ │ Press e to open the raw file in $EDITOR and fix its frontmatter.          │
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar 
+01 |
+02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+03 |│                                        │ │                                                                           │
+04 |│   󰅲 Inbox  5                           │ │  From:                                                                    │
+05 |│ > 󰏫 Drafts  2                          │ │  To:                                                                      │
+06 |│   󰑫 Sent 41                            │ │  Subj: 2026-07-30-reply-to-anna.md                                        │
+07 |│   󰄼 Archive 128                        │ │  Date: 2026-07-30  [error]                                                │
+08 |│                                        │ │                                                                           │
+09 |│                                        │ │                                                                           │
+10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+11 |
+12 |╭  Drafts  ────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
+13 |│                                        │ │                                                                           │
+14 |│    DATE       SUBJECT                  │ │ This draft could not be parsed, so it is not listed.                      │
+15 |│    2026-07-30  2026-07-30-reply-to-…  │ │                                                                           │
+16 |│    2026-07-29 Re: Statusbericht KW31   │ │ /home/u/.local/share/mailypoppins/work/drafts/2026-07-30-reply-to-anna.md │
+17 |│                                        │ │                                                                           │
+18 |│                                        │ │ Parse error:                                                              │
+19 |│                                        │ │ Failed to parse frontmatter: attachments[0]: invalid type: string "/x"    │
 20 |│                                        │ │                                                                           │
-21 |│                                        │ │                                                                           │
+21 |│                                        │ │ Press e to open the raw file in $EDITOR and fix its frontmatter.          │
 22 |│                                        │ │                                                                           │
 23 |│                                        │ │                                                                           │
 24 |│                                        │ │                                                                           │
 25 |│                                        │ │                                                                           │
 26 |│                                        │ │                                                                           │
 27 |│                                        │ │                                                                           │
-28 |│                                        │ │                                                                           │
-29 |╰────────────────────────────────────────╯ │                                                                           │
-30 |                                           │                                                                           │
-31 |╭ Activity ──────────────────────────────╮ │                                                                           │
-32 |│                                        │ │                                                                           │
-33 |│   No activity yet                      │ │                                                                           │
+28 |╰────────────────────────────────────────╯ │                                                                           │
+29 |                                           │                                                                           │
+30 |╭ Activity ──────────────────────────────╮ │                                                                           │
+31 |│                                        │ │                                                                           │
+32 |│   No activity yet                      │ │                                                                           │
+33 |│                                        │ │                                                                           │
 34 |│                                        │ │                                                                           │
 35 |│                                        │ │                                                                           │
 36 |│                                        │ │                                                                           │
-37 |│                                        │ │                                                                           │
-38 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-39 |  MAIL   j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete …      Space Views
+37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+38 |
+39 |  MAIL   󰏫 Drafts   1/2     j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@45..52
-03 |bold@45..50
+00 |bold@2..10
 04 |bold@45..52
-05 |bold@45..52
-10 |bold@3..11
-13 |bg:surface+fg:selection+bold@2..40
-39 |bold@1..7 bold@9..12 bold@23..24 bold@33..38 bold@50..55 bold@62..63 bold@72..73 bold@81..82 bold@92..93 bold@108..113
+05 |bold@45..50
+06 |bold@45..52
+07 |bold@45..52
+12 |bold@3..11
+15 |bg:surface+fg:selection+bold@2..40
+39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

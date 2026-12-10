@@ -3,30 +3,30 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 ---
 == text 160x44 (trailing spaces trimmed) ==
-00 |╭ Mail ────────────────────────────────────────────────╮ ╭ Headers ────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│                                                      ╭ Help ──────────────────────────────────────────╮                                                      │
-02 |│ > 󰅲 Inbox  5                                         │  GLOBAL                                        │                                                      │
-03 |│   󰏫 Drafts  2                                        │  q           Quit                              │                                                      │
-04 |│   󰑫 Sent 41                                          │  1-9         Jump to mailbox                   │                                                      │
-05 |│   󰄼 Archive 128                                      │  Tab         Cycle focus forward               │                                                      │
-06 |│                                                      │  Shift+Tab   Cycle focus backward              │                                                      │
-07 |│                                                      │  ?           Toggle this help                  │                                                      │
-08 |╰──────────────────────────────────────────────────────│  :           Command palette (run an action by │──────────────────────────────────────────────────────╯
-09 |                                                       │  Ctrl+p      Command palette (run an action by │
-10 |╭  Inbox  ───────────────────────────────────────────│  z           Zoom / unzoom the focused pane    │──────────────────────────────────────────────────────╮
-11 |│                                                      │  !           Toggle activity log               │                                                      │
-12 |│    DATE       CONTACT         SUBJECT                │  R           Calendar reminders (snooze, dismis│                                                      │
-13 |│   2026-07-28 Planung Muller… 󰃭  Einladung: Baust…  │  x           Send current draft (approve + send│T10:30:00+02:00                                       │
-14 |│    2026-07-27 Anna Weber <an… Re: Statusbericht KW…  │  N           Notes for the agent (every account│                                                      │
-15 |│   2026-07-26 scanner@exampl…  Scan 2026-07-26 (3…  │  ff          Search all mail (sender, subject, │                                                      │
-16 |│    2026-07-24 TUM Newsletter… Wochenrückblick: seh…  │  cn          New draft                         │                                                      │
-17 |│    2026-07-21 buchhaltung@ex…  Rechnung 2026-0714   │  cs          Manage signatures                 │o Exchange (no Graph in v1). Press V to respond.      │
-18 |│                                                      │  gm          Go to mailboxes (sidebar)         │                                                      │
-19 |│                                                      │  gl          Go to message list                │──────────────────────────────────────────────────────╯
-20 |│                                                      │  gr          Go to reader (body)               │
-21 |│                                                      │  gf          Go to mailbox (fuzzy picker)      │──────────────────────────────────────────────────────╮
-22 |│                                                      │  ga          Switch account                    │                                                      │
-23 |│                                                      │  ss          Quick sync                        │                                                      │
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                                   2 
+01 |                                                       ╭ Help ──────────────────────────────────────────╮
+02 |╭ Mail ────────────────────────────────────────────────│  GLOBAL                                        │──────────────────────────────────────────────────────╮
+03 |│                                                      │  q           Quit                              │                                                      │
+04 |│ > 󰅲 Inbox  5                                         │  1-9         Jump to mailbox                   │                                                      │
+05 |│   󰏫 Drafts  2                                        │  Tab         Cycle focus forward               │                                                      │
+06 |│   󰑫 Sent 41                                          │  Shift+Tab   Cycle focus backward              │                                                      │
+07 |│   󰄼 Archive 128                                      │  ?           Toggle this help                  │                                                      │
+08 |│                                                      │  :           Command palette (run an action by │                                                      │
+09 |│                                                      │  Ctrl+p      Command palette (run an action by │                                                      │
+10 |╰──────────────────────────────────────────────────────│  z           Zoom / unzoom the focused pane    │──────────────────────────────────────────────────────╯
+11 |                                                       │  !           Toggle activity log               │
+12 |╭  Inbox  ───────────────────────────────────────────│  R           Calendar reminders (snooze, dismis│──────────────────────────────────────────────────────╮
+13 |│                                                      │  x           Send current draft (approve + send│                                                      │
+14 |│    DATE       CONTACT         SUBJECT                │  N           Notes for the agent (every account│                                                      │
+15 |│   2026-07-28 Planung Muller… 󰃭  Einladung: Baust…  │  ff          Search all mail (sender, subject, │T10:30:00+02:00                                       │
+16 |│    2026-07-27 Anna Weber <an… Re: Statusbericht KW…  │  cn          New draft                         │                                                      │
+17 |│   2026-07-26 scanner@exampl…  Scan 2026-07-26 (3…  │  cs          Manage signatures                 │                                                      │
+18 |│    2026-07-24 TUM Newsletter… Wochenrückblick: seh…  │  gm          Go to mailboxes (sidebar)         │                                                      │
+19 |│    2026-07-21 buchhaltung@ex…  Rechnung 2026-0714   │  gl          Go to message list                │o Exchange (no Graph in v1). Press V to respond.      │
+20 |│                                                      │  gr          Go to reader (body)               │                                                      │
+21 |│                                                      │  gf          Go to mailbox (fuzzy picker)      │──────────────────────────────────────────────────────╯
+22 |│                                                      │  ga          Switch account                    │
+23 |│                                                      │  ss          Quick sync                        │──────────────────────────────────────────────────────╮
 24 |│                                                      │  sS          Full sync                         │                                                      │
 25 |│                                                      │  sx          Cancel the running sync           │                                                      │
 26 |│                                                      │  sl          Activity log overlay              │                                                      │
@@ -35,50 +35,50 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 29 |│                                                      │  sb          Blocked senders (unblock one)     │                                                      │
 30 |│                                                      │  Space m     Switch to Mail view               │                                                      │
 31 |│                                                      │  Space c     Switch to Contacts view           │                                                      │
-32 |│                                                      │  Space a     Switch to Calendar view           │                                                      │
-33 |╰──────────────────────────────────────────────────────│                                                │                                                      │
-34 |                                                       │  MESSAGE (list, headers, body)                 │                                                      │
-35 |╭ Activity ────────────────────────────────────────────│  J / K       Next / previous message           │                                                      │
-36 |│                                                      │  Enter       Read (focus the body pane)        │                                                      │
-37 |│   No activity yet                                    │  e           Open in editor (mail read-only)   │                                                      │
+32 |╰──────────────────────────────────────────────────────│  Space a     Switch to Calendar view           │                                                      │
+33 |                                                       │                                                │                                                      │
+34 |╭ Activity ────────────────────────────────────────────│  MESSAGE (list, headers, body)                 │                                                      │
+35 |│                                                      │  J / K       Next / previous message           │                                                      │
+36 |│   No activity yet                                    │  Enter       Read (focus the body pane)        │                                                      │
+37 |│                                                      │  e           Open in editor (mail read-only)   │                                                      │
 38 |│                                                      │  r           Reply                             │                                                      │
 39 |│                                                      │  a           Archive                           │                                                      │
 40 |│                                                      │  d           Delete                            │                                                      │
-41 |│                                                      │  u           Toggle read/unread                │                                                      │
-42 |╰──────────────────────────────────────────────────────╰─────────────────── 1-40/168 ───────────────────╯──────────────────────────────────────────────────────╯
-43 |  HELP
+41 |╰──────────────────────────────────────────────────────│  u           Toggle read/unread                │──────────────────────────────────────────────────────╯
+42 |                                                       ╰─────────────────── 1-40/168 ───────────────────╯
+43 |  HELP   󰅲 Inbox   1/5 
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
+00 |bold@2..10 bold@155..158
 02 |bold@56..64
-10 |bold@3..10
-13 |bg:surface+fg:selection+bold@2..54
-15 |bold@2..54
+12 |bold@3..10
+15 |bg:surface+fg:selection+bold@2..54
+17 |bold@2..54
 34 |bold@56..87
-43 |bold@1..7
+43 |bold@2..8
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-00 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..56 fg:border+bg:bg@57..59 fg:text_muted+bg:bg@59..66 fg:border+bg:bg@66..160
-01 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..105 fg:border+bg:bg@159..160
-02 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+01 |fg:accent+bg:bg@55..105
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@105..160
 03 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 04 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 05 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 06 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 07 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-08 |fg:border+bg:bg@0..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@105..160
-09 |fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105
-10 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@105..160
-11 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-12 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+08 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+09 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+10 |fg:border+bg:bg@0..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@105..160
+11 |fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105
+12 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@105..160
 13 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 14 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 15 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 16 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 17 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 18 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-19 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@105..160
-20 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105
+19 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+20 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 21 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@105..160
-22 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-23 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+22 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105
+23 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@105..160
 24 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 25 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 26 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
@@ -87,14 +87,14 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 29 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 30 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 31 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-32 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-33 |fg:border_focused+bg:bg@0..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-34 |fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-35 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..10 fg:border+bg:bg@10..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+32 |fg:border_focused+bg:bg@0..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+33 |fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+34 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..10 fg:border+bg:bg@10..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
+35 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 36 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 37 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 38 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 39 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
 40 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-41 |fg:border+bg:bg@0..1 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@159..160
-42 |fg:border+bg:bg@0..55 fg:accent+bg:bg@55..105 fg:border+bg:bg@105..160
+41 |fg:border+bg:bg@0..55 fg:accent+bg:bg@55..56 fg:accent+bg:bg@104..105 fg:border+bg:bg@105..160
+42 |fg:accent+bg:bg@55..105

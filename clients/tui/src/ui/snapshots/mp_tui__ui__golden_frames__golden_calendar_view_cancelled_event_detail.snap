@@ -3,33 +3,33 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭ Agenda: Mon 03 Aug to Mon 17 Aug ──────╮ ╭ Event ────────────────────────────────────────────────────────────────────╮
-01 |│                                        │ │                                                                           │
-02 |│ Mon 2026-08-03                         │ │ Abgesagter Termin  cancelled by the organizer                             │
-03 |│   09:00-10:00 ✓ Baustellenübergabe     │ │                                                                           │
-04 |│                 [evoqs/Calendar]  @ R… │ │ When        Fri 2026-08-07 14:00-15:00                                    │
-05 |│                                        │ │ Calendar    evoqs/Calendar                                                │
-06 |│ Tue 2026-08-04  (today)                │ │ Response    ✓ accepted                                                    │
-07 |│   10:00-11:00 ? Jour fixe              │ │                                                                           │
-08 |│                 [evoqs/Calendar]       │ │                                                                           │
-09 |│   10:30-12:00 ? PhD Kolloquium         │ │                                                                           │
-10 |│                 [perso/Invitations]  … │ │                                                                           │
-11 |│                                        │ │                                                                           │
-12 |│ Wed 2026-08-05                         │ │                                                                           │
-13 |│   all day       Sommerfest             │ │                                                                           │
-14 |│                 [evoqs/Holidays]       │ │                                                                           │
-15 |│                                        │ │                                                                           │
-16 |│ Thu 2026-08-06                         │ │                                                                           │
-17 |│   all day       Sommerfest             │ │                                                                           │
-18 |│                 [evoqs/Holidays]       │ │                                                                           │
-19 |│   10:00-11:00 ? Jour fixe              │ │                                                                           │
-20 |│                 [evoqs/Calendar]       │ │                                                                           │
-21 |│                                        │ │                                                                           │
-22 |│ Fri 2026-08-07                         │ │                                                                           │
-23 |│   14:00-15:00 ✓ Abgesagter Termin (ca… │ │                                                                           │
-24 |│                 [evoqs/Calendar]       │ │                                                                           │
-25 |│                                        │ │                                                                           │
-26 |│                                        │ │                                                                           │
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                           2 
+01 |
+02 |╭ Agenda: Mon 03 Aug to Mon 17 Aug ──────╮ ╭ Event ────────────────────────────────────────────────────────────────────╮
+03 |│                                        │ │                                                                           │
+04 |│ Mon 2026-08-03                         │ │ Abgesagter Termin  cancelled by the organizer                             │
+05 |│   09:00-10:00 ✓ Baustellenübergabe     │ │                                                                           │
+06 |│                 [evoqs/Calendar]  @ R… │ │ When        Fri 2026-08-07 14:00-15:00                                    │
+07 |│                                        │ │ Calendar    evoqs/Calendar                                                │
+08 |│ Tue 2026-08-04  (today)                │ │ Response    ✓ accepted                                                    │
+09 |│   10:00-11:00 ? Jour fixe              │ │                                                                           │
+10 |│                 [evoqs/Calendar]       │ │                                                                           │
+11 |│   10:30-12:00 ? PhD Kolloquium         │ │                                                                           │
+12 |│                 [perso/Invitations]  … │ │                                                                           │
+13 |│                                        │ │                                                                           │
+14 |│ Wed 2026-08-05                         │ │                                                                           │
+15 |│   all day       Sommerfest             │ │                                                                           │
+16 |│                 [evoqs/Holidays]       │ │                                                                           │
+17 |│                                        │ │                                                                           │
+18 |│ Thu 2026-08-06                         │ │                                                                           │
+19 |│   all day       Sommerfest             │ │                                                                           │
+20 |│                 [evoqs/Holidays]       │ │                                                                           │
+21 |│   10:00-11:00 ? Jour fixe              │ │                                                                           │
+22 |│                 [evoqs/Calendar]       │ │                                                                           │
+23 |│                                        │ │                                                                           │
+24 |│ Fri 2026-08-07                         │ │                                                                           │
+25 |│   14:00-15:00 ✓ Abgesagter Termin (ca… │ │                                                                           │
+26 |│                 [evoqs/Calendar]       │ │                                                                           │
 27 |│                                        │ │                                                                           │
 28 |│                                        │ │                                                                           │
 29 |│                                        │ │                                                                           │
@@ -40,15 +40,16 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 34 |│                                        │ │                                                                           │
 35 |│                                        │ │                                                                           │
 36 |│                                        │ │                                                                           │
-37 |│                                        │ │                                                                           │
-38 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-39 |  CALENDAR   j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New              Space Views
+37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+38 |
+39 |  CALENDAR             j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@2..16 bold@45..62 fg:error@62..90
-06 |bold@2..25
-12 |bold@2..16
-16 |bold@2..16
-22 |bold@2..16
-23 |bg:surface+fg:selection+bold@2..40
-24 |bg:surface+fg:selection+bold@2..40
-39 |bold@1..11 bold@13..16 bold@25..28 bold@39..44 bold@53..58 bold@65..66 bold@76..77 bold@89..90 bold@108..113
+00 |bold@28..40 bold@115..118
+04 |bold@2..16 bold@45..62 fg:error@62..90
+08 |bold@2..25
+14 |bold@2..16
+18 |bold@2..16
+24 |bold@2..16
+25 |bg:surface+fg:selection+bold@2..40
+26 |bg:surface+fg:selection+bold@2..40
+39 |bold@2..12 bold@25..28 bold@37..40 bold@51..56 bold@65..70 bold@77..78 bold@88..89 bold@101..102 bold@108..113

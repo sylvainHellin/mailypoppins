@@ -3,56 +3,55 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
-01 |│                                        │ │                                                                           │
-02 |│ > 󰅲 Inbox  5                           │ │  From: Planung Muller <planung@example.org>                               │
-03 |│   󰏫 Drafts  2                          │ │  To: sylvain@example.org                                                  │
-04 |│   󰑫 Sent 41                            │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
-05 |│   󰄼 Archive 128                        │ │  Date: 2026-07-28  [inbox]                                                │
-06 |│                                        │ │  Attach:  yes                                                            │
-07 |│                                        │ │                                                                           │
-08 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-09 |
-10 |╭  Inbox  ─────────────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
-11 |│                                        │ │                                                                           │
-12 |│    DATE       SUBJECT                  │ │ Bauprojekt Ubergabe                                                       │
-13 |│   2026-07-28 󰃭  Einladung: Baustel…  │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
-14 |│    2026-07-27 Re: Statusbericht KW31   │ │ Where: Raum 2.14, Arcisstrasse                                            │
-15 |│   2026-07-26  Scan 2026-07╭──────────────────────────────────────────────────────────╮                             │
-16 |│    2026-07-24 Wochenrückblic│Block sender                                     esc close│                             │
-17 |│    2026-07-21  Rechnung 202│robin@company.example  this address                       │to Exchange (no Graph in     │
-18 |│                             │@company.example       not offered                        │                             │
-19 |│                             │Not offered: your own domain.                             │                             │
-20 |│                             │                                                          │─────────────────────────────╯
-21 |│                             │Its mail in every account's Inbox moves to Junk,          │
-22 |│                             │now and as it arrives. Unblock it with s b.               │─────────────────────────────╮
-23 |│                             │                                                          │                             │
-24 |│                             │j/k choose  Enter block robin@company.example  Esc cancel │                             │
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                           2 
+01 |
+02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+03 |│                                        │ │                                                                           │
+04 |│ > 󰅲 Inbox  5                           │ │  From: Planung Muller <planung@example.org>                               │
+05 |│   󰏫 Drafts  2                          │ │  To: sylvain@example.org                                                  │
+06 |│   󰑫 Sent 41                            │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
+07 |│   󰄼 Archive 128                        │ │  Date: 2026-07-28  [inbox]                                                │
+08 |│                                        │ │  Attach:  yes                                                            │
+09 |│                                        │ │                                                                           │
+10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+11 |
+12 |╭  Inbox  ─────────────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
+13 |│                                        │ │                                                                           │
+14 |│    DATE       SUBJECT                  │ │ Bauprojekt Ubergabe                                                       │
+15 |│   2026-07-28 󰃭  Einladung:╭──────────────────────────────────────────────────────────╮3T10:30:00+02:00             │
+16 |│    2026-07-27 Re: Statusberi│Block sender                                     esc close│                             │
+17 |│   2026-07-26  Scan 2026-07│robin@company.example  this address                       │                             │
+18 |│    2026-07-24 Wochenrückblic│@company.example       not offered                        │                             │
+19 |│    2026-07-21  Rechnung 202│Not offered: your own domain.                             │to Exchange (no Graph in     │
+20 |│                             │                                                          │                             │
+21 |│                             │Its mail in every account's Inbox moves to Junk,          │                             │
+22 |│                             │now and as it arrives. Unblock it with s b.               │─────────────────────────────╯
+23 |│                             │                                                          │
+24 |│                             │j/k choose  Enter block robin@company.example  Esc cancel │─────────────────────────────╮
 25 |│                             ╰──────────────────────────────────────────────────────────╯                             │
-26 |│                                        │ │ anbei der Plan für die Übergabe.                                          │
+26 |│                                        │ │ Hallo Sylvain,                                                            │
 27 |│                                        │ │                                                                           │
-28 |│                                        │ │ │ Bitte bis Freitag bestätigen.                                           │
-29 |╰────────────────────────────────────────╯ │                                                                           │
-30 |                                           │ Grüße                                                                     │
-31 |╭ Activity ──────────────────────────────╮ │                                                                           │
-32 |│                                        │ │                                                                           │
-33 |│   No activity yet                      │ │                                                                           │
+28 |╰────────────────────────────────────────╯ │ anbei der Plan für die Übergabe.                                          │
+29 |                                           │                                                                           │
+30 |╭ Activity ──────────────────────────────╮ │ │ Bitte bis Freitag bestätigen.                                           │
+31 |│                                        │ │                                                                           │
+32 |│   No activity yet                      │ │ Grüße                                                                     │
+33 |│                                        │ │                                                                           │
 34 |│                                        │ │                                                                           │
 35 |│                                        │ │                                                                           │
 36 |│                                        │ │                                                                           │
-37 |│                                        │ │                                                                           │
-38 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+38 |
 39 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@45..52
-03 |bold@45..50
+00 |bold@2..10 bold@115..118
 04 |bold@45..52
-05 |bold@45..52
-06 |bold@45..54
-10 |bold@3..10
-12 |bold@45..64
-13 |bg:surface+fg:selection+bold@2..40 bold@45..51
-14 |bold@45..52
-15 |bold@2..30
+05 |bold@45..50
+06 |bold@45..52
+07 |bold@45..52
+08 |bold@45..54
+12 |bold@3..10
+14 |bold@45..64
+15 |bg:surface+fg:selection+bold@2..30
 16 |bold@31..43 bold@79..89
-17 |bg:surface@31..52
+17 |bold@2..30 bg:surface@31..52

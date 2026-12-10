@@ -12,7 +12,8 @@ use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
 use super::golden_frames::{email, mailbox, render_buffer};
-use crate::app::{App, MailboxKind};
+use crate::app::{AccountState, App, MailboxKind};
+use mp_core::sync_health::SyncHealth;
 
 const WIDTH: u16 = 190;
 const HEIGHT: u16 = 50;
@@ -47,6 +48,13 @@ Dawes, Tomes, Mousley, Grubbs Fidelity Fiduciary Bank
 fn demo_app() -> App {
     let mut app = App::default_for_tests();
     app.account_config.name = "poppins".to_string();
+    app.account_config.default_from = "Mary Poppins <mary@poppins.example>".to_string();
+    // One account whose last sync went through, for the sync pill.
+    let mut account = AccountState::new(app.account_config.clone());
+    account.sync_health = SyncHealth::Ok {
+        at: chrono::Local::now(),
+    };
+    app.accounts = vec![account];
     app.mailboxes = vec![
         mailbox("Inbox", "\u{f0172}", MailboxKind::Inbox),
         mailbox("Drafts", "\u{f03eb}", MailboxKind::Drafts),

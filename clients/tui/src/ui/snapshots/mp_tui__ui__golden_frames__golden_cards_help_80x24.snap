@@ -3,56 +3,55 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 ---
 == text 80x24 (trailing spaces trimmed) ==
-00 |╭ Mail ────────────────────╮ ╭ Headers ────────────────────────────────────────╮
-01 |│              ╭ Help ──────────────────────────────────────────╮              │
-02 |│ > 󰅲 Inbox  5 │  GLOBAL                                        │mple.org>     │
-03 |│   󰏫 Drafts  2│  q           Quit                              │              │
-04 |│   󰑫 Sent 41  │  1-9         Jump to mailbox                   │be — 会 議  ✓   │
-05 |│              │  Tab         Cycle focus forward               │              │
-06 |╰──────────────│  Shift+Tab   Cycle focus backward              │──────────────╯
-07 |               │  ?           Toggle this help                  │
-08 |╭  Inbox  ───│  :           Command palette (run an action by │──────────────╮
-09 |│              │  Ctrl+p      Command palette (run an action by │              │
-10 |│    DATE      │  z           Zoom / unzoom the focused pane    │              │
-11 |│   2026-07-28│  !           Toggle activity log               │              │
-12 |│              │  R           Calendar reminders (snooze, dismis│              │
-13 |╰──────────────│  x           Send current draft (approve + send│              │
-14 |               │  N           Notes for the agent (every account│              │
-15 |╭ Activity ────│  ff          Search all mail (sender, subject, │              │
-16 |│              │  cn          New draft                         │──────────────╯
-17 |│   No activity│  cs          Manage signatures                 │
-18 |│              │  gm          Go to mailboxes (sidebar)         │──────────────╮
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                   2 
+01 |               ╭ Help ──────────────────────────────────────────╮
+02 |╭ Mail ────────│  GLOBAL                                        │──────────────╮
+03 |│              │  q           Quit                              │              │
+04 |│ > 󰅲 Inbox  5 │  1-9         Jump to mailbox                   │mple.org>     │
+05 |│   󰏫 Drafts  2│  Tab         Cycle focus forward               │              │
+06 |│   󰑫 Sent 41  │  Shift+Tab   Cycle focus backward              │be — 会 議  ✓   │
+07 |│              │  ?           Toggle this help                  │              │
+08 |╰──────────────│  :           Command palette (run an action by │──────────────╯
+09 |               │  Ctrl+p      Command palette (run an action by │
+10 |╭  Inbox  ───│  z           Zoom / unzoom the focused pane    │──────────────╮
+11 |│              │  !           Toggle activity log               │              │
+12 |╰──────────────│  R           Calendar reminders (snooze, dismis│              │
+13 |               │  x           Send current draft (approve + send│              │
+14 |╭ Activity ────│  N           Notes for the agent (every account│              │
+15 |│              │  ff          Search all mail (sender, subject, │──────────────╯
+16 |│   No activity│  cn          New draft                         │
+17 |│              │  cs          Manage signatures                 │──────────────╮
+18 |│              │  gm          Go to mailboxes (sidebar)         │              │
 19 |│              │  gl          Go to message list                │              │
 20 |│              │  gr          Go to reader (body)               │              │
-21 |│              │  gf          Go to mailbox (fuzzy picker)      │              │
-22 |╰──────────────╰─────────────────── 1-20/168 ───────────────────╯──────────────╯
-23 |  HELP
+21 |╰──────────────│  gf          Go to mailbox (fuzzy picker)      │──────────────╯
+22 |               ╰─────────────────── 1-20/168 ───────────────────╯
+23 |  HELP   󰅲 Inbox   1/5 
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
+00 |bold@2..10 bold@75..78
 02 |bold@16..24
-08 |bold@3..10
-11 |bg:surface+fg:selection+bold@2..15
-23 |bold@1..7
+10 |bold@3..10
+23 |bold@2..8
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-00 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..28 fg:border+bg:bg@29..31 fg:text_muted+bg:bg@31..38 fg:border+bg:bg@38..80
-01 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..65 fg:border+bg:bg@79..80
-02 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
+01 |fg:accent+bg:bg@15..65
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
 03 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
 04 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
 05 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
-06 |fg:border+bg:bg@0..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
-07 |fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65
-08 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
-09 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
-10 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
+06 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
+07 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
+08 |fg:border+bg:bg@0..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
+09 |fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65
+10 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
 11 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
-12 |fg:border_focused+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
-13 |fg:border_focused+bg:bg@0..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
-14 |fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
-15 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..10 fg:border+bg:bg@10..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
-16 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
-17 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65
-18 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
+12 |fg:border_focused+bg:bg@0..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
+13 |fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
+14 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..10 fg:border+bg:bg@10..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
+15 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
+16 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65
+17 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
+18 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
 19 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
 20 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
-21 |fg:border+bg:bg@0..1 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@79..80
-22 |fg:border+bg:bg@0..15 fg:accent+bg:bg@15..65 fg:border+bg:bg@65..80
+21 |fg:border+bg:bg@0..15 fg:accent+bg:bg@15..16 fg:accent+bg:bg@64..65 fg:border+bg:bg@65..80
+22 |fg:accent+bg:bg@15..65

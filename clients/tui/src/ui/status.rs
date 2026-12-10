@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 
+use mp_core::sync_health::SyncHealth;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
@@ -9,36 +10,71 @@ use ratatui::Frame;
 use super::super::app::{
     hint_bindings, view_switch_bindings, App, KeyAction, KeyCtx, Overlay, View,
 };
-use super::super::theme;
+use super::super::{glyphs, theme};
 use super::util::display_width;
+use super::widgets;
 
-/// Rows the hint bar occupies: one line without a box, so the rows above
-/// it are the panes'.
+/// Rows the status line occupies: one line without a box.
 pub(super) const HINT_BAR_HEIGHT: u16 = 1;
+
+/// The fewest cells between the last pill and the first hint.
+const PILL_GAP: usize = 3;
 
 /// A `keys` + label pair of the hint bar; a label is owned when it is not a
 /// `KEYMAP` row's own (the event card's, PERSO-270).
 type Hint = (&'static str, Cow<'static, str>);
 
-/// herdr-style mode/hint bar (#0032): a single line showing an accent-bg mode
-/// badge plus the next valid keystrokes for the current context, all derived
-/// from `KEYMAP`. When a leader prefix is pending it shows that prefix's
-/// continuations instead, making the previously-invisible leader
-/// discoverable (Space -> the `m/c/a` view switch; `g` -> `gm`, `gt`). The
-/// event card's keys depend on its event, so they come from the card rather
-/// than `KEYMAP` (PERSO-270). Overlay contexts with their own inline chips
-/// (confirm, pickers, compose, ...) render no hint bar (`key_context()`
-/// returns `None`), and neither does a text input that holds the keyboard
-/// (the mail filter, a prompt of the list, the contacts search). The line
-/// ends on the leader that changes the view ([`view_hint`]), whose own list
-/// names the views.
+/// One pill of the status line, and its rank: on a line too short for
+/// every pill, the highest ranks give way first, the mode pill (rank 0)
+/// never.
+struct StatusPill {
+    text: String,
+    fill: Color,
+    fg: Color,
+    bold: bool,
+    rank: u8,
+}
+
+impl StatusPill {
+    /// The text in a pill drawn in `fill`, bold where the fill is loud.
+    fn new(text: String, fill: Color, fg: Color, rank: u8) -> Self {
+        let bold = fill != theme::active().soft;
+        Self {
+            text,
+            fill,
+            fg,
+            bold,
+            rank,
+        }
+    }
+
+    /// Its cells, the two caps included.
+    fn width(&self) -> usize {
+        display_width(&self.text) + 2
+    }
+}
+
+/// The status line of the cards design (PERSO-429; herdr's mode/hint bar,
+/// #0032), on the last row: pills for the mode, the profile, the mailbox,
+/// the position in the list, the sync state and the waiting reminders, then
+/// the next valid keystrokes for the current context, right-aligned and
+/// derived from `KEYMAP`. When a leader prefix is pending the hints are
+/// that prefix's continuations, making the leader discoverable (Space ->
+/// the `m/c/a` view switch; `g` -> `gm`, `gt`). The event card's keys
+/// depend on its event, so they come from the card rather than `KEYMAP`
+/// (PERSO-270). Overlay contexts with their own inline chips (confirm,
+/// pickers, compose, ...) show no hints (`key_context()` returns `None`),
+/// and neither does a text input that holds the keyboard (the mail filter,
+/// a prompt of the list, the contacts search). The line ends on the leader
+/// that changes the view ([`view_hint`]), whose own list names the views.
 pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
-    let bg = theme::active().bg;
+    let t = theme::active();
+    let bg = t.bg;
     // The panes' background, so the bottom of the screen does not read as a
     // foreign slab of colour.
     frame.render_widget(Block::default().style(Style::default().bg(bg)), area);
-    // The line starts where a pane's text does, one cell inside the column
-    // the pane borders stand in, and ends as far from the other side.
+    // The line starts where a card's frame does, one cell in from the
+    // screen's edge, and ends as far from the other side.
     let inner = Rect {
         x: area.x.saturating_add(1),
         width: area.width.saturating_sub(2),
@@ -50,27 +86,17 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
 
     // The profile the TUI runs on (PERSO-176), in every context, so the demo
     // profile cannot pass for the real mailbox while a dialog is open either.
-    let profile = app.profile.as_ref().map(|name| {
-        let text = format!("profile {name} ");
-        let width = display_width(&text) + 1;
-        let spans = [
-            Span::styled(
-                text,
-                Style::default()
-                    .fg(theme::active().warning)
-                    .bg(bg)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" ", Style::default().bg(bg)),
-        ];
-        (spans, width)
-    });
+    let profile = app
+        .profile
+        .as_ref()
+        .map(|name| StatusPill::new(format!(" profile {name} "), t.warning, t.ink, 1));
 
     // Only the profile, or an empty line, when there is nothing contextual
     // to show, so the panes above keep their height.
     let Some(ctx) = app.key_context() else {
-        if let Some((spans, _)) = profile {
-            let bar = Paragraph::new(Line::from(spans.to_vec())).style(Style::default().bg(bg));
+        if let Some(pill) = profile {
+            let spans = widgets::pill(pill.text, pill.fill, pill.fg, pill.bold).to_vec();
+            let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
             frame.render_widget(bar, inner);
         }
         return;
@@ -133,102 +159,135 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         (mode_label(app, ctx), hs)
     };
 
-    let badge_text = format!(" {} ", badge);
-    let mut spans: Vec<Span> = Vec::with_capacity(hints.len() * 4 + 3);
-    // Mode badge: bold, accent background, contrasting fg.
-    let mut used = display_width(&badge_text) + 2;
-    spans.push(Span::styled(
-        badge_text,
-        Style::default()
-            .fg(theme::active().bg)
-            .bg(theme::active().accent)
-            .add_modifier(Modifier::BOLD),
-    ));
-    spans.push(Span::styled("  ", Style::default().bg(bg)));
-    if let Some((profile_spans, width)) = profile {
-        used += width;
-        spans.extend(profile_spans);
+    // The pills in the order they stand: the mode, the profile, the Mail
+    // view's mailbox and position, the sync state, the waiting calendar
+    // reminders (PERSO-255) with the key that opens them, from every view.
+    let mut pills = vec![StatusPill::new(format!(" {badge} "), t.accent, t.ink, 0)];
+    pills.extend(profile);
+    if app.view == View::Mail {
+        if let Some(mailbox) = app.mailboxes.get(app.active_mailbox) {
+            let text = format!(" {} {} ", mailbox.icon, mailbox.label);
+            pills.push(StatusPill::new(text, t.soft, t.text, 4));
+        }
+        if !app.visible.is_empty() {
+            let text = format!(" {}/{} ", app.list_index + 1, app.visible.len());
+            pills.push(StatusPill::new(text, t.soft, t.text, 5));
+        }
     }
-    // The waiting calendar reminders (PERSO-255), from every view: the count
-    // and the key that opens them, ahead of the hints it may crowd out, so it
-    // stays short and lets the clock glyph say what the count is.
+    pills.extend(sync_pill(app));
     if !app.reminders.is_empty() {
-        let badge = format!("\u{25f7} {} (R) ", app.reminders.len());
-        used += display_width(&badge) + 1;
-        spans.push(Span::styled(
-            badge,
-            Style::default()
-                .fg(theme::active().warning)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(" ", Style::default().bg(bg)));
+        let text = format!(" {} {} (R) ", glyphs::REMINDER.rich, app.reminders.len());
+        pills.push(StatusPill::new(text, t.signal, t.ink, 2));
     }
 
-    let key_style = Style::default()
-        .fg(theme::active().accent)
-        .bg(bg)
-        .add_modifier(Modifier::BOLD);
-    let label_style = Style::default().fg(theme::active().text_muted).bg(bg);
+    let key_style = Style::default().fg(t.text).add_modifier(Modifier::BOLD);
+    let label_style = Style::default().fg(t.text_muted);
     let total = usize::from(inner.width);
 
     // The view keys close the line where Space changes the view: in a pane,
     // with no leader pending. A text input, which takes Space as a character,
-    // has no hint row at all (`key_context`). The hints give way to the view
-    // keys, and a line too short for them beside the badge shows none, where
-    // a clipped one would name half a key.
+    // has no hint row at all (`key_context`). The pills and the hints give
+    // way to the view keys, and a line too short for them beside the mode
+    // pill shows none, where a clipped one would name half a key.
     let view = view_hint()
         .filter(|_| pending.is_none() && matches!(app.overlay, Overlay::None))
         .map(|(keys, label)| {
             let width = display_width(&keys) + 1 + display_width(&label);
             (keys, label, width)
         })
-        .filter(|(_, _, width)| used + width <= total);
-    // The room of the hints: the line, less the view keys and the two cells
-    // that set them apart.
-    let room = match &view {
-        Some((_, _, width)) => total.saturating_sub(width + 2),
-        None => total,
-    };
+        .filter(|(_, _, width)| pills[0].width() + PILL_GAP + width <= total);
+    let view_width = view.as_ref().map_or(0, |(_, _, width)| width + 2);
 
-    // Drop whole `keys` + label pairs that do not fit and mark the cut with an
-    // ellipsis, rather than letting ratatui clip the last one mid-word
-    // (#0078). The help overlay (`?`) still lists every binding in full, so
-    // nothing dropped here is unreachable.
+    // The pills that fit beside the view keys, taken by rank until one
+    // does not: the mode pill always.
+    let budget = total.saturating_sub(view_width.saturating_sub(2) + PILL_GAP);
+    let mut ranked: Vec<usize> = (0..pills.len()).collect();
+    ranked.sort_by_key(|&i| pills[i].rank);
+    let mut kept = vec![false; pills.len()];
+    let mut used = 0;
+    for (n, i) in ranked.into_iter().enumerate() {
+        let width = usize::from(n > 0) + pills[i].width();
+        if n > 0 && used + width > budget {
+            break;
+        }
+        used += width;
+        kept[i] = true;
+    }
+    let mut spans: Vec<Span> = Vec::with_capacity(pills.len() * 4 + hints.len() * 4 + 4);
+    for (i, pill) in pills.into_iter().enumerate().filter(|(i, _)| kept[*i]) {
+        if i > 0 {
+            spans.push(Span::raw(" "));
+        }
+        spans.extend(widgets::pill(pill.text, pill.fill, pill.fg, pill.bold));
+    }
+
+    // Drop whole `keys` + label pairs that do not fit between the pills and
+    // the view keys and mark the cut with an ellipsis, rather than letting
+    // ratatui clip the last one mid-word (#0078). The help overlay (`?`)
+    // still lists every binding in full, so nothing dropped here is
+    // unreachable.
+    let room = total.saturating_sub(used + PILL_GAP + view_width);
+    let mut right: Vec<Span> = Vec::with_capacity(hints.len() * 4 + 4);
+    let mut right_width = 0;
     let mut truncated = false;
     for (i, (keys, label)) in hints.iter().enumerate() {
         let sep = usize::from(i > 0) * 2;
         let width = sep + display_width(keys) + 1 + display_width(label);
-        // The ellipsis needs a cell of its own unless this is the last pair.
+        // The ellipsis needs cells of its own unless this is the last pair.
         let reserve = if i + 1 == hints.len() { 0 } else { 2 };
-        if used + width + reserve > room {
+        if right_width + width + reserve > room {
             truncated = true;
             break;
         }
-        used += width;
+        right_width += width;
         if i > 0 {
-            spans.push(Span::styled("  ", Style::default().bg(bg)));
+            right.push(Span::raw("  "));
         }
-        spans.push(Span::styled(*keys, key_style));
-        spans.push(Span::styled(" ", Style::default().bg(bg)));
-        spans.push(Span::styled(label.clone(), label_style));
+        right.push(Span::styled(*keys, key_style));
+        right.push(Span::raw(" "));
+        right.push(Span::styled(label.clone(), label_style));
     }
-    // No hint before it reserved the ellipsis its cells when the first one
-    // is the one cut.
-    if truncated && used + 2 <= room {
-        used += 2;
-        spans.push(Span::styled(" …", label_style));
+    let marker = if right_width == 0 { "…" } else { " …" };
+    if truncated && right_width + display_width(marker) <= room {
+        right_width += display_width(marker);
+        right.push(Span::styled(marker, label_style));
     }
     if let Some((keys, label, width)) = view {
-        let gap = total.saturating_sub(used + width);
-        spans.push(Span::styled(" ".repeat(gap), Style::default().bg(bg)));
-        spans.push(Span::styled(keys, key_style));
-        spans.push(Span::styled(" ", Style::default().bg(bg)));
-        spans.push(Span::styled(label, label_style));
+        if right_width > 0 {
+            right_width += 2;
+            right.push(Span::raw("  "));
+        }
+        right_width += width;
+        right.push(Span::styled(keys, key_style));
+        right.push(Span::raw(" "));
+        right.push(Span::styled(label, label_style));
+    }
+    // The hints stand right-aligned, at least the gap away from the pills.
+    let pad = total.saturating_sub(used + right_width).max(PILL_GAP);
+    if right_width > 0 {
+        spans.push(Span::raw(" ".repeat(pad)));
+        spans.extend(right);
     }
 
     let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
     frame.render_widget(bar, inner);
+}
+
+/// The pill of the active account's last sync: green when it went through,
+/// red when it failed, none before the first one has reported.
+fn sync_pill(app: &App) -> Option<StatusPill> {
+    let t = theme::active();
+    let (glyph, label, fill) = match &app.accounts.get(app.active_account)?.sync_health {
+        SyncHealth::Unknown => return None,
+        SyncHealth::Ok { .. } => (glyphs::SYNC_DONE, "synced", t.success),
+        SyncHealth::Failed { .. } => (glyphs::SYNC_FAILED, "sync failed", t.error),
+    };
+    Some(StatusPill::new(
+        format!(" {} {label} ", glyph.rich),
+        fill,
+        t.ink,
+        3,
+    ))
 }
 
 /// The one hint the bar ends on: the leader the `KEYMAP` rows that change
@@ -285,21 +344,28 @@ fn mode_label(app: &App, ctx: KeyCtx) -> String {
 #[cfg(test)]
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent};
+    use ratatui::style::Modifier;
 
     use super::super::golden_frames::{self as gf, render_buffer};
+    use super::super::util::display_width;
     use crate::app::{App, KeyCtx, Overlay, TextInput, View};
+    use crate::glyphs;
 
     /// The hint bar at the golden width.
     fn hint_row(app: &mut App) -> String {
         hint_row_at(app, gf::WIDTH)
     }
 
-    /// The hint bar on a terminal of `width` columns: the last row of the
-    /// screen.
+    /// The status line on a terminal of `width` columns: the last row of
+    /// the screen, each pill cap as `[` or `]`.
     fn hint_row_at(app: &mut App, width: u16) -> String {
         let buffer = render_buffer(app, width, gf::HEIGHT);
-        let y = gf::HEIGHT - 1;
-        (0..width).map(|x| buffer[(x, y)].symbol()).collect()
+        gf::row_text(&buffer, gf::HEIGHT - 1)
+    }
+
+    /// The hints of a status line: what follows its last pill.
+    fn hints_of(row: &str) -> &str {
+        row.rsplit_once(']').map_or(row, |(_, hints)| hints)
     }
 
     /// A pending leader's hints are the continuations the which-key popup
@@ -321,24 +387,22 @@ mod tests {
             let popup = app.prefix_popup_rows();
             // Wide enough that no hint is cut.
             let row = hint_row_at(&mut app, 300);
-            let hints = row
-                .split_once(" G ")
-                .unwrap_or_else(|| panic!("{view}: no G badge: {row}"))
-                .1;
+            assert!(row.starts_with(" [ G ]"), "{view}: no G badge: {row}");
+            let hints = hints_of(&row);
             let Some((first, _)) = popup.first() else {
                 assert_eq!(hints.trim(), "", "{view}: the badge alone: {row}");
                 continue;
             };
             assert!(
-                hints.starts_with(&format!("  {first} ")),
-                "{view}: the first hint follows the badge: {row}"
+                hints.trim_start().starts_with(&format!("{first} ")),
+                "{view}: the first hint follows the pills: {row}"
             );
             let mut rest = hints;
             for (keys, _) in &popup {
                 let at = rest
-                    .find(&format!("  {keys} "))
+                    .find(&format!(" {keys} "))
                     .unwrap_or_else(|| panic!("{view}: {keys:?} missing or out of order: {row}"));
-                rest = &rest[at + 2 + keys.len()..];
+                rest = &rest[at + 1 + keys.len()..];
             }
             assert!(
                 !hints.contains("  ga "),
@@ -385,7 +449,7 @@ mod tests {
             }
         }
         let row = hint_row(&mut gf::mail_view_zoomed_preview_app());
-        assert!(row.contains(" BODY ZOOM "), "{row}");
+        assert!(row.starts_with(" [ BODY ZOOM ] "), "{row}");
         assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
     }
 
@@ -398,18 +462,23 @@ mod tests {
                 let mut app = fixture();
                 app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
                 let row = hint_row(&mut app);
-                assert!(row.contains(&format!("  Space {key} {name}  ")), "{row}");
+                assert!(
+                    hints_of(&row).contains(&format!(" Space {key} {name} ")),
+                    "{row}"
+                );
                 app.handle_key(KeyEvent::from(KeyCode::Char(key)));
                 assert_eq!(app.view, target, "Space {key}");
             }
         }
     }
 
-    /// The hint bar without the pad and the view keys it ends on.
+    /// The hints of a status line, without the pills before them and the
+    /// view keys they end on.
     fn before_the_view_keys(row: &str, keys: &str) -> String {
-        row.strip_suffix(&format!("{keys} "))
+        hints_of(row)
+            .strip_suffix(&format!("{keys} "))
             .unwrap_or_else(|| panic!("{keys:?} is not at the end: {row}"))
-            .trim_end()
+            .trim()
             .to_string()
     }
 
@@ -422,57 +491,224 @@ mod tests {
             let keys = VIEW_KEYS;
             let whole = before_the_view_keys(&hint_row_at(&mut fixture(), 300), keys);
             assert!(!whole.contains('…'), "300 columns hold every hint: {whole}");
-            for width in [gf::WIDTH, 100, 80] {
+            for width in [gf::WIDTH, 100, 80, 60] {
                 let row = hint_row_at(&mut fixture(), width);
                 let shown = before_the_view_keys(&row, keys);
-                let Some(kept) = shown.strip_suffix(" …") else {
+                let Some(kept) = shown.strip_suffix('…') else {
                     assert_eq!(shown, whole, "{width}: nothing is cut");
                     continue;
                 };
+                let kept = kept.trim_end();
                 assert!(
                     whole
                         .strip_prefix(kept)
-                        .is_some_and(|rest| rest.starts_with("  ")),
+                        .is_some_and(|rest| kept.is_empty() || rest.starts_with("  ")),
                     "{width}: cut between two hints: {row}"
                 );
             }
             let narrow = hint_row_at(&mut fixture(), 80);
             assert!(
-                before_the_view_keys(&narrow, keys).ends_with(" …"),
+                before_the_view_keys(&narrow, keys).ends_with('…'),
                 "80 columns cut the hints: {narrow}"
             );
         }
     }
 
-    /// The profile and the waiting reminders stand ahead of the hints and
-    /// the view keys still close the line at 80 columns.
+    /// On a 60-column line the pills and the view keys stay, the hints
+    /// between them are cut down to the first and marked with `…`, and
+    /// nothing runs into the pills or off the line (PERSO-429).
+    #[test]
+    fn a_60_column_line_keeps_the_view_keys_and_cuts_the_hints() {
+        let row = hint_row_at(&mut gf::mail_fixture(), 60);
+        let inbox = glyphs::MAILBOX_INBOX.rich;
+        assert!(
+            row.starts_with(&format!(" [ MAIL ] [ {inbox} Inbox ] [ 1/5 ]   ")),
+            "{row}"
+        );
+        assert_eq!(
+            hints_of(&row).trim(),
+            format!("j/k Navigate …  {VIEW_KEYS}"),
+            "{row}"
+        );
+        assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
+        assert_eq!(row.chars().count(), 60, "{row}");
+    }
+
+    /// The pills of the status line: each a fill between two caps of its
+    /// colour, the mode in the link colour with `ink` text, the mailbox
+    /// and the position soft with plain text. The hints close the line
+    /// right-aligned, one cell from its edge: keys in bold text, labels
+    /// muted.
+    #[test]
+    fn the_status_line_draws_its_pills_and_right_aligns_the_hints() {
+        let t = crate::theme::active();
+        let mut app = gf::mail_fixture();
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let y = gf::HEIGHT - 1;
+        let cell = |x: u16| &buffer[(x, y)];
+        // ` [ MAIL ] [ I Inbox ] [ 1/5 ]`, x from 1.
+        let pills = [
+            (1, " MAIL ", t.accent, t.ink, true),
+            (10, " \u{0} Inbox ", t.soft, t.text, false),
+            (22, " 1/5 ", t.soft, t.text, false),
+        ];
+        for (x, text, fill, fg, bold) in pills {
+            let end = x + 1 + text.chars().count() as u16;
+            assert_eq!(cell(x).symbol(), glyphs::PILL_LEFT.rich, "left cap at {x}");
+            assert_eq!(cell(x).fg, fill, "left cap colour at {x}");
+            assert_eq!(
+                cell(end).symbol(),
+                glyphs::PILL_RIGHT.rich,
+                "right cap at {end}"
+            );
+            assert_eq!(cell(end).fg, fill, "right cap colour at {end}");
+            for (i, ch) in text.chars().enumerate() {
+                let c = cell(x + 1 + i as u16);
+                if ch != '\u{0}' {
+                    assert_eq!(c.symbol(), ch.to_string(), "{text:?} at {i}");
+                }
+                assert_eq!((c.bg, c.fg), (fill, fg), "{text:?} colours at {i}");
+                assert_eq!(c.modifier.contains(Modifier::BOLD), bold, "{text:?} weight");
+            }
+        }
+        let w = gf::WIDTH;
+        assert_eq!(cell(w - 1).symbol(), " ", "a margin cell at the edge");
+        assert_eq!(cell(w - 2).symbol(), "s", "`Views` ends one cell in");
+        let space = w - 2 - display_width(VIEW_KEYS) as u16 + 1;
+        assert_eq!(cell(space).symbol(), "S");
+        assert_eq!(cell(space).fg, t.text, "a key is text");
+        assert!(cell(space).modifier.contains(Modifier::BOLD), "and bold");
+        assert_eq!(cell(w - 2).fg, t.text_muted, "a label is muted");
+    }
+
+    /// The position pill counts the rows the list shows and follows the
+    /// cursor; it is the Mail view's alone.
+    #[test]
+    fn the_position_pill_follows_the_cursor_in_the_mail_view() {
+        let mut app = gf::mail_fixture();
+        assert!(hint_row(&mut app).contains("[ 1/5 ]"));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        assert!(hint_row(&mut app).contains("[ 3/5 ]"));
+        for mut app in [gf::contacts_fixture(), gf::calendar_fixture()] {
+            let row = hint_row(&mut app);
+            assert!(!row.contains("/5 ]"), "{row}");
+        }
+    }
+
+    /// The sync pill says what the active account's last sync did: green
+    /// when it went through, red when it failed, and nothing before the
+    /// first one has reported.
+    #[test]
+    fn the_sync_pill_reports_the_active_accounts_last_sync() {
+        use mp_core::sync_health::SyncHealth;
+        let t = crate::theme::active();
+        let at = chrono::Local::now();
+        let cases = [
+            (SyncHealth::Unknown, None),
+            (
+                SyncHealth::Ok { at },
+                Some((glyphs::SYNC_DONE.rich, "synced", t.success)),
+            ),
+            (
+                SyncHealth::Failed {
+                    reason: "timeout".into(),
+                    at,
+                    consecutive: 2,
+                },
+                Some((glyphs::SYNC_FAILED.rich, "sync failed", t.error)),
+            ),
+        ];
+        for (health, expected) in cases {
+            let mut app = gf::mail_fixture();
+            let mut account = crate::app::AccountState::new(app.account_config.clone());
+            account.sync_health = health.clone();
+            app.accounts = vec![account];
+            let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+            let row = gf::row_text(&buffer, gf::HEIGHT - 1);
+            let Some((glyph, label, fill)) = expected else {
+                assert!(!row.contains("sync"), "{health:?}: {row}");
+                continue;
+            };
+            let pill = format!("[ {glyph} {label} ]");
+            let at = row
+                .find(&pill)
+                .unwrap_or_else(|| panic!("{health:?}: no {pill:?}: {row}"));
+            let x = row[..at].chars().count() as u16 + 2;
+            let cell = &buffer[(x, gf::HEIGHT - 1)];
+            assert_eq!((cell.bg, cell.fg), (fill, t.ink), "{health:?}");
+        }
+    }
+
+    /// The waiting reminders stand in an orange pill of their own, with
+    /// the key that opens them.
+    #[test]
+    fn the_reminders_stand_in_an_orange_pill() {
+        let t = crate::theme::active();
+        let mut app = gf::mail_fixture();
+        app.reminders = vec![reminder(), reminder(), reminder()];
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let row = gf::row_text(&buffer, gf::HEIGHT - 1);
+        let pill = format!("[ {} 3 (R) ]", glyphs::REMINDER.rich);
+        let at = row.find(&pill).unwrap_or_else(|| panic!("{row}"));
+        let x = row[..at].chars().count() as u16 + 1;
+        let cell = &buffer[(x, gf::HEIGHT - 1)];
+        assert_eq!((cell.bg, cell.fg), (t.signal, t.ink), "{row}");
+    }
+
+    fn reminder() -> mp_protocol::reminder::CalendarReminder {
+        serde_json::from_value(serde_json::json!({
+            "account": "poppins", "event": "e1", "summary": "Tea",
+            "start": "2026-11-30T10:00:00Z", "minutes_before": 15,
+        }))
+        .expect("a reminder")
+    }
+
+    /// The profile and the waiting reminders stand in pills beside the
+    /// others and the view keys still close the line at 80 columns, the
+    /// hints between them cut to the marker.
     #[test]
     fn the_view_keys_stay_beside_the_profile_and_the_reminders() {
         let mut app = gf::mail_fixture();
         app.profile = Some("demo".to_string());
-        let reminder: mp_protocol::reminder::CalendarReminder =
-            serde_json::from_value(serde_json::json!({
-                "account": "poppins", "event": "e1", "summary": "Tea",
-                "start": "2026-11-30T10:00:00Z", "minutes_before": 15,
-            }))
-            .expect("a reminder");
-        app.reminders = vec![reminder.clone(), reminder];
+        app.reminders = vec![reminder(), reminder()];
         let row = hint_row_at(&mut app, 80);
+        let (inbox, clock) = (glyphs::MAILBOX_INBOX.rich, glyphs::REMINDER.rich);
         assert!(
-            row.starts_with("  MAIL   profile demo  \u{25f7} 2 (R)  j/k Navigate  "),
+            row.starts_with(&format!(
+                " [ MAIL ] [ profile demo ] [ {inbox} Inbox ] [ 1/5 ] [ {clock} 2 (R) ]   "
+            )),
             "{row}"
         );
-        assert!(row.contains(" …  "), "80 columns cut the hints: {row}");
+        assert_eq!(hints_of(&row).trim(), format!("…  {VIEW_KEYS}"), "{row}");
         assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
+        assert_eq!(row.chars().count(), 80, "{row}");
     }
 
-    /// A line too short for the view keys beside the badge shows none of
-    /// them, where a clipped one would name half a view.
+    /// Where the pills and the view keys do not fit together, the pills
+    /// give way from the least telling, the mode pill last, and the view
+    /// keys stay; a line too short for the view keys beside the mode pill
+    /// shows none of them, where a clipped one would name half a view.
     #[test]
-    fn a_line_too_short_for_the_view_keys_shows_none_of_them() {
+    fn the_pills_give_way_before_the_view_keys() {
+        let mut app = gf::mail_fixture();
+        app.profile = Some("demo".to_string());
+        app.reminders = vec![reminder()];
+        let row = hint_row_at(&mut app, 56);
+        let clock = glyphs::REMINDER.rich;
+        assert!(
+            row.starts_with(&format!(" [ MAIL ] [ profile demo ] [ {clock} 1 (R) ]   ")),
+            "{row}"
+        );
+        assert!(!row.contains("Inbox"), "the mailbox goes first: {row}");
+        assert!(!row.contains("1/5"), "and the position: {row}");
+        assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
+        assert_eq!(row.chars().count(), 56, "{row}");
+
         let row = hint_row_at(&mut gf::mail_fixture(), 20);
-        assert!(row.starts_with("  MAIL "), "{row}");
+        assert!(row.starts_with(" [ MAIL ]"), "{row}");
         assert!(!row.contains("Space") && !row.contains("Views"), "{row}");
+        assert_eq!(row.chars().count(), 20, "{row}");
     }
 
     /// The view keys show where Space changes the view. A pending leader's
@@ -484,8 +720,9 @@ mod tests {
         let mut app = gf::mail_fixture();
         app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
         let row = hint_row(&mut app);
+        assert!(row.starts_with(" [ SPACE ]"), "{row}");
         assert!(
-            row.starts_with("  SPACE   Space m Mail  Space c Contacts  Space a Calendar  "),
+            hints_of(&row).contains(" Space m Mail  Space c Contacts  Space a Calendar"),
             "{row}"
         );
         assert!(!row.contains("Views"), "{row}");
@@ -493,7 +730,8 @@ mod tests {
         let mut app = gf::mail_fixture();
         app.handle_key(KeyEvent::from(KeyCode::Char('g')));
         let row = hint_row(&mut app);
-        assert!(row.contains(" G   gm "), "{row}");
+        assert!(row.starts_with(" [ G ]"), "{row}");
+        assert!(hints_of(&row).contains(" gm "), "{row}");
         assert!(!row.contains("Space"), "{row}");
 
         for mut app in [gf::help_overlay_app(), card_app(0, |_| {})] {
@@ -601,7 +839,7 @@ mod tests {
             }
             app.profile = Some("demo".to_string());
             let row = inside(hint_row(&mut app));
-            if row != "profile demo" {
+            if row != "[ profile demo ]" {
                 wrong.push(format!("{name} on a profile: {row}"));
             }
         }
@@ -659,7 +897,7 @@ mod tests {
         let mut app = card_app(0, |_| {});
         assert_eq!(app.key_context(), Some(KeyCtx::EventCard));
         let row = hint_row(&mut app);
-        assert!(row.contains(" EVENT "), "badge: {row}");
+        assert!(row.starts_with(" [ EVENT ]"), "badge: {row}");
         for hint in ["V Respond", "E Edit", "D Cancel or delete", "Esc Close"] {
             assert!(row.contains(hint), "{hint:?} missing: {row}");
         }

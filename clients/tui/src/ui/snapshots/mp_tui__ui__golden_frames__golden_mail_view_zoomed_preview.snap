@@ -3,28 +3,28 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭ 󰃭 Invitation ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│                                                                                                                      │
-02 |│ Bauprojekt Ubergabe                                                                                                  │
-03 |│ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00                                                        │
-04 |│ Where: Raum 2.14, Arcisstrasse                                                                                       │
-05 |│ Organizer: planung@example.org                                                                                       │
-06 |│ Your RSVP: No response yet                                                                                           │
-07 |│ RSVP is emailed to the organizer; not synced to Exchange (no Graph in v1). Press V to respond.                       │
-08 |│                                                                                                                      │
-09 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-10 |
-11 |╭  Body  ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-12 |│                                                                                                                      │
-13 |│ Hallo Sylvain,                                                                                                       │
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                           2 
+01 |
+02 |╭ 󰃭 Invitation ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+03 |│                                                                                                                      │
+04 |│ Bauprojekt Ubergabe                                                                                                  │
+05 |│ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00                                                        │
+06 |│ Where: Raum 2.14, Arcisstrasse                                                                                       │
+07 |│ Organizer: planung@example.org                                                                                       │
+08 |│ Your RSVP: No response yet                                                                                           │
+09 |│ RSVP is emailed to the organizer; not synced to Exchange (no Graph in v1). Press V to respond.                       │
+10 |│                                                                                                                      │
+11 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+12 |
+13 |╭  Body  ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 14 |│                                                                                                                      │
-15 |│ anbei der Plan für die Übergabe.                                                                                     │
+15 |│ Hallo Sylvain,                                                                                                       │
 16 |│                                                                                                                      │
-17 |│ │ Bitte bis Freitag bestätigen.                                                                                      │
+17 |│ anbei der Plan für die Übergabe.                                                                                     │
 18 |│                                                                                                                      │
-19 |│ Grüße                                                                                                                │
+19 |│ │ Bitte bis Freitag bestätigen.                                                                                      │
 20 |│                                                                                                                      │
-21 |│                                                                                                                      │
+21 |│ Grüße                                                                                                                │
 22 |│                                                                                                                      │
 23 |│                                                                                                                      │
 24 |│                                                                                                                      │
@@ -40,14 +40,15 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 34 |│                                                                                                                      │
 35 |│                                                                                                                      │
 36 |│                                                                                                                      │
-37 |│                                                                                                                      │
-38 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-39 |  BODY ZOOM   j/k Scroll line by line  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive …          Space Views
+37 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+38 |
+39 |  BODY ZOOM   󰅲 Inbox   1/5         j/k Scroll line by line  J / K Next/prev  Enter Read  e Editor …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@2..21
-03 |bold@2..8
-04 |bold@2..9
-05 |bold@2..13
-06 |bold@2..13
-11 |bold@3..9
-39 |bold@1..12 bold@14..17 bold@39..44 bold@56..61 bold@68..69 bold@78..79 bold@87..88 bold@108..113
+00 |bold@2..10 bold@115..118
+04 |bold@2..21
+05 |bold@2..8
+06 |bold@2..9
+07 |bold@2..13
+08 |bold@2..13
+13 |bold@3..9
+39 |bold@2..13 bold@42..45 bold@67..72 bold@84..89 bold@96..97 bold@108..113

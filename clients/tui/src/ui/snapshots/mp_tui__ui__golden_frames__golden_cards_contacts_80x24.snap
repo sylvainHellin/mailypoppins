@@ -3,18 +3,18 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "cards_frame_snapshot(&mut contacts_fixture(), w, h)"
 ---
 == text 80x24 (trailing spaces trimmed) ==
-00 |╭ Contacts (3) ────────────╮ ╭ Details ────────────────────────────────────────╮
-01 |│                          │ │                                                 │
-02 |│ / type / to search       │ │ Planung Müller                                  │
-03 |│ Planung Müller <planu…   │ │                                                 │
-04 |│ Anna Weber <anna.webe…   │ │ Email        planung@example.org                │
-05 |│ Buchhaltung <buchhalt…   │ │ Interactions sent-to 12, cc 3, received 20      │
-06 |│                          │ │ First seen   2026-01-04                         │
-07 |│                          │ │ Last seen    2026-07-28                         │
-08 |│                          │ │                                                 │
-09 |│                          │ │ Enter compose · v vCard · r refresh             │
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                   2 
+01 |
+02 |╭ Contacts (3) ────────────╮ ╭ Details ────────────────────────────────────────╮
+03 |│                          │ │                                                 │
+04 |│ / type / to search       │ │ Planung Müller                                  │
+05 |│ Planung Müller <planu…   │ │                                                 │
+06 |│ Anna Weber <anna.webe…   │ │ Email        planung@example.org                │
+07 |│ Buchhaltung <buchhalt…   │ │ Interactions sent-to 12, cc 3, received 20      │
+08 |│                          │ │ First seen   2026-01-04                         │
+09 |│                          │ │ Last seen    2026-07-28                         │
 10 |│                          │ │                                                 │
-11 |│                          │ │                                                 │
+11 |│                          │ │ Enter compose · v vCard · r refresh             │
 12 |│                          │ │                                                 │
 13 |│                          │ │                                                 │
 14 |│                          │ │                                                 │
@@ -24,17 +24,16 @@ expression: "cards_frame_snapshot(&mut contacts_fixture(), w, h)"
 18 |│                          │ │                                                 │
 19 |│                          │ │                                                 │
 20 |│                          │ │                                                 │
-21 |│                          │ │                                                 │
-22 |╰──────────────────────────╯ ╰─────────────────────────────────────────────────╯
-23 |  CONTACTS   j/k Navigate contacts  / Fuzzy search …                Space Views
+21 |╰──────────────────────────╯ ╰─────────────────────────────────────────────────╯
+22 |
+23 |  CONTACTS               j/k Navigate contacts  / Fuzzy search …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@31..45
-03 |bg:surface+fg:selection+bold@2..26
-23 |bold@1..11 bold@13..16 bold@36..37 bold@68..73
+00 |bold@13..25 bold@75..78
+04 |bold@31..45
+05 |bg:surface+fg:selection+bold@2..26
+23 |bold@2..12 bold@27..30 bold@50..51 bold@68..73
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-00 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..14 fg:border+bg:bg@14..28 fg:border+bg:bg@29..31 fg:text_muted+bg:bg@31..38 fg:border+bg:bg@38..80
-01 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
-02 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..14 fg:border+bg:bg@14..28 fg:border+bg:bg@29..31 fg:text_muted+bg:bg@31..38 fg:border+bg:bg@38..80
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
 04 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
 05 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
@@ -53,5 +52,4 @@ expression: "cards_frame_snapshot(&mut contacts_fixture(), w, h)"
 18 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
 19 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
 20 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
-21 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
-22 |fg:border+bg:bg@0..28 fg:border+bg:bg@29..80
+21 |fg:border+bg:bg@0..28 fg:border+bg:bg@29..80

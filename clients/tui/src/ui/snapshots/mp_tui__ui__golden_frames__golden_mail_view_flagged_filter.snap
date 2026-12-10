@@ -3,23 +3,23 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
-01 |│                                        │ │                                                                           │
-02 |│ > 󰅲 Inbox  5                           │ │  From: Anna Weber <anna.weber@example.com>                                │
-03 |│   󰏫 Drafts  2                          │ │  To: sylvain@example.org                                                  │
-04 |│   󰑫 Sent 41                            │ │  Subj: Re: Statusbericht KW31                                             │
-05 |│   󰄼 Archive 128                        │ │  Date: 2026-07-27  [inbox]                                                │
-06 |│                                        │ │                                                                           │
-07 |│                                        │ │                                                                           │
-08 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-09 |
-10 |╭  Inbox (flagged)  ───────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
-11 |│                                        │ │                                                                           │
-12 |│    DATE       SUBJECT                  │ │ Danke, sieht gut aus.                                                     │
-13 |│    2026-07-27  Re: Statusbericht KW…  │ │                                                                           │
-14 |│    2026-07-24  Wochenrückblick: seh…  │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
-15 |│                                        │ │                                                                           │
-16 |│                                        │ │                                                                           │
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                           2 
+01 |
+02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+03 |│                                        │ │                                                                           │
+04 |│ > 󰅲 Inbox  5                           │ │  From: Anna Weber <anna.weber@example.com>                                │
+05 |│   󰏫 Drafts  2                          │ │  To: sylvain@example.org                                                  │
+06 |│   󰑫 Sent 41                            │ │  Subj: Re: Statusbericht KW31                                             │
+07 |│   󰄼 Archive 128                        │ │  Date: 2026-07-27  [inbox]                                                │
+08 |│                                        │ │                                                                           │
+09 |│                                        │ │                                                                           │
+10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+11 |
+12 |╭  Inbox (flagged)  ───────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
+13 |│                                        │ │                                                                           │
+14 |│    DATE       SUBJECT                  │ │ Danke, sieht gut aus.                                                     │
+15 |│    2026-07-27  Re: Statusbericht KW…  │ │                                                                           │
+16 |│    2026-07-24  Wochenrückblick: seh…  │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
 17 |│                                        │ │                                                                           │
 18 |│                                        │ │                                                                           │
 19 |│                                        │ │                                                                           │
@@ -31,24 +31,25 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 25 |│                                        │ │                                                                           │
 26 |│                                        │ │                                                                           │
 27 |│                                        │ │                                                                           │
-28 |│                                        │ │                                                                           │
-29 |╰────────────────────────────────────────╯ │                                                                           │
-30 |                                           │                                                                           │
-31 |╭ Activity ──────────────────────────────╮ │                                                                           │
-32 |│                                        │ │                                                                           │
-33 |│   No activity yet                      │ │                                                                           │
+28 |╰────────────────────────────────────────╯ │                                                                           │
+29 |                                           │                                                                           │
+30 |╭ Activity ──────────────────────────────╮ │                                                                           │
+31 |│                                        │ │                                                                           │
+32 |│   No activity yet                      │ │                                                                           │
+33 |│                                        │ │                                                                           │
 34 |│                                        │ │                                                                           │
 35 |│                                        │ │                                                                           │
 36 |│                                        │ │                                                                           │
-37 |│                                        │ │                                                                           │
-38 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-39 |  MAIL   j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete …      Space Views
+37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+38 |
+39 |  MAIL   󰅲 Inbox   1/2      j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@45..52
-03 |bold@45..50
+00 |bold@2..10 bold@115..118
 04 |bold@45..52
-05 |bold@45..52
-10 |bold@3..20
-13 |bg:surface+fg:selection+bold@2..40
-14 |bg:surface+fg:selection@73..79
-39 |bold@1..7 bold@9..12 bold@23..24 bold@33..38 bold@50..55 bold@62..63 bold@72..73 bold@81..82 bold@92..93 bold@108..113
+05 |bold@45..50
+06 |bold@45..52
+07 |bold@45..52
+12 |bold@3..20
+15 |bg:surface+fg:selection+bold@2..40
+16 |bg:surface+fg:selection@73..79
+39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

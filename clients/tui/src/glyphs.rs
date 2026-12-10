@@ -107,6 +107,14 @@ pub const RECIPIENT_SEEN: Glyph = Glyph::nerd_only("\u{f0016}");
 /// An address with no history.
 pub const RECIPIENT_ADDRESS: Glyph = Glyph::nerd_only("\u{f01f0}");
 
+// The top line of the cards design: the view pills and the account.
+
+pub const VIEW_MAIL: Glyph = Glyph::nerd_only("\u{f01f0}");
+pub const VIEW_CONTACTS: Glyph = Glyph::nerd_only("\u{f0016}");
+pub const VIEW_CALENDAR: Glyph = Glyph::nerd_only("\u{f00ed}");
+/// Before the active account's name.
+pub const ACCOUNT: Glyph = Glyph::nerd_only("\u{f0012}");
+
 // The cards design's chrome and marks.
 
 /// The rounded caps of a pill; the plain pill is padded with a space.
@@ -135,6 +143,8 @@ pub const NOW: Glyph = Glyph::unicode("\u{25CF}");
 pub const SEPARATOR: Glyph = Glyph::unicode("\u{B7}");
 /// An event that runs past the last row of the week grid.
 pub const RUNS_ON: Glyph = Glyph::unicode("\u{2193}");
+/// The waiting calendar reminders of the status line (PERSO-255).
+pub const REMINDER: Glyph = Glyph::unicode("\u{25F7}");
 
 /// Every glyph by name, for the tests and the plain-glyph switch.
 pub const ALL: &[(&str, Glyph)] = &[
@@ -167,6 +177,10 @@ pub const ALL: &[(&str, Glyph)] = &[
     ("RECIPIENT_KNOWN", RECIPIENT_KNOWN),
     ("RECIPIENT_SEEN", RECIPIENT_SEEN),
     ("RECIPIENT_ADDRESS", RECIPIENT_ADDRESS),
+    ("VIEW_MAIL", VIEW_MAIL),
+    ("VIEW_CONTACTS", VIEW_CONTACTS),
+    ("VIEW_CALENDAR", VIEW_CALENDAR),
+    ("ACCOUNT", ACCOUNT),
     ("PILL_LEFT", PILL_LEFT),
     ("PILL_RIGHT", PILL_RIGHT),
     ("CHECK", CHECK),
@@ -178,6 +192,7 @@ pub const ALL: &[(&str, Glyph)] = &[
     ("NOW", NOW),
     ("SEPARATOR", SEPARATOR),
     ("RUNS_ON", RUNS_ON),
+    ("REMINDER", REMINDER),
 ];
 
 #[cfg(test)]
@@ -256,6 +271,7 @@ mod tests {
             ("RECIPIENT_KNOWN", None),
             ("RECIPIENT_SEEN", None),
             ("RECIPIENT_ADDRESS", None),
+            ("ACCOUNT", None),
             ("PILL_LEFT", Some(" ")),
             ("PILL_RIGHT", Some(" ")),
             ("CHECK", Some("v")),

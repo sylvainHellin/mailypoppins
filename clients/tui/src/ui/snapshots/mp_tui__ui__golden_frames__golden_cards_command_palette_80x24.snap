@@ -3,55 +3,52 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 ---
 == text 80x24 (trailing spaces trimmed) ==
-00 |╭ Mail ────────────────────╮ ╭ Headers ────────────────────────────────────────╮
-01 |│                          │ │                                                 │
-02 |│ > 󰅲 Inbo╭ Command palette ─────────────────────────────────────────╮org>     │
-03 |│   󰏫 Draf│> █                                                       │         │
-04 |│   󰑫 Sent│Quit                                                      │会 議  ✓   │
-05 |│         │Cycle focus forward                                       │         │
-06 |╰─────────│Cycle focus backward                                      │─────────╯
-07 |          │Toggle this help                                          │
-08 |╭  Inbox │Zoom / unzoom the focused pane                            │─────────╮
-09 |│         │Toggle activity log                                       │         │
-10 |│    DATE │Calendar reminders (snooze, dismiss, open)                │         │
-11 |│   2026-│Send current draft (approve + send)                       │         │
-12 |│         │Notes for the agent (every account)                       │         │
-13 |╰─────────│Search all mail (sender, subject, body)                   │         │
-14 |          │New draft                                                 │         │
-15 |╭ Activity│Manage signatures                                         │         │
-16 |│         │Go to mailboxes (sidebar)                                 │─────────╯
-17 |│   No act│Go to message list                                        │
-18 |│         │Go to reader (body)                                       │─────────╮
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                   2 
+01 |
+02 |╭ Mail ───╭ Command palette ─────────────────────────────────────────╮─────────╮
+03 |│         │> █                                                       │         │
+04 |│ > 󰅲 Inbo│Quit                                                      │org>     │
+05 |│   󰏫 Draf│Cycle focus forward                                       │         │
+06 |│   󰑫 Sent│Cycle focus backward                                      │会 議  ✓   │
+07 |│         │Toggle this help                                          │         │
+08 |╰─────────│Zoom / unzoom the focused pane                            │─────────╯
+09 |          │Toggle activity log                                       │
+10 |╭  Inbox │Calendar reminders (snooze, dismiss, open)                │─────────╮
+11 |│         │Send current draft (approve + send)                       │         │
+12 |╰─────────│Notes for the agent (every account)                       │         │
+13 |          │Search all mail (sender, subject, body)                   │         │
+14 |╭ Activity│New draft                                                 │         │
+15 |│         │Manage signatures                                         │─────────╯
+16 |│   No act│Go to mailboxes (sidebar)                                 │
+17 |│         │Go to message list                                        │─────────╮
+18 |│         │Go to reader (body)                                       │         │
 19 |│         │Go to mailbox (fuzzy picker)                              │         │
 20 |│         │type filter  ↑/↓ nav  Enter run  Esc cancel               │         │
-21 |│         ╰──────────────────────────────────────────────────────────╯         │
-22 |╰──────────────────────────╯ ╰─────────────────────────────────────────────────╯
+21 |╰─────────╰──────────────────────────────────────────────────────────╯─────────╯
+22 |
 23 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
+00 |bold@2..10 bold@75..78
 04 |bg:surface@11..15
-08 |bold@3..10
-11 |bg:surface+fg:selection+bold@2..10
+10 |bold@3..10
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-00 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..28 fg:border+bg:bg@29..31 fg:text_muted+bg:bg@31..38 fg:border+bg:bg@38..80
-01 |fg:border+bg:bg@0..1 fg:border+bg:bg@27..28 fg:border+bg:bg@29..30 fg:border+bg:bg@79..80
-02 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..70 fg:border+bg:bg@79..80
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..10 fg:border_focused+bg:bg@10..70 fg:border+bg:bg@70..80
 03 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
 04 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
 05 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
-06 |fg:border+bg:bg@0..10 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@70..80
-07 |fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70
-08 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@70..80
-09 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
-10 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
+06 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
+07 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
+08 |fg:border+bg:bg@0..10 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@70..80
+09 |fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70
+10 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@70..80
 11 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
-12 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
-13 |fg:border_focused+bg:bg@0..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
-14 |fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
-15 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
-16 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@70..80
-17 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70
-18 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@70..80
+12 |fg:border_focused+bg:bg@0..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
+13 |fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
+14 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
+15 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@70..80
+16 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70
+17 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@70..80
+18 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
 19 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
 20 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..11 fg:border_focused+bg:bg@69..70 fg:border+bg:bg@79..80
-21 |fg:border+bg:bg@0..1 fg:border_focused+bg:bg@10..70 fg:border+bg:bg@79..80
-22 |fg:border+bg:bg@0..28 fg:border+bg:bg@29..80
+21 |fg:border+bg:bg@0..10 fg:border_focused+bg:bg@10..70 fg:border+bg:bg@70..80

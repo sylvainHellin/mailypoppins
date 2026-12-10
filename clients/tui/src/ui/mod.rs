@@ -20,6 +20,7 @@ mod reminders;
 mod search;
 mod sidebar;
 mod status;
+mod topline;
 mod util;
 #[cfg(test)]
 mod website_screenshot;
@@ -125,21 +126,26 @@ pub fn view(app: &mut App, frame: &mut Frame) {
     paint_canvas(frame, theme::active());
     let area = frame.area();
 
-    // Bottom row: the herdr-style mode/hint bar (#0032), one line without a
-    // box, so every row above it is a pane's. The former status bar is gone:
-    // its outbox and sync badges were sticky by construction (a `failed`
-    // outbox row only leaves on an explicit retry/discard) and the activity
-    // log already carries the same events as they happen.
+    // Top: the view pills and the account (PERSO-429), then a gap row.
+    // Bottom row: the pill status line (#0032), one line without a box,
+    // under a gap row of its own. The former status bar is gone: its outbox
+    // and sync badges were sticky by construction (a `failed` outbox row
+    // only leaves on an explicit retry/discard) and the activity log
+    // already carries the same events as they happen.
     let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
+            Constraint::Length(topline::TOP_LINE_HEIGHT),
             Constraint::Min(0),
+            Constraint::Length(1),
             Constraint::Length(status::HINT_BAR_HEIGHT),
         ])
         .split(area);
 
-    let main_area = outer[0];
-    let hint_area = outer[1];
+    let top_area = outer[0];
+    let main_area = outer[1];
+    let hint_area = outer[3];
+    topline::render_top_line(app, frame, top_area);
 
     // Pane zoom (#TKT-0044): one pane owns the whole content area, the other
     // panes step aside, and the hint bar stays put: a zoom must not cost the
@@ -432,30 +438,35 @@ mod tests {
         }
     }
 
-    /// The cards start at the terminal's edge, with no frame around the
-    /// whole screen, and stand one cell apart, the gap on the canvas.
+    /// The row the cards start on: under the top line and its gap row.
+    const CARDS_TOP: u16 = super::topline::TOP_LINE_HEIGHT;
+
+    /// The cards start at the terminal's left edge, under the top line and
+    /// its gap row, with no frame around the whole screen, and stand one
+    /// cell apart, the gap on the canvas.
     #[test]
     fn the_cards_stand_one_cell_apart_on_the_canvas() {
         let mut app = gf::mail_fixture();
         let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
         let ground = theme::active().bg;
-        assert_eq!(buffer[(0, 0)].symbol(), "╭", "the sidebar card's corner");
-        assert!(row_text(&buffer, 0).contains(" Mail "));
+        let y = CARDS_TOP;
+        assert_eq!(buffer[(0, y)].symbol(), "╭", "the sidebar card's corner");
+        assert!(row_text(&buffer, y).contains(" Mail "));
         let left_edge = (1..gf::WIDTH)
-            .find(|&x| buffer[(x, 0)].symbol() == "╮")
+            .find(|&x| buffer[(x, y)].symbol() == "╮")
             .expect("the sidebar card's right corner");
-        let gap = &buffer[(left_edge + 1, 0)];
+        let gap = &buffer[(left_edge + 1, y)];
         assert_eq!(gap.symbol(), " ", "a gap column between the columns");
         assert_eq!(gap.bg, ground, "the gap is canvas");
-        assert_eq!(buffer[(left_edge + 2, 0)].symbol(), "╭", "the headers card");
+        assert_eq!(buffer[(left_edge + 2, y)].symbol(), "╭", "the headers card");
         // Under the sidebar, a gap row, then the list card.
-        let bottom = (1..gf::HEIGHT)
+        let bottom = (y + 1..gf::HEIGHT)
             .find(|&y| buffer[(0, y)].symbol() == "╰")
             .expect("the sidebar card's bottom corner");
         assert_eq!(buffer[(0, bottom + 1)].symbol(), " ", "a gap row");
         assert_eq!(buffer[(0, bottom + 1)].bg, ground);
         assert_eq!(buffer[(0, bottom + 2)].symbol(), "╭", "the list card");
-        assert_eq!(buffer[(gf::WIDTH - 1, gf::HEIGHT - 2)].symbol(), "╯");
+        assert_eq!(buffer[(gf::WIDTH - 1, gf::HEIGHT - 3)].symbol(), "╯");
     }
 
     type Fixture = fn() -> App;
@@ -472,7 +483,7 @@ mod tests {
     const SIZES: [(u16, u16); 4] = [(gf::WIDTH, gf::HEIGHT), (80, 24), (79, 24), (39, 16)];
 
     /// The hint bar is one line without a box, the last row of the screen,
-    /// in every view and width tier (PERSO-361); a card closes on the row
+    /// in every view and width tier (PERSO-361); a card closes one gap row
     /// above it.
     #[test]
     fn the_hint_bar_is_one_unboxed_line_at_the_bottom_of_the_screen() {
@@ -488,9 +499,14 @@ mod tests {
                     "{what}: a box around the hints: {bar}"
                 );
                 assert_eq!(
-                    buffer[(0, height - 2)].symbol(),
+                    row_text(&buffer, height - 2).trim(),
+                    "",
+                    "{what}: the gap row"
+                );
+                assert_eq!(
+                    buffer[(0, height - 3)].symbol(),
                     "╰",
-                    "{what}: a card closes right above the hint bar"
+                    "{what}: a card closes over the gap row"
                 );
             }
         }
@@ -514,7 +530,7 @@ mod tests {
 
     /// The rows the View box and the hint bar's box held are the message
     /// list's: with the activity log closed, the list card runs from under
-    /// the sidebar down to the hint bar.
+    /// the sidebar down to the gap row over the hint bar.
     #[test]
     fn the_message_list_runs_down_to_the_hint_bar() {
         let mut app = gf::mail_fixture();
@@ -526,10 +542,10 @@ mod tests {
                 row.starts_with('╭') && row.contains(" Inbox ")
             })
             .expect("the list card's title row");
-        for y in top + 1..gf::HEIGHT - 2 {
+        for y in top + 1..gf::HEIGHT - 3 {
             assert_eq!(buffer[(0, y)].symbol(), "│", "row {y} is the list's");
         }
-        assert_eq!(buffer[(0, gf::HEIGHT - 2)].symbol(), "╰");
+        assert_eq!(buffer[(0, gf::HEIGHT - 3)].symbol(), "╰");
     }
 
     /// The week grid's one-line Event strip, which stood beside the View
@@ -540,13 +556,13 @@ mod tests {
         app.calendar_view.layout = crate::app::CalendarLayout::Week;
         app.recompute_calendar_entries(None);
         let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
-        let top = row_text(&buffer, gf::HEIGHT - 4);
+        let top = row_text(&buffer, gf::HEIGHT - 5);
         assert!(top.starts_with("╭ Event "), "the strip's title: {top}");
-        assert_eq!(buffer[(gf::WIDTH - 1, gf::HEIGHT - 4)].symbol(), "╮");
-        let line = row_text(&buffer, gf::HEIGHT - 3);
+        assert_eq!(buffer[(gf::WIDTH - 1, gf::HEIGHT - 5)].symbol(), "╮");
+        let line = row_text(&buffer, gf::HEIGHT - 4);
         assert!(line.contains("Enter for the card"), "{line}");
-        assert_eq!(buffer[(0, gf::HEIGHT - 5)].symbol(), " ", "the gap row");
-        assert_eq!(buffer[(0, gf::HEIGHT - 6)].symbol(), "╰", "the grid closes");
+        assert_eq!(buffer[(0, gf::HEIGHT - 6)].symbol(), " ", "the gap row");
+        assert_eq!(buffer[(0, gf::HEIGHT - 7)].symbol(), "╰", "the grid closes");
     }
 
     /// The width tiers stay keyed on the terminal's own width: an
@@ -612,10 +628,11 @@ mod tests {
                 let _ = render_buffer(&mut app, width, height);
             }
         }
-        // At three cells a side the list card is whole above the hint bar.
+        // At three cells wide and seven high the list card is whole between
+        // the top line's two rows and the hint bar's.
         let mut app = gf::mail_fixture();
-        let buffer = render_buffer(&mut app, 3, 3);
-        assert_eq!(buffer[(0, 0)].symbol(), "╭");
-        assert_eq!(buffer[(2, 1)].symbol(), "╯");
+        let buffer = render_buffer(&mut app, 3, 7);
+        assert_eq!(buffer[(0, CARDS_TOP)].symbol(), "╭");
+        assert_eq!(buffer[(2, CARDS_TOP + 2)].symbol(), "╯");
     }
 }

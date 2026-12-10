@@ -184,6 +184,23 @@ pub(super) fn focus_style(theme: &Theme) -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
+/// A pill of the cards design (PERSO-429): `text` in `fg` on `fill`, bold
+/// or not, between the caps of [`glyphs::PILL_LEFT`] and
+/// [`glyphs::PILL_RIGHT`] drawn in `fill` on the ground beneath. It takes
+/// two cells more than `text`; `text` carries its own inner spaces.
+pub(super) fn pill(text: String, fill: Color, fg: Color, bold: bool) -> [Span<'static>; 3] {
+    let cap = Style::default().fg(fill);
+    let mut body = Style::default().fg(fg).bg(fill);
+    if bold {
+        body = body.add_modifier(Modifier::BOLD);
+    }
+    [
+        Span::styled(glyphs::PILL_LEFT.rich, cap),
+        Span::styled(text, body),
+        Span::styled(glyphs::PILL_RIGHT.rich, cap),
+    ]
+}
+
 /// The block every pane is drawn in: a card of the cards design (PERSO-429).
 ///
 /// A rounded frame in `border`, or `border_focused` when the pane has the
@@ -202,19 +219,15 @@ pub(super) fn card(
     let theme = super::super::theme::active();
     let name = title.trim();
     let (frame_colour, title) = if focused {
-        let cap = Style::default().fg(theme.border_focused);
-        let pill = Style::default()
-            .fg(theme.ink)
-            .bg(theme.border_focused)
-            .add_modifier(Modifier::BOLD);
-        let line = Line::from(vec![
-            Span::raw(" "),
-            Span::styled(glyphs::PILL_LEFT.rich, cap),
-            Span::styled(format!(" {name} "), pill),
-            Span::styled(glyphs::PILL_RIGHT.rich, cap),
-            Span::raw(" "),
-        ]);
-        (theme.border_focused, line)
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(pill(
+            format!(" {name} "),
+            theme.border_focused,
+            theme.ink,
+            true,
+        ));
+        spans.push(Span::raw(" "));
+        (theme.border_focused, Line::from(spans))
     } else {
         let line = Line::from(vec![
             Span::raw(" "),
