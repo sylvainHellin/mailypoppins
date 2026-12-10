@@ -405,14 +405,15 @@ pub struct GraphDraftVersion {
 }
 
 impl GraphDraftVersion {
-    /// The `changeKey` of a draft still in the folder `drafts_folder`, by
-    /// its id; `None` for an item elsewhere: one removed for good, which
-    /// keeps answering from Recoverable Items/Purges (PERSO-378), or moved to
-    /// Deleted Items. An answer without a folder is read as in Drafts, as a
-    /// 200 was before Graph was seen to keep removed items.
-    pub fn live_in(&self, drafts_folder: &str) -> Option<String> {
+    /// The `changeKey` of an item still in the folder `home` (Drafts for a
+    /// draft, the notes folder for a note), by its id; `None` for an item
+    /// elsewhere: one removed for good, which keeps answering from
+    /// Recoverable Items/Purges (PERSO-378), or moved to Deleted Items. An
+    /// answer without a folder is read as in `home`, as a 200 was before
+    /// Graph was seen to keep removed items.
+    pub fn live_in(&self, home: &str) -> Option<String> {
         match self.parent_folder_id.as_deref() {
-            Some(folder) if folder != drafts_folder => None,
+            Some(folder) if folder != home => None,
             _ => Some(self.change_key.clone()),
         }
     }

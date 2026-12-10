@@ -11,7 +11,7 @@ use log::warn;
 use crate::config::{GraphConfig, ImapConfig};
 use crate::daemon::notes::{self, LeftInDrafts};
 use crate::draft_mirror::folder::header_value;
-use crate::graph::drafts::DraftRemoval;
+use crate::graph::drafts::{DraftRemoval, GraphDraftVersion};
 use crate::imap_client::checked::Checked;
 use crate::imap_client::words::keeping_silence;
 use crate::imap_client::PooledSession;
@@ -376,6 +376,10 @@ pub trait GraphNotesApi {
     /// The MIME of the message `id`, `None` when it is gone.
     fn mime(&mut self, id: &str) -> impl Future<Output = Result<Option<Vec<u8>>>>;
 
+    /// The version the message `id` holds and the folder it sits in, `None`
+    /// when no message has the id.
+    fn version(&mut self, id: &str) -> impl Future<Output = Result<Option<GraphDraftVersion>>>;
+
     /// Remove the message `id` for good; one already gone is no error.
     fn remove(&mut self, id: &str) -> impl Future<Output = Result<()>>;
 
@@ -440,6 +444,10 @@ impl GraphNotesApi for LiveGraphNotes {
 
     async fn mime(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
         self.client().await?.draft_mime(id).await
+    }
+
+    async fn version(&mut self, id: &str) -> Result<Option<GraphDraftVersion>> {
+        self.client().await?.draft_version(id).await
     }
 
     async fn remove(&mut self, id: &str) -> Result<()> {
@@ -551,8 +559,21 @@ impl<A: GraphNotesApi> NotesFolder for GraphNotesFolder<A> {
             .collect())
     }
 
+    /// A message's MIME, `None` when it is gone or no longer in the notes
+    /// folder: one removed for good since the listing keeps answering by its
+    /// id, from Recoverable Items/Purges, so its folder is read after its
+    /// MIME (PERSO-422).
     async fn fetch(&mut self, handle: &str) -> Result<Option<Vec<u8>>> {
-        self.api.mime(handle).await
+        let folder = self.folder()?;
+        let Some(raw) = self.api.mime(handle).await? else {
+            return Ok(None);
+        };
+        let here = self
+            .api
+            .version(handle)
+            .await?
+            .is_some_and(|version| version.live_in(&folder).is_some());
+        Ok(here.then_some(raw))
     }
 
     /// The message an earlier append left in Drafts is moved instead of
@@ -708,7 +729,14 @@ pub mod fake {
         /// Each failed move gives the message a recipient first, as an edit
         /// someone saves in Drafts while the move is under way.
         pub edit_on_failed_move: bool,
+        /// Another session removes for good the message the next MIME read
+        /// names, just before the read: it goes to Recoverable Items/Purges,
+        /// where its id keeps answering with its MIME (PERSO-422).
+        pub purge_before_mime: bool,
     }
+
+    /// Recoverable Items/Purges, where `permanentDelete` leaves a message.
+    pub const PURGES_ID: &str = "purges";
 
     impl GraphItem {
         /// The item as Drafts lists it, its `changeKey` a hash of its MIME,
@@ -806,11 +834,27 @@ pub mod fake {
         }
 
         async fn mime(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
+            if std::mem::take(&mut self.purge_before_mime) {
+                if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+                    item.folder = PURGES_ID.to_string();
+                }
+            }
             Ok(self
                 .items
                 .iter()
                 .find(|item| item.id == id)
                 .map(|item| item.raw.clone()))
+        }
+
+        async fn version(&mut self, id: &str) -> Result<Option<GraphDraftVersion>> {
+            Ok(self
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .map(|item| GraphDraftVersion {
+                    change_key: item.left().change_key,
+                    parent_folder_id: Some(item.folder.clone()),
+                }))
         }
 
         async fn remove(&mut self, id: &str) -> Result<()> {

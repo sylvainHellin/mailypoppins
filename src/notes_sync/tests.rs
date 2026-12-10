@@ -1367,6 +1367,37 @@ fn over_graph_a_folder_created_again_loses_no_note() {
     assert_eq!(folder.api.items.len(), 2);
 }
 
+/// A note's message another session removes for good between the listing
+/// and the read of its MIME is not taken in: its id still answers with the
+/// bytes it had, from Purges, but it is no longer in the notes folder
+/// (PERSO-422).
+#[test]
+fn over_graph_a_note_purged_before_its_read_is_not_taken_in() {
+    use super::folder::fake::FakeGraphNotes;
+    use super::folder::GraphNotesFolder;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mac, home) = (file(&dir, "mac.json"), file(&dir, "home.json"));
+    write(&mac, on_message("a@tum.de"), "from the mac", NOW);
+    write(&home, on_message("b@tum.de"), "from home", NOW);
+    let mut folder = GraphNotesFolder::new(FakeGraphNotes::default(), &mac);
+    let pass = |folder: &mut GraphNotesFolder<FakeGraphNotes>, path: &Path| {
+        block_on(sync_folder(
+            folder,
+            path,
+            "tum",
+            &Drafts::default(),
+            FROM,
+            &mut |_| {},
+        ))
+        .unwrap();
+    };
+    pass(&mut folder, &mac);
+    folder.api.purge_before_mime = true;
+    pass(&mut folder, &home);
+    assert_eq!(texts(&home), ["from home"]);
+}
+
 /// A note's message Graph created but could not move into the notes folder
 /// is removed again, so it does not linger in Drafts, and the pass fails, to
 /// push the version at the next one.
