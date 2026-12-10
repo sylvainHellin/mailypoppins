@@ -227,8 +227,8 @@ export function AccountWizardForm({ preset, init, taken, onCancel, onDone, first
     // `test` and `key` are this render's, the one the end arrived in.
   }, [run, dispatch]);
 
-  // A wizard closed while its sign-in runs cancels it; the device-code
-  // dialog, always mounted, sends `operation_cancel` once the id is known.
+  // A wizard closed while its sign-in runs cancels it; SignInCancel,
+  // mounted with the shell, sends `operation_cancel` once the id is known.
   const runRef = useRef(run);
   runRef.current = run;
   useEffect(

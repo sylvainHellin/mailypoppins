@@ -209,8 +209,8 @@ export function signInOrShow(s: AppState, dispatch: Dispatch<Action>, account: s
 /**
  * Cancel the running sign-in: `operation_cancel` settles it `cancelled`,
  * whose finish ends it and says the provider may still complete it. One
- * whose start has not answered cannot be named yet; the dialog calls this
- * again once it has an id.
+ * whose start has not answered cannot be named yet; SignInCancel
+ * (components/settings) calls this once it has an id.
  */
 export async function cancelSignIn(dispatch: Dispatch<Action>, operationId: string | null): Promise<void> {
   dispatch({ type: "sign_in_cancelling" });

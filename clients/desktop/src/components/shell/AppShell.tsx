@@ -7,6 +7,7 @@ import { PrefixPopup } from "@/components/palette/PrefixPopup";
 import { lazyComponent, lazyOverlay, lazyView, usePreloadWhenIdle } from "@/components/shell/lazy";
 import { TerminalHost, TerminalSlotProvider } from "@/components/compose/TerminalHost";
 import { AgentHost, AgentSlotProvider } from "@/components/notes/AgentPanel";
+import { SignInCancel } from "@/components/settings/SignInCancel";
 import { MENU_ACTIONS, runDialog, useRunAction, type ListGeometry } from "@/app/actions";
 import { useCloseGuard } from "@/app/compose";
 import { useBoot, useDataSync, useVersionInfo } from "@/app/data";
@@ -99,6 +100,7 @@ export function AppShell() {
     <TerminalSlotProvider>
       <AgentSlotProvider>
         <DataSync />
+        <SignInCancel />
         <Screen listGeometry={listGeometry} />
         <TerminalHost />
         <AgentHost />

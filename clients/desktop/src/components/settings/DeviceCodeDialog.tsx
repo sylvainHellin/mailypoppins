@@ -9,7 +9,7 @@ import { Copy, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { openInBrowser } from "@/components/reader/links";
-import { cancelSignIn, deviceCodeOf, type DeviceCode } from "@/app/signin";
+import { deviceCodeOf, type DeviceCode } from "@/app/signin";
 import { useAppState, useDispatch } from "@/app/store";
 import { copyText } from "@/lib/clipboard";
 
@@ -65,16 +65,6 @@ export function DeviceCodeDialog({ open }: { open: boolean }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
-  // Cancel asked before the start answered: sent once the id is known.
-  const operationId = run?.operation_id ?? null;
-  const cancelling = run?.cancelling ?? false;
-  const sentFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!cancelling || !operationId || sentFor.current === operationId) return;
-    sentFor.current = operationId;
-    void cancelSignIn(dispatch, operationId);
-  }, [cancelling, operationId, dispatch]);
-
   // The code arriving, and the end, move the focus to what is next.
   const hasCode = code !== null;
   useEffect(() => {
@@ -85,10 +75,10 @@ export function DeviceCodeDialog({ open }: { open: boolean }) {
     if (open && over) closeRef.current?.focus();
   }, [open, over]);
 
+  // Marked here, sent by SignInCancel once the id is known.
   const cancel = () => {
     if (!run || !running || run.cancelling) return;
-    if (run.operation_id) sentFor.current = run.operation_id;
-    void cancelSignIn(dispatch, run.operation_id);
+    dispatch({ type: "sign_in_cancelling" });
   };
   const close = () => dispatch({ type: "sign_in_closed" });
 
