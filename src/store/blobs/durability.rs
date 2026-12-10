@@ -44,6 +44,7 @@ pub(super) fn register(root: &Path, log: &DurabilityLog) {
 
 /// The hash a temporary blob file at `path` is written for, and the log of
 /// the recording store it belongs to, if any.
+#[cfg(target_os = "linux")]
 fn recorded(path: &Path) -> Option<(DurabilityLog, BlobHash)> {
     let name = path.file_name()?.to_str()?;
     let hash = BlobHash::parse(name.strip_prefix('.')?.split(".tmp.").next()?).ok()?;
@@ -56,6 +57,7 @@ fn recorded(path: &Path) -> Option<(DurabilityLog, BlobHash)> {
 }
 
 /// Note `event` for the temporary blob file at `path`.
+#[cfg(target_os = "linux")]
 fn note(path: &Path, event: fn(BlobHash) -> DurabilityEvent) {
     if let Some((log, hash)) = recorded(path) {
         log.lock().unwrap().push(event(hash));
