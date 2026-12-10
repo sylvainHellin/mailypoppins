@@ -2548,27 +2548,23 @@ impl Method for MessageHandleMethod {
                     )
                     .await
                 }
-                "message.materialise_attachment" => materialise(
-                    &params,
-                    &self.config.accounts(),
-                    &self.handles,
-                    HandleKind::Attachment,
-                    remote_images,
-                ),
-                "message.materialise_html" => materialise(
-                    &params,
-                    &self.config.accounts(),
-                    &self.handles,
-                    HandleKind::Html,
-                    remote_images,
-                ),
-                "message.materialise_markdown" => materialise(
-                    &params,
-                    &self.config.accounts(),
-                    &self.handles,
-                    HandleKind::Markdown,
-                    remote_images,
-                ),
+                // A stored row's rendition reads it from the read pool, whose
+                // wait for a busy pool would hold the runtime's thread.
+                name @ ("message.materialise_attachment"
+                | "message.materialise_html"
+                | "message.materialise_markdown") => {
+                    let kind = match name {
+                        "message.materialise_attachment" => HandleKind::Attachment,
+                        "message.materialise_html" => HandleKind::Html,
+                        _ => HandleKind::Markdown,
+                    };
+                    let accounts = self.config.accounts();
+                    let handles = Arc::clone(&self.handles);
+                    super::read_off_thread(name, move || {
+                        materialise(&params, &accounts, &handles, kind, remote_images)
+                    })
+                    .await
+                }
                 _ => release_handle(&params, &self.handles),
             };
             result.map(Outcome::query).map_err(DomainError::from)
@@ -4959,6 +4955,43 @@ mod tests {
                         bodies,
                     })
                 };
+                method
+                    .call(&pooled::ctx(), params, CancelToken::new())
+                    .await
+                    .map(|_| ())
+            });
+            assert!(ran, "{name} held the runtime's thread while it waited");
+            assert_eq!(
+                answer.map_err(|e| e.code()),
+                Err(-32603),
+                "{name} on a busy pool"
+            );
+        }
+    }
+
+    /// A materialised attachment, HTML or Markdown rendition reads its row
+    /// from the read pool and waits for a busy pool on the blocking pool.
+    #[test]
+    fn a_materialise_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::pooled;
+        let names = [
+            "message.materialise_attachment",
+            "message.materialise_html",
+            "message.materialise_markdown",
+        ];
+        for name in names {
+            let (ran, answer) = pooled::while_busy(|| async move {
+                let (fetcher, _) = super::super::super::server_copies::tests::counting(b"raw");
+                let method = MessageHandleMethod {
+                    spec: MethodSpec::new(name, MethodKind::Query, 1),
+                    config: pooled::config(vec![AccountConfig {
+                        name: "alice".to_string(),
+                        ..Default::default()
+                    }]),
+                    handles: Arc::new(HandleTable::new(std::time::Duration::from_secs(60))),
+                    copies: Arc::new(ServerCopies::new(fetcher)),
+                };
+                let params = json!({"account": "alice", "row_id": 1, "index": 0});
                 method
                     .call(&pooled::ctx(), params, CancelToken::new())
                     .await
