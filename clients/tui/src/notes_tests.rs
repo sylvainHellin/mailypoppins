@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{json, Value};
 
+use mp_core::agent_send::{Outcome, SendError};
 use mp_protocol::events::KIND_NOTE_CHANGED;
 use mp_protocol::note::{Note, NoteState};
 use mp_protocol::state::Bootstrap;
@@ -555,12 +556,17 @@ fn the_notes_list_drops_copies_and_hands_off() {
 }
 
 /// What the hand-off runs, standing in for the terminal: every start is
-/// recorded in the daemon's call log as `launch`, so the log orders it among
-/// the `note.*` calls; with `fails` set the agent does not start.
+/// recorded in the daemon's call log as `launch`, every send to the running
+/// agent as `send`, so the log orders them among the `note.*` calls; with
+/// `fails` set the agent does not start, and `sends` is what each send
+/// answers.
 struct Launcher {
     calls: Calls,
     fails: Option<String>,
     copied: Vec<String>,
+    env: crate::agent_launch::Env,
+    space: Option<String>,
+    sends: std::collections::VecDeque<Result<Outcome, SendError>>,
 }
 
 impl Launcher {
@@ -569,17 +575,54 @@ impl Launcher {
             calls: Arc::clone(&daemon.calls),
             fails: fails.map(str::to_string),
             copied: Vec::new(),
+            env: crate::agent_launch::Env::default(),
+            space: None,
+            sends: Default::default(),
+        }
+    }
+
+    /// The TUI in a pane of the Herdr app space `sp7`, the agent's sends
+    /// answering `sends` in turn.
+    fn in_herdr_app(daemon: &Daemon, sends: Vec<Result<Outcome, SendError>>) -> Self {
+        Launcher {
+            env: crate::agent_launch::Env {
+                herdr_app: true,
+                ..Default::default()
+            },
+            space: Some("sp7".to_string()),
+            sends: sends.into(),
+            ..Launcher::new(daemon, None)
         }
     }
 }
 
 impl crate::actions::Launcher for Launcher {
     fn env(&self) -> crate::agent_launch::Env {
-        crate::agent_launch::Env::default()
+        self.env
     }
 
     fn space(&mut self) -> Option<String> {
-        None
+        self.space.clone()
+    }
+
+    fn send(
+        &mut self,
+        place: crate::agent_launch::Place,
+        space: Option<&str>,
+        agent: crate::actions::AgentSend<'_>,
+    ) -> Result<Outcome, SendError> {
+        self.calls.lock().unwrap().push((
+            "send".to_string(),
+            json!({
+                "place": place.word(),
+                "space": space,
+                "program": agent.command.first(),
+                "batch": agent.batch.file_name().map(|n| n.to_string_lossy().into_owned()),
+            }),
+        ));
+        self.sends
+            .pop_front()
+            .expect("an answer scripted for the send")
     }
 
     fn copy(&mut self, text: &str) -> crate::clipboard::CopyOutcome {
@@ -596,7 +639,8 @@ impl crate::actions::Launcher for Launcher {
     ) -> anyhow::Result<Result<(), String>> {
         let argv = match launch {
             crate::agent_launch::Launch::Run(argv) => argv,
-            other => panic!("tmux runs one program, not {other:?}"),
+            crate::agent_launch::Launch::HerdrApp { argv, .. } => argv,
+            other => panic!("a test launches tmux or the Herdr app, not {other:?}"),
         };
         self.calls
             .lock()
@@ -619,7 +663,7 @@ fn calls_and_launches(daemon: &Daemon) -> Vec<String> {
         .lock()
         .unwrap()
         .iter()
-        .filter(|(m, _)| m.starts_with("note.") || m == "launch")
+        .filter(|(m, _)| m.starts_with("note.") || m == "launch" || m == "send")
         .map(|(m, _)| m.clone())
         .collect()
 }
@@ -688,6 +732,111 @@ fn x_marks_the_exported_notes_handed_off_only_once_the_agent_started() {
     assert_eq!(
         app.status_message.as_deref(),
         Some("Copied the prompt for 2 notes; open_in = clipboard starts no agent")
+    );
+}
+
+/// In the Herdr app, `x` sends the open notes to the running agent: each
+/// outcome that reaches it marks exactly the exported notes handed off and
+/// says what happened; nothing is launched beside it.
+#[test]
+fn x_in_the_herdr_app_sends_to_the_running_agent() {
+    let _data = mp_core::config::test_env::TestDataDir::new();
+    let (mut app, daemon, _cwd) = handing_off(mp_core::config::AgentOpenIn::Auto);
+    for (outcome, said) in [
+        (Outcome::Sent, "Sent 2 notes to the agent"),
+        (
+            Outcome::Queued,
+            "Queued 2 notes for the agent after its turn",
+        ),
+        (Outcome::Started, "Started the agent on 2 notes"),
+        (
+            Outcome::Steered,
+            "Sent 2 notes into the agent's current turn",
+        ),
+    ] {
+        daemon.calls.lock().unwrap().clear();
+        let mut launcher = Launcher::in_herdr_app(&daemon, vec![Ok(outcome)]);
+        crate::actions::hand_off_with(&mut app, &mut launcher).expect("no terminal error");
+        assert_eq!(
+            calls_and_launches(&daemon),
+            ["note.export", "send", "note.handoff"],
+            "{outcome:?}"
+        );
+        let log = daemon.calls.lock().unwrap().clone();
+        let sent = &log.iter().find(|(m, _)| m == "send").expect("a send").1;
+        assert_eq!(sent["place"], "the Herdr app", "{sent}");
+        assert_eq!(sent["space"], "sp7", "{sent}");
+        assert_eq!(sent["program"], "pi", "{sent}");
+        assert!(
+            sent["batch"]
+                .as_str()
+                .is_some_and(|b| b.starts_with("batch-")),
+            "{sent}"
+        );
+        assert_eq!(
+            log.last().cloned(),
+            Some(("note.handoff".to_string(), json!({"ids": ["n1", "n3"]})))
+        );
+        assert_eq!(app.status_message.as_deref(), Some(said), "{outcome:?}");
+    }
+}
+
+/// An agent waiting on a dialog, or a failed send, marks nothing and says
+/// why; the notes stay open and no other agent starts.
+#[test]
+fn x_to_an_agent_that_cannot_take_the_notes_marks_nothing() {
+    let _data = mp_core::config::test_env::TestDataDir::new();
+    let (mut app, daemon, _cwd) = handing_off(mp_core::config::AgentOpenIn::Auto);
+    let blocked = SendError::Blocked {
+        terminal: "email".to_string(),
+    };
+    let mut launcher = Launcher::in_herdr_app(&daemon, vec![Err(blocked)]);
+    crate::actions::hand_off_with(&mut app, &mut launcher).expect("no terminal error");
+    assert_eq!(calls_and_launches(&daemon), ["note.export", "send"]);
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some(
+            "Cannot send the notes: the agent in `email` is waiting for an answer; \
+             answer it, then send again; the notes stay open"
+        )
+    );
+
+    daemon.calls.lock().unwrap().clear();
+    let failed = SendError::Hc("hc send exited 11: finished".to_string());
+    let mut launcher = Launcher::in_herdr_app(&daemon, vec![Err(failed)]);
+    crate::actions::hand_off_with(&mut app, &mut launcher).expect("no terminal error");
+    assert_eq!(calls_and_launches(&daemon), ["note.export", "send"]);
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Cannot send the notes: hc send exited 11: finished; the notes stay open")
+    );
+}
+
+/// A Herdr TUI pane routes too; a harness the routing does not take (or no
+/// `hc`) falls back to a new agent where `open_in` puts it, as before.
+#[test]
+fn x_in_a_herdr_pane_routes_and_an_unroutable_agent_starts_anew() {
+    let _data = mp_core::config::test_env::TestDataDir::new();
+    let (mut app, daemon, _cwd) = handing_off(mp_core::config::AgentOpenIn::Herdr);
+    let mut launcher = Launcher::new(&daemon, None);
+    launcher.sends.push_back(Ok(Outcome::Sent));
+    crate::actions::hand_off_with(&mut app, &mut launcher).expect("no terminal error");
+    let log = daemon.calls.lock().unwrap().clone();
+    let sent = &log.iter().find(|(m, _)| m == "send").expect("a send").1;
+    assert_eq!(sent["place"], "a Herdr pane", "{sent}");
+    assert_eq!(sent["space"], Value::Null, "{sent}");
+
+    daemon.calls.lock().unwrap().clear();
+    app.global_config.agent.open_in = mp_core::config::AgentOpenIn::Auto;
+    let mut launcher = Launcher::in_herdr_app(&daemon, vec![Ok(Outcome::NotRoutable)]);
+    crate::actions::hand_off_with(&mut app, &mut launcher).expect("no terminal error");
+    assert_eq!(
+        calls_and_launches(&daemon),
+        ["note.export", "send", "launch", "note.handoff"]
+    );
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Handed 2 notes to the agent in the Herdr app")
     );
 }
 
@@ -762,5 +911,8 @@ fn the_keys_are_in_the_help() {
     assert!(find("MESSAGE (list, headers, body)", "n").is_some());
     assert!(find("GLOBAL", "N").is_some());
     assert!(find("EMAIL LIST", "fN").is_some());
-    assert!(find("NOTES", "x").is_some());
+    assert_eq!(
+        find("NOTES", "x"),
+        Some("Send the open notes to the agent ([agent] open_in)")
+    );
 }

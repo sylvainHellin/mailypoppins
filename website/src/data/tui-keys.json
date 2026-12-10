@@ -130,7 +130,7 @@
       { "key": "d", "action": "Drop the note" },
       { "key": "D", "action": "Clear every done note" },
       { "key": "y", "action": "Copy the batch prompt of the open notes" },
-      { "key": "x", "action": "Hand the open notes to the agent ([agent] open_in)" },
+      { "key": "x", "action": "Send the open notes to the agent ([agent] open_in)" },
       { "key": "Esc / q", "action": "Close the list" }
     ]
   },

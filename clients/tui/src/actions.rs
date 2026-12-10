@@ -2569,15 +2569,19 @@ fn copy_notes_export(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io:
     }
 }
 
-/// `x` in the notes list: the open notes to the coding agent `[agent]`
-/// names, opened where `open_in` says (`agent_launch`).
+/// `x` in the notes list: send the open notes to the coding agent `[agent]`
+/// names. Where `open_in` reaches hc (the Herdr app, a Herdr pane) they go
+/// to the agent running in the hc terminal `email`, queued, sent or steered
+/// into its turn, or one started there (`agent_send`); every other place, and
+/// a harness the routing does not take, opens a new agent (`agent_launch`).
 ///
 /// `note.export` renders the prompt first and changes nothing; the batch
-/// file is written and the agent started; only then does `note.handoff` mark
-/// the notes it exported handed off, so a launch that failed leaves every
-/// note open and says why. In this terminal the agent is spawned with the TUI
-/// suspended, as for `$EDITOR`, and the notes are marked once the spawn went
-/// through, before the agent is waited for. `open_in = "clipboard"` starts
+/// file is written and the agent given it; only then does `note.handoff`
+/// mark the notes it exported handed off, so a send or launch that failed
+/// leaves every note open and says why. In this terminal the agent is
+/// spawned with the TUI suspended, as for `$EDITOR`, and the notes are
+/// marked once the spawn went through, before the agent is waited for.
+/// `open_in = "clipboard"` starts
 /// no agent: it copies the prompt and marks nothing, as the desktop does.
 fn hand_off_notes(
     app: &mut App,
@@ -2607,6 +2611,28 @@ pub(crate) trait Launcher {
         space: Option<&str>,
         started: &mut dyn FnMut(&mut App),
     ) -> Result<std::result::Result<(), String>>;
+    /// Give the batch to the running agent through hc
+    /// ([`agent_launch::send_to_agent`](super::agent_launch::send_to_agent)),
+    /// a new one opened in `place` (`space` the app's space) when none runs.
+    fn send(
+        &mut self,
+        place: super::agent_launch::Place,
+        space: Option<&str>,
+        agent: AgentSend<'_>,
+    ) -> std::result::Result<mp_core::agent_send::Outcome, mp_core::agent_send::SendError>;
+}
+
+/// The agent a send goes to and the batch it gets.
+pub(crate) struct AgentSend<'a> {
+    /// The harness command from `[agent]`, `{batch}` and `{date}` not yet
+    /// substituted.
+    pub command: &'a [String],
+    /// The batch file the notes were written to.
+    pub batch: &'a std::path::Path,
+    /// Today, `YYYY-MM-DD`.
+    pub date: &'a str,
+    /// The directory a new agent starts in.
+    pub cwd: &'a std::path::Path,
 }
 
 /// The launcher of the running TUI, on its terminal.
@@ -2678,10 +2704,26 @@ impl Launcher for TerminalLauncher<'_> {
         }
         Ok(ran)
     }
+
+    fn send(
+        &mut self,
+        place: super::agent_launch::Place,
+        space: Option<&str>,
+        agent: AgentSend<'_>,
+    ) -> std::result::Result<mp_core::agent_send::Outcome, mp_core::agent_send::SendError> {
+        super::agent_launch::send_to_agent(
+            place,
+            space,
+            agent.command,
+            agent.batch,
+            agent.date,
+            agent.cwd,
+        )
+    }
 }
 
-/// [`hand_off_notes`] through `launcher`: `note.export`, the launch, then
-/// `note.handoff` on the exported ids once the agent started.
+/// [`hand_off_notes`] through `launcher`: `note.export`, the send or the
+/// launch, then `note.handoff` on the exported ids once the agent has them.
 pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Result<()> {
     use super::agent_launch::{self as launch, Place};
     let export = match note_export(app, mp_protocol::note::METHOD_NOTE_EXPORT, None) {
@@ -2749,23 +2791,56 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
             return Ok(());
         }
     };
+    let count = export.ids.len();
+    if launch::routes(place) {
+        use mp_core::agent_send::Outcome;
+        let sent = launcher.send(
+            place,
+            space.as_deref(),
+            AgentSend {
+                command: &command,
+                batch: &batch,
+                date: &date,
+                cwd: &cwd,
+            },
+        );
+        let done = match sent {
+            Ok(Outcome::Sent) => Some(format!("Sent {count} notes to the agent")),
+            Ok(Outcome::Queued) => {
+                Some(format!("Queued {count} notes for the agent after its turn"))
+            }
+            Ok(Outcome::Started) => Some(format!("Started the agent on {count} notes")),
+            Ok(Outcome::Steered) => {
+                Some(format!("Sent {count} notes into the agent's current turn"))
+            }
+            // Not pi, or no hc here: a new agent, as in every other place.
+            Ok(Outcome::NotRoutable) => None,
+            Err(e) => {
+                app.set_status_level(
+                    format!("Cannot send the notes: {e}; the notes stay open"),
+                    StatusLevel::Error,
+                );
+                return Ok(());
+            }
+        };
+        if let Some(done) = done {
+            mark_handed_off(app, &export.ids, done);
+            return Ok(());
+        }
+    }
     let argv = launch::agent_argv(&command, &batch, &date);
     let plan = launch::plan(place, argv, &cwd, &agent.harness, &export.text, &date);
-    let mut started = |app: &mut App| mark_handed_off(app, &export.ids, place);
+    let done = format!("Handed {count} notes to the agent in {}", place.word());
+    let mut started = |app: &mut App| mark_handed_off(app, &export.ids, done.clone());
     if let Err(e) = launcher.start(app, plan, space.as_deref(), &mut started)? {
         failed(app, e);
     }
     Ok(())
 }
 
-/// `note.handoff` on the notes a launch gave the agent, and the status line
-/// that says where it went.
-fn mark_handed_off(app: &mut App, ids: &[String], place: super::agent_launch::Place) {
-    let done = format!(
-        "Handed {} notes to the agent in {}",
-        ids.len(),
-        place.word()
-    );
+/// `note.handoff` on the notes the agent got, then `done`, the status line
+/// that says how they reached it.
+fn mark_handed_off(app: &mut App, ids: &[String], done: String) {
     match note_export(app, mp_protocol::note::METHOD_NOTE_HANDOFF, Some(ids)) {
         Ok(_) => app.set_status_level(done, StatusLevel::Success),
         Err(e) => app.set_status_level(

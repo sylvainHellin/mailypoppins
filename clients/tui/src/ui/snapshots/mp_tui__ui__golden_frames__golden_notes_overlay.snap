@@ -28,7 +28,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 22 |││          │Reply: Yes for Tuesday, ask for the agenda                                                    │          ││
 23 |││          │Result: Drafted a reply: mp://work/drafts/d-tuesday                                           │          ││
 24 |││          │                                                                                              │          ││
-25 |││          │j/k nav  Enter open  a new  e edit  d drop  D clear done  y copy  x hand off 2 open  Esc close│          ││
+25 |││          │j/k nav  Enter open  a new  e edit  d drop  D clear done  y copy  x send 2 to agent  Esc close│          ││
 26 |││          ╰──────────────────────────────────────────────────────────────────────────────────────────────╯          ││
 27 |││                                       ││                                                                           ││
 28 |││                                       ││                                                                           ││
@@ -41,7 +41,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 35 |││                                       ││                                                                           ││
 36 |││                                       ││                                                                           ││
 37 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-38 |│  NOTES   j/k Navigate  Enter Open  x Hand off  Esc / q Close                                                         │
+38 |│  NOTES   j/k Navigate  Enter Open  x Send to agent  Esc / q Close                                                    │
 39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 02 |bold@43..50
@@ -56,4 +56,4 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 13 |bold@43..54
 15 |bold@13..32 bold@97..107
 18 |bg:surface@15..93
-38 |bold@2..9 bold@11..14 bold@25..30 bold@37..38 bold@49..56
+38 |bold@2..9 bold@11..14 bold@25..30 bold@37..38 bold@54..61

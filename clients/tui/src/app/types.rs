@@ -2423,11 +2423,13 @@ pub enum Action {
     /// `y` in the notes list (PERSO-315): the batch prompt for every open
     /// note, as `note.export` renders it, to the clipboard; no state moves.
     CopyNotesExport,
-    /// `x` in the notes list (PERSO-315): the open notes to the coding agent.
-    /// `note.export` renders the batch prompt, the launcher writes it to the
-    /// batch file and starts the agent as `[agent] open_in` says, and only a
-    /// launch that went through marks the notes handed off with
-    /// `note.handoff` on the ids it exported. `open_in = "terminal"` hands
+    /// `x` in the notes list (PERSO-315, PERSO-428): send the open notes to
+    /// the coding agent. `note.export` renders the batch prompt, the launcher
+    /// writes it to the batch file and gives it to the agent running in the
+    /// hc terminal `email` where `[agent] open_in` reaches hc, else starts a
+    /// new agent as `open_in` says; only a send or launch that went through
+    /// marks the notes handed off with `note.handoff` on the ids it
+    /// exported. `open_in = "terminal"` hands
     /// the terminal to the agent until it exits; `open_in = "clipboard"`
     /// starts none, so it copies the prompt and marks nothing.
     HandOffNotes,
@@ -2948,8 +2950,8 @@ pub enum Overlay {
     BlockSender(BlockChooser),
     /// The blocked senders, to unblock one (`sb`, PERSO-261).
     BlockedSenders(BlockedSendersOverlay),
-    /// The notes of every account, to edit, drop, copy or hand off to the
-    /// coding agent (`N`, PERSO-315).
+    /// The notes of every account, to edit, drop, copy or send to the coding
+    /// agent (`N`, PERSO-315).
     Notes(Box<super::NotesOverlay>),
     /// RSVP overlay for a received invite (`V`, #0029).
     Rsvp(RsvpOverlay),

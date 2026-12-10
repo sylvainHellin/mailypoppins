@@ -334,8 +334,8 @@ pub enum KeyAction {
     /// `n`: the note prompt on the cursor row or the selection (PERSO-315):
     /// a preset letter, Space for free text, a line of text, Enter.
     NoteMessage,
-    /// `N`: the notes of every account, to edit, drop, copy or hand off to
-    /// the coding agent (PERSO-315).
+    /// `N`: the notes of every account, to edit, drop, copy or send to the
+    /// coding agent (PERSO-315).
     OpenNotes,
     /// Advance the list cursor to the next / previous message from any reading
     /// pane (`J`/`K`, `gj`/`gk`), so triage does not need a focus hop (#0092).
@@ -1669,10 +1669,10 @@ pub static KEYMAP: &[KeyBinding] = &[
         manual(
             "x",
             KeyCtx::Notes,
-            "Hand the open notes to the agent ([agent] open_in)",
+            "Send the open notes to the agent ([agent] open_in)",
             true,
         ),
-        "Hand off",
+        "Send to agent",
     ),
     short(
         manual("Esc / q", KeyCtx::Notes, "Close the list", true),

@@ -441,7 +441,7 @@
       },
       {
         "key": "x",
-        "action": "Hand the open notes to the agent ([agent] open_in)"
+        "action": "Send the open notes to the agent ([agent] open_in)"
       },
       {
         "key": "Esc / q",

@@ -189,17 +189,7 @@ pub fn plan(
             cwd: cwd.to_path_buf(),
         },
         Place::Herdr => Launch::Herdr {
-            split: words(&[
-                "herdr",
-                "pane",
-                "split",
-                "--current",
-                "--direction",
-                "right",
-                "--cwd",
-                &cwd_text,
-                "--focus",
-            ]),
+            split: herdr_split(cwd),
             line: shell_line(&argv),
         },
         Place::Tmux => {
@@ -238,6 +228,87 @@ pub fn plan(
         },
         Place::Clipboard => Launch::Clipboard,
     }
+}
+
+/// `herdr pane split`, a Herdr TUI pane right of the TUI's, started in `cwd`
+/// and focused.
+pub fn herdr_split(cwd: &Path) -> Vec<String> {
+    let cwd = cwd.display().to_string();
+    [
+        "herdr",
+        "pane",
+        "split",
+        "--current",
+        "--direction",
+        "right",
+        "--cwd",
+        &cwd,
+        "--focus",
+    ]
+    .iter()
+    .map(|w| w.to_string())
+    .collect()
+}
+
+/// Whether `x` in `place` goes to the running agent through hc
+/// ([`send_to_agent`]): the Herdr app and a Herdr pane; every other place
+/// starts a new agent on each press.
+pub fn routes(place: Place) -> bool {
+    matches!(place, Place::HerdrApp | Place::Herdr)
+}
+
+/// Give the batch to the agent in the hc terminal
+/// [`AGENT_TERMINAL`](mp_core::agent_send::AGENT_TERMINAL) through the
+/// shared routing (PERSO-428), a new one opened where `place` opens agents
+/// today: a pane split right of the TUI's in the Herdr app showing `space`,
+/// else, where this machine has no app, a tab of `space`; a Herdr TUI pane
+/// split right of the TUI's.
+pub fn send_to_agent(
+    place: Place,
+    space: Option<&str>,
+    command: &[String],
+    batch: &Path,
+    date: &str,
+    cwd: &Path,
+) -> Result<mp_core::agent_send::Outcome, mp_core::agent_send::SendError> {
+    use mp_core::agent_send::{self as send, Placement, Request};
+    let terminal = send::AGENT_TERMINAL;
+    let mut open = |pane: &[String]| -> Result<(), String> {
+        if place == Place::Herdr {
+            return run_in_herdr(&herdr_split(cwd), &shell_line(pane));
+        }
+        let space = space.ok_or("no Herdr app space shows this terminal")?;
+        match run(&herdr_app_split(pane, cwd)) {
+            Ok(_) => Ok(()),
+            // No app here (the home server): a new tab of the space, the
+            // agent started detached under its name, as `hc_tab` does.
+            Err(failure) if no_app_here(&failure) => {
+                let path = std::env::var("PATH").unwrap_or_default();
+                let tab = tab_id(random_bytes());
+                let argv = send::agent_argv(command, batch, date);
+                let mut hc = vec!["hc".to_string()];
+                hc.extend(send::start_args(
+                    terminal,
+                    cwd,
+                    &argv,
+                    Some((space, &tab, &path)),
+                ));
+                run_to_end(&hc).map(|_| ())
+            }
+            Err(failure) => Err(failure.message),
+        }
+    };
+    send::send(
+        &mut send::ProcessHc,
+        Request {
+            terminal,
+            command,
+            batch,
+            date,
+            cwd,
+            placement: Placement::Pane(&mut open),
+        },
+    )
 }
 
 /// `herdr-app do pane.split`, which splits the app's focused pane, the TUI's

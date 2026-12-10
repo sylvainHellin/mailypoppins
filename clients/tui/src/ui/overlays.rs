@@ -1121,7 +1121,7 @@ pub(super) fn render_notes(overlay: &NotesOverlay, frame: &mut Frame, area: Rect
                 truncate(
                     &format!(
                         "j/k nav  Enter open  a new  e edit  d drop  D clear done  y copy  \
-                         x hand off {} open  Esc close",
+                         x send {} to agent  Esc close",
                         overlay.open_count()
                     ),
                     width,
