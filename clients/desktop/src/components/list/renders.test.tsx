@@ -93,6 +93,14 @@ describe.each(MODES)("a cursor move in the $mode list", (mode) => {
     }
   });
 
+  it("renders nothing of the list's header: its title, filter field and buttons", async () => {
+    const { user } = await onTheList(mode);
+    const r = await oneMove(user);
+    for (const name of ["ListHeader", "Input", "Search", "Server", "StickyNote", "SlidersHorizontal"]) {
+      expect([name, r.count(name)]).toEqual([name, 0]);
+    }
+  });
+
   it("renders neither the list nor its rows when only an operation's progress changes", async () => {
     await onTheList(mode);
     const stop = countRenders();
