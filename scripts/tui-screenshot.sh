@@ -9,6 +9,7 @@
 #
 # For a picture of a change to the TUI's look, written to another file:
 # MP_TUI_SCREENSHOT_COLS sets the width in columns (the website's is 190),
+# MP_TUI_SCREENSHOT_ROWS the height in rows (the website's is 50),
 # MP_TUI_SCREENSHOT_FRAME another frame than the mail view (contacts,
 # calendar, calendar-week, or leader and contacts-leader for the mail and
 # the contacts view with the g leader pending).

@@ -133,13 +133,29 @@ fn scope_banner(app: &App) -> Option<String> {
     }
 }
 
-/// Draw the pane holding the cursor as the focused card, the re-login banner
-/// on its first row and the jump-to-date prompt on its last, and answer the
-/// area left between. The event card and the strip beside it stay unfocused.
-fn pane(app: &App, frame: &mut Frame, area: Rect, title: &str) -> Rect {
-    let block = card(title, true, None);
+/// Draw the pane holding the cursor as the focused card, `name` in its pill
+/// and `days` after it in muted text while both fit the top border, the
+/// re-login banner on its first row and the jump-to-date prompt on its last,
+/// and answer the area left between. The event card and the strip beside it
+/// stay unfocused.
+fn pane(app: &App, frame: &mut Frame, area: Rect, name: &str, days: &str) -> Rect {
+    let block = card(name, true, None);
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
+    // `card` writes ` ( name ) ` after the corner and takes no text after
+    // its pill; a second ratatui title would leave a cell of frame line
+    // between, so `days` and its closing space go straight after it.
+    let x = area.x as usize + 1 + display_width(name) + 6;
+    let room = (area.right() as usize).saturating_sub(x + 1);
+    let text = format!("{days} ");
+    if !days.is_empty() && area.height > 0 && display_width(&text) <= room {
+        frame.buffer_mut().set_string(
+            x as u16,
+            area.y,
+            text,
+            Style::default().fg(theme::active().text_muted),
+        );
+    }
     if inner.height == 0 {
         return inner;
     }
@@ -248,6 +264,42 @@ fn day_heading(day: NaiveDate, today: NaiveDate) -> String {
     heading
 }
 
+/// A date of a card title, lower case: `4`, `4 aug` with `month`, then the
+/// year when it is not `today`'s.
+fn title_date(day: NaiveDate, today: NaiveDate, month: bool) -> String {
+    let mut text = day.day().to_string();
+    if month {
+        text.push(' ');
+        text.push_str(&day.format("%b").to_string().to_lowercase());
+    }
+    if day.year() != today.year() {
+        text.push_str(&format!(" {}", day.year()));
+    }
+    text
+}
+
+/// The days a card shows, after its pill: `3 to 9 aug`, the first month
+/// named only when the range crosses one, `31 aug to 6 sep`; one day reads
+/// `tue 4 aug`, marked `· today` when it is.
+fn title_days(first: NaiveDate, last: NaiveDate, today: NaiveDate) -> String {
+    if first == last {
+        let weekday = first.format("%a").to_string().to_lowercase();
+        let mut text = format!("{weekday} {}", title_date(first, today, true));
+        if first == today {
+            text.push_str(" \u{b7} today");
+        }
+        return text;
+    }
+    let crosses = (first.year(), first.month()) != (last.year(), last.month());
+    let start = if first.year() == last.year() {
+        // The year, if any, goes once, after the last day.
+        title_date(first, first, crosses)
+    } else {
+        title_date(first, today, true)
+    };
+    format!("{start} to {}", title_date(last, today, true))
+}
+
 /// Write `text` at (`x`, `y`) clipped to `width` cells, then fill the rest
 /// of the width with `style`.
 fn put(frame: &mut Frame, x: u16, y: u16, width: u16, text: &str, style: Style) {
@@ -266,25 +318,8 @@ fn put(frame: &mut Frame, x: u16, y: u16, width: u16, text: &str, style: Style) 
 fn render_agenda(app: &App, frame: &mut Frame, area: Rect) {
     let cv = &app.calendar_view;
     let (first, last) = cv.layout.days(cv.anchor);
-    // The longest title that fits the border, down to the bare word.
-    let room = area.width.saturating_sub(4) as usize;
-    let title = [
-        format!(
-            " Agenda: {} to {} ",
-            first.format("%a %d %b"),
-            last.format("%a %d %b")
-        ),
-        format!(
-            " Agenda: {} to {} ",
-            first.format("%d %b"),
-            last.format("%d %b")
-        ),
-        " Agenda ".to_string(),
-    ]
-    .into_iter()
-    .find(|title| display_width(title) <= room)
-    .unwrap_or_default();
-    let inner = pane(app, frame, area, &title);
+    let days = title_days(first, last, cv.today);
+    let inner = pane(app, frame, area, "agenda", &days);
     if inner.height == 0 {
         return;
     }
@@ -1022,18 +1057,13 @@ fn band_rows(count: usize) -> usize {
 // The day grid
 // ---------------------------------------------------------------------------
 
-/// The day grid of the anchor day, or of `day` when the week grid falls back
-/// to it, titled `title` then.
+/// The day grid of the anchor day under a `day` pill, or of `day` under the
+/// pill `name` when the week grid falls back to it.
 fn render_day(app: &App, frame: &mut Frame, area: Rect, fallback: Option<(NaiveDate, String)>) {
     let cv = &app.calendar_view;
-    let (day, title) = match fallback {
-        Some(fallback) => fallback,
-        None => (
-            cv.anchor,
-            format!(" Day: {} ", day_heading(cv.anchor, cv.today)),
-        ),
-    };
-    let inner = pane(app, frame, area, &title);
+    let (day, name) = fallback.unwrap_or_else(|| (cv.anchor, "day".to_string()));
+    let days = title_days(day, day, cv.today);
+    let inner = pane(app, frame, area, &name, &days);
     if inner.height == 0 {
         return;
     }
@@ -1061,11 +1091,10 @@ fn render_week(app: &App, frame: &mut Frame, area: Rect) {
             .selected_calendar_entry()
             .map(|entry| entry.day)
             .unwrap_or(cv.anchor);
-        let title = format!(" Week {week}: {} ", day_heading(day, cv.today));
-        return render_day(app, frame, area, Some((day, title)));
+        return render_day(app, frame, area, Some((day, format!("week {week}"))));
     }
-    let title = format!(" Week {week}: {monday} to {sunday} ");
-    let inner = pane(app, frame, area, &title);
+    let days = title_days(monday, sunday, cv.today);
+    let inner = pane(app, frame, area, &format!("week {week}"), &days);
     if inner.height == 0 {
         return;
     }
@@ -1123,7 +1152,7 @@ fn render_selected_strip(app: &App, frame: &mut Frame, area: Rect) {
             Style::default().fg(calendar_colour(app, event)),
         ),
         Span::styled(
-            format!("{}  ", entry.day.format("%a %d")),
+            format!("{} {}  ", entry.day.format("%a"), entry.day.day()),
             Style::default().fg(t.text),
         ),
         Span::styled(format!("{time}  "), Style::default().fg(t.text_muted)),
@@ -1574,5 +1603,101 @@ mod tests {
         // A timed block is tinted, apart from the ground.
         let jour = find(&buf, "Baustellen").unwrap_or_else(|| panic!("no handover:\n{dump}"));
         assert_ne!(buf[(jour.0, jour.1 + 1)].bg, t.bg, "tinted block\n{dump}");
+    }
+
+    fn dump(buf: &Buffer) -> String {
+        (0..buf.area.height)
+            .map(|y| row(buf, y).concat())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The card title of the calendar in `layout` at `anchor`, 160x44: the
+    /// text in the focus pill and the muted text after it, on the card's
+    /// top border.
+    fn card_title(layout: CalendarLayout, anchor: &str) -> (String, String) {
+        let mut app = calendar_fixture();
+        app.calendar_view.layout = layout;
+        app.calendar_view.anchor = anchor.parse().unwrap();
+        app.recompute_calendar_entries(None);
+        let buf = render_buffer(&mut app, 160, 44);
+        let t = theme::active();
+        let y = (0..buf.area.height)
+            .find(|&y| buf[(0, y)].symbol() == "\u{256d}")
+            .unwrap_or_else(|| panic!("no card:\n{}", dump(&buf)));
+        let cells: Vec<_> = (1..buf.area.width - 1).map(|x| &buf[(x, y)]).collect();
+        let pill: String = cells
+            .iter()
+            .filter(|c| c.bg == t.border_focused)
+            .map(|c| c.symbol())
+            .collect();
+        let after: String = cells
+            .iter()
+            .skip_while(|c| c.bg != t.border_focused)
+            .skip_while(|c| c.bg == t.border_focused)
+            .take_while(|c| c.symbol() != "\u{2500}")
+            .filter(|c| c.fg == t.text_muted)
+            .map(|c| c.symbol())
+            .collect();
+        let after = after.trim().to_string();
+        if !after.is_empty() {
+            // One space after the pill and one before the line resumes.
+            let line = row(&buf, y).concat();
+            let want = format!("{} {after} \u{2500}", glyphs::PILL_RIGHT.rich);
+            assert!(line.contains(&want), "{line}");
+        }
+        (pill.trim().to_string(), after)
+    }
+
+    /// The week card names the week in its pill and the days beside it in
+    /// muted text, lower case, the month once unless the week crosses one,
+    /// the year only when it is not the current one.
+    #[test]
+    fn the_week_card_title_is_a_week_pill_then_its_days() {
+        let week = CalendarLayout::Week;
+        assert_eq!(
+            card_title(week, "2026-08-04"),
+            ("week 32".into(), "3 to 9 aug".into())
+        );
+        assert_eq!(
+            card_title(week, "2026-09-01"),
+            ("week 36".into(), "31 aug to 6 sep".into())
+        );
+        assert_eq!(
+            card_title(week, "2025-08-05"),
+            ("week 32".into(), "4 to 10 aug 2025".into())
+        );
+        assert_eq!(
+            card_title(week, "2027-01-01"),
+            ("week 53".into(), "28 dec to 3 jan 2027".into())
+        );
+    }
+
+    /// The day card names its day beside a `day` pill, marked when it is
+    /// today; the agenda gives its days beside an `agenda` pill.
+    #[test]
+    fn the_day_and_agenda_card_titles_follow_the_week_form() {
+        assert_eq!(
+            card_title(CalendarLayout::Day, "2026-08-04"),
+            ("day".into(), "tue 4 aug · today".into())
+        );
+        assert_eq!(
+            card_title(CalendarLayout::Day, "2026-08-05"),
+            ("day".into(), "wed 5 aug".into())
+        );
+        assert_eq!(
+            card_title(CalendarLayout::Agenda, "2026-08-04"),
+            ("agenda".into(), "4 to 18 aug".into())
+        );
+    }
+
+    /// The event strip writes the day as the grid header does: `Mon 3`.
+    #[test]
+    fn the_event_strip_writes_the_day_as_the_grid_header() {
+        let mut app = super::super::golden_frames::calendar_week_app();
+        let buf = render_buffer(&mut app, 160, 44);
+        let text = dump(&buf);
+        assert!(text.contains("Mon 3  09:00"), "{text}");
+        assert!(!text.contains("Mon 03"), "{text}");
     }
 }

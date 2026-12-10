@@ -1,11 +1,12 @@
 ---
 source: clients/tui/src/ui/golden_frames.rs
+assertion_line: 1590
 expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 ---
 == text 160x44 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                                   2 
 01 |
-02 |╭  Week 32: 2026-08-03 to 2026-08-09  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+02 |╭  week 32  3 to 9 aug ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 03 |│                                                                                                                                                              │
 04 |│      │ Mon 3            │ Tue 4 today                        │ Wed 5            │ Thu 6            │ Fri 7            │ Sat 8            │ Sun 9             │
 05 |│ all  │                  │                                    │▎Sommerfest       │▎Sommerfest       │                  │                  │                   │
@@ -43,21 +44,21 @@ expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 37 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 38 |
 39 |╭ Event ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-40 |│ ▎Mon 03  09:00-10:00  ✓  Baustellenübergabe                                                                                               Enter for the card │
+40 |│ ▎Mon 3  09:00-10:00  ✓  Baustellenübergabe                                                                                                Enter for the card │
 41 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 42 |
 43 |  CALENDAR                                                     j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@28..40 bold@155..158
-02 |bold@3..38
+02 |bold@3..12
 04 |bold@28..63
 09 |bg:surface@8..9 bg:surface+bold@9..26
 10 |bg:surface@8..26
 19 |strike@103..120
-40 |bold@24..45 bold@140..145
+40 |bold@23..44 bold@140..145
 43 |bold@2..12 bold@65..68 bold@77..80 bold@91..96 bold@105..110 bold@117..118 bold@128..129 bold@141..142 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-02 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..38 fg:border_focused+bg:bg@38..160
+02 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..12 fg:border_focused+bg:bg@12..14 fg:text_muted+bg:bg@14..25 fg:border_focused+bg:bg@25..160
 03 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@159..160
 04 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@7..8 fg:border+bg:bg@26..27 fg:border+bg:bg@63..64 fg:border+bg:bg@82..83 fg:border+bg:bg@101..102 fg:border+bg:bg@120..121 fg:border+bg:bg@139..140 fg:border_focused+bg:bg@159..160
 05 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@7..8 fg:border+bg:bg@26..27 fg:border+bg:bg@63..64 fg:border+bg:bg@82..83 fg:border+bg:bg@101..102 fg:border+bg:bg@120..121 fg:border+bg:bg@139..140 fg:border_focused+bg:bg@159..160

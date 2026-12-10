@@ -328,7 +328,8 @@ fn the_website_frame_shows_the_mailbox_counts() {
 
 /// Write the page to `$MP_TUI_SCREENSHOT_HTML`, with the fonts read from
 /// `$MP_TUI_SCREENSHOT_FONTS`. Ignored: `scripts/tui-screenshot.sh` runs it.
-/// `$MP_TUI_SCREENSHOT_COLS` sets another width than the website's.
+/// `$MP_TUI_SCREENSHOT_COLS` and `$MP_TUI_SCREENSHOT_ROWS` set another
+/// width and height than the website's.
 #[test]
 #[ignore = "run by scripts/tui-screenshot.sh"]
 fn website_screenshot_html() {
@@ -338,10 +339,13 @@ fn website_screenshot_html() {
         cols.parse()
             .expect("MP_TUI_SCREENSHOT_COLS is a column count")
     });
+    let height = std::env::var("MP_TUI_SCREENSHOT_ROWS").map_or(HEIGHT, |rows| {
+        rows.parse().expect("MP_TUI_SCREENSHOT_ROWS is a row count")
+    });
     // The evening of the demo's latest mail, so its list reads times,
     // `Yesterday` and weekdays (PERSO-429).
     let _now = crate::app::test_clock::PinnedNow::set("2026-11-30T16:00:00Z".parse().unwrap());
     let mut app = frame_app();
-    let buffer = render_buffer(&mut app, width, HEIGHT);
+    let buffer = render_buffer(&mut app, width, height);
     std::fs::write(&out, html(&buffer, &fonts)).expect("the page is written");
 }
