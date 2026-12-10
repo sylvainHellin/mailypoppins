@@ -1143,6 +1143,58 @@ fn a_save_to_a_conflict_copy_while_it_is_promoted_is_kept() {
     assert!(names.is_empty(), "nothing left aside: {names:?}");
 }
 
+/// A save to a conflict copy that lands once the copy is taken aside and
+/// checked, as an editor's atomic save writing a new file at its name, is
+/// kept: the next scan finds it beside the promoted draft (PERSO-395).
+#[test]
+fn a_save_to_a_conflict_copy_after_it_is_taken_aside_is_kept() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    crate::draft::retire_draft_files(&path).unwrap();
+    let saved = std::fs::read_to_string(&copy_path)
+        .unwrap()
+        .replace("Local text", "Saved meanwhile");
+    let at = copy_path.clone();
+    reconcile::AFTER_PROMOTE_TAKES.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            let fresh = at.with_extension("md.tmp");
+            std::fs::write(&fresh, &saved).unwrap();
+            std::fs::rename(&fresh, &at).unwrap();
+        }));
+    });
+
+    push::enqueue_owed(&fx.store, &fx.account).unwrap();
+    let bodies: Vec<String> = local_drafts("tum")
+        .into_iter()
+        .map(|local| local.draft.body_markdown)
+        .collect();
+    assert!(
+        bodies.iter().any(|body| body.contains("Saved meanwhile")),
+        "the save is lost: {bodies:?}"
+    );
+    push::enqueue_owed(&fx.store, &fx.account).unwrap();
+    let promoted = find_local("tum", &copy_id).unwrap();
+    assert_eq!(promoted.path, path);
+    assert_eq!(promoted.draft.frontmatter.conflict_of, None);
+    let saved_copy = local_drafts("tum")
+        .into_iter()
+        .find(|local| local.draft.body_markdown.contains("Saved meanwhile"))
+        .expect("the save survives the next scan");
+    assert_eq!(
+        saved_copy.draft.frontmatter.conflict_of.as_deref(),
+        Some(copy_id.as_str()),
+        "the save is a conflict copy of the promoted draft"
+    );
+    let names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with('.') && name != ".retired")
+        .collect();
+    assert!(names.is_empty(), "nothing left aside: {names:?}");
+}
+
 /// A draft removed by hand whose copy Proton Bridge stripped of mp's headers
 /// is kept in `.retired/` as the raw copy, and still counts as retired by its
 /// id: its conflict copy is promoted (PERSO-395).

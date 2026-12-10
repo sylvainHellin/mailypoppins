@@ -349,6 +349,7 @@ fn promote(copy: &LocalDraft) -> Result<Option<PathBuf>> {
         put_back(&held, &copy.path)?;
         return Ok(None);
     }
+    after_promote_takes();
     let placed = match &renamed {
         Some(target) => place_promoted(&staging, target)?,
         None => match std::fs::hard_link(&staging, &copy.path) {
@@ -501,6 +502,23 @@ thread_local! {
 fn before_promote_takes() {
     #[cfg(test)]
     if let Some(hook) = BEFORE_PROMOTE_TAKES.with(|hook| hook.borrow_mut().take()) {
+        hook();
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test runs once [`promote`] has taken the copy aside and checked
+    /// it, before the promoted draft is placed, as an editor's save landing
+    /// then would: once, then cleared.
+    pub(crate) static AFTER_PROMOTE_TAKES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Run the test's [`AFTER_PROMOTE_TAKES`], if any; nothing outside tests.
+fn after_promote_takes() {
+    #[cfg(test)]
+    if let Some(hook) = AFTER_PROMOTE_TAKES.with(|hook| hook.borrow_mut().take()) {
         hook();
     }
 }
