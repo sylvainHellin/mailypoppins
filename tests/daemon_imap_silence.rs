@@ -27,6 +27,10 @@ const NEVER: Duration = Duration::from_secs(60);
 /// The pause between two polls of an operation.
 const TICK: Duration = Duration::from_millis(50);
 
+/// Far past the moment the daemon drops a connection that went silent,
+/// which is within the turn the silence failed.
+const HANG_UP: Duration = Duration::from_secs(10);
+
 fn config(port: u16) -> String {
     format!(
         r#"
@@ -189,7 +193,8 @@ fn a_sync_against_a_silent_server_fails_and_the_next_one_goes_through() {
 
 /// A server that falls silent halfway through a message's body fails the
 /// tick, not only the mailbox's body pass: the connection is dead, so the
-/// turn ends there, and the next tick dials afresh and ingests the message.
+/// mail pass ends there and the daemon hangs it up, and the next tick
+/// ingests the message over a live connection.
 #[test]
 fn a_body_fetch_that_goes_silent_fails_the_tick_and_the_next_one_ingests() {
     let server = RejectingImapServer::start_with(LoginPolicy::Accept);
@@ -225,19 +230,32 @@ fn a_body_fetch_that_goes_silent_fails_the_tick_and_the_next_one_ingests() {
     );
 
     server.fall_silent(None);
-    let logins_before = server.logins();
     let answered = quick_ticks_until(tmp.path(), |status| {
         status["state"] == json!("succeeded") && status["result"]["blocked"] != json!(true)
     });
-    assert!(
-        server.logins() > logins_before,
-        "the tick after the silence dialled afresh: {answered}"
-    );
+    assert_silent_connections_hung_up(&server);
     assert!(
         answered["result"]["outcome"]["saved"] == json!(1),
         "the tick after the silence ingested the message: {answered}"
     );
     daemon.stop();
+}
+
+/// Every connection that fell silent is one the daemon hung up, within
+/// [`HANG_UP`]: a dead connection it kept, idle in the pool or anywhere
+/// else, stays open and fails this. The login count cannot tell: the
+/// failed turn's drafts and notes mirror dials a fresh session of its own
+/// after the silence and pools it, and the next tick may borrow that one.
+fn assert_silent_connections_hung_up(server: &RejectingImapServer) {
+    let deadline = Instant::now() + HANG_UP;
+    while server.silent_hang_ups() < server.silences() && Instant::now() < deadline {
+        std::thread::sleep(TICK);
+    }
+    assert_eq!(
+        server.silent_hang_ups(),
+        server.silences(),
+        "the daemon hung up every connection that went silent, rather than keeping it"
+    );
 }
 
 /// The FETCH commands the server has read so far.

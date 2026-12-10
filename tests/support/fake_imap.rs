@@ -347,6 +347,8 @@ struct Shared {
     silences: AtomicUsize,
     /// Wakes [`RejectingImapServer::fallen_silent`] each time one does.
     fell_silent: tokio::sync::Notify,
+    /// How many of the connections that fell silent the client hung up.
+    silent_hang_ups: AtomicUsize,
 }
 
 /// Where the server falls silent ([`RejectingImapServer::fall_silent`]): it
@@ -375,7 +377,7 @@ impl Shared {
 }
 
 /// Fall silent on `stream`: count it, then read and drop what the client
-/// sends until it hangs up, answering nothing.
+/// sends until it hangs up, answering nothing, and count the hang-up.
 async fn hold_silent(
     stream: &mut (impl futures::io::AsyncRead + Unpin),
     shared: &Shared,
@@ -383,8 +385,15 @@ async fn hold_silent(
     shared.silences.fetch_add(1, Ordering::SeqCst);
     shared.fell_silent.notify_waiters();
     let mut sink = [0u8; 4096];
-    while stream.read(&mut sink).await? > 0 {}
-    Ok(())
+    let read = loop {
+        match stream.read(&mut sink).await {
+            Ok(0) => break Ok(()),
+            Ok(_) => {}
+            Err(e) => break Err(e),
+        }
+    };
+    shared.silent_hang_ups.fetch_add(1, Ordering::SeqCst);
+    read
 }
 
 /// What wakes a session in IDLE.
@@ -480,6 +489,7 @@ impl RejectingImapServer {
             silence: Mutex::new(None),
             silences: AtomicUsize::new(0),
             fell_silent: tokio::sync::Notify::new(),
+            silent_hang_ups: AtomicUsize::new(0),
         });
         let served = Arc::clone(&shared);
         let acceptor = acceptor();
@@ -705,6 +715,13 @@ impl RejectingImapServer {
             }
             fell.await;
         }
+    }
+
+    /// How many of the connections that fell silent the client hung up: one
+    /// still open is a dead connection the client keeps, as a pool that took
+    /// it back would.
+    pub fn silent_hang_ups(&self) -> usize {
+        self.shared.silent_hang_ups.load(Ordering::SeqCst)
     }
 
     /// Offer UIDPLUS (RFC 4315) or not, from the next CAPABILITY on: the
