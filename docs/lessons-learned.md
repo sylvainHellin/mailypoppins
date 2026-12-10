@@ -1943,6 +1943,8 @@ tokio::runtime::Builder::new_current_thread()
 
 `on_thread_start` runs for the blocking pool too, and the guard is forgotten rather than held because the thread it belongs to dies with the runtime, which dies with the fixture. `src/tui_tests/actions.rs` is the first fixture that needed it; any future one that drives a command rather than a query needs it too.
 
+Queries now hop too: a read that borrows the read pool runs through `methods::read_off_thread`, whose wait for a busy pool must not hold the runtime's thread. In a unit test build that helper carries the calling thread's data root onto the worker for the read's run, so a `#[tokio::test]` that sets `TestDataDir` on its own thread still finds its store; a bare `spawn_blocking` added beside it does not, and resolves the sandbox's empty data directory instead.
+
 ## A YAML value with a colon in it is a draft file that does not parse
 
 A test fixture that writes a draft by hand and then asks the daemon for it by id gets `no match for <id> in the drafts index of <account>/drafts`, which reads like a resolution bug and is not one: `subject: Re: Hello` is not YAML, the frontmatter fails to parse, `index_dir` returns the file under `skipped` instead of `rows`, and no id resolves to it.
