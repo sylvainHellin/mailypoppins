@@ -1733,14 +1733,49 @@ async fn a_notes_command_after_a_failed_one_refuses_a_new_uidvalidity() {
         .await
         .expect_err("a UID of the old numbering is not removed");
     assert!(failed.to_string().contains("UIDVALIDITY"), "{failed:#}");
-    let removals: Vec<String> = server.commands()[sent..]
+    folder
+        .delete(&["1".to_string()])
+        .await
+        .expect_err("nor by the command after it");
+    assert_eq!(removals_since(&server, sent), Vec::<String>::new());
+    assert_eq!(server.contents(FOLDER).len(), 1, "the other version stays");
+}
+
+/// The `UID STORE` and `UID EXPUNGE` lines the server read from `from` on.
+fn removals_since(
+    server: &crate::imap_client::fake_imap::RejectingImapServer,
+    from: usize,
+) -> Vec<String> {
+    server.commands()[from..]
         .iter()
         .filter(|line| {
             let line = line.to_ascii_uppercase();
             line.starts_with("UID STORE") || line.starts_with("UID EXPUNGE")
         })
         .cloned()
-        .collect();
-    assert_eq!(removals, Vec::<String>::new());
-    assert_eq!(server.contents(FOLDER).len(), 1, "the other version stays");
+        .collect()
+}
+
+/// The same UIDVALIDITY on the fresh session's SELECT is the notes folder
+/// seen before, and the command runs (PERSO-418).
+#[tokio::test]
+async fn a_notes_command_after_a_failed_one_runs_under_the_same_uidvalidity() {
+    use crate::imap_client::silence_tests::{config, server};
+    let version = b"Message-ID: <v1@notes.example>\r\nSubject: a note\r\n\r\nold\r\n".to_vec();
+    let server = server();
+    server.set_mail(FOLDER, 1, vec![(1, version)]);
+    let mut folder = ImapNotesFolder::new(config(&server));
+    folder.open().await.expect("opened");
+
+    server.refuse("SEARCH", Some("NO search refused"));
+    folder
+        .entries()
+        .await
+        .expect_err("the refused search fails");
+    server.refuse("SEARCH", None);
+
+    let sent = server.commands().len();
+    folder.delete(&["1".to_string()]).await.expect("removed");
+    assert_eq!(removals_since(&server, sent).len(), 2, "STORE and EXPUNGE");
+    assert!(server.contents(FOLDER).is_empty(), "the version is gone");
 }
