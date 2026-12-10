@@ -41,7 +41,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
 
-use crate::store::Store;
+use super::Store;
 
 /// Read connections per account runtime, the size `docs/baselines/decisions/read-pool.md`
 /// chose. The writer connection is separate and outside the pool.

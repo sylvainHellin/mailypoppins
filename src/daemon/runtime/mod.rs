@@ -76,7 +76,7 @@ pub mod drafts_poll;
 pub mod drainer;
 pub mod fts_backfill;
 pub mod hook_runner;
-pub mod pool;
+pub use crate::store::pool;
 pub mod publish;
 pub mod scheduler;
 pub mod sender_runner;
