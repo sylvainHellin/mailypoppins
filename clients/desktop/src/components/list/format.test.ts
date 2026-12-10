@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { shortDate } from "./format";
+import { shortDate, shortDateIn } from "./format";
 
 // The implementation before the formatters were cached, kept as the oracle:
 // every call builds its formatter, so it reads the time zone of the moment.
-function oracle(dateSort: string, now: Date = new Date()): string {
+function oracle(dateSort: string, now: Date = new Date(), locale?: string): string {
   if (!dateSort) return "";
   const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(dateSort) ? dateSort : `${dateSort}Z`);
   if (Number.isNaN(d.getTime())) return "";
   const same = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-  if (same) return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  if (same) return d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(locale, { day: "numeric", month: "short" });
+  return d.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -53,6 +53,24 @@ describe("shortDate", () => {
       process.env.TZ = tz;
       for (const { key, now } of cases()) expect(`${tz} ${key}: ${shortDate(key, now)}`).toBe(`${tz} ${key}: ${oracle(key, now)}`);
     }
+  });
+
+  it("returns the per-call output in other calendars and numbering systems, astronomical ones included", () => {
+    // The Gregorian-based calendars reuse the UTC formatters; the others,
+    // whose day the instant itself may move (islamic, chinese, dangi), must
+    // still match the per-call output.
+    const locales = ["en-US", "de-DE", "ar-EG", "th-TH", "ja-JP-u-ca-japanese", "ar-u-ca-islamic", "zh-u-ca-chinese", "ko-u-ca-dangi", "fa-IR", "he-IL-u-ca-hebrew"];
+    for (const locale of locales) {
+      const fmt = shortDateIn(locale);
+      for (const tz of [...ZONES, "Asia/Kathmandu"]) {
+        process.env.TZ = tz;
+        for (const { key, now } of cases()) expect(`${locale} ${tz} ${key}: ${fmt(key, now)}`).toBe(`${locale} ${tz} ${key}: ${oracle(key, now, locale)}`);
+      }
+    }
+    // The instant the review found: 30 Rajab per call, 1 Sha'ban through a UTC formatter.
+    process.env.TZ = "Asia/Kathmandu";
+    const now = new Date(NOWS[0]);
+    expect(shortDateIn("ar-u-ca-islamic")("2026-01-18T18:43:00", now)).toBe(oracle("2026-01-18T18:43:00", now, "ar-u-ca-islamic"));
   });
 
   it("follows a time zone change while the app runs", () => {
