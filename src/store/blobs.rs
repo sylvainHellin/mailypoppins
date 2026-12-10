@@ -99,8 +99,9 @@ pub struct BlobStore {
 /// How many threads [`BlobStore::write_many`] writes with at most, its
 /// caller's included: enough for a sync batch's blobs (three or four per
 /// message, twenty messages) to wait on the disk in a few rounds, few enough
-/// that a batch of large attachments does not hold that many buffers in
-/// flight at once.
+/// that a batch does not start a thread and hold a temporary file open per
+/// blob. The bytes are the caller's and held already, so the thread count
+/// does not bound memory; `ingest::STAGE_BYTES` does.
 pub const MAX_WRITERS: usize = 16;
 
 #[cfg(test)]
