@@ -34,7 +34,7 @@ use super::super::app::{
 };
 use super::super::{glyphs, theme};
 use super::util::{display_width, truncate};
-use super::widgets::{card, focus_style, modal_stack_areas, render_modal_shell};
+use super::widgets::{card, card_titled, focus_style, modal_stack_areas, render_modal_shell};
 
 /// Below this content width the agenda drops its event card.
 const DETAIL_MIN_WIDTH: u16 = 56;
@@ -139,23 +139,20 @@ fn scope_banner(app: &App) -> Option<String> {
 /// and answer the area left between. The event card and the strip beside it
 /// stay unfocused.
 fn pane(app: &App, frame: &mut Frame, area: Rect, name: &str, days: &str) -> Rect {
-    let block = card(name, true, None);
+    // The title `card_titled` draws: the two corners, ` ( name ) ` and
+    // `days ` after it; `days` is left out when it would not fit whole.
+    let title_width = 2 + display_width(name) + 6 + display_width(days) + 1;
+    let after = if days.is_empty() || title_width > area.width as usize {
+        Vec::new()
+    } else {
+        vec![Span::styled(
+            days.to_string(),
+            Style::default().fg(theme::active().text_muted),
+        )]
+    };
+    let block = card_titled(name, after, true, None);
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
-    // `card` writes ` ( name ) ` after the corner and takes no text after
-    // its pill; a second ratatui title would leave a cell of frame line
-    // between, so `days` and its closing space go straight after it.
-    let x = area.x as usize + 1 + display_width(name) + 6;
-    let room = (area.right() as usize).saturating_sub(x + 1);
-    let text = format!("{days} ");
-    if !days.is_empty() && area.height > 0 && display_width(&text) <= room {
-        frame.buffer_mut().set_string(
-            x as u16,
-            area.y,
-            text,
-            Style::default().fg(theme::active().text_muted),
-        );
-    }
     if inner.height == 0 {
         return inner;
     }
@@ -1671,6 +1668,57 @@ mod tests {
             card_title(week, "2027-01-01"),
             ("week 53".into(), "28 dec to 3 jan 2027".into())
         );
+    }
+
+    /// The week card's title row is the one `card_titled` draws for the
+    /// list card's unread count: the `week 32` pill, one space, the days in
+    /// muted text, one space, then the frame line, cell for cell.
+    #[test]
+    fn the_week_card_title_is_drawn_by_card_titled() {
+        use ratatui::layout::Rect;
+        use ratatui::style::{Color, Style};
+        use ratatui::text::Span;
+        use ratatui::widgets::Widget;
+
+        let mut app = calendar_fixture();
+        app.calendar_view.layout = CalendarLayout::Week;
+        app.calendar_view.anchor = "2026-08-04".parse().unwrap();
+        app.recompute_calendar_entries(None);
+        let buf = render_buffer(&mut app, 160, 44);
+        let y = (0..buf.area.height)
+            .find(|&y| buf[(0, y)].symbol() == "\u{256d}")
+            .unwrap_or_else(|| panic!("no card:\n{}", dump(&buf)));
+        let right = (1..buf.area.width)
+            .find(|&x| buf[(x, y)].symbol() == "\u{256e}")
+            .unwrap_or_else(|| panic!("no card corner:\n{}", dump(&buf)));
+
+        let line = row(&buf, y).concat();
+        let want = format!(
+            "\u{256d} {} week 32 {} 3 to 9 aug \u{2500}",
+            glyphs::PILL_LEFT.rich,
+            glyphs::PILL_RIGHT.rich
+        );
+        assert!(line.starts_with(&want), "{line}");
+
+        let area = Rect::new(0, 0, right + 1, 3);
+        let mut expected = Buffer::empty(area);
+        let muted = Style::default().fg(theme::active().text_muted);
+        super::card_titled(
+            "week 32",
+            vec![Span::styled("3 to 9 aug", muted)],
+            true,
+            None,
+        )
+        .render(area, &mut expected);
+        for x in 0..=right {
+            let (got, want) = (&buf[(x, y)], &expected[(x, 0)]);
+            assert_eq!(got.symbol(), want.symbol(), "cell {x}\n{line}");
+            assert_eq!(got.fg, want.fg, "fg of cell {x}\n{line}");
+            assert_eq!(got.modifier, want.modifier, "modifier of cell {x}\n{line}");
+            if want.bg != Color::Reset {
+                assert_eq!(got.bg, want.bg, "bg of cell {x}\n{line}");
+            }
+        }
     }
 
     /// The day card names its day beside a `day` pill, marked when it is

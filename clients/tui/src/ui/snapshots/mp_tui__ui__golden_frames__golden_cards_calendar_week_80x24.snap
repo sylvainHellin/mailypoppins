@@ -1,6 +1,5 @@
 ---
 source: clients/tui/src/ui/golden_frames.rs
-assertion_line: 1596
 expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 ---
 == text 80x24 (trailing spaces trimmed) ==
@@ -36,7 +35,7 @@ expression: "cards_frame_snapshot(&mut calendar_week_app(), w, h)"
 20 |bold@23..44 bold@60..65
 23 |bold@2..12 bold@26..29 bold@38..41 bold@52..57 bold@68..73
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-02 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..12 fg:border_focused+bg:bg@12..14 fg:text_muted+bg:bg@14..24 fg:border_focused+bg:bg@24..80
+02 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..12 fg:border_focused+bg:bg@12..14 fg:text_muted+bg:bg@14..23 fg:border_focused+bg:bg@23..80
 03 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
 04 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@7..8 fg:border_focused+bg:bg@79..80
 05 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@7..8 fg:border_focused+bg:bg@79..80
