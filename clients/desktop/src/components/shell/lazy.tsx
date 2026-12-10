@@ -5,9 +5,11 @@
 // opened before its chunk arrives it holds the keys typed meanwhile
 // (keyHold.ts), shows its fallback (a view's loading pane, the screen that
 // was there) so no frame is empty, starts the load at once and renders the
-// component when it arrives; loaded, it renders
-// the component always, open or closed, as an eager import did, so the close
-// and the return of the focus stay the component's own.
+// component when it arrives; loaded, it renders the component while it is
+// open and, once closed, until the component's dialog has finished closing
+// (dialogSettled.ts), so the close and the return of the focus stay the
+// component's own; closed, it renders nothing, and a store change renders no
+// closed dialog.
 //
 // Every chunk loads once the app is idle after its first paint
 // (`usePreloadWhenIdle`): the files are local in the app bundle, so a key
@@ -15,6 +17,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { holdKeys, type Hold } from "@/components/shell/keyHold";
+import { DialogSettledContext, type DialogSettled } from "@/components/shell/dialogSettled";
 
 type Chunk = { start: () => Promise<unknown>; loaded: () => boolean };
 const chunks: Chunk[] = [];
@@ -90,6 +93,37 @@ export function lazyComponent<P extends object>(
     const [, rerender] = useState(0);
     const waiting = open && component === null;
     const held = useRef<Hold | null>(null);
+    // Closed, the component stays mounted until the dialogs in it have
+    // finished closing or are gone, and then renders nothing (dialogSettled.ts).
+    // `lingers`: it was open at a commit since then; `openNow`: at the last commit.
+    const lingers = useRef(false);
+    const openNow = useRef(open);
+    const dialogs = useRef(0);
+    const [settled] = useState(() => {
+      const stop = () => {
+        if (openNow.current || !lingers.current) return;
+        lingers.current = false;
+        rerender((n) => n + 1);
+      };
+      const told: DialogSettled & { stop: () => void } = {
+        mounted: () => {
+          dialogs.current++;
+          return () => {
+            if (--dialogs.current === 0) stop();
+          };
+        },
+        settled: (o) => {
+          if (!o) stop();
+        },
+        stop,
+      };
+      return told;
+    });
+    useLayoutEffect(() => {
+      openNow.current = open;
+      if (open) lingers.current = true;
+      else if (dialogs.current === 0) settled.stop();
+    });
     // Unmounted: whatever is still held or being replayed goes with it.
     useEffect(() => () => held.current?.drop(), []);
     useLayoutEffect(() => {
@@ -117,7 +151,13 @@ export function lazyComponent<P extends object>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [waiting]);
     const Component = component;
-    return Component ? <Component {...props} /> : waiting ? fallback : null;
+    if (!Component) return waiting ? fallback : null;
+    if (!open && !lingers.current) return null;
+    return (
+      <DialogSettledContext.Provider value={settled}>
+        <Component {...props} />
+      </DialogSettledContext.Provider>
+    );
   }
   Lazy.displayName = "Lazy";
   return Object.assign(Lazy, { useSettled });

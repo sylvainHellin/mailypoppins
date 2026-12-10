@@ -4,10 +4,25 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
+import { DialogSettledContext } from "@/components/shell/dialogSettled"
 import { XIcon } from "lucide-react"
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+// Local edit: the dialog tells the lazy wrapper around it that it is mounted
+// and when its close has finished, so the wrapper unmounts it then
+// (components/shell/dialogSettled.ts).
+function Dialog({ onOpenChangeComplete, ...props }: DialogPrimitive.Root.Props) {
+  const lazy = React.useContext(DialogSettledContext)
+  React.useEffect(() => lazy?.mounted(), [lazy])
+  return (
+    <DialogPrimitive.Root
+      data-slot="dialog"
+      onOpenChangeComplete={(open) => {
+        onOpenChangeComplete?.(open)
+        lazy?.settled(open)
+      }}
+      {...props}
+    />
+  )
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
