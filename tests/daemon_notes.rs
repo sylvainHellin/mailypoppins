@@ -20,13 +20,13 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use mp_client::{ClientError, ClientInfo, ClientKind, Connection, Identity};
-use mp_protocol::events::KIND_NOTE_CHANGED;
+use mp_protocol::events::{KIND_DRAFT_CHANGED, KIND_NOTE_CHANGED};
 use mp_protocol::note::{Note, NoteExport, NoteListing, NoteState};
 
 use mailypoppins::ingest::{ingest_message, record_mailbox_cursor, IngestInput, MailboxCursor};
 use mailypoppins::store::{BlobStore, Store};
 
-use support::events::next_event;
+use support::events::{next_domain_event, next_event};
 use support::parity::{socket_path, DaemonFixture};
 
 const DEADLINE: Duration = Duration::from_secs(20);
@@ -246,6 +246,32 @@ async fn next_notes_event(conn: &mut Connection) -> NoteListing {
         let event = next_event(conn, DEADLINE, "note.changed").await;
         if event.kind == KIND_NOTE_CHANGED {
             return serde_json::from_value(event.payload).unwrap();
+        }
+    }
+}
+
+/// Bootstrap `conn` and hold it until the seeded draft has been announced.
+///
+/// The daemon's draft watcher announces a draft already on disk at its first
+/// settle, a poll and a debounce after the start, with a `draft.changed`. A
+/// connection that bootstrapped before that hears it later, in the middle of
+/// whatever the test waits for (PERSO-405); one that bootstrapped after it
+/// holds the draft in its snapshot and hears nothing.
+async fn bootstrap_past_the_seeded_draft(conn: &mut Connection) {
+    let id = DRAFT.rsplit('/').next().unwrap();
+    let bootstrap = ok(conn, "state.bootstrap", json!({})).await;
+    let held = bootstrap["snapshot"]["drafts"][ACCOUNT]
+        .as_array()
+        .unwrap_or_else(|| panic!("the snapshot carries the drafts of {ACCOUNT}: {bootstrap}"))
+        .iter()
+        .any(|row| row["id"] == id);
+    if held {
+        return;
+    }
+    loop {
+        let event = next_domain_event(conn, DEADLINE, "the seeded draft's announcement").await;
+        if event.kind == KIND_DRAFT_CHANGED && event.payload["id"] == id {
+            return;
         }
     }
 }
@@ -576,7 +602,7 @@ async fn a_note_is_replaced_closed_and_cleared() {
     assert_eq!(row_note(&mut conn, THESIS).await, json!("done"));
 
     let mut watcher = slice.connect().await;
-    ok(&mut watcher, "state.bootstrap", json!({})).await;
+    bootstrap_past_the_seeded_draft(&mut watcher).await;
     let cleared = ok(&mut conn, "note.clear", json!({"selector": THESIS})).await;
     assert_eq!(cleared, json!({"removed": 1}));
     assert!(next_notes_event(&mut watcher).await.notes.is_empty());
