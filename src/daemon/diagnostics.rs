@@ -491,6 +491,7 @@ impl Diagnostics {
                 std::time::Duration::ZERO
             }
         };
+        let serving = health == RuntimeHealth::Ready;
         let check = account_check(account, health, opening_for);
         let rejected = mail_logins(&crate::login_gate::rejected_logins(config));
         // The secrets are read only for a refused password, the rare case.
@@ -499,8 +500,10 @@ impl Diagnostics {
             .is_some_and(|login| *login != mp_protocol::account::RejectedLogin::Graph)
             && crate::login_gate::shared_password(account);
         let check = with_rejected_logins(check, account, &rejected, shared);
-        // The store is read only for a check that would otherwise pass.
-        if check.status == CheckStatus::Ok {
+        // The store is read only for a check that would otherwise pass, and
+        // only once the runtime serves, having opened it: a health report
+        // must never wait on a store still opening.
+        if check.status == CheckStatus::Ok && serving {
             with_unlisted_folders(check, &unlisted_folders(config))
         } else {
             check
