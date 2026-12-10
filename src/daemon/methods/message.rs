@@ -283,7 +283,7 @@ fn is_envelope_projection(params: &Value) -> Result<bool, RpcError> {
 
 /// The `list` projection, resolved and not yet read: one mailbox of one
 /// account, newest first.
-struct ListRead {
+pub(super) struct ListRead {
     name: String,
     mailbox: String,
     limit: Option<usize>,
@@ -300,17 +300,26 @@ fn list_read(params: &Value, accounts: &[AccountConfig]) -> Result<ListRead, Rpc
 
     let account = super::account::ready_account(accounts, &name)?;
     let mailbox = resolve_mailbox(account, &wanted)?;
-    let path = crate::config::store_path(&name);
-    Ok(ListRead {
-        name,
-        mailbox,
-        limit,
-        path,
-        notes: super::super::notes::path(),
-    })
+    Ok(ListRead::new(name, mailbox, limit))
 }
 
 impl ListRead {
+    /// The read of `mailbox`, a resolved id, of the ready account `name`.
+    ///
+    /// The store and notes paths are resolved here, on the calling thread, so
+    /// [`ListRead::run`] can move to a worker that does not share a test's
+    /// thread-local data root.
+    pub(super) fn new(name: String, mailbox: String, limit: Option<usize>) -> ListRead {
+        let path = crate::config::store_path(&name);
+        ListRead {
+            name,
+            mailbox,
+            limit,
+            path,
+            notes: super::super::notes::path(),
+        }
+    }
+
     /// Read the rows and build the answer.
     ///
     /// A `limit` pages in SQL and counts separately; `null`, which is what the
@@ -318,7 +327,7 @@ impl ListRead {
     /// serialised from a [`WireRow`] borrowing the stored one, with its
     /// `date_sort` formatted from the column ingest stamped rather than parsed
     /// out of `date_display` again.
-    fn run(self) -> Result<Value, RpcError> {
+    pub(super) fn run(self) -> Result<Value, RpcError> {
         let ListRead {
             name,
             mailbox,
@@ -3002,7 +3011,7 @@ fn opt_string_param(params: &Value, name: &str) -> Result<Option<String>, RpcErr
 }
 
 /// `limit`, which is optional and unsigned; anything else is `-32602`.
-fn limit_param(params: &Value) -> Result<Option<usize>, RpcError> {
+pub(super) fn limit_param(params: &Value) -> Result<Option<usize>, RpcError> {
     match params.get("limit") {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value
@@ -3034,14 +3043,34 @@ pub(super) fn resolve_in(
     catalogue: &crate::catalogue::Catalogue,
     wanted: &str,
 ) -> Result<String, RpcError> {
-    let mailboxes: Vec<_> = crate::catalogue::sidebar(account, catalogue)
+    let mailboxes = listable(account, catalogue);
+    pick_listable(account, &mailboxes, wanted).map(|hit| hit.slug.clone())
+}
+
+/// The mailboxes a listing can name: the sidebar's (#0141) but Drafts, whose
+/// drafts are local files rather than `messages` rows.
+pub(super) fn listable(
+    account: &AccountConfig,
+    catalogue: &crate::catalogue::Catalogue,
+) -> Vec<crate::catalogue::SidebarRow> {
+    crate::catalogue::sidebar(account, catalogue)
         .into_iter()
         .filter(|mailbox| mailbox.slug != DRAFTS_MAILBOX)
-        .collect();
+        .collect()
+}
+
+/// The one of `mailboxes` that `wanted` names, by store key, then label, then
+/// server name ([`mp_protocol::state::pick_mailbox`]), or the refusal naming
+/// every one it could have been.
+pub(super) fn pick_listable<'a>(
+    account: &AccountConfig,
+    mailboxes: &'a [crate::catalogue::SidebarRow],
+    wanted: &str,
+) -> Result<&'a crate::catalogue::SidebarRow, RpcError> {
     if let Some(hit) =
-        mp_protocol::state::pick_mailbox(&mailboxes, wanted, crate::catalogue::SidebarRow::names)
+        mp_protocol::state::pick_mailbox(mailboxes, wanted, crate::catalogue::SidebarRow::names)
     {
-        return Ok(hit.slug.clone());
+        return Ok(hit);
     }
     let known: Vec<&str> = mailboxes.iter().map(|m| m.slug.as_str()).collect();
     Err(invalid_params(format!(

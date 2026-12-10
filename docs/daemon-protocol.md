@@ -332,6 +332,22 @@ Drafts are listed here and refused by `message.list`, exactly as the sidebar lis
 Unlike the other two, `mailbox.list` opens the account's store twice, once for the grouped totals and once to count the rows without `\Seen`; it is a read either way and the second open is a cost rather than a contract, recorded in ticket #0121.
 An unknown account is `account_unknown` and a configured account with no readable store is `account_not_ready`, the same two refusals `message.list` makes.
 
+`mailbox.list` also takes `"messages"?: {"limit": u32|null}` and, read only beside it, `"mailbox"?: str|null`: the request `mp list-messages` makes, answering in one round trip what took a `mailbox.list` and then a `message.list` per mailbox.
+With `messages` the answer is the listings rather than the hierarchy, and the store is not counted:
+
+```json
+{
+  "account": "work",
+  "listings": [
+    {"mailbox": "inbox", "label": "Inbox", "total": 214, "messages": [{"id": 3141, "uid": 1}]}
+  ]
+}
+```
+
+`mailbox` names one mailbox the way `message.list`'s does (store key, then label, then server name) and is refused with `message.list`'s `-32602` when the account has no such mailbox; without it every mailbox of the hierarchy but Drafts is listed, in the hierarchy's order.
+Each listing is `message.list`'s answer for its mailbox under `limit`, without `account`, with the row's `label` beside it; `ignored` is not read with `messages`.
+A daemon older than the member ignores it and answers the hierarchy, which a client tells apart by the missing `listings` and completes with a `message.list` per mailbox, so a new client costs an old daemon the requests it always did.
+
 `message.list` takes `{"account": str, "mailbox": str, "limit": u32|null}` and returns:
 
 ```json
@@ -2228,3 +2244,6 @@ An edit to it counts as an update of the account at a reload.
 
 PERSO-386 added `remote_images` to two answers, one member each, additively: `message.html` (`mp_protocol::rendition::MessageHtml`) and `draft.html` (`mp_protocol::draft::DraftHtml`) name the `[reader] remote_images` policy their rendition was written under, read from the snapshot that wrote its tag.
 An answer from an older daemon decodes as `false`, the strict policy, and no field was renamed or dropped; the TypeScript bindings `MessageHtml.ts` and `DraftHtml.ts` moved with it.
+
+The CLI performance pass added two parameters to `mailbox.list`, additively: `messages` (`{limit}`) asks for the listings of the account's mailboxes in the same answer, under a new member `listings`, and `mailbox`, read only beside it, narrows them to one mailbox ([`mailbox.list`](#read-only-methods) above).
+A request without `messages` is answered as before; an older daemon ignores both and answers the hierarchy, which `mp list-messages` completes with a `message.list` per mailbox as it always did; no field was renamed or dropped, and no method was added.

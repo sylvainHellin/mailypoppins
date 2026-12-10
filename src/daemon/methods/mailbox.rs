@@ -74,10 +74,85 @@ impl Method for MailboxList {
         _cancel: CancelToken,
     ) -> BoxFuture<'a, Result<Outcome, DomainError>> {
         Box::pin(async move {
-            list(&params, &self.config.accounts())
-                .map(Outcome::query)
-                .map_err(DomainError::from)
+            let accounts = self.config.accounts();
+            let answer = match listing_reads(&params, &accounts)? {
+                None => list(&params, &accounts)?,
+                Some(reads) => tokio::task::spawn_blocking(move || reads.run())
+                    .await
+                    .map_err(|e| internal(format!("the listing worker did not finish: {e}")))??,
+            };
+            Ok(Outcome::query(answer))
         })
+    }
+}
+
+/// The `messages` member of `mailbox.list`, resolved and not yet read: the
+/// listing of each selected mailbox, in sidebar order, under its label.
+///
+/// What `mp list-messages` needs in one request rather than a `mailbox.list`
+/// and then a `message.list` per mailbox. The account gate, the catalogue and
+/// the mailbox name are resolved on the calling thread, as `message.list`
+/// resolves its own, so only the store reads move to the blocking pool.
+pub(super) struct ListingReads {
+    name: String,
+    reads: Vec<(String, super::message::ListRead)>,
+}
+
+/// The listings `params` asks for, or `None` when it carries no `messages`.
+///
+/// `messages` is an object whose `limit` is `message.list`'s; `mailbox`, read
+/// only beside it, names one mailbox the way `message.list`'s does and is
+/// refused in its words. Without `mailbox` every mailbox of the account but
+/// Drafts is listed, which is what a listing of the whole account covers.
+pub(super) fn listing_reads(
+    params: &Value,
+    accounts: &[AccountConfig],
+) -> Result<Option<ListingReads>, RpcError> {
+    let limit = match params.get("messages") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(messages @ Value::Object(_)) => super::message::limit_param(messages)?,
+        Some(_) => return Err(super::invalid_params("messages is an object")),
+    };
+    let name = string_param(params, "account")?;
+    let wanted = match params.get("mailbox") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(wanted)) => Some(wanted.as_str()),
+        Some(_) => return Err(super::invalid_params("mailbox is a string")),
+    };
+    let account = super::account::ready_account(accounts, &name)?;
+    let mailboxes = super::message::listable(account, &Catalogue::load(account));
+    let selected = match wanted {
+        Some(wanted) => vec![super::message::pick_listable(account, &mailboxes, wanted)?],
+        None => mailboxes.iter().collect(),
+    };
+    let reads = selected
+        .into_iter()
+        .map(|row| {
+            let read = super::message::ListRead::new(name.clone(), row.slug.clone(), limit);
+            (row.label.clone(), read)
+        })
+        .collect();
+    Ok(Some(ListingReads { name, reads }))
+}
+
+impl ListingReads {
+    /// Read every listing, in order: `{account, listings: [{mailbox, label,
+    /// total, messages}]}`, each listing `message.list`'s answer for its
+    /// mailbox with the sidebar label beside it.
+    pub(super) fn run(self) -> Result<Value, RpcError> {
+        let listings = self
+            .reads
+            .into_iter()
+            .map(|(label, read)| {
+                let mut listing = read.run()?;
+                listing["label"] = Value::String(label);
+                if let Some(listing) = listing.as_object_mut() {
+                    listing.remove("account");
+                }
+                Ok(listing)
+            })
+            .collect::<Result<Vec<Value>, RpcError>>()?;
+        Ok(json!({"account": self.name, "listings": listings}))
     }
 }
 

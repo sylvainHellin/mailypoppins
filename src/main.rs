@@ -3015,11 +3015,17 @@ async fn routed_account_list() -> Vec<mailypoppins::daemon::methods::account::Ac
 /// `mp list-messages`: which messages, in which order, and how many the mailbox
 /// holds all come from the daemon.
 ///
-/// One `message.list` per listed mailbox, because the method answers about one
-/// mailbox and the grouping is the client's presentation. The mailbox name is
-/// resolved through [`select_mailboxes`] over the daemon's `mailbox.list`, so
-/// every folder the server lists is reachable (#0141) and an unknown one is
-/// refused in the words it has always been refused in.
+/// One request after the handshake: `mailbox.list` with `messages` answers
+/// every listed mailbox's rows under its label, the daemon resolving the
+/// `--mailbox` name the way `message.list` does, so every folder the server
+/// lists is reachable (#0141) and an unknown one is refused in the words it has
+/// always been refused in.
+///
+/// A daemon older than the `messages` member answers the plain sidebar, which
+/// is the first half of the older exchange: the name is then resolved here
+/// through [`select_mailboxes`] and each mailbox read with its own
+/// `message.list`, so a new `mp` costs such a daemon no request more than the
+/// old one did.
 async fn routed_list_messages(
     account: &AccountConfig,
     mailbox: Option<&str>,
@@ -3027,57 +3033,82 @@ async fn routed_list_messages(
     json: bool,
 ) -> Result<()> {
     let mut connection = daemon_connection().await;
-    let rows = daemon_mailboxes(&mut connection, &account.name).await?;
-    let selected = select_mailboxes(&account.name, rows, mailbox)?;
+    let mut answer = daemon_try_call(
+        &mut connection,
+        "mailbox.list",
+        serde_json::json!({
+            "account": account.name,
+            "mailbox": mailbox,
+            "messages": {"limit": limit},
+        }),
+    )
+    .await
+    .map_err(|e| refusal(&account.name, e))?;
+    let listings = match answer.get_mut("listings").map(serde_json::Value::take) {
+        Some(serde_json::Value::Array(listings)) => listings
+            .into_iter()
+            .map(|listing| {
+                let slug = listing["mailbox"].as_str().unwrap_or_default().to_string();
+                let label = listing["label"].as_str().unwrap_or_default().to_string();
+                (slug, label, listing)
+            })
+            .collect::<Vec<_>>(),
+        _ => {
+            let rows = mp_client::queries::decode_mailbox_rows(&answer);
+            let mut listings = Vec::new();
+            for info in select_mailboxes(&account.name, rows, mailbox)? {
+                let result = daemon_try_call(
+                    &mut connection,
+                    "message.list",
+                    serde_json::json!({
+                        "account": account.name,
+                        "mailbox": info.slug,
+                        "limit": limit,
+                    }),
+                )
+                .await
+                .map_err(|e| refusal(&account.name, e))?;
+                listings.push((info.slug, info.label, result));
+            }
+            listings
+        }
+    };
     let mut groups = Vec::new();
     let mut listing = mailypoppins::read_cmd::MessageListingJson {
         account: account.name.clone(),
         mailboxes: Vec::new(),
         messages: Vec::new(),
     };
-    for info in selected {
-        let result = daemon_try_call(
-            &mut connection,
-            "message.list",
-            serde_json::json!({
-                "account": account.name,
-                "mailbox": info.slug,
-                "limit": limit,
-            }),
-        )
-        .await
-        .map_err(|e| refusal(&account.name, e))?;
+    for (slug, label, result) in listings {
         let total = result["total"].as_u64().unwrap_or_default() as usize;
+        let messages = result["messages"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         if json {
-            let messages = result["messages"].as_array().cloned().unwrap_or_default();
-            listing
-                .mailboxes
-                .push(mailypoppins::read_cmd::ListedMailbox {
-                    mailbox: info.slug.clone(),
-                    label: info.label.clone(),
-                    total,
-                    shown: messages.len(),
-                });
             listing.messages.extend(messages.iter().map(|message| {
                 mailypoppins::read_cmd::ListedMessage::from_wire(
                     &account.name,
-                    &info.slug,
+                    &slug,
                     &mp_client::queries::row_from_wire(message),
                     None,
                 )
             }));
+            listing
+                .mailboxes
+                .push(mailypoppins::read_cmd::ListedMailbox {
+                    mailbox: slug,
+                    label,
+                    total,
+                    shown: messages.len(),
+                });
             continue;
         }
-        let rows = result["messages"]
-            .as_array()
-            .map(|messages| {
-                messages
-                    .iter()
-                    .map(|message| row_from_wire(&account.name, message, &info.slug))
-                    .collect()
-            })
-            .unwrap_or_default();
-        groups.push((info.label.clone(), total, rows));
+        let rows = messages
+            .iter()
+            .map(|message| row_from_wire(&account.name, message, &slug))
+            .collect();
+        groups.push((label, total, rows));
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&listing)?);
