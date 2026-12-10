@@ -4424,3 +4424,8 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A draft file that does not parse is left out of the drafts index, so every command that answered from the index alone (validate, a selector, discard) said "no match" or "nothing to validate" for a file the user could see; the skipped list is part of each answer and each lookup.
 - On a `Vec` field, ts-rs `optional` needs `ts(as = "Option<Vec<T>>", optional)`.
 - A pre-daemon parity row whose intended output changed gets its oracle rewritten for exactly that change, with the reason in a doc comment, never a looser comparison.
+
+## A latency bound in a test needs a ratio and a floor (2026-12-10, PERSO-424)
+
+- A latency bound in a test is a ratio to work timed in the same run plus an absolute floor, never a fixed number of milliseconds alone, and never the ratio alone: a serde yardstick slows only once the cores are oversubscribed, while cross-process reads slow earlier, so at middling load the ratio drifts without any regression.
+- A drain that waits for a marker event keeps waiting through its short read timeouts until the marker or a deadline; breaking on the first quiet interval fails whenever the writer is starved.
