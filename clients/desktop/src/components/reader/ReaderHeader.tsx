@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { CalendarDays, Download, ExternalLink, Paperclip } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,7 @@ function Field({ name, value }: { name: string; value: string | null }) {
  * Each attachment opens with the system opener (`to`) or saves into a
  * directory (`ts`).
  */
-export function ReaderHeader({ meta }: { meta: MessageMeta }) {
+export const ReaderHeader = memo(function ReaderHeader({ meta }: { meta: MessageMeta }) {
   const dispatch = useDispatch();
   const owner = { kind: "message" as const, account: meta.account, source: { kind: "row" as const, row_id: meta.row_id } };
   const items = messageItems(meta.attachments);
@@ -94,4 +95,4 @@ export function ReaderHeader({ meta }: { meta: MessageMeta }) {
       ) : null}
     </header>
   );
-}
+});

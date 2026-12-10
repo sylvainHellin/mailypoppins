@@ -2,14 +2,14 @@
 // mail, as `note_get` answers it, with its instruction and, once the agent
 // closed it, its result. `n` edits it, `N` lists every note.
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { NoteGlyph } from "@/components/list/RowControls";
 import { bandNote, NOTE_LABEL, noteInstruction } from "@/app/notes";
 import { useAppSelector } from "@/app/store";
 import * as cmd from "@/lib/commands";
 import type { NotePreset } from "@/protocol/types";
 
-export function NoteBand() {
+export const NoteBand = memo(function NoteBand() {
   const note = useAppSelector(bandNote, Object.is);
   const [presets, setPresets] = useState<NotePreset[]>([]);
   const preset = note?.preset ?? null;
@@ -48,4 +48,4 @@ export function NoteBand() {
       ) : null}
     </section>
   );
-}
+});

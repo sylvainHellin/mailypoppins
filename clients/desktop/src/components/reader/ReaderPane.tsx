@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { Cloud, CloudDownload, FileDown, FileText, Forward, Globe, Paperclip, Reply, ReplyAll } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,9 +13,9 @@ import { NoteBand } from "@/components/notes/NoteBand";
 import { READER_SCROLL_ID } from "@/app/actions";
 import * as compose from "@/app/compose";
 import { exportMessage, fetchHit, openHtml } from "@/app/attachments";
-import { useAppState, useDispatch } from "@/app/store";
+import { useAppSelector, useDispatch, useGetState } from "@/app/store";
 import { usePaneFocused } from "@/hooks/use-pane-focused";
-import { conversationDraft, filteredDrafts, isStale, readerKey, summaryDraft, type SearchHit } from "@/app/state";
+import { conversationDraft, filteredDrafts, isStale, readerKey, summaryDraft, type AppState, type SearchHit } from "@/app/state";
 
 // The invitation card and the calendar's event card it draws load in their
 // own chunk, like the calendar view that shares the event card: most mail
@@ -33,9 +33,9 @@ const InviteCard = lazyView(() => import("@/components/reader/InviteCard").then(
  * reader opens it; its markup opens in the browser as it came.
  */
 function ServerHitSummary({ hit }: { hit: SearchHit }) {
-  const s = useAppState();
+  const getState = useGetState();
   const dispatch = useDispatch();
-  const fetching = s.fetching.includes(hit.key);
+  const fetching = useAppSelector((s) => s.fetching.includes(hit.key), Object.is);
   const src = hit.source
     ? { kind: "hit" as const, account: hit.account, message: hit.source, mailbox: hit.mailbox, message_id: hit.message_id }
     : null;
@@ -76,13 +76,13 @@ function ServerHitSummary({ hit }: { hit: SearchHit }) {
           title="Fetch into the local store (F)"
           disabled={fetching || hit.message_id === null}
           aria-busy={fetching || undefined}
-          onClick={() => void fetchHit(s, dispatch)}
+          onClick={() => void fetchHit(getState(), dispatch)}
         >
           <CloudDownload aria-hidden="true" />
           {fetching ? "Fetching…" : "Fetch"}
         </Button>
         {hit.source?.html_body ? (
-          <Button size="sm" variant="ghost" title="Open HTML in browser (t b)" onClick={() => void openHtml(s, dispatch)}>
+          <Button size="sm" variant="ghost" title="Open HTML in browser (t b)" onClick={() => void openHtml(getState(), dispatch)}>
             <Globe aria-hidden="true" />
             Open in browser
           </Button>
@@ -92,7 +92,7 @@ function ServerHitSummary({ hit }: { hit: SearchHit }) {
           variant="ghost"
           title="Export message as .eml (t e)"
           disabled={hit.message_id === null}
-          onClick={() => exportMessage(s, dispatch)}
+          onClick={() => exportMessage(getState(), dispatch)}
         >
           <FileDown aria-hidden="true" />
           Export .eml
@@ -116,26 +116,58 @@ function ServerHitSummary({ hit }: { hit: SearchHit }) {
   );
 }
 
+/**
+ * What the reader pane shows, each field a value of the state or a string,
+ * so `shallowEqual` keeps the pane from rendering on a change it does not
+ * show: a read ahead of a neighbour's headers, a toast, a status tick.
+ */
+function paneSlice(s: AppState) {
+  const { account, message, draft } = s.selection;
+  const key = account && message ? readerKey(account, message.row_id) : null;
+  const meta = s.reader.meta;
+  const summary = summaryDraft(s);
+  const shown = s.composeShown;
+  return {
+    account,
+    draft,
+    key,
+    message: message !== null,
+    reader: s.reader,
+    // The Drafts listing and the follow only matter while a draft is selected.
+    drafts: draft ? s.messages.data : null,
+    draftFollow: draft ? s.draftFollow : null,
+    memberDraft: draft ? conversationDraft(s) : null,
+    serverHit: s.search && s.selection.hit ? s.search.hits.find((h) => h.key === s.selection.hit) : undefined,
+    shown,
+    embedded: shown ? s.compose[shown]?.kind === "embedded" : false,
+    summaryAccount: summary?.account ?? null,
+    summaryDraft: summary?.draft ?? null,
+    readerMode: s.readerMode,
+    instance: s.bootstrap?.instance_id ?? "",
+    bodyRev: meta ? (s.bodyRevs[readerKey(meta.account, meta.row_id)] ?? 0) : 0,
+    interceptNotice: s.interceptNotice,
+  };
+}
+
 export function ReaderPane() {
-  const s = useAppState();
+  const v = useAppSelector(paneSlice);
   const dispatch = useDispatch();
   const focused = usePaneFocused("reader");
-  const { account, message, draft } = s.selection;
-  const listed = draft ? filteredDrafts(s.messages.data, "").find((d) => d.id === draft) : undefined;
+  const { account, draft, key, reader } = v;
+  const listed = useMemo(() => (draft ? filteredDrafts(v.drafts, "").find((d) => d.id === draft) : undefined), [draft, v.drafts]);
   // The row an editor just closed on waits for Drafts to be read again: its
   // id may be one the daemon dropped (PERSO-382).
-  const draftRow = listed && !(s.draftFollow?.account === account && s.draftFollow.path === listed.path) ? listed : undefined;
-  const serverHit = s.search && s.selection.hit ? s.search.hits.find((h) => h.key === s.selection.hit) : undefined;
-  const key = account && message ? readerKey(account, message.row_id) : null;
-  const fetched = key !== null && s.reader.key === key && s.reader.meta !== null;
+  const draftRow = listed && !(v.draftFollow?.account === account && v.draftFollow.path === listed.path) ? listed : undefined;
+  const serverHit = v.serverHit;
+  const fetched = key !== null && reader.key === key && reader.meta !== null;
   // An invitation's headers and body wait for its card's chunk (normally in
   // since the idle preload), so the card draws with them and never pushes a
   // shown body down.
-  const invite = fetched && Boolean(s.reader.meta?.invite);
+  const invite = fetched && Boolean(reader.meta?.invite);
   const cardIn = InviteCard.useSettled(invite);
   const ready = fetched && (cardIn || !invite);
-  const loading = key !== null && (!ready || isStale(s.reader.load)) && !s.reader.load.error;
-  const meta = ready ? s.reader.meta : null;
+  const loading = key !== null && (!ready || isStale(reader.load)) && !reader.load.error;
+  const meta = ready ? reader.meta : null;
   // The message view stays from message to message, so the next one starts at
   // the top only because this puts it there, before it is painted.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -144,11 +176,10 @@ export function ReaderPane() {
   }, [key]);
   // The embedded editor the reader area shows in place of the selection, or
   // its draft's summary once it exited with 0 (docs/shell.md, "Compose").
-  const shown = s.composeShown;
-  const editor = shown ? s.compose[shown] : undefined;
-  const summary = summaryDraft(s);
+  const shown = v.shown;
+  const summary = v.summaryAccount !== null && v.summaryDraft !== null ? { account: v.summaryAccount, draft: v.summaryDraft } : null;
 
-  if (editor?.kind === "embedded") {
+  if (v.embedded) {
     return (
       <aside
         aria-label="Reader"
@@ -187,21 +218,21 @@ export function ReaderPane() {
               <NoteBand />
               <DraftPreview key={`${account}/${draft}`} account={account} draft={draftRow} />
             </>
-          ) : conversationDraft(s) === draft ? (
+          ) : v.memberDraft === draft ? (
             // A conversation's draft member (ticket 0142): no Drafts listing to read it from.
             <ComposeSummary key={`${account}/${draft}`} account={account} draftId={draft} member />
           ) : null
         ) : serverHit ? (
           <ServerHitSummary hit={serverHit} />
-        ) : !message ? (
+        ) : !v.message ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
             <FileText aria-hidden="true" className="size-6" />
             <p>No message selected.</p>
             <p className="text-xs">j / k to move, Enter to read.</p>
           </div>
-        ) : s.reader.load.error && s.reader.key === key ? (
+        ) : reader.load.error && reader.key === key ? (
           <p role="alert" className="p-5 text-sm text-destructive">
-            This message did not load: {s.reader.load.error.message}
+            This message did not load: {reader.load.error.message}
           </p>
         ) : (
           // One element for the selected message, loaded or loading, so its
@@ -224,29 +255,29 @@ export function ReaderPane() {
             {meta ? <ReaderHeader meta={meta} /> : null}
             {meta?.invite ? <InviteCard meta={meta} /> : null}
             {meta ? <NoteBand /> : null}
-            {s.readerMode === "text" ? (
+            {v.readerMode === "text" ? (
               meta ? (
                 <ReaderText
-                  instance={s.bootstrap?.instance_id ?? ""}
+                  instance={v.instance}
                   account={meta.account}
                   rowId={meta.row_id}
                   messageId={meta.message_id}
-                  version={s.reader.load.loadedGen}
-                  bodyRev={s.bodyRevs[readerKey(meta.account, meta.row_id)] ?? 0}
+                  version={reader.load.loadedGen}
+                  bodyRev={v.bodyRev}
                   subject={meta.subject}
                 />
               ) : null
             ) : (
               <ReaderBody
                 htmlUrl={meta?.html_url ?? null}
-                bodyRev={meta ? (s.bodyRevs[readerKey(meta.account, meta.row_id)] ?? 0) : 0}
+                bodyRev={meta ? v.bodyRev : 0}
                 subject={meta?.subject ?? null}
               />
             )}
           </div>
         )}
       </div>
-      {s.interceptNotice ? <InterceptedLinkNotice entry={s.interceptNotice} /> : null}
+      {v.interceptNotice ? <InterceptedLinkNotice entry={v.interceptNotice} /> : null}
     </aside>
   );
 }

@@ -22,7 +22,7 @@
 // the app's own surface in its theme, with no frame. It flows in the reader's
 // scroll container, so the reader's scroll keys move it.
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { FileText } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -161,7 +161,7 @@ type Shown = { target: Target; epoch: number; first: string; nav: number; loaded
  * behind the skeleton, and a held key or burst loads nothing until it stops
  * (`paced`), so the messages it passes over load no body.
  */
-export function ReaderBody({ htmlUrl, bodyRev = 0, subject, label = "Message body" }: ReaderBodyProps) {
+export const ReaderBody = memo(function ReaderBody({ htmlUrl, bodyRev = 0, subject, label = "Message body" }: ReaderBodyProps) {
   const want: Target | null = htmlUrl === null ? null : { src: readerSrc(htmlUrl), rev: bodyRev, title: `${label}: ${subject ?? "(no subject)"}` };
   const wantKey = want ? `${want.src}@${want.rev}` : null;
   const [shown, setShown] = useState<Shown | null>(() => (want ? { target: want, epoch: 0, first: want.src, nav: 0, loaded: false } : null));
@@ -228,7 +228,7 @@ export function ReaderBody({ htmlUrl, bodyRev = 0, subject, label = "Message bod
       />
     </div>
   );
-}
+});
 
 const bodyLoading = (
   <div aria-hidden="true" data-slot="reader-body-loading" className="absolute inset-0 flex flex-col gap-3 p-5">
@@ -262,7 +262,7 @@ type TextResult = { kind: "text"; body: string | null } | { kind: "error"; error
  * stay as stored, and a line quoted with `>` is muted. A body the daemon is
  * still fetching shows its sentence until `message.body_fetched` reads it again.
  */
-export function ReaderText({ instance, account, rowId, messageId, version, bodyRev = 0, subject }: ReaderTextProps) {
+export const ReaderText = memo(function ReaderText({ instance, account, rowId, messageId, version, bodyRev = 0, subject }: ReaderTextProps) {
   // A row id is per daemon instance (state.ts, `MessageRef`), so the cache
   // and the shown text are keyed by the instance and the Message-ID too.
   const message = `${instance}/${readerKey(account, rowId)}/${messageId}`;
@@ -348,4 +348,4 @@ export function ReaderText({ instance, account, rowId, messageId, version, bodyR
       </pre>
     </div>
   );
-}
+});
