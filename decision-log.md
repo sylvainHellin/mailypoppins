@@ -850,3 +850,10 @@ The parser reads such a line in `to`, `cc`, `bcc`, `from` and `reply-to` as if t
 Rejected: keeping the parser strict and documenting the quoted form; leaving it as is.
 Source: Sylvain's answer on the night-run page, 2026-12-10.
 Status: accepted
+
+## 2026-12-10 - 0.13 builds through the GitHub release workflow, with no local release path (PERSO-198, PERSO-404)
+
+Why: Sylvain clears the GitHub billing lock this week; one release path that has already been tested beats a second one that has to be kept in step with the workflow.
+Rejected: a local release script that builds on the home server and the Mac and uploads with `gh` (about a day of work, and a second path to maintain).
+Source: Sylvain's answer on the night-run page, 2026-12-10.
+Status: accepted
