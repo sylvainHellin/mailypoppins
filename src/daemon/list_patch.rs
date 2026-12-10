@@ -1,20 +1,41 @@
 //! `list.patch`: the rows one user action changed in one mailbox, published
 //! after the store committed them (D3b).
 //!
-//! A write path that changed rows builds one [`ListPatch`] per mailbox it
-//! touched with [`build`], on the store connection it already holds, and
-//! publishes it with [`publish`] after its old `state.remove` and
-//! `state.invalidate` events. An `insert` or `update` carries the row as
-//! `message.list_window` would answer it, read by id ([`window::dated_row_by_id`],
-//! one indexed read per row); a `remove` carries the `id` and the `ord` the
-//! row had, which the caller knows without a read when the row only moved
-//! (a move keeps `date_sort` and the row id) and reads before the commit when
-//! the row is deleted.
+//! A write path does not read its patch: once its row change committed and
+//! its old `state.remove` and `state.invalidate` events are out, it hands a
+//! [`Job`] naming the rows it touched to its account's publisher with
+//! [`enqueue`] and answers. The publisher, one thread per account taking the
+//! jobs in the order they came, reads each job's rows as the store holds them
+//! at that moment, on its own connection and in one snapshot, and publishes
+//! one [`ListPatch`] per mailbox the job touched. Two consequences hold the
+//! design up:
 //!
-//! Past [`LIST_PATCH_MAX_OPS`] changes the patch is one `reset` and no row is
+//! - a write answers as fast as it did before patches existed, and a patch
+//!   costs one indexed read per row plus one per copy of a moved message,
+//!   with the mailbox's `total` read from [`crate::store::mailbox_totals`]
+//!   rather than counted;
+//! - every patch of an account carries the store's state at its publication,
+//!   read after the patch published before it, so a later patch never carries
+//!   an older state than an earlier one, whatever order two writers committed
+//!   and handed over their jobs in.
+//!
+//! An `insert` or `update` carries the row as `message.list_window` would
+//! answer it ([`window::dated_row_by_id`]); a `remove` carries the `id` and the
+//! `ord` the row had, which a move keeps and which the write path read before
+//! its commit. A row a job names is an `update` (a flag change) or an `insert`
+//! (a move, wherever it now is) in the mailbox that holds it now, and a
+//! `remove` from the mailbox a move or a delete took it out of when it is no
+//! longer there; a job publishes nothing for a mailbox a later call took the
+//! row out of, since that call's job publishes it. A move, a delete or a
+//! block also sends an `update` of every other copy of the message in each
+//! mailbox it touched, whose `key` the copy arriving or leaving changed.
+//!
+//! Past [`LIST_PATCH_MAX_OPS`] rows the patch is one `reset` and no row is
 //! read; past [`LIST_PATCH_MAX_BYTES`] of serialised ops it is one `reset` too.
 
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc, Mutex, Weak};
 
 use anyhow::Result;
 use mp_protocol::listing::{
@@ -22,6 +43,7 @@ use mp_protocol::listing::{
 };
 
 use crate::selector::{Selector, Twins};
+use crate::store::mailbox_totals;
 use crate::store::read::DatedRow;
 use crate::store::window::{self, key_of_row};
 use crate::store::Store;
@@ -29,32 +51,6 @@ use crate::store::Store;
 use super::notes::NoteMarks;
 use super::state::events::Event;
 use super::state::CanonicalState;
-
-/// One row a user action changed in one mailbox.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Change {
-    /// The row `id` joined the mailbox: read and sent whole.
-    Insert {
-        /// The row id, which a move keeps.
-        id: i64,
-        /// The row's `Message-ID`, for its twin probe.
-        message_id: String,
-    },
-    /// The row `id` changed in place: read and sent whole.
-    Update {
-        /// The row id.
-        id: i64,
-        /// The row's `Message-ID`, for its twin probe.
-        message_id: String,
-    },
-    /// The row `id` left the mailbox from `ord`.
-    Remove {
-        /// The row id.
-        id: i64,
-        /// The place it had, `[date_sort, id]`.
-        ord: [i64; 2],
-    },
-}
 
 /// A listed row as a window and a patch send it: one row type for both.
 pub fn list_row(account: &str, dated: &DatedRow, twins: &Twins, marks: &NoteMarks) -> ListRow {
@@ -87,183 +83,341 @@ pub fn ord_of(dated: &DatedRow) -> [i64; 2] {
     [date, id]
 }
 
-/// The patch of `changes` in `account`/`mailbox`, read on `store` after the
-/// commit, with the mailbox's total.
-///
-/// A row an `insert` or `update` names that the store no longer holds (a
-/// later call removed it before this read) is left out: the call that
-/// removed it publishes its own `remove`.
-pub fn build(
-    store: &Store,
-    account: &str,
-    mailbox: &str,
-    changes: &[Change],
-    notes: &Path,
-) -> Result<ListPatch> {
-    let total = window::mailbox_total(store, account, mailbox)?;
-    let ops = if changes.len() > LIST_PATCH_MAX_OPS {
-        vec![ListPatchOp::Reset]
-    } else {
-        // Read once per call, and only when a row is sent whole.
-        let marks = if changes.iter().any(|c| !matches!(c, Change::Remove { .. })) {
-            NoteMarks::load(notes)
-        } else {
-            NoteMarks::default()
+/// What a user action did to the rows a [`Job`] names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobKind {
+    /// A read or flag change: the rows stay where they are.
+    Update,
+    /// A delete.
+    Delete,
+    /// A move or an archive into `destination`, a block's move into Junk.
+    Move {
+        /// The mailbox the rows went to.
+        destination: String,
+    },
+}
+
+/// One row a user action committed a change to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Touched {
+    /// The row id, which a move keeps.
+    pub id: i64,
+    /// The row's `Message-ID`, for its twin probe.
+    pub message_id: String,
+    /// The mailbox the row was in before the action.
+    pub mailbox: String,
+    /// The `ord` the row had before the action, for the `remove` of a row
+    /// the publisher no longer finds; `None` when the caller did not read it.
+    pub ord: Option<[i64; 2]>,
+}
+
+/// The rows one user action changed, handed to the account's publisher once
+/// the change committed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    /// The store the change committed in.
+    pub store: PathBuf,
+    /// The account.
+    pub account: String,
+    /// What the action did.
+    pub kind: JobKind,
+    /// The rows it changed.
+    pub rows: Vec<Touched>,
+    /// The notes file whose marks a sent row carries.
+    pub notes: PathBuf,
+}
+
+/// The `list.patch` publishers of a daemon, one thread per account, started
+/// by the account's first job and ended when the [`CanonicalState`] they
+/// publish on is dropped.
+#[derive(Default)]
+pub struct Publishers {
+    workers: Mutex<HashMap<String, Worker>>,
+}
+
+/// One account's publisher: its job queue and the gate a test holds it at.
+struct Worker {
+    tasks: mpsc::Sender<Task>,
+    gate: Arc<Gate>,
+}
+
+enum Task {
+    Job(Box<Job>),
+    /// Answered once every task queued before it is done.
+    #[cfg(test)]
+    Flush(mpsc::Sender<()>),
+}
+
+/// Holds a publisher before its next task while a test keeps it shut.
+#[derive(Default)]
+struct Gate {
+    shut: Mutex<bool>,
+    opened: std::sync::Condvar,
+}
+
+impl Gate {
+    fn wait_open(&self) {
+        let mut shut = lock(&self.shut);
+        while *shut {
+            shut = self
+                .opened
+                .wait(shut)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Publishers {
+    /// Queue `task` on `account`'s publisher, starting it when it has none
+    /// or the one it had is gone.
+    fn send(&self, state: Weak<CanonicalState>, account: &str, task: Task) {
+        let mut workers = lock(&self.workers);
+        let task = match workers.get(account) {
+            Some(worker) => match worker.tasks.send(task) {
+                Ok(()) => return,
+                Err(mpsc::SendError(task)) => task,
+            },
+            None => task,
         };
-        let mut ops = Vec::with_capacity(changes.len());
-        for change in changes {
-            match change {
-                Change::Remove { id, ord } => ops.push(ListPatchOp::Remove { id: *id, ord: *ord }),
-                Change::Insert { id, message_id } | Change::Update { id, message_id } => {
-                    let Some((dated, twin)) = window::dated_row_by_id(store, *id, message_id)?
-                    else {
-                        continue;
-                    };
-                    let mut twins = Twins::default();
-                    if twin {
-                        twins.insert(&dated.0.mailbox, &dated.0.message_id);
+        let gate = workers
+            .remove(account)
+            .map_or_else(Arc::default, |worker| worker.gate);
+        let (tasks, queue) = mpsc::channel();
+        let worker_gate = Arc::clone(&gate);
+        let spawned = std::thread::Builder::new()
+            .name(format!("list-patch-{account}"))
+            .spawn(move || run(&state, &queue, &worker_gate));
+        if let Err(e) = spawned {
+            log::warn!("[list.patch] could not start the publisher of {account}: {e}");
+            return;
+        }
+        // A fresh channel whose receiver lives in the thread just started.
+        let _ = tasks.send(task);
+        workers.insert(account.to_string(), Worker { tasks, gate });
+    }
+
+    /// Shut `account`'s publisher before its next task until the guard is
+    /// dropped.
+    #[cfg(test)]
+    fn hold(&self, account: &str) -> Hold {
+        let mut workers = lock(&self.workers);
+        let gate = match workers.get(account) {
+            Some(worker) => Arc::clone(&worker.gate),
+            None => {
+                let gate = Arc::<Gate>::default();
+                // A worker whose channel is closed: the first send starts
+                // the thread and keeps this gate.
+                let (tasks, _) = mpsc::channel();
+                workers.insert(
+                    account.to_string(),
+                    Worker {
+                        tasks,
+                        gate: Arc::clone(&gate),
+                    },
+                );
+                gate
+            }
+        };
+        *lock(&gate.shut) = true;
+        Hold(gate)
+    }
+}
+
+/// A shut publisher, opened on drop.
+#[cfg(test)]
+struct Hold(Arc<Gate>);
+
+#[cfg(test)]
+impl Drop for Hold {
+    fn drop(&mut self) {
+        *lock(&self.0.shut) = false;
+        self.0.opened.notify_all();
+    }
+}
+
+/// Hand `job` to its account's publisher, which reads and publishes its
+/// patches after every job handed over before it. Called once the change
+/// committed; never waits for the read.
+pub fn enqueue(canonical: &Arc<CanonicalState>, job: Job) {
+    if job.rows.is_empty() {
+        return;
+    }
+    let account = job.account.clone();
+    canonical.list_patches().send(
+        Arc::downgrade(canonical),
+        &account,
+        Task::Job(Box::new(job)),
+    );
+}
+
+/// Wait until `account`'s publisher has published every job handed over
+/// before this call.
+#[cfg(test)]
+pub(crate) fn flush(canonical: &Arc<CanonicalState>, account: &str) {
+    let (done, finished) = mpsc::channel();
+    canonical
+        .list_patches()
+        .send(Arc::downgrade(canonical), account, Task::Flush(done));
+    finished
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the publisher reaches the flush");
+}
+
+/// A publisher's loop: each task in the order it was queued, until the state
+/// it publishes on is gone.
+fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) {
+    while let Ok(task) = tasks.recv() {
+        gate.wait_open();
+        match task {
+            Task::Job(job) => {
+                let Some(canonical) = state.upgrade() else {
+                    return;
+                };
+                let read = crate::store::pool::read_store(&job.store)
+                    .and_then(|store| read_job(&store, &job));
+                match read {
+                    Ok(patches) => {
+                        for patch in &patches {
+                            publish(&canonical, patch);
+                        }
                     }
-                    let row = list_row(account, &dated, &twins, &marks);
-                    ops.push(if matches!(change, Change::Insert { .. }) {
-                        ListPatchOp::Insert { row }
+                    // The action has committed, and a client that misses the
+                    // patch still hears the old events.
+                    Err(e) => log::warn!(
+                        "[list.patch] could not read the patches of {}: {e:#}",
+                        job.account
+                    ),
+                }
+            }
+            #[cfg(test)]
+            Task::Flush(done) => {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+/// The listed row of `dated`, whose mailbox holds another copy when `twin`.
+fn row_of(account: &str, dated: &DatedRow, twin: bool, marks: &NoteMarks) -> ListRow {
+    let mut twins = Twins::default();
+    if twin {
+        twins.insert(&dated.0.mailbox, &dated.0.message_id);
+    }
+    list_row(account, dated, &twins, marks)
+}
+
+/// The patches of `job`, read on `store` in one snapshot, one per mailbox in
+/// the order the job first names it: the mailboxes its rows left, the one
+/// they went to, then any other mailbox a row is in now.
+///
+/// Per row: an `update` where it is when the job changed it in place and it
+/// is still there, else an `insert` where it is now; a `remove` from the
+/// mailbox it was in when a move or delete took it out and it is no longer
+/// there, with its `ord` as read now or, for a deleted row, as the job
+/// carries it (a `reset` when neither knows it). A move or delete also sends
+/// an `update` of every other copy of the message in a mailbox a row left or
+/// joined.
+pub fn read_job(store: &Store, job: &Job) -> Result<Vec<ListPatch>> {
+    let snapshot = store.cached_transaction()?;
+    let account = job.account.as_str();
+    let relocating = job.kind != JobKind::Update;
+    let mut ops: BTreeMap<usize, Vec<ListPatchOp>> = BTreeMap::new();
+    let mut mailboxes: Vec<String> = Vec::new();
+    let slot = |mailboxes: &mut Vec<String>, mailbox: &str| -> usize {
+        mailboxes
+            .iter()
+            .position(|m| m == mailbox)
+            .unwrap_or_else(|| {
+                mailboxes.push(mailbox.to_string());
+                mailboxes.len() - 1
+            })
+    };
+    for row in &job.rows {
+        slot(&mut mailboxes, &row.mailbox);
+    }
+    if let JobKind::Move { destination } = &job.kind {
+        slot(&mut mailboxes, destination);
+    }
+    if job.rows.len() > LIST_PATCH_MAX_OPS {
+        for index in 0..mailboxes.len() {
+            ops.insert(index, vec![ListPatchOp::Reset]);
+        }
+    } else {
+        let marks = NoteMarks::load(&job.notes);
+        let named: HashSet<i64> = job.rows.iter().map(|row| row.id).collect();
+        // The (mailbox, Message-ID) whose other copies changed key.
+        let mut copies: Vec<(usize, &str)> = Vec::new();
+        for row in &job.rows {
+            let now = window::dated_row_by_id(store, row.id, &row.message_id)?;
+            let here = now.as_ref().map(|(dated, _)| dated.0.mailbox.as_str());
+            if let Some((dated, twin)) = &now {
+                let index = slot(&mut mailboxes, &dated.0.mailbox);
+                let row_now = row_of(account, dated, *twin, &marks);
+                let stayed = here == Some(row.mailbox.as_str());
+                ops.entry(index)
+                    .or_default()
+                    .push(if stayed && !relocating {
+                        ListPatchOp::Update { row: row_now }
                     } else {
-                        ListPatchOp::Update { row }
+                        ListPatchOp::Insert { row: row_now }
+                    });
+                if relocating && !stayed {
+                    copies.push((index, &row.message_id));
+                }
+            }
+            if relocating && here != Some(row.mailbox.as_str()) {
+                let index = slot(&mut mailboxes, &row.mailbox);
+                let ord = now.as_ref().map(|(dated, _)| ord_of(dated)).or(row.ord);
+                ops.entry(index).or_default().push(match ord {
+                    Some(ord) => ListPatchOp::Remove { id: row.id, ord },
+                    None => ListPatchOp::Reset,
+                });
+                copies.push((index, &row.message_id));
+            }
+        }
+        let mut sent: HashSet<(usize, i64)> = HashSet::new();
+        for (index, message_id) in copies {
+            let mailbox = mailboxes[index].clone();
+            for id in window::copy_ids(store, account, &mailbox, message_id)? {
+                if named.contains(&id) || !sent.insert((index, id)) {
+                    continue;
+                }
+                if let Some((dated, twin)) = window::dated_row_by_id(store, id, message_id)? {
+                    ops.entry(index).or_default().push(ListPatchOp::Update {
+                        row: row_of(account, &dated, twin, &marks),
                     });
                 }
             }
         }
-        capped(ops)
-    };
-    Ok(ListPatch {
-        account: account.to_string(),
-        mailbox: mailbox.to_string(),
-        total,
-        ops,
-    })
-}
-
-/// The two patches of a move of `rows` (id and `Message-ID`) from `source`
-/// into `destination`, read on `store` after the commit: a `remove` in the
-/// source and an `insert` in the destination per row, each row read once.
-///
-/// A move keeps the row id and `date_sort`, so the `ord` the row had in the
-/// source is the one it has now. A row the store no longer holds, or holds
-/// in another mailbox than `destination` (a later call moved it on), is left
-/// out of both: that call publishes its own.
-pub fn build_move(
-    store: &Store,
-    account: &str,
-    source: &str,
-    destination: &str,
-    rows: &[(i64, &str)],
-    notes: &Path,
-) -> Result<(ListPatch, ListPatch)> {
-    let patch = |mailbox: &str, ops| -> Result<ListPatch> {
-        Ok(ListPatch {
+    }
+    let mut patches = Vec::with_capacity(mailboxes.len());
+    for (index, mailbox) in mailboxes.iter().enumerate() {
+        let ops = ops.remove(&index).unwrap_or_default();
+        if ops.is_empty() {
+            continue;
+        }
+        patches.push(ListPatch {
             account: account.to_string(),
-            mailbox: mailbox.to_string(),
-            total: window::mailbox_total(store, account, mailbox)?,
-            ops,
-        })
-    };
-    if rows.len() > LIST_PATCH_MAX_OPS {
-        return Ok((
-            patch(source, vec![ListPatchOp::Reset])?,
-            patch(destination, vec![ListPatchOp::Reset])?,
-        ));
-    }
-    let marks = NoteMarks::load(notes);
-    let (mut removes, mut inserts) = (Vec::new(), Vec::new());
-    for (id, message_id) in rows {
-        let Some((dated, twin)) = window::dated_row_by_id(store, *id, message_id)? else {
-            continue;
-        };
-        if dated.0.mailbox != destination {
-            continue;
-        }
-        let mut twins = Twins::default();
-        if twin {
-            twins.insert(&dated.0.mailbox, &dated.0.message_id);
-        }
-        removes.push(ListPatchOp::Remove {
-            id: *id,
-            ord: ord_of(&dated),
-        });
-        inserts.push(ListPatchOp::Insert {
-            row: list_row(account, &dated, &twins, &marks),
+            mailbox: mailbox.clone(),
+            total: mailbox_totals::total(store, account, mailbox)?,
+            ops: capped(ops),
         });
     }
-    Ok((
-        patch(source, capped(removes))?,
-        patch(destination, capped(inserts))?,
-    ))
+    snapshot.commit()?;
+    Ok(patches)
 }
 
-/// [`build_move`] then [`publish`] of the source's patch and then the
-/// destination's, logging a failed read as [`build_and_publish`] does.
-pub fn publish_move(
-    canonical: &CanonicalState,
-    store: &Store,
-    account: &str,
-    source: &str,
-    destination: &str,
-    rows: &[(i64, &str)],
-    notes: &Path,
-) {
-    if rows.is_empty() {
-        return;
-    }
-    match build_move(store, account, source, destination, rows, notes) {
-        Ok((from, into)) => {
-            publish(canonical, &from);
-            publish(canonical, &into);
-        }
-        Err(e) => log::warn!(
-            "[list.patch] could not read the move of {account}/{source} into {destination}: {e:#}"
-        ),
-    }
-}
-
-/// The patches of `departed` rows moved into `destination` from whatever
-/// mailboxes they were in, for a caller that reads them where it holds the
-/// store and publishes them later: per source mailbox, in the order the rows
-/// name them, its `remove` patch then the destination's `insert` patch. A
-/// failed read is logged and leaves that source's pair out.
-pub fn build_departures(
-    store: &Store,
-    account: &str,
-    destination: &str,
-    departed: &[crate::store::write::MutatedRow],
-    notes: &Path,
-) -> Vec<ListPatch> {
-    let mut sources: Vec<&str> = Vec::new();
-    for row in departed {
-        if !sources.contains(&row.mailbox.as_str()) {
-            sources.push(&row.mailbox);
-        }
-    }
-    let mut patches = Vec::new();
-    for source in sources {
-        let rows: Vec<(i64, &str)> = departed
-            .iter()
-            .filter(|row| row.mailbox == source)
-            .map(|row| (row.id, row.message_id.as_str()))
-            .collect();
-        match build_move(store, account, source, destination, &rows, notes) {
-            Ok((from, into)) => patches.extend([from, into]),
-            Err(e) => log::warn!(
-                "[list.patch] could not read the move of {account}/{source} into \
-                 {destination}: {e:#}"
-            ),
-        }
-    }
-    patches
-}
-
-/// `ops`, or one `reset` when they pass [`LIST_PATCH_MAX_OPS`] or their
-/// serialised form passes [`LIST_PATCH_MAX_BYTES`].
+/// `ops`, or one `reset` when they hold one, pass [`LIST_PATCH_MAX_OPS`] or
+/// their serialised form passes [`LIST_PATCH_MAX_BYTES`].
 fn capped(ops: Vec<ListPatchOp>) -> Vec<ListPatchOp> {
     let too_long = ops.len() > LIST_PATCH_MAX_OPS
+        || ops.contains(&ListPatchOp::Reset)
         || serde_json::to_vec(&ops).map_or(true, |bytes| bytes.len() > LIST_PATCH_MAX_BYTES);
     if too_long {
         vec![ListPatchOp::Reset]
@@ -289,26 +443,6 @@ pub fn publish(canonical: &CanonicalState, patch: &ListPatch) {
     }
 }
 
-/// [`build`] then [`publish`], logging a failed read rather than failing the
-/// call: the action has committed, and a client that misses the patch still
-/// hears the old events.
-pub fn build_and_publish(
-    canonical: &CanonicalState,
-    store: &Store,
-    account: &str,
-    mailbox: &str,
-    changes: &[Change],
-    notes: &Path,
-) {
-    if changes.is_empty() {
-        return;
-    }
-    match build(store, account, mailbox, changes, notes) {
-        Ok(patch) => publish(canonical, &patch),
-        Err(e) => log::warn!("[list.patch] could not read the patch of {account}/{mailbox}: {e:#}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,8 +457,8 @@ mod tests {
         }
     }
 
-    /// More changes than a patch carries are one `reset`, and its rows are
-    /// not read: `build` on a store that holds none of them still answers.
+    /// More rows than a patch carries are one `reset`, and its rows are not
+    /// read: a job on a store that holds none of them still answers.
     #[test]
     fn list_patch_past_200_ops_is_one_reset() {
         let removes: Vec<ListPatchOp> = (0..=LIST_PATCH_MAX_OPS as i64)
@@ -335,15 +469,121 @@ mod tests {
 
         let dir = tempfile::TempDir::new().unwrap();
         let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
-        let changes: Vec<Change> = (0..=LIST_PATCH_MAX_OPS as i64)
-            .map(|id| Change::Update {
-                id,
-                message_id: format!("<m{id}@x>"),
+        let job = Job {
+            store: store.path().to_path_buf(),
+            account: "a".to_string(),
+            kind: JobKind::Update,
+            rows: (0..=LIST_PATCH_MAX_OPS as i64)
+                .map(|id| Touched {
+                    id,
+                    message_id: format!("<m{id}@x>"),
+                    mailbox: "inbox".to_string(),
+                    ord: None,
+                })
+                .collect(),
+            notes: dir.path().join("notes.md"),
+        };
+        let patches = read_job(&store, &job).unwrap();
+        assert_eq!(patches.len(), 1);
+        assert_eq!(patches[0].ops, vec![ListPatchOp::Reset]);
+        assert_eq!(patches[0].total, 0);
+    }
+
+    fn state() -> Arc<CanonicalState> {
+        use super::super::state::{AccountSeed, InstanceId};
+        Arc::new(CanonicalState::new(
+            InstanceId::new("list-patch"),
+            vec![AccountSeed {
+                name: "a".to_string(),
+                mailboxes: Vec::new(),
+            }],
+        ))
+    }
+
+    /// The `seen` flag of row `id` in every `list.patch` the queue holds, in
+    /// the order they were published.
+    fn seen_in_patches(queue: &mut super::super::state::EventQueue, id: i64) -> Vec<bool> {
+        queue
+            .drain_all()
+            .into_iter()
+            .filter_map(|(_, event)| match event {
+                Event::Patch { payload } => Some(payload),
+                _ => None,
             })
-            .collect();
-        let patch = build(&store, "a", "inbox", &changes, &dir.path().join("notes.md")).unwrap();
-        assert_eq!(patch.ops, vec![ListPatchOp::Reset]);
-        assert_eq!(patch.total, 0);
+            .flat_map(|payload| {
+                let patch: ListPatch = serde_json::from_value(payload).unwrap();
+                patch.ops
+            })
+            .filter_map(|op| match op {
+                ListPatchOp::Update { row } | ListPatchOp::Insert { row } if row.id == id => {
+                    Some(row.flags.seen)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Two writers on one row hand their jobs over in the reverse order of
+    /// their commits: the last patch still carries the store's final state,
+    /// since each is read when it is published, after the one before it.
+    #[test]
+    fn list_patch_jobs_handed_over_out_of_commit_order_end_on_the_stored_state() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO messages (account, mailbox, uid, message_id, date_sort) \
+                 VALUES ('a', 'inbox', 1, '<m1@x>', 1700000000)",
+                [],
+            )
+            .unwrap();
+        let id = store.conn().last_insert_rowid();
+        let state = state();
+        let conn = super::super::state::ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        let job = || Job {
+            store: store.path().to_path_buf(),
+            account: "a".to_string(),
+            kind: JobKind::Update,
+            rows: vec![Touched {
+                id,
+                message_id: "<m1@x>".to_string(),
+                mailbox: "inbox".to_string(),
+                ord: None,
+            }],
+            notes: dir.path().join("notes.md"),
+        };
+        let set_seen = |seen: bool| {
+            store
+                .conn()
+                .execute(
+                    "UPDATE messages SET flags = ?1 WHERE id = ?2",
+                    rusqlite::params![if seen { "\\Seen" } else { "" }, id],
+                )
+                .unwrap();
+        };
+
+        let held = state.list_patches().hold("a");
+        // Writer A commits seen, writer B commits unseen after it; B hands
+        // its job over first, A second.
+        set_seen(true);
+        set_seen(false);
+        enqueue(&state, job());
+        enqueue(&state, job());
+        drop(held);
+        flush(&state, "a");
+        assert_eq!(seen_in_patches(&mut queue, id), vec![false, false]);
+
+        // A writer that commits between two reads: the patch read after it
+        // carries its state, never the one before.
+        let held = state.list_patches().hold("a");
+        enqueue(&state, job());
+        set_seen(true);
+        drop(held);
+        flush(&state, "a");
+        assert_eq!(seen_in_patches(&mut queue, id), vec![true]);
     }
 
     /// Ops whose JSON passes 64 kB are one `reset`, under 200 ops.

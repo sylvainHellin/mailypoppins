@@ -215,13 +215,38 @@ pub fn dated_row_by_id(
         .with_context(|| format!("reading the listed row {id}"))
 }
 
-/// How many rows one mailbox holds, the `total` a window answers: a count of
-/// the mailbox's run of `messages_list`.
-pub fn mailbox_total(store: &Store, account: &str, mailbox: &str) -> Result<u64> {
-    let total: i64 = store
-        .cached_row(MAILBOX_TOTAL_SQL, (account, mailbox), |row| row.get(0))
-        .with_context(|| format!("counting {account}/{mailbox}"))?;
-    Ok(u64::try_from(total).unwrap_or(0))
+/// The key row `id` has, from its `date_sort`, or `None` when the store holds
+/// no row `id`: one read on the primary key, for the `remove` a user action's
+/// `list.patch` names after the commit took the row away.
+pub fn key_by_id(store: &Store, id: i64) -> Result<Option<ListKey>> {
+    store
+        .cached_row(
+            "SELECT date_sort FROM messages WHERE id = ?1",
+            [id],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()
+        .map(|date| date.map(|date| key_of(date, id)))
+        .with_context(|| format!("reading the place of row {id}"))
+}
+
+/// The ids of the rows `account`/`mailbox` holds under `message_id`, with or
+/// without its angle brackets, on `messages_message_id` as [`dated_row_by_id`]
+/// probes it: the copies whose listed `key` a copy arriving or leaving
+/// changes (PERSO-244).
+pub fn copy_ids(store: &Store, account: &str, mailbox: &str, message_id: &str) -> Result<Vec<i64>> {
+    let mut stmt = store.conn().prepare_cached(
+        "SELECT id FROM messages INDEXED BY messages_message_id \
+         WHERE message_id IN (?1, '<' || ?1 || '>') AND account = ?2 AND mailbox = ?3",
+    )?;
+    let ids = stmt
+        .query_map(
+            (crate::selector::message_key(message_id), account, mailbox),
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<Vec<i64>>>()
+        .with_context(|| format!("reading the copies of {message_id} in {account}/{mailbox}"))?;
+    Ok(ids)
 }
 
 /// The statement of [`dated_row_by_id`]: `?1` the row id, `?2` the

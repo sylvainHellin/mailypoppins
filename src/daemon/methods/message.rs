@@ -2267,13 +2267,18 @@ async fn mutate_with<E: OpExecutor>(
             pending_ops::Runner::Caller(scope)
         });
 
-    // The place a deleted row had, read before the commit takes the row: the
-    // `remove` of its `list.patch` names it (D3b). A move keeps the row id and
-    // `date_sort`, so its place is read after the commit with the row.
-    let deleted_ord = (kind == Kind::Delete)
-        .then(|| crate::store::window::dated_row_by_id(&store, row.id, &row.message_id))
-        .and_then(|read| read.ok().flatten())
-        .map(|(dated, _)| super::super::list_patch::ord_of(&dated));
+    // The place the row had, read before the commit: the `remove` of a
+    // `list.patch` names it when the publisher no longer finds the row (D3b).
+    // One read on the primary key.
+    let ord_before = match kind {
+        Kind::Delete | Kind::Move | Kind::Archive => {
+            crate::store::window::key_by_id(&store, row.id)
+                .ok()
+                .flatten()
+                .map(|(date, id)| [date, id])
+        }
+        Kind::SetRead | Kind::SetFlag => None,
+    };
 
     // Through the durable queue in every case, which is the one place a row
     // change and the [`crate::ops::ServerOp`] it owes are committed together
@@ -2429,83 +2434,43 @@ async fn mutate_with<E: OpExecutor>(
         &departed,
         destination.as_deref(),
     );
-    let shape = match kind {
-        Kind::SetRead | Kind::SetFlag => PatchShape::Update,
-        Kind::Delete => PatchShape::Delete { ord: deleted_ord },
-        Kind::Move | Kind::Archive => PatchShape::Move {
-            destination: destination.as_deref(),
-        },
+    // Read and published by the account's publisher once this call has
+    // answered, in the order the calls hand their jobs over (D3b).
+    let rows = if departed.is_empty() && matches!(kind, Kind::SetRead | Kind::SetFlag) {
+        vec![super::super::list_patch::Touched {
+            id: row.id,
+            message_id: row.message_id.clone(),
+            mailbox: row.mailbox.clone(),
+            ord: None,
+        }]
+    } else {
+        departed
+            .iter()
+            .map(|gone| super::super::list_patch::Touched {
+                id: gone.id,
+                message_id: gone.message_id.clone(),
+                mailbox: gone.mailbox.clone(),
+                ord: ord_before.filter(|_| gone.id == row.id),
+            })
+            .collect()
     };
-    publish_list_patches(canonical, &store, &name, shape, &row, &departed);
+    super::super::list_patch::enqueue(
+        canonical,
+        super::super::list_patch::Job {
+            store: store.path().to_path_buf(),
+            account: name.clone(),
+            kind: match kind {
+                Kind::SetRead | Kind::SetFlag => super::super::list_patch::JobKind::Update,
+                Kind::Delete => super::super::list_patch::JobKind::Delete,
+                Kind::Move | Kind::Archive => super::super::list_patch::JobKind::Move {
+                    destination: destination.clone().unwrap_or_default(),
+                },
+            },
+            rows,
+            notes: super::super::notes::path(),
+        },
+    );
     Ok((result, resource))
-}
-
-/// What one mutation did to its row's place in the lists, which decides the
-/// ops of its `list.patch` events.
-enum PatchShape<'a> {
-    /// A read or flag change: the row stays where it is.
-    Update,
-    /// A delete, with the row's `ord` read before the commit removed it.
-    Delete { ord: Option<[i64; 2]> },
-    /// A move or an archive into `destination`.
-    Move { destination: Option<&'a str> },
-}
-
-/// The `list.patch` events of one settled or queued mutation of `row` (D3b),
-/// published after its `state.remove` and `state.invalidate` on the store
-/// connection the mutation committed on: an `update` for a read or flag
-/// change, a `remove` from the source and an `insert` into the destination for
-/// a move or an archive, a `remove` for a delete. Nothing for a row the
-/// commit found gone, which departed nowhere.
-fn publish_list_patches(
-    canonical: &super::super::state::CanonicalState,
-    store: &Store,
-    name: &str,
-    shape: PatchShape<'_>,
-    row: &MessageRow,
-    departed: &[crate::store::write::MutatedRow],
-) {
-    use super::super::list_patch::{build_and_publish, publish_move, Change};
-    let notes = super::super::notes::path();
-    match shape {
-        PatchShape::Update => build_and_publish(
-            canonical,
-            store,
-            name,
-            &row.mailbox,
-            &[Change::Update {
-                id: row.id,
-                message_id: row.message_id.clone(),
-            }],
-            &notes,
-        ),
-        PatchShape::Delete { ord } => {
-            let changes: Vec<Change> = departed
-                .iter()
-                .zip(ord)
-                .map(|(gone, ord)| Change::Remove { id: gone.id, ord })
-                .collect();
-            build_and_publish(canonical, store, name, &row.mailbox, &changes, &notes);
-        }
-        PatchShape::Move { destination } => {
-            let Some(destination) = destination else {
-                return;
-            };
-            let rows: Vec<(i64, &str)> = departed
-                .iter()
-                .map(|moved| (moved.id, moved.message_id.as_str()))
-                .collect();
-            publish_move(
-                canonical,
-                store,
-                name,
-                &row.mailbox,
-                destination,
-                &rows,
-                &notes,
-            );
-        }
-    }
 }
 
 /// `destination`, the mailbox a `message.move` moves into, resolved the way
@@ -4633,6 +4598,8 @@ mod tests {
                 .call(Kind::Archive, by_row(daemon.id), |_| Ok(server))
                 .await
                 .unwrap();
+            // The patches come from the account's publisher, after the call.
+            crate::daemon::list_patch::flush(&daemon.canonical, "alice");
             let published: Vec<Event> = events
                 .drain_lifecycle()
                 .into_iter()

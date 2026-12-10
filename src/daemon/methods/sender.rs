@@ -209,11 +209,25 @@ impl SenderMethod {
                 };
                 match senders::move_existing(&store, account, std::slice::from_ref(&entry)) {
                     Ok(senders::Moved::Rows { mailbox, departed }) if !departed.is_empty() => {
-                        // Read on this store after the move committed, and
-                        // published after the old events below (D3b).
-                        let patches = super::super::list_patch::build_departures(
-                            &store, &name, &mailbox, &departed, &notes,
-                        );
+                        // Read and published by the account's publisher
+                        // once handed over after the old events below (D3b).
+                        let job = super::super::list_patch::Job {
+                            store: store.path().to_path_buf(),
+                            account: name.clone(),
+                            kind: super::super::list_patch::JobKind::Move {
+                                destination: mailbox.clone(),
+                            },
+                            rows: departed
+                                .iter()
+                                .map(|gone| super::super::list_patch::Touched {
+                                    id: gone.id,
+                                    message_id: gone.message_id.clone(),
+                                    mailbox: gone.mailbox.clone(),
+                                    ord: None,
+                                })
+                                .collect(),
+                            notes: notes.clone(),
+                        };
                         moved.push((
                             BlockMoved {
                                 account: name,
@@ -221,7 +235,7 @@ impl SenderMethod {
                                 count: departed.len() as u64,
                             },
                             departed,
-                            patches,
+                            job,
                         ));
                     }
                     Ok(_) => {}
@@ -238,7 +252,7 @@ impl SenderMethod {
         })
         .await?;
 
-        for (row, departed, patches) in &moved {
+        for (row, departed, job) in &moved {
             if let Some(runtime) = self.runtimes.get(&row.account) {
                 runtime.request_drain();
             }
@@ -248,9 +262,7 @@ impl SenderMethod {
                 departed,
                 Some(&row.mailbox),
             );
-            for patch in patches {
-                super::super::list_patch::publish(&self.canonical, patch);
-            }
+            super::super::list_patch::enqueue(&self.canonical, job.clone());
             let account = self
                 .config
                 .accounts()

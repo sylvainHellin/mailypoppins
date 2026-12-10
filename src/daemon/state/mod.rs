@@ -378,6 +378,9 @@ pub struct CanonicalState {
     /// [`CanonicalState::last_sync`] gives; the snapshot projects the outcome
     /// into `sync_health` at capture.
     last_sync: Mutex<BTreeMap<String, LastSync>>,
+    /// The `list.patch` publisher of each account (D3b), started by its
+    /// first job.
+    list_patches: crate::daemon::list_patch::Publishers,
 }
 
 /// One account's entry in the `last_sync` ledger: when its last tick finished,
@@ -451,7 +454,13 @@ impl CanonicalState {
             diagnostics: Mutex::new(None),
             reminders: Mutex::new(None),
             last_sync: Mutex::new(BTreeMap::new()),
+            list_patches: crate::daemon::list_patch::Publishers::default(),
         }
+    }
+
+    /// The `list.patch` publishers of the accounts.
+    pub(crate) fn list_patches(&self) -> &crate::daemon::list_patch::Publishers {
+        &self.list_patches
     }
 
     /// Point the snapshot's `operations` array at the daemon's registry.
