@@ -2561,7 +2561,7 @@ impl App {
                     picker.selected = picker.dir_entries.len(); // last entry (save-here is 0)
                 }
                 KeyCode::Char('~') => {
-                    let home = PathBuf::from(shellexpand::tilde("~").into_owned());
+                    let home = PathBuf::from(mp_core::config::expand_tilde("~"));
                     picker.current_dir = home;
                     picker.selected = 0;
                     refresh_browser_entries(picker);
@@ -3565,7 +3565,7 @@ impl App {
                     self.attach_file_input = None;
                     return None;
                 }
-                let expanded = shellexpand::tilde(trimmed).into_owned();
+                let expanded = mp_core::config::expand_tilde(trimmed);
                 if !std::path::Path::new(&expanded).exists() {
                     self.set_status_level(
                         format!("No such file: {trimmed}"),

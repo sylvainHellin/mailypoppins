@@ -1549,6 +1549,16 @@ pub fn home_dir() -> Option<PathBuf> {
     test_home().or_else(dirs::home_dir)
 }
 
+/// `path` with a leading `~` or `~/` replaced by [`home_dir`], as
+/// `shellexpand::tilde` does against the real home: unchanged without a home,
+/// with a home that is not UTF-8, and for `~user` (PERSO-410).
+pub fn expand_tilde(path: &str) -> String {
+    shellexpand::tilde_with_context(path, || {
+        home_dir().and_then(|home| home.into_os_string().into_string().ok())
+    })
+    .into_owned()
+}
+
 /// The home the config and data resolvers build on: [`test_home`], else
 /// `$HOME`, else the working directory.
 fn env_home() -> PathBuf {
@@ -1587,7 +1597,7 @@ fn legacy_config_dir() -> PathBuf {
 pub fn config_dir() -> PathBuf {
     if let Some(p) = config_dir_env() {
         if !p.is_empty() {
-            return PathBuf::from(shellexpand::tilde(&p).into_owned());
+            return PathBuf::from(expand_tilde(&p));
         }
     }
     crate::profile::root_under(env_home().join(".config").join("mailypoppins"))
@@ -2302,9 +2312,13 @@ pub mod test_env {
         format!("{pid}-{nanos}")
     }
 
-    /// Removes every directory under `parent` but `keep` last modified more
-    /// than [`STALE_RUN_AGE`] before `now`. Best effort: a directory another
-    /// process is removing, or one this user cannot remove, is left alone.
+    /// Removes every directory under `parent` but `keep` in which nothing
+    /// changed for more than [`STALE_RUN_AGE`] before `now`, judged by the
+    /// newest modification time of the directory and the entries in it: a
+    /// live run's root changes only when a new thread directory appears,
+    /// while its threads keep writing into theirs. Best effort: a directory
+    /// another process is removing, or one this user cannot remove, is left
+    /// alone.
     pub fn prune_stale_runs(parent: &Path, keep: &Path, now: SystemTime) {
         let Ok(entries) = std::fs::read_dir(parent) else {
             return;
@@ -2317,12 +2331,20 @@ pub mod test_env {
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 continue;
             };
-            let stale = meta
-                .modified()
-                .ok()
+            if !meta.is_dir() {
+                continue;
+            }
+            let newest = std::fs::read_dir(&path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|child| child.metadata().ok()?.modified().ok())
+                .chain(meta.modified().ok())
+                .max();
+            let stale = newest
                 .and_then(|modified| now.duration_since(modified).ok())
                 .is_some_and(|age| age > STALE_RUN_AGE);
-            if meta.is_dir() && stale {
+            if stale {
                 let _ = std::fs::remove_dir_all(&path);
             }
         }
@@ -2508,7 +2530,7 @@ fn default_data_dir() -> PathBuf {
 fn data_dir_from(explicit: Option<String>, base: PathBuf) -> PathBuf {
     if let Some(p) = explicit {
         if !p.is_empty() {
-            return PathBuf::from(shellexpand::tilde(&p).into_owned());
+            return PathBuf::from(expand_tilde(&p));
         }
     }
     crate::profile::root_under(base)
@@ -4352,6 +4374,37 @@ other = "/srv/.config/email/thing"
             [own.exists(), other.exists(), stray.exists()],
             [true, false, true]
         );
+    }
+
+    /// A run is judged by the newest of its root and the entries in it, so a
+    /// live run whose root last changed more than a day ago, but whose
+    /// threads still write, is kept (PERSO-410).
+    #[test]
+    fn a_run_whose_root_is_old_but_whose_entries_are_fresh_is_kept() {
+        let parent = tempfile::tempdir().expect("tempdir");
+        let own = parent.path().join("1-2");
+        let other = parent.path().join("3-4");
+        let (home, thread) = (other.join("sandbox-home"), other.join("main"));
+        for dir in [&own, &home, &thread] {
+            std::fs::create_dir_all(dir).expect("a run dir");
+        }
+        let now = std::time::SystemTime::now();
+        let old = now - test_env::STALE_RUN_AGE - std::time::Duration::from_secs(60);
+        let age = |dir: &std::path::Path| {
+            std::fs::File::open(dir)
+                .and_then(|f| f.set_modified(old))
+                .expect("an aged dir");
+        };
+        age(&home);
+        age(&other);
+
+        test_env::prune_stale_runs(parent.path(), &own, now);
+        assert!(other.exists(), "a thread wrote under it within the day");
+
+        age(&thread);
+        age(&other);
+        test_env::prune_stale_runs(parent.path(), &own, now);
+        assert!(!other.exists(), "nothing in it changed for a day");
     }
 
     /// A run's directory carries its start time beside the pid, so two runs

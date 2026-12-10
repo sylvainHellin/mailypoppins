@@ -877,7 +877,9 @@ pub fn oracle_bin() -> &'static Path {
     PATH.get_or_init(resolve_oracle_bin).as_path()
 }
 
-/// `~/.cache/mp-oracle`, the build cache root.
+/// `~/.cache/mp-oracle`, the build cache root. It lives in the real home on
+/// purpose, not under `config::home_dir()`: the oracle build is shared by
+/// every test run and worktree, and a sandbox home would rebuild it each run.
 pub fn oracle_cache_dir() -> PathBuf {
     dirs::home_dir()
         .expect("a home directory, which is where the oracle cache lives")

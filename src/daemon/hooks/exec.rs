@@ -59,7 +59,7 @@ pub async fn run(
     let Some((program, args)) = argv.split_first() else {
         return failed("exec is empty".to_string());
     };
-    let program = shellexpand::tilde(program).into_owned();
+    let program = crate::config::expand_tilde(program);
     let mut command = tokio::process::Command::new(&program);
     command
         .args(args)

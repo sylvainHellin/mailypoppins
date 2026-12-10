@@ -345,7 +345,7 @@ pub fn shell_line(argv: &[String]) -> String {
 
 /// The agent's working directory: `[agent] cwd` with `~` expanded.
 pub fn agent_cwd(configured: &str) -> PathBuf {
-    PathBuf::from(shellexpand::tilde(configured).into_owned())
+    PathBuf::from(mp_core::config::expand_tilde(configured))
 }
 
 /// The batch file of one hand-off under `dir`, named by its moment so a
@@ -806,7 +806,8 @@ mod tests {
     }
 
     /// The batch file lands in its directory under its moment's name, the
-    /// directory created; `~` in the agent's directory is the home.
+    /// directory created; `~` in the agent's directory is the home, which in
+    /// a test is the run's sandbox rather than the real one (PERSO-410).
     #[test]
     fn the_batch_file_is_written_under_its_moment() {
         let dir = tempfile::tempdir().expect("a scratch dir");
@@ -814,8 +815,7 @@ mod tests {
         let path = write_batch(&notes, "20261116-101500", "I have notes").expect("written");
         assert_eq!(path, notes.join("batch-20261116-101500.md"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "I have notes");
-        let home = PathBuf::from(shellexpand::tilde("~").into_owned());
-        assert_ne!(home, PathBuf::from("~"), "a home to expand to");
+        let home = mp_core::config::test_home().expect("a test process has a sandbox home");
         assert_eq!(agent_cwd("~/pi-remote"), home.join("pi-remote"));
         assert_eq!(agent_cwd("/abs"), PathBuf::from("/abs"));
     }

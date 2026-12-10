@@ -490,7 +490,7 @@ fn legacy_entry_content(
         return Some(text.to_string());
     }
     let path_str = entry.path.as_deref()?;
-    let expanded = shellexpand::tilde(path_str).into_owned();
+    let expanded = crate::config::expand_tilde(path_str);
     match fs::read_to_string(Path::new(&expanded)) {
         Ok(content) => Some(content),
         Err(e) => {
@@ -804,6 +804,29 @@ mod tests {
         assert_eq!(read("robin").as_deref(), Some("-- \nRobin\n"));
         // No legacy default, so nothing is recorded.
         assert_eq!(default_signature_name("work"), None);
+    }
+
+    /// A `path` under `~` resolves against the home the config resolvers
+    /// use, which in a test is never the real one (PERSO-410).
+    #[test]
+    fn migration_reads_a_path_under_the_home() {
+        let fx = fixture();
+        fs::write(fx._dir.path().join("robin.md"), "-- \nRobin\n").unwrap();
+        let config = config_with(vec![account_with(
+            None,
+            &[(
+                "robin",
+                SignatureEntry {
+                    name: None,
+                    text: None,
+                    path: Some("~/robin.md".to_string()),
+                },
+            )],
+        )]);
+
+        migrate_config_signatures(&config).unwrap();
+
+        assert_eq!(read("robin").as_deref(), Some("-- \nRobin\n"));
     }
 
     /// A `path` that no longer resolves is skipped, and the rest still
