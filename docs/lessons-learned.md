@@ -4265,3 +4265,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A test that pins the bug an issue reports is replaced in the fix commit, with a doc comment naming the issue; holding the fix back to keep the test green kept the bug.
 - A browser reads a charset declaration only in the first 1024 bytes, in any attribute order, and also inside `<script>`, `<style>` and `<title>` text but not inside a comment; scan with the same attribute walker the browser's prescan follows, not a regex that assumes `http-equiv` comes first.
 - A client-supplied string written into a log line is escaped, or a client can forge a second record with a newline.
+
+## A pooled IMAP session dropped mid-command, and a health check that waits on a store (2026-12-10, PERSO-364, PERSO-390, PERSO-396)
+
+- A future dropped from a `buffered` stream (a pass that stops at the first silence) leaves its pooled session in the middle of a command; returned to the pool, the next borrower reads the old command's tail. `PooledSession::command` marks a session busy until its command completes, and a session dropped while busy never goes back to the pool.
+- The account's health check reads the store only for an account whose runtime is Ready: a store still opening holds its lock, and the health report and bootstrap would wait on it.
+- A server pushes FETCH responses nobody asked for (flag updates). A reader that takes the first FETCH as its answer must check it carries what was asked (the headers, the body bytes), or a flag update becomes a search hit or an empty draft copy.
