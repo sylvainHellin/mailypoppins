@@ -37,7 +37,7 @@
   {
     "title": "MESSAGE (list, headers, body)",
     "bindings": [
-      { "key": "J / K", "action": "Next / previous message" },
+      { "key": "J/K", "action": "Next / previous message" },
       { "key": "Enter", "action": "Read (focus the body pane)" },
       { "key": "e", "action": "Open in editor (mail read-only)" },
       { "key": "r", "action": "Reply" },

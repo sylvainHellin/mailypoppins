@@ -46,7 +46,7 @@ expression: "frame_snapshot(&mut mail_fixture(), width, height)"
 40 |│                      │ │                                                    │ │                                                                              │
 41 |╰──────────────────────╯ ╰─────────────────────────────────────────────── 1/5 ╯ ╰──────────────────────────────────────────────────────────────────────────────╯
 42 |
-43 |   MAIL      Inbox     1/5        j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back  : Palette  Space Views
+43 |   MAIL      Inbox     1/5          j/k Navigate  v Select  J/K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back  : Palette  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..8 bold@146..153 bold@155..158
 02 |bold@28..35 bold@37..38
@@ -60,4 +60,4 @@ expression: "frame_snapshot(&mut mail_fixture(), width, height)"
 17 |bold@84..91
 18 |bold@84..95
 19 |bold@84..95
-43 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@106..107 bold@117..118 bold@127..130 bold@137..138 bold@148..153
+43 |bold@2..8 bold@36..39 bold@50..51 bold@60..63 bold@75..80 bold@87..88 bold@97..98 bold@106..107 bold@117..118 bold@127..130 bold@137..138 bold@148..153

@@ -128,7 +128,7 @@
     "title": "MESSAGE (list, headers, body)",
     "bindings": [
       {
-        "key": "J / K",
+        "key": "J/K",
         "action": "Next / previous message"
       },
       {

@@ -46,7 +46,7 @@ expression: "cards_frame_snapshot(&mut mail_view_reader_focus_app(), w, h)"
 40 |│                      │ │                                                    │ │                                                                              │
 41 |╰──────────────────────╯ ╰─────────────────────────────────────────────── 1/5 ╯ ╰──────────────────────────────────────────────────────────────────────────────╯
 42 |
-43 |  BODY   󰚇 Inbox   1/5     j/k Scroll line by line  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back  : Palette  Space Views
+43 |  BODY   󰚇 Inbox   1/5                    j/k Scroll  J/K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back  : Palette  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@146..153 bold@155..158
 02 |bold@35..36 bold@83..92
@@ -60,7 +60,7 @@ expression: "cards_frame_snapshot(&mut mail_view_reader_focus_app(), w, h)"
 17 |bold@84..91
 18 |bold@84..95
 19 |bold@84..95
-43 |bold@2..8 bold@33..36 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@106..107 bold@117..118 bold@127..130 bold@137..138 bold@148..153
+43 |bold@2..8 bold@48..51 bold@60..63 bold@75..80 bold@87..88 bold@97..98 bold@106..107 bold@117..118 bold@127..130 bold@137..138 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..24 fg:border+bg:bg@25..27 fg:text_muted+bg:bg@27..32 fg:text_faint+bg:bg@32..35 fg:unread+bg:bg@35..36 fg:text_muted+bg:bg@36..43 fg:border+bg:bg@43..79 fg:border_focused+bg:bg@80..83 fg:bg+bg:border_focused@83..92 fg:border_focused+bg:bg@92..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@25..26 fg:border+bg:bg@78..79 fg:border_focused+bg:bg@80..81 fg:border_focused+bg:bg@159..160

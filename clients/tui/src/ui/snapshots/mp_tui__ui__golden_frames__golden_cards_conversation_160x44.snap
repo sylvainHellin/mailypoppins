@@ -46,7 +46,7 @@ expression: "cards_frame_snapshot(&mut conversation_app(), w, h)"
 40 |│                      │ │                                                    │ │                                                                              │
 41 |╰──────────────────────╯ ╰─────────────────────────────────────────────── 3/8 ╯ ╰──────────────────────────────────────────────────────────────────────────────╯
 42 |
-43 |  MAIL   󰚇 Inbox   3 of 3             j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  : Palette  Space Views
+43 |  MAIL   󰚇 Inbox   3 of 3     j/k Navigate  v Select  J/K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back  : Palette  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@146..153 bold@155..158
 02 |bold@28..35 bold@37..38
@@ -56,7 +56,7 @@ expression: "cards_frame_snapshot(&mut conversation_app(), w, h)"
 10 |bg:surface@82..84 bg:surface+bold@84..94 bg:surface@94..158
 11 |bold@29..47
 17 |bg:surface+fg:selection@110..116
-43 |bold@2..8 bold@44..47 bold@58..59 bold@68..73 bold@85..90 bold@97..98 bold@107..108 bold@116..117 bold@127..128 bold@137..138 bold@148..153
+43 |bold@2..8 bold@36..39 bold@50..51 bold@60..63 bold@75..80 bold@87..88 bold@97..98 bold@106..107 bold@117..118 bold@127..130 bold@137..138 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..24 fg:border_focused+bg:bg@25..28 fg:bg+bg:border_focused@28..35 fg:border_focused+bg:bg@35..37 fg:unread+bg:bg@37..38 fg:text_muted+bg:bg@38..45 fg:border_focused+bg:bg@45..79 fg:border+bg:bg@80..82 fg:text_muted+bg:bg@82..94 fg:text_faint+bg:bg@94..97 fg:text_muted+bg:bg@97..107 fg:border+bg:bg@107..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@78..79 fg:border+bg:bg@80..81 fg:border+bg:bg@159..160

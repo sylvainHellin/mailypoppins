@@ -622,6 +622,13 @@ const RETIRED_BINDINGS: &[(&str, &str, &str)] = &[
     ),
     ("CALENDAR", "t", "Show past events / upcoming only"),
     ("CALENDAR", "r", "Refresh events from disk"),
+    // PERSO-429: `J/K` reads like its neighbour `j/k` on the status line;
+    // the keys and the binding survive under the respelled key.
+    (
+        "MESSAGE (list, headers, body)",
+        "J / K",
+        "Next / previous message",
+    ),
 ];
 
 fn is_retired(title: &serde_json::Value, binding: &serde_json::Value) -> bool {

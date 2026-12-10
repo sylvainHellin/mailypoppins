@@ -408,8 +408,12 @@ font-variant-ligatures:none}}
 /// The frame `$MP_TUI_SCREENSHOT_FRAME` names, the website's when unset: a
 /// picture of another view or state, to show a change of the TUI's look.
 fn frame_app() -> App {
-    let frame = std::env::var("MP_TUI_SCREENSHOT_FRAME").unwrap_or_default();
-    match frame.as_str() {
+    frame_named(&std::env::var("MP_TUI_SCREENSHOT_FRAME").unwrap_or_default())
+}
+
+/// The screenshot frame called `frame`, as `$MP_TUI_SCREENSHOT_FRAME` names it.
+fn frame_named(frame: &str) -> App {
+    match frame {
         "" | "mail" => demo_app(),
         "contacts" => super::golden_frames::contacts_fixture(),
         "calendar" => super::golden_frames::calendar_fixture(),
@@ -497,6 +501,41 @@ fn the_website_frame_shows_the_mailbox_counts() {
             .map(str::trim);
         assert_eq!(shown, Some(count), "{label}: {text}");
     }
+}
+
+/// The status line of the screenshot frame `frame` at `width` columns, on the
+/// screenshot's clock.
+fn status_line_of(frame: &str, width: u16) -> String {
+    let _now = crate::app::test_clock::PinnedNow::set("2026-11-30T16:00:00Z".parse().unwrap());
+    let mut app = frame_named(frame);
+    let buffer = render_buffer(&mut app, width, 44);
+    super::golden_frames::row_text(&buffer, 43)
+}
+
+/// The open conversation at 160 columns keeps its place pill and still
+/// hints `Esc Back`, the way back to the list (PERSO-429).
+#[test]
+fn the_conversation_frame_hints_esc_back_beside_its_place() {
+    let row = status_line_of("conversation", 160);
+    assert!(row.contains("[ 2 of 3 ]"), "{row}");
+    assert!(row.contains("Esc Back"), "{row}");
+}
+
+/// The reader on a quoting reply keeps `Esc Back` and `Space Views` at 160
+/// columns; the quote fold, the lowest of its hints, joins them from 165
+/// (PERSO-429).
+#[test]
+fn the_quoted_frame_hints_the_quote_fold() {
+    let row = status_line_of("quoted", 160);
+    for hint in ["Esc Back", "Space Views"] {
+        assert!(row.contains(hint), "{hint}: {row}");
+    }
+    let row = status_line_of("quoted", 165);
+    for hint in ["T Quotes", "Esc Back", "Space Views"] {
+        assert!(row.contains(hint), "{hint}: {row}");
+    }
+    let row = status_line_of("quoted", 164);
+    assert!(!row.contains("T Quotes"), "{row}");
 }
 
 /// Write the page to `$MP_TUI_SCREENSHOT_HTML`, with the fonts read from

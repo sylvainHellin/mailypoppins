@@ -38,7 +38,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 32 |│ No     Switch to Contacts view                                                                        Space c        │
 33 |│        Switch to Calendar view                                                                        Space a        │
 34 |│        message (list, headers, body) ────────────────────────────────────────────────────────────────────────        │
-35 |│        Next / previous message                                                                          J / K        │
+35 |│        Next / previous message                                                                            J/K        │
 36 |│        Read (focus the body pane)                                                                       Enter        │
 37 |╰────                                                                                                  1-33/156    ────╯
 38 |
@@ -76,6 +76,6 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 31 |bold@104..111
 32 |bold@104..111
 33 |bold@104..111
-35 |bold@106..111
+35 |bold@108..111
 36 |bold@106..111
 39 |bold@2..8 bold@88..91 bold@100..101 bold@110..113

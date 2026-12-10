@@ -1007,7 +1007,7 @@ pub static KEYMAP: &[KeyBinding] = &[
     // pane keeps its scroll keys (`j`/`k`) while sharing every message action.
     short(
         bg(
-            "J / K",
+            "J/K",
             Chord::Char('J'),
             KeyCtx::Message,
             Guard::NonEmptyList,
@@ -2071,13 +2071,16 @@ pub static KEYMAP: &[KeyBinding] = &[
     // -- BODY -------------------------------------------------------------
     // Bare `j`/`k` scroll the body; bare `d`/`u` are delete / toggle-read from
     // the MESSAGE context, so half-page scroll moved to Ctrl+d / Ctrl+u (#0092).
-    b(
-        "j/k",
-        Chord::CharOrCode('j', SpecialCode::Down),
-        KeyCtx::Preview,
-        KeyAction::PreviewDown,
-        "Scroll line by line",
-        true,
+    short(
+        b(
+            "j/k",
+            Chord::CharOrCode('j', SpecialCode::Down),
+            KeyCtx::Preview,
+            KeyAction::PreviewDown,
+            "Scroll line by line",
+            true,
+        ),
+        "Scroll",
     ),
     b(
         "",

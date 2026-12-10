@@ -38,7 +38,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 32 |│                      │     Switch to Contacts view                                                                        Space c                            │
 33 |│                      │     Switch to Calendar view                                                                        Space a                            │
 34 |│                      │     message (list, headers, body) ────────────────────────────────────────────────────────────────────────                            │
-35 |│                      │     Next / previous message                                                                          J / K                            │
+35 |│                      │     Next / previous message                                                                            J/K                            │
 36 |│                      │     Read (focus the body pane)                                                                       Enter                            │
 37 |│                      │     Open in editor (mail read-only)                                                                      e                            │
 38 |│                      │     Reply                                                                                           r / cr                            │
@@ -80,7 +80,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 31 |bold@124..131
 32 |bold@124..131
 33 |bold@124..131
-35 |bold@126..131
+35 |bold@128..131
 36 |bold@126..131
 37 |bold@130..131
 38 |bold@125..131
