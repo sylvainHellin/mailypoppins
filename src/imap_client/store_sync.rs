@@ -1139,4 +1139,31 @@ mod tests {
             ]
         );
     }
+
+    /// A body pass cut off mid-chunk, as a cancelled sync tick is, does not
+    /// hand its session back to the pool with the chunk's answer still owed
+    /// (PERSO-415).
+    #[tokio::test]
+    async fn a_body_chunk_cut_off_mid_answer_does_not_pool_its_session() {
+        use crate::imap_client::fake_imap::Silence;
+        use crate::imap_client::silence_tests::{config, logins_after_a_cut, server};
+        let server = server();
+        let config = config(&server);
+        let pass_config = config.clone();
+        let added = logins_after_a_cut(&server, &config, Silence::Fetch, async move {
+            let mut pass = super::BodyPass {
+                plan: super::BodyPlan {
+                    mailbox: "INBOX".to_string(),
+                    uid_validity: Some(7),
+                    chunks: std::collections::VecDeque::from([vec![1]]),
+                    new: 1,
+                    handed: 0,
+                },
+                session: None,
+            };
+            super::fetch_next_chunk(&pass_config, &mut pass).await
+        })
+        .await;
+        assert_eq!(added, 1, "the session cut off mid-chunk was lent again");
+    }
 }
