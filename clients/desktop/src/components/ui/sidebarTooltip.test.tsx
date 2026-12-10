@@ -82,6 +82,38 @@ function layoutOf(root: Element): string {
   return `<${root.tagName} ${attributes.join(" ")}>${children.join("")}</${root.tagName}>`;
 }
 
+/**
+ * A mouse press as Chrome delivers it (checked in headless Chromium, see
+ * the findings of the perf campaign's unit F7): the release goes to the
+ * Inbox button now in the DOM, and the click follows only when that is the
+ * node that took the press.
+ */
+function pointerPress(target: HTMLElement) {
+  fireEvent.pointerDown(target, { pointerType: "mouse", button: 0, buttons: 1 });
+  fireEvent.mouseDown(target, { button: 0, buttons: 1 });
+  return {
+    release: () => {
+      const now = inbox();
+      fireEvent.pointerUp(now, { pointerType: "mouse", button: 0, buttons: 0 });
+      fireEvent.mouseUp(now, { button: 0, buttons: 0 });
+      if (now === target) fireEvent.click(now, { button: 0 });
+    },
+  };
+}
+
+/** A Space press on the focused button: its keyup clicks only the node that took the keydown. */
+function spacePress() {
+  const target = document.activeElement as HTMLElement;
+  fireEvent.keyDown(target, { key: " ", code: "Space" });
+  return {
+    release: () => {
+      const now = document.activeElement as HTMLElement;
+      fireEvent.keyUp(now, { key: " ", code: "Space" });
+      if (now === target) fireEvent.click(now);
+    },
+  };
+}
+
 /** Let the gated chunk through and wait for the module to load. */
 async function arrive() {
   await act(async () => {
@@ -182,6 +214,73 @@ describe("sidebar tooltips loading on demand", () => {
     await arrive();
     await user.click(inbox());
     expect(onInbox).toHaveBeenCalledTimes(2);
+  });
+
+  it("acts once on a pointer press that spans the layer's arrival, then swaps in the tooltip", async () => {
+    const onInbox = vi.fn();
+    const user = userEvent.setup();
+    render(<Rail onInbox={onInbox} />);
+    await user.hover(inbox());
+    const press = pointerPress(inbox());
+    await arrive();
+    press.release();
+    expect(onInbox).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger"));
+    expect(onInbox).toHaveBeenCalledTimes(1);
+  });
+
+  it("acts once on a Space press that spans the layer's arrival, and keeps the focus on the button", async () => {
+    const onInbox = vi.fn();
+    const user = userEvent.setup();
+    render(<Rail onInbox={onInbox} />);
+    await user.tab();
+    expect(document.activeElement).toBe(inbox());
+    const press = spacePress();
+    await arrive();
+    press.release();
+    expect(onInbox).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger"));
+    expect(onInbox).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(inbox());
+  });
+
+  it.each([
+    ["is cancelled", () => fireEvent.pointerCancel(inbox(), { pointerType: "mouse" })],
+    ["is released outside the button", () => fireEvent.pointerUp(document.body, { pointerType: "mouse", button: 0, buttons: 0 })],
+    ["is released outside the window, seen by the next move", () => fireEvent.pointerMove(document.body, { pointerType: "mouse", buttons: 0 })],
+    ["loses the window", () => fireEvent.blur(window)],
+  ])("applies the layer once a press that spanned its arrival %s, and the tooltip opens on the next hover", async (_how, end) => {
+    const onInbox = vi.fn();
+    const user = userEvent.setup();
+    render(<Rail onInbox={onInbox} />);
+    await user.hover(inbox());
+    pointerPress(inbox());
+    await arrive();
+    end();
+    await waitFor(() => expect(inbox()).toHaveAttribute("data-base-ui-tooltip-trigger"));
+    expect(onInbox).not.toHaveBeenCalled();
+    fireEvent.pointerLeave(inbox());
+    fireEvent.mouseLeave(inbox());
+    await user.hover(sent());
+    await waitFor(() => expect(tip(SENT)).not.toBeNull());
+  });
+
+  it("leaves no listener behind when the button unmounts during a press", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Rail />);
+    await user.hover(inbox());
+    act(() => inbox().focus());
+    const added = vi.spyOn(window, "addEventListener");
+    const removed = vi.spyOn(window, "removeEventListener");
+    pointerPress(inbox());
+    spacePress();
+    await arrive();
+    unmount();
+    const key = (c: unknown[]) => `${String(c[0])}|${String(c[2] === true || (c[2] as { capture?: boolean } | undefined)?.capture === true)}`;
+    const left = added.mock.calls.filter((a) => !removed.mock.calls.some((r) => key(r) === key(a) && r[1] === a[1]));
+    added.mockRestore();
+    removed.mockRestore();
+    expect(left.map(key)).toEqual([]);
   });
 
   it("stays usable when the load fails and loads again on the next hover", async () => {

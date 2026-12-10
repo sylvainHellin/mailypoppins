@@ -468,6 +468,13 @@ type TooltipModule = NonNullable<ReturnType<typeof tooltipLayer.current>>
  * was on takes the focus back, and one under the pointer gets the
  * `mouseenter` the pointer gave the old one, so its tooltip opens as if the
  * layer had been there all along.
+ *
+ * A browser clicks only the node that took the press, so a layer that
+ * arrives while the button is pressed (pointer down, or Space or Enter down)
+ * waits until the press has ended and its click has landed on the old node.
+ * The press ends with the pointer's release or cancel, a move with no button
+ * down (a release outside the window), the key's release, the button losing
+ * the focus or the window losing it.
  */
 function useTooltipLayer(wanted: boolean) {
   const [module, setModule] = React.useState<TooltipModule | null>(
@@ -478,20 +485,81 @@ function useTooltipLayer(wanted: boolean) {
   const carried = React.useRef<{ focused: boolean; hovered: boolean } | null>(
     null
   )
+  // The press in progress, by what ends it; the layer that arrived during it.
+  const press = React.useRef<{ end: (settle: boolean) => void } | null>(null)
+  const held = React.useRef(false)
+  const after = React.useRef<number | undefined>(undefined)
+
+  const take = React.useCallback(() => {
+    if (press.current) {
+      held.current = true
+      return
+    }
+    held.current = false
+    const element = ref.current
+    carried.current = {
+      focused: element !== null && element === document.activeElement,
+      hovered: hovered.current,
+    }
+    setModule(tooltipLayer.current())
+  }, [])
+
+  const hold = React.useCallback(
+    (key: string | null) => {
+      if (press.current) return
+      const button = ref.current
+      const onPointer = () => end(true)
+      const onMove = (event: PointerEvent) => {
+        if (event.buttons === 0) end(true)
+      }
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === key) end(true)
+      }
+      const onBlur = () => end(true)
+      const end = (settle: boolean) => {
+        window.removeEventListener("pointerup", onPointer, true)
+        window.removeEventListener("pointercancel", onPointer, true)
+        window.removeEventListener("pointermove", onMove, true)
+        window.removeEventListener("keyup", onKey, true)
+        window.removeEventListener("blur", onBlur)
+        button?.removeEventListener("blur", onBlur)
+        press.current = null
+        // After the click the release brings, which goes to the old node.
+        if (settle && held.current) {
+          window.clearTimeout(after.current)
+          after.current = window.setTimeout(() => {
+            if (held.current) take()
+          })
+        }
+      }
+      if (key === null) {
+        window.addEventListener("pointerup", onPointer, true)
+        window.addEventListener("pointercancel", onPointer, true)
+        window.addEventListener("pointermove", onMove, true)
+      } else {
+        window.addEventListener("keyup", onKey, true)
+        button?.addEventListener("blur", onBlur)
+      }
+      window.addEventListener("blur", onBlur)
+      press.current = { end }
+    },
+    [take]
+  )
+
+  // Unmounted during a press: its listeners and a pending swap go with it.
+  React.useEffect(
+    () => () => {
+      press.current?.end(false)
+      window.clearTimeout(after.current)
+    },
+    []
+  )
 
   React.useEffect(() => {
     if (!wanted || module) return
-    const take = () => {
-      const element = ref.current
-      carried.current = {
-        focused: element !== null && element === document.activeElement,
-        hovered: hovered.current,
-      }
-      setModule(tooltipLayer.current())
-    }
     if (tooltipLayer.current()) return take()
     return tooltipLayer.onLoaded(take)
-  }, [wanted, module])
+  }, [wanted, module, take])
 
   React.useLayoutEffect(() => {
     const element = ref.current
@@ -519,8 +587,12 @@ function useTooltipLayer(wanted: boolean) {
         hovered.current = false
       },
       onFocus: load,
+      onPointerDown: () => hold(null),
+      onKeyDown: (event) => {
+        if (event.key === " " || event.key === "Enter") hold(event.key)
+      },
     }
-  }, [wanted, module])
+  }, [wanted, module, hold])
 
   return { module, ref, triggerProps }
 }
