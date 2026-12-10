@@ -24,9 +24,12 @@ const OutboxView = lazyView(
   () => import("@/components/outbox/OutboxView").then((m) => m.OutboxView),
   <ViewLoading label="outbox" />,
 );
-// So are the banners a session seldom shows, mounted only while they show.
-const ConfigProblemBanner = lazyView(() => import("@/components/settings/ConfigProblemBanner").then((m) => m.ConfigProblemBanner), null);
-const ReminderBanner = lazyView(() => import("@/components/reminders/ReminderBanner").then((m) => m.ReminderBanner), null);
+// So are the banners a session seldom shows, mounted only while they show and
+// loaded only then: the idle preload would add their files' preload links to
+// every session's page. They take no focus, so the keys typed meanwhile go on.
+const BANNER = { preload: false, holdsKeys: false };
+const ConfigProblemBanner = lazyView(() => import("@/components/settings/ConfigProblemBanner").then((m) => m.ConfigProblemBanner), null, BANNER);
+const ReminderBanner = lazyView(() => import("@/components/reminders/ReminderBanner").then((m) => m.ReminderBanner), null, BANNER);
 
 /**
  * Move DOM focus to the focused pane's roving item when the model asks. A
