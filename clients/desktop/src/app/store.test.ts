@@ -8,6 +8,14 @@ describe("the selector equalities", () => {
     expect(shallowEqual({ a: 1 }, { a: 1, b: undefined })).toBe(false);
   });
 
+  it("shallowEqual compares a Set, a Map or a Date by identity, not by its (absent) own keys", () => {
+    expect(shallowEqual(new Set([1]), new Set([2]))).toBe(false);
+    expect(shallowEqual(new Map([[1, 1]]), new Map([[1, 2]]))).toBe(false);
+    expect(shallowEqual(new Date(1), new Date(2))).toBe(false);
+    const keys = new Set(["a"]);
+    expect(shallowEqual(keys, keys)).toBe(true);
+  });
+
   it("deepEqual compares nested plain objects and arrays by value", () => {
     expect(deepEqual({ a: [1, { b: "x" }], c: null }, { a: [1, { b: "x" }], c: null })).toBe(true);
     expect(deepEqual({ a: [1, { b: "x" }] }, { a: [1, { b: "y" }] })).toBe(false);

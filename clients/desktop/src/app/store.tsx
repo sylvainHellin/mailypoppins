@@ -64,29 +64,28 @@ export function useAppState(): AppState {
   return useSyncExternalStore(store.subscribe, store.get);
 }
 
-/** Equal by `Object.is`, or, for two plain objects or arrays, by `Object.is` on each of their own entries. */
-export function shallowEqual(a: unknown, b: unknown): boolean {
+/**
+ * Equal by `Object.is`, or, for two plain objects or arrays, entry by entry
+ * with `entry`. Anything else, such as a `Set`, a `Map` or a `Date`, is
+ * compared by `Object.is`: it has no own keys to compare.
+ */
+function sameEntries(a: unknown, b: unknown, entry: (x: unknown, y: unknown) => boolean): boolean {
   if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (!plain(a) || !plain(b) || Array.isArray(a) !== Array.isArray(b)) return false;
   const ka = Object.keys(a);
   if (ka.length !== Object.keys(b).length) return false;
-  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && entry((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
+
+/** Equal by `Object.is`, or, for two plain objects or arrays, by `Object.is` on each of their own entries. */
+export const shallowEqual = (a: unknown, b: unknown): boolean => sameEntries(a, b, Object.is);
 
 /**
  * Equal by `Object.is`, or, for two plain objects or arrays, entry by entry
- * down to the leaves (anything else, such as a `Date`, by `Object.is`): for a selector that derives a small model (the
+ * down to the leaves: for a selector that derives a small model (the
  * sidebar's) whose objects are new on every call.
  */
-export function deepEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (!plain(a) || !plain(b)) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const ka = Object.keys(a);
-  if (ka.length !== Object.keys(b).length) return false;
-  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
-}
+export const deepEqual = (a: unknown, b: unknown): boolean => sameEntries(a, b, deepEqual);
 
 /** An array or an object made by a literal, whose entries are all it holds (a `Date` or a `Map` is neither). */
 function plain(v: unknown): v is object {
