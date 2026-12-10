@@ -4445,3 +4445,12 @@ The suite stayed green throughout; only a listing of the home directory showed i
 
 - Joining a tick in flight returns data read before the request; a client pass waits for it and runs one that starts after it asked, while the daemon's own ticks may still join.
 - When passes with different bounds share one run, the one that waited never rides a smaller bound than it asked for; it waits that run out and takes the slot itself.
+
+## Store connections on the daemon's read path (2026-12-10)
+
+- SQLite's unix VFS does not close the descriptor of a closed connection while another connection of the process holds a POSIX lock on the same file; it parks it and hands it to the next open of that file. A daemon whose pool keeps the store open therefore grows one descriptor per store opened and closed beside the pool, which is how parallel `mp show` rounds left 22 to 24 descriptors on one database. Count opens, not descriptors, to find the opener.
+- `ready_account` probed the store with a read-only `Connection::open_with_flags` on every `message.list` and `mailbox.list`. That open bypassed `Store::open`, so a counter on `Store::open` alone missed it; strace with stacks (`strace -k -e openat`) named it.
+- A read through the daemon reaches the pool by file identity: `store::pool::read_store(path)` looks up the live pool registered under the file's `(dev, ino)` and only opens a store when no pool serves that file, so a CLI path and a test keep working unchanged.
+- rusqlite's statement cache holds 16 statements by default, fewer than the daemon's reads use between them; a request mix then evicts a read's statements before it comes round again and every request compiles afresh. Pooled connections set 64. A test that runs each read twice in a row misses this: run every read once, then measure the second sweep.
+- `unchecked_transaction` compiles `BEGIN` and `COMMIT` or `ROLLBACK` on every call; `Store::cached_transaction` takes them from the statement cache.
+- The counters behind `perfbench counts` (`store::counters`) count prepares through `sqlite3_trace_v2` at a statement's first step, so a cached statement that is reset and run again is not counted; that makes "prepares per request" exact and independent of the machine's load.
