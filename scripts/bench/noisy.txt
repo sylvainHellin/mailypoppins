@@ -2,11 +2,12 @@
 # code: `name` (every scale) or `name@scale`, one per line. They are flagged
 # `noisy` in the result file and never reported as moved by compare.sh.
 #
-# The three baseline runs of 9b932cc5 ran under a load average of 45 to 95 on
-# 12 CPUs. Every time moved by more than 10% (CPU time too: run 3, on the
-# lightest load, was about 0.67x on every `*.cpu`), so only the counts below
-# the list (bytes, rows, round trips, connections, requests per move) are
-# scored. Re-derive this list after the baseline is re-run on a quieter
+# The three baseline runs of 6ab04c6b ran under a load average of 26 to 58 on
+# 12 CPUs, and their calibrations moved by up to 77%. Only 6 of 130 times held
+# within 10% across the three runs, CPU times included, so only the counts
+# (bytes, rows, round trips, connections, requests per move) are scored. A
+# time is compared with `run.sh --ab`, which pairs the two builds under the
+# same load. Re-derive this list after the baseline is re-run on a quieter
 # machine.
 *.latency
 *.ttfc
@@ -19,6 +20,7 @@ machine.calib.*
 daemon.peak_rss
 tui.first_full_frame
 tui.open_bulk
-tui.move_down
-tui.move_up
+tui.move_*
+tui.burst20.preview
+tui.burst20.cursor
 tui.draw_only
