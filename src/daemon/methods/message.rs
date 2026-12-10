@@ -2504,7 +2504,7 @@ fn bool_param(params: &Value, name: &str) -> Result<bool, RpcError> {
 /// to every client as `mutations.rolled_back`, as the drain announces the ops
 /// it parks, so the TUI and the desktop warn and reload the rows they undid.
 fn refused(
-    canonical: &super::super::state::CanonicalState,
+    canonical: &Arc<super::super::state::CanonicalState>,
     account: &str,
     error: &anyhow::Error,
 ) -> RpcError {
@@ -2516,6 +2516,9 @@ fn refused(
                 failed: undone as u64,
             },
         ));
+        // Their calls patched the rows they changed; the undo put the rows
+        // back where no caller names them.
+        super::super::list_patch::enqueue_rolled_back(canonical, account);
     }
     internal(format!("{error:#}"))
 }
@@ -4570,6 +4573,69 @@ mod tests {
             let row = read::find_by_id(&daemon.fx.store, id).unwrap().unwrap();
             assert_eq!(row.mailbox, "inbox");
             assert!(!row.is_flagged());
+        }
+
+        /// D3e: the later op the same refusal undid was patched by its own
+        /// call, and no caller names the rows its undo put back, so every
+        /// mailbox of the account gets a `reset` with its total after the
+        /// rollback: Archive, which the row left again, and the Inbox, which
+        /// holds it once more.
+        #[tokio::test]
+        async fn a_refused_settle_that_undid_a_later_op_resets_every_mailbox() {
+            use crate::daemon::state::events::Event;
+            use crate::daemon::state::ConnectionId;
+            let daemon = seeded();
+            let conn = ConnectionId(1);
+            let mut events = daemon.canonical.subscribe(conn);
+            daemon.canonical.bootstrap(conn);
+            let log = Arc::default();
+            let id = daemon.id;
+            let server = FakeServer {
+                meanwhile: Some(Box::new(move |store: &Store| {
+                    let op = ServerOp::SetFlagged {
+                        message_id: "<inbox-1@example.com>".to_string(),
+                        mailbox: "Archive".to_string(),
+                        flagged: true,
+                        copy: None,
+                    };
+                    pending_ops::apply_set_flagged(
+                        store,
+                        "alice",
+                        id,
+                        true,
+                        op,
+                        pending_ops::Runner::Drain,
+                    )
+                    .unwrap()
+                    .unwrap();
+                })),
+                refusal: Some("NO refused"),
+                ..FakeServer::new("caller", &log, &daemon.fx.store)
+            };
+
+            daemon
+                .call(Kind::Archive, by_row(daemon.id), |_| Ok(server))
+                .await
+                .unwrap_err();
+            crate::daemon::list_patch::flush(&daemon.canonical, "alice");
+
+            let patches: Vec<Value> = events
+                .drain_lifecycle()
+                .into_iter()
+                .filter_map(|(_, event)| match event {
+                    Event::Patch { payload } => Some(payload),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                patches,
+                [
+                    json!({"account": "alice", "mailbox": "archive", "total": 0,
+                           "ops": [{"op": "reset"}]}),
+                    json!({"account": "alice", "mailbox": "inbox", "total": 1,
+                           "ops": [{"op": "reset"}]}),
+                ]
+            );
         }
 
         /// A settled archive announces the row's removal from the Inbox and

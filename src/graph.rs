@@ -5465,7 +5465,7 @@ mod tests {
                 server_flags(&listed(Some(LastVerb::Reply))),
             )],
         );
-        assert_eq!(updated.changed, 1);
+        assert_eq!(updated.changed.len(), 1);
         assert!(answered("<later@x>"));
 
         // A delta entry, or a forward after the reply, clears nothing.

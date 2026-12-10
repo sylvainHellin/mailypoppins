@@ -212,21 +212,13 @@ impl SenderMethod {
                         // Read and published by the account's publisher
                         // once handed over after the old events below (D3b).
                         let job = super::super::list_patch::Job {
-                            store: store.path().to_path_buf(),
-                            account: name.clone(),
-                            kind: super::super::list_patch::JobKind::Move {
-                                destination: mailbox.clone(),
-                            },
-                            rows: departed
-                                .iter()
-                                .map(|gone| super::super::list_patch::Touched {
-                                    id: gone.id,
-                                    message_id: gone.message_id.clone(),
-                                    mailbox: gone.mailbox.clone(),
-                                    ord: None,
-                                })
-                                .collect(),
                             notes: notes.clone(),
+                            ..super::super::list_patch::Job::moved_to(
+                                store.path().to_path_buf(),
+                                &name,
+                                &mailbox,
+                                &departed,
+                            )
                         };
                         moved.push((
                             BlockMoved {

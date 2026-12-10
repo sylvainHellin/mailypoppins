@@ -161,19 +161,34 @@ pub fn delete_by_uid(
     mailbox: &str,
     uid: i64,
 ) -> Result<Option<MutatedRow>> {
-    let id: Option<i64> = store
+    Ok(delete_by_uid_dated(store, blobs, account, mailbox, uid)?.map(|(row, _)| row))
+}
+
+/// [`delete_by_uid`], also answering the row's `date_sort`, which the
+/// `list.patch` `remove` of a pruned row carries in its `ord`. Read by the
+/// lookup the delete makes anyway.
+pub fn delete_by_uid_dated(
+    store: &Store,
+    blobs: &BlobStore,
+    account: &str,
+    mailbox: &str,
+    uid: i64,
+) -> Result<Option<(MutatedRow, Option<i64>)>> {
+    let found: Option<(i64, Option<i64>)> = store
         .conn()
-        .query_row(
-            "SELECT id FROM messages WHERE account = ?1 AND mailbox = ?2 AND uid = ?3",
-            rusqlite::params![account, mailbox, uid],
-            |row| row.get(0),
+        .prepare_cached(
+            "SELECT id, date_sort FROM messages WHERE account = ?1 AND mailbox = ?2 AND uid = ?3",
         )
+        .context("preparing the lookup of a message row by uid")?
+        .query_row(rusqlite::params![account, mailbox, uid], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
         .optional()
         .context("looking up a message row by uid")?;
-    match id {
-        Some(id) => delete_row(store, blobs, id),
-        None => Ok(None),
-    }
+    let Some((id, date_sort)) = found else {
+        return Ok(None);
+    };
+    Ok(delete_row(store, blobs, id)?.map(|row| (row, date_sort)))
 }
 
 /// Set (or clear) `\Seen` on a row, leaving the history bits alone. Returns

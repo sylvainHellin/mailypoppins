@@ -193,11 +193,67 @@ impl FreshObservation {
 /// the correspondent stayed unsearchable until a rebuild. The sink is the
 /// caller's own, so whatever the pass pushed is still there whatever it
 /// returned. A clone shares the same list.
+///
+/// The same sink records each listed row the pass changed, as it commits the
+/// change ([`ObservationSink::push_listed`]): the daemon turns them into the
+/// `list.patch` events of the pass whatever the pass returned, for the same
+/// reason.
 #[derive(Debug, Clone, Default)]
-pub struct ObservationSink(std::sync::Arc<std::sync::Mutex<Vec<FreshObservation>>>);
+pub struct ObservationSink(std::sync::Arc<std::sync::Mutex<SinkState>>);
+
+/// What an [`ObservationSink`] holds.
+#[derive(Debug, Default)]
+struct SinkState {
+    fresh: Vec<FreshObservation>,
+    listed: ListedChanges,
+}
+
+/// The listed changes a pass committed, in commit order.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ListedChanges {
+    /// The rows it changed and knows.
+    pub rows: Vec<Listed>,
+    /// The mailboxes where it changed rows it does not name, which get a
+    /// `reset`: a UIDVALIDITY reset's unbinding.
+    pub resets: Vec<String>,
+}
+
+impl ListedChanges {
+    /// Whether the pass changed no listed row.
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.resets.is_empty()
+    }
+}
+
+/// How a pass changed one row a mailbox listing shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListedChange {
+    /// A row the pass inserted.
+    Inserted,
+    /// A row the pass rewrote in place: the server's flags, a rebound UID.
+    Updated,
+    /// A row the pass deleted, with the `ord` (`[date_sort, id]`) it had.
+    Removed {
+        /// The row's place before the delete.
+        ord: [i64; 2],
+    },
+}
+
+/// One listed row a pass changed, recorded once the change committed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// `messages.id`.
+    pub id: i64,
+    /// The row's `Message-ID`, as the store holds it.
+    pub message_id: String,
+    /// The store key of the mailbox the row is (or, removed, was) in.
+    pub mailbox: String,
+    /// What the pass did to it.
+    pub change: ListedChange,
+}
 
 impl ObservationSink {
-    fn list(&self) -> std::sync::MutexGuard<'_, Vec<FreshObservation>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, SinkState> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -205,20 +261,38 @@ impl ObservationSink {
 
     /// Record the observation of a row just inserted.
     pub fn push(&self, observation: FreshObservation) {
-        self.list().push(observation);
+        self.lock().fresh.push(observation);
     }
 
     /// Everything recorded so far, leaving the sink empty.
     pub fn take(&self) -> Vec<FreshObservation> {
-        std::mem::take(&mut *self.list())
+        std::mem::take(&mut self.lock().fresh)
     }
 
     pub fn len(&self) -> usize {
-        self.list().len()
+        self.lock().fresh.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.list().is_empty()
+        self.lock().fresh.is_empty()
+    }
+
+    /// Record a listed row the pass just committed a change to.
+    pub fn push_listed(&self, listed: Listed) {
+        self.lock().listed.rows.push(listed);
+    }
+
+    /// Record that the pass changed rows of `mailbox` it does not name.
+    pub fn push_reset(&self, mailbox: &str) {
+        let resets = &mut self.lock().listed.resets;
+        if !resets.iter().any(|held| held == mailbox) {
+            resets.push(mailbox.to_string());
+        }
+    }
+
+    /// Every listed change recorded so far, leaving none.
+    pub fn take_listed(&self) -> ListedChanges {
+        std::mem::take(&mut self.lock().listed)
     }
 }
 

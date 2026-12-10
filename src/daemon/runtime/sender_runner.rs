@@ -124,7 +124,27 @@ pub async fn scan_once(
     }
     runtime.request_drain();
     super::publish::publish_departures(canonical, &account, &outcome.moved, Some(&outcome.junk));
+    publish_moved(canonical, &account, &outcome.junk, &outcome.moved);
     super::publish::publish_changed_counts(canonical, cfg).await;
+}
+
+/// Hand the move of `departed` into `junk` to `account`'s `list.patch`
+/// publisher, after the old events, as `sender.block` does (D3e).
+fn publish_moved(
+    canonical: &Arc<CanonicalState>,
+    account: &str,
+    junk: &str,
+    departed: &[crate::store::write::MutatedRow],
+) {
+    crate::daemon::list_patch::enqueue(
+        canonical,
+        crate::daemon::list_patch::Job::moved_to(
+            crate::config::store_path(account),
+            account,
+            junk,
+            departed,
+        ),
+    );
 }
 
 /// Move the mail in `cfg`'s Inbox from the senders a `sender.block` owed the
@@ -177,5 +197,69 @@ pub async fn move_owed(
         runtime.request_drain();
     }
     super::publish::publish_departures(canonical, &account, &departed, Some(&junk));
+    publish_moved(canonical, &account, &junk, &departed);
     super::publish::publish_changed_counts(canonical, cfg).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::list_patch::flush;
+    use crate::daemon::state::events::Event;
+    use crate::daemon::state::{ConnectionId, InstanceId};
+    use mp_protocol::listing::{ListPatch, ListPatchOp};
+
+    /// D3e: the rows a blocked-senders scan or an owed move took from the
+    /// Inbox to Junk are one `list.patch` per mailbox, the Inbox's `remove`
+    /// and Junk's `insert`, with each mailbox's total after the move.
+    #[test]
+    fn a_runner_move_to_junk_is_a_remove_and_an_insert() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let fx = crate::reconcile::tests::fixture_in(&crate::config::account_dir("alice"));
+        let id = fx.ingest_plain("inbox", 1, "Spam");
+        let gone = crate::store::write::row_coordinates(&fx.store, id)
+            .unwrap()
+            .unwrap();
+        fx.store
+            .conn()
+            .execute("UPDATE messages SET mailbox = 'junk' WHERE id = ?1", [id])
+            .unwrap();
+        let canonical = Arc::new(CanonicalState::new(InstanceId::new("test"), Vec::new()));
+        let conn = ConnectionId(1);
+        let mut queue = canonical.subscribe(conn);
+        canonical.bootstrap(conn);
+
+        publish_moved(&canonical, "alice", "junk", &[gone]);
+        flush(&canonical, "alice");
+
+        let patches: Vec<(String, u64, Vec<&'static str>)> = queue
+            .drain_all()
+            .into_iter()
+            .filter_map(|(_, event)| match event {
+                Event::Patch { payload } => {
+                    Some(serde_json::from_value::<ListPatch>(payload).unwrap())
+                }
+                _ => None,
+            })
+            .map(|patch| {
+                let ops = patch
+                    .ops
+                    .iter()
+                    .map(|op| match op {
+                        ListPatchOp::Remove { id: removed, .. } if *removed == id => "remove",
+                        ListPatchOp::Insert { row } if row.id == id => "insert",
+                        other => panic!("{other:?}"),
+                    })
+                    .collect();
+                (patch.mailbox, patch.total, ops)
+            })
+            .collect();
+        assert_eq!(
+            patches,
+            vec![
+                ("inbox".to_string(), 0, vec!["remove"]),
+                ("junk".to_string(), 1, vec!["insert"]),
+            ]
+        );
+    }
 }

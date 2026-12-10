@@ -1888,22 +1888,24 @@ pub fn known_message_ids(
 /// `FLAGS` set and replaces it; Graph only knows `isRead` and merges that one
 /// bit in, so its passes cannot erase an `\Answered` it was never told about.
 ///
-/// Returns true when the stored string actually changed, and false for a UID
-/// the store does not hold. The server is truth here, so there is no cutoff
-/// guard: a local flag change becomes a `pending_ops` entry (#0039) rather
-/// than a file the sync must not clobber.
+/// Returns the row when the stored string actually changed, for its
+/// `list.patch` `update`, and `None` for a UID the store does not hold or a
+/// row that already had these flags. The server is truth here, so there is
+/// no cutoff guard: a local flag change becomes a `pending_ops` entry (#0039)
+/// rather than a file the sync must not clobber.
 ///
 /// Both statements go through `prepare_cached`: this runs once per UID in the
 /// sync window on every pass, so re-preparing them per row would be two fresh
 /// SQL compiles per already-held message on the path #0005 and the latency
-/// work are about.
+/// work are about. The update hands the row back with `RETURNING`, so an
+/// unchanged row costs nothing more than it did.
 pub fn apply_flag(
     store: &Store,
     account: &str,
     mailbox: &str,
     uid: i64,
     resolve: impl FnOnce(MessageFlags) -> MessageFlags,
-) -> Result<bool> {
+) -> Result<Option<ChangedRow>> {
     let conn = store.conn();
     let current: Option<Option<String>> = conn
         .prepare_cached(
@@ -1914,27 +1916,41 @@ pub fn apply_flag(
         .optional()
         .context("reading a row's flags")?;
     let Some(current) = current else {
-        return Ok(false);
+        return Ok(None);
     };
     let flags =
         resolve(MessageFlags::parse(current.as_deref().unwrap_or_default())).to_flag_string();
-    let changed = conn
-        .prepare_cached(
-            "UPDATE messages SET flags = ?4
-             WHERE account = ?1 AND mailbox = ?2 AND uid = ?3 AND IFNULL(flags, '') <> ?4",
-        )
-        .context("preparing the flag update")?
-        .execute(rusqlite::params![account, mailbox, uid, flags])
-        .context("applying server flags")?;
-    Ok(changed > 0)
+    conn.prepare_cached(
+        "UPDATE messages SET flags = ?4
+         WHERE account = ?1 AND mailbox = ?2 AND uid = ?3 AND IFNULL(flags, '') <> ?4
+         RETURNING id, message_id",
+    )
+    .context("preparing the flag update")?
+    .query_row(rusqlite::params![account, mailbox, uid, flags], |row| {
+        Ok(ChangedRow {
+            id: row.get(0)?,
+            message_id: row.get(1)?,
+        })
+    })
+    .optional()
+    .context("applying server flags")
 }
 
-/// What a flag write left on disk: how many rows changed, and whether every
+/// A row a sync rewrote in place, as its `list.patch` names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedRow {
+    /// `messages.id`.
+    pub id: i64,
+    /// The row's `Message-ID`.
+    pub message_id: String,
+}
+
+/// What a flag write left on disk: the rows it changed, and whether every
 /// update it was handed is there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlagsApplied {
     /// The rows whose flags this write changed and committed.
-    pub changed: usize,
+    pub changed: Vec<ChangedRow>,
     /// Every update was written and the transaction committed. `false` when a
     /// row refused its update, the transaction would not open, or the commit
     /// failed: some flag the server reported is not in the store.
@@ -2033,7 +2049,7 @@ where
     F: FnOnce(MessageFlags) -> MessageFlags,
 {
     let failed = FlagsApplied {
-        changed: 0,
+        changed: Vec::new(),
         complete: false,
     };
     let tx = match store.conn().unchecked_transaction() {
@@ -2044,13 +2060,13 @@ where
         }
     };
     let mut applied = FlagsApplied {
-        changed: 0,
+        changed: Vec::new(),
         complete: true,
     };
     for (uid, resolve) in updates {
         match apply_flag(store, account, mailbox, uid, resolve) {
-            Ok(true) => applied.changed += 1,
-            Ok(false) => {}
+            Ok(Some(row)) => applied.changed.push(row),
+            Ok(None) => {}
             Err(e) => {
                 warn!("Failed to apply the flags of UID {uid}: {e:#}");
                 applied.complete = false;
@@ -3671,16 +3687,58 @@ pub fn prune_vanished<U>(
 where
     U: Copy + Into<i64> + std::fmt::Display,
 {
-    let mut pruned = 0;
+    prune_vanished_rows(store, blobs, account, mailbox, vanished).len()
+}
+
+/// A row [`prune_vanished_rows`] deleted, as its `list.patch` `remove` names
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrunedRow {
+    /// The row, as it was.
+    pub row: ChangedRow,
+    /// Its `ord`, `[date_sort, id]`, before the delete.
+    pub ord: [i64; 2],
+}
+
+/// [`prune_vanished`], answering the rows it deleted.
+pub fn prune_vanished_rows<U>(
+    store: &Store,
+    blobs: &BlobStore,
+    account: &str,
+    mailbox: &str,
+    vanished: &[U],
+) -> Vec<PrunedRow>
+where
+    U: Copy + Into<i64> + std::fmt::Display,
+{
+    let mut pruned = Vec::new();
     for uid in vanished {
-        match crate::store::write::delete_by_uid(store, blobs, account, mailbox, (*uid).into()) {
-            Ok(Some(_)) => pruned += 1,
+        match crate::store::write::delete_by_uid_dated(
+            store,
+            blobs,
+            account,
+            mailbox,
+            (*uid).into(),
+        ) {
+            Ok(Some((row, date_sort))) => {
+                let (date, id) = crate::store::window::key_of(date_sort, row.id);
+                pruned.push(PrunedRow {
+                    row: ChangedRow {
+                        id: row.id,
+                        message_id: row.message_id,
+                    },
+                    ord: [date, id],
+                });
+            }
             Ok(None) => {}
             Err(e) => warn!("Failed to prune UID {uid} from '{mailbox}': {e:#}"),
         }
     }
-    if pruned > 0 {
-        info!("Pruned {pruned} row(s) from '{mailbox}': no longer listed there by the server");
+    if !pruned.is_empty() {
+        info!(
+            "Pruned {} row(s) from '{mailbox}': no longer listed there by the server",
+            pruned.len()
+        );
     }
     pruned
 }

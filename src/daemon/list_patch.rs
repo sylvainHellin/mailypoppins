@@ -84,18 +84,33 @@ pub fn ord_of(dated: &DatedRow) -> [i64; 2] {
     [date, id]
 }
 
-/// What a user action did to the rows a [`Job`] names.
+/// What a write did to the rows a [`Job`] names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobKind {
-    /// A read or flag change: the rows stay where they are.
+    /// A read or flag change, the server's flags a sync applied, or a sync's
+    /// rewrite of a row it already held: the rows stay where they are.
     Update,
-    /// A delete.
+    /// Rows that joined the mailbox they are in: new mail a sync ingested, a
+    /// row a fetch or a refused delete put back.
+    Insert,
+    /// A delete, or a sync's prune of a row the server no longer lists.
     Delete,
-    /// A move or an archive into `destination`, a block's move into Junk.
+    /// A move or an archive into `destination`, a block's move into Junk, or
+    /// a refused move's rollback into the mailbox the row came from.
     Move {
         /// The mailbox the rows went to.
         destination: String,
     },
+    /// A write that changed rows it does not name, in each of `mailboxes`:
+    /// they get a `reset`.
+    Reset {
+        /// The mailboxes whose listing changed.
+        mailboxes: Vec<String>,
+    },
+    /// A refused op's rollback, which undid rows and mailboxes no caller
+    /// above the queue names: every mailbox the account holds a total for
+    /// gets a `reset`.
+    ResetAll,
 }
 
 /// One row a user action committed a change to.
@@ -144,7 +159,8 @@ struct Worker {
 }
 
 enum Task {
-    Job(Box<Job>),
+    /// Jobs read in one snapshot and published as one patch per mailbox.
+    Jobs(Vec<Job>),
     /// Answered once every task queued before it is done.
     #[cfg(test)]
     Flush(mpsc::Sender<()>),
@@ -247,15 +263,144 @@ impl Drop for Hold {
 /// patches after every job handed over before it. Called once the change
 /// committed; never waits for the read.
 pub fn enqueue(canonical: &Arc<CanonicalState>, job: Job) {
-    if job.rows.is_empty() {
+    enqueue_batch(canonical, vec![job]);
+}
+
+/// Hand `jobs`, the writes of one batch that committed together (a sync
+/// pass, a drain), to their account's publisher, which reads them in one
+/// snapshot and publishes one patch per mailbox for the whole batch, so a
+/// pass that lands many rows never publishes one event per row. Every job
+/// names the same account.
+pub fn enqueue_batch(canonical: &Arc<CanonicalState>, mut jobs: Vec<Job>) {
+    jobs.retain(|job| !job.is_empty());
+    let Some(account) = jobs.first().map(|job| job.account.clone()) else {
+        return;
+    };
+    canonical
+        .list_patches()
+        .send(Arc::downgrade(canonical), &account, Task::Jobs(jobs));
+}
+
+/// Hand the listed changes a sync pass of `account` committed to the
+/// account's publisher, as one batch: its new rows as inserts, the rows it
+/// rewrote in place (the server's flags, a rebound UID) as updates, its
+/// prunes as removes, and a `reset` of each mailbox where it changed rows it
+/// does not name.
+pub fn enqueue_listed(
+    canonical: &Arc<CanonicalState>,
+    account: &str,
+    changes: crate::sync::ListedChanges,
+) {
+    if changes.is_empty() {
         return;
     }
-    let account = job.account.clone();
-    canonical.list_patches().send(
-        Arc::downgrade(canonical),
-        &account,
-        Task::Job(Box::new(job)),
+    let jobs = listed_jobs(
+        crate::config::store_path(account),
+        super::notes::path(),
+        account,
+        changes,
     );
+    enqueue_batch(canonical, jobs);
+}
+
+/// Hand `account`'s publisher a `reset` of every mailbox of the account, once
+/// a drain or a settle rolled back ops the server refused: the undo restores
+/// rows the optimistic write had already patched away, in mailboxes the
+/// refusal does not report above the queue.
+pub fn enqueue_rolled_back(canonical: &Arc<CanonicalState>, account: &str) {
+    enqueue(
+        canonical,
+        Job {
+            store: crate::config::store_path(account),
+            account: account.to_string(),
+            kind: JobKind::ResetAll,
+            rows: Vec::new(),
+            notes: super::notes::path(),
+        },
+    );
+}
+
+/// The jobs of a sync pass's listed `changes` on the store at `store`: a
+/// [`JobKind::Reset`] of the mailboxes it changed without naming rows, then
+/// one job per run of consecutive changes of one kind.
+pub fn listed_jobs(
+    store: PathBuf,
+    notes: PathBuf,
+    account: &str,
+    changes: crate::sync::ListedChanges,
+) -> Vec<Job> {
+    let job = |kind: JobKind, rows: Vec<Touched>| Job {
+        store: store.clone(),
+        account: account.to_string(),
+        kind,
+        rows,
+        notes: notes.clone(),
+    };
+    let mut jobs = vec![job(
+        JobKind::Reset {
+            mailboxes: changes.resets,
+        },
+        Vec::new(),
+    )];
+    // Consecutive changes of one kind travel as one job, which keeps the
+    // pass's commit order between kinds.
+    for listed in changes.rows {
+        let (kind, ord) = match listed.change {
+            crate::sync::ListedChange::Inserted => (JobKind::Insert, None),
+            crate::sync::ListedChange::Updated => (JobKind::Update, None),
+            crate::sync::ListedChange::Removed { ord } => (JobKind::Delete, Some(ord)),
+        };
+        let touched = Touched {
+            id: listed.id,
+            message_id: listed.message_id,
+            mailbox: listed.mailbox,
+            ord,
+        };
+        match jobs.last_mut() {
+            Some(last) if last.kind == kind => last.rows.push(touched),
+            _ => jobs.push(job(kind, vec![touched])),
+        }
+    }
+    jobs
+}
+
+impl Job {
+    /// The job of a block's move of `departed` into `destination`, its
+    /// Junk, on the store at `store`: `sender.block`'s, the blocked-senders
+    /// scan's and the moves owed since the store opened.
+    pub fn moved_to(
+        store: PathBuf,
+        account: &str,
+        destination: &str,
+        departed: &[crate::store::write::MutatedRow],
+    ) -> Job {
+        Job {
+            store,
+            account: account.to_string(),
+            kind: JobKind::Move {
+                destination: destination.to_string(),
+            },
+            rows: departed
+                .iter()
+                .map(|gone| Touched {
+                    id: gone.id,
+                    message_id: gone.message_id.clone(),
+                    mailbox: gone.mailbox.clone(),
+                    ord: None,
+                })
+                .collect(),
+            notes: super::notes::path(),
+        }
+    }
+
+    /// Whether the job names no row and no mailbox to reset.
+    fn is_empty(&self) -> bool {
+        match &self.kind {
+            JobKind::Reset { mailboxes } => mailboxes.is_empty(),
+            JobKind::ResetAll => false,
+            _ => self.rows.is_empty(),
+        }
+    }
 }
 
 /// Wait until `account`'s publisher has published every job handed over
@@ -277,12 +422,15 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
     while let Ok(task) = tasks.recv() {
         gate.wait_open();
         match task {
-            Task::Job(job) => {
+            Task::Jobs(jobs) => {
                 let Some(canonical) = state.upgrade() else {
                     return;
                 };
+                let Some(job) = jobs.first() else {
+                    continue;
+                };
                 let read = crate::store::pool::read_store(&job.store)
-                    .and_then(|store| read_job(&store, &job));
+                    .and_then(|store| read_jobs(&store, &jobs));
                 match read {
                     Ok(patches) => {
                         for patch in &patches {
@@ -314,21 +462,31 @@ fn row_of(account: &str, dated: &DatedRow, twin: bool, marks: &NoteMarks) -> Lis
     list_row(account, dated, &twins, marks)
 }
 
-/// The patches of `job`, read on `store` in one snapshot, one per mailbox in
-/// the order the job first names it: the mailboxes its rows left, the one
-/// they went to, then any other mailbox a row is in now.
+/// The patches of `job`, as [`read_jobs`] reads a batch of one.
+pub fn read_job(store: &Store, job: &Job) -> Result<Vec<ListPatch>> {
+    read_jobs(store, std::slice::from_ref(job))
+}
+
+/// The patches of `jobs`, one account's batch, read on `store` in one
+/// snapshot: one per mailbox in the order the jobs first name it (the
+/// mailboxes its rows left, the one they went to, the ones a job resets),
+/// then any other mailbox a row is in now, its ops in the order of the jobs.
 ///
 /// Per row: an `update` where it is when the job changed it in place and it
 /// is still there, else an `insert` where it is now; a `remove` from the
 /// mailbox it was in when a move or delete took it out and it is no longer
 /// there, with its `ord` as read now or, for a deleted row, as the job
-/// carries it (a `reset` when neither knows it). A move or delete also sends
-/// an `update` of every other copy of the message in a mailbox a row left or
-/// joined.
-pub fn read_job(store: &Store, job: &Job) -> Result<Vec<ListPatch>> {
+/// carries it (a `reset` when neither knows it). A move, a delete or an
+/// insert also sends an `update` of every other copy of the message in a
+/// mailbox a row left or joined. A mailbox the batch names more than
+/// [`LIST_PATCH_MAX_OPS`] rows in is one `reset`, and so is the destination
+/// of a move out of it; its rows are not read.
+pub fn read_jobs(store: &Store, jobs: &[Job]) -> Result<Vec<ListPatch>> {
+    let Some(first) = jobs.first() else {
+        return Ok(Vec::new());
+    };
     let snapshot = store.cached_transaction()?;
-    let account = job.account.as_str();
-    let relocating = job.kind != JobKind::Update;
+    let account = first.account.as_str();
     let mut ops: BTreeMap<usize, Vec<ListPatchOp>> = BTreeMap::new();
     let mut mailboxes: Vec<String> = Vec::new();
     let slot = |mailboxes: &mut Vec<String>, mailbox: &str| -> usize {
@@ -340,40 +498,74 @@ pub fn read_job(store: &Store, job: &Job) -> Result<Vec<ListPatch>> {
                 mailboxes.len() - 1
             })
     };
-    for row in &job.rows {
-        slot(&mut mailboxes, &row.mailbox);
-    }
-    if let JobKind::Move { destination } = &job.kind {
-        slot(&mut mailboxes, destination);
-    }
-    if job.rows.len() > LIST_PATCH_MAX_OPS {
-        for index in 0..mailboxes.len() {
-            ops.insert(index, vec![ListPatchOp::Reset]);
-        }
-    } else {
-        let marks = NoteMarks::load(&job.notes);
-        let named: HashSet<i64> = job.rows.iter().map(|row| row.id).collect();
-        // The (mailbox, Message-ID) whose other copies changed key.
-        let mut copies: Vec<(usize, &str)> = Vec::new();
+    let mut named_in: HashMap<&str, usize> = HashMap::new();
+    for job in jobs {
         for row in &job.rows {
+            slot(&mut mailboxes, &row.mailbox);
+            *named_in.entry(row.mailbox.as_str()).or_default() += 1;
+        }
+        match &job.kind {
+            JobKind::Move { destination } => {
+                slot(&mut mailboxes, destination);
+            }
+            JobKind::Reset { mailboxes: reset } => {
+                for mailbox in reset {
+                    let index = slot(&mut mailboxes, mailbox);
+                    self::reset(&mut ops, index);
+                }
+            }
+            JobKind::ResetAll => {
+                for mailbox in mailbox_totals::mailboxes(store, account)? {
+                    let index = slot(&mut mailboxes, &mailbox);
+                    self::reset(&mut ops, index);
+                }
+            }
+            _ => {}
+        }
+    }
+    let over: HashSet<&str> = named_in
+        .into_iter()
+        .filter(|&(_, rows)| rows > LIST_PATCH_MAX_OPS)
+        .map(|(mailbox, _)| mailbox)
+        .collect();
+    let mut marks: Option<NoteMarks> = None;
+    let named: HashSet<i64> = jobs
+        .iter()
+        .flat_map(|job| job.rows.iter().map(|row| row.id))
+        .collect();
+    // The (mailbox, Message-ID) whose other copies changed key.
+    let mut copies: Vec<(usize, &str)> = Vec::new();
+    for job in jobs {
+        let relocating = !matches!(job.kind, JobKind::Update | JobKind::Insert);
+        for row in &job.rows {
+            if over.contains(row.mailbox.as_str()) {
+                let index = slot(&mut mailboxes, &row.mailbox);
+                reset(&mut ops, index);
+                if let JobKind::Move { destination } = &job.kind {
+                    let index = slot(&mut mailboxes, destination);
+                    reset(&mut ops, index);
+                }
+                continue;
+            }
+            let marks = marks.get_or_insert_with(|| NoteMarks::load(&job.notes));
             let now = window::dated_row_by_id(store, row.id, &row.message_id)?;
             let here = now.as_ref().map(|(dated, _)| dated.0.mailbox.as_str());
+            let stayed = here == Some(row.mailbox.as_str());
             if let Some((dated, twin)) = &now {
                 let index = slot(&mut mailboxes, &dated.0.mailbox);
-                let row_now = row_of(account, dated, *twin, &marks);
-                let stayed = here == Some(row.mailbox.as_str());
+                let row_now = row_of(account, dated, *twin, marks);
                 ops.entry(index)
                     .or_default()
-                    .push(if stayed && !relocating {
+                    .push(if stayed && job.kind == JobKind::Update {
                         ListPatchOp::Update { row: row_now }
                     } else {
                         ListPatchOp::Insert { row: row_now }
                     });
-                if relocating && !stayed {
+                if (relocating && !stayed) || job.kind == JobKind::Insert {
                     copies.push((index, &row.message_id));
                 }
             }
-            if relocating && here != Some(row.mailbox.as_str()) {
+            if relocating && !stayed {
                 let index = slot(&mut mailboxes, &row.mailbox);
                 let ord = now.as_ref().map(|(dated, _)| ord_of(dated)).or(row.ord);
                 ops.entry(index).or_default().push(match ord {
@@ -383,18 +575,19 @@ pub fn read_job(store: &Store, job: &Job) -> Result<Vec<ListPatch>> {
                 copies.push((index, &row.message_id));
             }
         }
-        let mut sent: HashSet<(usize, i64)> = HashSet::new();
-        for (index, message_id) in copies {
-            let mailbox = mailboxes[index].clone();
-            for id in window::copy_ids(store, account, &mailbox, message_id)? {
-                if named.contains(&id) || !sent.insert((index, id)) {
-                    continue;
-                }
-                if let Some((dated, twin)) = window::dated_row_by_id(store, id, message_id)? {
-                    ops.entry(index).or_default().push(ListPatchOp::Update {
-                        row: row_of(account, &dated, twin, &marks),
-                    });
-                }
+    }
+    let mut sent: HashSet<(usize, i64)> = HashSet::new();
+    for (index, message_id) in copies {
+        let mailbox = mailboxes[index].clone();
+        for id in window::copy_ids(store, account, &mailbox, message_id)? {
+            if named.contains(&id) || !sent.insert((index, id)) {
+                continue;
+            }
+            if let Some((dated, twin)) = window::dated_row_by_id(store, id, message_id)? {
+                let marks = marks.get_or_insert_with(|| NoteMarks::load(&first.notes));
+                ops.entry(index).or_default().push(ListPatchOp::Update {
+                    row: row_of(account, &dated, twin, marks),
+                });
             }
         }
     }
@@ -413,6 +606,14 @@ pub fn read_job(store: &Store, job: &Job) -> Result<Vec<ListPatch>> {
     }
     snapshot.commit()?;
     Ok(patches)
+}
+
+/// Give mailbox `index` a `reset`, once.
+fn reset(ops: &mut BTreeMap<usize, Vec<ListPatchOp>>, index: usize) {
+    let held = ops.entry(index).or_default();
+    if !held.contains(&ListPatchOp::Reset) {
+        held.push(ListPatchOp::Reset);
+    }
 }
 
 /// `ops`, or one `reset` when they hold one, pass [`LIST_PATCH_MAX_OPS`] or
@@ -756,6 +957,257 @@ mod tests {
             "A's ops in {patches:?}"
         );
         assert_eq!(ops_of("B"), vec![("remove", id)], "B's ops in {patches:?}");
+    }
+
+    /// Insert a row of account `a` into `mailbox`: its id.
+    fn insert_row(store: &Store, mailbox: &str, uid: i64, subject: &str) -> i64 {
+        store
+            .conn()
+            .execute(
+                "INSERT INTO messages (account, mailbox, uid, message_id, date_sort, subject) \
+                 VALUES ('a', ?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    mailbox,
+                    uid,
+                    format!("<{mailbox}-{uid}@x>"),
+                    1_700_000_000 + uid,
+                    subject
+                ],
+            )
+            .unwrap();
+        store.conn().last_insert_rowid()
+    }
+
+    fn listed(
+        store: &Store,
+        id: i64,
+        mailbox: &str,
+        change: crate::sync::ListedChange,
+    ) -> crate::sync::Listed {
+        let message_id = store
+            .conn()
+            .query_row(
+                "SELECT message_id FROM messages WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|_| format!("<gone-{id}@x>"));
+        crate::sync::Listed {
+            id,
+            message_id,
+            mailbox: mailbox.to_string(),
+            change,
+        }
+    }
+
+    /// Every `list.patch` the queue holds, in publication order.
+    fn patches_in(queue: &mut super::super::state::EventQueue) -> Vec<ListPatch> {
+        queue
+            .drain_all()
+            .into_iter()
+            .filter_map(|(_, event)| match event {
+                Event::Patch { payload } => Some(serde_json::from_value(payload).unwrap()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A patch's ops as `(op, id)`: `reset` with id 0.
+    fn op_names(patch: &ListPatch) -> Vec<(&'static str, i64)> {
+        patch
+            .ops
+            .iter()
+            .map(|op| match op {
+                ListPatchOp::Insert { row } => ("insert", row.id),
+                ListPatchOp::Update { row } => ("update", row.id),
+                ListPatchOp::Remove { id, .. } => ("remove", *id),
+                ListPatchOp::Reset => ("reset", 0),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    /// Each patch as `(mailbox, total, ops)`, ops as [`op_names`] gives them.
+    type Summary<'a> = Vec<(&'a str, u64, Vec<(&'static str, i64)>)>;
+
+    fn summary(patches: &[ListPatch]) -> Summary<'_> {
+        patches
+            .iter()
+            .map(|patch| (patch.mailbox.as_str(), patch.total, op_names(patch)))
+            .collect()
+    }
+
+    /// D3e: one sync pass's changes (new mail in two mailboxes, the server's
+    /// flags on a row, a prune) are one `list.patch` per mailbox: inserts with
+    /// their rows, the update, the remove at the `ord` the row had, and the
+    /// mailbox's total after the pass.
+    #[test]
+    fn list_patch_a_sync_pass_publishes_its_inserts_updates_and_removes() {
+        use crate::sync::{ListedChange, ListedChanges};
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let reflagged = insert_row(&store, "inbox", 1, "kept");
+        let pruned = insert_row(&store, "inbox", 2, "pruned");
+        let pruned_ord = [1_700_000_002, pruned];
+        let pruned_listed = listed(
+            &store,
+            pruned,
+            "inbox",
+            ListedChange::Removed { ord: pruned_ord },
+        );
+        let new_inbox = insert_row(&store, "inbox", 3, "new");
+        let new_archive = insert_row(&store, "archive", 9, "filed");
+        // Deleted after the inserts, so SQLite does not hand its rowid on.
+        store
+            .conn()
+            .execute("DELETE FROM messages WHERE id = ?1", [pruned])
+            .unwrap();
+        store
+            .conn()
+            .execute(
+                "UPDATE messages SET flags = '\\Seen' WHERE id = ?1",
+                [reflagged],
+            )
+            .unwrap();
+        let changes = ListedChanges {
+            rows: vec![
+                listed(&store, new_inbox, "inbox", ListedChange::Inserted),
+                listed(&store, new_archive, "archive", ListedChange::Inserted),
+                listed(&store, reflagged, "inbox", ListedChange::Updated),
+                pruned_listed,
+            ],
+            resets: Vec::new(),
+        };
+        let jobs = listed_jobs(
+            store.path().to_path_buf(),
+            dir.path().join("notes.md"),
+            "a",
+            changes,
+        );
+        let state = state();
+        let conn = super::super::state::ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        enqueue_batch(&state, jobs);
+        flush(&state, "a");
+
+        let patches = patches_in(&mut queue);
+        let by_mailbox = summary(&patches);
+        assert_eq!(
+            by_mailbox,
+            vec![
+                (
+                    "inbox",
+                    2,
+                    vec![
+                        ("insert", new_inbox),
+                        ("update", reflagged),
+                        ("remove", pruned)
+                    ]
+                ),
+                ("archive", 1, vec![("insert", new_archive)]),
+            ]
+        );
+        let inbox = &patches[0];
+        assert!(inbox.ops.contains(&ListPatchOp::Remove {
+            id: pruned,
+            ord: pruned_ord
+        }));
+        let seen = inbox.ops.iter().find_map(|op| match op {
+            ListPatchOp::Update { row } if row.id == reflagged => Some(row.flags.seen),
+            _ => None,
+        });
+        assert_eq!(seen, Some(true), "the update carries the server's flags");
+    }
+
+    /// D3e: a pass that changed rows it does not name (a UIDVALIDITY reset's
+    /// unbinding) gives that mailbox one `reset`, whatever rows it also names
+    /// there, and leaves the other mailboxes their row ops.
+    #[test]
+    fn list_patch_a_sync_reset_is_one_reset_of_its_mailbox() {
+        use crate::sync::{ListedChange, ListedChanges};
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let rebound = insert_row(&store, "sent", 11, "rebound");
+        let new_inbox = insert_row(&store, "inbox", 1, "new");
+        let changes = ListedChanges {
+            rows: vec![
+                listed(&store, rebound, "sent", ListedChange::Updated),
+                listed(&store, new_inbox, "inbox", ListedChange::Inserted),
+            ],
+            resets: vec!["sent".to_string()],
+        };
+        let jobs = listed_jobs(
+            store.path().to_path_buf(),
+            dir.path().join("notes.md"),
+            "a",
+            changes,
+        );
+        let patches = read_jobs(&store, &jobs).unwrap();
+        let by_mailbox = summary(&patches);
+        assert_eq!(
+            by_mailbox,
+            vec![
+                ("sent", 1, vec![("reset", 0)]),
+                ("inbox", 1, vec![("insert", new_inbox)]),
+            ]
+        );
+    }
+
+    /// D3e: a pass that lands more rows in a mailbox than a patch carries, or
+    /// rows whose JSON passes 64 kB, publishes one `reset` for that mailbox
+    /// and no event per row; a mailbox under both limits keeps its inserts.
+    #[test]
+    fn list_patch_a_sync_batch_past_the_limits_is_one_reset_per_mailbox() {
+        use crate::sync::{ListedChange, ListedChanges};
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let mut rows = Vec::new();
+        for uid in 0..=LIST_PATCH_MAX_OPS as i64 {
+            let id = insert_row(&store, "inbox", uid, "bulk");
+            rows.push(listed(&store, id, "inbox", ListedChange::Inserted));
+        }
+        let long = "s".repeat(1_000);
+        for uid in 0..100 {
+            let id = insert_row(&store, "archive", uid, &long);
+            rows.push(listed(&store, id, "archive", ListedChange::Inserted));
+        }
+        let few: Vec<i64> = (0..3)
+            .map(|uid| insert_row(&store, "sent", uid, "few"))
+            .collect();
+        for &id in &few {
+            rows.push(listed(&store, id, "sent", ListedChange::Inserted));
+        }
+        let jobs = listed_jobs(
+            store.path().to_path_buf(),
+            dir.path().join("notes.md"),
+            "a",
+            ListedChanges {
+                rows,
+                resets: Vec::new(),
+            },
+        );
+        let state = state();
+        let conn = super::super::state::ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        enqueue_batch(&state, jobs);
+        flush(&state, "a");
+
+        let patches = patches_in(&mut queue);
+        let by_mailbox = summary(&patches);
+        assert_eq!(
+            by_mailbox,
+            vec![
+                ("inbox", LIST_PATCH_MAX_OPS as u64 + 1, vec![("reset", 0)]),
+                ("archive", 100, vec![("reset", 0)]),
+                (
+                    "sent",
+                    3,
+                    few.iter().map(|&id| ("insert", id)).collect::<Vec<_>>()
+                ),
+            ]
+        );
     }
 
     /// Ops whose JSON passes 64 kB are one `reset`, under 200 ops.

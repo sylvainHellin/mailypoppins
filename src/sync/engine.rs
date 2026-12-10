@@ -1050,6 +1050,16 @@ async fn run_pass<B: SyncBackend>(
                             if outcome.uid_rebound {
                                 result.uid_rebound += 1;
                             }
+                            result.fresh_observations.push_listed(super::Listed {
+                                id: outcome.row_id,
+                                message_id: outcome.message_id.clone(),
+                                mailbox: target.role.as_str().to_string(),
+                                change: if outcome.inserted {
+                                    super::ListedChange::Inserted
+                                } else {
+                                    super::ListedChange::Updated
+                                },
+                            });
                             let announced = was_arrival
                                 || is_new_mail(message.uid, Some(&email.date)) == Some(true);
                             if outcome.inserted && target.role.is_inbox() && announced {
@@ -1193,7 +1203,12 @@ async fn run_pass<B: SyncBackend>(
                 .copied()
                 .filter(|uid| !server_uids.contains(uid))
                 .collect();
-            ingest::unbind_rows_on_uids(store, account, target.role.as_str(), &unverified);
+            // An unbound row keeps every column a listing shows but the key
+            // a twin of it in the same mailbox is listed under: rare enough
+            // that the rows are not named, and the mailbox gets a `reset`.
+            if ingest::unbind_rows_on_uids(store, account, target.role.as_str(), &unverified) > 0 {
+                result.fresh_observations.push_reset(target.role.as_str());
+            }
         }
 
         // A `status-only` target's window leaves the folder's history on the
@@ -1216,7 +1231,15 @@ async fn run_pass<B: SyncBackend>(
                 ingest::apply_graph_flags(store, account, target.role.as_str(), known_flags)
             }
         };
-        result.flags_updated += flags.changed;
+        result.flags_updated += flags.changed.len();
+        for row in flags.changed {
+            result.fresh_observations.push_listed(super::Listed {
+                id: row.id,
+                message_id: row.message_id,
+                mailbox: target.role.as_str().to_string(),
+                change: super::ListedChange::Updated,
+            });
+        }
 
         // PERSO-172: a window the cap alone cut short, that landed whole and
         // wrote something, leaves the next window for the next pass, which
@@ -1328,8 +1351,17 @@ async fn run_pass<B: SyncBackend>(
             // written locally (a Sent copy the server has not filed yet) is in
             // every vanished set until the server's own copy shows up.
             let prunable = ingest::prunable_uids(store, account, role.as_str(), vanished, now);
-            result.pruned +=
-                ingest::prune_vanished(store, blobs, account, role.as_str(), &prunable);
+            let pruned =
+                ingest::prune_vanished_rows(store, blobs, account, role.as_str(), &prunable);
+            result.pruned += pruned.len();
+            for pruned in pruned {
+                result.fresh_observations.push_listed(super::Listed {
+                    id: pruned.row.id,
+                    message_id: pruned.row.message_id,
+                    mailbox: role.as_str().to_string(),
+                    change: super::ListedChange::Removed { ord: pruned.ord },
+                });
+            }
         }
     } else {
         result.prunes_deferred = prunes.iter().map(|(_, v)| v.len()).sum();
@@ -1378,8 +1410,8 @@ mod tests {
     use super::*;
     use crate::ingest::ModseqMark;
     use crate::sync::{
-        FetchedMessage, Finish, FlagScope, MailboxCoverage, MailboxState, NewMail, Observed,
-        ParsedMessage, ResumePoint,
+        FetchedMessage, Finish, FlagScope, ListedChange, MailboxCoverage, MailboxState, NewMail,
+        Observed, ParsedMessage, ResumePoint,
     };
     use crate::types::MessageFlags;
 
@@ -3777,6 +3809,129 @@ mod tests {
             )
             .unwrap();
         assert!(flags.contains("\\Seen") && flags.contains("\\Answered"));
+    }
+
+    /// The listed rows a pass changed, as `(mailbox, uid, change)`.
+    fn listed_changes(fx: &Fixture, result: &SyncResult) -> Vec<(String, i64, ListedChange)> {
+        let changes = result.fresh_observations.take_listed();
+        assert!(changes.resets.is_empty(), "{changes:?}");
+        changes
+            .rows
+            .into_iter()
+            .map(|listed| {
+                let uid: i64 = fx
+                    .store
+                    .conn()
+                    .query_row(
+                        "SELECT COALESCE((SELECT uid FROM messages WHERE id = ?1), -1)",
+                        [listed.id],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                (listed.mailbox, uid, listed.change)
+            })
+            .collect()
+    }
+
+    /// D3e: every row a pass inserts, every row whose flags it rewrites and
+    /// every row it prunes is recorded once it committed, in commit order and
+    /// under the store key of its mailbox, for the pass's `list.patch`.
+    #[test]
+    fn a_pass_records_the_rows_it_inserts_reflags_and_prunes() {
+        let fx = Fixture::new();
+        let targets = targets();
+        let mut backend = FakeBackend::default();
+        backend.script(
+            "INBOX",
+            vec![Ok(fetch(vec![(101, raw("one")), (102, raw("two"))]))],
+        );
+        backend.script("Archive", vec![Ok(fetch(vec![(55, raw("old"))]))]);
+        let result = fx.run(&mut backend, &targets);
+        assert_eq!(
+            listed_changes(&fx, &result),
+            vec![
+                ("inbox".to_string(), 101, ListedChange::Inserted),
+                ("inbox".to_string(), 102, ListedChange::Inserted),
+                ("archive".to_string(), 55, ListedChange::Inserted),
+            ]
+        );
+
+        let ord_of_102: [i64; 2] = fx
+            .store
+            .conn()
+            .query_row(
+                "SELECT date_sort, id FROM messages WHERE mailbox = 'inbox' AND uid = 102",
+                [],
+                |row| Ok([row.get(0)?, row.get(1)?]),
+            )
+            .unwrap();
+        let mut second = fetch(vec![]);
+        second.known_flags = vec![(
+            101,
+            MessageFlags {
+                seen: true,
+                ..Default::default()
+            },
+        )];
+        second.vanished = vec![102];
+        backend.script("INBOX", vec![Ok(second)]);
+        backend.script("Archive", vec![Ok(fetch(vec![]))]);
+        let result = fx.run(&mut backend, &targets);
+        let changes = result.fresh_observations.take_listed();
+        let summary: Vec<(&str, ListedChange)> = changes
+            .rows
+            .iter()
+            .map(|listed| (listed.mailbox.as_str(), listed.change))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("inbox", ListedChange::Updated),
+                ("inbox", ListedChange::Removed { ord: ord_of_102 }),
+            ],
+            "{changes:?}"
+        );
+        assert_eq!(changes.rows[1].id, ord_of_102[1]);
+        assert!(changes.resets.is_empty());
+
+        // A pass that changes nothing records nothing.
+        backend.script("INBOX", vec![Ok(fetch(vec![]))]);
+        backend.script("Archive", vec![Ok(fetch(vec![]))]);
+        let result = fx.run(&mut backend, &targets);
+        assert!(result.fresh_observations.take_listed().is_empty());
+    }
+
+    /// D3e: a UIDVALIDITY reset that unbinds rows it does not name records a
+    /// `reset` of the mailbox, and its rebinds as updates.
+    #[test]
+    fn a_uidvalidity_reset_records_the_rebinds_and_a_reset_of_its_mailbox() {
+        let fx = Fixture::new();
+        let targets = vec![SyncTarget::new(MailboxRole::Sent, "Sent Items")];
+        let mut backend = FakeBackend::default();
+        // The new numbering lists 6542 without this pass fetching it: `b`'s
+        // claim on it is unverified, so its row is unbound.
+        let mut renumbered = fetch(vec![(11, raw("a"))]);
+        renumbered.listed = vec![11, 6542];
+        renumbered.uidvalidity_reset = true;
+        renumbered.state.uid_validity = Some(8);
+        backend.script(
+            "Sent Items",
+            vec![
+                Ok(fetch(vec![(6540, raw("a")), (6542, raw("b"))])),
+                Ok(renumbered),
+            ],
+        );
+        fx.run(&mut backend, &targets);
+        let result = fx.run_with(&mut backend, &targets, 1, false);
+        let changes = result.fresh_observations.take_listed();
+        assert_eq!(changes.resets, vec!["sent".to_string()], "{changes:?}");
+        assert!(
+            changes
+                .rows
+                .iter()
+                .all(|listed| listed.mailbox == "sent" && listed.change == ListedChange::Updated),
+            "{changes:?}"
+        );
     }
 
     /// #0041, end to end through the engine: the CONDSTORE resume point

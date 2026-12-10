@@ -513,6 +513,11 @@ pub async fn first_sync(
     // Whatever the pass returned: a first sync that fails half way has
     // committed the rows it got to (PERSO-234).
     index_contacts(&request, &canonical, &observations).await;
+    super::super::list_patch::enqueue_listed(
+        &canonical,
+        &request.account.name,
+        observations.take_listed(),
+    );
     // The pass has released the engine lock, so from here a swap may start
     // the runtime itself; whichever of the two gets there first wins, and
     // `take_failure` keeps it to one.
@@ -774,6 +779,14 @@ async fn run_pass_to_end(
     // Before any exit: a pass cancelled or failing half way has committed the
     // rows it got to, and the next pass resumes past them (PERSO-234).
     index_contacts(&request, &canonical, &observations).await;
+    super::super::list_patch::enqueue_listed(
+        &canonical,
+        &request.account.name,
+        observations.take_listed(),
+    );
+    if failed_mutations.load(Ordering::SeqCst) > 0 {
+        super::super::list_patch::enqueue_rolled_back(&canonical, &request.account.name);
+    }
     if handle.token.is_cancelled() {
         return publish_cancelled(&request, &canonical).await;
     }

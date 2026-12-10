@@ -246,6 +246,10 @@ pub struct TickOutcome {
     /// is a cancelled sync for everyone who awaited it: its outcome is not
     /// committed, and a pass awaiting it settles `cancelled`.
     pub stopped: bool,
+    /// The listed rows the tick's pass changed, failed and stopped passes
+    /// included; the committer hands them to the account's `list.patch`
+    /// publisher. Empty on a joiner, for the reason `contacts` is `None`.
+    pub listed: crate::sync::ListedChanges,
 }
 
 /// What one [`AccountRuntime::drain`] did.
@@ -971,6 +975,7 @@ impl AccountRuntime {
             calendar_changed: false,
             calendar: None,
             stopped: false,
+            listed: crate::sync::ListedChanges::default(),
         }
     }
 
@@ -1261,6 +1266,7 @@ impl AccountRuntime {
                 // not announce it twice.
                 outcome.contacts = None;
                 outcome.calendar_changed = false;
+                outcome.listed = crate::sync::ListedChanges::default();
                 return Some(outcome);
             }
             let changed = tokio::select! {
@@ -1407,6 +1413,7 @@ impl AccountRuntime {
         // From the report's sink, not the result's: a failed body hands no
         // result over, and the rows it committed are in the sink all the same.
         let contacts = self.index_contacts(self.report.observations.take()).await;
+        let listed = self.report.observations.take_listed();
         // A failed body owes nothing: whatever failed (the network, the
         // ceiling, a refused token) is what an immediate retry would hit again,
         // so the regular interval paces it.
@@ -1437,6 +1444,7 @@ impl AccountRuntime {
             calendar_changed: false,
             calendar: None,
             stopped: false,
+            listed,
         }
     }
 

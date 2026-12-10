@@ -366,6 +366,7 @@ mod tests {
             calendar_changed: false,
             calendar: None,
             stopped: false,
+            listed: crate::sync::ListedChanges::default(),
         }
     }
 

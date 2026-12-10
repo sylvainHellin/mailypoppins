@@ -543,7 +543,7 @@ impl DaemonState {
 /// nothing either, since that tick's runner commits it once.
 pub async fn tick_and_commit(
     runtimes: &RuntimeTable,
-    canonical: &CanonicalState,
+    canonical: &Arc<CanonicalState>,
     account: &str,
     kind: TickKind,
 ) -> Option<TickOutcome> {
@@ -566,7 +566,7 @@ pub async fn tick_and_commit(
 /// tick this call runs takes (`mp sync -n`), `None` for the usual one.
 pub async fn tick_and_commit_until(
     runtimes: &RuntimeTable,
-    canonical: &CanonicalState,
+    canonical: &Arc<CanonicalState>,
     account: &str,
     kind: TickKind,
     limit: Option<usize>,
@@ -584,6 +584,7 @@ pub async fn tick_and_commit_until(
         // sync is reported.
         publish_contacts(canonical, account, &outcome);
         publish_calendar(canonical, account, &outcome);
+        publish_listed(canonical, account, &outcome);
     }
     Some(outcome)
 }
@@ -594,7 +595,7 @@ pub async fn tick_and_commit_until(
 /// never whichever runtime the account's name resolves to now.
 pub async fn commit_tick(
     runtime: &AccountRuntime,
-    canonical: &CanonicalState,
+    canonical: &Arc<CanonicalState>,
     kind: TickKind,
 ) -> TickOutcome {
     let outcome = runtime.tick(kind).await;
@@ -618,7 +619,7 @@ pub async fn commit_tick(
 /// publishes none either: it carries the outcome of a tick whose runner
 /// publishes it, and two commits for one tick would be two facts where there
 /// was one.
-async fn commit_outcome(canonical: &CanonicalState, account: &str, outcome: &TickOutcome) {
+async fn commit_outcome(canonical: &Arc<CanonicalState>, account: &str, outcome: &TickOutcome) {
     if let Some(sync) = outcome
         .sync
         .clone()
@@ -628,6 +629,7 @@ async fn commit_outcome(canonical: &CanonicalState, account: &str, outcome: &Tic
     }
     publish_contacts(canonical, account, outcome);
     publish_calendar(canonical, account, outcome);
+    publish_listed(canonical, account, outcome);
     // A blocked tick ran no drain; any other one, a joiner's included, is
     // compared against the state, which skips counts already published.
     if !outcome.blocked {
@@ -640,6 +642,22 @@ async fn commit_outcome(canonical: &CanonicalState, account: &str, outcome: &Tic
 fn publish_calendar(canonical: &CanonicalState, account: &str, outcome: &TickOutcome) {
     if outcome.calendar_changed {
         canonical.publish(super::methods::calendar::calendar_changed(account));
+    }
+}
+
+/// The `list.patch` events of the listed rows a tick's pass changed, the
+/// runner's alone (a joiner carries none), whether or not the tick is
+/// reported: a stopped or failed pass committed them all the same.
+fn publish_listed(canonical: &Arc<CanonicalState>, account: &str, outcome: &TickOutcome) {
+    super::list_patch::enqueue_listed(canonical, account, outcome.listed.clone());
+    // The tick's drains rolled back ops the server refused: the runner's
+    // alone, since a joiner's count is the same drains'.
+    let rolled_back = outcome
+        .sync
+        .as_ref()
+        .is_some_and(|sync| sync.failed_mutations > 0);
+    if rolled_back && !outcome.joined {
+        super::list_patch::enqueue_rolled_back(canonical, account);
     }
 }
 
@@ -1468,6 +1486,8 @@ mod tests {
             calendar_changed: false,
             calendar: None,
             stopped: false,
+
+            listed: crate::sync::ListedChanges::default(),
         };
 
         runtime.block_on(commit_outcome(&state.canonical, account, &outcome));

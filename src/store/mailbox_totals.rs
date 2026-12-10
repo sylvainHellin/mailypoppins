@@ -118,6 +118,21 @@ pub fn total(store: &Store, account: &str, mailbox: &str) -> Result<u64> {
     }
 }
 
+/// Every mailbox of `account` the totals hold a count for, emptied ones
+/// included, in name order: the mailboxes a write that cannot name its rows
+/// resets.
+pub fn mailboxes(store: &Store, account: &str) -> Result<Vec<String>> {
+    let mut statement = store
+        .conn()
+        .prepare_cached("SELECT mailbox FROM mailbox_totals WHERE account = ?1 ORDER BY mailbox")
+        .context("preparing the read of the mailboxes with a total")?;
+    let rows = statement
+        .query_map([account], |row| row.get(0))
+        .with_context(|| format!("reading the mailboxes of {account}"))?;
+    rows.collect::<rusqlite::Result<Vec<String>>>()
+        .with_context(|| format!("reading the mailboxes of {account}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

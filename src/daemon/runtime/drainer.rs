@@ -235,6 +235,9 @@ async fn publish(
     outcome: &DrainOutcome,
 ) {
     commit_rollback(canonical, &account.name, outcome.failed_mutations);
+    if outcome.failed_mutations > 0 {
+        crate::daemon::list_patch::enqueue_rolled_back(canonical, &account.name);
+    }
     super::publish::publish_changed_counts(canonical, account).await;
 }
 
@@ -334,6 +337,73 @@ mod tests {
             })]
         );
         assert!(state.last_sync("alpha").is_none(), "a drain is not a sync");
+    }
+
+    /// D3e: a drain that rolled mutations back undid rows their calls had
+    /// already patched, in mailboxes it does not report: every mailbox of
+    /// the account gets a `reset` with its total. A clean drain publishes no
+    /// patch.
+    #[tokio::test]
+    async fn a_drain_that_rolled_back_resets_every_mailbox() {
+        use crate::daemon::state::events::Event;
+        use crate::daemon::state::ConnectionId;
+        let _data = crate::config::test_env::TestDataDir::new();
+        let fx = crate::reconcile::tests::fixture_in(&crate::config::account_dir("alice"));
+        fx.ingest_plain("inbox", 1, "Kept");
+        fx.ingest_plain("archive", 2, "Filed");
+        // The fixture's rows are `alice`'s.
+        let state = Arc::new(CanonicalState::new(
+            crate::daemon::state::InstanceId::new("test"),
+            vec![crate::daemon::state::AccountSeed {
+                name: "alice".to_string(),
+                mailboxes: Vec::new(),
+            }],
+        ));
+        let alice = AccountConfig {
+            name: "alice".to_string(),
+            ..Default::default()
+        };
+        let conn = ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        let patches = |queue: &mut crate::daemon::state::EventQueue| -> Vec<(String, u64, serde_json::Value)> {
+            queue
+                .drain_lifecycle()
+                .into_iter()
+                .filter_map(|(_, event)| match event {
+                    Event::Patch { payload } => Some((
+                        payload["mailbox"].as_str().unwrap().to_string(),
+                        payload["total"].as_u64().unwrap(),
+                        payload["ops"].clone(),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let clean = DrainOutcome {
+            ran: true,
+            ..Default::default()
+        };
+        publish(&state, &alice, &clean).await;
+        crate::daemon::list_patch::flush(&state, "alice");
+        assert_eq!(patches(&mut queue), []);
+
+        let rolled_back = DrainOutcome {
+            ran: true,
+            failed_mutations: 2,
+            ..Default::default()
+        };
+        publish(&state, &alice, &rolled_back).await;
+        crate::daemon::list_patch::flush(&state, "alice");
+        let reset = serde_json::json!([{"op": "reset"}]);
+        assert_eq!(
+            patches(&mut queue),
+            [
+                ("archive".to_string(), 1, reset.clone()),
+                ("inbox".to_string(), 1, reset),
+            ]
+        );
     }
 
     /// The test's pacing: [`QUIET`], and two retries of a refused drain.
