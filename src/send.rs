@@ -6039,14 +6039,27 @@ mod smtp_durability_tests {
         dir: tempfile::TempDir,
         store: Store,
         blobs: BlobStore,
+        /// An account of this outbox's own. [`SENDING`] is process-wide and
+        /// keys a draft-less row by its id, which is 1 in every fresh store,
+        /// so outboxes sharing one account name would take each other's send
+        /// slots when tests run side by side, and a resume would skip its row
+        /// while another test held `row:1` (PERSO-414).
+        account: String,
     }
 
     impl Outbox {
         fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
             let dir = tempfile::tempdir().unwrap();
             let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
             let blobs = BlobStore::new(dir.path().join("blobs"));
-            Self { dir, store, blobs }
+            let account = format!("{ACCOUNT}-outbox-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+            Self {
+                dir,
+                store,
+                blobs,
+                account,
+            }
         }
 
         fn built(message_id: &str, draft_key: Option<&str>) -> BuiltMessage {
@@ -6064,7 +6077,7 @@ mod smtp_durability_tests {
             outbox::enqueue(
                 &self.store,
                 &self.blobs,
-                ACCOUNT,
+                &self.account,
                 None,
                 &built.message_id,
                 &built.raw,
@@ -6083,11 +6096,11 @@ mod smtp_durability_tests {
         }
 
         async fn resume(&self, smtp: &CountingSmtp) {
-            let rows = outbox::pending_send_rows(&self.store, ACCOUNT).unwrap();
+            let rows = outbox::pending_send_rows(&self.store, &self.account).unwrap();
             resubmit_rows(
                 &self.store,
                 &self.blobs,
-                ACCOUNT,
+                &self.account,
                 &self.dir.path().join("drafts"),
                 rows,
                 outbox::unix_now(),
@@ -6109,7 +6122,7 @@ mod smtp_durability_tests {
         let before = outbox.row(id);
         let smtp = CountingSmtp::default();
 
-        let held = SendAdmission::claim(ACCOUNT, "id:x").expect("free");
+        let held = SendAdmission::claim(&outbox.account, "id:x").expect("free");
         outbox.resume(&smtp).await;
         assert_eq!(smtp.calls(), 0, "a draft being sent is not resubmitted");
         let row = outbox.row(id);
@@ -6124,17 +6137,32 @@ mod smtp_durability_tests {
         assert_eq!(outbox.row(id).state, OutboxState::Done);
     }
 
+    /// Two outboxes never share a send slot: another test holding its own
+    /// `row:1` leaves this outbox's `row:1` to its resume (PERSO-414).
+    #[tokio::test]
+    async fn another_outbox_holding_its_row_leaves_this_outbox_alone() {
+        let other = Outbox::new();
+        let outbox = Outbox::new();
+        let id = outbox.enqueue(&Outbox::built("<own-slot@example.com>", None));
+        let smtp = CountingSmtp::default();
+
+        let _held = SendAdmission::claim(&other.account, &format!("row:{id}")).expect("free");
+        outbox.resume(&smtp).await;
+        assert_eq!(smtp.calls(), 1);
+        assert_eq!(outbox.row(id).state, OutboxState::Done);
+    }
+
     /// A Graph account with nothing queued but a discarded row's cleanup still
     /// builds its client on the tick, so the cleanup is carried out.
     #[test]
     fn a_graph_cleanup_alone_is_work_for_the_resume() {
         let outbox = Outbox::new();
-        assert!(!graph_resume_owed(&outbox.store, ACCOUNT).unwrap());
+        assert!(!graph_resume_owed(&outbox.store, &outbox.account).unwrap());
         let id = outbox.enqueue(&Outbox::built("<cleanup@example.com>", None));
-        assert!(graph_resume_owed(&outbox.store, ACCOUNT).unwrap());
+        assert!(graph_resume_owed(&outbox.store, &outbox.account).unwrap());
         outbox::discard_graph(&outbox.store, &outbox.blobs, id).unwrap();
         assert!(
-            graph_resume_owed(&outbox.store, ACCOUNT).unwrap(),
+            graph_resume_owed(&outbox.store, &outbox.account).unwrap(),
             "the cleanup is owed"
         );
     }
@@ -6147,7 +6175,7 @@ mod smtp_durability_tests {
         let id = outbox.enqueue(&built);
         let smtp = CountingSmtp::default();
 
-        let held = SendAdmission::claim(ACCOUNT, &format!("row:{id}")).expect("free");
+        let held = SendAdmission::claim(&outbox.account, &format!("row:{id}")).expect("free");
         outbox.resume(&smtp).await;
         assert_eq!(smtp.calls(), 0);
 
@@ -6176,17 +6204,23 @@ mod smtp_durability_tests {
             store: Store::open(outbox.dir.path().join("store.sqlite3")).unwrap(),
             blobs: BlobStore::new(outbox.dir.path().join("blobs")),
             account: crate::config::AccountConfig {
-                name: ACCOUNT.to_string(),
+                name: outbox.account.clone(),
                 ..Default::default()
             },
             row_id,
         };
         let smtp = CountingSmtp::default();
 
-        let refused = submit_durably(ACCOUNT, Some(durable), &built, &smtp_config(), &smtp)
-            .await
-            .err()
-            .expect("the send is held back");
+        let refused = submit_durably(
+            &outbox.account,
+            Some(durable),
+            &built,
+            &smtp_config(),
+            &smtp,
+        )
+        .await
+        .err()
+        .expect("the send is held back");
 
         assert!(
             refused.to_string().contains("nothing was sent"),
@@ -6215,11 +6249,11 @@ mod smtp_durability_tests {
         let drafts = outbox.dir.path().join("drafts");
         let config = smtp_config();
         let resume_at = |now: i64| {
-            let rows = outbox::pending_send_rows(&outbox.store, ACCOUNT).unwrap();
+            let rows = outbox::pending_send_rows(&outbox.store, &outbox.account).unwrap();
             resubmit_rows(
                 &outbox.store,
                 &outbox.blobs,
-                ACCOUNT,
+                &outbox.account,
                 &drafts,
                 rows,
                 now,
@@ -6234,7 +6268,8 @@ mod smtp_durability_tests {
         assert_eq!(row.state, OutboxState::Failed);
         assert!(row.submission_started_at.is_some());
         assert!(
-            outbox::refuse_a_finished_draft(&outbox.store, ACCOUNT, "id:refused", None).is_err(),
+            outbox::refuse_a_finished_draft(&outbox.store, &outbox.account, "id:refused", None)
+                .is_err(),
             "a send that may have arrived holds the draft"
         );
 
@@ -6247,7 +6282,7 @@ mod smtp_durability_tests {
         let envelope = row.envelope.unwrap();
         assert!(envelope.delivered.is_empty());
         assert_eq!(envelope.rejected.len(), 2);
-        outbox::refuse_a_finished_draft(&outbox.store, ACCOUNT, "id:refused", None)
+        outbox::refuse_a_finished_draft(&outbox.store, &outbox.account, "id:refused", None)
             .expect("the draft can be corrected and sent again");
 
         // No later pass submits it again, whatever the clock says, and a
@@ -6268,7 +6303,7 @@ mod smtp_durability_tests {
             vec![two.clone(), two],
             "two passes, no third"
         );
-        assert!(outbox::pending_send_rows(&outbox.store, ACCOUNT)
+        assert!(outbox::pending_send_rows(&outbox.store, &outbox.account)
             .unwrap()
             .is_empty());
     }
@@ -6295,7 +6330,7 @@ mod smtp_durability_tests {
             resubmit_rows(
                 &outbox.store,
                 &outbox.blobs,
-                ACCOUNT,
+                &outbox.account,
                 &drafts,
                 rows,
                 now,
@@ -6304,7 +6339,7 @@ mod smtp_durability_tests {
             )
         };
         let swept = || {
-            outbox::sweep_pending_sends(&outbox.store, ACCOUNT)
+            outbox::sweep_pending_sends(&outbox.store, &outbox.account)
                 .unwrap()
                 .resubmittable
         };
@@ -6354,7 +6389,7 @@ mod smtp_durability_tests {
             resubmit_rows(
                 &outbox.store,
                 &outbox.blobs,
-                ACCOUNT,
+                &outbox.account,
                 &drafts,
                 rows,
                 now,
@@ -6363,7 +6398,7 @@ mod smtp_durability_tests {
             )
         };
         let swept = || {
-            outbox::sweep_pending_sends(&outbox.store, ACCOUNT)
+            outbox::sweep_pending_sends(&outbox.store, &outbox.account)
                 .unwrap()
                 .resubmittable
         };
@@ -6412,17 +6447,23 @@ mod smtp_durability_tests {
             store: Store::open(outbox.dir.path().join("store.sqlite3")).unwrap(),
             blobs: BlobStore::new(outbox.dir.path().join("blobs")),
             account: crate::config::AccountConfig {
-                name: ACCOUNT.to_string(),
+                name: outbox.account.clone(),
                 ..Default::default()
             },
             row_id,
         };
         let smtp = CountingSmtp::default();
 
-        let refused = submit_durably(ACCOUNT, Some(durable), &built, &smtp_config(), &smtp)
-            .await
-            .err()
-            .expect("the send is held back");
+        let refused = submit_durably(
+            &outbox.account,
+            Some(durable),
+            &built,
+            &smtp_config(),
+            &smtp,
+        )
+        .await
+        .err()
+        .expect("the send is held back");
         assert!(
             refused.to_string().contains("nothing was sent"),
             "{refused:#}"
@@ -6430,11 +6471,11 @@ mod smtp_durability_tests {
         assert_eq!(smtp.calls(), 0);
 
         // Past the backoff of that clean failure, so the resume takes the row.
-        let rows = outbox::pending_send_rows(&outbox.store, ACCOUNT).unwrap();
+        let rows = outbox::pending_send_rows(&outbox.store, &outbox.account).unwrap();
         resubmit_rows(
             &outbox.store,
             &outbox.blobs,
-            ACCOUNT,
+            &outbox.account,
             &outbox.dir.path().join("drafts"),
             rows,
             outbox::unix_now() + 86_400,
@@ -7112,11 +7153,11 @@ mod smtp_durability_tests {
         let row_id = outbox.enqueue(&built);
         let drafts = outbox.dir.path().join("drafts");
         let resume = |now: i64| {
-            let rows = outbox::pending_send_rows(&outbox.store, ACCOUNT).unwrap();
+            let rows = outbox::pending_send_rows(&outbox.store, &outbox.account).unwrap();
             resubmit_rows(
                 &outbox.store,
                 &outbox.blobs,
-                ACCOUNT,
+                &outbox.account,
                 &drafts,
                 rows,
                 now,
@@ -7177,14 +7218,14 @@ mod smtp_durability_tests {
             store: Store::open(outbox.dir.path().join("store.sqlite3")).unwrap(),
             blobs: BlobStore::new(outbox.dir.path().join("blobs")),
             account: crate::config::AccountConfig {
-                name: ACCOUNT.to_string(),
+                name: outbox.account.clone(),
                 ..Default::default()
             },
             row_id: outbox.enqueue(&built),
         };
         let row_id = durable.row_id;
 
-        let refused = submit_durably(ACCOUNT, Some(durable), &built, &config, &ServerSmtp)
+        let refused = submit_durably(&outbox.account, Some(durable), &built, &config, &ServerSmtp)
             .await
             .err()
             .expect("the login is refused");
@@ -7192,7 +7233,7 @@ mod smtp_durability_tests {
         assert!(
             message.contains("the message waits in the outbox")
                 && message.contains(&crate::login_gate::rejected_detail(
-                    ACCOUNT,
+                    &outbox.account,
                     mp_protocol::account::RejectedLogin::Smtp,
                     None
                 )),
@@ -7249,7 +7290,7 @@ mod smtp_durability_tests {
         let built = Outbox::built("<live-session@example.com>", Some("id:live"));
         let row_id = outbox.enqueue(&built);
         let account = crate::config::AccountConfig {
-            name: ACCOUNT.to_string(),
+            name: outbox.account.clone(),
             ..Default::default()
         };
         let durable = DurableSend {
@@ -7261,7 +7302,7 @@ mod smtp_durability_tests {
         let smtp = HeldSmtp::default();
 
         let config = smtp_config();
-        let send = submit_durably(ACCOUNT, Some(durable), &built, &config, &smtp);
+        let send = submit_durably(&outbox.account, Some(durable), &built, &config, &smtp);
         let tick = async {
             // The sync tick lands inside the session, as at 12:01:56.
             smtp.gate.arrived(1).await;
@@ -7279,7 +7320,7 @@ mod smtp_durability_tests {
         );
         let row = outbox.row(row_id);
         assert_eq!(row.state, OutboxState::Done, "{:?}", row.last_error);
-        assert!(outbox::pending_send_rows(&outbox.store, ACCOUNT)
+        assert!(outbox::pending_send_rows(&outbox.store, &outbox.account)
             .unwrap()
             .is_empty());
     }
@@ -7295,7 +7336,7 @@ mod smtp_durability_tests {
         let built = Outbox::built("<live-invite@example.com>", None);
         let row_id = outbox.enqueue(&built);
         let account = crate::config::AccountConfig {
-            name: ACCOUNT.to_string(),
+            name: outbox.account.clone(),
             ..Default::default()
         };
         let durable = DurableSend {
@@ -7307,13 +7348,13 @@ mod smtp_durability_tests {
         let smtp = HeldSmtp::default();
 
         let config = smtp_config();
-        let send = submit_durably(ACCOUNT, Some(durable), &built, &config, &smtp);
+        let send = submit_durably(&outbox.account, Some(durable), &built, &config, &smtp);
         let discard = async {
             smtp.gate.arrived(1).await;
             let refused = crate::daemon::methods::send::discard_in(
                 &outbox.store,
                 &outbox.blobs,
-                ACCOUNT,
+                &outbox.account,
                 false,
                 row_id,
             );
