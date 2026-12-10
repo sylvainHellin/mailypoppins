@@ -4332,3 +4332,12 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - `src/ingest/plan_tests.rs` traces every statement one ingest runs (`sqlite3_trace_v2`) and fails on a plan that scans a growing table or searches `messages` by `account` and `mailbox` alone, so a statement added to the path later is audited without being named. Cost is counted in SQLite VM steps (`sqlite3_progress_handler` with N = 1), which wall time on a loaded host cannot resolve.
 - rusqlite's `execute` and `query_row` prepare the statement afresh on every call; only `prepare_cached` goes through the statement cache (16 statements by default).
 - `mailparse::parse_mail` builds the whole MIME tree and fails when one part's headers do not parse; top-level headers alone are read with `parse_headers`. Ingest read `In-Reply-To` and `References` through a second `parse_mail` of a message every caller had already parsed, which cost a parse per message and nothing else.
+
+## Send and pool tests flaky under load (2026-12-10, PERSO-414, PERSO-423)
+
+- A process-wide slot or list keyed by account and row, or by host, port and user, is shared by every test in the binary: give each test outbox its own account, and never name a test user after the server's port, since a later test can get the same port and inherit an earlier test's refusal.
+- A fake-server hook that counts "any APPEND" is spent by the drafts mirror's APPEND to Drafts; count per folder.
+- Step past a backoff from the stamp the pass wrote, never from a fresh clock read.
+- A deadline test whose steps before the one under test take CPU time (greeting, TLS handshake) starts its deadline at the step under test through a cfg(test) seam; one test without the seam keeps proving the earlier steps are covered. Raising the deadline only moves the load at which it fails.
+- A time bound in a deadline test separates "the deadline fired" from "waited for the server" when the server holds far longer than the bound; tie the failure to the deadline by its error text, not by a tight bound.
+- Order a test's checks with a gate it opens and a bounded poll of the state it waits for, never with a sleep between two server delays.
