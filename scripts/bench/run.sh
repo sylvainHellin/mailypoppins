@@ -32,12 +32,12 @@ IFS=, read -ra wanted <<<"$scales"
 for scale in "${wanted[@]}"; do
     n=${rows[$scale]:?unknown scale $scale (5k or 50k)}
     dir=$scratch/fixtures/$scale
-    stamp="$gen --rows $n --threaded --rich"
+    stamp="$gen --rows $n --threaded --rich --needles 10"
     if [[ $(cat "$dir/.stamp" 2>/dev/null) != "$stamp" ]]; then
         echo "[run.sh] making the $scale fixture (once; the 50k one takes several minutes)" >&2
         rm -rf "$dir"
         mkdir -p "$scratch/fixtures"
-        target/release/examples/mkfixture --out "$dir" --rows "$n" --threaded --rich >&2
+        target/release/examples/mkfixture --out "$dir" --rows "$n" --threaded --rich --needles 10 >&2
         echo "$stamp" >"$dir/.stamp"
     fi
 done

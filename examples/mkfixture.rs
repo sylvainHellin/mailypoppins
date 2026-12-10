@@ -32,7 +32,8 @@ const SEED: u64 = 0x6D61696C_79706F70;
 /// First message date; message `n` of a mailbox is this plus `n` minutes.
 const EPOCH: &str = "2026-01-01T09:00:00+01:00";
 
-/// Rare token planted in every 250th bulk body, so W7 has a stable hit count.
+/// Rare token planted in every [`NEEDLE_EVERY`]th bulk body (or as many as
+/// `--needles` asks for), so W7 has a stable hit count.
 const NEEDLE: &str = "zolvertrix";
 
 /// Fixed vocabulary the bodies are drawn from.
@@ -91,6 +92,49 @@ struct Args {
     /// off, the fixture is byte for byte the one it always was.
     #[arg(long)]
     rich: bool,
+    /// How many `Bulk` bodies carry [`NEEDLE`], spread evenly over the
+    /// mailbox, so a rare-term search has the same hit count at every
+    /// `--rows` (the performance campaign's fixture). Unset, every
+    /// [`NEEDLE_EVERY`]th body carries it, the fixture it always was.
+    #[arg(long)]
+    needles: Option<usize>,
+}
+
+/// Without `--needles`, one `Bulk` body in this many carries [`NEEDLE`].
+const NEEDLE_EVERY: usize = 250;
+
+/// Which `Bulk` bodies carry [`NEEDLE`]: every `every`th, the first `cap`.
+#[derive(Clone, Copy)]
+struct Needles {
+    every: usize,
+    cap: usize,
+}
+
+impl Needles {
+    fn of(rows: usize, wanted: Option<usize>) -> Result<Needles> {
+        let Some(wanted) = wanted else {
+            return Ok(Needles {
+                every: NEEDLE_EVERY,
+                cap: usize::MAX,
+            });
+        };
+        anyhow::ensure!(
+            (1..=rows).contains(&wanted),
+            "--needles {wanted} must be between 1 and --rows {rows}"
+        );
+        Ok(Needles {
+            every: rows / wanted,
+            cap: wanted,
+        })
+    }
+
+    fn carries(self, seq: usize) -> bool {
+        seq.is_multiple_of(self.every) && seq / self.every <= self.cap
+    }
+
+    fn count(self, rows: usize) -> usize {
+        (rows / self.every).min(self.cap)
+    }
 }
 
 /// Under `--rich`, one message in this many carries an HTML body.
@@ -135,6 +179,7 @@ fn main() -> Result<()> {
     // A `cargo run --example` build has the test sandbox on (PERSO-369).
     mailypoppins::config::use_real_directories();
     let args = Args::parse();
+    let needles = Needles::of(args.rows, args.needles)?;
     let started = Instant::now();
 
     let data = args.out.join("data");
@@ -196,7 +241,7 @@ fn main() -> Result<()> {
         let (store, blobs) = (&entry.0, &entry.1);
         for n in 0..plan.count {
             let uid = n as i64 + 1;
-            let email = message(&mut rng, plan, n, args.rich);
+            let email = message(&mut rng, plan, n, args.rich, needles);
             // A reply carries the headers ingest threads on, and nothing else
             // of an RFC822 message: the body is the parsed one either way.
             let raw = (args.threaded && plan.mailbox == "Bulk" && n % THREAD_LENGTH != 0)
@@ -265,7 +310,10 @@ fn main() -> Result<()> {
         "  messages:  {total} ({} in alpha/Bulk, 1 body of {} MiB)",
         args.rows, args.big_mb
     );
-    println!("  needles:   {} bodies carry '{NEEDLE}'", args.rows / 250);
+    println!(
+        "  needles:   {} bodies carry '{NEEDLE}'",
+        needles.count(args.rows)
+    );
     if args.threaded {
         println!(
             "  threaded:  alpha/Bulk in conversations of {THREAD_LENGTH}, one sent reply each"
@@ -323,7 +371,7 @@ server = "Archive"
 
 /// One generated message. Everything about it is a function of the plan and
 /// the sequence number, so the same call produces the same message forever.
-fn message(rng: &mut Lcg, plan: &Plan, n: usize, rich: bool) -> FetchedEmail {
+fn message(rng: &mut Lcg, plan: &Plan, n: usize, rich: bool, needles: Needles) -> FetchedEmail {
     let seq = n + 1;
     let subject = format!("{} {} {seq}", title(rng.pick(&WORDS)), rng.pick(&WORDS));
     let mut body = String::new();
@@ -334,7 +382,7 @@ fn message(rng: &mut Lcg, plan: &Plan, n: usize, rich: bool) -> FetchedEmail {
         }
         body.push_str("\n\n");
     }
-    if plan.mailbox == "Bulk" && seq.is_multiple_of(250) {
+    if plan.mailbox == "Bulk" && needles.carries(seq) {
         body.push_str(NEEDLE);
         body.push('\n');
     }
