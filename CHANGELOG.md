@@ -197,6 +197,11 @@ All notable changes to this project are documented in this file.
 - TUI: the hint bar at the bottom is one line without a box and the View box under the mailboxes is gone, so the panes gain its rows; the line ends on `Space Views`, which lists the three views when pressed; a pending leader lists only the keys that run in the view the user is in, and while a text input holds the keyboard (the mail filter, the jump-to-date, attach-file and note prompts, the contacts search) the bar names no key (PERSO-361).
 
 ### Fixed
+- The desktop reader, its draft file, `tb` and the TUI's browser view of a search hit all follow `[reader] remote_images` as the daemon loaded it: each rendition answer names the policy it was written under, a message over 8 MiB is served under the strict one, and no client reads `config.toml` for it any more (PERSO-386, PERSO-407).
+- An HTML rendition declares UTF-8 within the first 1024 bytes a browser reads and drops the mail's own charset declarations in any attribute order, never inside a comment, so the reader shows no mojibake (PERSO-366).
+- The daemon's log line for a client's initialize names the client's version, with control characters escaped (PERSO-358).
+- `mp config show` on a daemon with no account or no valid configuration opens no secrets backend, so a later `secrets_backend = "keyring"` applies without a restart (PERSO-365).
+- A read-only folder inside a handle directory is removed, so a daemon start no longer warns that `runtime/handles` cannot be removed (PERSO-372).
 - Cancelling an invitation you organize that nobody else was invited to cancels it without sending mail, stays cancelled after a sync, a restart and a store rebuild on every account, and the CLI, the TUI and the desktop say no mail was sent (PERSO-389).
 - TUI: the jump-to-date and attach prompts name Enter and Esc on the list pane's border, and an overlay over an armed prompt hides them (PERSO-403).
 - Drafts mirror: a conflict copy whose original draft is deleted, sent or retired becomes a draft of its own and is pushed, instead of staying in conflict and unpushed; if the old draft comes back from the server, it returns as a conflict copy of the new one, which names it in `replaces:` (PERSO-395).
