@@ -77,13 +77,13 @@ pub fn trigram_create_sql() -> String {
 /// Index one row's text in both indexes. The caller has removed any previous
 /// entry ([`unindex`]) in the same transaction.
 pub fn index(conn: &Connection, rowid: i64, subject: &str, from: &str, body: &str) -> Result<()> {
+    // Cached: ingest indexes every message it writes. The cache is keyed by
+    // the SQL text, so the formatted string finds the compiled statement.
     for table in [WORD_TABLE, TRIGRAM_TABLE] {
-        conn.execute(
-            &format!(
-                "INSERT INTO {table} (rowid, subject, from_, body_text) VALUES (?1, ?2, ?3, ?4)"
-            ),
-            rusqlite::params![rowid, subject, from, body],
-        )
+        conn.prepare_cached(&format!(
+            "INSERT INTO {table} (rowid, subject, from_, body_text) VALUES (?1, ?2, ?3, ?4)"
+        ))?
+        .execute(rusqlite::params![rowid, subject, from, body])
         .with_context(|| format!("inserting the {table} entry"))?;
     }
     Ok(())
@@ -93,7 +93,8 @@ pub fn index(conn: &Connection, rowid: i64, subject: &str, from: &str, body: &st
 /// undoes an entry from its rowid alone, and a rowid with no entry is a no-op.
 pub fn unindex(conn: &Connection, rowid: i64) -> Result<()> {
     for table in [WORD_TABLE, TRIGRAM_TABLE] {
-        conn.execute(&format!("DELETE FROM {table} WHERE rowid = ?1"), [rowid])
+        conn.prepare_cached(&format!("DELETE FROM {table} WHERE rowid = ?1"))?
+            .execute([rowid])
             .with_context(|| format!("removing the {table} entry"))?;
     }
     Ok(())

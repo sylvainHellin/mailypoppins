@@ -75,7 +75,7 @@
 
 use anyhow::{Context, Result};
 use log::{info, warn};
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 use sha2::{Digest, Sha256};
 
 use crate::parse::FetchedEmail;
@@ -387,22 +387,22 @@ impl InlineMark {
 }
 
 /// Insert one blob reference of `row_id`, with its inline columns.
-fn insert_blob_ref(tx: &Transaction<'_>, row_id: i64, r: &BlobRef) -> Result<()> {
-    tx.execute(
+fn insert_blob_ref(tx: &Connection, row_id: i64, r: &BlobRef) -> Result<()> {
+    tx.prepare_cached(
         "INSERT INTO message_blobs
             (message_row, kind, ordinal, hash, filename, size, content_id, is_inline)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        rusqlite::params![
-            row_id,
-            r.kind,
-            r.ordinal,
-            r.hash.as_str(),
-            r.filename,
-            r.size as i64,
-            r.inline.as_ref().and_then(|m| m.content_id.as_deref()),
-            r.inline.as_ref().map(|m| m.is_inline as i64),
-        ],
-    )
+    )?
+    .execute(rusqlite::params![
+        row_id,
+        r.kind,
+        r.ordinal,
+        r.hash.as_str(),
+        r.filename,
+        r.size as i64,
+        r.inline.as_ref().and_then(|m| m.content_id.as_deref()),
+        r.inline.as_ref().map(|m| m.is_inline as i64),
+    ])
     .context("recording a blob reference")?;
     Ok(())
 }
@@ -613,12 +613,13 @@ fn commit_staged(
     };
     let conversation_id = hints.and_then(|h| h.conversation_id.as_deref());
 
+    // From the connection's statement cache, as every statement of
+    // `ingest_in_tx` is: a sync runs them all once per message.
     let tx = store
-        .conn()
-        .unchecked_transaction()
+        .cached_transaction()
         .context("opening ingest transaction")?;
     let (outcome, unreferenced) = ingest_in_tx(
-        &tx,
+        store.conn(),
         blobs,
         input,
         &message_id,
@@ -778,9 +779,14 @@ struct Gates<'a, 'b> {
 
 /// The database half of [`ingest_message`], so the transaction boundary stays
 /// visible in one place. Answers, beside the outcome, the blob files the
-/// replaced version held alone, for the caller to remove once `tx` commits.
+/// replaced version held alone, for the caller to remove once `tx`, the
+/// connection the caller's transaction is open on, commits.
+///
+/// Every statement goes through `prepare_cached`, here and in what it calls:
+/// a sync runs them all once per message, and would otherwise compile some
+/// twenty statements for each.
 fn ingest_in_tx(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     blobs: &BlobStore,
     input: &IngestInput<'_>,
     message_id: &str,
@@ -801,12 +807,13 @@ fn ingest_in_tx(
     //    thread are all that is carried forward; the old envelope values are
     //    not needed anywhere since the FTS delete became rowid-only.
     let existing: Option<(i64, Option<String>, String)> = tx
-        .query_row(
+        .prepare_cached(
             "SELECT id, thread_id, message_id
              FROM messages WHERE account = ?1 AND mailbox = ?2 AND uid = ?3",
-            (input.account, input.mailbox, input.uid),
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
+        )?
+        .query_row((input.account, input.mailbox, input.uid), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
         .optional()
         .context("looking up the message by identity")?;
 
@@ -828,11 +835,9 @@ fn ingest_in_tx(
             Some((id, thread))
         }
         Some((squatter, _, stored)) => {
-            tx.execute(
-                "UPDATE messages SET uid = ?2 WHERE id = ?1",
-                (squatter, -squatter),
-            )
-            .context("unbinding the row that held another message's UID")?;
+            tx.prepare_cached("UPDATE messages SET uid = ?2 WHERE id = ?1")?
+                .execute((squatter, -squatter))
+                .context("unbinding the row that held another message's UID")?;
             warn!(
                 "UID {} in '{}/{}' now holds {} but row {squatter} on it holds {}; \
                  unbound that row so it follows its own message",
@@ -926,7 +931,7 @@ fn ingest_in_tx(
     // 3. Write the row.
     let row_id = match existing.as_ref() {
         Some((id, _)) => {
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE messages SET
                     uid = ?2, message_id = ?3, from_ = ?4, to_ = ?5, cc = ?6, subject = ?7,
                     date_sort = ?8, date_display = ?9, flags = ?10, in_reply_to = ?11,
@@ -940,36 +945,36 @@ fn ingest_in_tx(
                         ELSE COALESCE(?21, conversation_id)
                     END
                  WHERE id = ?1",
-                rusqlite::params![
-                    id,
-                    input.uid,
-                    message_id,
-                    email.from,
-                    email.to,
-                    email.cc,
-                    email.subject,
-                    date_sort,
-                    email.date,
-                    flags,
-                    in_reply_to,
-                    references,
-                    thread_id,
-                    snippet,
-                    has_attachments as i64,
-                    body_blob,
-                    raw_blob,
-                    size,
-                    email.reply_to,
-                    email.bcc,
-                    conversation_id,
-                    leaves_unasked,
-                ],
-            )
+            )?
+            .execute(rusqlite::params![
+                id,
+                input.uid,
+                message_id,
+                email.from,
+                email.to,
+                email.cc,
+                email.subject,
+                date_sort,
+                email.date,
+                flags,
+                in_reply_to,
+                references,
+                thread_id,
+                snippet,
+                has_attachments as i64,
+                body_blob,
+                raw_blob,
+                size,
+                email.reply_to,
+                email.bcc,
+                conversation_id,
+                leaves_unasked,
+            ])
             .context("updating the message row")?;
             *id
         }
         None => {
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO messages (
                     account, mailbox, uid, message_id, from_, to_, cc, subject,
                     date_sort, date_display, flags, in_reply_to, references_, thread_id,
@@ -979,31 +984,31 @@ fn ingest_in_tx(
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                     ?17, ?18, ?19, ?20, ?21, ?22
                  )",
-                rusqlite::params![
-                    input.account,
-                    input.mailbox,
-                    input.uid,
-                    message_id,
-                    email.from,
-                    email.to,
-                    email.cc,
-                    email.subject,
-                    date_sort,
-                    email.date,
-                    flags,
-                    in_reply_to,
-                    references,
-                    thread_id,
-                    snippet,
-                    has_attachments as i64,
-                    body_blob,
-                    raw_blob,
-                    size,
-                    email.reply_to,
-                    email.bcc,
-                    conversation_id,
-                ],
-            )
+            )?
+            .execute(rusqlite::params![
+                input.account,
+                input.mailbox,
+                input.uid,
+                message_id,
+                email.from,
+                email.to,
+                email.cc,
+                email.subject,
+                date_sort,
+                email.date,
+                flags,
+                in_reply_to,
+                references,
+                thread_id,
+                snippet,
+                has_attachments as i64,
+                body_blob,
+                raw_blob,
+                size,
+                email.reply_to,
+                email.bcc,
+                conversation_id,
+            ])
             .context("inserting the message row")?;
             tx.last_insert_rowid()
         }
@@ -1035,7 +1040,8 @@ fn ingest_in_tx(
     for r in refs {
         blobs.acquire(tx, &r.hash, r.size)?;
     }
-    tx.execute("DELETE FROM message_blobs WHERE message_row = ?1", [row_id])
+    tx.prepare_cached("DELETE FROM message_blobs WHERE message_row = ?1")?
+        .execute([row_id])
         .context("clearing the previous blob references")?;
     for r in refs {
         insert_blob_ref(tx, row_id, r)?;
@@ -1080,7 +1086,7 @@ fn ingest_in_tx(
 /// preference: a row waiting on the move sentinel is always rebindable and is
 /// offered ahead of one parked on a number the server may still be using.
 fn rebindable_row(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     input: &IngestInput<'_>,
     message_id: &str,
     rebind: &RebindPolicy<'_>,
@@ -1128,7 +1134,7 @@ const REBINDABLE_ROW_SQL: &str = "SELECT id, thread_id, uid
              ORDER BY (uid >= 0), id";
 
 /// Every blob hash currently referenced by a message row.
-fn load_blob_refs(tx: &Transaction<'_>, row_id: i64) -> Result<Vec<BlobHash>> {
+fn load_blob_refs(tx: &Connection, row_id: i64) -> Result<Vec<BlobHash>> {
     let mut stmt = tx.prepare_cached("SELECT hash FROM message_blobs WHERE message_row = ?1")?;
     let rows = stmt.query_map([row_id], |row| row.get::<_, String>(0))?;
     let mut out = Vec::new();
@@ -1156,7 +1162,7 @@ fn load_blob_refs(tx: &Transaction<'_>, row_id: i64) -> Result<Vec<BlobHash>> {
 /// when they share one; when they do not, the parent gathers the reply
 /// ([`gather_into_thread`]).
 fn resolve_thread_id(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     account: &str,
     message_id: &str,
     in_reply_to: &Option<String>,
@@ -1213,7 +1219,7 @@ enum ThreadSource {
 /// `messages_message_id` and walks every row of the account, once per
 /// message (see [`REBINDABLE_ROW_SQL`]).
 fn gather_into_thread(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     account: &str,
     row_id: i64,
     message_id: &str,
@@ -1222,19 +1228,23 @@ fn gather_into_thread(
     source: ThreadSource,
 ) -> Result<()> {
     let (copies, reused): (i64, bool) = tx
+        .prepare_cached(COPIES_SQL)?
         .query_row(
-            COPIES_SQL,
             rusqlite::params![account, message_id, row_id, in_reply_to],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .context("reading a message's other copies")?;
     let follows_headers = source == ThreadSource::Headers;
     if follows_headers && copies > 0 {
-        tx.execute(
-            MOVE_COPIES_SQL,
-            rusqlite::params![account, message_id, row_id, in_reply_to, thread],
-        )
-        .context("moving a message's earlier copies into its thread")?;
+        tx.prepare_cached(MOVE_COPIES_SQL)?
+            .execute(rusqlite::params![
+                account,
+                message_id,
+                row_id,
+                in_reply_to,
+                thread
+            ])
+            .context("moving a message's earlier copies into its thread")?;
     }
     if reused || !(follows_headers || copies == 0) {
         return Ok(());
@@ -1258,11 +1268,9 @@ fn gather_into_thread(
             rows
         };
         for (reply, reply_mid) in replies {
-            tx.execute(
-                "UPDATE messages SET thread_id = ?2 WHERE id = ?1",
-                rusqlite::params![reply, thread],
-            )
-            .context("moving a stored reply into its parent's thread")?;
+            tx.prepare_cached("UPDATE messages SET thread_id = ?2 WHERE id = ?1")?
+                .execute(rusqlite::params![reply, thread])
+                .context("moving a stored reply into its parent's thread")?;
             parents.push(reply_mid);
         }
     }
@@ -1285,7 +1293,7 @@ const MOVE_COPIES_SQL: &str = "UPDATE messages SET thread_id = ?5
 
 /// The thread of the nearest ancestor the headers name and the store holds.
 fn thread_from_headers(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     account: &str,
     in_reply_to: &Option<String>,
     references: &Option<String>,
@@ -1303,12 +1311,11 @@ fn thread_from_headers(
 
     for candidate in candidates {
         let thread: Option<Option<String>> = tx
-            .query_row(
+            .prepare_cached(
                 "SELECT thread_id FROM messages WHERE account = ?1 AND message_id = ?2
                  ORDER BY id LIMIT 1",
-                (account, candidate.as_str()),
-                |row| row.get(0),
-            )
+            )?
+            .query_row((account, candidate.as_str()), |row| row.get(0))
             .optional()
             .context("resolving a parent message for threading")?;
         if let Some(Some(thread)) = thread {
@@ -1323,7 +1330,7 @@ fn thread_from_headers(
 ///
 /// The empty string names no conversation, so it matches nothing.
 fn thread_from_conversation(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     account: &str,
     conversation_id: Option<&str>,
     except: Option<i64>,
@@ -1331,11 +1338,13 @@ fn thread_from_conversation(
     let Some(conversation) = conversation_id.filter(|c| !c.is_empty()) else {
         return Ok(None);
     };
-    tx.query_row(
+    tx.prepare_cached(
         "SELECT thread_id FROM messages
          WHERE account = ?1 AND conversation_id = ?2 AND thread_id IS NOT NULL
            AND id <> ?3
          ORDER BY id LIMIT 1",
+    )?
+    .query_row(
         rusqlite::params![account, conversation, except.unwrap_or(0)],
         |row| row.get(0),
     )
@@ -2451,14 +2460,18 @@ pub fn remember_failed_arrival(
 /// re-lists, or one whose new message *also* fails, would otherwise keep a
 /// stale count.
 pub fn clear_ingest_failure(store: &Store, account: &str, mailbox: &str, uid: i64) -> bool {
+    // Cached: the sync runs it after every message it writes.
     let cleared = store
         .conn()
-        .query_row(
+        .prepare_cached(
             "DELETE FROM ingest_failures WHERE account = ?1 AND mailbox = ?2 AND uid = ?3
              RETURNING was_arrival",
-            rusqlite::params![account, mailbox, uid],
-            |row| row.get::<_, Option<bool>>(0),
         )
+        .and_then(|mut stmt| {
+            stmt.query_row(rusqlite::params![account, mailbox, uid], |row| {
+                row.get::<_, Option<bool>>(0)
+            })
+        })
         .optional();
     match cleared {
         Ok(was_arrival) => was_arrival.flatten().unwrap_or(false),
@@ -3955,6 +3968,89 @@ mod tests {
         let blobs_per_row: Vec<usize> = checked.iter().map(|(_, blobs)| *blobs).collect();
         // Body, HTML and two attachments; body, raw and one attachment.
         assert_eq!(blobs_per_row, vec![4, 3]);
+    }
+
+    /// A sync batch compiles no statement per message once its first
+    /// messages have run each one: every statement of the per-message path,
+    /// the transaction's own included, comes from the writer connection's
+    /// cache, which holds them all. Both shapes a batch writes are measured,
+    /// new rows (a root and its reply) and rows written again (the update
+    /// branch, which releases the blobs the old version held).
+    #[test]
+    fn a_steady_sync_batch_compiles_no_statement_per_message() {
+        use crate::parse::AttachmentData;
+        use crate::store::counters;
+        const N: i64 = 12;
+        const WARM: usize = 2;
+        counters::arm();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = BlobStore::new(dir.path().join("blobs"));
+        let listed: std::collections::HashSet<i64> = (1..=N).collect();
+        // Odd messages root a thread, even ones answer the one before.
+        let message = |n: i64, version: &str| -> (FetchedEmail, Vec<u8>) {
+            let mid = format!("<m{n}@example.com>");
+            let mut e = email(&format!("subject {n}"));
+            e.message_id = Some(mid.clone());
+            e.body_text = format!("body {n} {version}");
+            e.attachments = vec![AttachmentData {
+                filename: format!("a{n}.pdf"),
+                content: format!("attachment {n} {version}").into_bytes(),
+                content_id: None,
+            }];
+            let parent = match n % 2 {
+                0 => format!(
+                    "In-Reply-To: <m{0}@example.com>\r\nReferences: <m{0}@example.com>\r\n",
+                    n - 1
+                ),
+                _ => String::new(),
+            };
+            let raw = format!(
+                "Message-ID: {mid}\r\n{parent}Subject: subject {n}\r\n\r\nbody {n} {version}\r\n"
+            );
+            (e, raw.into_bytes())
+        };
+
+        let mut compiled = Vec::new();
+        for version in ["new", "written again"] {
+            let messages: Vec<_> = (1..=N).map(|n| message(n, version)).collect();
+            let inputs: Vec<IngestInput<'_>> = messages
+                .iter()
+                .zip(1..)
+                .map(|((email, raw), uid)| IngestInput {
+                    account: "acct",
+                    mailbox: "inbox",
+                    uid,
+                    email,
+                    raw: Some(raw.as_slice()),
+                })
+                .collect();
+            let mut prepared = Vec::new();
+            for (staged, input) in stage_blobs(&blobs, &inputs).into_iter().zip(&inputs) {
+                let (outcome, sql) = counters::recording(|| {
+                    let outcome = ingest_listed_staged(
+                        &store,
+                        &blobs,
+                        staged.unwrap(),
+                        &RebindPolicy::UnlessListed(&listed),
+                        None,
+                        &|_| false,
+                    )
+                    .unwrap();
+                    clear_ingest_failure(&store, input.account, input.mailbox, input.uid);
+                    outcome
+                });
+                assert_eq!(outcome.inserted, version == "new");
+                prepared.push(sql);
+            }
+            let steady: Vec<String> = prepared.drain(WARM..).flatten().collect();
+            compiled.push((version, steady));
+        }
+        assert!(
+            compiled.iter().all(|(_, steady)| steady.is_empty()),
+            "statements compiled over the {} messages of each batch after its first {WARM}:\n{compiled:#?}",
+            N as usize - WARM,
+        );
     }
 
     /// Stages hold at most the budget, a heavier item alone in its own, and

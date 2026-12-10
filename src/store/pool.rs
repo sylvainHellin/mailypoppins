@@ -86,13 +86,6 @@ pub const DEFAULT_READ_POOL_SIZE: usize = 4;
 /// is not coming back.
 pub const READ_WAIT: Duration = Duration::from_secs(30);
 
-/// How many prepared statements a pooled connection keeps. rusqlite's default
-/// of 16 is less than the reads the daemon serves cache between them (the
-/// listings, the thread, the bodies, the drafts index, the counts), so a
-/// request mix evicted one read's statements before it came round again and
-/// it compiled them afresh. A statement costs a few kilobytes.
-const STATEMENT_CACHE: usize = 64;
-
 /// A bounded set of read connections over one account's store.
 pub struct ReadPool {
     inner: Arc<PoolInner>,
@@ -165,15 +158,14 @@ impl ReadPool {
         let size = size.max(1);
         let mut idle = Vec::with_capacity(size);
         for _ in 0..size {
+            // Its statement cache is the one every open sets
+            // (`super::STATEMENT_CACHE`).
             let store = Store::open(store_path).with_context(|| {
                 format!(
                     "opening a pooled read connection on {}",
                     store_path.display()
                 )
             })?;
-            store
-                .conn()
-                .set_prepared_statement_cache_capacity(STATEMENT_CACHE);
             idle.push(store);
         }
         let inner = Arc::new(PoolInner {

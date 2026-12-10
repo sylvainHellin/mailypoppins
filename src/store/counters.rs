@@ -13,7 +13,7 @@
 //! prepared for this run rather than taken from a cache and reset. A
 //! statement prepared and never stepped is not counted.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::os::raw::{c_char, c_int, c_uint, c_void};
 use std::panic::Location;
@@ -34,6 +34,10 @@ thread_local! {
     /// The same two counts for the current thread alone, which a test reads
     /// so that the stores other tests open at the same time stay out of it.
     static ON_THIS_THREAD: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+
+    /// The SQL of each statement prepared on this thread while [`recording`]
+    /// runs, `None` outside it.
+    static RECORDED: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
 
 /// Start counting, for every connection opened from now on. A no-op in a
@@ -96,6 +100,16 @@ pub fn on_this_thread() -> (u64, u64) {
     ON_THIS_THREAD.with(Cell::get)
 }
 
+/// Run `f` and answer, beside its result, the SQL of every statement it
+/// prepared on this thread, in order: the counted prepares, by name. Empty
+/// when not armed.
+pub fn recording<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    RECORDED.with(|r| *r.borrow_mut() = Some(Vec::new()));
+    let out = f();
+    let sql = RECORDED.with(|r| r.borrow_mut().take()).unwrap_or_default();
+    (out, sql)
+}
+
 /// Count one store open made from `site`.
 pub(crate) fn opened(site: &Location<'_>) {
     if !armed() {
@@ -149,6 +163,18 @@ unsafe extern "C" fn on_trace(
     if ffi::sqlite3_stmt_status(stmt, ffi::SQLITE_STMTSTATUS_RUN, 0) == 0 {
         PREPARES.fetch_add(1, Ordering::SeqCst);
         ON_THIS_THREAD.with(|n| n.set((n.get().0, n.get().1 + 1)));
+        RECORDED.with(|r| {
+            if let Some(recorded) = r.borrow_mut().as_mut() {
+                let text = ffi::sqlite3_sql(stmt);
+                recorded.push(if text.is_null() {
+                    String::new()
+                } else {
+                    std::ffi::CStr::from_ptr(text)
+                        .to_string_lossy()
+                        .into_owned()
+                });
+            }
+        });
     }
     0
 }

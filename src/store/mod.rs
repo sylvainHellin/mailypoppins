@@ -254,6 +254,7 @@ impl Store {
     /// connects to it, so there is no concurrent reader to serve.
     fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory().context("opening an in-memory store")?;
+        conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         conn.pragma_update(None, "foreign_keys", "ON")
             .context("setting foreign_keys = ON")?;
         register_functions(&conn)?;
@@ -694,11 +695,22 @@ fn register_functions(conn: &Connection) -> Result<()> {
     .with_context(|| format!("registering the {FOLD_FUNCTION} SQL function"))
 }
 
-/// WAL, busy timeout and `synchronous = NORMAL`, plus the SQL functions of
-/// [`register_functions`]. WAL is a property of the file and survives; the
-/// rest is per-connection and is set on every open, which is why both open
-/// paths ([`open_validated`], [`create_fresh`]) go through here.
+/// How many prepared statements a connection keeps. rusqlite's default of 16
+/// is less than what one ingested message runs (about 20 distinct statements:
+/// the row, its threading, both full-text indexes, its blobs and the
+/// transaction itself) and less than the reads the daemon serves between them
+/// (the listings, the thread, the bodies, the drafts index, the counts), so
+/// either evicted its own statements before it came round again and compiled
+/// them afresh. A statement costs a few kilobytes.
+pub(crate) const STATEMENT_CACHE: usize = 64;
+
+/// WAL, busy timeout and `synchronous = NORMAL`, the statement cache of
+/// [`STATEMENT_CACHE`], plus the SQL functions of [`register_functions`]. WAL
+/// is a property of the file and survives; the rest is per-connection and is
+/// set on every open, which is why both open paths ([`open_validated`],
+/// [`create_fresh`]) go through here.
 fn apply_pragmas(conn: &Connection) -> Result<()> {
+    conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
     let mode: String = conn
         .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
         .context("setting journal_mode = WAL")?;

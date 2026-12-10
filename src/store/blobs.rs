@@ -474,11 +474,13 @@ impl BlobStore {
     /// stored size wins, because the hash already proves the bytes are the
     /// same. Returns the refcount after the increment.
     pub fn acquire(&self, conn: &Connection, hash: &BlobHash, size: u64) -> Result<i64> {
-        conn.execute(
+        // Cached, as every statement here: ingest runs them for each blob of
+        // each message it writes.
+        conn.prepare_cached(
             "INSERT INTO blobs (hash, size, refcount) VALUES (?1, ?2, 1)
              ON CONFLICT (hash) DO UPDATE SET refcount = refcount + 1",
-            (hash.as_str(), size as i64),
-        )
+        )?
+        .execute((hash.as_str(), size as i64))
         .with_context(|| format!("acquiring blob {hash}"))?;
         refcount(conn, hash)
     }
@@ -494,10 +496,10 @@ impl BlobStore {
     /// error, so a double release cannot poison a caller's transaction.
     pub fn release(&self, conn: &Connection, hash: &BlobHash) -> Result<Unreferenced> {
         let updated = conn
-            .execute(
+            .prepare_cached(
                 "UPDATE blobs SET refcount = refcount - 1 WHERE hash = ?1 AND refcount > 0",
-                [hash.as_str()],
-            )
+            )?
+            .execute([hash.as_str()])
             .with_context(|| format!("releasing blob {hash}"))?;
         if updated == 0 {
             warn!("[store] release of unreferenced blob {hash} ignored");
@@ -506,7 +508,8 @@ impl BlobStore {
         if refcount(conn, hash)? > 0 {
             return Ok(Unreferenced::default());
         }
-        conn.execute("DELETE FROM blobs WHERE hash = ?1", [hash.as_str()])
+        conn.prepare_cached("DELETE FROM blobs WHERE hash = ?1")?
+            .execute([hash.as_str()])
             .with_context(|| format!("deleting blob row {hash}"))?;
         Ok(Unreferenced(vec![self.path_for(hash)]))
     }
@@ -613,7 +616,7 @@ fn create_levels(dir: &Path, created: &[&Path]) -> Result<()> {
 
 /// The current refcount of `hash`; `0` when the store has no row for it.
 pub fn refcount(conn: &Connection, hash: &BlobHash) -> Result<i64> {
-    let mut stmt = conn.prepare("SELECT refcount FROM blobs WHERE hash = ?1")?;
+    let mut stmt = conn.prepare_cached("SELECT refcount FROM blobs WHERE hash = ?1")?;
     let mut rows = stmt.query([hash.as_str()])?;
     match rows.next()? {
         Some(row) => Ok(row.get(0)?),
