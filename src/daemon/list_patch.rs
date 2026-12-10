@@ -393,6 +393,34 @@ impl Job {
         }
     }
 
+    /// The job of the one row an ingest outside a sync pass landed in
+    /// `mailbox` on the store at `store` (a fetch's, a refused delete's
+    /// restore): an insert when the ingest made the row, an update when it
+    /// rewrote one the store held.
+    pub fn ingested(
+        store: PathBuf,
+        account: &str,
+        mailbox: &str,
+        outcome: &crate::ingest::IngestOutcome,
+    ) -> Job {
+        Job {
+            store,
+            account: account.to_string(),
+            kind: if outcome.inserted {
+                JobKind::Insert
+            } else {
+                JobKind::Update
+            },
+            rows: vec![Touched {
+                id: outcome.row_id,
+                message_id: outcome.message_id.clone(),
+                mailbox: mailbox.to_string(),
+                ord: None,
+            }],
+            notes: super::notes::path(),
+        }
+    }
+
     /// Whether the job names no row and no mailbox to reset.
     fn is_empty(&self) -> bool {
         match &self.kind {

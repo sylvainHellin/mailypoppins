@@ -440,41 +440,71 @@ async fn restore(
     if twins.contains(&uid) {
         return Ok(Restored::Present);
     }
-    let blobs = BlobStore::for_account(&name);
+    let fetched = Fetched {
+        uid,
+        raw,
+        email,
+        threading,
+    };
+    land_restored(&store, &name, &request.mailbox, &fetched, &twins, canonical)
+}
+
+/// [`restore`]'s write once the server handed the copy back: ingest it into
+/// `mailbox` of `account` on `store`, beside the `twins` the store holds
+/// there, publish the mailbox's counts and its `list.patch`, and answer the
+/// row by its selector.
+fn land_restored(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+    fetched: &Fetched,
+    twins: &HashSet<i64>,
+    canonical: &Arc<CanonicalState>,
+) -> Result<Restored, RpcError> {
+    let blobs = BlobStore::for_account(account);
     let outcome = crate::ingest::ingest_message_threaded(
-        &store,
+        store,
         &blobs,
         &crate::ingest::IngestInput {
-            account: &name,
-            mailbox: &request.mailbox,
-            uid,
-            email: &email,
-            raw: raw.as_deref(),
+            account,
+            mailbox,
+            uid: fetched.uid,
+            email: &fetched.email,
+            raw: fetched.raw.as_deref(),
         },
-        &crate::ingest::RebindPolicy::UnlessListed(&twins),
-        threading.as_ref(),
+        &crate::ingest::RebindPolicy::UnlessListed(twins),
+        fetched.threading.as_ref(),
     )
     .map_err(|e| internal(format!("{e:#}")))?;
-    let row = read::find_by_id(&store, outcome.row_id)
+    let row = read::find_by_id(store, outcome.row_id)
         .map_err(|e| internal(format!("{e:#}")))?
         .ok_or_else(|| internal("the restored row vanished".to_string()))?;
-    if let Ok(counts) = read::mailbox_read_counts(&store, &name) {
-        if let Some((mailbox, counts)) = counts.into_iter().find(|(m, _)| *m == request.mailbox) {
+    if let Ok(counts) = read::mailbox_read_counts(store, account) {
+        if let Some((name, counts)) = counts.into_iter().find(|(m, _)| m == mailbox) {
             canonical.apply(Change::MailboxCounts {
-                account: name.clone(),
-                mailbox,
+                account: account.to_string(),
+                mailbox: name,
                 total: counts.total as u64,
                 unread: counts.unread as u64,
                 badge: counts.total as u64,
             });
         }
     }
+    crate::daemon::list_patch::enqueue(
+        canonical,
+        crate::daemon::list_patch::Job::ingested(
+            store.path().to_path_buf(),
+            account,
+            mailbox,
+            &outcome,
+        ),
+    );
     // Restored beside a twin, the copy is named with its UID (PERSO-340). The
     // row is back either way, so a failed probe names it by the bare selector
     // rather than reporting a restore that did happen as a failed fetch.
-    let selector = crate::selector::of_row(&store, &name, &row).unwrap_or_else(|e| {
+    let selector = crate::selector::of_row(store, account, &row).unwrap_or_else(|e| {
         log::warn!("[mutation] the copies of message {}: {e:#}", row.id);
-        Selector::for_message(&name, &row)
+        Selector::for_message(account, &row)
     });
     Ok(Restored::Row(selector.to_string()))
 }
@@ -518,6 +548,7 @@ async fn fetch_into_store(
         &email,
         raw.as_deref(),
         threading.as_ref(),
+        canonical,
     );
     let (row_id, selector, published) = ingested.map_err(|e| internal(format!("{e:#}")))?;
     if let Some(change) = published {
@@ -642,10 +673,11 @@ async fn graph_fetch(request: &FetchRequest) -> anyhow::Result<Fetched> {
 /// Ingest one fetched message, answering the row it landed as, its selector,
 /// and the counts change the mailbox owes.
 ///
-/// A fetch that wrote a row publishes the mailbox's counts change, so a
-/// listing update rides on the `state.invalidate` every other ingest travels
-/// as; a fetch that found the message already there never reaches here and
-/// publishes nothing, having changed nothing.
+/// A fetch that wrote a row hands the mailbox's `list.patch` to the
+/// account's publisher, an insert of the row or an update of the one it
+/// rewrote, and its caller publishes the counts change; a fetch that found
+/// the message already there never reaches here and publishes nothing,
+/// having changed nothing.
 fn ingest(
     account: &str,
     mailbox: &str,
@@ -653,13 +685,26 @@ fn ingest(
     email: &FetchedEmail,
     raw: Option<&[u8]>,
     threading: Option<&crate::ingest::ThreadHints>,
+    canonical: &Arc<CanonicalState>,
 ) -> anyhow::Result<(i64, String, Option<Change>)> {
     let store = Store::open(crate::config::store_path(account))?;
     let blobs = BlobStore::for_account(account);
-    ingest_into(&store, &blobs, account, mailbox, uid, email, raw, threading)
+    let (outcome, selector, change) =
+        ingest_into(&store, &blobs, account, mailbox, uid, email, raw, threading)?;
+    crate::daemon::list_patch::enqueue(
+        canonical,
+        crate::daemon::list_patch::Job::ingested(
+            store.path().to_path_buf(),
+            account,
+            mailbox,
+            &outcome,
+        ),
+    );
+    Ok((outcome.row_id, selector, change))
 }
 
-/// [`ingest`] into a store already open, which is the part a test can drive.
+/// [`ingest`] into a store already open, which is the part a test can drive,
+/// answering the ingest's outcome where [`ingest`] answers the row id.
 #[allow(clippy::too_many_arguments)]
 fn ingest_into(
     store: &Store,
@@ -670,7 +715,7 @@ fn ingest_into(
     email: &FetchedEmail,
     raw: Option<&[u8]>,
     threading: Option<&crate::ingest::ThreadHints>,
-) -> anyhow::Result<(i64, String, Option<Change>)> {
+) -> anyhow::Result<(crate::ingest::IngestOutcome, String, Option<Change>)> {
     let outcome = crate::ingest::ingest_message_threaded(
         store,
         blobs,
@@ -705,7 +750,7 @@ fn ingest_into(
                     badge: counts.total as u64,
                 })
         });
-    Ok((outcome.row_id, selector, change))
+    Ok((outcome, selector, change))
 }
 
 // ---------------------------------------------------------------------------
@@ -2100,6 +2145,7 @@ mod tests {
             )
             .unwrap()
             .0
+            .row_id
         };
         let field = |row: i64, column: &str| -> Option<String> {
             store
@@ -2273,7 +2319,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(row > 0);
+        assert!(row.row_id > 0);
         assert_eq!(selector, "mp://proton/Labels%2FAI/l@x");
         assert!(matches!(
             counts,
@@ -2335,5 +2381,106 @@ mod tests {
             let refused = search_order(&json!({ "order": wrong })).unwrap_err();
             assert_eq!(refused.code, -32602, "invalid params");
         }
+    }
+
+    /// A state holding `account`, for the `list.patch` tests.
+    fn patch_state(account: &str) -> Arc<CanonicalState> {
+        use crate::daemon::state::{AccountSeed, InstanceId};
+        Arc::new(CanonicalState::new(
+            InstanceId::new("message-server"),
+            vec![AccountSeed {
+                name: account.to_string(),
+                mailboxes: Vec::new(),
+            }],
+        ))
+    }
+
+    /// Each patch as `(mailbox, total, ops)`, an op as `(op, row id)`.
+    type Patches = Vec<(String, u64, Vec<(&'static str, i64)>)>;
+
+    /// Every `list.patch` `queue` holds, once `account`'s publisher is done.
+    fn patches_of(
+        state: &Arc<CanonicalState>,
+        account: &str,
+        queue: &mut crate::daemon::state::EventQueue,
+    ) -> Patches {
+        use mp_protocol::listing::ListPatchOp;
+        crate::daemon::list_patch::flush(state, account);
+        queue
+            .drain_all()
+            .into_iter()
+            .filter_map(|(_, event)| match event {
+                Event::Patch { payload } => {
+                    let patch: mp_protocol::listing::ListPatch =
+                        serde_json::from_value(payload).unwrap();
+                    let ops = patch
+                        .ops
+                        .iter()
+                        .map(|op| match op {
+                            ListPatchOp::Insert { row } => ("insert", row.id),
+                            ListPatchOp::Update { row } => ("update", row.id),
+                            ListPatchOp::Remove { id, .. } => ("remove", *id),
+                            ListPatchOp::Reset => ("reset", 0),
+                            other => panic!("{other:?}"),
+                        })
+                        .collect();
+                    Some((patch.mailbox, patch.total, ops))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// D3e: `message.fetch` publishes the row it lands to its mailbox as an
+    /// `insert`, with the mailbox's total, and a fetch that rewrites the row
+    /// the store held publishes an `update`.
+    #[test]
+    fn a_fetch_publishes_the_row_it_lands() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let state = patch_state("acct");
+        let mut queue = state.subscribe(ConnectionId(1));
+        state.bootstrap(ConnectionId(1));
+        let fetch = || {
+            ingest("acct", "inbox", 7, &email("<f@x>"), None, None, &state)
+                .unwrap()
+                .0
+        };
+
+        let row = fetch();
+        assert_eq!(
+            patches_of(&state, "acct", &mut queue),
+            vec![("inbox".to_string(), 1, vec![("insert", row)])]
+        );
+        assert_eq!(fetch(), row, "the same row");
+        assert_eq!(
+            patches_of(&state, "acct", &mut queue),
+            vec![("inbox".to_string(), 1, vec![("update", row)])]
+        );
+    }
+
+    /// D3e: a refused delete's restore publishes the row it puts back as an
+    /// `insert` in its mailbox, with the mailbox's total.
+    #[test]
+    fn a_restore_publishes_the_row_it_puts_back() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let store = Store::open(crate::config::store_path("acct")).unwrap();
+        let state = patch_state("acct");
+        let mut queue = state.subscribe(ConnectionId(1));
+        state.bootstrap(ConnectionId(1));
+        let fetched = Fetched {
+            uid: 9,
+            raw: None,
+            email: email("<r@x>"),
+            threading: None,
+        };
+
+        let restored =
+            land_restored(&store, "acct", "inbox", &fetched, &HashSet::new(), &state).unwrap();
+        assert!(matches!(restored, Restored::Row(_)));
+        let row = read::find_by_message_id(&store, "acct", "<r@x>").unwrap()[0].id;
+        assert_eq!(
+            patches_of(&state, "acct", &mut queue),
+            vec![("inbox".to_string(), 1, vec![("insert", row)])]
+        );
     }
 }
