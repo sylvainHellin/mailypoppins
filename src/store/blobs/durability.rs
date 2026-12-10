@@ -1,0 +1,279 @@
+//! What a test sees of a blob's durability: the `fsync` and `rename` calls
+//! the process makes on a [`BlobStore::recording`] store's files, and the
+//! row commits a test's own SQLite hooks note beside them, in one ordered log.
+//!
+//! On Linux the test binary defines `fsync` and `rename` itself, so every
+//! call any code makes reaches these wrappers before the kernel: a write that
+//! skipped its `sync_all`, or renamed first, shows in the log as it happened,
+//! whatever the store's own code says it did. The wrappers pass every call
+//! through unchanged (`syscall`), and note only the calls on a temporary blob
+//! file under a recording store's root. Elsewhere (`sync_all` is an
+//! `F_FULLFSYNC` on macOS) the store notes the two steps after their calls.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+
+use super::{BlobHash, BlobStore};
+use crate::store::Store;
+
+/// One step of a blob write, or a commit of `messages` rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DurabilityEvent {
+    Synced(BlobHash),
+    Renamed(BlobHash),
+    Committed(Vec<i64>),
+}
+
+/// The events of one recording store, in order.
+pub(crate) type DurabilityLog = Arc<Mutex<Vec<DurabilityEvent>>>;
+
+/// A recording store's root, canonical, and its log while the store lives.
+type Recording = (PathBuf, Weak<Mutex<Vec<DurabilityEvent>>>);
+
+/// The roots of the recording stores alive, each with its log.
+static RECORDING: Mutex<Vec<Recording>> = Mutex::new(Vec::new());
+
+/// Note `root`'s blob syncs and renames in `log` from now on.
+pub(super) fn register(root: &Path, log: &DurabilityLog) {
+    std::fs::create_dir_all(root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let mut recording = RECORDING.lock().unwrap();
+    recording.retain(|(_, log)| log.strong_count() > 0);
+    recording.push((root, Arc::downgrade(log)));
+}
+
+/// The hash a temporary blob file at `path` is written for, and the log of
+/// the recording store it belongs to, if any.
+fn recorded(path: &Path) -> Option<(DurabilityLog, BlobHash)> {
+    let name = path.file_name()?.to_str()?;
+    let hash = BlobHash::parse(name.strip_prefix('.')?.split(".tmp.").next()?).ok()?;
+    let recording = RECORDING.lock().ok()?;
+    let log = recording
+        .iter()
+        .find(|(root, _)| path.starts_with(root))
+        .and_then(|(_, log)| log.upgrade())?;
+    Some((log, hash))
+}
+
+/// Note `event` for the temporary blob file at `path`.
+fn note(path: &Path, event: fn(BlobHash) -> DurabilityEvent) {
+    if let Some((log, hash)) = recorded(path) {
+        log.lock().unwrap().push(event(hash));
+    }
+}
+
+/// What a recording store notes after the call itself where the calls
+/// cannot be observed.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn noted_by_the_store(store: &BlobStore, event: DurabilityEvent) {
+    if let Some(log) = &store.log {
+        log.lock().unwrap().push(event);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod observed {
+    use std::ffi::{CStr, OsStr};
+    use std::os::raw::{c_char, c_int, c_long};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+
+    use super::{note, DurabilityEvent};
+
+    /// The path behind an open descriptor, as the kernel names it.
+    fn path_of(fd: c_int) -> Option<PathBuf> {
+        std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()
+    }
+
+    /// `fsync(2)`, noting a successful sync of a recording store's
+    /// temporary blob file.
+    #[no_mangle]
+    pub extern "C" fn fsync(fd: c_int) -> c_int {
+        // SAFETY: the system call `fsync` itself, with the caller's argument.
+        let done = unsafe { libc::syscall(libc::SYS_fsync, fd as c_long) } as c_int;
+        if done == 0 {
+            if let Some(path) = path_of(fd) {
+                note(&path, DurabilityEvent::Synced);
+            }
+        }
+        done
+    }
+
+    /// `rename(2)`, noting a successful rename of a recording store's
+    /// temporary blob file into place.
+    ///
+    /// # Safety
+    /// `old` and `new` are NUL-terminated paths, as `rename(2)` requires.
+    #[no_mangle]
+    pub unsafe extern "C" fn rename(old: *const c_char, new: *const c_char) -> c_int {
+        // SAFETY: `renameat` relative to the working directory is `rename`.
+        let done = unsafe {
+            libc::syscall(
+                libc::SYS_renameat,
+                libc::AT_FDCWD as c_long,
+                old,
+                libc::AT_FDCWD as c_long,
+                new,
+            )
+        } as c_int;
+        if done == 0 {
+            // SAFETY: the caller's NUL-terminated path.
+            let old = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(old) }.to_bytes()));
+            // The source is gone; its directory still resolves.
+            if let (Some(dir), Some(name)) = (old.parent(), old.file_name()) {
+                if let Ok(dir) = dir.canonicalize() {
+                    note(&dir.join(name), DurabilityEvent::Renamed);
+                }
+            }
+        }
+        done
+    }
+}
+
+impl BlobStore {
+    /// A store whose blob syncs and renames are noted, in the order they
+    /// happen, for a test that checks what comes before a commit.
+    pub(crate) fn recording(root: impl Into<PathBuf>) -> (Self, DurabilityLog) {
+        let log = DurabilityLog::default();
+        let store = Self::new(root);
+        register(store.root(), &log);
+        #[cfg(not(target_os = "linux"))]
+        let store = Self {
+            log: Some(log.clone()),
+            ..store
+        };
+        (store, log)
+    }
+}
+
+/// The `messages` rows a transaction writes, noted by an update hook and
+/// handed to the log as one `Committed` event by a commit hook.
+struct CommitWatch {
+    log: DurabilityLog,
+    rows: std::cell::RefCell<Vec<i64>>,
+}
+
+unsafe extern "C" fn note_row(
+    watch: *mut std::os::raw::c_void,
+    _op: std::os::raw::c_int,
+    _db: *const std::os::raw::c_char,
+    table: *const std::os::raw::c_char,
+    rowid: i64,
+) {
+    // SAFETY: `watch` is the `CommitWatch` `watching_commits` registered,
+    // alive until it unregisters the hooks; `table` is a NUL-terminated
+    // name valid for the callback.
+    let (watch, table) = unsafe {
+        (
+            &*(watch as *const CommitWatch),
+            std::ffi::CStr::from_ptr(table),
+        )
+    };
+    if table.to_bytes() == b"messages" {
+        watch.rows.borrow_mut().push(rowid);
+    }
+}
+
+unsafe extern "C" fn note_commit(watch: *mut std::os::raw::c_void) -> std::os::raw::c_int {
+    // SAFETY: as in `note_row`.
+    let watch = unsafe { &*(watch as *const CommitWatch) };
+    let rows = std::mem::take(&mut *watch.rows.borrow_mut());
+    if !rows.is_empty() {
+        watch
+            .log
+            .lock()
+            .unwrap()
+            .push(DurabilityEvent::Committed(rows));
+    }
+    0
+}
+
+unsafe extern "C" fn forget_rows(watch: *mut std::os::raw::c_void) {
+    // SAFETY: as in `note_row`.
+    let watch = unsafe { &*(watch as *const CommitWatch) };
+    watch.rows.borrow_mut().clear();
+}
+
+/// Run `work` with every commit of `messages` rows on `store` noted in `log`.
+pub(crate) fn watching_commits<T>(
+    store: &Store,
+    log: &DurabilityLog,
+    work: impl FnOnce() -> T,
+) -> T {
+    use rusqlite::ffi;
+    let watch = CommitWatch {
+        log: log.clone(),
+        rows: Default::default(),
+    };
+    let ctx = &watch as *const CommitWatch as *mut std::os::raw::c_void;
+    // SAFETY: the handle is the open connection's, which outlives both
+    // blocks; the hooks are unregistered below, before `watch` drops, and
+    // run on this thread only, the connection's.
+    let handle = unsafe { store.conn().handle() };
+    unsafe {
+        ffi::sqlite3_update_hook(handle, Some(note_row), ctx);
+        ffi::sqlite3_commit_hook(handle, Some(note_commit), ctx);
+        ffi::sqlite3_rollback_hook(handle, Some(forget_rows), ctx);
+    }
+    let out = work();
+    unsafe {
+        ffi::sqlite3_update_hook(handle, None, std::ptr::null_mut());
+        ffi::sqlite3_commit_hook(handle, None, std::ptr::null_mut());
+        ffi::sqlite3_rollback_hook(handle, None, std::ptr::null_mut());
+    }
+    out
+}
+
+/// Ingest's rule on every `messages` row of `store`: each blob the row
+/// references was synced, then renamed into place, before the first commit
+/// that wrote the row. Answers the rows checked and, for each, how many
+/// blobs it references.
+pub(crate) fn assert_rows_commit_after_their_blobs(
+    store: &Store,
+    log: &DurabilityLog,
+) -> Vec<(i64, usize)> {
+    let log = log.lock().unwrap().clone();
+    let position = |event: &DurabilityEvent| log.iter().position(|e| e == event);
+    let conn = store.conn();
+    let mut rows = conn
+        .prepare("SELECT rowid FROM messages ORDER BY uid")
+        .unwrap();
+    let rows: Vec<i64> = rows
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let mut hashes_of = conn
+        .prepare("SELECT hash FROM message_blobs WHERE message_row = ?1")
+        .unwrap();
+    let mut checked = Vec::new();
+    for row in rows {
+        let committed = log
+            .iter()
+            .position(|e| matches!(e, DurabilityEvent::Committed(rows) if rows.contains(&row)))
+            .unwrap_or_else(|| panic!("row {row} was never committed: {log:?}"));
+        let hashes: Vec<String> = hashes_of
+            .query_map([row], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        for hash in &hashes {
+            let hash = BlobHash::parse(hash).unwrap();
+            let synced = position(&DurabilityEvent::Synced(hash.clone()));
+            let renamed = position(&DurabilityEvent::Renamed(hash.clone()));
+            let (Some(synced), Some(renamed)) = (synced, renamed) else {
+                panic!(
+                    "row {row}: blob {hash} was synced at {synced:?} and renamed at \
+                     {renamed:?}: {log:?}"
+                );
+            };
+            assert!(
+                synced < renamed && renamed < committed,
+                "row {row} committed at {committed}, its blob {hash} synced at {synced} \
+                 and renamed at {renamed}: {log:?}"
+            );
+        }
+        checked.push((row, hashes.len()));
+    }
+    checked
+}

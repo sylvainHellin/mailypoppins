@@ -92,7 +92,7 @@ fn hex(bytes: &[u8]) -> String {
 /// nothing.
 pub struct BlobStore {
     root: PathBuf,
-    #[cfg(test)]
+    #[cfg(all(test, not(target_os = "linux")))]
     log: Option<DurabilityLog>,
 }
 
@@ -103,27 +103,17 @@ pub struct BlobStore {
 /// flight at once.
 pub const MAX_WRITERS: usize = 16;
 
-/// One step of a blob write, as a [`BlobStore::recording`] store notes it;
-/// `Committed` is for a test's own commit hook to note beside them, with the
-/// `messages` rows the commit wrote.
 #[cfg(test)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DurabilityEvent {
-    Synced(BlobHash),
-    Renamed(BlobHash),
-    Committed(Vec<i64>),
-}
-
-/// The events a [`BlobStore::recording`] store notes, in order.
+pub(crate) mod durability;
 #[cfg(test)]
-pub(crate) type DurabilityLog = std::sync::Arc<std::sync::Mutex<Vec<DurabilityEvent>>>;
+pub(crate) use durability::{DurabilityEvent, DurabilityLog};
 
 impl BlobStore {
     /// A store rooted at `root` (the directory that holds the `ab/cd/` fan-out).
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
-            #[cfg(test)]
+            #[cfg(all(test, not(target_os = "linux")))]
             log: None,
         }
     }
@@ -293,13 +283,13 @@ impl BlobStore {
             file.sync_all()
                 .with_context(|| format!("syncing blob temp file {}", tmp.display()))?;
             drop(file);
-            #[cfg(test)]
-            self.record(DurabilityEvent::Synced(hash.clone()));
+            #[cfg(all(test, not(target_os = "linux")))]
+            durability::noted_by_the_store(self, DurabilityEvent::Synced(hash.clone()));
             fs::rename(&tmp, &final_path).with_context(|| {
                 format!("renaming {} to {}", tmp.display(), final_path.display())
             })?;
-            #[cfg(test)]
-            self.record(DurabilityEvent::Renamed(hash.clone()));
+            #[cfg(all(test, not(target_os = "linux")))]
+            durability::noted_by_the_store(self, DurabilityEvent::Renamed(hash.clone()));
             Ok(())
         })();
         if write_result.is_err() {
@@ -309,23 +299,6 @@ impl BlobStore {
 
         span.mark("written");
         Ok(())
-    }
-
-    /// A store that notes every blob it syncs and renames, in the order it
-    /// does, for a test that checks what comes before a commit.
-    #[cfg(test)]
-    pub(crate) fn recording(root: impl Into<PathBuf>) -> (Self, DurabilityLog) {
-        let log = DurabilityLog::default();
-        let mut store = Self::new(root);
-        store.log = Some(log.clone());
-        (store, log)
-    }
-
-    #[cfg(test)]
-    fn record(&self, event: DurabilityEvent) {
-        if let Some(log) = &self.log {
-            log.lock().unwrap().push(event);
-        }
     }
 
     /// Read a blob and verify it.

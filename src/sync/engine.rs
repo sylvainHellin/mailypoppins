@@ -1638,93 +1638,27 @@ mod tests {
         ]
     }
 
-    /// The `messages` rows a transaction writes, noted by an update hook and
-    /// handed to the blob store's durability log as one `Committed` event by
-    /// a commit hook, so the log orders row commits among blob syncs and
-    /// renames.
-    struct CommitWatch {
-        log: crate::store::blobs::DurabilityLog,
-        rows: std::cell::RefCell<Vec<i64>>,
-    }
-
-    unsafe extern "C" fn note_row(
-        watch: *mut std::os::raw::c_void,
-        _op: std::os::raw::c_int,
-        _db: *const std::os::raw::c_char,
-        table: *const std::os::raw::c_char,
-        rowid: i64,
-    ) {
-        // SAFETY: `watch` is the `CommitWatch` `watching_commits` registered,
-        // alive until it unregisters the hooks; `table` is a NUL-terminated
-        // name valid for the callback.
-        let (watch, table) = unsafe {
-            (
-                &*(watch as *const CommitWatch),
-                std::ffi::CStr::from_ptr(table),
-            )
-        };
-        if table.to_bytes() == b"messages" {
-            watch.rows.borrow_mut().push(rowid);
+    /// [`raw`] with `attachments` files attached after its text.
+    fn raw_with_attachments(name: &str, attachments: usize) -> Vec<u8> {
+        let mut out = format!(
+            "From: a@example.com\r\nTo: b@example.com\r\nSubject: {name}\r\n\
+             Message-ID: <{name}@example.com>\r\nDate: Thu, 7 Aug 2025 10:00:00 +0000\r\n\
+             MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\n{name} body\r\n"
+        );
+        for k in 0..attachments {
+            out.push_str(&format!(
+                "--b\r\nContent-Type: application/octet-stream\r\n\
+                 Content-Disposition: attachment; filename=\"{name}-{k}.bin\"\r\n\r\n\
+                 attachment {k} of {name}\r\n"
+            ));
         }
+        out.push_str("--b--\r\n");
+        out.into_bytes()
     }
 
-    unsafe extern "C" fn note_commit(watch: *mut std::os::raw::c_void) -> std::os::raw::c_int {
-        // SAFETY: as in `note_row`.
-        let watch = unsafe { &*(watch as *const CommitWatch) };
-        let rows = std::mem::take(&mut *watch.rows.borrow_mut());
-        if !rows.is_empty() {
-            watch
-                .log
-                .lock()
-                .unwrap()
-                .push(crate::store::blobs::DurabilityEvent::Committed(rows));
-        }
-        0
-    }
-
-    unsafe extern "C" fn forget_rows(watch: *mut std::os::raw::c_void) {
-        // SAFETY: as in `note_row`.
-        let watch = unsafe { &*(watch as *const CommitWatch) };
-        watch.rows.borrow_mut().clear();
-    }
-
-    /// Run `work` with every commit on `store` noted in `log`.
-    fn watching_commits(
-        store: &Store,
-        log: &crate::store::blobs::DurabilityLog,
-        work: impl FnOnce(),
-    ) {
-        use rusqlite::ffi;
-        let watch = CommitWatch {
-            log: log.clone(),
-            rows: Default::default(),
-        };
-        let ctx = &watch as *const CommitWatch as *mut std::os::raw::c_void;
-        // SAFETY: the handle is the open connection's, which outlives both
-        // blocks; the hooks are unregistered below, before `watch` drops, and
-        // run on this thread only, the connection's.
-        let handle = unsafe { store.conn().handle() };
-        unsafe {
-            ffi::sqlite3_update_hook(handle, Some(note_row), ctx);
-            ffi::sqlite3_commit_hook(handle, Some(note_commit), ctx);
-            ffi::sqlite3_rollback_hook(handle, Some(forget_rows), ctx);
-        }
-        work();
-        unsafe {
-            ffi::sqlite3_update_hook(handle, None, std::ptr::null_mut());
-            ffi::sqlite3_commit_hook(handle, None, std::ptr::null_mut());
-            ffi::sqlite3_rollback_hook(handle, None, std::ptr::null_mut());
-        }
-    }
-
-    /// Ingest's rule, through the engine's batched path: for every message of
-    /// a batch, each blob its row references is synced, then renamed into
-    /// place, before the transaction that writes the row commits. The batch's
-    /// blobs are staged together, so all of them are durable before the
-    /// first row commits.
-    #[test]
-    fn every_row_of_a_batch_commits_after_its_blobs_are_durable() {
-        use crate::store::blobs::DurabilityEvent;
+    /// A fixture whose blob store notes every sync and rename of its files.
+    fn recording_fixture() -> (Fixture, crate::store::blobs::DurabilityLog) {
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::open(tmp.path().join("store.sqlite3")).unwrap();
         let (blobs, log) = BlobStore::recording(tmp.path().join("blobs"));
@@ -1733,63 +1667,16 @@ mod tests {
             store,
             blobs,
         };
-        let names = ["one", "two", "three", "four"];
-        let mut backend = FakeBackend::default();
-        backend.script(
-            "INBOX",
-            vec![Ok(fetch(
-                names
-                    .iter()
-                    .zip(1..)
-                    .map(|(name, uid)| (uid, raw(name)))
-                    .collect(),
-            ))],
-        );
-        watching_commits(&fx.store, &log, || {
-            fx.run(&mut backend, &targets());
-        });
-        assert_eq!(fx.rows("inbox"), vec![1, 2, 3, 4]);
+        (fx, log)
+    }
 
-        let log = log.lock().unwrap().clone();
-        let position = |event: &DurabilityEvent| log.iter().position(|e| e == event);
-        let first_commit = |row: i64| {
-            log.iter()
-                .position(|e| matches!(e, DurabilityEvent::Committed(rows) if rows.contains(&row)))
-        };
-        let conn = fx.store.conn();
-        let mut rows = conn
-            .prepare("SELECT rowid FROM messages ORDER BY uid")
-            .unwrap();
-        let rows: Vec<i64> = rows
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        let mut hashes_of = conn
-            .prepare("SELECT hash FROM message_blobs WHERE message_row = ?1")
-            .unwrap();
-        for row in rows {
-            let committed = first_commit(row).unwrap_or_else(|| panic!("row {row}: {log:?}"));
-            let hashes: Vec<String> = hashes_of
-                .query_map([row], |r| r.get(0))
-                .unwrap()
-                .map(Result::unwrap)
-                .collect();
-            assert!(hashes.len() >= 2, "row {row}: {hashes:?}");
-            for hash in hashes {
-                let hash = crate::store::BlobHash::parse(&hash).unwrap();
-                let synced = position(&DurabilityEvent::Synced(hash.clone()));
-                let renamed = position(&DurabilityEvent::Renamed(hash.clone()));
-                let (Some(synced), Some(renamed)) = (synced, renamed) else {
-                    panic!("row {row}: blob {hash} was never synced and renamed: {log:?}");
-                };
-                assert!(
-                    synced < renamed && renamed < committed,
-                    "row {row} committed at {committed}, its blob {hash} synced at {synced} \
-                     and renamed at {renamed}: {log:?}"
-                );
-            }
-        }
+    /// Every blob rename of the log comes before its first row commit: the
+    /// batch's blobs are staged together.
+    fn assert_the_batch_is_staged_before_its_first_commit(
+        log: &crate::store::blobs::DurabilityLog,
+    ) {
+        use crate::store::blobs::DurabilityEvent;
+        let log = log.lock().unwrap();
         let last_rename = log
             .iter()
             .rposition(|e| matches!(e, DurabilityEvent::Renamed(_)))
@@ -1799,6 +1686,80 @@ mod tests {
             .position(|e| matches!(e, DurabilityEvent::Committed(_)))
             .unwrap();
         assert!(last_rename < first_row_commit, "{log:?}");
+    }
+
+    /// Ingest's rule, through the engine's batched path: for every message of
+    /// a batch, each blob its row references is synced, then renamed into
+    /// place, before the transaction that writes the row commits. The syncs
+    /// and renames are the process's own `fsync` and `rename` calls
+    /// ([`crate::store::blobs::durability`]), so a write that skipped one
+    /// fails here. The batch's blobs are staged together, so all of them are
+    /// durable before the first row commits.
+    #[test]
+    fn every_row_of_a_batch_commits_after_its_blobs_are_durable() {
+        use crate::store::blobs::durability;
+        let (fx, log) = recording_fixture();
+        let messages = [("one", 0), ("two", 2), ("three", 0), ("four", 3)];
+        let mut backend = FakeBackend::default();
+        backend.script(
+            "INBOX",
+            vec![Ok(fetch(
+                messages
+                    .iter()
+                    .zip(1..)
+                    .map(|((name, attachments), uid)| {
+                        (uid, raw_with_attachments(name, *attachments))
+                    })
+                    .collect(),
+            ))],
+        );
+        durability::watching_commits(&fx.store, &log, || {
+            fx.run(&mut backend, &targets());
+        });
+        assert_eq!(fx.rows("inbox"), vec![1, 2, 3, 4]);
+
+        let checked = durability::assert_rows_commit_after_their_blobs(&fx.store, &log);
+        let blobs_per_row: Vec<usize> = checked.iter().map(|(_, blobs)| *blobs).collect();
+        // The body and the raw message, and each attachment.
+        assert_eq!(blobs_per_row, vec![2, 4, 2, 5]);
+        assert_the_batch_is_staged_before_its_first_commit(&log);
+    }
+
+    /// A batch in which one message's blob cannot be written: that message
+    /// is not written, and every other row still commits only after each of
+    /// its blobs is synced and renamed.
+    #[test]
+    fn a_batch_with_an_unwritable_blob_commits_the_other_rows_after_their_blobs() {
+        use crate::store::blobs::durability;
+        let (fx, log) = recording_fixture();
+        let messages: Vec<Vec<u8>> = ["one", "two", "three", "four"]
+            .iter()
+            .map(|name| raw_with_attachments(name, 1))
+            .collect();
+        // A directory with an entry where the third message's raw blob goes:
+        // its rename into place fails.
+        let blocked = fx.blobs.path_for(&crate::store::BlobHash::of(&messages[2]));
+        std::fs::create_dir_all(blocked.join("occupied")).unwrap();
+        let mut backend = FakeBackend::default();
+        backend.script(
+            "INBOX",
+            vec![Ok(fetch(
+                messages
+                    .into_iter()
+                    .zip(1..)
+                    .map(|(raw, uid)| (uid, raw))
+                    .collect(),
+            ))],
+        );
+        durability::watching_commits(&fx.store, &log, || {
+            fx.run(&mut backend, &targets());
+        });
+        assert_eq!(fx.rows("inbox"), vec![1, 2, 4]);
+
+        let checked = durability::assert_rows_commit_after_their_blobs(&fx.store, &log);
+        assert_eq!(checked.len(), 3);
+        assert!(checked.iter().all(|(_, blobs)| *blobs == 3), "{checked:?}");
+        assert_the_batch_is_staged_before_its_first_commit(&log);
     }
 
     struct Fixture {

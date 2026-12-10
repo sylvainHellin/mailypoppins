@@ -3863,6 +3863,62 @@ mod tests {
         assert_eq!(blobs.read(&shared).unwrap(), b"shared body");
     }
 
+    /// The one-message entry points keep ingest's rule: `ingest_message` (a
+    /// parsed message with its HTML part and attachments, no raw bytes) and
+    /// `ingest_listed` (raw bytes) commit a row only after each blob it
+    /// references is synced, by the process's own `fsync`, and renamed into
+    /// place ([`crate::store::blobs::durability`]).
+    #[test]
+    fn a_single_message_row_commits_after_each_of_its_blobs_is_durable() {
+        use crate::parse::AttachmentData;
+        use crate::store::blobs::durability;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let att = |name: &str| AttachmentData {
+            filename: name.into(),
+            content: format!("the bytes of {name}").into_bytes(),
+            content_id: None,
+        };
+        let mut parsed = email("parsed");
+        parsed.message_id = Some("<parsed@example.com>".into());
+        parsed.html_body = Some("<p>parsed body</p>".into());
+        parsed.attachments = vec![att("a.pdf"), att("b.txt")];
+        let mut listed = email("listed");
+        listed.message_id = Some("<listed@example.com>".into());
+        listed.body_text = "listed body".into();
+        listed.attachments = vec![att("c.pdf")];
+        let raw = b"Message-ID: <listed@example.com>\r\nSubject: listed\r\n\r\nlisted body\r\n";
+
+        fn input<'a>(uid: i64, email: &'a FetchedEmail, raw: Option<&'a [u8]>) -> IngestInput<'a> {
+            IngestInput {
+                account: "acct",
+                mailbox: "inbox",
+                uid,
+                email,
+                raw,
+            }
+        }
+
+        durability::watching_commits(&store, &log, || {
+            ingest_message(&store, &blobs, &input(1, &parsed, None)).unwrap();
+            ingest_listed(
+                &store,
+                &blobs,
+                &input(2, &listed, Some(raw.as_slice())),
+                &RebindPolicy::Always,
+                None,
+                &|_| false,
+            )
+            .unwrap();
+        });
+
+        let checked = durability::assert_rows_commit_after_their_blobs(&store, &log);
+        let blobs_per_row: Vec<usize> = checked.iter().map(|(_, blobs)| *blobs).collect();
+        // Body, HTML and two attachments; body, raw and one attachment.
+        assert_eq!(blobs_per_row, vec![4, 3]);
+    }
+
     /// PERSO-333 review: a failure counts towards the give-up only once
     /// [`FAILURE_SPACING_SECS`] has passed since the last one that counted,
     /// so a burst of passes (an IDLE tick per arrival) cannot use the budget
