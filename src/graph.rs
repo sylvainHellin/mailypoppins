@@ -897,10 +897,13 @@ struct GraphBatchResponse {
     responses: Vec<GraphBatchEntry>,
 }
 
-/// Lightweight response for finding a message by internet message ID.
+/// Lightweight response for finding a message by internet message ID: one
+/// page of it, which `@odata.nextLink` continues (PERSO-250).
 #[derive(Debug, Deserialize)]
 struct GraphMessageIdLookup {
     value: Vec<GraphMessageIdLookupEntry>,
+    #[serde(rename = "@odata.nextLink", default)]
+    next_link: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3310,32 +3313,53 @@ impl GraphClient {
             .await
     }
 
-    /// The ids a `Message-ID` lookup answers with.
+    /// The ids a `Message-ID` lookup answers with, every page of it
+    /// (PERSO-250).
+    ///
+    /// A chain still going after [`MAX_ENUMERATION_PAGES`] pages is an error,
+    /// never the ids read so far: a short list would tell a per-message op
+    /// that the row's copy left its folder, and the op would settle as done
+    /// without acting ([`crate::graph_ops`]).
     async fn lookup_ids(&self, url: reqwest::Url) -> Result<Vec<String>> {
-        let resp = self
-            .client
-            .get(url)
-            .bearer_auth(self.bearer())
-            .send()
-            .await
-            .context("Failed to search for message by ID")?;
+        let mut url = url;
+        let mut ids = Vec::new();
+        for _ in 0..MAX_ENUMERATION_PAGES {
+            let resp = self
+                .client
+                .get(url.clone())
+                .bearer_auth(self.bearer())
+                .send()
+                .await
+                .context("Failed to search for message by ID")?;
 
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            return Err(anyhow!(
-                "Find message by ID failed (HTTP {}): {}",
-                status,
-                body
-            ));
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                return Err(anyhow!(
+                    "Find message by ID failed (HTTP {}): {}",
+                    status,
+                    body
+                ));
+            }
+
+            let page: GraphMessageIdLookup = resp
+                .json()
+                .await
+                .context("Failed to parse message lookup")?;
+            ids.extend(page.value.into_iter().map(|e| e.id));
+            match page.next_link {
+                Some(next) => {
+                    url = reqwest::Url::parse(&next)
+                        .context("Failed to parse the message lookup's next link")?;
+                }
+                None => return Ok(ids),
+            }
         }
-
-        let result: GraphMessageIdLookup = resp
-            .json()
-            .await
-            .context("Failed to parse message lookup")?;
-
-        Ok(result.value.into_iter().map(|e| e.id).collect())
+        Err(anyhow!(
+            "Find message by ID stopped after {MAX_ENUMERATION_PAGES} pages with more to \
+             come ({} ids so far); no answer is given from a partial list",
+            ids.len()
+        ))
     }
 
     /// The RFC 822 bytes of one message, as Graph exports it through
@@ -7561,5 +7585,87 @@ mod tests {
         // complete; `walk_delta` answers `NoResumePoint` and the token goes.
         let orphan = delta_page(serde_json::json!({ "value": [] }));
         assert!(orphan.next_link.is_none() && orphan.delta_link.is_none());
+    }
+
+    /// A local HTTP endpoint answering its `n`th request with `page(n, base)`
+    /// as JSON, one connection a request, recording each request's path and
+    /// query. `base` is its own `http://127.0.0.1:port`, for a next link.
+    fn page_stub(
+        page: impl Fn(usize, &str) -> serde_json::Value + Send + 'static,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (served_base, served) = (base.clone(), asked.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap();
+                let mut header = String::new();
+                while reader.read_line(&mut header).unwrap() > 2 {
+                    header.clear();
+                }
+                let target = request_line.split(' ').nth(1).unwrap_or("").to_string();
+                let n = {
+                    let mut asked = served.lock().unwrap();
+                    asked.push(target);
+                    asked.len() - 1
+                };
+                let body = page(n, &served_base).to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        (base, asked)
+    }
+
+    /// A folder holding more copies of a message than one page of the lookup
+    /// lists them all: the lookup follows `@odata.nextLink`, so a copy on the
+    /// second page is found (PERSO-250).
+    #[tokio::test]
+    async fn a_message_id_lookup_follows_the_next_link() {
+        let (base, asked) = page_stub(|n, base| match n {
+            0 => serde_json::json!({
+                "value": [{ "id": "first" }],
+                "@odata.nextLink": format!("{base}/next?$skip=1"),
+            }),
+            _ => serde_json::json!({ "value": [{ "id": "second" }] }),
+        });
+        let url = reqwest::Url::parse(&format!("{base}/me/mailFolders/inbox/messages")).unwrap();
+        let ids = GraphClient::for_tests().lookup_ids(url).await.unwrap();
+        assert_eq!(ids, ["first", "second"]);
+        assert_eq!(
+            *asked.lock().unwrap(),
+            ["/me/mailFolders/inbox/messages", "/next?$skip=1"]
+        );
+    }
+
+    /// A next-link chain that does not end stops at the page bound and fails,
+    /// rather than answering with the copies read so far: a short list would
+    /// read as "the row's copy is gone" and settle a delete or a move that
+    /// never ran (PERSO-250).
+    #[tokio::test]
+    async fn a_message_id_lookup_stops_at_the_page_bound() {
+        let (base, asked) = page_stub(|n, base| {
+            serde_json::json!({
+                "value": [{ "id": format!("copy-{n}") }],
+                "@odata.nextLink": format!("{base}/next?$skip={}", n + 1),
+            })
+        });
+        let url = reqwest::Url::parse(&format!("{base}/me/messages")).unwrap();
+        let err = GraphClient::for_tests().lookup_ids(url).await.unwrap_err();
+        assert_eq!(asked.lock().unwrap().len(), MAX_ENUMERATION_PAGES);
+        assert!(
+            format!("{err:#}").contains(&format!("{MAX_ENUMERATION_PAGES} pages")),
+            "{err:#}"
+        );
     }
 }
