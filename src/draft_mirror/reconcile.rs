@@ -251,7 +251,7 @@ fn present_ids(account: &str) -> HashSet<String> {
 
 /// The `id:` of a draft's text by its lines alone: the first top-level `id:`
 /// line of the frontmatter, or of the whole text when no fence closes it.
-pub(super) fn scanned_id(text: &str) -> Option<String> {
+pub(crate) fn scanned_id(text: &str) -> Option<String> {
     let mut lines = text.lines();
     if lines.next().map(str::trim_end) != Some("---") {
         return None;

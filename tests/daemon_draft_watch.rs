@@ -2650,6 +2650,50 @@ async fn validating_an_account_names_each_file_that_does_not_parse() {
     );
 }
 
+/// The `id:` of a file that does not parse addresses it all the same: found by
+/// its `id:` line, it is refused with the line that stops it, and
+/// `draft.validate` reports it invalid, rather than "no match in the drafts
+/// index" for a draft sitting in the folder (PERSO-298).
+#[tokio::test]
+async fn the_id_line_of_an_unparseable_file_addresses_it_with_its_line() {
+    let sandbox = Sandbox::with_accounts(&["alpha"]);
+    let _daemon = sandbox.start_daemon().await;
+    let mut conn = subscribed(&sandbox).await;
+
+    sandbox.write_draft("alpha", "kaputt", &unparseable_document("d-broken"));
+    next_event_of_kind(&mut conn, KIND_DRAFT_INVALID).await;
+
+    let validation = call_ok(
+        &mut conn,
+        "draft.validate",
+        json!({"account": "alpha", "selector": "mp://alpha/drafts/d-broken"}),
+    )
+    .await;
+    let report = &validation["reports"][0];
+    assert_eq!(report["valid"], json!(false), "{validation}");
+    assert_eq!(report["id"], json!("d-broken"), "{validation}");
+    assert!(
+        report["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("line ")),
+        "the report names the line: {validation}"
+    );
+
+    let key = json!({"account": "alpha", "id": "d-broken"});
+    for method in ["draft.path", "draft.approve"] {
+        let error = call_err(&mut conn, method, key.clone()).await;
+        assert_eq!(
+            error.code,
+            ErrorCode::DraftInvalid.code(),
+            "{method} refuses the id by its own domain code: {error:?}"
+        );
+        assert!(
+            error.message.starts_with("line "),
+            "{method}'s refusal names the line that stops the file: {error:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn approving_a_draft_rewrites_only_its_status_line_and_publishes_the_change() {
     let sandbox = Sandbox::with_accounts(&["alpha"]);

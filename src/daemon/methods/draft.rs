@@ -1727,15 +1727,31 @@ fn with_own_selector(
 /// missed as an id nothing resolves to: every method that addresses one draft
 /// resolves through here, and the client that sent the stem is pointing at
 /// the very row whose reason it wants to show.
+///
+/// A key that is no such stem may be the draft's own `id:`, which a file that
+/// does not parse still carries as a line: read by its lines alone, as the
+/// conflict resolve finds an unparsed original (PERSO-395), it is refused the
+/// same way rather than answered "no match in the drafts index" for a draft
+/// sitting in the folder (PERSO-298).
 pub(super) fn resolve(account: &str, key: &str) -> Result<DraftRow, RpcError> {
     let (rows, _, skipped) = crate::store::drafts::index_dir(&crate::config::drafts_dir(account));
     if let Some(row) = rows.into_iter().find(|row| row.id == key) {
         return Ok(row);
     }
-    match skipped.iter().find(|skip| is_stem_of(&skip.path, key)) {
+    let by_stem = skipped.iter().find(|skip| is_stem_of(&skip.path, key));
+    match by_stem.or_else(|| skipped.iter().find(|skip| has_id_line(&skip.path, key))) {
         Some(skip) => Err(refuse_unparseable(account, key, &skip.path)),
         None => Err(not_found(account, key)),
     }
+}
+
+/// Whether the file at `path` carries `id` on its frontmatter's `id:` line,
+/// read as text, for a file whose YAML does not parse.
+fn has_id_line(path: &Path, id: &str) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| {
+        crate::draft_mirror::reconcile::scanned_id(&String::from_utf8_lossy(&bytes)).as_deref()
+            == Some(id)
+    })
 }
 
 /// `-32602` for an id nothing resolves to, worded as the command has always
