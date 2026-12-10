@@ -227,6 +227,21 @@ impl Selector {
         }
     }
 
+    /// `mp://<account>/<mailbox>/`, the part every selector of one mailbox
+    /// shares: [`Selector::listed_key`] completes it into the whole selector.
+    pub fn mailbox_prefix(account: &str, mailbox: &str) -> String {
+        format!("{SCHEME}{}/{}/", encode(account), encode(mailbox))
+    }
+
+    /// What follows [`Selector::mailbox_prefix`]: the encoded key, then
+    /// `/<uid>` when the selector names a copy.
+    pub fn listed_key(&self) -> String {
+        match self.uid {
+            Some(uid) => format!("{}/{uid}", encode(&self.key)),
+            None => encode(&self.key),
+        }
+    }
+
     /// The canonical selector of a received message row.
     ///
     /// The key is the Message-ID *without* its angle brackets (scope item 2):
@@ -650,6 +665,29 @@ mod tests {
             "a".repeat(300),
             "emoji \u{1F4E7} key".to_string(),
         ]
+    }
+
+    /// The mailbox prefix and the listed key join into the whole selector,
+    /// with and without a copy segment, over hostile accounts, mailboxes and
+    /// keys: the split a windowed list sends its rows in.
+    #[test]
+    fn list_window_prefix_and_key_join_into_the_selector() {
+        for key in hostile_keys() {
+            for (account, mailbox) in [("work", "INBOX"), ("a/b c", "Archive/2026 ü")] {
+                for uid in [None, Some(42)] {
+                    let mut selector = Selector::new(account, mailbox, &key);
+                    if let Some(uid) = uid {
+                        selector = selector.with_uid(uid);
+                    }
+                    let prefix = Selector::mailbox_prefix(account, mailbox);
+                    assert!(prefix.ends_with('/'));
+                    assert_eq!(
+                        format!("{prefix}{}", selector.listed_key()),
+                        selector.to_string()
+                    );
+                }
+            }
+        }
     }
 
     #[test]
