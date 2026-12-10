@@ -4227,3 +4227,10 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - Leaving Sent out of Graph's "newer than held" floor fixed the rebuilt store but silenced an account that holds nothing but Sent mail; gate the exclusion on whether the account has synced (a `sync_cursors` row) rather than on which mailbox a row is in. The `sync_window` test helper writes no `sync_cursors` row; use `sync_folder` with an identity for a synced baseline.
 - Moving a whole thread when one copy resolves its parent drags along every unrelated message the server grouped with it, and a reused Message-ID merges two conversations; move only the message's own copies and the replies whose `In-Reply-To` names it, walking down the chain.
 - Folder order matters twice: the reply can arrive before its parent in the same batch, so the parent's arrival gathers the stored replies that name it.
+
+## Timings on a shared host need a calibration, and a probe must wait for the effect it measures (2026-12-10)
+
+- Raw timings of unchanged desktop code moved by up to a factor of 2 between `pnpm perf` runs at load averages of 17 to 80. The harness runs a fixed workload beside every page load, and `pnpm perf:compare` scores a timing by its change relative to that workload. Counts, bytes, renders and DOM nodes need no correction and were identical across runs.
+- A probe that waits for quiet after an event scores a deferred or dropped effect as 0 ms. The change-event probe flips a row's `seen` flag in the fixture and ends at the frame where the row and the sidebar's unread count show it; a timeout fails the run.
+- Playwright's headless Chromium needs `--no-sandbox` on the home server, and `perf_event_paranoid=4` there blocks instruction counters, so CPU time comes from CDP `Performance.getMetrics`.
+- Under heavy load, UI tests in `clients/desktop` time out at the default 20 s; `pnpm vitest run --testTimeout=120000` separates a load timeout from a real failure.
