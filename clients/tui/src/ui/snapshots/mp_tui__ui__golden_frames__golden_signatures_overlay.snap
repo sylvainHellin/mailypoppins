@@ -5,37 +5,37 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
-04 |│ 󰚇 Inbox                              2 │ │  From: Planung Muller <planung@example.org>                               │
-05 |│ 󰏫 Drafts                             2 │ │  To: sylvain@example.org                                                  │
-06 |│ 󰑫 Sent                                 │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
-07 |│ 󰄼 Archive                              │ │  Date: 2026-07-28  [inbox]                                                │
-08 |│                                        │ │  Attach:  yes                                                            │
-09 |│                                        │ │                                                                           │
-10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-11 |
-12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
+04 |│ 󰚇 Inbox                              2 │ │ Einladung: Baustellenübergabe — 会 議  ✓                                    │
+05 |│ 󰏫 Drafts                             2 │ │                                                                           │
+06 |│ 󰑫 Sent                                 │ │ Planung Muller  planung@example.org                            2026-07-28 │
+07 |│ 󰄼 Archive                              │ │ to sylvain@example.org                                                    │
+08 |│                                        │ │                                                                           │
+09 |│                                        │ │  Einladung.ics 2.1 KB                                                  │
+10 |╰────────────────────────────────────────╯ │                                                                           │
+11 |                                           ├───────────────────────────────────────────────────────────────────────────┤
+12 |╭  Inbox  2 unread ────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
-14 |│ this week ──────────────────────────── │ │ Bauprojekt Ubergabe                                                       │
-15 |│▎ Planung Muller  Einla… 󰃭        Tue │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
-16 |│   Anna Weber      Re: S╭ Signatures ────────────────────────────────────────────────────────╮                        │
+14 |│ this week ──────────────────────────── │ │   󰃭 Invitation                                                            │
+15 |│▎ Planung Muller  Einla… 󰃭        Tue │ │   Bauprojekt Ubergabe                                                     │
+16 |│   Anna Weber      Re: S╭ Signatures ────────────────────────────────────────────────────────╮0:30:00+02:00           │
 17 |│ last week ─────────────│Default: work                                                       │                        │
 18 |│  scanner@exampl… Scan │  casual                                                            │                        │
-19 |│   TUM Newsletter  Woche│★ work                                                              │change (no Graph in     │
-20 |│   buchhaltung@ex… Rechn│  work-external                                                     │                        │
+19 |│   TUM Newsletter  Woche│★ work                                                              │                        │
+20 |│   buchhaltung@ex… Rechn│  work-external                                                     │Exchange (no Graph in   │
 21 |│                        │                                                                    │                        │
-22 |│                        │j/k nav  Enter default  e edit  n new  r rename  d delete  Esc close│────────────────────────╯
-23 |│                        ╰────────────────────────────────────────────────────────────────────╯
-24 |│                                        │ ╭ Body ─────────────────────────────────────────────────────────────────────╮
+22 |│                        │j/k nav  Enter default  e edit  n new  r rename  d delete  Esc close│                        │
+23 |│                        ╰────────────────────────────────────────────────────────────────────╯                        │
+24 |│                                        │ │ Hallo Sylvain,                                                            │
 25 |│                                        │ │                                                                           │
-26 |│                                        │ │ Hallo Sylvain,                                                            │
+26 |│                                        │ │ anbei der Plan für die Übergabe.                                          │
 27 |│                                        │ │                                                                           │
-28 |╰─────────────────────────────────── 1/5 ╯ │ anbei der Plan für die Übergabe.                                          │
+28 |╰─────────────────────────────────── 1/5 ╯ │ │ Bitte bis Freitag bestätigen.                                           │
 29 |                                           │                                                                           │
-30 |╭ Activity ──────────────────────────────╮ │ │ Bitte bis Freitag bestätigen.                                           │
+30 |╭ Activity ──────────────────────────────╮ │ Grüße                                                                     │
 31 |│                                        │ │                                                                           │
-32 |│ No activity yet                        │ │ Grüße                                                                     │
+32 |│ No activity yet                        │ │                                                                           │
 33 |│                                        │ │                                                                           │
 34 |│                                        │ │                                                                           │
 35 |│                                        │ │                                                                           │
@@ -45,13 +45,10 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 39 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@106..113 bold@115..118
-04 |bold@4..9 bold@39..40 bold@45..52
-05 |bold@45..50
-06 |bold@45..52
-07 |bold@45..52
-08 |bold@45..54
+04 |bold@4..9 bold@39..40 bold@45..78 bold@79..80 bold@81..83
+06 |bold@45..59
 12 |bold@3..10 bold@12..13
-14 |bold@45..64
-15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@45..51
+14 |bold@47..59
+15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@47..66
 18 |bold@4..19
 19 |bg:surface@26..32

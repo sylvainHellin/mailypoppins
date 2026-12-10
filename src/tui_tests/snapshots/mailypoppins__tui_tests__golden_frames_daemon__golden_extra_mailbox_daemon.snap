@@ -5,38 +5,38 @@ expression: frame
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
-04 |│ 󰚇 Inbox                              2 │ │  From: Planung Muller <planung@example.org>                               │
-05 |│ 󰏫 Drafts                             2 │ │  To: sylvain@example.org                                                  │
-06 |│ 󰑫 Sent                                 │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
-07 |│ 󰄼 Archive                              │ │  Date: 2026-07-28  [inbox]                                                │
-08 |│ 󰉇 Projekte                             │ │  Attach:  yes                                                            │
-09 |│                                        │ │                                                                           │
+04 |│ 󰚇 Inbox                              2 │ │ Einladung: Baustellenübergabe — 会 議  ✓                                    │
+05 |│ 󰏫 Drafts                             2 │ │                                                                           │
+06 |│ 󰑫 Sent                                 │ │ Planung Muller  planung@example.org                            2026-07-28 │
+07 |│ 󰄼 Archive                              │ │ to sylvain@example.org                                                    │
+08 |│ 󰉇 Projekte                             │ │                                                                           │
+09 |│                                        │ │  Einladung.ics 2.1 KB                                                  │
 10 |│                                        │ │                                                                           │
-11 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-12 |
-13 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
-14 |│                                        │ │                                                                           │
-15 |│ this week ──────────────────────────── │ │ Bauprojekt Ubergabe                                                       │
-16 |│▎ Planung Muller  Einla… 󰃭        Tue │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
-17 |│   Anna Weber      Re: Statu…       Mon │ │ Where: Raum 2.14, Arcisstrasse                                            │
-18 |│ last week ──────────────────────────── │ │ Organizer: planung@example.org                                            │
-19 |│  scanner@exampl… Scan 20…        Sun │ │ Your RSVP: No response yet                                                │
-20 |│   TUM Newsletter  Wochenrüc…    24 Jul │ │ RSVP is emailed to the organizer; not synced to Exchange (no Graph in     │
-21 |│   buchhaltung@ex… Rechnun…     21 Jul │ │ v1). Press V to respond.                                                  │
+11 |╰────────────────────────────────────────╯ ├───────────────────────────────────────────────────────────────────────────┤
+12 |                                           │                                                                           │
+13 |╭  Inbox  2 unread ────────────────────╮ │                                                                           │
+14 |│                                        │ │   󰃭 Invitation                                                            │
+15 |│ this week ──────────────────────────── │ │   Bauprojekt Ubergabe                                                     │
+16 |│▎ Planung Muller  Einla… 󰃭        Tue │ │   When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00           │
+17 |│   Anna Weber      Re: Statu…       Mon │ │   Where: Raum 2.14, Arcisstrasse                                          │
+18 |│ last week ──────────────────────────── │ │   Organizer: planung@example.org                                          │
+19 |│  scanner@exampl… Scan 20…        Sun │ │   Your RSVP: No response yet                                              │
+20 |│   TUM Newsletter  Wochenrüc…    24 Jul │ │   RSVP is emailed to the organizer; not synced to Exchange (no Graph in   │
+21 |│   buchhaltung@ex… Rechnun…     21 Jul │ │   v1). Press V to respond.                                                │
 22 |│                                        │ │                                                                           │
-23 |│                                        │ ╰───────────────────────────────────────────────────────────────────────────╯
-24 |│                                        │
-25 |│                                        │ ╭ Body ─────────────────────────────────────────────────────────────────────╮
-26 |│                                        │ │                                                                           │
-27 |│                                        │ │ Hallo Sylvain,                                                            │
-28 |╰─────────────────────────────────── 1/5 ╯ │                                                                           │
-29 |                                           │ anbei der Plan für die Übergabe.                                          │
-30 |╭ Activity ──────────────────────────────╮ │                                                                           │
-31 |│                                        │ │ │ Bitte bis Freitag bestätigen.                                           │
+23 |│                                        │ │                                                                           │
+24 |│                                        │ │ Hallo Sylvain,                                                            │
+25 |│                                        │ │                                                                           │
+26 |│                                        │ │ anbei der Plan für die Übergabe.                                          │
+27 |│                                        │ │                                                                           │
+28 |╰─────────────────────────────────── 1/5 ╯ │ │ Bitte bis Freitag bestätigen.                                           │
+29 |                                           │                                                                           │
+30 |╭ Activity ──────────────────────────────╮ │ Grüße                                                                     │
+31 |│                                        │ │                                                                           │
 32 |│ No activity yet                        │ │                                                                           │
-33 |│                                        │ │ Grüße                                                                     │
+33 |│                                        │ │                                                                           │
 34 |│                                        │ │                                                                           │
 35 |│                                        │ │                                                                           │
 36 |│                                        │ │                                                                           │
@@ -45,15 +45,13 @@ expression: frame
 39 |  MAIL   󰚇 Inbox   1/5      j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@106..113 bold@115..118
-04 |bold@4..9 bold@39..40 bold@45..52
-05 |bold@45..50
-06 |bold@45..52
-07 |bold@45..52
-08 |bold@45..54
+04 |bold@4..9 bold@39..40 bold@45..78 bold@79..80 bold@81..83
+06 |bold@45..59
 13 |bold@3..10 bold@12..13
-15 |bold@45..64
-16 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@45..51
-17 |bold@45..52
-18 |bold@45..56
-19 |bold@4..19 bold@45..56
+14 |bold@47..59
+15 |bold@47..66
+16 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@47..53
+17 |bold@47..54
+18 |bold@47..58
+19 |bold@4..19 bold@47..58
 39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

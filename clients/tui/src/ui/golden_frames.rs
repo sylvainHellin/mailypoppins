@@ -564,6 +564,14 @@ pub fn mail_fixture() -> App {
     // card is memoised for the selected row (#0038 item 6), and a fixture
     // with no store primes that memo the way it primes the body.
     app.prime_preview_invite(invite_frontmatter());
+    // The attachment chips name the parts `message.attachments` lists; the
+    // fixture primes that memo too.
+    app.prime_preview_attachments(vec![mp_protocol::attachment::MessageAttachment {
+        part: 1,
+        name: "Einladung.ics".to_string(),
+        size: 2_150,
+        inline: false,
+    }]);
     app
 }
 

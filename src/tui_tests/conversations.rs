@@ -1006,7 +1006,7 @@ fn a_message_members_headers_print_its_to() {
     assert_eq!(fx.app.selected_email().map(|e| e.to.as_str()), Some(""));
     fx.forget();
     let frame = frame_snapshot(&mut fx.app, WIDTH, HEIGHT);
-    assert!(frame.contains("To: Alice Martin"), "the To line:\n{frame}");
+    assert!(frame.contains("to Alice Martin"), "the To line:\n{frame}");
     assert_eq!(
         fx.rows_of("message.get"),
         [fx.ids.first_reply],

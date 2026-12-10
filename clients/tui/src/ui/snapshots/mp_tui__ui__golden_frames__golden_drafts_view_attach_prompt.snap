@@ -5,17 +5,17 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
-04 |│ 󰚇 Inbox                              2 │ │  From:                                                                    │
-05 |│ 󰏫 Drafts                             2 │ │  To: anna.weber@example.com                                               │
-06 |│ 󰑫 Sent                                 │ │  Subj: Re: Statusbericht KW31                                             │
-07 |│ 󰄼 Archive                              │ │  Date: 2026-07-29  [draft]                                                │
+04 |│ 󰚇 Inbox                              2 │ │ Re: Statusbericht KW31                                                    │
+05 |│ 󰏫 Drafts                             2 │ │                                                                           │
+06 |│ 󰑫 Sent                                 │ │                                                      draft  ·  2026-07-29 │
+07 |│ 󰄼 Archive                              │ │ to anna.weber@example.com                                                 │
 08 |│                                        │ │                                                                           │
-09 |│                                        │ │                                                                           │
-10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-11 |
-12 |╭  Drafts  ────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
+09 |│                                        │ ├───────────────────────────────────────────────────────────────────────────┤
+10 |╰────────────────────────────────────────╯ │                                                                           │
+11 |                                           │                                                                           │
+12 |╭  Drafts  ────────────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
 14 |│ attach: ~/Documents/report.pdf█        │ │                                                                           │
 15 |│                   2026-07…  Yesterday │ │                                                                           │
@@ -45,10 +45,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 39 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@106..113 bold@115..118
-04 |bold@39..40 bold@45..52
-05 |bold@4..10 bold@45..50
-06 |bold@45..52
-07 |bold@45..52
+04 |bold@39..40 bold@45..67
+05 |bold@4..10
 12 |bold@3..11
 15 |fg:error@20..28 fg:error@29..30
 16 |bg:surface@1..41

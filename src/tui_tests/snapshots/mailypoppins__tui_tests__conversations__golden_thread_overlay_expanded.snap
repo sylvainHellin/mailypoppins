@@ -5,19 +5,19 @@ expression: frame
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                     󰀒 alice  alice@example.com
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
-04 |│ 󰚇 Inbox                                │ │  From: Alice Martin                                                       │
-05 |│ 󰏫 Drafts                               │ │  To: Alice Martin                                                         │
-06 |│ 󰑫 Sent                                 │ │  Subj: Re: Frage zum Bericht                                              │
-07 |│ 󰄼 Archive                              │ │  Date: 2024-01-04  [sent]                                                 │
+04 |│ 󰚇 Inbox                                │ │ Re: Frage zum Bericht                                                     │
+05 |│ 󰏫 Drafts                               │ │                                                                           │
+06 |│ 󰑫 Sent                                 │ │ Alice Martin                                          sent  ·  2024-01-04 │
+07 |│ 󰄼 Archive                              │ │ to Alice Martin                                                           │
 08 |│                                        │ │                                                                           │
-09 |│                                        │ │                                                                           │
-10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-11 |
-12 |╭  Inbox  ─────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
+09 |│                                        │ ├───────────────────────────────────────────────────────────────────────────┤
+10 |╰────────────────────────────────────────╯ │                                                                           │
+11 |                                           │ Text von Re: Frage zum Bericht (<second-reply@example.com>)               │
+12 |╭  Inbox  ─────────────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
-14 |│ older ──────────────────────────────── │ │ Text von Re: Frage zum Bericht (<second-reply@example.com>)               │
+14 |│ older ──────────────────────────────── │ │                                                                           │
 15 |│  Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ │                                                                           │
 16 |│     ├ Draft       Dr╭ Conversation (4): Re: Frage zum Bericht ─────────────────────────────────╮                     │
 17 |│▎    ├ Me          Se│   2024-01-01  Ivana Petrova  [inbox]                                    │                     │
@@ -45,10 +45,8 @@ expression: frame
 39 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@95..100
-04 |bold@4..9 bold@45..52
-05 |bold@45..50
-06 |bold@45..52
-07 |bold@45..52
+04 |bold@4..9 bold@45..66
+06 |bold@45..57
 12 |bold@3..10
 15 |bold@4..17
 17 |bg:surface@1..22 bold@26..61

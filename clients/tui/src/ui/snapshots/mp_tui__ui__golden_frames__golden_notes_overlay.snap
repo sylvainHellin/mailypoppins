@@ -5,37 +5,37 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
-04 |│ 󰚇 Inbox                              2 │ │  From: Planung Muller <planung@example.org>                               │
-05 |│ 󰏫 Drafts                             2 │ │  To: sylvain@example.org                                                  │
-06 |│ 󰑫 Sent                                 │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
-07 |│ 󰄼 Archive                              │ │  Date: 2026-07-28  [inbox]                                                │
-08 |│                                        │ │  Attach:  yes                                                            │
-09 |│                                        │ │                                                                           │
-10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-11 |
-12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
+04 |│ 󰚇 Inbox                              2 │ │ Einladung: Baustellenübergabe — 会 議  ✓                                    │
+05 |│ 󰏫 Drafts                             2 │ │                                                                           │
+06 |│ 󰑫 Sent                                 │ │ Planung Muller  planung@example.org                            2026-07-28 │
+07 |│ 󰄼 Archive                              │ │ to sylvain@example.org                                                    │
+08 |│                                        │ │                                                                           │
+09 |│                                        │ │  Einladung.ics 2.1 KB                                                  │
+10 |╰────────────────────────────────────────╯ │                                                                           │
+11 |                                           ├───────────────────────────────────────────────────────────────────────────┤
+12 |╭  Inbox  2 unread ────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
 14 |│ this week ╭──────────────────────────────────────────────────────────────────────────────────────────────╮           │
 15 |│▎ Planung │Notes for the agent                                                                  esc close│           │
 16 |│   Anna Web│ work  New email  ·  Ask Anna for the slides of Thursday                                     │           │
 17 |│ last week │ work  Subject of m3@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
 18 |│  scanner@│ work  Subject of m2@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
-19 |│   TUM News│ work  Subject of m1@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │aph in     │
-20 |│   buchhalt│                                                                                              │           │
+19 |│   TUM News│ work  Subject of m1@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
+20 |│   buchhalt│                                                                                              │Graph in   │
 21 |│           │From Stefan Fuchs <s.fuchs@example.org>                                                       │           │
-22 |│           │Reply: Yes for Tuesday, ask for the agenda                                                    │───────────╯
-23 |│           │Result: Drafted a reply: mp://work/drafts/d-tuesday                                           │
-24 |│           │                                                                                              │───────────╮
+22 |│           │Reply: Yes for Tuesday, ask for the agenda                                                    │           │
+23 |│           │Result: Drafted a reply: mp://work/drafts/d-tuesday                                           │           │
+24 |│           │                                                                                              │           │
 25 |│           │j/k nav  Enter open  a new  e edit  d drop  D clear done  y copy  x send 2 to agent  Esc close│           │
 26 |│           ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
 27 |│                                        │ │                                                                           │
-28 |╰─────────────────────────────────── 1/5 ╯ │ anbei der Plan für die Übergabe.                                          │
+28 |╰─────────────────────────────────── 1/5 ╯ │ │ Bitte bis Freitag bestätigen.                                           │
 29 |                                           │                                                                           │
-30 |╭ Activity ──────────────────────────────╮ │ │ Bitte bis Freitag bestätigen.                                           │
+30 |╭ Activity ──────────────────────────────╮ │ Grüße                                                                     │
 31 |│                                        │ │                                                                           │
-32 |│ No activity yet                        │ │ Grüße                                                                     │
+32 |│ No activity yet                        │ │                                                                           │
 33 |│                                        │ │                                                                           │
 34 |│                                        │ │                                                                           │
 35 |│                                        │ │                                                                           │
@@ -45,11 +45,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 39 |  NOTES   󰚇 Inbox   1/5                                  j/k Navigate  Enter Open  x Send to agent  Esc / q Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@106..113 bold@115..118
-04 |bold@4..9 bold@39..40 bold@45..52
-05 |bold@45..50
-06 |bold@45..52
-07 |bold@45..52
-08 |bold@45..54
+04 |bold@4..9 bold@39..40 bold@45..78 bold@79..80 bold@81..83
+06 |bold@45..59
 12 |bold@3..10 bold@12..13
 15 |bg:surface@1..4 bg:surface+bold@4..12 bold@13..32 bold@97..107
 18 |bold@4..12 bg:surface@15..93

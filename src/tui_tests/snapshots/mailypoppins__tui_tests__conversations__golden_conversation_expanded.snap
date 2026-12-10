@@ -5,21 +5,21 @@ expression: frame
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                     󰀒 alice  alice@example.com
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
-04 |│ 󰚇 Inbox                                │ │  From: alice@example.com                                                  │
-05 |│ 󰏫 Drafts                               │ │  To: ivana@example.com                                                    │
-06 |│ 󰑫 Sent                                 │ │  Subj: Re: Frage zum Bericht                                              │
-07 |│ 󰄼 Archive                              │ │  Date: 2024-01-05  [draft]                                                │
+04 |│ 󰚇 Inbox                                │ │ Re: Frage zum Bericht                                                     │
+05 |│ 󰏫 Drafts                               │ │                                                                           │
+06 |│ 󰑫 Sent                                 │ │ alice@example.com                                    draft  ·  2024-01-05 │
+07 |│ 󰄼 Archive                              │ │ to ivana@example.com                                                      │
 08 |│                                        │ │                                                                           │
-09 |│                                        │ │                                                                           │
-10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-11 |
-12 |╭  Inbox  ─────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
-13 |│                                        │ │                                                                           │
-14 |│ older ──────────────────────────────── │ │ Hallo Ivana,                                                              │
+09 |│                                        │ ├───────────────────────────────────────────────────────────────────────────┤
+10 |╰────────────────────────────────────────╯ │                                                                           │
+11 |                                           │ Hallo Ivana,                                                              │
+12 |╭  Inbox  ─────────────────────────────╮ │                                                                           │
+13 |│                                        │ │ der Bericht folgt morgen.                                                 │
+14 |│ older ──────────────────────────────── │ │                                                                           │
 15 |│  Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ │                                                                           │
-16 |│▎    ├ Draft       Drafts      5 Jan 24 │ │ der Bericht folgt morgen.                                                 │
+16 |│▎    ├ Draft       Drafts      5 Jan 24 │ │                                                                           │
 17 |│     ├ Me          Sent        4 Jan 24 │ │                                                                           │
 18 |│    ├ Ivana Petr… Inbox       3 Jan 24 │ │                                                                           │
 19 |│     ├ Me          Sent        2 Jan 24 │ │                                                                           │
@@ -45,10 +45,8 @@ expression: frame
 39 |  MAIL   󰚇 Inbox   2/7      j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@95..100
-04 |bold@4..9 bold@45..52
-05 |bold@45..50
-06 |bold@45..52
-07 |bold@45..52
+04 |bold@4..9 bold@45..66
+06 |bold@45..62
 12 |bold@3..10
 15 |bold@4..17
 16 |bg:surface@1..41

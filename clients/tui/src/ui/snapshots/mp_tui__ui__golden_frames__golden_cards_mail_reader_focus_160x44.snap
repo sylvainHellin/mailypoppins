@@ -5,36 +5,36 @@ expression: "cards_frame_snapshot(&mut mail_view_reader_focus_app(), w, h)"
 == text 160x44 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                        󰀒 fixture  2 
 01 |
-02 |╭ Mail ────────────────────────────────────────────────╮ ╭ Headers ────────────────────────────────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ────────────────────────────────────────────────╮ ╭  message  ────────────────────────────────────────────────────────────────────────────────────────╮
 03 |│                                                      │ │                                                                                                     │
-04 |│ 󰚇 Inbox                                            2 │ │  From: Planung Muller <planung@example.org>                                                         │
-05 |│ 󰏫 Drafts                                           2 │ │  To: sylvain@example.org                                                                            │
-06 |│ 󰑫 Sent                                               │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                                                       │
-07 |│ 󰄼 Archive                                            │ │  Date: 2026-07-28  [inbox]                                                                          │
-08 |│                                                      │ │  Attach:  yes                                                                                      │
-09 |│                                                      │ │                                                                                                     │
-10 |╰──────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────╯
-11 |
-12 |╭ Inbox · 2 unread ────────────────────────────────────╮ ╭ 󰃭 Invitation ───────────────────────────────────────────────────────────────────────────────────────╮
+04 |│ 󰚇 Inbox                                            2 │ │ Einladung: Baustellenübergabe — 会 議  ✓                                                              │
+05 |│ 󰏫 Drafts                                           2 │ │                                                                                                     │
+06 |│ 󰑫 Sent                                               │ │ Planung Muller  planung@example.org                                                      2026-07-28 │
+07 |│ 󰄼 Archive                                            │ │ to sylvain@example.org                                                                              │
+08 |│                                                      │ │                                                                                                     │
+09 |│                                                      │ │  Einladung.ics 2.1 KB                                                                            │
+10 |╰──────────────────────────────────────────────────────╯ │                                                                                                     │
+11 |                                                         ├─────────────────────────────────────────────────────────────────────────────────────────────────────┤
+12 |╭ Inbox · 2 unread ────────────────────────────────────╮ │                                                                                                     │
 13 |│                                                      │ │                                                                                                     │
-14 |│ this week ────────────────────────────────────────── │ │ Bauprojekt Ubergabe                                                                                 │
-15 |│  Planung Muller     Einladung: Baust… 󰃭        Tue │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00                                       │
-16 |│   Anna Weber         Re: Statusbericht KW…       Mon │ │ Where: Raum 2.14, Arcisstrasse                                                                      │
-17 |│ last week ────────────────────────────────────────── │ │ Organizer: planung@example.org                                                                      │
-18 |│  scanner@example.n… Scan 2026-07-26 (3…        Sun │ │ Your RSVP: No response yet                                                                          │
-19 |│   TUM Newsletter     Wochenrückblick: seh…    24 Jul │ │ RSVP is emailed to the organizer; not synced to Exchange (no Graph in v1). Press V to respond.      │
-20 |│   buchhaltung@examp… Rechnung 2026-0714      21 Jul │ │                                                                                                     │
-21 |│                                                      │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────╯
-22 |│                                                      │
-23 |│                                                      │ ╭  Body  ───────────────────────────────────────────────────────────────────────────────────────────╮
-24 |│                                                      │ │                                                                                                     │
-25 |│                                                      │ │ Hallo Sylvain,                                                                                      │
-26 |│                                                      │ │                                                                                                     │
-27 |│                                                      │ │ anbei der Plan für die Übergabe.                                                                    │
-28 |│                                                      │ │                                                                                                     │
-29 |│                                                      │ │ │ Bitte bis Freitag bestätigen.                                                                     │
-30 |│                                                      │ │                                                                                                     │
-31 |│                                                      │ │ Grüße                                                                                               │
+14 |│ this week ────────────────────────────────────────── │ │   󰃭 Invitation                                                                                      │
+15 |│  Planung Muller     Einladung: Baust… 󰃭        Tue │ │   Bauprojekt Ubergabe                                                                               │
+16 |│   Anna Weber         Re: Statusbericht KW…       Mon │ │   When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00                                     │
+17 |│ last week ────────────────────────────────────────── │ │   Where: Raum 2.14, Arcisstrasse                                                                    │
+18 |│  scanner@example.n… Scan 2026-07-26 (3…        Sun │ │   Organizer: planung@example.org                                                                    │
+19 |│   TUM Newsletter     Wochenrückblick: seh…    24 Jul │ │   Your RSVP: No response yet                                                                        │
+20 |│   buchhaltung@examp… Rechnung 2026-0714      21 Jul │ │   RSVP is emailed to the organizer; not synced to Exchange (no Graph in v1). Press                  │
+21 |│                                                      │ │   V to respond.                                                                                     │
+22 |│                                                      │ │                                                                                                     │
+23 |│                                                      │ │                                                                                                     │
+24 |│                                                      │ │ Hallo Sylvain,                                                                                      │
+25 |│                                                      │ │                                                                                                     │
+26 |│                                                      │ │ anbei der Plan für die Übergabe.                                                                    │
+27 |│                                                      │ │                                                                                                     │
+28 |│                                                      │ │ │ Bitte bis Freitag bestätigen.                                                                     │
+29 |│                                                      │ │                                                                                                     │
+30 |│                                                      │ │ Grüße                                                                                               │
+31 |│                                                      │ │                                                                                                     │
 32 |╰───────────────────────────────────────────────── 1/5 ╯ │                                                                                                     │
 33 |                                                         │                                                                                                     │
 34 |╭ Activity ────────────────────────────────────────────╮ │                                                                                                     │
@@ -49,47 +49,46 @@ expression: "cards_frame_snapshot(&mut mail_view_reader_focus_app(), w, h)"
 43 |  BODY   󰚇 Inbox   1/5                j/k Scroll line by line  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive  d Delete  Esc Back  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@146..153 bold@155..158
-04 |bold@4..9 bold@53..54 bold@59..66
-05 |bold@59..64
-06 |bold@59..66
-07 |bold@59..66
-08 |bold@59..68
+02 |bold@60..69
+04 |bold@4..9 bold@53..54 bold@59..92 bold@93..94 bold@95..97
+06 |bold@59..73
 12 |bold@10..11
-14 |bold@59..78
-15 |bold@4..18 bold@59..65
-16 |bold@59..66
-17 |bold@59..70
-18 |bold@4..22 bold@59..70
-23 |bold@60..66
+14 |bold@61..73
+15 |bold@4..18 bold@61..80
+16 |bold@61..67
+17 |bold@61..68
+18 |bold@4..22 bold@61..72
+19 |bold@61..72
 43 |bold@2..8 bold@44..47 bold@69..74 bold@86..91 bold@98..99 bold@108..109 bold@117..118 bold@128..129 bold@138..141 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..56 fg:border+bg:bg@57..59 fg:text_muted+bg:bg@59..66 fg:border+bg:bg@66..160
-03 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-04 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-05 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-06 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-07 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-08 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-09 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-10 |fg:border+bg:bg@0..56 fg:border+bg:bg@57..160
-12 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..7 fg:text_faint+bg:bg@7..10 fg:unread+bg:bg@10..11 fg:text_muted+bg:bg@11..18 fg:border+bg:bg@18..56 fg:border+bg:bg@57..59 fg:text_muted+bg:bg@59..71 fg:border+bg:bg@71..160
-13 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-14 |fg:border+bg:bg@0..1 fg:border+bg:bg@12..54 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-15 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-16 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-17 |fg:border+bg:bg@0..1 fg:border+bg:bg@12..54 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-18 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-19 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-20 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-21 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..160
-22 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56
-23 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..60 fg:bg+bg:border_focused@60..66 fg:border_focused+bg:bg@66..160
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..56 fg:border_focused+bg:bg@57..60 fg:bg+bg:border_focused@60..69 fg:border_focused+bg:bg@69..160
+03 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+04 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+05 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+06 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+07 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+08 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+09 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+10 |fg:border+bg:bg@0..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+11 |fg:border_focused+bg:bg@57..160
+12 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..7 fg:text_faint+bg:bg@7..10 fg:unread+bg:bg@10..11 fg:text_muted+bg:bg@11..18 fg:border+bg:bg@18..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+13 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+14 |fg:border+bg:bg@0..1 fg:border+bg:bg@12..54 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+15 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+16 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+17 |fg:border+bg:bg@0..1 fg:border+bg:bg@12..54 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+18 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+19 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+20 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+21 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+22 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
+23 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
 24 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
 25 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
 26 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
 27 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
-28 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
-29 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:accent+bg:bg@59..60 fg:border_focused+bg:bg@159..160
+28 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:accent+bg:bg@59..60 fg:border_focused+bg:bg@159..160
+29 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
 30 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
 31 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160
 32 |fg:border+bg:bg@0..51 fg:text_faint+bg:bg@51..54 fg:border+bg:bg@54..56 fg:border_focused+bg:bg@57..58 fg:border_focused+bg:bg@159..160

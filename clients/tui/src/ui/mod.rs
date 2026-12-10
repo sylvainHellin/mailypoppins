@@ -106,14 +106,16 @@ pub fn list_rows_built() -> usize {
 /// selected message only (#0038 scope item 5). Its read is sent here and
 /// lands on a later step, so neither this nor the draw waits on a body, and
 /// an answer for a row the cursor has left is dropped (T1). An unchanged
-/// selection costs a key comparison. The note and the invite behind the
-/// event card are memoised beside it (#0038 scope item 6); the invite costs
-/// nothing for a message that is not one.
+/// selection costs a key comparison. The note, the invite behind the event
+/// card (#0038 scope item 6) and the attachments behind the chips are
+/// memoised beside it; the invite and the attachments cost nothing for a
+/// message without them.
 pub fn prepare(app: &mut App) {
     app.take_preview_answers();
     app.refresh_preview_body();
     app.refresh_preview_note();
     app.refresh_preview_invite();
+    app.refresh_preview_attachments();
 }
 
 /// Render the entire UI from the current app state. It reads nothing from
@@ -176,8 +178,6 @@ pub fn view(app: &mut App, frame: &mut Frame) {
             // Frame and padding rows, one per mailbox, one spare, plus whatever the
             // #0071 sync-failure block needs when there is a failure to show,
             // capped so the email list keeps most of the column.
-            // The headers pane on the right is sized from the same number,
-            // which is what keeps the two panes aligned.
             let sidebar_height = sidebar_height(app, left_col.height, 1);
             let left = split_left_column(app, left_col, sidebar_height);
 
@@ -187,13 +187,9 @@ pub fn view(app: &mut App, frame: &mut Frame) {
                 sidebar::render_activity_log(app, frame, activity);
             }
 
-            let right_panels = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(sidebar_height), Constraint::Min(0)])
-                .spacing(1)
-                .split(right_col);
-            headers::render_headers(app, frame, right_panels[0]);
-            preview::render_body(app, frame, right_panels[1]);
+            // One reader card fills the right column (PERSO-429): the
+            // header section on top, the body under its rule.
+            preview::render_reader(app, frame, right_col);
         } else {
             // Off Mail the mailbox sidebar carries nothing the view can act on,
             // and it used to sit above a blank left-middle slot (#TKT-0048).
@@ -248,8 +244,7 @@ fn render_zoomed_pane(
     use super::app::Focus;
     match pane {
         Focus::Sidebar => sidebar::render_sidebar(app, frame, area),
-        Focus::Headers => headers::render_headers(app, frame, area),
-        Focus::Preview => preview::render_body(app, frame, area),
+        Focus::Headers | Focus::Preview => preview::render_reader(app, frame, area),
         // `Focus::Search` is folded into `List` by `App::zoom_target`, and
         // `ComposeWizard` never zooms; both are unreachable here.
         Focus::List | Focus::Search | Focus::ComposeWizard => {
@@ -573,13 +568,13 @@ mod tests {
         let mut app = gf::mail_fixture();
         let wide = render_buffer(&mut app, 80, 24);
         let wide_text: String = (0..24).map(|y| row_text(&wide, y)).collect();
-        assert!(wide_text.contains(" Headers "), "80 columns: full split");
+        assert!(wide_text.contains(" message "), "80 columns: full split");
 
         let mut app = gf::mail_fixture();
         let medium = render_buffer(&mut app, 79, 24);
         let medium_text: String = (0..24).map(|y| row_text(&medium, y)).collect();
         assert!(
-            !medium_text.contains(" Headers "),
+            !medium_text.contains(" message "),
             "79 columns: no right column"
         );
         assert!(medium_text.contains(" Mail "), "79 columns: sidebar kept");

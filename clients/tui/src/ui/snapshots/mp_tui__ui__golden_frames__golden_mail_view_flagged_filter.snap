@@ -5,21 +5,21 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
-04 |│ 󰚇 Inbox                              2 │ │  From: Anna Weber <anna.weber@example.com>                                │
-05 |│ 󰏫 Drafts                             2 │ │  To: sylvain@example.org                                                  │
-06 |│ 󰑫 Sent                                 │ │  Subj: Re: Statusbericht KW31                                             │
-07 |│ 󰄼 Archive                              │ │  Date: 2026-07-27  [inbox]                                                │
+04 |│ 󰚇 Inbox                              2 │ │ Re: Statusbericht KW31                                                    │
+05 |│ 󰏫 Drafts                             2 │ │                                                                           │
+06 |│ 󰑫 Sent                                 │ │ Anna Weber  anna.weber@example.com                             2026-07-27 │
+07 |│ 󰄼 Archive                              │ │ to sylvain@example.org                                                    │
 08 |│                                        │ │                                                                           │
-09 |│                                        │ │                                                                           │
-10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-11 |
-12 |╭  Inbox (flagged)  2 unread ──────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
-13 |│                                        │ │                                                                           │
-14 |│ this week ──────────────────────────── │ │ Danke, sieht gut aus.                                                     │
+09 |│                                        │ ├───────────────────────────────────────────────────────────────────────────┤
+10 |╰────────────────────────────────────────╯ │                                                                           │
+11 |                                           │ Danke, sieht gut aus.                                                     │
+12 |╭  Inbox (flagged)  2 unread ──────────╮ │                                                                           │
+13 |│                                        │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
+14 |│ this week ──────────────────────────── │ │                                                                           │
 15 |│▎  Anna Weber      Re: Sta…        Mon │ │                                                                           │
-16 |│ last week ──────────────────────────── │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
+16 |│ last week ──────────────────────────── │ │                                                                           │
 17 |│   TUM Newsletter  Wochenr…     24 Jul │ │                                                                           │
 18 |│                                        │ │                                                                           │
 19 |│                                        │ │                                                                           │
@@ -45,11 +45,9 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 39 |  MAIL   󰚇 Inbox   1/2      j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@106..113 bold@115..118
-04 |bold@4..9 bold@39..40 bold@45..52
-05 |bold@45..50
-06 |bold@45..52
-07 |bold@45..52
+04 |bold@4..9 bold@39..40 bold@45..67
+06 |bold@45..55
 12 |bold@3..20 bold@22..23
+13 |bg:surface+fg:selection@73..79
 15 |bg:surface@1..41
-16 |bg:surface+fg:selection@73..79
 39 |bold@2..8 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113

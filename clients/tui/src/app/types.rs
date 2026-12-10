@@ -921,6 +921,41 @@ impl PreviewInvite {
     }
 }
 
+/// One-slot memo of the attachments the reader's chips name (PERSO-429).
+///
+/// The sibling of [`PreviewInvite`], keyed and refreshed the same way: the
+/// row carries only `has_attachments`, so the names and sizes are read with
+/// one `message.attachments` for the message under the cursor, and only for
+/// one that has any. `None` in the slot is a list not known (no daemon, or a
+/// failed read), which the reader shows as one chip without a name.
+#[derive(Debug, Default, Clone)]
+pub struct PreviewAttachments {
+    key: Option<BodyKey>,
+    attachments: Option<Vec<mp_protocol::attachment::MessageAttachment>>,
+}
+
+impl PreviewAttachments {
+    /// The memoised list, `None` when it is not known.
+    pub fn attachments(&self) -> Option<&[mp_protocol::attachment::MessageAttachment]> {
+        self.attachments.as_deref()
+    }
+
+    /// True when the memo already answers for `key`.
+    pub(crate) fn holds(&self, key: &Option<BodyKey>) -> bool {
+        &self.key == key
+    }
+
+    /// Park `attachments` as the list for `key`.
+    pub(crate) fn fill(
+        &mut self,
+        key: Option<BodyKey>,
+        attachments: Option<Vec<mp_protocol::attachment::MessageAttachment>>,
+    ) {
+        self.key = key;
+        self.attachments = attachments;
+    }
+}
+
 /// The short name a row and the header pane show for a `From`: its display
 /// name unquoted and unescaped (`"Doe, Jane" <j@x>` shows `Doe, Jane`), else
 /// its address, read off the mailbox the daemon matches a block on

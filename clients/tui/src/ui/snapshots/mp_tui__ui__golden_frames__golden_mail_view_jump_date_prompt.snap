@@ -5,33 +5,33 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
-04 |│ 󰚇 Inbox                              2 │ │  From: Planung Muller <planung@example.org>                               │
-05 |│ 󰏫 Drafts                             2 │ │  To: sylvain@example.org                                                  │
-06 |│ 󰑫 Sent                                 │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
-07 |│ 󰄼 Archive                              │ │  Date: 2026-07-28  [inbox]                                                │
-08 |│                                        │ │  Attach:  yes                                                            │
-09 |│                                        │ │                                                                           │
-10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
-11 |
-12 |╭  Inbox  2 unread ────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
+04 |│ 󰚇 Inbox                              2 │ │ Einladung: Baustellenübergabe — 会 議  ✓                                    │
+05 |│ 󰏫 Drafts                             2 │ │                                                                           │
+06 |│ 󰑫 Sent                                 │ │ Planung Muller  planung@example.org                            2026-07-28 │
+07 |│ 󰄼 Archive                              │ │ to sylvain@example.org                                                    │
+08 |│                                        │ │                                                                           │
+09 |│                                        │ │  Einladung.ics 2.1 KB                                                  │
+10 |╰────────────────────────────────────────╯ │                                                                           │
+11 |                                           ├───────────────────────────────────────────────────────────────────────────┤
+12 |╭  Inbox  2 unread ────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
-14 |│ date: last week█                       │ │ Bauprojekt Ubergabe                                                       │
-15 |│ this week ──────────────────────────── │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
-16 |│▎ Planung Muller  Einla… 󰃭        Tue │ │ Where: Raum 2.14, Arcisstrasse                                            │
-17 |│   Anna Weber      Re: Statu…       Mon │ │ Organizer: planung@example.org                                            │
-18 |│ last week ──────────────────────────── │ │ Your RSVP: No response yet                                                │
-19 |│  scanner@exampl… Scan 20…        Sun │ │ RSVP is emailed to the organizer; not synced to Exchange (no Graph in     │
-20 |│   TUM Newsletter  Wochenrüc…    24 Jul │ │ v1). Press V to respond.                                                  │
-21 |│   buchhaltung@ex… Rechnun…     21 Jul │ │                                                                           │
-22 |│                                        │ ╰───────────────────────────────────────────────────────────────────────────╯
-23 |│                                        │
-24 |│                                        │ ╭ Body ─────────────────────────────────────────────────────────────────────╮
+14 |│ date: last week█                       │ │   󰃭 Invitation                                                            │
+15 |│ this week ──────────────────────────── │ │   Bauprojekt Ubergabe                                                     │
+16 |│▎ Planung Muller  Einla… 󰃭        Tue │ │   When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00           │
+17 |│   Anna Weber      Re: Statu…       Mon │ │   Where: Raum 2.14, Arcisstrasse                                          │
+18 |│ last week ──────────────────────────── │ │   Organizer: planung@example.org                                          │
+19 |│  scanner@exampl… Scan 20…        Sun │ │   Your RSVP: No response yet                                              │
+20 |│   TUM Newsletter  Wochenrüc…    24 Jul │ │   RSVP is emailed to the organizer; not synced to Exchange (no Graph in   │
+21 |│   buchhaltung@ex… Rechnun…     21 Jul │ │   v1). Press V to respond.                                                │
+22 |│                                        │ │                                                                           │
+23 |│                                        │ │                                                                           │
+24 |│                                        │ │ Danke, sieht gut aus.                                                     │
 25 |│                                        │ │                                                                           │
-26 |│                                        │ │ Danke, sieht gut aus.                                                     │
+26 |│                                        │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
 27 |│                                        │ │                                                                           │
-28 |╰─────── Enter: go | Esc: cancel ────────╯ │ Ein Punkt bleibt offen: der export-Schritt.                               │
+28 |╰─────── Enter: go | Esc: cancel ────────╯ │                                                                           │
 29 |                                           │                                                                           │
 30 |╭ Activity ──────────────────────────────╮ │                                                                           │
 31 |│                                        │ │                                                                           │
@@ -45,16 +45,13 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 39 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@106..113 bold@115..118
-04 |bold@4..9 bold@39..40 bold@45..52
-05 |bold@45..50
-06 |bold@45..52
-07 |bold@45..52
-08 |bold@45..54
+04 |bold@4..9 bold@39..40 bold@45..78 bold@79..80 bold@81..83
+06 |bold@45..59
 12 |bold@3..10 bold@12..13
-14 |bold@45..64
-15 |bold@45..51
-16 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@45..52
-17 |bold@45..56
-18 |bold@45..56
-19 |bold@4..19
-28 |bg:surface+fg:selection@73..79
+14 |bold@47..59
+15 |bold@47..66
+16 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@47..53
+17 |bold@47..54
+18 |bold@47..58
+19 |bold@4..19 bold@47..58
+26 |bg:surface+fg:selection@73..79

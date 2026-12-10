@@ -116,12 +116,15 @@ pub struct App {
     /// The parsed invite behind the preview pane's event card, memoised the
     /// same way (#0038 scope item 6). See [`PreviewInvite`].
     pub preview_invite: PreviewInvite,
+    /// The attachments behind the reader's chips, memoised the same way
+    /// (PERSO-429). See [`PreviewAttachments`].
+    pub preview_attachments: PreviewAttachments,
     /// The wrapped/styled lines behind the preview pane, memoised by
-    /// `(body epoch, pane width)` (#0093, narrowed in #0109). Rebuilt from
+    /// `(body epoch, body width)` (#0093, narrowed in #0109). Rebuilt from
     /// [`App::preview_body`] only when one of those moves, so a scroll or an
     /// unrelated keypress reuses the parse instead of redoing it. Refreshed
-    /// inside [`crate::ui::preview::render_body`], the one place that
-    /// knows the pane's width.
+    /// inside [`crate::ui::preview::render_reader`], the one place that
+    /// knows the body's width.
     pub(crate) preview_lines: crate::ui::preview::PreviewLinesCache,
     pub search_query: String,
     /// Zoom the focused pane to the whole content area (#TKT-0044).
@@ -483,6 +486,7 @@ impl App {
             preview_body: PreviewBody::default(),
             preview_answers: std::sync::mpsc::channel(),
             preview_invite: PreviewInvite::default(),
+            preview_attachments: PreviewAttachments::default(),
             preview_lines: Default::default(),
             search_query: String::new(),
             flagged_only: false,
@@ -582,6 +586,7 @@ impl App {
             preview_body: PreviewBody::default(),
             preview_answers: std::sync::mpsc::channel(),
             preview_invite: PreviewInvite::default(),
+            preview_attachments: PreviewAttachments::default(),
             preview_lines: Default::default(),
             search_query: String::new(),
             flagged_only: false,
@@ -2048,6 +2053,52 @@ impl App {
         self.preview_invite.fill(key, event);
     }
 
+    /// Refresh the attachment memo behind the reader's chips (PERSO-429),
+    /// with one `message.attachments` when the cursor, the account or the
+    /// list generation moved under it.
+    ///
+    /// Runs beside [`Self::refresh_preview_invite`] and, like it, costs
+    /// nothing for a row whose flag says it has no attachments. A draft's
+    /// attachments are not listed by the daemon, so it keeps the chip
+    /// without a name.
+    pub fn refresh_preview_attachments(&mut self) {
+        let key = self.preview_body_key();
+        if self.preview_attachments.holds(&key) {
+            return;
+        }
+        let has_attachments = self.selected_email().is_some_and(|e| e.has_attachments);
+        let attachments = match (&key, has_attachments) {
+            (Some((_, EntryKey::Msg(msg), _)), true) => self.load_message_attachments(*msg),
+            _ => None,
+        };
+        self.preview_attachments.fill(key, attachments);
+    }
+
+    /// The attachments of one message as `message.attachments` lists them,
+    /// the inline images left out: they show in the body, not as chips.
+    /// `None` when there is no daemon or the read failed.
+    fn load_message_attachments(
+        &self,
+        msg: MessageRef,
+    ) -> Option<Vec<mp_protocol::attachment::MessageAttachment>> {
+        let account = self.account_config.name.clone();
+        let queries = self.queries()?;
+        let params = serde_json::json!({"account": account, "row_id": msg.row_id()});
+        match mp_client::queries::message_attachments(queries, params) {
+            Ok(listing) => Some(
+                listing
+                    .attachments
+                    .into_iter()
+                    .filter(|a| !a.inline)
+                    .collect(),
+            ),
+            Err(e) => {
+                log::warn!("[queries] listing the attachments of {msg} of {account}: {e:#}");
+                None
+            }
+        }
+    }
+
     /// Parse one message's ics blob into the event the card renders, with the
     /// store's REPLY rows folded in so the card and the agenda agree.
     ///
@@ -2134,6 +2185,17 @@ impl App {
     pub fn prime_preview_invite(&mut self, event: mp_core::types::EventFrontmatter) {
         let key = self.preview_body_key();
         self.preview_invite.fill(key, Some(event));
+    }
+
+    /// Park `attachments` as the attachment list of the current selection,
+    /// exactly as a load would have left it, for fixtures that have no store.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn prime_preview_attachments(
+        &mut self,
+        attachments: Vec<mp_protocol::attachment::MessageAttachment>,
+    ) {
+        let key = self.preview_body_key();
+        self.preview_attachments.fill(key, Some(attachments));
     }
 
     /// Run a mutation against the full entry list of the active mailbox,

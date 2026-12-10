@@ -1,7 +1,8 @@
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use ratatui::symbols;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Block, Padding, Paragraph, Wrap};
 use ratatui::Frame;
 
 use mp_client::format::cancelled_instances_line;
@@ -10,62 +11,123 @@ use mp_core::types::EventFrontmatter;
 use super::super::app::{App, Focus, MailboxKind};
 use super::super::glyphs;
 use super::super::theme;
+use super::headers;
 use super::widgets::card;
 
-pub(super) fn render_body(app: &mut App, frame: &mut Frame, area: Rect) {
-    let block = card("Body", app.focus == Focus::Preview, None);
+/// The reader card of the Mail view (PERSO-429): one card holding the header
+/// section, a rule, and under it the invitation and note blocks and the body.
+///
+/// `Focus::Headers` and `Focus::Preview` are both stops on this card
+/// (question 3, option A): the title pill names the one that holds the
+/// focus, `headers` laying the cursor tone over the header section,
+/// `message` otherwise. `headers_scroll` scrolls the header section and
+/// `preview_scroll` the body, each on its own.
+pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
+    let theme = theme::active();
+    let headers_focused = app.focus == Focus::Headers;
+    let focused = headers_focused || app.focus == Focus::Preview;
+    let block = card(
+        if headers_focused {
+            "headers"
+        } else {
+            "message"
+        },
+        focused,
+        None,
+    );
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
 
-    if app.selected_email().is_none() {
-        frame.render_widget(block, area);
+    let Some(header) = headers::header_section(app, inner.width) else {
+        app.headers_scroll = 0;
+        frame.render_widget(
+            Paragraph::new("No email selected").style(Style::default().fg(theme.text_muted)),
+            inner,
+        );
+        return;
+    };
+    if inner.height == 0 || inner.width == 0 {
         return;
     }
 
-    // Event summary card at the top of the preview pane for invites (D3).
+    // The header section takes its rows, at most half the card so the body
+    // keeps the rest; `headers_scroll` is bounded here, the one place that
+    // knows both heights, so `j` at the bottom cannot scroll into a void
+    // (#0096).
+    let total = u16::try_from(header.len()).unwrap_or(u16::MAX);
+    let header_rows = total.clamp(1, (inner.height / 2).max(1));
+    app.headers_scroll = app.headers_scroll.min(total.saturating_sub(header_rows));
+    let header_area = Rect {
+        height: header_rows,
+        ..inner
+    };
+    let rule_y = header_area.bottom().saturating_add(1);
+    if headers_focused {
+        // The cursor tone over the whole section, the padding included, from
+        // under the top border to the row above the rule.
+        let tone = Rect {
+            x: area.x.saturating_add(1),
+            y: area.y.saturating_add(1),
+            width: area.width.saturating_sub(2),
+            height: rule_y.min(area.bottom()).saturating_sub(area.y + 1),
+        };
+        frame
+            .buffer_mut()
+            .set_style(tone, Style::default().bg(theme.surface));
+    }
+    frame.render_widget(
+        Paragraph::new(header).scroll((app.headers_scroll, 0)),
+        header_area,
+    );
+
+    // The rule under the header section meets both sides of the frame.
+    if rule_y < area.bottom().saturating_sub(1) && area.width >= 2 {
+        let colour = if focused {
+            theme.border_focused
+        } else {
+            theme.border
+        };
+        let line = symbols::line::NORMAL;
+        let rule = format!(
+            "{}{}{}",
+            line.vertical_right,
+            line.horizontal.repeat(usize::from(area.width - 2)),
+            line.vertical_left
+        );
+        frame
+            .buffer_mut()
+            .set_string(area.x, rule_y, rule, Style::default().fg(colour));
+    }
+
+    // Under the rule, one blank row, then the invitation and the note as
+    // soft-tone blocks and the body, all at most `BODY_MAX_WIDTH` cells wide.
+    let top = rule_y.saturating_add(2).min(inner.bottom());
+    let width = inner.width.min(BODY_MAX_WIDTH);
+    let mut rest = Rect {
+        x: inner.x,
+        y: top,
+        width,
+        height: inner.bottom() - top,
+    };
+
     // The parsed event comes from the memo the render pass just refreshed,
     // not from the list entry: the entry carries only the invite flag, and
     // the ics blob is parsed for the selected message alone (#0038 item 6).
-    let body_area = if let Some(event) = app.preview_invite.event() {
+    if let Some(event) = app.preview_invite.event() {
         let is_sent = app.active_kind() == MailboxKind::Sent;
-        let card_lines = event_card_lines(event, is_sent);
-        // The card wraps, so it is as tall as the rows its lines wrap to
-        // inside the frame and the padding, not as the lines it holds.
-        let rows = Paragraph::new(card_lines.clone())
-            .wrap(Wrap { trim: false })
-            .line_count(area.width.saturating_sub(CARD_CHROME));
-        let rows = u16::try_from(rows).unwrap_or(u16::MAX);
-        let card_height = rows
-            .saturating_add(CARD_CHROME)
-            .min(area.height.saturating_sub(BODY_KEEPS_ROWS));
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(card_height), Constraint::Min(0)])
-            .spacing(1)
-            .split(area);
-        render_event_card(card_lines, frame, chunks[0]);
-        chunks[1]
-    } else {
-        area
-    };
+        let title = format!("{} Invitation", glyphs::INVITE.rich);
+        rest = render_soft_block(title, event_card_lines(event, is_sent), frame, rest);
+    }
 
-    // The note on the mail (PERSO-315), in a band above the body: what was
-    // asked and, once the agent closed it, its result. Read with `note.get`
-    // for the cursor row by `App::refresh_preview_note`, so a row with no
-    // note costs no call and shows no band.
-    let body_area = match note_band_lines(app, body_area.width.saturating_sub(CARD_CHROME) as usize)
+    // The note on the mail (PERSO-315): what was asked and, once the agent
+    // closed it, its result. Read with `note.get` for the cursor row by
+    // `App::refresh_preview_note`, so a row with no note costs no call and
+    // shows no block.
+    if let Some((title, lines)) =
+        note_band_lines(app, rest.width.saturating_sub(SOFT_CHROME_WIDTH) as usize)
     {
-        Some((title, lines)) => {
-            let band_height = (lines.len() as u16 + CARD_CHROME)
-                .min(body_area.height.saturating_sub(BODY_KEEPS_ROWS));
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(band_height), Constraint::Min(0)])
-                .spacing(1)
-                .split(body_area);
-            render_note_band(title, lines, frame, chunks[0]);
-            chunks[1]
-        }
-        None => body_area,
-    };
+        rest = render_soft_block(title.trim().to_string(), lines, frame, rest);
+    }
 
     // The body is not part of the entry: it is loaded from the blob store for
     // the selected message only and memoised in `App::preview_body`, refreshed
@@ -74,13 +136,11 @@ pub(super) fn render_body(app: &mut App, frame: &mut Frame, area: Rect) {
     // The wrapped/styled `Vec<Line>` product is memoised too (#0093): before
     // this, `wrap_and_style_body` re-parsed inline markdown and re-wrapped the
     // whole body on every frame -- every scroll keystroke and every idle tick.
-    // The cache rebuilds only when the body content or the pane width moved;
+    // The cache rebuilds only when the body content or the body width moved;
     // a scroll then costs one clone of the visible window instead of an
     // O(body length) re-wrap.
-    let inner = block.inner(body_area);
-    let inner_width = inner.width;
     let epoch = app.preview_body.epoch();
-    if !app.preview_lines.holds(epoch, inner_width) {
+    if !app.preview_lines.holds(epoch, rest.width) {
         // One path for every message (#0111, reversing #0091): the stored
         // plain body, which ingest already flattened out of the HTML through
         // `parse::html_to_plain`. The rich html2text render that used to take
@@ -92,8 +152,8 @@ pub(super) fn render_body(app: &mut App, frame: &mut Frame, area: Rect) {
         // Drop the signature sentinel comments (#0106) so they never show in
         // the preview; `wrap_and_style_body` draws the quote marker as a rule.
         let body = mp_core::draft::strip_signature_sentinels(app.preview_body.text());
-        let lines = wrap_and_style_body(&body, inner_width as usize);
-        app.preview_lines.fill(epoch, inner_width, lines);
+        let lines = wrap_and_style_body(&body, rest.width as usize);
+        app.preview_lines.fill(epoch, rest.width, lines);
     }
 
     // Render just the scrolled window. The lines are pre-wrapped (one `Line`
@@ -101,10 +161,8 @@ pub(super) fn render_body(app: &mut App, frame: &mut Frame, area: Rect) {
     // full vector, at O(visible height) instead of O(body length).
     let visible = app
         .preview_lines
-        .visible_slice(app.preview_scroll as usize, inner.height as usize);
-
-    let content = Paragraph::new(visible).block(block);
-    frame.render_widget(content, body_area);
+        .visible_slice(app.preview_scroll as usize, rest.height as usize);
+    frame.render_widget(Paragraph::new(visible), rest);
 }
 
 /// Memoised wrapped/styled preview body (#0093).
@@ -260,27 +318,56 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// Rows (and columns) a card spends around its content: the frame and one
-/// cell of padding on each side.
-const CARD_CHROME: u16 = 4;
+/// The widest the body runs, in cells, however wide the reader is (NOTES.md,
+/// "Reading card"): a line any longer is hard to follow back.
+const BODY_MAX_WIDTH: u16 = 84;
 
-/// Rows the body card keeps under the invitation and note cards above it,
-/// a gap included, so it never shrinks below one line of text.
-const BODY_KEEPS_ROWS: u16 = CARD_CHROME + 2;
+/// Columns a soft block spends around its text: two cells of padding on
+/// each side.
+const SOFT_CHROME_WIDTH: u16 = 4;
 
-/// Render the note card into `area`, in its state's title. It is never
-/// focused: the focus is the body's, under it.
-fn render_note_band(title: String, lines: Vec<Line<'static>>, frame: &mut Frame, area: Rect) {
-    frame.render_widget(Paragraph::new(lines).block(card(&title, false, None)), area);
-}
+/// Rows the body keeps under the soft blocks above it, the gap included, so
+/// it never shrinks below two lines of text.
+const BODY_KEEPS_ROWS: u16 = 3;
 
-/// Render the event summary card into `area`, never focused.
-fn render_event_card(lines: Vec<Line<'static>>, frame: &mut Frame, area: Rect) {
-    let block = card(&format!("{} Invitation", glyphs::INVITE.rich), false, None);
-    let card = Paragraph::new(lines)
-        .block(block)
-        .wrap(Wrap { trim: false });
-    frame.render_widget(card, area);
+/// Draw a soft-tone block at the top of `area`: `title` in bold, then
+/// `lines` wrapped, on the `soft` ground with a row of padding above and
+/// below and two cells at each side. It is as tall as its wrapped text but
+/// leaves the body [`BODY_KEEPS_ROWS`]; the rest of `area`, one gap row
+/// under the block, is returned for what follows.
+fn render_soft_block(
+    title: String,
+    lines: Vec<Line<'static>>,
+    frame: &mut Frame,
+    area: Rect,
+) -> Rect {
+    let theme = theme::active();
+    let mut text = vec![Line::from(Span::styled(
+        title,
+        Style::default()
+            .fg(theme.heading)
+            .add_modifier(Modifier::BOLD),
+    ))];
+    text.extend(lines);
+    let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
+    let rows = paragraph.line_count(area.width.saturating_sub(SOFT_CHROME_WIDTH));
+    let height = u16::try_from(rows)
+        .unwrap_or(u16::MAX)
+        .saturating_add(2)
+        .min(area.height.saturating_sub(BODY_KEEPS_ROWS));
+    if height == 0 {
+        return area;
+    }
+    let block = Block::default()
+        .style(Style::default().bg(theme.soft))
+        .padding(Padding::new(2, 2, 1, 1));
+    frame.render_widget(paragraph.block(block), Rect { height, ..area });
+    let used = height.saturating_add(1).min(area.height);
+    Rect {
+        y: area.y + used,
+        height: area.height - used,
+        ..area
+    }
 }
 
 /// Build the event summary card content (unit-testable): title, time range,
@@ -1055,5 +1142,171 @@ mod preview_cache_tests {
         assert!(cache.visible_slice(50, 5).is_empty());
         // A window taller than what remains is clamped to the remainder.
         assert_eq!(cache.visible_slice(8, 10).len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::super::golden_frames::{mail_fixture, render_buffer, row_text};
+    use super::*;
+    use crate::app::{EmailEntry, MessageRef};
+    use crossterm::event::{KeyCode, KeyEvent};
+    use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
+    use ratatui::Terminal;
+    use std::sync::Arc;
+
+    fn entry() -> EmailEntry {
+        EmailEntry {
+            draft_sync: None,
+            msg: Some(MessageRef::new(1)),
+            draft_id: None,
+            skip: None,
+            selector: None,
+            from: "Alice".to_string(),
+            to: "Bob".to_string(),
+            cc: None,
+            reply_to: None,
+            bcc: None,
+            subject: "Subject line".to_string(),
+            status: "inbox".to_string(),
+            date_display: "2026-08-14".to_string(),
+            date_sort: "2026-08-14T09:00:00".to_string(),
+            has_attachments: false,
+            read: true,
+            answered: false,
+            forwarded: false,
+            flagged: false,
+            is_invite: false,
+            note: None,
+            conv: None,
+        }
+    }
+
+    /// An `App` reading `entry()` with `body` primed as its text.
+    fn app_reading(body: &str) -> App {
+        let mut app = App::default_for_tests();
+        app.emails = Arc::new(vec![entry()]);
+        app.visible = vec![0];
+        app.list_index = 0;
+        app.prime_preview_body(body);
+        app
+    }
+
+    fn draw_reader(app: &mut App, w: u16, h: u16) -> Buffer {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal
+            .draw(|frame| render_reader(app, frame, Rect::new(0, 0, w, h)))
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    fn rows(buffer: &Buffer) -> Vec<String> {
+        (0..buffer.area().height)
+            .map(|y| row_text(buffer, y))
+            .collect()
+    }
+
+    /// The body wraps at 84 cells however wide the reader is (NOTES.md,
+    /// "Reading card"), and the wrap memo is keyed on that width.
+    #[test]
+    fn the_body_is_at_most_84_cells_wide() {
+        let body = "word ".repeat(200);
+        let mut app = app_reading(&body);
+        let buffer = draw_reader(&mut app, 130, 30);
+        let body_rows: Vec<String> = rows(&buffer)
+            .into_iter()
+            .filter(|r| r.contains("word"))
+            .map(|r| r.trim_matches(['│', ' ']).to_string())
+            .collect();
+        assert!(!body_rows.is_empty());
+        for row in &body_rows {
+            assert!(row.chars().count() <= 84, "{} cells: {row:?}", row.len());
+        }
+        assert!(body_rows[0].chars().count() > 70, "{:?}", body_rows[0]);
+        assert_eq!(app.preview_lines.cached_width(), 84);
+    }
+
+    /// The reader is one card whose title pill names the section that holds
+    /// the focus (question 3, option A): `headers` with the header section
+    /// in the cursor tone, `message` with the body's.
+    #[test]
+    fn the_title_pill_names_the_section_that_holds_the_focus() {
+        let theme = theme::active();
+        let mut app = app_reading("Dear Bob,");
+        app.focus = Focus::Headers;
+        let buffer = draw_reader(&mut app, 70, 20);
+        let rows = rows(&buffer);
+        assert!(rows[0].contains("[ headers ]"), "{:?}", rows[0]);
+        let subject_y = rows
+            .iter()
+            .position(|r| r.contains("Subject line"))
+            .unwrap();
+        assert_eq!(buffer[(2, subject_y as u16)].bg, theme.surface);
+        assert_eq!(buffer[(1, subject_y as u16)].bg, theme.surface);
+        let body_y = rows.iter().position(|r| r.contains("Dear Bob")).unwrap();
+        assert_ne!(buffer[(2, body_y as u16)].bg, theme.surface);
+
+        app.focus = Focus::Preview;
+        let buffer = draw_reader(&mut app, 70, 20);
+        let rows_preview = super::super::golden_frames::text_rows(&buffer);
+        assert!(
+            row_text(&buffer, 0).contains("[ message ]"),
+            "{rows_preview}"
+        );
+        assert_ne!(buffer[(2, subject_y as u16)].bg, theme.surface);
+        // One card: a single frame, its rule meeting both sides.
+        assert_eq!(rows_preview.matches('╭').count(), 1, "{rows_preview}");
+        assert!(
+            rows_preview.contains('├') && rows_preview.contains('┤'),
+            "{rows_preview}"
+        );
+    }
+
+    /// The invitation sits inside the reader as a soft-tone block, not a
+    /// card of its own.
+    #[test]
+    fn the_invitation_is_a_soft_block_inside_the_reader() {
+        let mut app = mail_fixture();
+        let buffer = render_buffer(&mut app, 160, 44);
+        let y = (0..44)
+            .find(|&y| row_text(&buffer, y).contains("Invitation"))
+            .expect("an invitation row");
+        let x = row_text(&buffer, y).find("Invitation").unwrap();
+        let x = row_text(&buffer, y)[..x].chars().count() as u16;
+        assert_eq!(buffer[(x, y)].bg, theme::active().soft);
+        let text = super::super::golden_frames::text_rows(&buffer);
+        assert!(!text.contains("Body"), "no Body card left:\n{text}");
+        assert!(!text.contains("Headers"), "no Headers card left:\n{text}");
+    }
+
+    /// Tab steps List, Headers, Body, the sidebar and back to the list,
+    /// each stop drawing the reader with its section named in the title
+    /// pill.
+    #[test]
+    fn tab_cycles_list_headers_body_on_a_visible_reader() {
+        let mut app = mail_fixture();
+        // The subject's ASCII head: a wide character leaves a blank cell
+        // after it in the buffer, so the whole subject never matches.
+        let subject: String = app
+            .selected_email()
+            .unwrap()
+            .subject
+            .chars()
+            .take(20)
+            .collect();
+        for (focus, pill) in [
+            (Focus::Headers, "[ headers ]"),
+            (Focus::Preview, "[ message ]"),
+            (Focus::Sidebar, " message "),
+            (Focus::List, " message "),
+        ] {
+            app.handle_key(KeyEvent::from(KeyCode::Tab));
+            assert_eq!(app.focus, focus);
+            let buffer = render_buffer(&mut app, 160, 44);
+            let text = rows(&buffer).join("\n");
+            assert!(text.contains(pill), "{focus:?}:\n{text}");
+            assert!(text.contains(&subject), "{focus:?}:\n{text}");
+        }
     }
 }

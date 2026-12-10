@@ -5,28 +5,28 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 == text 160x44 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                        󰀒 fixture  2 
 01 |
-02 |╭ Mail ────────────────────────────────────────────────╮ ╭ Headers ────────────────────────────────────────────────────────────────────────────────────────────╮
+02 |╭ Mail ────────────────────────────────────────────────╮ ╭ message ────────────────────────────────────────────────────────────────────────────────────────────╮
 03 |│                                                      │ │                                                                                                     │
-04 |│ 󰚇 Inbox                                            2 │ │  From: Planung Muller <planung@example.org>                                                         │
-05 |│ 󰏫 Drafts                                           2 │ │  To: sylvain@example.org                                                                            │
-06 |│ 󰑫 Sent                                               │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                                                       │
-07 |│ 󰄼 Archive                                            │ │  Date: 2026-07-28  [inbox]                                                                          │
-08 |│                                                      │ │  Attach:  yes                                                                                      │
-09 |│                                                      │ │                                                                                                     │
-10 |╰──────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────╯
-11 |
-12 |╭  Inbox  2 unread ─────────────────────────────╭ Command palette ─────────────────────────────────────────╮─────────────────────────────────────────────────╮
+04 |│ 󰚇 Inbox                                            2 │ │ Einladung: Baustellenübergabe — 会 議  ✓                                                              │
+05 |│ 󰏫 Drafts                                           2 │ │                                                                                                     │
+06 |│ 󰑫 Sent                                               │ │ Planung Muller  planung@example.org                                                      2026-07-28 │
+07 |│ 󰄼 Archive                                            │ │ to sylvain@example.org                                                                              │
+08 |│                                                      │ │                                                                                                     │
+09 |│                                                      │ │  Einladung.ics 2.1 KB                                                                            │
+10 |╰──────────────────────────────────────────────────────╯ │                                                                                                     │
+11 |                                                         ├─────────────────────────────────────────────────────────────────────────────────────────────────────┤
+12 |╭  Inbox  2 unread ─────────────────────────────╭ Command palette ─────────────────────────────────────────╮                                                 │
 13 |│                                                 │> █                                                       │                                                 │
 14 |│ this week ──────────────────────────────────────│Quit                                                      │                                                 │
-15 |│▎ Planung Muller     Einladung: Baust… 󰃭       │Cycle focus forward                                       │0:00+02:00                                       │
-16 |│   Anna Weber         Re: Statusbericht KW…      │Cycle focus backward                                      │                                                 │
+15 |│▎ Planung Muller     Einladung: Baust… 󰃭       │Cycle focus forward                                       │                                                 │
+16 |│   Anna Weber         Re: Statusbericht KW…      │Cycle focus backward                                      │:30:00+02:00                                     │
 17 |│ last week ──────────────────────────────────────│Toggle this help                                          │                                                 │
 18 |│  scanner@example.n… Scan 2026-07-26 (3…       │Zoom / unzoom the focused pane                            │                                                 │
-19 |│   TUM Newsletter     Wochenrückblick: seh…    24│Toggle activity log                                       │hange (no Graph in v1). Press V to respond.      │
-20 |│   buchhaltung@examp… Rechnung 2026-0714      21│Calendar reminders (snooze, dismiss, open)                │                                                 │
-21 |│                                                 │Send current draft (approve + send)                       │─────────────────────────────────────────────────╯
-22 |│                                                 │Notes for the agent (every account)                       │
-23 |│                                                 │Search all mail (sender, subject, body)                   │─────────────────────────────────────────────────╮
+19 |│   TUM Newsletter     Wochenrückblick: seh…    24│Toggle activity log                                       │                                                 │
+20 |│   buchhaltung@examp… Rechnung 2026-0714      21│Calendar reminders (snooze, dismiss, open)                │xchange (no Graph in v1). Press                  │
+21 |│                                                 │Send current draft (approve + send)                       │                                                 │
+22 |│                                                 │Notes for the agent (every account)                       │                                                 │
+23 |│                                                 │Search all mail (sender, subject, body)                   │                                                 │
 24 |│                                                 │New draft                                                 │                                                 │
 25 |│                                                 │Manage signatures                                         │                                                 │
 26 |│                                                 │Go to mailboxes (sidebar)                                 │                                                 │
@@ -49,11 +49,8 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 43 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@146..153 bold@155..158
-04 |bold@4..9 bold@53..54 bold@59..66
-05 |bold@59..64
-06 |bold@59..66
-07 |bold@59..66
-08 |bold@59..68
+04 |bold@4..9 bold@53..54 bold@59..92 bold@93..94 bold@95..97
+06 |bold@59..73
 12 |bold@3..10 bold@12..13
 14 |bg:surface@51..55
 15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..50
@@ -67,8 +64,9 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 07 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
 08 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
 09 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-10 |fg:border+bg:bg@0..56 fg:border+bg:bg@57..160
-12 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..12 fg:unread+bg:bg@12..13 fg:text_muted+bg:bg@13..20 fg:border_focused+bg:bg@20..110 fg:border+bg:bg@110..160
+10 |fg:border+bg:bg@0..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+11 |fg:border+bg:bg@57..160
+12 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..10 fg:border_focused+bg:bg@10..12 fg:unread+bg:bg@12..13 fg:text_muted+bg:bg@13..20 fg:border_focused+bg:bg@20..110 fg:border+bg:bg@159..160
 13 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 14 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@12..50 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 15 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
@@ -77,9 +75,9 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 18 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 19 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 20 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
-21 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@110..160
-22 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110
-23 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@110..160
+21 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
+22 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
+23 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 24 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 25 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160
 26 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@50..51 fg:border_focused+bg:bg@109..110 fg:border+bg:bg@159..160

@@ -14,6 +14,7 @@ use ratatui::style::{Color, Modifier};
 use super::golden_frames::{email, mailbox, render_buffer};
 use crate::app::{AccountState, App, MailboxKind};
 use mp_core::sync_health::SyncHealth;
+use mp_protocol::attachment::MessageAttachment;
 
 const WIDTH: u16 = 190;
 const HEIGHT: u16 = 50;
@@ -163,8 +164,22 @@ fn demo_app() -> App {
     app.rebuild_visible();
     app.list_index = 0;
     app.prime_preview_body(BODY);
+    app.prime_preview_attachments(vec![
+        attachment(1, "Q3-household-ledger.pdf", 253_952),
+        attachment(2, "cabinet-receipt.jpg", 1_258_291),
+    ]);
     app.set_status("Synced poppins: 2 new".to_string());
     app
+}
+
+/// A listed attachment, not an inline image.
+fn attachment(part: u32, name: &str, size: u64) -> MessageAttachment {
+    MessageAttachment {
+        part,
+        name: name.to_string(),
+        size,
+        inline: false,
+    }
 }
 
 /// A colour as CSS, `None` for the terminal's own.

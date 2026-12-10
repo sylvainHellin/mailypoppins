@@ -7,27 +7,27 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 01 |                                   ╭ Help ──────────────────────────────────────────╮
 02 |╭ Mail ────────────────────────────│  GLOBAL                                        │──────────────────────────────────╮
 03 |│                                  │  q           Quit                              │                                  │
-04 |│ 󰚇 Inbox                          │  1-9         Jump to mailbox                   │rg>                               │
+04 |│ 󰚇 Inbox                          │  1-9         Jump to mailbox                   │                                  │
 05 |│ 󰏫 Drafts                         │  Tab         Cycle focus forward               │                                  │
-06 |│ 󰑫 Sent                           │  Shift+Tab   Cycle focus backward              │ 議  ✓                             │
+06 |│ 󰑫 Sent                           │  Shift+Tab   Cycle focus backward              │                       2026-07-28 │
 07 |│ 󰄼 Archive                        │  ?           Toggle this help                  │                                  │
 08 |│                                  │  :           Command palette (run an action by │                                  │
 09 |│                                  │  Ctrl+p      Command palette (run an action by │                                  │
-10 |╰──────────────────────────────────│  z           Zoom / unzoom the focused pane    │──────────────────────────────────╯
-11 |                                   │  !           Toggle activity log               │
-12 |╭  Inbox  2 unread ──────────────│  R           Calendar reminders (snooze, dismis│──────────────────────────────────╮
+10 |╰──────────────────────────────────│  z           Zoom / unzoom the focused pane    │                                  │
+11 |                                   │  !           Toggle activity log               │──────────────────────────────────┤
+12 |╭  Inbox  2 unread ──────────────│  R           Calendar reminders (snooze, dismis│                                  │
 13 |│                                  │  x           Send current draft (approve + send│                                  │
 14 |│ this week ───────────────────────│  N           Notes for the agent (every account│                                  │
-15 |│▎ Planung Muller  Einla… 󰃭      │  ff          Search all mail (sender, subject, │-08-03T10:30:00+02:00             │
-16 |│   Anna Weber      Re: Statu…     │  cn          New draft                         │                                  │
+15 |│▎ Planung Muller  Einla… 󰃭      │  ff          Search all mail (sender, subject, │                                  │
+16 |│   Anna Weber      Re: Statu…     │  cn          New draft                         │26-08-03T10:30:00+02:00           │
 17 |│ last week ───────────────────────│  cs          Manage signatures                 │                                  │
 18 |│  scanner@exampl… Scan 20…      │  gm          Go to mailboxes (sidebar)         │                                  │
-19 |│   TUM Newsletter  Wochenrüc…    2│  gl          Go to message list                │nced to Exchange (no Graph in     │
-20 |│   buchhaltung@ex… Rechnun…     2│  gr          Go to reader (body)               │                                  │
+19 |│   TUM Newsletter  Wochenrüc…    2│  gl          Go to message list                │                                  │
+20 |│   buchhaltung@ex… Rechnun…     2│  gr          Go to reader (body)               │synced to Exchange (no Graph in   │
 21 |│                                  │  gf          Go to mailbox (fuzzy picker)      │                                  │
-22 |│                                  │  ga          Switch account                    │──────────────────────────────────╯
-23 |│                                  │  ss          Quick sync                        │
-24 |│                                  │  sS          Full sync                         │──────────────────────────────────╮
+22 |│                                  │  ga          Switch account                    │                                  │
+23 |│                                  │  ss          Quick sync                        │                                  │
+24 |│                                  │  sS          Full sync                         │                                  │
 25 |│                                  │  sx          Cancel the running sync           │                                  │
 26 |│                                  │  sl          Activity log overlay              │                                  │
 27 |│                                  │  sc          Open config.toml in $EDITOR       │                                  │
