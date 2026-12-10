@@ -981,6 +981,16 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("a multi-thread runtime")
 }
 
+/// A daemon on a copy of the template, ready once alpha's store has opened.
+///
+/// That first open walks the whole 50 MB store in its integrity check, most
+/// of a second at rest and past the shared fixture's 20 s on a loaded machine
+/// (PERSO-421), so the wait takes this file's [`DEADLINE`], as every other
+/// wait here does.
+fn start_daemon(root: &Path, env: &[(&str, &str)]) -> DaemonFixture {
+    DaemonFixture::start_within(root, None, env, DEADLINE)
+}
+
 fn client_info() -> ClientInfo {
     ClientInfo {
         kind: ClientKind::Gui,
@@ -1106,7 +1116,7 @@ async fn sync_once(conn: &mut Connection, account: &str) -> Value {
 #[test]
 fn client_churn_returns_every_descriptor_and_every_client_slot() {
     let root = SoakRoot::new();
-    let daemon = DaemonFixture::start_with(root.path(), None, &[]);
+    let daemon = start_daemon(root.path(), &[]);
     let pid = daemon.pid();
     if !proc_readable(pid) {
         return;
@@ -1203,11 +1213,7 @@ fn client_churn_returns_every_descriptor_and_every_client_slot() {
 #[test]
 fn a_slow_client_under_a_sync_burst_keeps_memory_bounded_and_loses_no_outcome() {
     let root = SoakRoot::new();
-    let daemon = DaemonFixture::start_with(
-        root.path(),
-        None,
-        &[(FAKE_EVENT_BURST_ENV, &BURST.to_string())],
-    );
+    let daemon = start_daemon(root.path(), &[(FAKE_EVENT_BURST_ENV, &BURST.to_string())]);
     let pid = daemon.pid();
     if !proc_readable(pid) {
         return;
@@ -1346,7 +1352,7 @@ fn a_slow_client_under_a_sync_burst_keeps_memory_bounded_and_loses_no_outcome() 
 #[test]
 fn repeated_syncs_settle_every_operation_and_leave_the_store_alone() {
     let root = SoakRoot::new();
-    let daemon = DaemonFixture::start_with(root.path(), None, &[]);
+    let daemon = start_daemon(root.path(), &[]);
     let pid = daemon.pid();
     if !proc_readable(pid) {
         return;
@@ -1478,7 +1484,7 @@ fn ratio(churn: Duration, quiet: Duration) -> f64 {
 #[test]
 fn search_churn_from_four_clients_queues_no_read_behind_another() {
     let root = SoakRoot::new();
-    let daemon = DaemonFixture::start_with(root.path(), None, &[]);
+    let daemon = start_daemon(root.path(), &[]);
     let pid = daemon.pid();
     if !proc_readable(pid) {
         return;
@@ -1622,9 +1628,8 @@ fn soak_draft_id(n: usize) -> String {
 #[test]
 fn draft_watch_churn_delivers_every_draft_and_leaks_no_descriptor() {
     let root = SoakRoot::new();
-    let daemon = DaemonFixture::start_with(
+    let daemon = start_daemon(
         root.path(),
-        None,
         &[(WATCH_POLL_ENV, "25"), (WATCH_DEBOUNCE_ENV, "100")],
     );
     let pid = daemon.pid();
@@ -1727,7 +1732,7 @@ fn draft_watch_churn_delivers_every_draft_and_leaks_no_descriptor() {
 #[test]
 fn hold_churn_cancels_every_hold_and_leaves_the_ledger_empty() {
     let root = SoakRoot::new();
-    let daemon = DaemonFixture::start_with(root.path(), None, &[]);
+    let daemon = start_daemon(root.path(), &[]);
     let pid = daemon.pid();
     if !proc_readable(pid) {
         return;
@@ -1846,9 +1851,8 @@ fn hold_churn_cancels_every_hold_and_leaves_the_ledger_empty() {
 #[test]
 fn a_mixed_run_stays_bounded_and_ends_in_a_clean_stop() {
     let root = SoakRoot::new();
-    let daemon = DaemonFixture::start_with(
+    let daemon = start_daemon(
         root.path(),
-        None,
         &[(WATCH_POLL_ENV, "50"), (WATCH_DEBOUNCE_ENV, "100")],
     );
     let pid = daemon.pid();

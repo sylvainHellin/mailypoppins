@@ -253,6 +253,23 @@ impl DaemonFixture {
     /// sync outcome - therefore has to put it back deliberately, which is
     /// this argument. It is applied after the sandbox, so it wins.
     pub fn start_with(tmp: &Path, cwd: Option<&Path>, env: &[(&str, &str)]) -> Self {
+        Self::start_within(tmp, cwd, env, DEADLINE)
+    }
+
+    /// [`DaemonFixture::start_with`], waiting up to `within` for readiness
+    /// instead of [`DEADLINE`].
+    ///
+    /// Readiness includes every account's first store open, whose integrity
+    /// check walks the whole file: a millisecond on a test store, most of a
+    /// second on the soak's 50 MB benchmark store at rest, and past
+    /// [`DEADLINE`] on a loaded machine (PERSO-421). A suite seeding a store
+    /// that large waits for it with the bound it puts on its other waits.
+    pub fn start_within(
+        tmp: &Path,
+        cwd: Option<&Path>,
+        env: &[(&str, &str)],
+        within: Duration,
+    ) -> Self {
         fs::create_dir_all(tmp).unwrap_or_else(|e| panic!("create {}: {e}", tmp.display()));
         let mut cmd = mp_command(tmp);
         if let Some(cwd) = cwd {
@@ -273,7 +290,7 @@ impl DaemonFixture {
             child: Some(child),
             pid,
         };
-        fixture.wait_ready();
+        fixture.wait_ready(within);
         fixture
     }
 
@@ -339,8 +356,8 @@ impl DaemonFixture {
 
     /// Wait for a `daemon.status` round trip, which is what `mp daemon start`
     /// calls ready; [`super::readiness`] says why a connect is not.
-    fn wait_ready(&self) {
-        super::readiness::wait_until_answering(&socket_path(&self.root), DEADLINE, TICK);
+    fn wait_ready(&self, within: Duration) {
+        super::readiness::wait_until_answering(&socket_path(&self.root), within, TICK);
     }
 
     fn terminate(&mut self) {
