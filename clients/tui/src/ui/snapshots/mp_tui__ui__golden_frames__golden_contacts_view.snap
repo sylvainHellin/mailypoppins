@@ -3,7 +3,7 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                           2 
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
 02 |╭ Contacts (3) ──────────────────────────╮ ╭ Details ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
@@ -44,7 +44,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 38 |
 39 |  CONTACTS        j/k Navigate contacts  / Fuzzy search  Enter / n Compose  v Send vCard  c Copy email …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-00 |bold@13..25 bold@115..118
+00 |bold@13..25 bold@106..113 bold@115..118
 04 |bold@45..59
 05 |bg:surface+fg:selection+bold@2..40
 39 |bold@2..12 bold@20..23 bold@43..44 bold@59..68 bold@78..79 bold@92..93 bold@108..113

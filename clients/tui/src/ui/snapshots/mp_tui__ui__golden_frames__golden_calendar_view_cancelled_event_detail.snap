@@ -1,10 +1,9 @@
 ---
 source: clients/tui/src/ui/golden_frames.rs
-assertion_line: 1151
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                           2 
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
 02 |╭  agenda  3 to 17 aug ────────────────╮ ╭ Event ────────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
@@ -45,7 +44,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 38 |
 39 |  CALENDAR             j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  c Calendars  n New  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-00 |bold@28..40 bold@115..118
+00 |bold@28..40 bold@106..113 bold@115..118
 02 |bold@3..11
 04 |bold@2..16 bold@45..62 fg:error@62..90
 08 |bold@2..25

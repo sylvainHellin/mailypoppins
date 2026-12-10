@@ -3,7 +3,7 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "cards_frame_snapshot(&mut contacts_fixture(), w, h)"
 ---
 == text 80x24 (trailing spaces trimmed) ==
-00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                   2 
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                        󰀒 fixture  2 
 01 |
 02 |╭ Contacts (3) ────────────╮ ╭ Details ────────────────────────────────────────╮
 03 |│                          │ │                                                 │
@@ -28,7 +28,7 @@ expression: "cards_frame_snapshot(&mut contacts_fixture(), w, h)"
 22 |
 23 |  CONTACTS               j/k Navigate contacts  / Fuzzy search …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-00 |bold@13..25 bold@75..78
+00 |bold@13..25 bold@66..73 bold@75..78
 04 |bold@31..45
 05 |bg:surface+fg:selection+bold@2..26
 23 |bold@2..12 bold@27..30 bold@50..51 bold@68..73

@@ -3,7 +3,7 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 ---
 == text 160x44 (trailing spaces trimmed) ==
-00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                                   2 
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                        󰀒 fixture  2 
 01 |                                                       ╭ Help ──────────────────────────────────────────╮
 02 |╭ Mail ────────────────────────────────────────────────│  GLOBAL                                        │──────────────────────────────────────────────────────╮
 03 |│                                                      │  q           Quit                              │                                                      │
@@ -48,7 +48,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 42 |                                                       ╰─────────────────── 1-40/168 ───────────────────╯
 43 |  HELP   󰅲 Inbox   1/5 
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-00 |bold@2..10 bold@155..158
+00 |bold@2..10 bold@146..153 bold@155..158
 02 |bold@56..64
 12 |bold@3..10 bold@12..13
 14 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..55

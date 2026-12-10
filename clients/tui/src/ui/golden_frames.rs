@@ -490,6 +490,10 @@ pub fn mail_fixture() -> App {
     // The list reads its dates in this zone (PERSO-429): fixed, so a frame
     // reads the same on any machine.
     app.calendar_view.zone = "Europe/Berlin".parse().unwrap();
+    // The account the daemon-backed frames configure (`fixture` in
+    // `src/tui_tests/golden_frames_daemon.rs`), so the top line names the
+    // same account in both.
+    app.account_config.name = "fixture".to_string();
 
     app.mailboxes = vec![
         mailbox("Inbox", "\u{f0172}", MailboxKind::Inbox),
