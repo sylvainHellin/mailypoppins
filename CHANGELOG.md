@@ -197,6 +197,7 @@ All notable changes to this project are documented in this file.
 - TUI: the hint bar at the bottom is one line without a box and the View box under the mailboxes is gone, so the panes gain its rows; the line ends on `Space Views`, which lists the three views when pressed; a pending leader lists only the keys that run in the view the user is in, and while a text input holds the keyboard (the mail filter, the jump-to-date, attach-file and note prompts, the contacts search) the bar names no key (PERSO-361).
 
 ### Fixed
+- Drafts-mirror conflicts are settled by hand for the local or the server text: `mp draft resolve`, `cL`/`cS` in the TUI and the desktop app, and the desktop conflict row's buttons; a resolve refuses while a send holds either draft or the draft's file does not parse (PERSO-395).
 - A move, flag, delete, post-send flag, body chunk, re-thread, catalogue probe, or drafts/notes folder command cut off mid-answer no longer hands its connection back to the pool, and the drafts folder selects itself again on the fresh connection that replaces it (PERSO-415).
 - The reader strips a sender's CSP meta tag whatever the order, quoting or case of its attributes (PERSO-412).
 - Test runs keep every home lookup, `~` expansions included, in a sandbox of their own that a later run prunes only once it is a day idle, and the calendar tests no longer fail around midnight (PERSO-410, PERSO-411).

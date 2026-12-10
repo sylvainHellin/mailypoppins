@@ -4287,3 +4287,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 
 - Making `PooledSession::command` the only production path to a pooled session turns a forgotten guard into a compile error; `session()` exists only in test builds and `stream()` reads capabilities without issuing a command.
 - A borrower that holds a session across calls must redo its own state (the selected folder) on the fresh session that replaces a dropped one.
+
+## Resolving a drafts-mirror conflict by hand (2026-12-10, PERSO-395)
+
+- Every refusal of a resolve returns before any file is retired or renamed, so a refused resolve never leaves a half-settled pair; the crash window between retiring the original and promoting the copy is covered by the orphaned-copy promotion of the next scan.
+- A conflict copy carries its original's status and can be sent, so every guard the original gets (mid-send, unparseable file) must also be asked of the copy.
+- Report what was dropped only once a file was really retired; an answer naming a draft that is still on disk misleads the user into deleting it again.
