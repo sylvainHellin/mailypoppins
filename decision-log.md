@@ -857,3 +857,11 @@ Why: Sylvain clears the GitHub billing lock this week; one release path that has
 Rejected: a local release script that builds on the home server and the Mac and uploads with `gh` (about a day of work, and a second path to maintain).
 Source: Sylvain's answer on the night-run page, 2026-12-10.
 Status: accepted
+
+## 2026-12-10 - The TUI gets the cards design, with one line per message in the list, and quiet stays documented as an alternative (PERSO-429)
+
+Why: Sylvain's pick between the two finalists of the mockup round. cards draws every pane as a rounded frame on one shared background, and the focused pane takes a light blue frame and title pill; one line per message was his answer on list density.
+quiet, the frameless design with the focused pane on a raised tone and an orange title, is specified in `docs/tui-design/quiet.md` with the sources of its mockups, so it may later become a second mode beside cards.
+Rejected: quiet as the built design; focus and paper (a single focused column, and a light paper-like design), set aside after the first round; cards with a card fill inset one cell inside the frame (it reads as a double edge).
+Source: Sylvain's answers on the TUI redesign page, 2026-12-10.
+Status: accepted

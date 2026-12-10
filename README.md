@@ -73,6 +73,7 @@ mp
 - [mailypoppins.com](https://mailypoppins.com) covers [getting started](https://mailypoppins.com/getting-started/), the [commands](https://mailypoppins.com/commands/), the [configuration](https://mailypoppins.com/config/), the [draft format](https://mailypoppins.com/draft-format/) and an [FAQ](https://mailypoppins.com/faq/).
 - `mp --help` lists every command, and `?` in the terminal UI every key.
 - [docs/](docs/) holds the architecture, the daemon protocol, the secrets model and the release process.
+- [docs/tui-design/quiet.md](docs/tui-design/quiet.md) specifies quiet, a frameless alternative design for the terminal UI that is not built.
 - [clients/desktop/README.md](clients/desktop/README.md) covers the desktop app's build.
 
 ## Contributing
