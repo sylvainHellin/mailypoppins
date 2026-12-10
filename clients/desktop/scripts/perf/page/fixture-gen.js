@@ -9,6 +9,16 @@
 (() => {
   if (window.top !== window) return;
   const cfg = window.__mpPerf;
+  // A returning user, as almost every start is: the prefs remember that the
+  // last bootstrap served an account (`Prefs.hadAccounts`), which is what lets
+  // the shell draw before the bootstrap. Each page load gets a fresh profile.
+  try {
+    const key = "mailypoppins.desktop.prefs.v1";
+    const prefs = JSON.parse(localStorage.getItem(key) ?? "{}");
+    localStorage.setItem(key, JSON.stringify({ ...prefs, hadAccounts: true }));
+  } catch {
+    // No storage: the app starts as on a first run.
+  }
 
   function mulberry32(seed) {
     let a = seed >>> 0;

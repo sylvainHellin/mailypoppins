@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { reducer, type Action } from "@/app/reducer";
 import { deviceCodeOf, droppedLine, storedTokenLine } from "@/app/signin";
-import { initialState, needsSetup, screenFor, type AppState } from "@/app/state";
+import { DEFAULT_PREFS, initialState, needsSetup, screenFor, type AppState } from "@/app/state";
 import { fixtures, DEVICE_CODE_MESSAGE } from "@/test/tauri-mock";
 import type { ConfigSnapshot } from "@/lib/gui-types";
 import type { OperationStatus } from "@/protocol/types";
@@ -105,7 +105,9 @@ describe("the first-run screen", () => {
   it("shows for a daemon with no account and no config.toml only", () => {
     const empty = { ...fixtures.bootstrap, snapshot: { ...fixtures.bootstrap.snapshot, accounts: [], mailboxes: {} } };
     let s = run(initialState(), { type: "gui_event", event: { type: "rebootstrapped", cause: "subscribed", bootstrap: empty } });
-    expect(screenFor(s)).toBe("shell");
+    // No account: the connecting screen stays until the config's first read
+    // says whether this is a first run, so no empty shell shows before setup.
+    expect(screenFor(s)).toBe("connecting");
     s = run(s, { type: "config_loaded", gen: s.config.gen, snapshot: absent });
     expect(needsSetup(s)).toBe(true);
     expect(screenFor(s)).toBe("setup");
@@ -113,5 +115,38 @@ describe("the first-run screen", () => {
     expect(screenFor(s)).toBe("shell");
     const withAccounts = run(booted(), { type: "config_loaded", gen: 1, snapshot: absent });
     expect(screenFor(withAccounts)).toBe("shell");
+  });
+
+  it("gives an empty shell when the config's first read fails, as before", () => {
+    const empty = { ...fixtures.bootstrap, snapshot: { ...fixtures.bootstrap.snapshot, accounts: [], mailboxes: {} } };
+    let s = run(initialState(), { type: "gui_event", event: { type: "rebootstrapped", cause: "subscribed", bootstrap: empty } });
+    s = run(s, { type: "config_failed", gen: s.config.gen, error: { kind: "setup", message: "unreadable" } });
+    expect(screenFor(s)).toBe("shell");
+  });
+});
+
+describe("the shell before the bootstrap", () => {
+  const connected = { state: "connected", instance_id: "i", daemon_version: "0.1.0", protocol: 1, fixture: false } as const;
+  const empty = { ...fixtures.bootstrap, snapshot: { ...fixtures.bootstrap.snapshot, accounts: [], mailboxes: {} } };
+
+  it("shows once connected when the last bootstrap served an account", () => {
+    const returning = initialState({ ...DEFAULT_PREFS, hadAccounts: true });
+    expect(screenFor(returning)).toBe("connecting");
+    expect(screenFor(run(returning, { type: "gui_event", event: { type: "connection", status: connected } }))).toBe("shell");
+    expect(screenFor(run(returning, { type: "gui_event", event: { type: "connection", status: { state: "reconnecting", reason: "r", last_error: null } } }))).toBe(
+      "connecting",
+    );
+    const first = run(initialState(), { type: "gui_event", event: { type: "connection", status: connected } });
+    expect(screenFor(first)).toBe("connecting");
+  });
+
+  it("is remembered from each bootstrap", () => {
+    expect(booted().prefs.hadAccounts).toBe(true);
+    const s = run(booted(), { type: "gui_event", event: { type: "rebootstrapped", cause: "resync", bootstrap: empty } });
+    expect(s.prefs.hadAccounts).toBe(false);
+    // An unchanged hint keeps the prefs object, so the store writes no localStorage.
+    const b = booted();
+    const again = run(b, { type: "gui_event", event: { type: "rebootstrapped", cause: "resync", bootstrap: fixtures.bootstrap } });
+    expect(again.prefs).toBe(b.prefs);
   });
 });

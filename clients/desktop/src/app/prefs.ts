@@ -25,6 +25,7 @@ export function loadPrefs(storage: Storage | undefined = globalThis.localStorage
       paletteRecent: strings(p.paletteRecent)
         ? [...new Set(p.paletteRecent)].slice(0, PALETTE_RECENT_MAX)
         : DEFAULT_PREFS.paletteRecent,
+      hadAccounts: typeof p.hadAccounts === "boolean" ? p.hadAccounts : false,
     };
   } catch {
     return DEFAULT_PREFS;

@@ -185,6 +185,13 @@ export type Prefs = {
    * {@link PALETTE_RECENT_MAX}: a search's equal matches list in this order.
    */
   paletteRecent: string[];
+  /**
+   * The last bootstrap served at least one account: the next start draws
+   * the shell as soon as the daemon is connected, before its bootstrap
+   * arrives, where a first run keeps the connecting screen until it knows
+   * whether to show the setup screen ({@link screenFor}).
+   */
+  hadAccounts: boolean;
 };
 
 export const PALETTE_RECENT_MAX = 30;
@@ -195,6 +202,7 @@ export const DEFAULT_PREFS: Prefs = {
   activityHidden: false,
   flatListAccounts: [],
   paletteRecent: [],
+  hadAccounts: false,
 };
 export const LIST_WIDTH_MIN = 260;
 export const LIST_WIDTH_MAX = 720;
@@ -1532,11 +1540,21 @@ export function mailboxSlugs(s: AppState, account: string): string[] {
 
 export type Screen = "connecting" | "unavailable" | "version_mismatch" | "setup" | "shell";
 
+/**
+ * The screen at the root. Before the bootstrap the shell shows only once the
+ * daemon is connected, which the Tauri side reports after its own first
+ * bootstrap, past the handshake that refuses a mismatched version, and only
+ * to a user whose last bootstrap served an account, so neither failure screen
+ * nor the first-run setup screen follows an empty shell. A bootstrap with no
+ * account keeps the connecting screen until the config's first read says
+ * whether this is a first run.
+ */
 export function screenFor(s: AppState): Screen {
   if (s.connection.state === "failed") {
     return s.connection.error.kind === "version_mismatch" ? "version_mismatch" : "unavailable";
   }
-  if (!s.bootstrap) return "connecting";
+  if (!s.bootstrap) return s.connection.state === "connected" && s.prefs.hadAccounts ? "shell" : "connecting";
+  if (accountNames(s).length === 0 && s.config.data === null && s.config.error === null) return "connecting";
   return needsSetup(s) ? "setup" : "shell";
 }
 

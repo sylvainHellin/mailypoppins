@@ -1433,6 +1433,12 @@ function bootstrapModel(s: AppState, bootstrap: Bootstrap): AppState {
   return next;
 }
 
+/** Keep in the prefs whether the bootstrap served an account, for the next start's shell (`Prefs.hadAccounts`). */
+function rememberAccounts(s: AppState, bootstrap: Bootstrap): AppState {
+  const hadAccounts = bootstrap.snapshot.accounts.length > 0;
+  return s.prefs.hadAccounts === hadAccounts ? s : { ...s, prefs: { ...s.prefs, hadAccounts } };
+}
+
 /**
  * A fresh bootstrap replaces the model: selection survives by stable
  * identifier (account name, mailbox slug, message_id), and a reference to a
@@ -1763,10 +1769,13 @@ export function applyGuiEvent(s: AppState, e: GuiEvent): AppState {
       // Row ids are per daemon instance, and the reloaded lists are the
       // truth: nothing stays pending, and marks survive only the same instance.
       const sameInstance = s.bootstrap?.instance_id === e.bootstrap.instance_id;
-      const next = staleReminders(
-        staleAllSignatures(
-          staleAllContacts(bootstrapInvites(staleCalendar(staleAllOutboxes(applyBootstrap(s, e.bootstrap))), sameInstance)),
+      const next = rememberAccounts(
+        staleReminders(
+          staleAllSignatures(
+            staleAllContacts(bootstrapInvites(staleCalendar(staleAllOutboxes(applyBootstrap(s, e.bootstrap))), sameInstance)),
+          ),
         ),
+        e.bootstrap,
       );
       // A confirmation or a picker names rows by id: another instance closes
       // it, and the forward wizard too; a draft keeps its id and file.
