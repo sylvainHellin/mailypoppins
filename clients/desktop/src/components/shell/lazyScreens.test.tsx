@@ -9,8 +9,9 @@ import { lazyView, unloadedChunks } from "@/components/shell/lazy";
 // menu it is the only first-screen user of stay out of the first paint, in
 // the chunk of the setup screen (rareViews.ts): none of rareViews,
 // DaemonUnavailableScreen, VersionMismatchScreen, ReminderBanner and
-// ui/dropdown-menu is imported before the app renders. The idle preload then fetches that one chunk, with all of them in
-// it, so they add no file and no preload link of their own to the page.
+// ui/dropdown-menu is imported before the app renders. The idle preload then
+// fetches that one chunk, with all of them in it, so they add no file and no
+// preload link of their own to the page.
 const imported = vi.hoisted(() => ({ rare: false, daemon: false, version: false, reminder: false, menu: false }));
 vi.mock("@/components/shell/rareViews", async (importOriginal) => {
   imported.rare = true;
