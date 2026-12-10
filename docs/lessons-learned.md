@@ -4429,3 +4429,11 @@ The suite stayed green throughout; only a listing of the home directory showed i
 
 - A latency bound in a test is a ratio to work timed in the same run plus an absolute floor, never a fixed number of milliseconds alone, and never the ratio alone: a serde yardstick slows only once the cores are oversubscribed, while cross-process reads slow earlier, so at middling load the ratio drifts without any regression.
 - A drain that waits for a marker event keeps waiting through its short read timeouts until the marker or a deadline; breaking on the first quiet interval fails whenever the writer is starved.
+
+## A blob write is an fsync, and a batch's fsyncs wait on the disk together (2026-12-10)
+
+- About 95% of a new message's ingest time was its blob files: three per message with raw bytes (body, raw, attachment), each written to a temporary file, synced with `sync_all` and renamed into place one after the other. With the blobs on tmpfs the same ingest took 5 to 15 ms instead of 130 to 240 ms.
+- `BlobStore::write_many` writes a batch's blobs from up to 16 scoped threads (std only), and `ingest::stage_blobs` stages a whole fetched batch before `ingest_listed_staged` commits its rows one transaction per message. The syncs are the same in number (3 per message) and still precede the renames, which precede the commit; they only overlap in time.
+- A staged blob can disappear before its row commits: an earlier row of the same batch may release the blob's last reference, and `Unreferenced::remove` deletes the file after that commit. `commit_staged` checks each staged file exists just before it opens the transaction and writes it again when it is gone.
+- `BlobStore::write` used to take any existing file under a blob's name as stored, so a damaged blob stayed damaged forever although `read` detected it by hash. A dedup hit now compares the file's length and then its bytes in 64 KiB chunks; a full compare costs about 30 to 100 µs per blob from the page cache, against 5 to 10 µs for the stat it replaced and 7 µs for the SHA-256 the write already computes.
+- rusqlite is built without its `hooks` feature, so a test that orders commits among other events registers `sqlite3_update_hook` and `sqlite3_commit_hook` through `rusqlite::ffi` on `conn.handle()`, as `every_row_of_a_batch_commits_after_its_blobs_are_durable` in `src/sync/engine.rs` does.
