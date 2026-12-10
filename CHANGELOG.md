@@ -203,6 +203,7 @@ All notable changes to this project are documented in this file.
 - TUI: the hint bar at the bottom is one line without a box and the View box under the mailboxes is gone, so the panes gain its rows; the line ends on `Space Views`, which lists the three views when pressed; a pending leader lists only the keys that run in the view the user is in, and while a text input holds the keyboard (the mail filter, the jump-to-date, attach-file and note prompts, the contacts search) the bar names no key (PERSO-361).
 
 ### Fixed
+- `mp validate` of a whole account names each draft file that does not parse as invalid, with the line that stops it, and exits 1, instead of answering "No drafts to validate"; a draft selector or `mp discard` naming such a file by its `id:` line reaches it and answers with that line (PERSO-298).
 - A change queued on a message whose row id a new mail reused no longer holds back or rolls back the new mail's changes (PERSO-251).
 - A change made while a refused move was rolling back is no longer queued against the folder the message left, and a star or read toggle made just as a sync binds a moved message's new UID is no longer dropped (PERSO-249).
 - Two copies of one message in one mailbox, one storing its Message-ID with angle brackets and one without, each get their own UID selector and that selector reaches them; notes, `message.fetch`, sent copies, reply threading, post-send flags and mutations reach both copies too (PERSO-247, PERSO-248).
