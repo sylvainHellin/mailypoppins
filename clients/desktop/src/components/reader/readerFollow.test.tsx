@@ -108,6 +108,31 @@ describe("the reader's recent messages are dropped by what changes them", () => 
   });
 });
 
+describe("a list reload", () => {
+  // The perf harness's 50 000-message runs press j once and then send a
+  // state.invalidate: the read ahead that move still owed can land inside
+  // the reload. It is the move's one read ahead, delayed, never a second.
+  it("lets a read ahead still owed happen once, after it, and reads the shown message no more", async () => {
+    const { user } = renderApp();
+    await shellReady();
+    await press(user, "j");
+    const from = mock.calls.length;
+    await user.keyboard("j");
+    const label = await shown();
+    act(() => emitEnvelope("state.invalidate", { resource: "mailbox:work/inbox", scope: { query: "counts" } }));
+    await idle();
+    expect(await shown()).toBe(label);
+    await idle();
+    const after = mock.calls.slice(from);
+    expect(after.some((c) => c.cmd === "list_messages")).toBe(true);
+    const reads = (rowId: number) => after.filter((c) => c.cmd === "message_html_meta" && (c.args as { row_id?: number })?.row_id === rowId).length;
+    // 1002 came from the first move's read ahead; 1003 is the second's.
+    expect(reads(1002)).toBe(0);
+    expect(reads(1003)).toBe(1);
+    expect(after.filter((c) => c.cmd === "message_html_meta").length).toBe(1);
+  });
+});
+
 describe("a burst of moves", () => {
   it("reads none of the messages it passes over, and shows the one it lands on", async () => {
     const { user } = renderApp();
