@@ -4358,3 +4358,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A wall-clock bound must sit an order of magnitude from both the deadline it checks and the wait it separates: the test's 200 ms deadline, a 20 s bound, an endpoint that answers after 10 minutes.
 - Await the operation under a timeout of the bound itself, so a regression that waits for the endpoint fails at the bound instead of hanging the run.
 - The test pins the deadline `gated_token` is given, not `LOGIN_DEADLINE`; nothing pins that constant's value.
+
+## Sync slice cancel and soak readiness tests flaky under load (2026-12-10, PERSO-420, PERSO-421)
+
+- An `operation.cancel` reply means the joiner's token is shut, not that the pass riding another client's tick has asked it to stop; a test waits for the daemon's "stopping that tick" log line before releasing the tick, and the flag is stored before that line is written so the line witnesses it.
+- A cancel that lands after the tick passed its stop point is too late, not lost: the cancelled client still reads "cancelled" from the registry, and the tick's "succeeded" describes a pass that did finish.
+- The first open of a large store runs the full integrity check; a test that starts the daemon on a big fixture gives readiness its own bound (`DaemonFixture::start_within`) instead of the shared 20 s.
