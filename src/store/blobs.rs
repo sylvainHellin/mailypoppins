@@ -23,6 +23,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{anyhow, Context, Result};
 use log::warn;
@@ -34,6 +35,12 @@ use crate::timing::TimingSpan;
 /// Distinguishes concurrent temp files inside one process; the pid separates
 /// processes.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// The blob directories of this process (roots, `ab`, `ab/cd`) created and
+/// not yet synced into their parent, whatever store wrote them: a writer
+/// that finds one already there cannot tell it from an old one by looking,
+/// and the row it commits may come before its creator's sync.
+static UNSYNCED_LEVELS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The SHA-256 of a blob's bytes, lowercase hex, 64 characters.
 ///
@@ -158,9 +165,20 @@ impl BlobStore {
     /// filesystem, so the rename is atomic) and is fsynced before the rename,
     /// so a crash mid-write can never leave a truncated blob under its final,
     /// content-addressed name. After the rename the directory that holds the
-    /// blob is fsynced, and so is the parent of each fan-out level the write
-    /// created, so a power cut after this returns cannot lose the file's
-    /// name: the row a caller commits next never points at a missing blob.
+    /// blob is fsynced. The parent of each fan-out level is fsynced too when
+    /// this write created the level, or when another writer of this process
+    /// created it and has not yet synced it into its parent (still on its
+    /// way, or failed). Once a call that renamed a file returns, a power cut
+    /// cannot lose that file's name, nor a level on its path that this
+    /// process created.
+    ///
+    /// Two cases fall outside that guarantee. Another process (the CLI
+    /// beside the daemon) may create a level at the same moment; this
+    /// process sees that level as an old one and does not sync its parent.
+    /// A blob may sit under its name before its directory is synced: its
+    /// writer is still on its way to the sync, its sync failed, or its
+    /// process died first. A write of the same bytes then is a dedup hit,
+    /// which syncs nothing.
     ///
     /// This does not take a reference; call [`BlobStore::acquire`] in the
     /// transaction that writes the row holding the hash.
@@ -291,16 +309,38 @@ impl BlobStore {
         let dir = final_path
             .parent()
             .ok_or_else(|| anyhow!("blob path {} has no parent", final_path.display()))?;
-        // The levels of `ab/cd` (and the root) this write is about to create,
-        // deepest first: each one's entry lives in its parent, which must be
-        // synced too, or a power cut loses the level and the blob under it.
-        let created: Vec<PathBuf> = dir
+        // The levels `ab/cd`, `ab` and the root, deepest first, and how many
+        // of them this write is about to create. Each one's entry lives in
+        // its parent, which must be synced too, or a power cut loses the
+        // level and the blob under it.
+        let levels: Vec<&Path> = dir
             .ancestors()
-            .take_while(|level| level.starts_with(&self.root) && !level.is_dir())
-            .map(Path::to_path_buf)
+            .take_while(|level| level.starts_with(&self.root))
             .collect();
+        let created = levels.iter().take_while(|level| !level.is_dir()).count();
+        // A level is noted before it is created, so a writer that finds it
+        // already there finds the note too, until its creator has synced it
+        // into its parent; this write owes that sync for every noted level
+        // on its path, its own and those of other writers still on their way.
+        let owed: Vec<PathBuf> = {
+            let mut unsynced = UNSYNCED_LEVELS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for &level in &levels[..created] {
+                if !unsynced.iter().any(|noted| noted == level) {
+                    unsynced.push(level.to_path_buf());
+                }
+            }
+            levels
+                .iter()
+                .filter(|&&level| unsynced.iter().any(|noted| noted == level))
+                .map(|level| level.to_path_buf())
+                .collect()
+        };
         crate::config::create_private_dir_all(dir)
             .with_context(|| format!("creating blob directory {}", dir.display()))?;
+        #[cfg(test)]
+        durability::levels_created(&levels[..created]);
 
         let tmp = dir.join(format!(
             ".{}.tmp.{}.{}",
@@ -331,14 +371,19 @@ impl BlobStore {
         write_result?;
 
         // The rename is durable only once the directory holding the new
-        // entry is synced, and a level created above is durable only once
-        // its parent is. A failure fails this blob's write; the renamed file
-        // stays, whole, since a concurrent dedup hit may already rely on it.
+        // entry is synced, and a new level only once its parent is. A
+        // failure fails this blob's write and leaves the levels not yet
+        // synced noted for the next writer; the renamed file stays, whole,
+        // since a concurrent dedup hit may already rely on it.
         self.sync_dir(dir)?;
-        for level in &created {
+        for level in &owed {
             if let Some(parent) = level.parent() {
                 self.sync_dir(parent)?;
             }
+            UNSYNCED_LEVELS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|noted| noted != level);
         }
 
         span.mark("written");
@@ -999,6 +1044,86 @@ mod tests {
         assert!(results[0].is_ok(), "{results:?}");
         assert!(results[1].is_err(), "{results:?}");
         assert!(results[2].is_ok(), "{results:?}");
+    }
+
+    /// Two distinct byte strings whose blobs share their `ab/cd` directory.
+    fn two_in_one_directory() -> (Vec<u8>, Vec<u8>) {
+        let mut seen: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+        for i in 0u32.. {
+            let bytes = format!("blob {i}").into_bytes();
+            let prefix = BlobHash::of(&bytes).as_str()[0..4].to_string();
+            if let Some(other) = seen.insert(prefix, bytes.clone()) {
+                return (other, bytes);
+            }
+        }
+        unreachable!("no two of 2^32 hashes share four hex digits")
+    }
+
+    /// A writer that finds an `ab/cd` another writer has just created, before
+    /// that one has synced the parents of the levels it created, syncs them
+    /// itself before returning: its row may commit before the other's.
+    #[test]
+    fn a_write_into_levels_another_writer_created_syncs_their_parents_before_returning() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let (first, second) = two_in_one_directory();
+        let hash = BlobHash::of(&first);
+        let level = blobs.root().join(DurabilityEvent::dir_of(&hash));
+        let (stopped, release) = durability::hold_after_creating(&level);
+
+        let events = std::thread::scope(|scope| {
+            let a = scope.spawn(|| blobs.write(&first));
+            // A has created `ab` and `ab/cd` and synced nothing yet.
+            stopped.recv().unwrap();
+            let b = blobs.write(&second);
+            let events = log.lock().unwrap().clone();
+            release.send(()).unwrap();
+            a.join().unwrap().unwrap();
+            b.unwrap();
+            events
+        });
+
+        at(&events, &DurabilityEvent::DirSynced(top_of(&hash)));
+        at(&events, &DurabilityEvent::DirSynced(PathBuf::new()));
+    }
+
+    /// A level whose parent failed to sync is still owed that sync: the next
+    /// writer through it makes it, and once made it costs no writer again.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_level_whose_parent_sync_failed_has_it_synced_by_the_next_writer() {
+        let dir = tempdir().unwrap();
+        let (blobs, log) = BlobStore::recording(dir.path().join("blobs"));
+        let (first, second) = two_in_one_directory();
+        let hash = BlobHash::of(&first);
+        let top = blobs.root().join(top_of(&hash));
+        fs::create_dir_all(&top).unwrap();
+        {
+            let _failing = durability::fail_dir_syncs(&top);
+            let err = blobs.write(&first).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("syncing blob directory"),
+                "{err:#}"
+            );
+        }
+        log.lock().unwrap().clear();
+
+        blobs.write(&second).unwrap();
+        let events = std::mem::take(&mut *log.lock().unwrap());
+        at(&events, &DurabilityEvent::DirSynced(top_of(&hash)));
+
+        fs::remove_file(blobs.path_for(&hash)).unwrap();
+        blobs.write(&first).unwrap();
+        let events = log.lock().unwrap().clone();
+        let dirs: Vec<_> = events
+            .iter()
+            .filter(|e| matches!(e, DurabilityEvent::DirSynced(_)))
+            .collect();
+        assert_eq!(
+            dirs,
+            [&DurabilityEvent::DirSynced(DurabilityEvent::dir_of(&hash))],
+            "{events:?}"
+        );
     }
 
     /// A batch whose blobs cannot be written answers an error for each of

@@ -141,6 +141,48 @@ fn any_failing() -> bool {
     FAILING.lock().map(|f| !f.is_empty()).unwrap_or(false)
 }
 
+/// A writer to stop once it has created a fan-out level: the level, the
+/// signal it sends on stopping, and the one it waits for to go on.
+type Hold = (
+    PathBuf,
+    std::sync::mpsc::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+
+/// The holds set and not yet reached.
+static HOLDS: Mutex<Vec<Hold>> = Mutex::new(Vec::new());
+
+/// Stop the next writer that creates the directory `level` right after it
+/// creates it, before any sync. The writer signals the first receiver
+/// returned when it stops, and goes on once the sender returned sends.
+pub(crate) fn hold_after_creating(
+    level: &Path,
+) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (stopped, on_stop) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    HOLDS
+        .lock()
+        .unwrap()
+        .push((level.to_path_buf(), stopped, released));
+    (on_stop, release)
+}
+
+/// Called by a writer that has just created `created`: stop here if a test
+/// holds one of them.
+pub(super) fn levels_created(created: &[&Path]) {
+    let hold = {
+        let mut holds = HOLDS.lock().unwrap_or_else(|e| e.into_inner());
+        holds
+            .iter()
+            .position(|(level, _, _)| created.contains(&level.as_path()))
+            .map(|at| holds.remove(at))
+    };
+    if let Some((_, stopped, released)) = hold {
+        let _ = stopped.send(());
+        let _ = released.recv();
+    }
+}
+
 /// What a recording store notes after the call itself where the calls
 /// cannot be observed.
 #[cfg(not(target_os = "linux"))]
