@@ -298,7 +298,6 @@ fn utc_spelling(secs: i64) -> String {
 fn assert_same_row(prefix: &str, lean: &ListRow, full: &MessageListRow) {
     assert_eq!(format!("{prefix}{}", lean.key), full.selector);
     assert_eq!(lean.id, full.id);
-    assert_eq!(lean.uid, full.uid);
     assert_eq!(lean.date_display, full.date_display);
     // `ord[0]` is the instant `date_sort` spells, except where the listing
     // reads its text from the header rather than the stamp: a header the

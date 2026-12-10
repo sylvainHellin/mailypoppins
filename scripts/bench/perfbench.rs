@@ -2692,7 +2692,7 @@ mod counts {
         let toggle = |wire: &mut Wire, i: u64| -> Result<Answer> {
             let answer = wire.call(
                 "message.set_flag",
-                json!({"account": "alpha", "id": "Bulk/16", "flagged": i % 2 == 0, "settle": false}),
+                json!({"account": "alpha", "id": "Bulk/16", "flagged": i.is_multiple_of(2), "settle": false}),
             )?;
             if let Err(e) = &answer.result {
                 bail!("message.set_flag refused: {e}");

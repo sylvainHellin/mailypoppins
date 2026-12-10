@@ -245,15 +245,6 @@ async fn heard_until_quiet(conn: &mut Connection, quiet: Duration) -> Vec<Heard>
     out
 }
 
-/// The `list.patch` payloads among `heard`.
-fn patches(heard: &[Heard]) -> Vec<Value> {
-    heard
-        .iter()
-        .filter(|h| h.event.kind == KIND_LIST_PATCH)
-        .map(|h| h.event.payload.clone())
-        .collect()
-}
-
 /// The row events of the kinds a client before `list.patch` reads
 /// (`state.remove` and `state.invalidate`), as `<kind> <payload>`, in the
 /// order they came.

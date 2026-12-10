@@ -2429,17 +2429,26 @@ async fn mutate_with<E: OpExecutor>(
         &departed,
         destination.as_deref(),
     );
-    publish_list_patches(
-        canonical,
-        &store,
-        &name,
-        kind,
-        &row,
-        &departed,
-        destination.as_deref(),
-        deleted_ord,
-    );
+    let shape = match kind {
+        Kind::SetRead | Kind::SetFlag => PatchShape::Update,
+        Kind::Delete => PatchShape::Delete { ord: deleted_ord },
+        Kind::Move | Kind::Archive => PatchShape::Move {
+            destination: destination.as_deref(),
+        },
+    };
+    publish_list_patches(canonical, &store, &name, shape, &row, &departed);
     Ok((result, resource))
+}
+
+/// What one mutation did to its row's place in the lists, which decides the
+/// ops of its `list.patch` events.
+enum PatchShape<'a> {
+    /// A read or flag change: the row stays where it is.
+    Update,
+    /// A delete, with the row's `ord` read before the commit removed it.
+    Delete { ord: Option<[i64; 2]> },
+    /// A move or an archive into `destination`.
+    Move { destination: Option<&'a str> },
 }
 
 /// The `list.patch` events of one settled or queued mutation of `row` (D3b),
@@ -2452,16 +2461,14 @@ fn publish_list_patches(
     canonical: &super::super::state::CanonicalState,
     store: &Store,
     name: &str,
-    kind: Kind,
+    shape: PatchShape<'_>,
     row: &MessageRow,
     departed: &[crate::store::write::MutatedRow],
-    destination: Option<&str>,
-    deleted_ord: Option<[i64; 2]>,
 ) {
     use super::super::list_patch::{build_and_publish, publish_move, Change};
     let notes = super::super::notes::path();
-    match kind {
-        Kind::SetRead | Kind::SetFlag => build_and_publish(
+    match shape {
+        PatchShape::Update => build_and_publish(
             canonical,
             store,
             name,
@@ -2472,15 +2479,15 @@ fn publish_list_patches(
             }],
             &notes,
         ),
-        Kind::Delete => {
+        PatchShape::Delete { ord } => {
             let changes: Vec<Change> = departed
                 .iter()
-                .zip(deleted_ord)
+                .zip(ord)
                 .map(|(gone, ord)| Change::Remove { id: gone.id, ord })
                 .collect();
             build_and_publish(canonical, store, name, &row.mailbox, &changes, &notes);
         }
-        Kind::Move | Kind::Archive => {
+        PatchShape::Move { destination } => {
             let Some(destination) = destination else {
                 return;
             };

@@ -105,11 +105,11 @@ pub fn build(
         vec![ListPatchOp::Reset]
     } else {
         // Read once per call, and only when a row is sent whole.
-        let marks = changes
-            .iter()
-            .any(|c| !matches!(c, Change::Remove { .. }))
-            .then(|| NoteMarks::load(notes))
-            .unwrap_or_default();
+        let marks = if changes.iter().any(|c| !matches!(c, Change::Remove { .. })) {
+            NoteMarks::load(notes)
+        } else {
+            NoteMarks::default()
+        };
         let mut ops = Vec::with_capacity(changes.len());
         for change in changes {
             match change {
