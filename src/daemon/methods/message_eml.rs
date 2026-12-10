@@ -184,10 +184,13 @@ async fn raw_message(
     params: &Value,
     server: ServerLeg<'_>,
 ) -> Result<(MessageRow, Vec<u8>, Vec<String>), RpcError> {
-    let name = account.name.as_str();
     let row = {
-        let store = open_store(name)?;
-        super::message::address(params, &store, name)?
+        let (params, name) = (params.clone(), account.name.clone());
+        super::read_off_thread("message address", move || {
+            let store = open_store(&name)?;
+            super::message::address(&params, &store, &name)
+        })
+        .await?
     };
     let (bytes, pinned) = raw_of_row(account, &row, server).await?;
     Ok((row, bytes, pinned))
@@ -204,12 +207,15 @@ pub(super) async fn raw_of_row(
     row: &MessageRow,
     server: ServerLeg<'_>,
 ) -> Result<(Vec<u8>, Vec<String>), RpcError> {
-    let name = account.name.as_str();
     let stored = {
-        let store = open_store(name)?;
-        let blobs = BlobStore::new(crate::config::blobs_dir(name));
-        read::blob_hash_of_kind(&store, row.id, "raw")
-            .and_then(|hash| read::read_blob(&blobs, row.id, &hash).map(|bytes| (bytes, hash)))
+        let (name, row_id) = (account.name.clone(), row.id);
+        super::read_off_thread("stored raw message", move || {
+            let store = open_store(&name)?;
+            let blobs = BlobStore::new(crate::config::blobs_dir(&name));
+            Ok(read::blob_hash_of_kind(&store, row_id, "raw")
+                .and_then(|hash| read::read_blob(&blobs, row_id, &hash).map(|bytes| (bytes, hash))))
+        })
+        .await?
     };
     if let Some((bytes, hash)) = stored {
         return Ok((bytes, vec![hash]));
@@ -296,7 +302,7 @@ pub(super) async fn raw_of_hit(
     server: ServerLeg<'_>,
 ) -> Result<(String, Vec<u8>, Vec<String>), RpcError> {
     let name = account.name.as_str();
-    if let Some(row) = held_row(name, hit)? {
+    if let Some(row) = held_row(name, hit).await? {
         let (bytes, pinned) = raw_of_row(account, &row, server).await?;
         return Ok((name_of_row(&row), bytes, pinned));
     }
@@ -308,12 +314,17 @@ pub(super) async fn raw_of_hit(
 
 /// The row the store has caught up with since the search found `hit`, by its
 /// `Message-ID` across the account, as `message.fetch` looks one up.
-fn held_row(name: &str, hit: &Hit) -> Result<Option<MessageRow>, RpcError> {
-    let store = open_store(name)?;
-    Ok(read::find_by_message_id(&store, name, &hit.message_id)
-        .map_err(|e| internal(format!("looking up {} in {name}: {e:#}", hit.message_id)))?
-        .into_iter()
-        .next())
+/// Off the runtime's thread, since a busy read pool makes the borrow wait.
+async fn held_row(name: &str, hit: &Hit) -> Result<Option<MessageRow>, RpcError> {
+    let (name, message_id) = (name.to_string(), hit.message_id.clone());
+    super::read_off_thread("held row", move || {
+        let store = open_store(&name)?;
+        Ok(read::find_by_message_id(&store, &name, &message_id)
+            .map_err(|e| internal(format!("looking up {message_id} in {name}: {e:#}")))?
+            .into_iter()
+            .next())
+    })
+    .await
 }
 
 /// Whether `params` address a server-search hit, `hit: {message_id,
@@ -358,7 +369,7 @@ pub(super) async fn hit_message(
     server: ServerLeg<'_>,
 ) -> Result<HitMessage, RpcError> {
     let name = account.name.as_str();
-    if let Some(row) = held_row(name, hit)? {
+    if let Some(row) = held_row(name, hit).await? {
         return Ok(HitMessage::Held(Box::new(row)));
     }
     let bytes = server
@@ -555,10 +566,18 @@ async fn fetch_raw(
     // The folder behind the key from the catalogue (#0141), which knows a
     // discovered folder and a role found on the server as well as a
     // configured one. An unreadable catalogue, a read pool that stayed busy
-    // among the reasons, is an error rather than a guessed folder.
-    let server_name = crate::catalogue::Catalogue::try_load(account)
-        .map_err(|e| e.context(format!("reading the mailboxes of {}", account.name)))?
-        .server_for_key(mailbox);
+    // among the reasons, is an error rather than a guessed folder; read off
+    // the runtime's thread, since a busy pool makes the borrow wait.
+    let server_name = {
+        let (reads, key) = (account.clone(), mailbox.to_string());
+        super::read_off_thread("server copy", move || {
+            crate::catalogue::Catalogue::try_load(&reads)
+                .map(|catalogue| catalogue.server_for_key(&key))
+                .map_err(|e| internal(format!("reading the mailboxes of {}: {e:#}", reads.name)))
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!(e.message))?
+    };
     let imap = crate::config::ImapConfig::load(account)?;
     let mut session = crate::imap_client::open_imap_session(&imap).await?;
     let found =
@@ -786,5 +805,31 @@ JVBERi0xLjQK\r\n\
             "an ignored folder"
         );
         assert_eq!(hit("Nowhere").err().map(|e| e.code), Some(-32602));
+    }
+
+    /// A row's `.eml` export waits for a busy read pool on the blocking pool:
+    /// the runtime's one thread stays free for the task beside it, and the
+    /// export answers the pool's error.
+    #[test]
+    fn an_export_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use crate::daemon::methods::pooled;
+        let (ran, answer) = pooled::while_busy(|| async {
+            let (fetcher, _) = crate::daemon::server_copies::tests::counting(b"raw");
+            let method = MessageEml {
+                config: pooled::config(vec![AccountConfig {
+                    name: "alice".to_string(),
+                    ..Default::default()
+                }]),
+                handles: Arc::new(HandleTable::new(std::time::Duration::from_secs(60))),
+                copies: Arc::new(ServerCopies::new(fetcher)),
+            };
+            let params = serde_json::json!({"account": "alice", "row_id": 1});
+            method
+                .call(&pooled::ctx(), params, CancelToken::new())
+                .await
+                .map(|_| ())
+        });
+        assert!(ran, "message.eml held the runtime's thread while it waited");
+        assert_eq!(answer.map_err(|e| e.code()), Err(-32603));
     }
 }
