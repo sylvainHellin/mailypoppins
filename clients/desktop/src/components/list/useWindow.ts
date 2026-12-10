@@ -35,7 +35,11 @@ export function rowStyle(position: number, pinned = false): CSSProperties {
 }
 
 export function windowFor(count: number, scrollTop: number, viewport: number): Window {
-  const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT));
+  // A list that shrank under the box (a refetch, a narrower filter) ends above
+  // the position last read: the box clamps itself, and the window does too,
+  // rather than render padding alone until the box's scroll event arrives.
+  const top = Math.min(scrollTop, Math.max(0, count * ROW_HEIGHT - viewport));
+  const first = Math.max(0, Math.floor(top / ROW_HEIGHT));
   const visible = Math.ceil(viewport / ROW_HEIGHT);
   const end = Math.min(count, first + visible + OVERSCAN);
   const start = Math.min(end, Math.max(0, first - OVERSCAN));

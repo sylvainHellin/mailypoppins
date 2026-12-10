@@ -346,6 +346,48 @@ describe("the windowed message list", () => {
     expect(inView(offsite())).toBe(true);
   });
 
+  it("shows the rows at the list's new end and its tab stop when a refetch shrinks it below the window", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("j");
+    await user.keyboard("G");
+    await waitFor(() => expect(pos(cursorRow())).toBe(N));
+    // The 20 newest stay; the cursor's row, the oldest, is gone.
+    mock.rows.work.inbox = mock.rows.work.inbox.slice(0, 20);
+    act(() => emitEnvelope("state.invalidate", { resource: "mailbox:work/inbox", scope: {} }));
+    await waitFor(() => expect(screen.getByText("20 messages")).toBeInTheDocument());
+    await waitFor(() => expect(options().length).toBeGreaterThan(0));
+    for (const o of options()) expect(o).toHaveAttribute("aria-setsize", "20");
+    expect(totalHeight()).toBe(20 * ROW_HEIGHT);
+    // The box can scroll no further than the shorter list's end, and the
+    // window holds the rows there.
+    const top = Math.min(scrollBox().scrollTop, 20 * ROW_HEIGHT - VIEWPORT);
+    expect(flowPositions()).toContain(Math.floor(top / ROW_HEIGHT) + 1);
+    expect(flowPositions()).toContain(20);
+    // The selected row went with the refetch, so no row is the cursor, and
+    // the list's tab stop, its first row, stays mounted for Tab to reach.
+    expect(cursorRow()).toBeNull();
+    expect(listbox().querySelector('[role="option"][tabindex="0"]')).toHaveAttribute("aria-posinset", "1");
+  });
+
+  it("shows the new mailbox's rows after switching from a list scrolled to its end", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("j");
+    await user.keyboard("G");
+    await waitFor(() => expect(pos(cursorRow())).toBe(N));
+    await user.keyboard("4");
+    const archive = await screen.findByRole("listbox", { name: "Archive messages" });
+    await waitFor(() => expect(archive.querySelectorAll('[role="option"]').length).toBeGreaterThan(0));
+    const rows = [...archive.querySelectorAll<HTMLElement>('[role="option"]')];
+    const count = Number(rows[0].getAttribute("aria-setsize"));
+    const box = archive.parentElement as HTMLElement;
+    const top = Math.min(box.scrollTop, Math.max(0, count * ROW_HEIGHT - VIEWPORT));
+    const flow = rows.filter((o) => o.style.position !== "absolute").map(pos);
+    expect(flow).toContain(Math.floor(top / ROW_HEIGHT) + 1);
+    // The new mailbox opens on its first row, shown at the top.
+    expect(pos(archive.querySelector('[data-cursor="true"]'))).toBe(1);
+    expect(box.scrollTop).toBe(0);
+  });
+
   it("keeps the selection and the scroll position across a refetch of the list", async () => {
     const { user } = await bigApp();
     await user.keyboard("G");
