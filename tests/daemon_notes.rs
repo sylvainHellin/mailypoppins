@@ -1400,5 +1400,5 @@ fn mp_notes_send_gives_the_open_notes_to_the_agent() {
     assert_eq!(code, Some(0), "{out}{err}");
     let (out, err, code) = mp_send(&slice, &bin, &[]);
     assert_eq!(code, Some(0), "{out}{err}");
-    assert_eq!(out, "\u{2713} Started the agent on 1 notes\n");
+    assert_eq!(out, "\u{2713} Started the agent on 1 note\n");
 }

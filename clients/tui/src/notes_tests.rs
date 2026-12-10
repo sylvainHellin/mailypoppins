@@ -672,14 +672,22 @@ fn calls_and_launches(daemon: &Daemon) -> Vec<String> {
 /// Two open notes and a done one, the agent opened in a tmux pane from a
 /// directory that exists, the batch files under a scratch data dir.
 fn handing_off(open_in: mp_core::config::AgentOpenIn) -> (App, Daemon, tempfile::TempDir) {
-    let (mut app, daemon) = app(
-        vec![received(1, "a@x")],
+    handing_off_notes(
+        open_in,
         vec![
             note("n1", "a@x", NoteState::Open),
             note("n2", "b@x", NoteState::Done),
             note("n3", "c@x", NoteState::Open),
         ],
-    );
+    )
+}
+
+/// `notes` in the daemon, the agent opened from a directory that exists.
+fn handing_off_notes(
+    open_in: mp_core::config::AgentOpenIn,
+    notes: Vec<Note>,
+) -> (App, Daemon, tempfile::TempDir) {
+    let (mut app, daemon) = app(vec![received(1, "a@x")], notes);
     let cwd = tempfile::tempdir().expect("a scratch dir");
     app.global_config.agent.open_in = open_in;
     app.global_config.agent.cwd = cwd.path().display().to_string();
@@ -720,7 +728,7 @@ fn x_marks_the_exported_notes_handed_off_only_once_the_agent_started() {
     );
     assert_eq!(
         app.status_message.as_deref(),
-        Some("Handed 2 notes to the agent in a tmux pane")
+        Some("Started the agent on 2 notes in a tmux pane")
     );
     assert!(starting.copied.is_empty(), "nothing goes to the clipboard");
 
@@ -837,7 +845,52 @@ fn x_in_a_herdr_pane_routes_and_an_unroutable_agent_starts_anew() {
     );
     assert_eq!(
         app.status_message.as_deref(),
-        Some("Handed 2 notes to the agent in the Herdr app")
+        Some("Started the agent on 2 notes in the Herdr app")
+    );
+}
+
+/// One open note is "1 note" in every line `x` leaves: each routed outcome,
+/// a new agent where `open_in` puts it, and the clipboard.
+#[test]
+fn x_with_one_open_note_says_1_note() {
+    let _data = mp_core::config::test_env::TestDataDir::new();
+    let one = || vec![note("n1", "a@x", NoteState::Open)];
+    let (mut app, daemon, _cwd) = handing_off_notes(mp_core::config::AgentOpenIn::Auto, one());
+    for (outcome, said) in [
+        (Outcome::Sent, "Sent 1 note to the agent"),
+        (
+            Outcome::Queued,
+            "Queued 1 note for the agent after its turn",
+        ),
+        (Outcome::Started, "Started the agent on 1 note"),
+        (
+            Outcome::Steered,
+            "Sent 1 note into the agent's current turn",
+        ),
+        (
+            Outcome::NotRoutable,
+            "Started the agent on 1 note in the Herdr app",
+        ),
+    ] {
+        let mut launcher = Launcher::in_herdr_app(&daemon, vec![Ok(outcome)]);
+        crate::actions::hand_off_with(&mut app, &mut launcher).expect("no terminal error");
+        assert_eq!(app.status_message.as_deref(), Some(said), "{outcome:?}");
+    }
+
+    let (mut app, daemon, _cwd) = handing_off_notes(mp_core::config::AgentOpenIn::Tmux, one());
+    crate::actions::hand_off_with(&mut app, &mut Launcher::new(&daemon, None))
+        .expect("no terminal error");
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Started the agent on 1 note in a tmux pane")
+    );
+
+    app.global_config.agent.open_in = mp_core::config::AgentOpenIn::Clipboard;
+    crate::actions::hand_off_with(&mut app, &mut Launcher::new(&daemon, None))
+        .expect("no terminal error");
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Copied the prompt for 1 note; open_in = clipboard starts no agent")
     );
 }
 

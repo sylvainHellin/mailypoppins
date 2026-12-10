@@ -2561,7 +2561,10 @@ fn copy_notes_export(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io:
         Ok(export) if export.ids.is_empty() => app.set_status("No open notes to copy".to_string()),
         Ok(export) => {
             let outcome = super::clipboard::copy_text(terminal, &export.text);
-            let summary = format!("the prompt for {} notes", export.ids.len());
+            let summary = format!(
+                "the prompt for {}",
+                mp_core::agent_send::notes(export.ids.len())
+            );
             let (line, level) = outcome.status(&summary);
             app.set_status_level(line, level);
         }
@@ -2756,8 +2759,8 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
     if place == Place::Clipboard {
         let outcome = launcher.copy(&export.text);
         let summary = format!(
-            "the prompt for {} notes; open_in = clipboard starts no agent",
-            export.ids.len()
+            "the prompt for {}; open_in = clipboard starts no agent",
+            mp_core::agent_send::notes(export.ids.len())
         );
         let (line, level) = outcome.status(&summary);
         app.set_status_level(line, level);
@@ -2793,7 +2796,6 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
     };
     let count = export.ids.len();
     if launch::routes(place) {
-        use mp_core::agent_send::Outcome;
         let sent = launcher.send(
             place,
             space.as_deref(),
@@ -2805,16 +2807,9 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
             },
         );
         let done = match sent {
-            Ok(Outcome::Sent) => Some(format!("Sent {count} notes to the agent")),
-            Ok(Outcome::Queued) => {
-                Some(format!("Queued {count} notes for the agent after its turn"))
-            }
-            Ok(Outcome::Started) => Some(format!("Started the agent on {count} notes")),
-            Ok(Outcome::Steered) => {
-                Some(format!("Sent {count} notes into the agent's current turn"))
-            }
-            // Not pi, or no hc here: a new agent, as in every other place.
-            Ok(Outcome::NotRoutable) => None,
+            // `None` means not pi or no hc here: a new agent starts, as in
+            // every other place.
+            Ok(outcome) => outcome.said(count),
             Err(e) => {
                 app.set_status_level(
                     format!("Cannot send the notes: {e}; the notes stay open"),
@@ -2830,7 +2825,11 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
     }
     let argv = launch::agent_argv(&command, &batch, &date);
     let plan = launch::plan(place, argv, &cwd, &agent.harness, &export.text, &date);
-    let done = format!("Handed {count} notes to the agent in {}", place.word());
+    let done = format!(
+        "Started the agent on {} in {}",
+        mp_core::agent_send::notes(count),
+        place.word()
+    );
     let mut started = |app: &mut App| mark_handed_off(app, &export.ids, done.clone());
     if let Err(e) = launcher.start(app, plan, space.as_deref(), &mut started)? {
         failed(app, e);

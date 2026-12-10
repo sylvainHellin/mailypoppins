@@ -435,7 +435,7 @@ Examples:
         #[arg(long)]
         json: bool,
     },
-    /// Leave notes on mail for a coding agent, and hand them over as one prompt
+    /// Leave notes on mail for a coding agent, and send them to it as one prompt
     #[command(after_help = "\
 A note is a short instruction on a received email or a draft, or on nothing
 for a new email. The daemon keeps every note, and its batch prompt tells an
@@ -6829,14 +6829,9 @@ fn send_notes_batch(
 /// The line `mp notes send` prints once the agent has `count` notes, as the
 /// TUI's status line says it.
 fn notes_sent_line(outcome: mp_core::agent_send::Outcome, count: usize) -> String {
-    use mp_core::agent_send::Outcome;
-    match outcome {
-        Outcome::Sent => format!("Sent {count} notes to the agent"),
-        Outcome::Queued => format!("Queued {count} notes for the agent after its turn"),
-        Outcome::Steered => format!("Sent {count} notes into the agent's current turn"),
-        Outcome::Started => format!("Started the agent on {count} notes"),
-        Outcome::NotRoutable => format!("Did not send {count} notes"),
-    }
+    outcome
+        .said(count)
+        .unwrap_or_else(|| format!("Did not send {}", mp_core::agent_send::notes(count)))
 }
 
 /// The `outcome` word of `mp notes send --json`.
@@ -9049,7 +9044,7 @@ mod tests {
         );
         assert_eq!(
             super::notes_sent_line(Outcome::Steered, 1),
-            "Sent 1 notes into the agent's current turn"
+            "Sent 1 note into the agent's current turn"
         );
         assert_eq!(
             super::notes_sent_line(Outcome::Started, 4),
@@ -9057,6 +9052,26 @@ mod tests {
         );
         assert_eq!(super::notes_sent_word(Outcome::Started), "started");
         assert_eq!(super::notes_sent_word(Outcome::Queued), "queued");
+    }
+
+    /// One note is "1 note" in every line `mp notes send` prints.
+    #[test]
+    fn mp_notes_send_says_1_note_for_one_note() {
+        for (outcome, said) in [
+            (Outcome::Sent, "Sent 1 note to the agent"),
+            (
+                Outcome::Queued,
+                "Queued 1 note for the agent after its turn",
+            ),
+            (
+                Outcome::Steered,
+                "Sent 1 note into the agent's current turn",
+            ),
+            (Outcome::Started, "Started the agent on 1 note"),
+            (Outcome::NotRoutable, "Did not send 1 note"),
+        ] {
+            assert_eq!(super::notes_sent_line(outcome, 1), said, "{outcome:?}");
+        }
     }
 
     /// No agent: a new one starts detached under the terminal's name, since

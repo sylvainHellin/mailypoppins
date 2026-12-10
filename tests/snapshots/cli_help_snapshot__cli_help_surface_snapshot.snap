@@ -29,7 +29,7 @@ Commands:
   block           Block a sender: move its mail from every Inbox to Junk, now and as it arrives
   unblock         Remove a sender from the block list; nothing moves back from Junk
   blocked         List the blocked senders
-  notes           Leave notes on mail for a coding agent, and hand them over as one prompt
+  notes           Leave notes on mail for a coding agent, and send them to it as one prompt
   delete          Delete received emails (server + local) or local drafts
   open            Open a received email's attachment in the default application
   save            Save a received email's attachment(s) to a directory
@@ -457,7 +457,7 @@ Options:
   -h, --help               Print help
 
 $ mp notes --help
-Leave notes on mail for a coding agent, and hand them over as one prompt
+Leave notes on mail for a coding agent, and send them to it as one prompt
 
 Usage: mp notes [OPTIONS] <COMMAND>
 

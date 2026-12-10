@@ -133,6 +133,27 @@ impl Outcome {
     pub fn delivered(self) -> bool {
         self != Outcome::NotRoutable
     }
+
+    /// What the agent did with `count` notes, in the words the TUI and
+    /// `mp notes send` both print; `None` when it does not have them.
+    pub fn said(self, count: usize) -> Option<String> {
+        let notes = notes(count);
+        match self {
+            Outcome::Sent => Some(format!("Sent {notes} to the agent")),
+            Outcome::Queued => Some(format!("Queued {notes} for the agent after its turn")),
+            Outcome::Steered => Some(format!("Sent {notes} into the agent's current turn")),
+            Outcome::Started => Some(format!("Started the agent on {notes}")),
+            Outcome::NotRoutable => None,
+        }
+    }
+}
+
+/// `count` notes in words: "1 note", "2 notes".
+pub fn notes(count: usize) -> String {
+    match count {
+        1 => "1 note".to_string(),
+        n => format!("{n} notes"),
+    }
 }
 
 /// Why a hand-off did not reach the agent.
