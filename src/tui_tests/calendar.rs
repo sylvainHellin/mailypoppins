@@ -661,9 +661,12 @@ fn j_and_k_scroll_the_card() {
         Overlay::EventCard(card) => card.scroll,
         _ => panic!("the card stays open"),
     };
-    // Fourteen lines in a frame of twenty rows: the body is off the card.
+    // Fourteen lines in a frame of eighteen rows, which leaves the card
+    // twelve under the top line, the gaps and the status line: the body is
+    // two lines off the card.
+    const ROWS: u16 = 18;
     let shows_the_body =
-        |app: &mut App| frame_snapshot(app, WIDTH, 20).contains("Bitte Helm mitbringen.");
+        |app: &mut App| frame_snapshot(app, WIDTH, ROWS).contains("Bitte Helm mitbringen.");
     assert!(!shows_the_body(&mut app));
     app.handle_key(key('k'));
     assert_eq!(scroll(&app), 0, "k stops at the top");
@@ -686,7 +689,7 @@ fn j_and_k_scroll_the_card() {
     for _ in 0..30 {
         app.handle_key(key('j'));
     }
-    let frame = frame_snapshot(&mut app, WIDTH, 20);
+    let frame = frame_snapshot(&mut app, WIDTH, ROWS);
     let last = row_of(&frame, "Bitte Helm mitbringen.");
     let footer = row_of(&frame, "j/k scroll");
     assert_eq!(
@@ -698,7 +701,7 @@ fn j_and_k_scroll_the_card() {
     let bottom = scroll(&app);
     app.handle_key(key('k'));
     assert_eq!(scroll(&app), bottom - 1, "one k moves the view up by one");
-    let frame = frame_snapshot(&mut app, WIDTH, 20);
+    let frame = frame_snapshot(&mut app, WIDTH, ROWS);
     assert!(!frame.contains("Bitte Helm mitbringen."), "{frame}");
     assert_eq!(row_of(&frame, "Link "), link + 1, "{frame}");
 

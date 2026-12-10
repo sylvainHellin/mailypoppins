@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 use crate::tui::app::{App, Overlay, View};
 use crate::tui::events::Applied;
+use crate::tui::glyphs::PILL_RIGHT;
 use crate::tui::queries::Queries;
 use crate::tui::session::Session;
 use crate::tui::ui::golden_frames::{
@@ -111,9 +112,20 @@ fn fired(app: &mut App, revision: u64, payload: Value) -> Applied {
     })
 }
 
-/// The bootstrap reads the waiting reminders, the hint bar counts them, and
-/// `R` opens the overlay over them, where the hint bar gives way to the
-/// overlay's own footer.
+/// The status line after the reminder pill `badge`, once its closing cap and
+/// the gap of at least three cells that parts the pills from the
+/// right-aligned hints are checked and skipped; `None` when no row of
+/// `frame` holds the pill or the hints stand closer.
+fn hints_after_badge<'a>(frame: &'a str, badge: &str) -> Option<&'a str> {
+    let rest = frame.lines().find_map(|row| row.split_once(badge))?.1;
+    let rest = rest.strip_prefix(' ')?.strip_prefix(PILL_RIGHT.rich)?;
+    let hints = rest.trim_start_matches(' ');
+    (rest.len() - hints.len() >= 3).then_some(hints)
+}
+
+/// The bootstrap reads the waiting reminders, the status line counts them in
+/// a pill ahead of the hints, and `R` opens the overlay over them, where the
+/// hint bar gives way to the overlay's own footer.
 #[test]
 fn golden_reminders_overlay() {
     let (mut app, log) = app_with(vec![
@@ -123,21 +135,26 @@ fn golden_reminders_overlay() {
     assert_eq!(methods(&log)[0], ("calendar.reminders".into(), json!({})));
     assert_eq!(app.reminders.len(), 2);
     let frame = frame_snapshot(&mut app, WIDTH, HEIGHT);
-    assert!(frame.contains("\u{25f7} 2 (R)  j/k Events"), "{frame}");
+    let hints = hints_after_badge(&frame, "\u{25f7} 2 (R)");
+    assert!(
+        hints.is_some_and(|h| h.starts_with("j/k Events")),
+        "{frame}"
+    );
     app.handle_key(key('R'));
     assert!(matches!(app.overlay, Overlay::Reminders(_)));
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
-/// The Calendar view's hint bar on a 110-column terminal, the narrowest
-/// that holds every hint ahead of the key to the other views: with a
-/// reminder waiting, the compact badge takes the place of `a/d/w Layout`, so
-/// `c Calendars` and `n New` stay in full either way, with no ellipsis.
+/// The Calendar view's status line on a 111-column terminal, the narrowest
+/// that holds every hint ahead of the key to the other views beside the mode
+/// pill: with a reminder waiting, the compact badge takes the place of
+/// `a/d/w Layout`, so `c Calendars` and `n New` stay in full either way, with
+/// no ellipsis.
 #[test]
-fn the_calendar_hint_bar_fits_110_columns_with_a_reminder() {
+fn the_calendar_hint_bar_fits_111_columns_with_a_reminder() {
     let bar = |waiting: Vec<Value>| {
         let (mut app, _) = app_with(waiting);
-        let rows = text_rows(&render_buffer(&mut app, 110, 30));
+        let rows = text_rows(&render_buffer(&mut app, 111, 30));
         rows.lines()
             .find(|row| row.contains(" CALENDAR "))
             .unwrap_or_else(|| panic!("no hint bar in\n{rows}"))
@@ -154,12 +171,17 @@ fn the_calendar_hint_bar_fits_110_columns_with_a_reminder() {
     for row in [&idle, &waiting] {
         assert!(row.contains("c Calendars  n New"), "{row}");
         assert!(!row.contains('\u{2026}'), "{row}");
-        assert!(row.ends_with("  Space Views \u{2502}"), "{row}");
+        assert!(row.ends_with("  Space Views"), "{row}");
     }
     assert!(idle.contains("a/d/w Layout"), "{idle}");
     assert!(!idle.contains('\u{25f7}'), "{idle}");
     assert!(
-        waiting.contains("CALENDAR   \u{25f7} 1 (R)  j/k Events  h/l Day/week  Enter Card"),
+        waiting.find("CALENDAR") < waiting.find("\u{25f7} 1 (R)"),
+        "the badge follows the mode pill: {waiting}"
+    );
+    let hints = hints_after_badge(&waiting, "\u{25f7} 1 (R)");
+    assert!(
+        hints.is_some_and(|h| h.starts_with("j/k Events  h/l Day/week  Enter Card")),
         "{waiting}"
     );
     assert!(!waiting.contains("a/d/w"), "{waiting}");

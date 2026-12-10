@@ -644,17 +644,17 @@ fn short_form_app(form: EventForm) -> App {
 
 /// On a short terminal the form keeps its problem line and its keys, and
 /// shows as many availability rows as the height leaves, the rest counted:
-/// at 80x28 the header and one row, at 80x25 the count alone in the blank
-/// under the title, at 80x24 the count alone too, the fields showing the
+/// at 80x26 the header and one row, at 80x25 the count alone in the blank
+/// under the title, at 80x22 the count alone too, the fields showing the
 /// window that holds the cursor row and an arrow telling more lie below.
 #[test]
 fn a_short_terminal_keeps_the_problem_line_under_the_rows() {
     let mut form = form();
     form.end = "13:00".into();
     let mut app = short_form_app(form);
-    let frame = frame_snapshot(&mut app, 80, 24);
-    assert_snapshot!("event_form_availability_80x24", frame);
-    for (height, rows, more) in [(28, 1, "+3 more"), (25, 0, "+4 more"), (24, 0, "+4 more")] {
+    let frame = frame_snapshot(&mut app, 80, 22);
+    assert_snapshot!("event_form_availability_80x22", frame);
+    for (height, rows, more) in [(26, 1, "+3 more"), (25, 0, "+4 more"), (22, 0, "+4 more")] {
         let frame = frame_snapshot(&mut app, 80, height);
         let text = text_rows(&frame);
         let at = |needle: &str| text.iter().position(|line| line.contains(needle));
@@ -685,7 +685,7 @@ fn a_short_terminal_keeps_the_problem_line_under_the_rows() {
         }
     }
     // Shorter still, the last fields go before the problem line does.
-    let frame = frame_snapshot(&mut app, 80, 22);
+    let frame = frame_snapshot(&mut app, 80, 20);
     assert!(frame.contains("The end comes before the start"), "{frame}");
     assert!(frame.contains("Enter create"), "{frame}");
 }

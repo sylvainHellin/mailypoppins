@@ -3,59 +3,59 @@ source: src/tui_tests/availability.rs
 expression: frame
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│╭ Agenda: Mon 03 Aug to Mon 17 Aug ─────╮╭ Event ────────────────────────────────────────────────────────────────────╮│
-02 |││Mon 2026-08-03                         ││Baustellenübergabe                                                         ││
-03 |││  09:00-10:00 ✓ Baustellenübergabe     ││                                                                           ││
-04 |││                [evoqs/Calendar]  @ Ra…││When        Mon 2026-08-03 09:00-10:00                                     ││
-05 |││                                       ││Where       Raum 2.14                                                      ││
-06 |││Tue 2026-08-04  (today╭──────────────────────────────────────────────────────────────────────╮                      ││
-07 |││  10:00-11:00 ? Jour f│Edit event                                                            │                      ││
-08 |││                [evoqs│                                                                      │                      ││
-09 |││  10:30-12:00 ? PhD Ko│  Calendar     evoqs/Kalender                                         │                      ││
-10 |││                [perso│  Title        Budget review▏                                         │                      ││
-11 |││                      │  All day      [ ]                                                    │                      ││
-12 |││Wed 2026-08-05        │  Date         2026-08-04                                             │ev-handover           ││
-13 |││  all day       Sommer│  Start        17:00                                                  │                      ││
-14 |││                [evoqs│  End          18:00                                                  │                      ││
-15 |││                      │  Location                                                            │                      ││
-16 |││Thu 2026-08-06        │  Attendees    ada@example.org                                        │                      ││
-17 |││  all day       Sommer│  Optional                                                            │                      ││
-18 |││                [evoqs│  Rooms        room-1@example.org                                     │                      ││
-19 |││  10:00-11:00 ? Jour f│  Teams        [ ]                                                    │                      ││
-20 |││                [evoqs│  Reminder     15                                                     │                      ││
-21 |││                      │  Show as      ‹ Busy ›                                               │                      ││
-22 |││Fri 2026-08-07        │  Description  (none; Enter edits in $EDITOR)                         │                      ││
-23 |││  14:00-15:00 ✓ Abgesa│                                                                      │                      ││
-24 |││                [evoqs│  Availability ▇ busy  ▒ tentative  ▓ away  ░ elsewhere  ┄ this event │                      ││
-25 |││                      │               07  08  09  10  11  12  13  14  15  16  17  18  19     │                      ││
-26 |││                      │  You          ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▇▇▇▇▏   ▏   ▏   ▏      │                      ││
-27 |││                      │  ada          ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▇▇▇▇▏   ▏   ▏   ▏      │                      ││
-28 |││                      │  ⌂ room-1     ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏      │                      ││
-29 |││                      │                                               ┄┄┄┄    ━━━━           │                      ││
-30 |││                      │                                                                      │                      ││
-31 |││                      │  Times in Europe/Berlin                                              │                      ││
-32 |││                      │  Enter save · Tab next · Space toggle · ←/→ choose · Esc cancel      │                      ││
-33 |││                      ╰──────────────────────────────────────────────────────────────────────╯                      ││
-34 |││                                       ││                                                                           ││
-35 |││                                       ││                                                                           ││
-36 |││                                       ││                                                                           ││
-37 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-38 |│                                                                                                                      │
-39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
+01 |
+02 |╭  agenda  3 to 17 aug ────────────────╮ ╭ Event ────────────────────────────────────────────────────────────────────╮
+03 |│                                        │ │                                                                           │
+04 |│ Mon 2026-08-03                         │ │ Baustellenübergabe                                                        │
+05 |│ ▎ 09:00-10:00 ✓ Baustellenübergabe     │ │                                                                           │
+06 |│ ▎               [evoqs╭──────────────────────────────────────────────────────────────────────╮                       │
+07 |│                       │Edit event                                                            │                       │
+08 |│ Tue 2026-08-04  (today│                                                                      │                       │
+09 |│   10:00-11:00 ? Jour f│  Calendar     evoqs/Kalender                                         │                       │
+10 |│                 [evoqs│  Title        Budget review▏                                         │                       │
+11 |│   10:30-12:00 ? PhD Ko│  All day      [ ]                                                    │                       │
+12 |│                 [perso│  Date         2026-08-04                                             │                       │
+13 |│                       │  Start        17:00                                                  │                       │
+14 |│ Wed 2026-08-05        │  End          18:00                                                  │m/ev-handover          │
+15 |│   all day       Sommer│  Location                                                            │                       │
+16 |│                 [evoqs│  Attendees    ada@example.org                                        │                       │
+17 |│                       │  Optional                                                            │                       │
+18 |│ Thu 2026-08-06        │  Rooms        room-1@example.org                                     │                       │
+19 |│   all day       Sommer│  Teams        [ ]                                                    │                       │
+20 |│                 [evoqs│  Reminder     15                                                     │                       │
+21 |│   10:00-11:00 ? Jour f│  Show as      ‹ Busy ›                                               │                       │
+22 |│                 [evoqs│  Description  (none; Enter edits in $EDITOR)                         │                       │
+23 |│                       │                                                                      │                       │
+24 |│ Fri 2026-08-07        │  Availability ▇ busy  ▒ tentative  ▓ away  ░ elsewhere  ┄ this event │                       │
+25 |│   14:00-15:00 ✓ Abgesa│               07  08  09  10  11  12  13  14  15  16  17  18  19     │                       │
+26 |│                 [evoqs│  You          ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▇▇▇▇▏   ▏   ▏   ▏      │                       │
+27 |│                       │  ada          ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▇▇▇▇▏   ▏   ▏   ▏      │                       │
+28 |│                       │  ⌂ room-1     ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏   ▏      │                       │
+29 |│                       │                                               ┄┄┄┄    ━━━━           │                       │
+30 |│                       │                                                                      │                       │
+31 |│                       │  Times in Europe/Berlin                                              │                       │
+32 |│                       │  Enter save · Tab next · Space toggle · ←/→ choose · Esc cancel      │                       │
+33 |│                       ╰──────────────────────────────────────────────────────────────────────╯                       │
+34 |│                                        │ │                                                                           │
+35 |│                                        │ │                                                                           │
+36 |│                                        │ │                                                                           │
+37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+38 |
+39 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@2..16 bold@43..61
-03 |bg:surface+fg:selection+bold@2..41
-04 |bg:surface+fg:selection+bold@2..41
-06 |bold@2..24
+00 |bold@28..40 bold@106..113 bold@115..118
+02 |bold@3..11
+04 |bold@2..16 bold@45..63
+05 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
+06 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..24
 07 |bold@25..35
+08 |bold@2..24
 10 |bold@25..54
-12 |bold@2..16
-16 |bold@2..16
-22 |bold@2..16
-23 |strike@2..24
-24 |strike@2..18 fg:selection@40..41 fg:selection@48..49 fg:error@61..62
-25 |bg:surface@80..84
-26 |bold@25..40 bg:surface@80..84
+14 |bold@2..16
+18 |bold@2..16
+24 |bold@2..16 fg:selection@40..41 fg:selection@48..49 fg:error@61..62
+25 |strike@3..24 bg:surface@80..84
+26 |strike@3..18 bold@25..40 bg:surface@80..84
 27 |bg:surface@80..84
 28 |bg:surface@80..84

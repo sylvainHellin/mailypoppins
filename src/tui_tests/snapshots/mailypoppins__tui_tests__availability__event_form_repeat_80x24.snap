@@ -3,35 +3,36 @@ source: src/tui_tests/availability.rs
 expression: frame
 ---
 == text 80x24 (trailing spaces trimmed) ==
-00 |╭──────────────────────────────────────────────────────────────────────────────╮
-01 |│╭ Agenda ─────────────────╮╭ Event ──────────────────────────────────────────╮│
-02 |││Mo╭──────────────────────────────────────────────────────────────────────╮  ││
-03 |││  │New event  ↕ more fields                                              │  ││
-04 |││  │  All day      [ ]                                                    │  ││
-05 |││  │  Date         2026-08-04                                             │  ││
-06 |││Tu│  Start        14:00                                                  │  ││
-07 |││  │  End          13:00                                                  │  ││
-08 |││  │  Location                                                            │  ││
-09 |││  │  Attendees    ada@example.org, someone@gmail.com                     │  ││
-10 |││  │  Optional                                                            │  ││
-11 |││  │  Rooms        room-1@example.org                                     │00││
-12 |││We│  Teams        [ ]                                                    │  ││
-13 |││  │  Reminder     (the mailbox default; minutes or none)                 │  ││
-14 |││  │  Show as      ‹ Busy ›                                               │do││
-15 |││  │  Repeats      ‹ Weekly on Tuesday, Thursday ›                        │  ││
-16 |││Th│  Every        1                                                      │  ││
-17 |││  │  On           Tu, Th▏                                                │  ││
-18 |││  │  Availability +4 more                                                │  ││
-19 |││  │  The end comes before the start                                      │  ││
-20 |││  │  Enter create · Tab next · Space toggle · ←/→ choose · Esc cancel    │  ││
-21 |│╰──╰──────────────────────────────────────────────────────────────────────╯──╯│
-22 |│                                                                              │
-23 |╰──────────────────────────────────────────────────────────────────────────────╯
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                        󰀒 fixture  2 
+01 |    ╭──────────────────────────────────────────────────────────────────────╮
+02 |╭  │New event  ↓ more fields                                              │───╮
+03 |│   │  Calendar     ‹ evoqs/Kalender ›                                     │   │
+04 |│ Mo│  Title        Budget review                                          │   │
+05 |│ ▎ │  All day      [ ]                                                    │   │
+06 |│ ▎ │  Date         2026-08-04                                             │   │
+07 |│   │  Start        14:00                                                  │   │
+08 |│ Tu│  End          13:00                                                  │   │
+09 |│   │  Location                                                            │   │
+10 |│   │  Attendees    ada@example.org, someone@gmail.com                     │   │
+11 |│   │  Optional                                                            │   │
+12 |│   │  Rooms        room-1@example.org                                     │   │
+13 |│   │  Teams        [ ]                                                    │   │
+14 |│ We│  Reminder     (the mailbox default; minutes or none)                 │   │
+15 |│   │  Show as      ‹ Busy ›                                               │   │
+16 |│   │  Repeats      ‹ Weekly on Tuesday, Thursday ›                        │   │
+17 |│   │  Every        1                                                      │an │
+18 |│ Th│  On           Tu, Th▏                                                │   │
+19 |│   │  Availability +4 more                                                │   │
+20 |│   │  The end comes before the start                                      │   │
+21 |╰───│  Enter create · Tab next · Space toggle · ←/→ choose · Esc cancel    │───╯
+22 |    ╰──────────────────────────────────────────────────────────────────────╯
+23 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@2..4
-03 |bg:surface+fg:selection+bold@2..4 bold@5..14
-04 |bg:surface+fg:selection+bold@2..4
-06 |bold@2..4
-12 |bold@2..4
-16 |bold@2..4
-17 |bold@5..27
+00 |bold@28..40 bold@66..73 bold@75..78
+02 |bold@3..4 bold@5..14
+04 |bold@2..4
+05 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..4
+06 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..4
+08 |bold@2..4
+14 |bold@2..4
+18 |bold@2..4 bold@5..27

@@ -3,56 +3,58 @@ source: src/tui_tests/calendar.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│╭ Agenda: Mon 03 Aug to Mon 17 Aug ─────╮╭ Event ────────────────────────────────────────────────────────────────────╮│
-02 |││Mon 2026-08-03                         ││Baustellenübergabe                                                         ││
-03 |││  09:00-10:00 ✓ Baustellenübergabe     ││                                                                           ││
-04 |││                [evoqs/Calendar]  @ Ra…││When        Mon 2026-08-03 09:00-10:00                                     ││
-05 |││                                       ││Where       Raum 2.14                                                      ││
-06 |││Tue 2026-08-04  (today)                ││Calendar    evoqs/Calendar                                                 ││
-07 |││  10:00-11:00 ? Jour fixe              ││Organizer   planung@example.org                                            ││
-08 |││                [evoqs/Calendar]       ││Attendees   Sylvain <sylvain@example.org>  accepted                        ││
-09 |││  10:30-12:00 ? PhD Ko╭──────────────────────────────────────────────────────────────────────╮                      ││
-10 |││                [perso│New event (retry)                                                     │                      ││
-11 |││                      │                                                                      │                      ││
-12 |││Wed 2026-08-05        │  Calendar     ‹ evoqs/Kalender ›                                     │ev-handover           ││
-13 |││  all day       Sommer│  Title        Budget review▏                                         │                      ││
-14 |││                [evoqs│  All day      [ ]                                                    │                      ││
-15 |││                      │  Date         2026-08-04                                             │                      ││
-16 |││Thu 2026-08-06        │  Start        14:00                                                  │                      ││
-17 |││  all day       Sommer│  End          15:30                                                  │                      ││
-18 |││                [evoqs│  Location     Room 1                                                 │                      ││
-19 |││  10:00-11:00 ? Jour f│  Attendees    ada@example.com, bob@example.com                       │                      ││
-20 |││                [evoqs│  Optional                                                            │                      ││
-21 |││                      │  Rooms        room-1@example.com                                     │                      ││
-22 |││Fri 2026-08-07        │  Teams        [x]                                                    │                      ││
-23 |││  14:00-15:00 ✓ Abgesa│  Reminder     (the mailbox default; minutes or none)                 │                      ││
-24 |││                [evoqs│  Show as      ‹ Busy ›                                               │                      ││
-25 |││                      │  Repeats      ‹ Does not repeat ›                                    │                      ││
-26 |││                      │  Description  Agenda (+2 lines)                                      │                      ││
-27 |││                      │                                                                      │                      ││
-28 |││                      │  The event was not created: Graph refused the new event: HTTP 403; E…│                      ││
-29 |││                      │  Enter create · Tab next · Space toggle · ←/→ choose · Esc cancel    │                      ││
-30 |││                      ╰──────────────────────────────────────────────────────────────────────╯                      ││
-31 |││                                       ││                                                                           ││
-32 |││                                       ││                                                                           ││
-33 |││                                       ││                                                                           ││
-34 |││                                       ││                                                                           ││
-35 |││                                       ││                                                                           ││
-36 |││                                       ││                                                                           ││
-37 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-38 |│                                                                                                                      │
-39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
+01 |
+02 |╭  agenda  3 to 17 aug ────────────────╮ ╭ Event ────────────────────────────────────────────────────────────────────╮
+03 |│                                        │ │                                                                           │
+04 |│ Mon 2026-08-03                         │ │ Baustellenübergabe                                                        │
+05 |│ ▎ 09:00-10:00 ✓ Baustellenübergabe     │ │                                                                           │
+06 |│ ▎               [evoqs/Calendar]  @ R… │ │ When        Mon 2026-08-03 09:00-10:00                                    │
+07 |│                                        │ │ Where       Raum 2.14                                                     │
+08 |│ Tue 2026-08-04  (today)                │ │ Calendar    evoqs/Calendar                                                │
+09 |│   10:00-11:00 ? Jour f╭──────────────────────────────────────────────────────────────────────╮                       │
+10 |│                 [evoqs│New event (retry)                                                     │                       │
+11 |│   10:30-12:00 ? PhD Ko│                                                                      │                       │
+12 |│                 [perso│  Calendar     ‹ evoqs/Kalender ›                                     │                       │
+13 |│                       │  Title        Budget review▏                                         │                       │
+14 |│ Wed 2026-08-05        │  All day      [ ]                                                    │m/ev-handover          │
+15 |│   all day       Sommer│  Date         2026-08-04                                             │                       │
+16 |│                 [evoqs│  Start        14:00                                                  │                       │
+17 |│                       │  End          15:30                                                  │                       │
+18 |│ Thu 2026-08-06        │  Location     Room 1                                                 │                       │
+19 |│   all day       Sommer│  Attendees    ada@example.com, bob@example.com                       │                       │
+20 |│                 [evoqs│  Optional                                                            │                       │
+21 |│   10:00-11:00 ? Jour f│  Rooms        room-1@example.com                                     │                       │
+22 |│                 [evoqs│  Teams        [x]                                                    │                       │
+23 |│                       │  Reminder     (the mailbox default; minutes or none)                 │                       │
+24 |│ Fri 2026-08-07        │  Show as      ‹ Busy ›                                               │                       │
+25 |│   14:00-15:00 ✓ Abgesa│  Repeats      ‹ Does not repeat ›                                    │                       │
+26 |│                 [evoqs│  Description  Agenda (+2 lines)                                      │                       │
+27 |│                       │                                                                      │                       │
+28 |│                       │  The event was not created: Graph refused the new event: HTTP 403; E…│                       │
+29 |│                       │  Enter create · Tab next · Space toggle · ←/→ choose · Esc cancel    │                       │
+30 |│                       ╰──────────────────────────────────────────────────────────────────────╯                       │
+31 |│                                        │ │                                                                           │
+32 |│                                        │ │                                                                           │
+33 |│                                        │ │                                                                           │
+34 |│                                        │ │                                                                           │
+35 |│                                        │ │                                                                           │
+36 |│                                        │ │                                                                           │
+37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+38 |
+39 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@2..16 bold@43..61
-03 |bg:surface+fg:selection+bold@2..41
-04 |bg:surface+fg:selection+bold@2..41
-06 |bold@2..25
+00 |bold@28..40 bold@106..113 bold@115..118
+02 |bold@3..11
+04 |bold@2..16 bold@45..63
+05 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
+06 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
+08 |bold@2..25
 10 |bold@25..42
-12 |bold@2..16
 13 |bold@25..54
-16 |bold@2..16
-22 |bold@2..16
-23 |strike@2..24
-24 |strike@2..18
+14 |bold@2..16
+18 |bold@2..16
+24 |bold@2..16
+25 |strike@3..24
+26 |strike@3..18
 28 |fg:error@25..95

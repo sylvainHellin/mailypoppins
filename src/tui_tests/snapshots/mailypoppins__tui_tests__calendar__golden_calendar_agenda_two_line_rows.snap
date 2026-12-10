@@ -3,44 +3,45 @@ source: src/tui_tests/calendar.rs
 expression: "frame_snapshot(&mut app, 100, 30)"
 ---
 == text 100x30 (trailing spaces trimmed) ==
-00 |╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│╭ Agenda: 03 Aug to 17 Aug ──────╮╭ Event ───────────────────────────────────────────────────────╮│
-02 |││Mon 2026-08-03                  ││Jour fixe                                                     ││
-03 |││  09:00-10:00 ✓ Baustellenüberg…││                                                              ││
-04 |││                [evoqs/Calendar…││When        Tue 2026-08-04 10:00-11:00                        ││
-05 |││                                ││Calendar    evoqs/Calendar                                    ││
-06 |││Tue 2026-08-04  (today)         ││Organizer   chef@example.org                                  ││
-07 |││  10:00-11:00 ? Jour fixe       ││Response    ? needs-action                                    ││
-08 |││                [evoqs/Calendar]││Recurrence  Weekly on Tuesday, Thursday                       ││
-09 |││  10:30-12:00 ? PhD Kolloquium  ││Online      Teams meeting                                     ││
-10 |││                [perso/Invitati…││https://teams.example.org/l/jour-fixe                         ││
-11 |││                                ││                                                              ││
-12 |││Wed 2026-08-05                  ││                                                              ││
-13 |││  all day       Sommerfest      ││                                                              ││
-14 |││                [evoqs/Holidays]││                                                              ││
-15 |││                                ││                                                              ││
-16 |││Thu 2026-08-06                  ││                                                              ││
-17 |││  all day       Sommerfest      ││                                                              ││
-18 |││                [evoqs/Holidays]││                                                              ││
-19 |││  10:00-11:00 ? Jour fixe       ││                                                              ││
-20 |││                [evoqs/Calendar]││                                                              ││
-21 |││                                ││                                                              ││
-22 |││Fri 2026-08-07                  ││                                                              ││
-23 |││  14:00-15:00 ✓ Abgesagter Term…││                                                              ││
-24 |││                [evoqs/Calendar]││                                                              ││
-25 |││                                ││                                                              ││
-26 |││                                ││                                                              ││
-27 |│╰────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯│
-28 |│  CALENDAR   j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond …          Space Views │
-29 |╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                            󰀒 fixture  2 
+01 |
+02 |╭  agenda  3 to 17 aug ─────────╮ ╭ Event ───────────────────────────────────────────────────────╮
+03 |│                                 │ │                                                              │
+04 |│ Mon 2026-08-03                  │ │ Jour fixe                                                    │
+05 |│   09:00-10:00 ✓ Baustellenüber… │ │                                                              │
+06 |│                 [evoqs/Calenda… │ │ When        Tue 2026-08-04 10:00-11:00                       │
+07 |│                                 │ │ Calendar    evoqs/Calendar                                   │
+08 |│ Tue 2026-08-04  (today)         │ │ Organizer   chef@example.org                                 │
+09 |│ ▎ 10:00-11:00 ? Jour fixe       │ │ Response    ? needs-action                                   │
+10 |│ ▎               [evoqs/Calenda… │ │ Recurrence  Weekly on Tuesday, Thursday                      │
+11 |│   10:30-12:00 ? PhD Kolloquium  │ │ Online      Teams meeting                                    │
+12 |│                 [perso/Invitat… │ │ https://teams.example.org/l/jour-fixe                        │
+13 |│                                 │ │                                                              │
+14 |│ Wed 2026-08-05                  │ │                                                              │
+15 |│   all day       Sommerfest      │ │                                                              │
+16 |│                 [evoqs/Holiday… │ │                                                              │
+17 |│                                 │ │                                                              │
+18 |│ Thu 2026-08-06                  │ │                                                              │
+19 |│   all day       Sommerfest      │ │                                                              │
+20 |│                 [evoqs/Holiday… │ │                                                              │
+21 |│   10:00-11:00 ? Jour fixe       │ │                                                              │
+22 |│                 [evoqs/Calenda… │ │                                                              │
+23 |│                                 │ │                                                              │
+24 |│ Fri 2026-08-07                  │ │                                                              │
+25 |│   14:00-15:00 ✓ Abgesagter Ter… │ │                                                              │
+26 |│                                 │ │                                                              │
+27 |╰─────────────────────────────────╯ ╰──────────────────────────────────────────────────────────────╯
+28 |
+29 |  CALENDAR           j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@2..16 bold@36..45
-06 |bold@2..25
-07 |bg:surface+fg:selection+bold@2..34
-08 |bg:surface+fg:selection+bold@2..34
-12 |bold@2..16
-16 |bold@2..16
-22 |bold@2..16
-23 |strike@2..34
-24 |strike@2..18
-28 |bold@2..12 bold@14..17 bold@26..29 bold@40..45 bold@54..59 bold@66..67 bold@87..92
+00 |bold@28..40 bold@86..93 bold@95..98
+02 |bold@3..11
+04 |bold@2..16 bold@38..47
+08 |bold@2..25
+09 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..33
+10 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..33
+14 |bold@2..16
+18 |bold@2..16
+24 |bold@2..16
+25 |strike@3..33
+29 |bold@2..12 bold@23..26 bold@35..38 bold@49..54 bold@63..68 bold@75..76 bold@88..93
