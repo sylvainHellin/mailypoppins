@@ -107,6 +107,12 @@ pub fn run(connector: session::Connector, account: Option<&str>) -> Result<()> {
             None
         }
     };
+    // The colour depth is read here, once, and not in `theme::init`, which
+    // the tests reach too: a test run inherits its shell's `NO_COLOR`.
+    theme::set_depth(theme::Depth::detect(
+        std::env::var("NO_COLOR").ok().as_deref(),
+        std::env::var("COLORTERM").ok().as_deref(),
+    ));
     install_panic_hook();
     let mut terminal = init_terminal()?;
     let result = run_loop(&mut terminal, session, account);

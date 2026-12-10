@@ -10,7 +10,8 @@
 
 use std::sync::OnceLock;
 
-use ratatui::style::Color;
+use ratatui::buffer::Buffer;
+use ratatui::style::{Color, Modifier};
 
 /// Name of the theme used when none is configured (or the configured name is
 /// unknown): the Mac app's dark palette.
@@ -65,6 +66,9 @@ pub struct Theme {
     pub soft: Color,
     /// How panes and focus are drawn.
     pub chrome: Chrome,
+    /// The colour depth the slots were reduced to ([`Theme::at_depth`]),
+    /// which also names the pass [`Depth::finish`] runs over each frame.
+    pub depth: Depth,
 
     // Selection / activity states
     /// Cursor row foreground, highlighted sidebar item, checked checkboxes.
@@ -121,7 +125,202 @@ pub enum Chrome {
     Cards,
 }
 
+/// How many colours the terminal shows (PERSO-429 unit 11), picked once at
+/// startup from the environment by [`Depth::detect`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    /// 24-bit colour: the slots go out as they are.
+    TrueColor,
+    /// The xterm 256-colour palette: each RGB slot is its nearest index.
+    Ansi256,
+    /// No colour at all (`NO_COLOR`): the terminal's own foreground and
+    /// background, with fills reversed and the accents bold.
+    NoColor,
+}
+
+impl Depth {
+    /// The depth the environment asks for, from the values of `NO_COLOR`
+    /// and `COLORTERM` (`None` for an unset variable): a non-empty
+    /// `NO_COLOR` means no colour (<https://no-color.org>), a `COLORTERM`
+    /// of `truecolor` or `24bit` means RGB, anything else 256 colours.
+    pub fn detect(no_color: Option<&str>, colorterm: Option<&str>) -> Self {
+        if no_color.is_some_and(|v| !v.is_empty()) {
+            return Self::NoColor;
+        }
+        match colorterm.map(str::to_ascii_lowercase).as_deref() {
+            Some("truecolor" | "24bit") => Self::TrueColor,
+            _ => Self::Ansi256,
+        }
+    }
+
+    /// Bring the colours of a drawn frame down to this depth, after
+    /// [`Theme::at_depth`] did the slots: at 256 colours an RGB a renderer
+    /// built itself (a calendar's own colour) becomes its nearest index; at
+    /// no colour every cell loses its colours, a cell with a fill turns
+    /// reversed and one in an accent bold.
+    pub fn finish(self, buffer: &mut Buffer) {
+        match self {
+            Self::TrueColor => {}
+            Self::Ansi256 => {
+                for cell in &mut buffer.content {
+                    cell.fg = to_ansi256(cell.fg);
+                    cell.bg = to_ansi256(cell.bg);
+                }
+            }
+            Self::NoColor => {
+                for cell in &mut buffer.content {
+                    let mut modifier = cell.modifier;
+                    if cell.bg != Color::Reset {
+                        modifier.insert(Modifier::REVERSED);
+                    }
+                    if cell.fg == MONO_BOLD || cell.bg == MONO_BOLD {
+                        modifier.insert(Modifier::BOLD);
+                    }
+                    cell.modifier = modifier;
+                    cell.fg = Color::Reset;
+                    cell.bg = Color::Reset;
+                }
+            }
+        }
+    }
+}
+
+/// `colour` at 256 colours: an RGB becomes its nearest index, anything
+/// else (an index, a named colour, `Reset`) is kept.
+fn to_ansi256(colour: Color) -> Color {
+    match colour {
+        Color::Rgb(r, g, b) => Color::Indexed(nearest_xterm_index(r, g, b)),
+        other => other,
+    }
+}
+
+/// The six levels of each channel of the xterm colour cube.
+const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+
+/// The xterm-256 index nearest to `(r, g, b)` by squared distance in sRGB,
+/// among the colour cube (16 to 231) and the grey ramp (232 to 255). The
+/// sixteen system colours below 16 are left out: each terminal sets its own.
+pub fn nearest_xterm_index(r: u8, g: u8, b: u8) -> u8 {
+    let distance = |index: u8| {
+        let (ir, ig, ib) = xterm_rgb(index).unwrap_or_default();
+        let d = |a: u8, b: u8| (i32::from(a) - i32::from(b)).pow(2);
+        d(r, ir) + d(g, ig) + d(b, ib)
+    };
+    // The lowest index wins a tie, so the cube is preferred to the ramp.
+    (16..=255)
+        .min_by_key(|&index| distance(index))
+        .unwrap_or(16)
+}
+
+/// The RGB value of xterm-256 index `index`, `None` for the sixteen system
+/// colours, whose value is the terminal's.
+pub fn xterm_rgb(index: u8) -> Option<(u8, u8, u8)> {
+    match index {
+        0..=15 => None,
+        16..=231 => {
+            let i = usize::from(index - 16);
+            Some((
+                CUBE_LEVELS[i / 36],
+                CUBE_LEVELS[i / 6 % 6],
+                CUBE_LEVELS[i % 6],
+            ))
+        }
+        232..=255 => {
+            let level = 8 + 10 * (index - 232);
+            Some((level, level, level))
+        }
+    }
+}
+
 impl Theme {
+    /// This theme brought down to `depth`. True colour keeps it as it is.
+    /// 256 colours map each RGB slot to its nearest xterm index and raise
+    /// `border` to `text_faint`: the cards' frame lands next to the canvas
+    /// there, and a 1.66:1 line can vanish. No colour is
+    /// [`Theme::monochrome`], whatever theme was asked for.
+    pub fn at_depth(self, depth: Depth) -> Self {
+        match depth {
+            Depth::TrueColor => self,
+            Depth::NoColor => Self::monochrome(),
+            Depth::Ansi256 => {
+                let m = to_ansi256;
+                let border = match self.border {
+                    Color::Rgb(..) => m(self.text_faint),
+                    other => other,
+                };
+                Self {
+                    bg: m(self.bg),
+                    surface: m(self.surface),
+                    text: m(self.text),
+                    text_muted: m(self.text_muted),
+                    text_faint: m(self.text_faint),
+                    border,
+                    border_focused: m(self.border_focused),
+                    panel_bg: m(self.panel_bg),
+                    overlay_rule: m(self.overlay_rule),
+                    soft: m(self.soft),
+                    chrome: self.chrome,
+                    depth,
+                    selection: m(self.selection),
+                    unread: m(self.unread),
+                    unread_count: m(self.unread_count),
+                    accent: m(self.accent),
+                    accent_alt: m(self.accent_alt),
+                    heading: m(self.heading),
+                    emphasis: m(self.emphasis),
+                    code: m(self.code),
+                    signal: m(self.signal),
+                    flag: m(self.flag),
+                    ink: m(self.ink),
+                    success: m(self.success),
+                    warning: m(self.warning),
+                    error: m(self.error),
+                    info: m(self.info),
+                }
+            }
+        }
+    }
+
+    /// The theme of [`Depth::NoColor`]. The canvas and the overlay ground
+    /// are the terminal's (`Reset`), as in [`Theme::terminal`]; every other
+    /// slot holds one of two named colours that never reach the terminal:
+    /// they tell [`Depth::finish`] which cells to set in bold
+    /// ([`MONO_BOLD`]: the accent, the signal and the unread marks) and
+    /// which grounds are fills to reverse (any slot but the two grounds).
+    pub const fn monochrome() -> Self {
+        const B: Color = MONO_BOLD;
+        const P: Color = MONO_PLAIN;
+        Self {
+            bg: Color::Reset,
+            surface: P,
+            text: P,
+            text_muted: P,
+            text_faint: P,
+            border: P,
+            border_focused: B,
+            panel_bg: Color::Reset,
+            overlay_rule: P,
+            soft: P,
+            signal: B,
+            flag: P,
+            ink: P,
+            selection: P,
+            unread: B,
+            unread_count: B,
+            accent: B,
+            accent_alt: P,
+            heading: P,
+            emphasis: P,
+            code: P,
+            success: P,
+            warning: P,
+            error: P,
+            info: P,
+            chrome: Chrome::Cards,
+            depth: Depth::NoColor,
+        }
+    }
+
     /// The original hardcoded palette (Catppuccin Mocha).
     pub const fn catppuccin_mocha() -> Self {
         Self {
@@ -151,6 +350,7 @@ impl Theme {
             error: Color::Rgb(243, 139, 168),          // red
             info: Color::Rgb(137, 180, 250),           // blue
             chrome: Chrome::Cards,
+            depth: Depth::TrueColor,
         }
     }
 
@@ -191,6 +391,7 @@ impl Theme {
             error: Color::Rgb(208, 15, 56),          // red darkened to 4.5:1
             info: Color::Rgb(28, 95, 229),           // blue darkened to 4.5:1
             chrome: Chrome::Cards,
+            depth: Depth::TrueColor,
         }
     }
 
@@ -227,6 +428,7 @@ impl Theme {
             error: Color::Rgb(255, 122, 133), // #FF7A85 destructive
             info: Color::Rgb(75, 163, 204),   // #4BA3CC
             chrome: Chrome::Cards,
+            depth: Depth::TrueColor,
         }
     }
 
@@ -263,6 +465,7 @@ impl Theme {
             error: Color::Rgb(180, 35, 46),   // #B4232E destructive
             info: Color::Rgb(31, 111, 147),   // #1F6F93
             chrome: Chrome::Cards,
+            depth: Depth::TrueColor,
         }
     }
 
@@ -295,6 +498,7 @@ impl Theme {
             error: Color::Rgb(247, 118, 142),          // red
             info: Color::Rgb(122, 162, 247),           // blue
             chrome: Chrome::Cards,
+            depth: Depth::TrueColor,
         }
     }
 
@@ -339,6 +543,7 @@ impl Theme {
             error: Color::Red,
             info: Color::Blue,
             chrome: Chrome::Cards,
+            depth: Depth::TrueColor,
         }
     }
 
@@ -376,20 +581,37 @@ impl Default for Theme {
     }
 }
 
-static ACTIVE: OnceLock<Theme> = OnceLock::new();
+/// The bold role of [`Theme::monochrome`]: a slot in it draws bold at no
+/// colour. A named colour, so no RGB or index stands in a slot there.
+pub const MONO_BOLD: Color = Color::White;
+/// The plain role of [`Theme::monochrome`]: a foreground in it draws in the
+/// terminal's own, a background in it is a fill [`Depth::finish`] reverses.
+pub const MONO_PLAIN: Color = Color::Gray;
 
-/// Select the process-wide theme by name. Only the first call takes effect
-/// (the TUI calls this once at startup, before the first frame). Returns a
-/// warning message when the name is unknown; the default theme is used
-/// instead of failing.
+static ACTIVE: OnceLock<Theme> = OnceLock::new();
+static DEPTH: OnceLock<Depth> = OnceLock::new();
+
+/// Set the process-wide colour depth. The TUI's entry calls it once with
+/// [`Depth::detect`] over its environment, before [`init`]; only the first
+/// call takes effect. A process that never calls it (the tests) draws in
+/// true colour.
+pub fn set_depth(depth: Depth) {
+    let _ = DEPTH.set(depth);
+}
+
+/// Select the process-wide theme by name, brought down to the depth
+/// [`set_depth`] set. Only the first call takes effect (the TUI calls this
+/// once at startup, before the first frame). Returns a warning message when
+/// the name is unknown; the default theme is used instead of failing.
 pub fn init(name: &str) -> Option<String> {
+    let depth = DEPTH.get().copied().unwrap_or(Depth::TrueColor);
     match Theme::by_name(name) {
         Some(theme) => {
-            let _ = ACTIVE.set(theme);
+            let _ = ACTIVE.set(theme.at_depth(depth));
             None
         }
         None => {
-            let _ = ACTIVE.set(Theme::default());
+            let _ = ACTIVE.set(Theme::default().at_depth(depth));
             Some(format!(
                 "Unknown theme '{}' in config.toml; using '{}'. Available: {}",
                 name,
@@ -403,7 +625,53 @@ pub fn init(name: &str) -> Option<String> {
 /// The active theme. Falls back to the default theme when `init` was never
 /// called (e.g. in tests).
 pub fn active() -> &'static Theme {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(theme) = test_theme::pinned() {
+        return theme;
+    }
     ACTIVE.get_or_init(Theme::default)
+}
+
+/// A theme pinned on one test thread over the process-wide one, so a test
+/// draws a frame at another depth without touching the `OnceLock` every
+/// other test reads.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_theme {
+    use std::cell::Cell;
+
+    use super::Theme;
+
+    thread_local! {
+        static PINNED: Cell<Option<&'static Theme>> = const { Cell::new(None) };
+    }
+
+    /// The theme pinned on this thread, `None` while nothing holds one.
+    pub fn pinned() -> Option<&'static Theme> {
+        PINNED.with(Cell::get)
+    }
+
+    /// Holds [`super::active`] at one theme on this thread, restoring the
+    /// previous pin on drop.
+    pub struct PinnedTheme {
+        previous: Option<&'static Theme>,
+    }
+
+    impl PinnedTheme {
+        pub fn set(theme: Theme) -> Self {
+            // One small theme per pin, leaked so `active` can hand out a
+            // `'static` reference as the `OnceLock` does.
+            let theme: &'static Theme = Box::leak(Box::new(theme));
+            Self {
+                previous: PINNED.with(|c| c.replace(Some(theme))),
+            }
+        }
+    }
+
+    impl Drop for PinnedTheme {
+        fn drop(&mut self) {
+            PINNED.with(|c| c.set(self.previous));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -833,5 +1101,241 @@ mod tests {
         }
         // Never crashes; active() always yields a theme.
         let _ = active();
+    }
+
+    /// Every colour slot of `t`, by name.
+    fn named_slots(t: &Theme) -> [(&'static str, Color); 25] {
+        [
+            ("bg", t.bg),
+            ("surface", t.surface),
+            ("text", t.text),
+            ("text_muted", t.text_muted),
+            ("text_faint", t.text_faint),
+            ("border", t.border),
+            ("border_focused", t.border_focused),
+            ("panel_bg", t.panel_bg),
+            ("overlay_rule", t.overlay_rule),
+            ("soft", t.soft),
+            ("selection", t.selection),
+            ("unread", t.unread),
+            ("unread_count", t.unread_count),
+            ("accent", t.accent),
+            ("accent_alt", t.accent_alt),
+            ("heading", t.heading),
+            ("emphasis", t.emphasis),
+            ("code", t.code),
+            ("signal", t.signal),
+            ("flag", t.flag),
+            ("ink", t.ink),
+            ("success", t.success),
+            ("warning", t.warning),
+            ("error", t.error),
+            ("info", t.info),
+        ]
+    }
+
+    /// `NO_COLOR` wins when it holds anything; an empty one is unset
+    /// (no-color.org); only `truecolor` and `24bit` mean RGB, and a missing
+    /// `COLORTERM`, as tmux without `Tc` leaves it, means 256 colours.
+    #[test]
+    fn the_depth_follows_no_color_then_colorterm() {
+        use Depth::*;
+        let cases = [
+            (Some("1"), Some("truecolor"), NoColor),
+            (Some("0"), None, NoColor),
+            (Some(""), Some("truecolor"), TrueColor),
+            (Some(""), None, Ansi256),
+            (None, Some("truecolor"), TrueColor),
+            (None, Some("24bit"), TrueColor),
+            (None, None, Ansi256),
+            (None, Some(""), Ansi256),
+            (None, Some("yes"), Ansi256),
+            (None, Some("256color"), Ansi256),
+        ];
+        for (no_color, colorterm, want) in cases {
+            assert_eq!(
+                Depth::detect(no_color, colorterm),
+                want,
+                "NO_COLOR={no_color:?} COLORTERM={colorterm:?}"
+            );
+        }
+    }
+
+    /// The xterm palette: the cube's six levels 0, 95, 135, 175, 215, 255
+    /// and the grey ramp from 8 up in steps of 10.
+    #[test]
+    fn xterm_rgb_reads_the_cube_and_the_ramp() {
+        assert_eq!(xterm_rgb(15), None);
+        assert_eq!(xterm_rgb(16), Some((0, 0, 0)));
+        assert_eq!(xterm_rgb(21), Some((0, 0, 255)));
+        assert_eq!(xterm_rgb(103), Some((135, 135, 175)));
+        assert_eq!(xterm_rgb(202), Some((255, 95, 0)));
+        assert_eq!(xterm_rgb(231), Some((255, 255, 255)));
+        assert_eq!(xterm_rgb(232), Some((8, 8, 8)));
+        assert_eq!(xterm_rgb(255), Some((238, 238, 238)));
+    }
+
+    #[test]
+    fn the_nearest_index_lands_on_the_ramp_and_the_cube_corners() {
+        // The grey ramp, exact and between two steps.
+        assert_eq!(nearest_xterm_index(8, 8, 8), 232);
+        assert_eq!(nearest_xterm_index(128, 128, 128), 244);
+        assert_eq!(nearest_xterm_index(130, 129, 127), 244);
+        assert_eq!(nearest_xterm_index(238, 238, 238), 255);
+        // The cube's corners, black and white among them: the ramp stops
+        // short of both.
+        for (rgb, want) in [
+            ((0, 0, 0), 16),
+            ((255, 0, 0), 196),
+            ((0, 255, 0), 46),
+            ((0, 0, 255), 21),
+            ((255, 255, 0), 226),
+            ((0, 255, 255), 51),
+            ((255, 0, 255), 201),
+            ((255, 255, 255), 231),
+        ] {
+            assert_eq!(nearest_xterm_index(rgb.0, rgb.1, rgb.2), want, "{rgb:?}");
+        }
+    }
+
+    /// The cards palette's own tones, each worked out by hand against the
+    /// cube (per channel) and the ramp (one grey).
+    #[test]
+    fn the_cards_palette_lands_on_its_worked_indices() {
+        for ((r, g, b), want, role) in [
+            ((12, 27, 51), 234, "canvas #0C1B33"),
+            ((37, 64, 106), 238, "border #25406A"),
+            ((125, 139, 163), 103, "faint #7D8BA3"),
+            ((23, 74, 104), 23, "cursor #174A68"),
+            ((26, 51, 88), 237, "soft #1A3358"),
+            ((19, 43, 77), 236, "overlay #132B4D"),
+            ((255, 103, 0), 202, "orange #FF6700"),
+            ((244, 241, 232), 255, "text #F4F1E8"),
+            ((75, 163, 204), 74, "focus #4BA3CC"),
+        ] {
+            assert_eq!(nearest_xterm_index(r, g, b), want, "{role}");
+        }
+    }
+
+    /// At 256 colours every slot of every theme is an index or the named
+    /// colour it was, and the default theme's slots are their nearest.
+    #[test]
+    fn at_256_colours_no_slot_is_rgb() {
+        for name in THEME_NAMES {
+            let t = Theme::by_name(name).unwrap().at_depth(Depth::Ansi256);
+            assert_eq!(t.depth, Depth::Ansi256);
+            for (slot, colour) in named_slots(&t) {
+                assert!(
+                    !matches!(colour, Color::Rgb(..)),
+                    "{name}.{slot} is still {colour:?}"
+                );
+            }
+        }
+        let t = Theme::mailypoppins().at_depth(Depth::Ansi256);
+        assert_eq!(t.bg, Color::Indexed(234));
+        assert_eq!(t.surface, Color::Indexed(23));
+        assert_eq!(t.signal, Color::Indexed(202));
+        assert_eq!(t.border_focused, Color::Indexed(74));
+        // The terminal theme has nothing to map.
+        assert_eq!(
+            Theme::terminal().at_depth(Depth::Ansi256),
+            Theme {
+                depth: Depth::Ansi256,
+                ..Theme::terminal()
+            }
+        );
+    }
+
+    /// The card frame would land on 238, two ramp steps above the canvas's
+    /// 234: it is raised to the faint tone so it does not vanish.
+    #[test]
+    fn at_256_colours_the_frame_is_raised_off_the_canvas() {
+        let t = Theme::mailypoppins().at_depth(Depth::Ansi256);
+        assert_eq!(t.border, Color::Indexed(103));
+        assert_eq!(t.border, t.text_faint);
+        assert_ne!(t.border, t.bg);
+        assert_ne!(t.border, t.border_focused);
+    }
+
+    /// True colour leaves a theme exactly as it is.
+    #[test]
+    fn true_colour_keeps_every_theme() {
+        for name in THEME_NAMES {
+            let t = Theme::by_name(name).unwrap();
+            assert_eq!(t.at_depth(Depth::TrueColor), t, "{name}");
+        }
+    }
+
+    /// With no colour no slot holds an RGB or an index, the grounds are
+    /// the terminal's, and only the two role colours stand anywhere else.
+    #[test]
+    fn with_no_colour_no_slot_is_rgb_or_indexed() {
+        for name in THEME_NAMES {
+            let t = Theme::by_name(name).unwrap().at_depth(Depth::NoColor);
+            assert_eq!(t, Theme::monochrome(), "{name}");
+        }
+        let t = Theme::monochrome();
+        assert_eq!(t.depth, Depth::NoColor);
+        assert_eq!((t.bg, t.panel_bg), (Color::Reset, Color::Reset));
+        for (slot, colour) in named_slots(&t) {
+            assert!(
+                matches!(colour, Color::Reset | MONO_BOLD | MONO_PLAIN),
+                "monochrome.{slot} is {colour:?}"
+            );
+        }
+        // The accents and the focus are bold; text, frames and fills plain.
+        for colour in [t.accent, t.signal, t.unread, t.border_focused] {
+            assert_eq!(colour, MONO_BOLD);
+        }
+        for colour in [t.text, t.text_faint, t.border, t.surface, t.soft, t.ink] {
+            assert_eq!(colour, MONO_PLAIN);
+        }
+    }
+
+    /// The pass over a drawn frame: an RGB a renderer built becomes its
+    /// index at 256 colours; with no colour every colour goes, a fill
+    /// turns reversed and an accent bold, and the canvas stays plain.
+    #[test]
+    fn finish_brings_a_frame_down_to_its_depth() {
+        use ratatui::layout::Rect;
+        use ratatui::style::Style;
+        let area = Rect::new(0, 0, 4, 1);
+        let paint = |buffer: &mut Buffer| {
+            buffer.set_string(0, 0, "a", Style::default().fg(Color::Rgb(255, 103, 0)));
+            buffer.set_string(1, 0, "b", Style::default().fg(MONO_PLAIN).bg(MONO_PLAIN));
+            buffer.set_string(2, 0, "c", Style::default().fg(MONO_BOLD));
+            buffer.set_string(3, 0, "d", Style::default().fg(MONO_PLAIN).bg(MONO_BOLD));
+        };
+
+        let mut buffer = Buffer::empty(area);
+        paint(&mut buffer);
+        Depth::Ansi256.finish(&mut buffer);
+        assert_eq!(buffer[(0, 0)].fg, Color::Indexed(202));
+
+        let mut buffer = Buffer::empty(area);
+        paint(&mut buffer);
+        let before = buffer.clone();
+        Depth::TrueColor.finish(&mut buffer);
+        assert_eq!(buffer, before);
+
+        let mut buffer = Buffer::empty(area);
+        paint(&mut buffer);
+        Depth::NoColor.finish(&mut buffer);
+        let modifiers: Vec<Modifier> = (0..4).map(|x| buffer[(x, 0)].modifier).collect();
+        assert_eq!(
+            modifiers,
+            [
+                Modifier::empty(),
+                Modifier::REVERSED,
+                Modifier::BOLD,
+                Modifier::REVERSED | Modifier::BOLD,
+            ]
+        );
+        for x in 0..4 {
+            assert_eq!(
+                (buffer[(x, 0)].fg, buffer[(x, 0)].bg),
+                (Color::Reset, Color::Reset)
+            );
+        }
     }
 }

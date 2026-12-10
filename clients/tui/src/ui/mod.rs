@@ -180,8 +180,16 @@ pub fn prepare(app: &mut App) {
 }
 
 /// Render the entire UI from the current app state. It reads nothing from
-/// the daemon: [`prepare`] is the step before it that does.
+/// the daemon: [`prepare`] is the step before it that does. The drawn frame
+/// is then brought down to the terminal's colour depth (PERSO-429), which
+/// at true colour leaves it as it is.
 pub fn view(app: &mut App, frame: &mut Frame) {
+    draw_view(app, frame);
+    theme::active().depth.finish(frame.buffer_mut());
+}
+
+/// Everything [`view`] draws, before the depth pass.
+fn draw_view(app: &mut App, frame: &mut Frame) {
     // The canvas goes down first; the cards draw no ground of their own.
     // The width tiers below stay keyed on `app.terminal_width`, which is
     // the frame's width, so the key handler's own narrow-tier check

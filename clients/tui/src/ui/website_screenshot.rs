@@ -204,9 +204,19 @@ fn css(color: Color) -> Option<String> {
         Color::LightMagenta => named("#f5c2e7"),
         Color::LightCyan => named("#94e2d5"),
         Color::White => named("#cdd6f4"),
-        Color::Indexed(i) => Some(format!("var(--c{i}, #cdd6f4)")),
+        // The cube and the ramp have one value in every terminal; the
+        // sixteen system colours are the terminal's own.
+        Color::Indexed(i) => Some(match crate::theme::xterm_rgb(i) {
+            Some((r, g, b)) => format!("#{r:02x}{g:02x}{b:02x}"),
+            None => format!("var(--c{i}, #cdd6f4)"),
+        }),
     }
 }
+
+/// The page's own ground and text, the terminal's colours a `Reset` cell
+/// takes, which a reversed cell swaps.
+const TERM_BG: &str = "#1e1e2e";
+const TERM_FG: &str = "#cdd6f4";
 
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -231,15 +241,21 @@ fn html(buffer: &Buffer, fonts: &str) -> String {
             let cell = &buffer[(x, y)];
             let symbol = cell.symbol();
             skip = unicode_width::UnicodeWidthStr::width(symbol).saturating_sub(1);
-            let (mut fg, mut bg) = (cell.fg, cell.bg);
-            if cell.modifier.contains(Modifier::REVERSED) {
-                std::mem::swap(&mut fg, &mut bg);
-            }
+            // A reversed cell swaps its colours, the terminal's own standing
+            // in for a `Reset` one, as a terminal does.
+            let (fg, bg) = if cell.modifier.contains(Modifier::REVERSED) {
+                (
+                    css(cell.bg).or_else(|| Some(TERM_BG.to_string())),
+                    css(cell.fg).or_else(|| Some(TERM_FG.to_string())),
+                )
+            } else {
+                (css(cell.fg), css(cell.bg))
+            };
             let mut css_style = String::new();
-            if let Some(fg) = css(fg) {
+            if let Some(fg) = fg {
                 let _ = write!(css_style, "color:{fg};");
             }
-            if let Some(bg) = css(bg) {
+            if let Some(bg) = bg {
                 let _ = write!(css_style, "background:{bg};");
             }
             if cell.modifier.contains(Modifier::BOLD) {
@@ -391,6 +407,20 @@ fn website_screenshot_html() {
     // The evening of the demo's latest mail, so its list reads times,
     // `Yesterday` and weekdays (PERSO-429).
     let _now = crate::app::test_clock::PinnedNow::set("2026-11-30T16:00:00Z".parse().unwrap());
+    // `$MP_TUI_SCREENSHOT_DEPTH` draws at a reduced colour depth: `256` or
+    // `none`, true colour when unset (PERSO-429).
+    let depth = match std::env::var("MP_TUI_SCREENSHOT_DEPTH")
+        .unwrap_or_default()
+        .as_str()
+    {
+        "" | "truecolor" => crate::theme::Depth::TrueColor,
+        "256" => crate::theme::Depth::Ansi256,
+        "none" => crate::theme::Depth::NoColor,
+        other => panic!("MP_TUI_SCREENSHOT_DEPTH: no depth {other:?}"),
+    };
+    let _theme = crate::theme::test_theme::PinnedTheme::set(
+        crate::theme::Theme::mailypoppins().at_depth(depth),
+    );
     let mut app = frame_app();
     let buffer = render_buffer(&mut app, width, height);
     std::fs::write(&out, html(&buffer, &fonts)).expect("the page is written");

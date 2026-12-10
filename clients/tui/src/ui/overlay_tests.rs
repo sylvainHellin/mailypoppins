@@ -248,6 +248,57 @@ fn the_palette_cursor_steps_over_a_heading() {
     assert_ne!(buffer[(panel.x + 2, cursor_y - 1)].bg, t_surface());
 }
 
+/// At a reduced depth the open palette still reads as a panel (PERSO-429
+/// unit 11): at 256 colours its fill stays off the canvas; with no colour,
+/// where the fill and the canvas are both the terminal's ground, each side
+/// of the panel shows something (a glyph or a reversed cell) on its outer
+/// row or column or on the margin next to it, all along that side.
+#[test]
+fn the_palette_reads_as_a_panel_at_256_colours_and_with_no_colour() {
+    let (w, h) = (160, 44);
+    let panel = panel_rect(&render_buffer(&mut command_palette_app(), w, h)).expect("a panel");
+
+    let _pin = theme::test_theme::PinnedTheme::set(
+        theme::Theme::mailypoppins().at_depth(theme::Depth::Ansi256),
+    );
+    let (_, at_256) = assert_overlay_in_its_panel(&mut command_palette_app(), w, h);
+    assert_eq!(at_256, panel, "the panel at 256 colours");
+    drop(_pin);
+
+    let _pin = theme::test_theme::PinnedTheme::set(
+        theme::Theme::mailypoppins().at_depth(theme::Depth::NoColor),
+    );
+    let buffer = render_buffer(&mut command_palette_app(), w, h);
+    let shows = |x: u16, y: u16| {
+        let cell = &buffer[(x, y)];
+        cell.symbol() != " " || cell.modifier.contains(Modifier::REVERSED)
+    };
+    let mut gaps = Vec::new();
+    for x in panel.x..panel.right() {
+        if !shows(x, panel.y) && !shows(x, panel.y - 1) {
+            gaps.push(("top", x, panel.y));
+        }
+        if !shows(x, panel.bottom() - 1) && !shows(x, panel.bottom()) {
+            gaps.push(("bottom", x, panel.bottom() - 1));
+        }
+    }
+    for y in panel.y..panel.bottom() {
+        if !shows(panel.x, y) && !shows(panel.x - 1, y) {
+            gaps.push(("left", panel.x, y));
+        }
+        if !shows(panel.right() - 1, y) && !shows(panel.right(), y) {
+            gaps.push(("right", panel.right() - 1, y));
+        }
+    }
+    assert!(
+        gaps.is_empty(),
+        "with no colour the palette {panel:?} has no edge at {} cells, first {:?}:\n{}",
+        gaps.len(),
+        gaps.first(),
+        super::golden_frames::text_rows(&buffer)
+    );
+}
+
 fn t_surface() -> ratatui::style::Color {
     theme::active().surface
 }

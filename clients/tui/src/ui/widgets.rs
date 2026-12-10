@@ -25,7 +25,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph};
 use ratatui::Frame;
 
 use super::super::glyphs;
-use super::super::theme::Theme;
+use super::super::theme::{Depth, Theme};
 
 /// Dim every cell of `area` by OR-ing in `Modifier::DIM`, so a modal drawn on
 /// top of it visually floats above the (now recessed) main view. Call once,
@@ -77,6 +77,9 @@ pub(super) fn render_panel_shell(
     frame
         .buffer_mut()
         .set_style(area, Style::default().fg(theme.text).bg(theme.panel_bg));
+    if theme.depth == Depth::NoColor {
+        render_no_colour_edge(frame, area, theme.border);
+    }
     let inner = Rect::new(
         area.x + PANEL_PAD_X,
         area.y + 1,
@@ -93,6 +96,42 @@ pub(super) fn render_panel_shell(
         }
     }
     Some(inner)
+}
+
+/// With no colour the panel's fill and the canvas are both the terminal's
+/// ground (PERSO-429 unit 11), so a rounded line in `border` is drawn on the
+/// cleared margin right around `panel`, each side only where the frame has
+/// room for it, never over the panel itself.
+fn render_no_colour_edge(frame: &mut Frame, panel: Rect, border: Color) {
+    let screen = frame.area();
+    let style = Style::default().fg(border);
+    let set = ratatui::symbols::border::ROUNDED;
+    let top = (panel.y > screen.y).then(|| panel.y - 1);
+    let bottom = (panel.bottom() < screen.bottom()).then_some(panel.bottom());
+    let left = (panel.x > screen.x).then(|| panel.x - 1);
+    let right = (panel.right() < screen.right()).then_some(panel.right());
+    let buf = frame.buffer_mut();
+    for x in panel.x..panel.right() {
+        for y in [top, bottom].into_iter().flatten() {
+            buf[(x, y)].set_symbol(set.horizontal_top).set_style(style);
+        }
+    }
+    for y in panel.y..panel.bottom() {
+        for x in [left, right].into_iter().flatten() {
+            buf[(x, y)].set_symbol(set.vertical_left).set_style(style);
+        }
+    }
+    let corners = [
+        (left, top, set.top_left),
+        (right, top, set.top_right),
+        (left, bottom, set.bottom_left),
+        (right, bottom, set.bottom_right),
+    ];
+    for (x, y, symbol) in corners {
+        if let (Some(x), Some(y)) = (x, y) {
+            buf[(x, y)].set_symbol(symbol).set_style(style);
+        }
+    }
 }
 
 /// Draw `line` in the top (`top`) or bottom padding row of the panel

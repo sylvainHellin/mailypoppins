@@ -71,6 +71,11 @@ pub const HEIGHT: u16 = 40;
 /// here instead of an unexplained snapshot diff.
 pub fn pin_theme() {
     let _ = theme::init(theme::DEFAULT_THEME_NAME);
+    // A test that pinned a theme on its own thread (a reduced depth) draws
+    // with it; the process-wide one must still be the default.
+    if theme::test_theme::pinned().is_some() {
+        return;
+    }
     assert_eq!(
         *theme::active(),
         Theme::mailypoppins(),
@@ -904,6 +909,164 @@ pub fn drafts_fixture() -> App {
 pub fn golden_mail_view() {
     let mut app = mail_fixture();
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
+}
+
+/// The cells of the three marks a reduced depth must keep apart, read off
+/// the true-colour mail view: the focused cursor row's fill, the focused
+/// card's title pill and the unread dots.
+#[cfg(test)]
+fn depth_marks() -> [Vec<(u16, u16)>; 3] {
+    let buffer = render_buffer(&mut mail_fixture(), WIDTH, HEIGHT);
+    let t = Theme::mailypoppins();
+    let mut marks: [Vec<(u16, u16)>; 3] = Default::default();
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let cell = &buffer[(x, y)];
+            if cell.bg == t.surface {
+                marks[0].push((x, y));
+            }
+            if cell.bg == t.border_focused {
+                marks[1].push((x, y));
+            }
+            if cell.symbol() == glyphs::UNREAD.rich && cell.fg == t.signal {
+                marks[2].push((x, y));
+            }
+        }
+    }
+    for (name, cells) in ["cursor row", "focus pill", "unread mark"]
+        .iter()
+        .zip(&marks)
+    {
+        assert!(!cells.is_empty(), "the mail view shows no {name}");
+    }
+    marks
+}
+
+/// The mail view drawn with `theme` pinned on this thread, as a snapshot:
+/// the text, the runs of the attributes a reduced depth draws with, and at
+/// 256 colours the chrome runs, by the pinned theme's slots.
+#[cfg(test)]
+fn depth_frame(theme: Theme) -> (Buffer, String) {
+    let _pin = theme::test_theme::PinnedTheme::set(theme);
+    let buffer = render_buffer(&mut mail_fixture(), WIDTH, HEIGHT);
+    let mut out = format!(
+        "== text {WIDTH}x{HEIGHT} (trailing spaces trimmed) ==\n{}\n\
+         == depth runs (rev, bold; a fill off the canvas and the focus and signal foregrounds, by slot) ==\n{}",
+        text_rows(&buffer),
+        depth_runs(&buffer)
+    );
+    if theme.depth == theme::Depth::Ansi256 {
+        out.push_str(&format!(
+            "\n== chrome runs (fg and bg of border and title cells, by theme slot) ==\n{}",
+            chrome_runs(&buffer)
+        ));
+    }
+    (buffer, out)
+}
+
+/// Per-row runs of what a frame at a reduced depth tells its marks apart
+/// by: `rev` and `bold`, a fill off the canvas, and the two foregrounds
+/// that carry a mark (the focus and the signal), named by slot.
+#[cfg(test)]
+fn depth_runs(buffer: &Buffer) -> String {
+    let t = theme::active();
+    tag_runs(buffer, |x, y| {
+        let cell = &buffer[(x, y)];
+        let mut tags = Vec::new();
+        if cell.bg != Color::Reset && cell.bg != t.bg {
+            tags.push(format!("bg:{}", slot_name(cell.bg)));
+        }
+        if cell.fg != Color::Reset && [t.border_focused, t.signal].contains(&cell.fg) {
+            tags.push(format!("fg:{}", slot_name(cell.fg)));
+        }
+        if cell.modifier.contains(Modifier::REVERSED) {
+            tags.push("rev".to_string());
+        }
+        if cell.modifier.contains(Modifier::BOLD) {
+            tags.push("bold".to_string());
+        }
+        tags.join("+")
+    })
+}
+
+/// The mail view on a 256-colour terminal (PERSO-429 unit 11): no RGB
+/// reaches the terminal, and the cursor row, the focus pill and the unread
+/// dot keep three indices apart from each other and from the canvas.
+#[test]
+pub fn golden_mail_view_at_256_colours() {
+    let [cursor, pill, unread] = depth_marks();
+    let theme = Theme::mailypoppins().at_depth(theme::Depth::Ansi256);
+    let (buffer, snapshot) = depth_frame(theme);
+    for cell in &buffer.content {
+        assert!(
+            !matches!(cell.fg, Color::Rgb(..)) && !matches!(cell.bg, Color::Rgb(..)),
+            "an RGB colour reached a 256-colour frame: {cell:?}"
+        );
+    }
+    let colour = |cells: &[(u16, u16)], read: fn(&ratatui::buffer::Cell) -> Color| {
+        let colours: HashSet<String> = cells
+            .iter()
+            .map(|&(x, y)| format!("{:?}", read(&buffer[(x, y)])))
+            .collect();
+        assert_eq!(colours.len(), 1, "one mark, one colour: {colours:?}");
+        read(&buffer[cells[0]])
+    };
+    let fill = colour(&cursor, |c| c.bg);
+    let focus = colour(&pill, |c| c.bg);
+    let dot = colour(&unread, |c| c.fg);
+    assert_eq!(
+        (fill, focus, dot),
+        (theme.surface, theme.border_focused, theme.signal)
+    );
+    let apart: HashSet<String> = [fill, focus, dot, theme.bg]
+        .iter()
+        .map(|c| format!("{c:?}"))
+        .collect();
+    assert_eq!(
+        apart.len(),
+        4,
+        "{fill:?} {focus:?} {dot:?} on {:?}",
+        theme.bg
+    );
+    assert_snapshot!(snapshot);
+}
+
+/// The mail view with no colour (`NO_COLOR`): no cell carries a colour,
+/// the cursor row is reversed, the focus pill reversed and bold, and the
+/// unread dot bold on the terminal's own ground.
+#[test]
+pub fn golden_mail_view_with_no_colour() {
+    let [cursor, pill, unread] = depth_marks();
+    let (buffer, snapshot) = depth_frame(Theme::mailypoppins().at_depth(theme::Depth::NoColor));
+    for cell in &buffer.content {
+        assert_eq!(
+            (cell.fg, cell.bg),
+            (Color::Reset, Color::Reset),
+            "a colour reached a no-colour frame: {cell:?}"
+        );
+    }
+    let has = |&(x, y): &(u16, u16), m: Modifier| buffer[(x, y)].modifier.contains(m);
+    for cell in &cursor {
+        assert!(has(cell, Modifier::REVERSED), "cursor row at {cell:?}");
+    }
+    for cell in &pill {
+        assert!(
+            has(cell, Modifier::REVERSED) && has(cell, Modifier::BOLD),
+            "focus pill at {cell:?}"
+        );
+    }
+    let off_cursor: Vec<_> = unread.iter().filter(|c| !cursor.contains(c)).collect();
+    assert!(
+        !off_cursor.is_empty(),
+        "every unread dot sits on the cursor row"
+    );
+    for cell in off_cursor {
+        assert!(
+            has(cell, Modifier::BOLD) && !has(cell, Modifier::REVERSED),
+            "unread dot at {cell:?}"
+        );
+    }
+    assert_snapshot!(snapshot);
 }
 
 /// The mail view with two rows toggle-selected: adds the checkbox column, the
