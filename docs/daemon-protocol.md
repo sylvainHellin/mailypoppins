@@ -1323,8 +1323,9 @@ A change whose event is above it may be in them as well, since the store is read
 A client holding a window therefore drops every event at or below `as_of` and applies every later one as a repeat-safe edit: an insert of a row it holds is an update, a removal of a row it lacks is nothing.
 There is no `filtered_total` yet: the answer windows the whole mailbox, and `total` is the count of the rows the cursors walk.
 
-Every number of the answer is an integer a double holds exactly (at most `2^53` in magnitude), so a JavaScript client reads it and sends it back unchanged: `id` is a store rowid, `uid` a server uid, `total`, `position` and `anchor_index` are counts, `as_of` a revision counter, and `ord` is bounded as below.
+Every number of the answer except `uid` is an integer a double holds exactly (at most `2^53` in magnitude), so a JavaScript client reads it and sends it back unchanged: `id` is a store rowid, `total`, `position` and `anchor_index` are counts, `as_of` a revision counter, and `ord` is bounded as below.
 Only a store edited by hand to hold a rowid above `2^53` breaks this.
+`uid` is the server uid on an IMAP account and a 63-bit hash of the Message-ID on a Graph account, which a JavaScript number rounds: a client identifies a row by `key` or `id` and sends `uid` nowhere.
 
 A row is `mp_protocol::listing::ListRow`: `message.list`'s row without `message_id`, `cc`, `reply_to`, `bcc`, `selector` and `date_sort`, with `key` and `ord`, and with every member that is `false` or absent left out.
 The members a row always carries are `id`, `uid`, `key`, `ord`, `from`, `to`, `subject`, `date_display` and `flags`; `from`, `to`, `subject` and `date_display` are `""` when the message carried no such header.
