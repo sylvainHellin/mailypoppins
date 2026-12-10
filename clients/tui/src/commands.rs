@@ -2326,11 +2326,13 @@ fn resolve_conflict(app: &mut App, commands: &dyn Queries, id: &str, keep: Resol
         });
     match answer {
         Ok(resolved) => {
+            let went = match &resolved.dropped {
+                Some(dropped) => Selector::for_draft(&resolved.account, dropped).to_string(),
+                None => "nothing".to_string(),
+            };
             app.set_status(format!(
-                "Kept the {} text in {}; {} went to drafts/.retired/",
-                resolved.kept,
-                resolved.selector,
-                Selector::for_draft(&resolved.account, &resolved.dropped)
+                "Kept the {} text in {}; {went} went to drafts/.retired/",
+                resolved.kept, resolved.selector,
             ));
             refresh_drafts_after_flip(app);
         }

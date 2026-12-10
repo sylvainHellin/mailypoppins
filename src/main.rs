@@ -3738,13 +3738,18 @@ async fn routed_resolve(account: &str, selector: &str, keep: KeepSide) -> Result
     .map_err(|e| refusal(account, e))?;
     let resolved: mp_protocol::draft::DraftResolved = serde_json::from_value(answer)
         .map_err(|e| anyhow!("the daemon's draft.resolve answer did not decode: {e}"))?;
+    let went = match &resolved.dropped {
+        Some(dropped) => {
+            mailypoppins::selector::Selector::for_draft(&resolved.account, dropped).to_string()
+        }
+        None => "nothing".to_string(),
+    };
     hand_back(
         &format!(
-            "{} kept the {} text in {}; {} went to drafts/.retired/",
+            "{} kept the {} text in {}; {went} went to drafts/.retired/",
             "\u{2713}".green(),
             resolved.kept,
             resolved.selector,
-            mailypoppins::selector::Selector::for_draft(&resolved.account, &resolved.dropped)
         ),
         &resolved.selector,
     );

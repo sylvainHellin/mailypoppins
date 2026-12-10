@@ -251,7 +251,7 @@ fn present_ids(account: &str) -> HashSet<String> {
 
 /// The `id:` of a draft's text by its lines alone: the first top-level `id:`
 /// line of the frontmatter, or of the whole text when no fence closes it.
-fn scanned_id(text: &str) -> Option<String> {
+pub(super) fn scanned_id(text: &str) -> Option<String> {
     let mut lines = text.lines();
     if lines.next().map(str::trim_end) != Some("---") {
         return None;
@@ -526,7 +526,7 @@ fn after_promote_takes() {
 /// The name of the draft a conflict copy at `path` was written beside, as
 /// [`conflict_path`] named it: `<stem>.md` for `<stem>.conflict.md` and
 /// `<stem>.conflict-<n>.md`, `None` for any other name.
-fn original_name(path: &Path) -> Option<PathBuf> {
+pub(super) fn original_name(path: &Path) -> Option<PathBuf> {
     let stem = path.file_stem()?.to_string_lossy();
     let (base, rest) = stem.rsplit_once(".conflict")?;
     let counted = rest

@@ -3292,7 +3292,7 @@ impl State {
                 let (stays, dropped, path) = match (keep.as_str(), original) {
                     ("server", Some(original)) => {
                         mp_core::draft::retire_draft_files(Path::new(&copy.path))?;
-                        (original.id, copy.id, PathBuf::from(original.path))
+                        (original.id, Some(copy.id), PathBuf::from(original.path))
                     }
                     ("server", None) => {
                         return Err(refused(
@@ -3310,12 +3310,12 @@ impl State {
                         mp_core::draft::retire_draft_files(&path)?;
                         fs::rename(&copy.path, &path)?;
                         mp_core::draft::promote_conflict_copy(&path, &original.id)?;
-                        (copy.id, original.id, path)
+                        (copy.id, Some(original.id), path)
                     }
                     (_, None) => {
                         let path = PathBuf::from(&copy.path);
                         mp_core::draft::promote_conflict_copy(&path, &original_id)?;
-                        (copy.id, original_id, path)
+                        (copy.id, None, path)
                     }
                 };
                 self.rescan();

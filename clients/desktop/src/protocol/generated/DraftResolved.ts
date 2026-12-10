@@ -2,12 +2,13 @@
 
 /**
  * The `result` of `draft.resolve` (PERSO-395): the draft that stays and the
- * file that went to `drafts/.retired/`.
+ * file that went to `drafts/.retired/`, if any.
  *
  * `keep: "local"` leaves the conflict copy as the draft, under its own id
  * and its draft's name, and retires that draft, whose server copy the next
- * drain replaces with the local text; `keep: "server"` leaves the draft and
- * retires the conflict copy.
+ * drain replaces with the local text; a copy whose draft was already gone
+ * retires nothing. `keep: "server"` leaves the draft and retires the
+ * conflict copy.
  */
 export type DraftResolved = {
 /**
@@ -31,6 +32,7 @@ path: string,
  */
 kept: string,
 /**
- * The id of the file retired.
+ * The id of the file retired, `null` when the conflict copy's draft was
+ * already gone and nothing was.
  */
-dropped: string, };
+dropped: string | null, };

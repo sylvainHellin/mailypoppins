@@ -757,9 +757,9 @@ async fn a_drafts_mirror_conflict_is_resolved_by_the_daemon() {
         (
             answer.id.as_str(),
             answer.kept.as_str(),
-            answer.dropped.as_str()
+            answer.dropped.as_deref()
         ),
-        (kept.id.as_str(), "server", "copy-1")
+        (kept.id.as_str(), "server", Some("copy-1"))
     );
     assert_eq!(answer.path, kept.path);
     assert!(!copy.exists(), "the copy is retired");
@@ -775,9 +775,9 @@ async fn a_drafts_mirror_conflict_is_resolved_by_the_daemon() {
         (
             answer.id.as_str(),
             answer.kept.as_str(),
-            answer.dropped.as_str()
+            answer.dropped.as_deref()
         ),
-        ("copy-2", "local", original.id.as_str())
+        ("copy-2", "local", Some(original.id.as_str()))
     );
     assert_eq!(
         answer.path, original.path,

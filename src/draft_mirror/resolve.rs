@@ -15,7 +15,7 @@
 //! either may be named: a draft resolves its one conflict copy, and one with
 //! several is refused with their selectors, each resolved on its own.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
@@ -59,8 +59,9 @@ pub struct Resolved {
     pub id: String,
     /// Where it is now.
     pub path: PathBuf,
-    /// The id of the file that went to `drafts/.retired/`.
-    pub dropped: String,
+    /// The id of the file that went to `drafts/.retired/`, `None` when the
+    /// conflict copy's draft was already gone and nothing went.
+    pub dropped: Option<String>,
 }
 
 /// Why a resolve did nothing.
@@ -125,6 +126,18 @@ pub fn resolve(
     let original = drafts
         .iter()
         .find(|draft| draft.id == original_id && draft.draft.frontmatter.conflict_of.is_none());
+    refuse_mid_send(store, account, copy, "resolving it")?;
+    if original.is_none() {
+        if let Some(path) = unparsed_original(name, &copy.path, original_id) {
+            return Err(ResolveError::Refused(format!(
+                "{} is the conflict copy of {}, whose file {} does not parse: \
+                 fix or close it first",
+                selector(&copy.id),
+                selector(original_id),
+                path.display()
+            )));
+        }
+    }
 
     match keep {
         Keep::Server => {
@@ -140,23 +153,74 @@ pub fn resolve(
             Ok(Resolved {
                 id: original.id.clone(),
                 path: original.path.clone(),
-                dropped: copy.id.clone(),
+                dropped: Some(copy.id.clone()),
             })
         }
         Keep::Local => {
-            if let Some(original) = original {
-                retire_original(store, account, original)?;
-            }
+            let dropped = match original {
+                Some(original) => {
+                    retire_original(store, account, original)?;
+                    Some(original.id.clone())
+                }
+                None => None,
+            };
             // A copy saved since it was read stays a conflict copy for now,
             // and the next drain's scan promotes it, its draft being retired.
             let path = super::reconcile::promote(copy)?.unwrap_or_else(|| copy.path.clone());
             Ok(Resolved {
                 id: copy.id.clone(),
                 path,
-                dropped: original_id.to_string(),
+                dropped,
             })
         }
     }
+}
+
+/// Refuse while an outbox row still holds `draft` by its `id:` or `path:`
+/// key: retiring or renaming the file would pull it from under the send.
+/// `before` is what the user waits to do.
+fn refuse_mid_send(
+    store: &Store,
+    account: &AccountConfig,
+    draft: &LocalDraft,
+    before: &str,
+) -> Result<(), ResolveError> {
+    let keys = [
+        format!("id:{}", draft.id),
+        format!("path:{}", draft.path.display()),
+    ];
+    match crate::outbox::active_submission_for_draft(store, &account.name, &keys)? {
+        Some((outbox_id, state)) => Err(ResolveError::Refused(format!(
+            "{} is mid-send: outbox row {outbox_id} ({state}) still holds it; \
+             wait for the send to finish before {before}",
+            Selector::for_draft(&account.name, &draft.id)
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The file of `account`'s drafts directory that does not parse and is the
+/// draft `original_id` the conflict copy at `copy_path` was split from: the
+/// one under the name the copy would take, or one whose `id:` line holds the
+/// id. A draft half-typed in an open editor is the usual one.
+fn unparsed_original(account: &str, copy_path: &Path, original_id: &str) -> Option<PathBuf> {
+    let named = super::reconcile::original_name(copy_path);
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(crate::config::drafts_dir(account))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "md"))
+        .collect();
+    paths.sort();
+    paths.into_iter().find(|path| {
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        LocalDraft::read(path.clone()).is_none()
+            && (named.as_ref() == Some(path)
+                || super::reconcile::scanned_id(&String::from_utf8_lossy(&bytes)).as_deref()
+                    == Some(original_id))
+    })
 }
 
 /// Retire the draft `original` whose conflict copy is kept, as a discard
@@ -166,19 +230,7 @@ fn retire_original(
     account: &AccountConfig,
     original: &LocalDraft,
 ) -> Result<(), ResolveError> {
-    let keys = [
-        format!("id:{}", original.id),
-        format!("path:{}", original.path.display()),
-    ];
-    if let Some((outbox_id, state)) =
-        crate::outbox::active_submission_for_draft(store, &account.name, &keys)?
-    {
-        return Err(ResolveError::Refused(format!(
-            "{} is mid-send: outbox row {outbox_id} ({state}) still holds it; \
-             wait for the send to finish before keeping its conflict copy",
-            Selector::for_draft(&account.name, &original.id)
-        )));
-    }
+    refuse_mid_send(store, account, original, "keeping its conflict copy")?;
     let server_copy = original.draft.frontmatter.server_message_id.clone();
     crate::draft::retire_draft_files(&original.path)?;
     super::push::forget_retired(store, account, &original.id, server_copy.as_deref())

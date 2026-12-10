@@ -1041,7 +1041,7 @@ fn resolving_a_conflict_for_the_local_text_makes_the_copy_the_draft_on_the_serve
         resolve::Resolved {
             id: copy_id.clone(),
             path: path.clone(),
-            dropped: "d1".to_string(),
+            dropped: Some("d1".to_string()),
         }
     );
     assert!(!copy_path.exists());
@@ -1080,7 +1080,7 @@ fn resolving_a_conflict_for_the_server_text_retires_the_copy() {
         resolve::Resolved {
             id: "d1".to_string(),
             path: path.clone(),
-            dropped: copy_id.clone(),
+            dropped: Some(copy_id.clone()),
         }
     );
     assert!(!copy_path.exists());
@@ -1168,6 +1168,186 @@ fn resolving_a_draft_that_is_not_in_conflict_is_refused() {
     }
     assert_eq!(files(), before);
     assert!(retired_texts().is_empty());
+}
+
+/// A pending outbox row of the account whose envelope holds the draft `key`
+/// (`id:<id>` or `path:<path>`), as an approved draft's send leaves it.
+fn queued_holding(fx: &Fixture, key: &str) {
+    let mid = format!("<{}@tum.de>", key.replace([':', '/'], "-"));
+    let raw = format!("Message-ID: {mid}\r\nSubject: Angebot\r\n\r\nbody\r\n");
+    crate::outbox::enqueue(
+        &fx.store,
+        &BlobStore::for_account("tum"),
+        "tum",
+        None,
+        &mid,
+        raw.as_bytes(),
+        &crate::outbox::Envelope {
+            from: "me@tum.de".to_string(),
+            recipients: vec![(
+                "robin@example.com".to_string(),
+                crate::send::RecipientRole::To,
+            )],
+            draft_key: Some(key.to_string()),
+            ..crate::outbox::Envelope::default()
+        },
+    )
+    .unwrap();
+}
+
+/// The `.md` files of the drafts directory with their bytes, by name.
+fn drafts_dir_files() -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(crate::config::drafts_dir("tum"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .map(|path| {
+            (
+                path.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read(&path).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Keeping the server's text of a conflict copy whose draft is gone is
+/// refused: there is no server text left to keep (PERSO-395).
+#[test]
+fn resolving_a_copy_whose_draft_is_gone_for_the_server_text_is_refused() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, _, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    crate::draft::retire_draft_files(&path).unwrap();
+    let before = (drafts_dir_files(), retired_texts().len());
+
+    match resolve::resolve(&fx.store, &fx.account, &copy_id, resolve::Keep::Server) {
+        Err(resolve::ResolveError::Refused(why)) => {
+            assert!(why.contains("no longer in the drafts directory"), "{why}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!((drafts_dir_files(), retired_texts().len()), before);
+}
+
+/// Keeping the local text of a conflict copy whose draft is gone promotes
+/// the copy and retires nothing, and the answer says nothing was dropped
+/// (PERSO-395).
+#[test]
+fn resolving_a_copy_whose_draft_is_gone_for_the_local_text_drops_nothing() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    crate::draft::retire_draft_files(&path).unwrap();
+    let retired = retired_texts().len();
+
+    let resolved = resolve::resolve(&fx.store, &fx.account, &copy_id, resolve::Keep::Local)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        resolved,
+        resolve::Resolved {
+            id: copy_id.clone(),
+            path: path.clone(),
+            dropped: None,
+        }
+    );
+    assert!(!copy_path.exists());
+    assert_promoted(&path, &copy_id);
+    assert_eq!(retired_texts().len(), retired, "nothing more is retired");
+}
+
+/// Keeping the local text while a send holds the draft is refused and
+/// touches no file: retiring it would pull it from under the send
+/// (PERSO-395).
+#[test]
+fn resolving_for_the_local_text_while_the_draft_is_mid_send_is_refused() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (_, _, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    queued_holding(&fx, "id:d1");
+    let before = (drafts_dir_files(), retired_texts().len());
+
+    match resolve::resolve(&fx.store, &fx.account, &copy_id, resolve::Keep::Local) {
+        Err(resolve::ResolveError::Refused(why)) => assert!(
+            why.starts_with(&format!(
+                "{} is mid-send",
+                crate::selector::Selector::for_draft("tum", "d1")
+            )),
+            "{why}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!((drafts_dir_files(), retired_texts().len()), before);
+    assert!(fx.row("d1").is_some(), "the draft's server copy is kept");
+}
+
+/// A conflict copy a send holds is not retired or promoted from under it:
+/// either side is refused and no file is touched (PERSO-395).
+#[test]
+fn resolving_a_conflict_copy_that_is_mid_send_is_refused() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (_, copy_path, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    let before = (drafts_dir_files(), retired_texts().len());
+    let sel = crate::selector::Selector::for_draft("tum", &copy_id).to_string();
+
+    for key in [
+        format!("path:{}", copy_path.display()),
+        format!("id:{copy_id}"),
+    ] {
+        fx.store
+            .conn()
+            .execute("UPDATE outbox SET state = 'done'", [])
+            .unwrap();
+        queued_holding(&fx, &key);
+        for keep in [resolve::Keep::Server, resolve::Keep::Local] {
+            match resolve::resolve(&fx.store, &fx.account, &copy_id, keep) {
+                Err(resolve::ResolveError::Refused(why)) => {
+                    assert!(
+                        why.starts_with(&format!("{sel} is mid-send")),
+                        "{key}: {why}"
+                    )
+                }
+                other => panic!("{key}, {keep:?}: {other:?}"),
+            }
+            assert_eq!((drafts_dir_files(), retired_texts().len()), before);
+        }
+    }
+}
+
+/// Keeping either text while the draft's file is on disk but does not parse
+/// (half-typed frontmatter in an open editor) is refused plainly: the file
+/// under the draft's name, or holding its id, is fixed or closed first, and
+/// nothing is touched or retired (PERSO-395).
+#[test]
+fn resolving_while_the_draft_does_not_parse_is_refused() {
+    let fx = Fixture::new();
+    let mut folder = FakeFolder::default();
+    let (path, _, copy_id) = edited_on_both_sides(&fx, &mut folder);
+    let elsewhere = path.with_file_name("anderswo.md");
+    for (broken, text) in [
+        (&path, "---\nsubject: Ange\n"),
+        (&elsewhere, "---\nid: d1\nto: [robin\n---\n\nServer text\n"),
+    ] {
+        crate::draft::retire_draft_files(&path).ok();
+        std::fs::write(broken, text).unwrap();
+        let before = (drafts_dir_files(), retired_texts().len());
+        for keep in [resolve::Keep::Local, resolve::Keep::Server] {
+            match resolve::resolve(&fx.store, &fx.account, &copy_id, keep) {
+                Err(resolve::ResolveError::Refused(why)) => assert!(
+                    why.contains(&broken.display().to_string())
+                        && why.contains("does not parse")
+                        && why.contains("fix or close it first"),
+                    "{keep:?}: {why}"
+                ),
+                other => panic!("{keep:?}: {other:?}"),
+            }
+            assert_eq!((drafts_dir_files(), retired_texts().len()), before);
+        }
+        std::fs::remove_file(broken).unwrap();
+    }
 }
 
 /// The original a conflict copy was promoted over, retired because its copy

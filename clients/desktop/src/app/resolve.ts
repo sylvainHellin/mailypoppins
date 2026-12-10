@@ -72,7 +72,7 @@ export async function runResolve(dialog: ResolveDialog, dispatch: Dispatch<Actio
       type: "activity",
       kind: "applied",
       account,
-      text: `Kept the ${r.kept} text in ${r.selector}; ${r.dropped} went to drafts/.retired/`,
+      text: `Kept the ${r.kept} text in ${r.selector}; ${r.dropped ?? "nothing"} went to drafts/.retired/`,
     });
   } catch (e: unknown) {
     dispatch({ type: "activity", kind: "failed", account, text: `Resolve failed: ${asGuiError(e).message}` });
