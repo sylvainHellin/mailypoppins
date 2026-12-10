@@ -10,6 +10,8 @@
 //! row), and `note.changed` carries the whole list, which patches the rows,
 //! refreshes an open `N` list and drops the reading pane's band memo.
 
+use std::collections::HashMap;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 
@@ -310,6 +312,40 @@ impl NotesOverlay {
 }
 
 // ---------------------------------------------------------------------------
+// The sidebar's counts
+// ---------------------------------------------------------------------------
+
+/// How many of an account's notes stand in each state, the sidebar's agent
+/// notes (PERSO-429). An orphaned note is left out: what it was on is gone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NoteCounts {
+    pub open: usize,
+    pub handed_off: usize,
+    pub done: usize,
+}
+
+impl NoteCounts {
+    /// No note in any state, which hides the section.
+    pub fn is_empty(&self) -> bool {
+        self.open + self.handed_off + self.done == 0
+    }
+}
+
+/// Every account's [`NoteCounts`] among `notes`, by account name.
+fn tally(notes: &[Note]) -> HashMap<String, NoteCounts> {
+    let mut tally: HashMap<String, NoteCounts> = HashMap::new();
+    for note in notes.iter().filter(|note| !note.orphaned) {
+        let counts = tally.entry(note.account.clone()).or_default();
+        match note.state {
+            NoteState::Open => counts.open += 1,
+            NoteState::HandedOff => counts.handed_off += 1,
+            NoteState::Done => counts.done += 1,
+        }
+    }
+    tally
+}
+
+// ---------------------------------------------------------------------------
 // The reading pane's band
 // ---------------------------------------------------------------------------
 
@@ -396,6 +432,28 @@ impl App {
     }
 
     // -----------------------------------------------------------------
+    // The sidebar's counts
+    // -----------------------------------------------------------------
+
+    /// The active account's notes counted by state (PERSO-429).
+    pub fn note_counts(&self) -> NoteCounts {
+        self.note_tally
+            .get(&self.account_config.name)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Count the notes `note.list` answers, as the startup bootstrap does.
+    /// A daemon that cannot answer leaves the counts as they were: the next
+    /// `note.changed` carries the whole list again.
+    pub(crate) fn load_note_counts(&mut self) {
+        match self.note_listing() {
+            Ok(notes) => self.note_tally = tally(&notes),
+            Err(e) => log::warn!("[notes] counting the notes: {e}"),
+        }
+    }
+
+    // -----------------------------------------------------------------
     // note.changed
     // -----------------------------------------------------------------
 
@@ -410,6 +468,7 @@ impl App {
     /// next show; the answer says whether the open list moved.
     pub fn apply_notes(&mut self, notes: Vec<Note>) -> bool {
         self.notes_epoch = self.notes_epoch.wrapping_add(1);
+        self.note_tally = tally(&notes);
         if let Overlay::Notes(overlay) = &mut self.overlay {
             overlay.apply(notes.clone());
         }

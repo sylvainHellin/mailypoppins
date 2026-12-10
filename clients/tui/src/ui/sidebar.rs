@@ -5,8 +5,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use super::super::app::{App, Focus, MailboxKind, StatusLevel};
-use super::super::theme;
+use super::super::app::{App, Focus, MailboxKind, NoteCounts, StatusLevel};
+use super::super::{glyphs, theme};
 use super::list::{paint_row_cursor, RowCursor};
 use super::util::{display_width, take_width, truncate};
 use super::widgets::card;
@@ -258,6 +258,23 @@ pub(super) fn render_sidebar(app: &App, frame: &mut Frame, area: Rect) {
         draw_mailbox_row(frame.buffer_mut(), fill, inner, &row, cursor);
     }
 
+    // The agent notes under the mailboxes (PERSO-429), whole or not at all:
+    // the rows left after the mailboxes and the alerts must hold it.
+    let counts = app.note_counts();
+    let left = inner
+        .height
+        .saturating_sub(drawn)
+        .saturating_sub(alert_rows(app));
+    if !counts.is_empty() && left >= NOTES_ROWS {
+        let section = Rect {
+            y: inner.y + drawn,
+            height: NOTES_ROWS,
+            ..inner
+        };
+        draw_agent_notes(frame.buffer_mut(), section, counts);
+        drawn += NOTES_ROWS;
+    }
+
     let mut lines: Vec<Line> = Vec::new();
     for alert in account_alerts(app) {
         let width = inner.width.saturating_sub(1) as usize;
@@ -281,6 +298,59 @@ pub(super) fn render_sidebar(app: &App, frame: &mut Frame, area: Rect) {
         ..inner
     };
     frame.render_widget(Paragraph::new(lines), below);
+}
+
+/// The rows the agent notes take: a blank row, the heading and one row per
+/// note state.
+const NOTES_ROWS: u16 = 5;
+
+/// The agent notes in `area`, [`NOTES_ROWS`] rows of the card's content
+/// columns, as the cards design draws them: after a blank row the heading in
+/// `text_faint` with a `border` rule to the right edge, as a date group's in
+/// the list, then open, handed off and done, each its icon and label muted
+/// and its count `text_faint` against the right edge. None is a mailbox, so
+/// the cursor never stops on one.
+fn draw_agent_notes(buf: &mut Buffer, area: Rect, counts: NoteCounts) {
+    let theme = theme::active();
+    let width = usize::from(area.width);
+    let right = area.right();
+    let heading_y = area.y + 1;
+    let (after, _) = buf.set_stringn(
+        area.x,
+        heading_y,
+        "agent notes",
+        width,
+        Style::default().fg(theme.text_faint),
+    );
+    if after + 1 < right {
+        buf.set_string(
+            after + 1,
+            heading_y,
+            "\u{2500}".repeat(usize::from(right - after - 1)),
+            Style::default().fg(theme.border),
+        );
+    }
+    let muted = Style::default().fg(theme.text_muted);
+    let rows = [
+        (glyphs::NOTE_OPEN.rich, "open", counts.open),
+        (
+            glyphs::NOTE_HANDED_OFF.rich,
+            "handed off",
+            counts.handed_off,
+        ),
+        (glyphs::NOTE_DONE.rich, "done", counts.done),
+    ];
+    for (y, (icon, label, count)) in (heading_y + 1..).zip(rows) {
+        let count = count.to_string();
+        let count_x = right.saturating_sub(display_width(&count) as u16);
+        let (after_icon, _) = buf.set_stringn(area.x, y, icon, width, muted);
+        let label_x = after_icon + 1;
+        let room = usize::from(count_x.saturating_sub(label_x)).saturating_sub(1);
+        buf.set_stringn(label_x, y, truncate(label, room), room, muted);
+        if count_x >= label_x {
+            buf.set_string(count_x, y, count, Style::default().fg(theme.text_faint));
+        }
+    }
 }
 
 /// A mailbox's row in the sidebar card.
@@ -1006,5 +1076,103 @@ mod tests {
         app.active_account = 1;
         assert_eq!(account_alert(&app), None);
         assert!(app.accounts[0].sync_health.is_failed());
+    }
+
+    // -----------------------------------------------------------------------
+    // Agent notes (PERSO-429)
+    // -----------------------------------------------------------------------
+
+    /// [`mailboxes_app`] with two open, one handed off and three done notes
+    /// on its account.
+    fn noted_app() -> App {
+        let mut app = mailboxes_app();
+        app.account_config.name = "perso".to_string();
+        app.note_tally.insert(
+            "perso".to_string(),
+            crate::app::NoteCounts {
+                open: 2,
+                handed_off: 1,
+                done: 3,
+            },
+        );
+        app
+    }
+
+    /// Under the mailboxes, after a blank row: the `agent notes` heading in
+    /// `text_faint` with a `border` rule to the right padding, then one row
+    /// per state, its icon and label muted and its count `text_faint`
+    /// against the right padding, in the order open, handed off, done.
+    #[test]
+    fn the_agent_notes_follow_the_mailboxes_with_a_count_per_state() {
+        use crate::glyphs;
+        let theme = theme::active();
+        // 30 x 14: the five mailboxes on rows 2 to 6, the section on 7 to 11.
+        let buffer = render_buffer(&noted_app(), 30, 14);
+        assert_eq!(row_text(&buffer, 7).trim_matches(['\u{2502}', ' ']), "");
+        assert_eq!(buffer[(2, 8)].symbol(), "a");
+        assert!(row_text(&buffer, 8).contains("agent notes \u{2500}"));
+        assert_eq!(buffer[(2, 8)].fg, theme.text_faint, "the heading");
+        assert_eq!(buffer[(14, 8)].symbol(), "\u{2500}");
+        assert_eq!(buffer[(14, 8)].fg, theme.border, "the rule");
+        assert_eq!(buffer[(27, 8)].symbol(), "\u{2500}", "to the padding");
+        assert_eq!(buffer[(28, 8)].symbol(), " ");
+        for (y, icon, label, count) in [
+            (9, glyphs::NOTE_OPEN.rich, "open", "2"),
+            (10, glyphs::NOTE_HANDED_OFF.rich, "handed off", "1"),
+            (11, glyphs::NOTE_DONE.rich, "done", "3"),
+        ] {
+            let row = row_text(&buffer, y);
+            assert_eq!(buffer[(2, y)].symbol(), icon, "{row}");
+            assert_eq!(buffer[(2, y)].fg, theme.text_muted, "{row}");
+            assert!(row.contains(&format!("{icon} {label} ")), "{row}");
+            assert_eq!(buffer[(4, y)].fg, theme.text_muted, "{row}");
+            assert_eq!(buffer[(27, y)].symbol(), count, "{row}");
+            assert_eq!(buffer[(27, y)].fg, theme.text_faint, "{row}");
+        }
+    }
+
+    /// No note in any state draws no section at all.
+    #[test]
+    fn the_agent_notes_are_absent_when_every_count_is_zero() {
+        let mut app = noted_app();
+        app.note_tally.clear();
+        let shown = render(&app, 30, 14);
+        assert!(!shown.contains("agent notes"), "{shown}");
+        assert!(!shown.contains("handed off"), "{shown}");
+    }
+
+    /// A card a row too short for the section drops all of it, never its
+    /// heading alone or the first rows.
+    #[test]
+    fn a_card_too_short_for_the_agent_notes_drops_the_whole_section() {
+        let shown = render(&noted_app(), 30, 13);
+        assert!(shown.contains("Nursery"), "{shown}");
+        assert!(!shown.contains("agent notes"), "{shown}");
+        assert!(!shown.contains("open"), "{shown}");
+    }
+
+    /// The notes rows are not mailboxes: `j` stops on the last mailbox, a
+    /// digit past the mailboxes jumps nowhere, and no notes row is ever
+    /// drawn as the cursor.
+    #[test]
+    fn the_cursor_never_lands_on_an_agent_notes_row() {
+        use crate::glyphs;
+        use crossterm::event::{KeyCode, KeyEvent};
+        let theme = theme::active();
+        let mut app = noted_app();
+        app.focus = Focus::Sidebar;
+        for _ in 0..8 {
+            app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        }
+        assert_eq!(app.sidebar_index, 4, "the last mailbox");
+        let buffer = render_buffer(&app, 30, 14);
+        assert_eq!(buffer[(1, 6)].symbol(), glyphs::CURSOR_BAR.rich);
+        for y in 7..=11 {
+            assert_ne!(buffer[(1, y)].symbol(), glyphs::CURSOR_BAR.rich, "{y}");
+            assert_ne!(buffer[(4, y)].bg, theme.surface, "{y}");
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Char('7')));
+        assert_eq!(app.sidebar_index, 4, "no seventh mailbox to jump to");
+        assert_eq!(app.focus, Focus::Sidebar);
     }
 }

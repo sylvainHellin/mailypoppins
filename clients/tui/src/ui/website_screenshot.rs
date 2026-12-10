@@ -12,7 +12,7 @@ use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
 use super::golden_frames::{email, mailbox, render_buffer};
-use crate::app::{AccountState, App, MailboxKind};
+use crate::app::{AccountState, App, MailboxKind, NoteCounts};
 use mp_core::sync_health::SyncHealth;
 use mp_protocol::attachment::MessageAttachment;
 
@@ -168,6 +168,15 @@ fn demo_app() -> App {
         attachment(1, "Q3-household-ledger.pdf", 253_952),
         attachment(2, "cabinet-receipt.jpg", 1_258_291),
     ]);
+    // The agent notes the sidebar counts, as the cards mockup shows them.
+    app.note_tally.insert(
+        "poppins".to_string(),
+        NoteCounts {
+            open: 2,
+            handed_off: 1,
+            done: 2,
+        },
+    );
     app.set_status("Synced poppins: 2 new".to_string());
     app
 }

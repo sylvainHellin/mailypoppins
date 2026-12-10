@@ -371,7 +371,7 @@ fn run_loop(
                         bootstrap.revision,
                         bootstrap.snapshot.accounts.len()
                     );
-                    app.apply_bootstrap(&bootstrap);
+                    app.apply_startup_bootstrap(&bootstrap);
                     dirty = true;
                 }
                 Err(e) => log::warn!("[tui] the daemon bootstrap failed: {e}"),

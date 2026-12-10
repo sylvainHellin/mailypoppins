@@ -118,6 +118,15 @@ impl App {
         self.land_bootstrap(bootstrap, false);
     }
 
+    /// Land the snapshot the client asked for at startup, then count the
+    /// notes for the sidebar's agent notes (PERSO-429): the snapshot carries
+    /// no notes, so one `note.list` follows it, and every `note.changed`
+    /// after it carries the whole list again.
+    pub fn apply_startup_bootstrap(&mut self, bootstrap: &Bootstrap) {
+        self.apply_bootstrap(bootstrap);
+        self.load_note_counts();
+    }
+
     /// Land a snapshot after a resync or a reconnect, over every account.
     ///
     /// The recovery entry, and the difference from [`App::apply_bootstrap`] is

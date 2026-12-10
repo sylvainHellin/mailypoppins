@@ -1028,3 +1028,80 @@ fn the_keys_are_in_the_help() {
         Some("In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)")
     );
 }
+
+// ---------------------------------------------------------------------------
+// The sidebar's agent notes (PERSO-429)
+// ---------------------------------------------------------------------------
+
+/// Two open, one handed off and three done notes of `work`, beside an open
+/// note of `home` and an orphaned open note of `work`, neither of which the
+/// sidebar of `work` counts.
+fn tallied_notes() -> Vec<Note> {
+    let mut home = note("h1", "h@x", NoteState::Open);
+    home.account = "home".to_string();
+    home.selector = Some("mp://home/inbox/h@x".to_string());
+    let mut orphaned = note("o1", "o@x", NoteState::Open);
+    orphaned.orphaned = true;
+    vec![
+        note("n1", "a@x", NoteState::Open),
+        note("n2", "b@x", NoteState::Open),
+        note("n3", "c@x", NoteState::HandedOff),
+        note("n4", "d@x", NoteState::Done),
+        note("n5", "e@x", NoteState::Done),
+        note("n6", "f@x", NoteState::Done),
+        home,
+        orphaned,
+    ]
+}
+
+fn counts(open: usize, handed_off: usize, done: usize) -> crate::app::NoteCounts {
+    crate::app::NoteCounts {
+        open,
+        handed_off,
+        done,
+    }
+}
+
+/// A `note.changed` payload counts the active account's notes by state,
+/// leaving out another account's note and an orphaned one.
+#[test]
+fn note_changed_counts_the_active_accounts_notes_by_state() {
+    let (mut app, _daemon) = app(vec![], vec![]);
+    assert_eq!(app.note_counts(), counts(0, 0, 0));
+    app.apply_event(&changed(11, &tallied_notes()));
+    assert_eq!(app.note_counts(), counts(2, 1, 3));
+    // A later payload replaces the counts whole.
+    app.apply_event(&changed(12, &[note("n4", "d@x", NoteState::Done)]));
+    assert_eq!(app.note_counts(), counts(0, 0, 1));
+}
+
+/// The startup bootstrap counts what `note.list` answers, since the
+/// snapshot carries no notes.
+#[test]
+fn the_startup_bootstrap_counts_the_notes_note_list_answers() {
+    let (mut app, daemon) = app(vec![], tallied_notes());
+    assert_eq!(app.note_counts(), counts(0, 0, 0));
+    app.apply_startup_bootstrap(&Bootstrap {
+        instance_id: INSTANCE.to_string(),
+        revision: 10,
+        ..Default::default()
+    });
+    assert_eq!(app.note_counts(), counts(2, 1, 3));
+    assert_eq!(calls(&daemon), [("note.list".to_string(), json!({}))]);
+}
+
+/// An account switch shows the new account's counts, and switching back the
+/// first account's again.
+#[test]
+fn an_account_switch_recounts_the_notes() {
+    let (mut app, _daemon) = app(vec![], vec![]);
+    app.accounts
+        .push(crate::app::AccountState::for_tests("home"));
+    app.apply_event(&changed(11, &tallied_notes()));
+    assert_eq!(app.note_counts(), counts(2, 1, 3));
+    app.switch_account(1);
+    assert_eq!(app.account_config.name, "home");
+    assert_eq!(app.note_counts(), counts(1, 0, 0));
+    app.switch_account(0);
+    assert_eq!(app.note_counts(), counts(2, 1, 3));
+}

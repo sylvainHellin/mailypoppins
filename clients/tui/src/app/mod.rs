@@ -25,7 +25,8 @@ pub use keymap::{
 #[cfg(test)]
 pub(crate) use notes::presets_answer as notes_presets_answer;
 pub use notes::{
-    note_state_of, NotePrompt, NotePromptOutcome, NoteStage, NoteTarget, NotesOverlay, PreviewNote,
+    note_state_of, NoteCounts, NotePrompt, NotePromptOutcome, NoteStage, NoteTarget, NotesOverlay,
+    PreviewNote,
 };
 pub use reminders::SNOOZE_MINUTES;
 pub use tier::{width_tier, Tier, MEDIUM_MIN_WIDTH, WIDE_MIN_WIDTH};
@@ -179,6 +180,11 @@ pub struct App {
     /// Bumped by every `note.changed`, so the reading pane's band reads its
     /// note again (PERSO-315).
     pub notes_epoch: u64,
+    /// Every account's notes counted by state, by account name, for the
+    /// sidebar's agent notes (PERSO-429): from `note.list` at the startup
+    /// bootstrap and from each `note.changed`. Kept for every account, so
+    /// an account switch shows the new account's counts with no daemon call.
+    pub note_tally: std::collections::HashMap<String, NoteCounts>,
     pub archive_server_name: String,
     pub drafts_dir: Option<PathBuf>,
     pub account_config: mp_core::config::AccountConfig,
@@ -499,6 +505,7 @@ impl App {
             note_prompt: None,
             preview_note: PreviewNote::default(),
             notes_epoch: 0,
+            note_tally: std::collections::HashMap::new(),
             archive_server_name: "Archive".to_string(),
             drafts_dir: None,
             account_config: mp_core::config::AccountConfig::default(),
@@ -599,6 +606,7 @@ impl App {
             note_prompt: None,
             preview_note: PreviewNote::default(),
             notes_epoch: 0,
+            note_tally: std::collections::HashMap::new(),
             archive_server_name: "Archive".to_string(),
             drafts_dir: None,
             account_config: mp_core::config::AccountConfig::default(),
