@@ -152,12 +152,18 @@ impl Method for MessageServerLeg {
             let fetch = self.spec.name == "message.fetch";
             // Everything a caller can get wrong is answered here, before an id
             // is issued: an operation whose parameters are wrong is a refusal
-            // a client has to unpick, not work that started.
-            let request = if fetch {
-                Request::Fetch(fetch_request(&params, &snapshot)?)
-            } else {
-                Request::Search(search_request(&params, &snapshot)?)
-            };
+            // a client has to unpick, not work that started. Resolving the
+            // folder reads the catalogue from the account's read pool, whose
+            // borrow waits while the pool is busy, so it runs off the
+            // runtime's thread.
+            let request = super::read_off_thread(self.spec.name, move || {
+                Ok(if fetch {
+                    Request::Fetch(fetch_request(&params, &snapshot)?)
+                } else {
+                    Request::Search(search_request(&params, &snapshot)?)
+                })
+            })
+            .await?;
             let (id, handle) = self.operations.start(
                 ConnectionId(ctx.connection_id),
                 self.spec.cancel_scope,
@@ -2165,6 +2171,35 @@ mod tests {
             "{}",
             error.message
         );
+    }
+
+    /// `message.fetch` waits for a busy read pool on the blocking pool: the
+    /// runtime's one thread stays free for the task beside it, and the fetch
+    /// is refused before its operation starts.
+    #[test]
+    fn a_fetch_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use crate::daemon::methods::pooled;
+        let (ran, answer) = pooled::while_busy(|| async {
+            let method = MessageServerLeg {
+                spec: MESSAGE_SERVER_LEG_METHOD_SPECS[0],
+                config: pooled::config(vec![AccountConfig {
+                    name: "alice".to_string(),
+                    ..Default::default()
+                }]),
+                canonical: pooled::canonical(),
+                operations: Arc::new(OperationRegistry::new()),
+            };
+            let params = json!({"account": "alice", "mailbox": "archive", "message_id": "<m@x>"});
+            method
+                .call(&pooled::ctx(), params, CancelToken::new())
+                .await
+                .map(|_| ())
+        });
+        assert!(
+            ran,
+            "message.fetch held the runtime's thread while it waited"
+        );
+        assert_eq!(answer.map_err(|e| e.code()), Err(-32603));
     }
 
     /// A server-search hit from any folder the server lists is fetchable
