@@ -34,7 +34,9 @@ describe("the failure screens and the reminder banner", () => {
     expect(imported).toEqual({ rare: false, daemon: false, version: false, reminder: false });
     renderApp();
     await shellReady({ chunks: false });
-    await waitFor(() => expect(unloadedChunks()).toBe(0));
+    // The idle preload fetches every chunk, which on a loaded machine takes
+    // longer than waitFor's default second (as in lazyLoading.test.tsx).
+    await waitFor(() => expect(unloadedChunks()).toBe(0), { timeout: 10_000 });
     expect(imported).toEqual({ rare: true, daemon: true, version: true, reminder: true });
   });
 });
