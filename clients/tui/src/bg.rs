@@ -564,7 +564,8 @@ pub fn handle_bg_result(app: &mut App, result: BgResult) {
             // them in and drop the loading marker. The daemon's word on its
             // credentials lands first, because the auto-fetch below reads it.
             let is_remote = if let Some(acct) = app.accounts.get_mut(account_index) {
-                acct.mailbox_counts = counts.clone();
+                acct.mailbox_counts = counts.totals.clone();
+                acct.mailbox_unread = counts.unread.clone();
                 acct.opening = false;
                 if credentials.is_some() {
                     acct.credentials = credentials;
@@ -581,7 +582,8 @@ pub fn handle_bg_result(app: &mut App, result: BgResult) {
                 // runs off the UI thread via `BgResult::MailboxLoaded`, and
                 // the store it opens is already validated, so no second
                 // integrity check.
-                app.mailbox_counts = counts;
+                app.mailbox_counts = counts.totals;
+                app.mailbox_unread = counts.unread;
                 app.reload_current_mailbox();
             }
 
@@ -1404,6 +1406,7 @@ mod tests {
             drafts_dir: None,
             mailboxes: Vec::new(),
             mailbox_counts: vec![7],
+            mailbox_unread: vec![0],
             email_cache: vec![Some(std::sync::Arc::new(Vec::new()))],
             sidebar_index: 0,
             active_mailbox: 0,
@@ -1628,7 +1631,10 @@ mod tests {
             &mut app,
             BgResult::AccountOpened {
                 account_index: 1,
-                counts: vec![42],
+                counts: crate::queries::MailboxCounts {
+                    totals: vec![42],
+                    unread: vec![5],
+                },
                 credentials: Some(crate::app::Credentials::default()),
             },
         );
@@ -1638,6 +1644,7 @@ mod tests {
             "the opened account drops its loading marker"
         );
         assert_eq!(app.accounts[1].mailbox_counts, vec![42]);
+        assert_eq!(app.accounts[1].mailbox_unread, vec![5]);
         assert!(
             app.accounts[0].opening,
             "opening one account does not touch the others"
@@ -1679,7 +1686,10 @@ mod tests {
             &mut app,
             BgResult::AccountOpened {
                 account_index: 0,
-                counts: vec![5, 9],
+                counts: crate::queries::MailboxCounts {
+                    totals: vec![5, 9],
+                    unread: vec![0, 0],
+                },
                 credentials: Some(credentials),
             },
         );

@@ -274,6 +274,7 @@ impl App {
                     .map(|row| mailbox_info(&template, row))
                     .collect();
                 state.mailbox_counts = rows.iter().map(|row| row.total as usize).collect();
+                state.mailbox_unread = rows.iter().map(|row| row.unread as usize).collect();
                 // The per-mailbox caches are indexed by the same position, so
                 // they follow the row count or the next lookup is out of
                 // bounds. Nothing is lost: on the startup entry this account
@@ -293,6 +294,7 @@ impl App {
                 // positions belong to the frame that is already on screen.
                 self.mailboxes = self.accounts[index].mailboxes.clone();
                 self.mailbox_counts = self.accounts[index].mailbox_counts.clone();
+                self.mailbox_unread = self.accounts[index].mailbox_unread.clone();
                 self.email_cache = self.accounts[index].email_cache.clone();
                 if self.active_mailbox >= self.mailboxes.len() {
                     self.active_mailbox = 0;

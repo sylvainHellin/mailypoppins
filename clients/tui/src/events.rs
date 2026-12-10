@@ -890,6 +890,7 @@ impl App {
         if index == self.active_account {
             self.recount_all_mailboxes();
             self.accounts[index].mailbox_counts = self.mailbox_counts.clone();
+            self.accounts[index].mailbox_unread = self.mailbox_unread.clone();
             self.reload_current_mailbox();
             // The contacts the Contacts view or a compose wizard did not ask
             // for while the account was opening.
@@ -906,7 +907,10 @@ impl App {
             None => Err(anyhow::anyhow!("no daemon session")),
         };
         match counts {
-            Ok(counts) => self.accounts[index].mailbox_counts = counts,
+            Ok(counts) => {
+                self.accounts[index].mailbox_counts = counts.totals;
+                self.accounts[index].mailbox_unread = counts.unread;
+            }
             Err(e) => log::warn!(
                 "[queries] recounting the mailboxes of {}: {e:#}",
                 change.account

@@ -49,8 +49,9 @@ fn demo_app() -> App {
     let mut app = App::default_for_tests();
     app.account_config.name = "poppins".to_string();
     app.account_config.default_from = "Mary Poppins <mary@poppins.example>".to_string();
-    // One account whose last sync went through, for the sync pill.
+    // One account, open, whose last sync went through, for the sync pill.
     let mut account = AccountState::new(app.account_config.clone());
+    account.opening = false;
     account.sync_health = SyncHealth::Ok {
         at: chrono::Local::now(),
     };
@@ -157,6 +158,8 @@ fn demo_app() -> App {
         .collect();
     app.emails = Arc::new(emails);
     app.email_cache = vec![Some(Arc::clone(&app.emails)), None, None, None];
+    // The Inbox's unread letters, as `mailbox.list` counts them.
+    app.mailbox_unread = vec![app.emails.iter().filter(|e| !e.read).count(), 0, 0, 0];
     app.rebuild_visible();
     app.list_index = 0;
     app.prime_preview_body(BODY);
@@ -293,6 +296,26 @@ fn frame_app() -> App {
             app
         }
         other => panic!("MP_TUI_SCREENSHOT_FRAME: no frame {other:?}"),
+    }
+}
+
+/// The website's frame shows its sidebar counts, not the loading marker of
+/// an account whose store is still opening.
+#[test]
+fn the_website_frame_shows_the_mailbox_counts() {
+    let buffer = render_buffer(&mut demo_app(), WIDTH, HEIGHT);
+    let text = super::golden_frames::text_rows(&buffer);
+    assert!(!text.contains("··"), "{text}");
+    for (label, count) in [
+        ("Inbox", 12),
+        ("Drafts", 2),
+        ("Sent", 366),
+        ("Archive", 1284),
+    ] {
+        assert!(
+            text.contains(&format!("{label} {count:>2}")),
+            "{label}: {text}"
+        );
     }
 }
 

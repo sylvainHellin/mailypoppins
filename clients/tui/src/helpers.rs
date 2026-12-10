@@ -281,6 +281,7 @@ mod tests {
             drafts_dir: None,
             mailboxes: Vec::new(),
             mailbox_counts: Vec::new(),
+            mailbox_unread: Vec::new(),
             email_cache: Vec::new(),
             sidebar_index: 0,
             active_mailbox: 0,

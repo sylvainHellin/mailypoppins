@@ -74,6 +74,7 @@ pub struct App {
     pub sidebar_index: usize,
     pub active_mailbox: usize,
     pub mailbox_counts: Vec<usize>,
+    pub mailbox_unread: Vec<usize>,
     /// Full entry list of the active mailbox, shared with the cache slot
     /// (P2). Never filtered: the search view is expressed by `visible`.
     /// Mutate only through `with_emails_mut`.
@@ -467,6 +468,7 @@ impl App {
             sidebar_index: 0,
             active_mailbox: 0,
             mailbox_counts: Vec::new(),
+            mailbox_unread: Vec::new(),
             emails: Arc::new(Vec::new()),
             visible: Vec::new(),
             list_index: 0,
@@ -565,6 +567,7 @@ impl App {
             sidebar_index: 0,
             active_mailbox: 0,
             mailbox_counts: Vec::new(),
+            mailbox_unread: Vec::new(),
             emails: Arc::new(Vec::new()),
             visible: Vec::new(),
             list_index: 0,
@@ -652,6 +655,7 @@ impl App {
             acct.sidebar_index = self.sidebar_index;
             acct.active_mailbox = self.active_mailbox;
             acct.mailbox_counts = self.mailbox_counts.clone();
+            acct.mailbox_unread = self.mailbox_unread.clone();
             acct.list_index = self.list_index;
             acct.cursor_ref = cursor_ref;
             acct.headers_scroll = self.headers_scroll;
@@ -668,6 +672,7 @@ impl App {
             self.sidebar_index = acct.sidebar_index;
             self.active_mailbox = acct.active_mailbox;
             self.mailbox_counts = acct.mailbox_counts.clone();
+            self.mailbox_unread = acct.mailbox_unread.clone();
             self.list_index = acct.list_index;
             self.headers_scroll = acct.headers_scroll;
             self.preview_scroll = acct.preview_scroll;
@@ -2615,12 +2620,15 @@ impl App {
                 None
             }
         };
-        let Some(answer) = answer else {
-            self.mailbox_counts = vec![0; self.mailboxes.len()];
-            return;
+        let counts = match answer {
+            Some(answer) => {
+                self.adopt_mailbox_rows(&mp_client::queries::decode_mailbox_rows(&answer));
+                super::queries::decode_counts(&self.mailboxes, &answer)
+            }
+            None => super::queries::MailboxCounts::zero(self.mailboxes.len()),
         };
-        self.adopt_mailbox_rows(&mp_client::queries::decode_mailbox_rows(&answer));
-        self.mailbox_counts = super::queries::decode_counts(&self.mailboxes, &answer);
+        self.mailbox_counts = counts.totals;
+        self.mailbox_unread = counts.unread;
     }
 
     pub(crate) fn switch_mailbox(&mut self, idx: usize) {

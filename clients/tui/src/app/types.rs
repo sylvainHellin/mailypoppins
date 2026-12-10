@@ -1022,6 +1022,9 @@ pub struct AccountState {
     pub drafts_dir: Option<PathBuf>,
     pub mailboxes: Vec<MailboxInfo>,
     pub mailbox_counts: Vec<usize>,
+    /// The unread count `mailbox.list` answers per mailbox, index-aligned
+    /// with `mailboxes` like `mailbox_counts` (PERSO-429).
+    pub mailbox_unread: Vec<usize>,
     /// Per-mailbox cache of parsed entries. `Arc` so switching mailboxes
     /// or accounts shares the allocation with `App::emails` instead of
     /// deep-cloning thousands of entries (P2); see
@@ -1106,6 +1109,7 @@ impl AccountState {
             drafts_dir,
             mailboxes,
             mailbox_counts: vec![0; n],
+            mailbox_unread: vec![0; n],
             email_cache: vec![None; n],
             sidebar_index: 0,
             active_mailbox: 0,
@@ -1137,6 +1141,7 @@ impl AccountState {
             drafts_dir: None,
             mailboxes: Vec::new(),
             mailbox_counts: Vec::new(),
+            mailbox_unread: Vec::new(),
             email_cache: Vec::new(),
             sidebar_index: 0,
             active_mailbox: 0,
@@ -1320,7 +1325,7 @@ pub enum BgResult {
     /// daemon could not be asked.
     AccountOpened {
         account_index: usize,
-        counts: Vec<usize>,
+        counts: crate::queries::MailboxCounts,
         credentials: Option<Credentials>,
     },
 }

@@ -44,6 +44,7 @@ use serde_json::Value;
 
 use mp_client::queries as wire;
 use mp_protocol::listing::{MessageListRow, ThreadListing};
+use mp_protocol::state::MailboxRow;
 
 use crate::app::{
     entry_from_conversation, entry_from_draft, entry_from_member, entry_from_row, entry_from_skip,
@@ -300,7 +301,27 @@ fn search_hit(hit: wire::SearchHit) -> crate::app::SearchResultEntry {
 // The sidebar counts
 // ---------------------------------------------------------------------------
 
-/// The per-mailbox totals the sidebar prints, index-aligned with `mailboxes`.
+/// The numbers one `mailbox.list` answers per mailbox, each index-aligned
+/// with the account's `mailboxes`: the totals the sidebar prints, and the
+/// unread counts the top line's Inbox pill shows (PERSO-429).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MailboxCounts {
+    pub totals: Vec<usize>,
+    pub unread: Vec<usize>,
+}
+
+impl MailboxCounts {
+    /// `n` mailboxes counted zero, what an account the daemon could not
+    /// answer for shows.
+    pub fn zero(n: usize) -> Self {
+        Self {
+            totals: vec![0; n],
+            unread: vec![0; n],
+        }
+    }
+}
+
+/// The per-mailbox counts of `account`, index-aligned with `mailboxes`.
 ///
 /// One `mailbox.list`: a mailbox the daemon does not name counts zero and
 /// keeps its slot rather than shifting every count after it. The Drafts total
@@ -309,7 +330,7 @@ pub fn mailbox_counts(
     q: &dyn Queries,
     account: &str,
     mailboxes: &[MailboxInfo],
-) -> Result<Vec<usize>> {
+) -> Result<MailboxCounts> {
     let answer = q.call("mailbox.list", counts_params(account))?;
     Ok(decode_counts(mailboxes, &answer))
 }
@@ -327,7 +348,7 @@ pub fn mailbox_counts_once_open(
     q: &dyn Queries,
     account: &str,
     mailboxes: &[MailboxInfo],
-) -> Result<Vec<usize>> {
+) -> Result<MailboxCounts> {
     let began = std::time::Instant::now();
     loop {
         match mailbox_counts(q, account, mailboxes) {
@@ -349,14 +370,25 @@ pub fn counts_params(account: &str) -> Value {
     wire::mailbox_list_params(account)
 }
 
-/// A `mailbox.list` answer as the sidebar's count column.
-pub fn decode_counts(mailboxes: &[MailboxInfo], answer: &Value) -> Vec<usize> {
+/// A `mailbox.list` answer as the counts of `mailboxes`.
+pub fn decode_counts(mailboxes: &[MailboxInfo], answer: &Value) -> MailboxCounts {
     let rows = wire::decode_mailbox_rows(answer);
-    let totals = wire::totals_by_slug(&rows);
-    mailboxes
-        .iter()
-        .map(|mb| totals.get(mailbox_key(mb).as_str()).copied().unwrap_or(0) as usize)
-        .collect()
+    let by_slug: HashMap<&str, &MailboxRow> =
+        rows.iter().map(|row| (row.slug.as_str(), row)).collect();
+    let count = |field: fn(&MailboxRow) -> u64| -> Vec<usize> {
+        mailboxes
+            .iter()
+            .map(|mb| {
+                by_slug
+                    .get(mailbox_key(mb).as_str())
+                    .map_or(0, |row| field(row) as usize)
+            })
+            .collect()
+    };
+    MailboxCounts {
+        totals: count(|row| row.total),
+        unread: count(|row| row.unread),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -742,7 +774,7 @@ mod tests {
         };
         assert_eq!(
             mailbox_counts_once_open(&opening, "work", &[]).expect("counted once open"),
-            Vec::<usize>::new()
+            MailboxCounts::default()
         );
         assert_eq!(opening.calls.get(), 3);
 

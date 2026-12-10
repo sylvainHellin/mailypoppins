@@ -4,7 +4,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::super::app::{App, ConvRole, EmailEntry, MailboxKind, View};
+use super::super::app::{App, MailboxKind, View};
 use super::super::{glyphs, theme};
 use super::util::display_width;
 use super::widgets;
@@ -111,34 +111,17 @@ pub(super) fn render_top_line(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(Line::from(spans)), line);
 }
 
-/// The unread messages of the active account's Inbox: the list on screen
-/// when the Inbox is the active mailbox, its cached list otherwise. A
-/// conversation header counts its unread members, a member row nothing (its
-/// header counted it).
+/// The unread messages of the active account's Inbox, as the daemon's
+/// `mailbox.list` last counted them: the whole mailbox, where the list in
+/// memory may be a window of it. A flag change reaches the client as a
+/// counts invalidate that asks `mailbox.list` again, so the count follows a
+/// message read here or elsewhere.
 fn inbox_unread(app: &App) -> usize {
-    let Some(inbox) = app
-        .mailboxes
+    app.mailboxes
         .iter()
         .position(|m| m.kind == MailboxKind::Inbox)
-    else {
-        return 0;
-    };
-    let entries: &[EmailEntry] = if inbox == app.active_mailbox {
-        &app.emails
-    } else {
-        match app.email_cache.get(inbox) {
-            Some(Some(list)) => list,
-            _ => return 0,
-        }
-    };
-    entries
-        .iter()
-        .map(|entry| match &entry.conv {
-            Some(ConvRole::Header(header)) => usize::try_from(header.unread).unwrap_or(usize::MAX),
-            Some(ConvRole::Member { .. }) => 0,
-            None => usize::from(!entry.read),
-        })
-        .fold(0, usize::saturating_add)
+        .and_then(|inbox| app.mailbox_unread.get(inbox).copied())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -243,23 +226,46 @@ mod tests {
     #[test]
     fn the_unread_pill_counts_the_inbox_and_hides_at_zero() {
         let mut app = app();
-        let inbox = app.emails.clone();
-        app.active_mailbox = 1;
-        app.email_cache = vec![Some(inbox), None, None, None];
+        app.mailbox_unread = vec![2, 0, 0, 9];
+        app.active_mailbox = 3;
         app.emails = Default::default();
         app.visible.clear();
         let (_, row) = top_row(&mut app, gf::WIDTH);
         assert!(row.ends_with(&format!("{ADDRESS} [ 2 ] ")), "{row}");
 
         let mut app = self::app();
-        let mut read = app.emails.as_ref().clone();
-        for entry in &mut read {
-            entry.read = true;
-        }
-        app.emails = std::sync::Arc::new(read);
+        app.mailbox_unread = vec![0, 0, 0, 9];
         let (_, row) = top_row(&mut app, gf::WIDTH);
         assert!(row.ends_with(&format!("poppins  {ADDRESS} ")), "{row}");
         assert!(!row.contains("[ 0 ]"), "{row}");
+    }
+
+    /// The pill shows the Inbox's unread count as `mailbox.list` answers
+    /// it, not the unread rows of the list in memory: a list loaded as a
+    /// window of a longer Inbox holds fewer of them.
+    #[test]
+    fn the_unread_pill_is_the_daemons_count() {
+        struct Daemon;
+        impl crate::queries::Queries for Daemon {
+            fn call(
+                &self,
+                method: &str,
+                _: serde_json::Value,
+            ) -> anyhow::Result<serde_json::Value> {
+                assert_eq!(method, "mailbox.list");
+                Ok(serde_json::json!({"mailboxes": [
+                    {"role": "inbox", "slug": "inbox", "label": "Inbox", "total": 240, "unread": 42},
+                    {"role": "drafts", "slug": "drafts", "label": "Drafts", "total": 2},
+                    {"role": "sent", "slug": "sent", "label": "Sent", "total": 41},
+                    {"role": "archive", "slug": "archive", "label": "Archive", "total": 128, "unread": 7},
+                ]}))
+            }
+        }
+        let mut app = app();
+        app.session = Some(crate::session::Session::serving(|| Daemon));
+        app.recount_all_mailboxes();
+        let (_, row) = top_row(&mut app, gf::WIDTH);
+        assert!(row.ends_with(&format!("{ADDRESS} [ 42 ] ")), "{row}");
     }
 
     /// At 80 columns the address gives way and the rest still fits: the

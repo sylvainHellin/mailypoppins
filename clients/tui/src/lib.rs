@@ -208,14 +208,14 @@ fn run_loop(
                     queries::mailbox_counts_once_open(queries, &account_name, &mailboxes)
                         .unwrap_or_else(|e| {
                             log::warn!("[queries] counting the mailboxes of {account_name}: {e:#}");
-                            vec![0; mailboxes.len()]
+                            queries::MailboxCounts::zero(mailboxes.len())
                         })
                 }
                 None => {
                     log::warn!(
                         "[queries] no daemon session: the counts of {account_name} stay zero"
                     );
-                    vec![0; mailboxes.len()]
+                    queries::MailboxCounts::zero(mailboxes.len())
                 }
             };
             let _ = tx.send(BgResult::AccountOpened {

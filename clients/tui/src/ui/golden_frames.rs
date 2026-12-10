@@ -486,6 +486,8 @@ pub fn mail_fixture() -> App {
         mailbox("Archive", "\u{f013c}", MailboxKind::Archive),
     ];
     app.mailbox_counts = vec![5, 2, 41, 128];
+    // The two unread letters of the Inbox below, as `mailbox.list` counts them.
+    app.mailbox_unread = vec![2, 0, 0, 0];
     app.active_mailbox = 0;
     app.sidebar_index = 0;
 
