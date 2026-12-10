@@ -9,7 +9,7 @@
 import { CircleAlert, Eye, Pencil, RotateCw, SquareTerminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { reopen } from "@/app/compose";
-import { useAppState, useDispatch } from "@/app/store";
+import { useAppSelector, useDispatch } from "@/app/store";
 import { targetKey, type ComposeSession } from "@/app/state";
 
 /** What the banner says of a session; `shown` is whether the reader area shows its editor. */
@@ -57,14 +57,14 @@ function statusOf(c: ComposeSession, shown: boolean): string {
  * kill. A discard or a `state.remove` of the draft ends the session too.
  */
 export function EditingBanner() {
-  const s = useAppState();
+  const { compose, composeShown } = useAppSelector((s) => ({ compose: s.compose, composeShown: s.composeShown }));
   const dispatch = useDispatch();
-  const sessions = Object.values(s.compose);
+  const sessions = Object.values(compose);
   return (
     <div role="status" aria-label="Drafts in the editor" data-slot="editing-banner" className="contents">
       {sessions.map((c) => {
         const key = targetKey({ account: c.account, draft: c.draftId });
-        const shown = s.composeShown === key;
+        const shown = composeShown === key;
         const status = statusOf(c, shown);
         const running = c.kind === "embedded" && c.status.kind === "running";
         const alert = status === "error" || status === "failed" || status === "exited" || status === "crashed";

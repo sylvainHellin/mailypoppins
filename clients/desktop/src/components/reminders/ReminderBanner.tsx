@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import { AlarmClock, BellOff, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useAppState, useDispatch } from "@/app/store";
+import { useAppSelector, useDispatch } from "@/app/store";
 import { reminderDetail, SNOOZE_MINUTES } from "@/app/reminders";
 import { reminderDismiss, reminderSnooze } from "@/lib/commands";
 import { asGuiError } from "@/lib/gui-types";
@@ -29,10 +29,10 @@ function useMinute(): Date {
 }
 
 export function ReminderBanner() {
-  const s = useAppState();
+  const data = useAppSelector((s) => s.reminders.data, Object.is);
   const dispatch = useDispatch();
   const now = useMinute();
-  const reminders = s.reminders.data ?? [];
+  const reminders = data ?? [];
   if (reminders.length === 0) return null;
 
   const title = (r: CalendarReminder) => (r.summary.trim() === "" ? "(no title)" : r.summary);

@@ -12,7 +12,7 @@ import { useCallback, useState, type Dispatch } from "react";
 import { CircleAlert, CircleArrowUp, CircleCheck, ExternalLink, LoaderCircle, RotateCw, Send, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMutations } from "@/app/mutations";
-import { useAppState, useDispatch } from "@/app/store";
+import { deepEqual, useAppSelector, useDispatch, useGetState } from "@/app/store";
 import { FAILURES, LIFETIME_MS, noticeLifetime } from "@/app/activity";
 import { useWindDown } from "@/hooks/use-wind-down";
 import { RESPONSE_LABEL } from "@/app/rsvp";
@@ -290,7 +290,7 @@ export function UpdateToast({ update }: { update: UpdateState }) {
 
 /** The update's card while it shows; its own component, so its timer and hover end with it. */
 function UpdateCard({ update }: { update: Exclude<UpdateState, { kind: "idle" }> }) {
-  const s = useAppState();
+  const getState = useGetState();
   const dispatch = useDispatch();
   const dismiss = useCallback(() => dispatch({ type: "update_dismiss" }), [dispatch]);
   const hover = useWindDown(update.kind === "failed" ? LIFETIME_MS.updateFailed : null, dismiss, update.kind);
@@ -358,7 +358,7 @@ function UpdateCard({ update }: { update: Exclude<UpdateState, { kind: "idle" }>
           <Button size="xs" variant="outline" onClick={() => dispatch({ type: "update_later" })}>
             Later
           </Button>
-          <Button size="xs" onClick={() => void installUpdate(s, dispatch)}>
+          <Button size="xs" onClick={() => void installUpdate(getState(), dispatch)}>
             <CircleArrowUp aria-hidden="true" />
             Install
           </Button>
@@ -369,7 +369,7 @@ function UpdateCard({ update }: { update: Exclude<UpdateState, { kind: "idle" }>
           <Button size="xs" variant="outline" onClick={() => dispatch({ type: "update_later" })}>
             Later
           </Button>
-          <Button size="xs" onClick={() => void restartIntoUpdate(s, dispatch)}>
+          <Button size="xs" onClick={() => void restartIntoUpdate(getState(), dispatch)}>
             <RotateCw aria-hidden="true" />
             Restart now
           </Button>
@@ -396,15 +396,27 @@ function UpdateCard({ update }: { update: Exclude<UpdateState, { kind: "idle" }>
  * hold cards still show, so a send can always be cancelled. The area stays
  * mounted when empty, so its status region exists before the first notice.
  */
+/** What the stack shows: it renders when this changes, compared by value. */
+function stackSlice(s: AppState) {
+  return {
+    holds: s.holds,
+    running: runningOperations(s),
+    sends: s.sends,
+    notices: visibleNotices(s),
+    interceptNotice: s.interceptNotice,
+    update: s.update,
+  };
+}
+
 export function ActivityStack() {
-  const s = useAppState();
+  const s = useAppSelector(stackSlice, deepEqual);
   const dispatch = useDispatch();
   const m = useMutations();
   const holds = Object.values(s.holds);
-  const running = runningOperations(s);
+  const running = s.running;
   const awaited = new Set(s.sends.flatMap((r) => (r.operation_id ? [r.operation_id] : [])));
   // `!` hides the notices (prefs.activityHidden); a hold card always shows.
-  const notices = visibleNotices(s);
+  const notices = s.notices;
   const applied = notices.filter((n) => !FAILURES.has(n.kind));
   const failures = notices.filter((n) => FAILURES.has(n.kind));
   // Stable, so a hold's tick does not restart a notice's timer.

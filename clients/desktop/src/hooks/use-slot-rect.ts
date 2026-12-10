@@ -8,8 +8,12 @@ export type Rect = { left: number; top: number; width: number; height: number };
 const sameRect = (a: Rect | null, b: Rect | null) =>
   a === b || (a !== null && b !== null && a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height);
 
-/** The slot's rectangle in the viewport, followed through resizes and every render of the host. */
-export function useSlotRect(slot: HTMLElement | null): Rect | null {
+/**
+ * The slot's rectangle in the viewport, followed through resizes, every
+ * render of the host and, while a pane shows, every commit (`Remeasure` in
+ * components/compose/TerminalHost.tsx), and the measure that follows it.
+ */
+export function useSlotRect(slot: HTMLElement | null): [Rect | null, () => void] {
   const [rect, setRect] = useState<Rect | null>(null);
   // Compared here, not in a state updater: a host a context change rendered
   // keeps pending lanes on its old fiber, so React cannot drop a same-value
@@ -36,5 +40,6 @@ export function useSlotRect(slot: HTMLElement | null): Rect | null {
       window.removeEventListener("resize", on);
     };
   }, [slot]);
-  return slot ? rect : null;
+  const [follow] = useState(() => () => measure.current());
+  return [slot ? rect : null, follow];
 }

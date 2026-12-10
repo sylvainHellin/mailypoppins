@@ -75,6 +75,28 @@ export function shallowEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * Equal by `Object.is`, or, for two plain objects or arrays, entry by entry
+ * down to the leaves (anything else, such as a `Date`, by `Object.is`): for a selector that derives a small model (the
+ * sidebar's) whose objects are new on every call.
+ */
+export function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!plain(a) || !plain(b)) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+/** An array or an object made by a literal, whose entries are all it holds (a `Date` or a `Map` is neither). */
+function plain(v: unknown): v is object {
+  if (typeof v !== "object" || v === null) return false;
+  if (Array.isArray(v)) return true;
+  const proto: unknown = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
  * The slice `select` reads: the component renders when it changes, compared
  * with `equal` (shallow by default, so a selector may build a fresh object
  * of the fields it needs).

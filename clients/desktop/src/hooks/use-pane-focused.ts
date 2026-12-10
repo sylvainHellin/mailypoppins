@@ -3,9 +3,9 @@
 // one-pixel ring line inside its edge (clients/desktop/docs/shell.md, "Focus
 // order"); the other panes carry no attribute.
 
-import { useAppState } from "@/app/store";
+import { useAppSelector } from "@/app/store";
 import type { Pane } from "@/app/state";
 
 export function usePaneFocused(pane: Pane): "true" | undefined {
-  return useAppState().focus === pane ? "true" : undefined;
+  return useAppSelector((s) => (s.focus === pane ? "true" : undefined), Object.is);
 }

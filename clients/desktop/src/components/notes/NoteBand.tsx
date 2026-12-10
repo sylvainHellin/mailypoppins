@@ -5,13 +5,12 @@
 import { useEffect, useState } from "react";
 import { NoteGlyph } from "@/components/list/RowControls";
 import { bandNote, NOTE_LABEL, noteInstruction } from "@/app/notes";
-import { useAppState } from "@/app/store";
+import { useAppSelector } from "@/app/store";
 import * as cmd from "@/lib/commands";
 import type { NotePreset } from "@/protocol/types";
 
 export function NoteBand() {
-  const s = useAppState();
-  const note = bandNote(s);
+  const note = useAppSelector(bandNote, Object.is);
   const [presets, setPresets] = useState<NotePreset[]>([]);
   const preset = note?.preset ?? null;
 

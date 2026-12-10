@@ -12,15 +12,16 @@ function slotAt(rect: Rect): HTMLElement {
 }
 
 describe("useSlotRect", () => {
-  // The hosts read the app state, so every store change renders them and
-  // measures the slot again. An unchanged rectangle must not schedule a
-  // render of its own: that was one more commit after each store change.
+  // A host measures its slot again after every store change it renders on,
+  // and while a pane shows after every other one too (`Remeasure`). An
+  // unchanged rectangle must not schedule a render of its own: that was one
+  // more commit after each store change.
   it("renders a context consumer once per change while the slot stays put", () => {
     const slot = slotAt({ left: 10, top: 20, width: 300, height: 200 });
     const seen: (Rect | null)[] = [];
     function Host() {
       useContext(Tick);
-      seen.push(useSlotRect(slot));
+      seen.push(useSlotRect(slot)[0]);
       return null;
     }
     let bump = () => {};
@@ -49,7 +50,7 @@ describe("useSlotRect", () => {
     function Host() {
       const [, setN] = useState(0);
       bump = () => setN((x) => x + 1);
-      seen.push(useSlotRect(slot));
+      seen.push(useSlotRect(slot)[0]);
       return null;
     }
     render(<Host />);

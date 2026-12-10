@@ -9,12 +9,11 @@
 import { FileWarning, SquarePen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { openConfig } from "@/app/interop";
-import { useAppState, useDispatch } from "@/app/store";
+import { useAppSelector, useDispatch } from "@/app/store";
 
 export function ConfigProblemBanner() {
-  const s = useAppState();
+  const p = useAppSelector((s) => s.configProblem, Object.is);
   const dispatch = useDispatch();
-  const p = s.configProblem;
   if (!p) return null;
   const where = p.line === null ? p.path : `${p.path}, line ${p.line}`;
   const why = p.message === "" ? "" : `: ${p.message}`;

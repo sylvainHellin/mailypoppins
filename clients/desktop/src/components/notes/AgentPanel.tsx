@@ -15,8 +15,9 @@ import { Button } from "@/components/ui/button";
 import { agentStarted } from "@/app/noteActions";
 import type { AgentPanel } from "@/app/state";
 import type { TerminalFontSetting } from "@/lib/terminal-font";
-import { useAppState, useDispatch } from "@/app/store";
+import { useAppSelector, useDispatch } from "@/app/store";
 import { useSlotRect } from "@/hooks/use-slot-rect";
+import { Remeasure } from "@/components/compose/TerminalHost";
 import { asGuiError, fixtureNotice } from "@/lib/gui-types";
 import { agentBridge, type AgentRun, type TerminalBridge, type TerminalExit, type TerminalStarted } from "@/lib/terminal";
 import type { TerminalPaneProps } from "@/components/compose/TerminalPane";
@@ -57,10 +58,9 @@ export function agentStatusLine(agent: AgentPanel): string {
  * Close, over the slot the host lays the terminal on.
  */
 export function AgentSlot() {
-  const s = useAppState();
+  const agent = useAppSelector((s) => s.agent, Object.is);
   const dispatch = useDispatch();
   const ctx = useContext(Slot);
-  const agent = s.agent;
   if (!agent) return null;
   const live = agent.status.kind === "starting" || agent.status.kind === "running";
   return (
@@ -91,9 +91,9 @@ export function AgentSlot() {
 
 /** A thin tab at the reader's right edge while the panel is hidden, which shows it again. */
 export function AgentTab() {
-  const s = useAppState();
+  const hidden = useAppSelector((s) => s.agent !== null && !s.agent.shown, Object.is);
   const dispatch = useDispatch();
-  if (!s.agent || s.agent.shown) return null;
+  if (!hidden) return null;
   return (
     <button
       type="button"
@@ -182,10 +182,10 @@ function AgentPane({
 
 /** The agent's pane over the panel's slot, hidden with no slot and kept running. */
 export function AgentHost({ bridge = agentBridge }: { bridge?: TerminalBridge<AgentRun> }) {
-  const s = useAppState();
+  const s = useAppSelector((st) => ({ agent: st.agent, terminalFont: st.terminalFont }));
   const dispatch = useDispatch();
   const slot = useContext(Slot)?.slot ?? null;
-  const rect = useSlotRect(slot);
+  const [rect, measure] = useSlotRect(slot);
   const agent = s.agent;
   const shown = agent !== null && slot !== null;
   return (
@@ -196,6 +196,7 @@ export function AgentHost({ bridge = agentBridge }: { bridge?: TerminalBridge<Ag
       style={rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : undefined}
       onFocus={() => dispatch({ type: "pane_focused", pane: "reader" })}
     >
+      {shown ? <Remeasure measure={measure} /> : null}
       {agent && agent.status.kind !== "failed" ? (
         <Suspense fallback={null}>
           <AgentPane key={agent.spawn} agent={agent} visible={shown} font={s.terminalFont} bridge={bridge} />

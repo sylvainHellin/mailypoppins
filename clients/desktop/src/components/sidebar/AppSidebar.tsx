@@ -1,10 +1,10 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { CircleUser, Mail } from "lucide-react";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarSeparator } from "@/components/ui/sidebar";
 import { AccountGroup, type SidebarMailbox } from "@/components/sidebar/AccountGroup";
 import { ViewEntries } from "@/components/sidebar/ViewEntries";
 import { kindOfRole } from "@/components/sidebar/icons";
-import { useAppState, useDispatch } from "@/app/store";
+import { deepEqual, useAppSelector, useDispatch, useGetState } from "@/app/store";
 import { usePaneFocused } from "@/hooks/use-pane-focused";
 import { accountExpanded, accountNames, type AppState, type View } from "@/app/state";
 import type { AccountState, GivenUpMessage, SyncHealthState } from "@/protocol/types";
@@ -55,8 +55,26 @@ export function sidebarModel(s: AppState): AccountView[] {
   });
 }
 
+/** What the sidebar shows: it renders when this changes, compared by value. */
+function sidebarSlice(s: AppState) {
+  const model = sidebarModel(s);
+  return {
+    model,
+    expanded: model.map((a) => accountExpanded(s, a.name)),
+    view: s.view,
+    sidebarCursor: s.sidebarCursor,
+    account: s.selection.account,
+    mailbox: s.selection.mailbox,
+    outboxAccount: s.outboxView?.account ?? null,
+    outboxShown: s.outboxView !== null,
+    update: s.update,
+    profile: s.version?.profile ?? null,
+  };
+}
+
 export function AppSidebar({ collapsible }: { collapsible: "icon" | "none" }) {
-  const s = useAppState();
+  const s = useAppSelector(sidebarSlice, deepEqual);
+  const getState = useGetState();
   const dispatch = useDispatch();
   const focused = usePaneFocused("sidebar");
   const onSelect = useCallback(
@@ -69,15 +87,14 @@ export function AppSidebar({ collapsible }: { collapsible: "icon" | "none" }) {
   const onActivity = useCallback(() => dispatch({ type: "overlay", overlay: "activity" }), [dispatch]);
   // Outside Mail no mailbox is the current page, and the digits jump nowhere.
   const mail = s.view === "mail";
-  const cursor =
-    s.sidebarCursor ??
-    (s.selection.account && s.selection.mailbox ? { account: s.selection.account, slug: s.selection.mailbox } : null);
-  const selectedAccount = s.selection.account;
+  const cursor = s.sidebarCursor ?? (s.account && s.mailbox ? { account: s.account, slug: s.mailbox } : null);
+  const selectedAccount = s.account;
+  const selected = useMemo(() => ({ account: s.account, mailbox: s.mailbox }), [s.account, s.mailbox]);
   const updateLabel = updateEntryLabel(s.update);
   const update = updateLabel
-    ? { label: updateLabel, restart: s.update.kind === "installed", onChoose: () => void installUpdate(s, dispatch) }
+    ? { label: updateLabel, restart: s.update.kind === "installed", onChoose: () => void installUpdate(getState(), dispatch) }
     : null;
-  const profile = s.version?.profile ?? null;
+  const profile = s.profile;
   return (
     <Sidebar variant="inset" collapsible={collapsible} className={collapsible === "none" ? "w-full" : undefined}>
       {/* The window has no title bar (PERSO-97): the header moves it. */}
@@ -96,7 +113,7 @@ export function AppSidebar({ collapsible }: { collapsible: "icon" | "none" }) {
           className="flex min-h-0 flex-1 flex-col"
           onFocus={() => dispatch({ type: "pane_focused", pane: "sidebar" })}
         >
-          {sidebarModel(s).map((a) => (
+          {s.model.map((a, i) => (
             <AccountGroup
               key={a.name}
               name={a.name}
@@ -104,15 +121,15 @@ export function AppSidebar({ collapsible }: { collapsible: "icon" | "none" }) {
               health={a.health}
               givenUp={a.givenUp}
               outbox={a.outbox}
-              outboxOpen={s.outboxView?.account === a.name}
-              outboxShown={s.outboxView !== null}
+              outboxOpen={s.outboxAccount === a.name}
+              outboxShown={s.outboxShown}
               mailShown={mail}
               onOpenOutbox={onOpenOutbox}
               mailboxes={a.mailboxes}
               inboxUnread={a.inboxUnread}
-              expanded={accountExpanded(s, a.name)}
+              expanded={s.expanded[i]}
               onToggle={onToggle}
-              selected={s.selection}
+              selected={selected}
               cursor={cursor}
               digits={mail && a.name === selectedAccount}
               onSelect={onSelect}

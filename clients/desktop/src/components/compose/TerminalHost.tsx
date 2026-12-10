@@ -15,15 +15,16 @@ import {
   Suspense,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
   type ReactNode,
 } from "react";
-import { useAppState, useDispatch } from "@/app/store";
+import { useAppSelector, useAppState, useDispatch } from "@/app/store";
 import { useSlotRect } from "@/hooks/use-slot-rect";
 import type { Action } from "@/app/reducer";
-import type { EmbeddedSession } from "@/app/state";
+import type { AppState, EmbeddedSession } from "@/app/state";
 import type { TerminalFontSetting } from "@/lib/terminal-font";
 import { asGuiError, fixtureNotice } from "@/lib/gui-types";
 import { tauriBridge, type TerminalBridge, type TerminalExit, type TerminalStarted } from "@/lib/terminal";
@@ -45,6 +46,22 @@ export function TerminalSlotProvider({ children }: { children: ReactNode }) {
 export function TerminalSlot() {
   const ctx = useContext(Slot);
   return <div ref={ctx?.setSlot} data-slot="terminal-slot" className="min-h-0 min-w-0 flex-1" />;
+}
+
+/**
+ * Measures the slot again after every change of the state, while a pane
+ * shows: a banner line or the splitter moves the slot without resizing it,
+ * and the host itself renders only when its sessions change.
+ */
+export function Remeasure({ measure }: { measure: () => void }) {
+  useAppState();
+  useLayoutEffect(() => measure());
+  return null;
+}
+
+/** What the host shows: the sessions, the one shown and the terminal's font. */
+function hostSlice(s: AppState) {
+  return { compose: s.compose, composeShown: s.composeShown, terminalFont: s.terminalFont };
 }
 
 type PaneProps = {
@@ -116,10 +133,10 @@ function EmbeddedPane({ session: c, visible, font, bridge, dispatch }: PaneProps
 
 /** Every embedded session's pane; the shown one over the reader area's slot, the rest hidden. */
 export function TerminalHost({ bridge = tauriBridge }: { bridge?: TerminalBridge }) {
-  const s = useAppState();
+  const s = useAppSelector(hostSlice);
   const dispatch = useDispatch();
   const slot = useContext(Slot)?.slot ?? null;
-  const rect = useSlotRect(slot);
+  const [rect, measure] = useSlotRect(slot);
   const sessions = Object.entries(s.compose).filter(
     (e): e is [string, EmbeddedSession] => e[1].kind === "embedded" && e[1].status.kind !== "failed",
   );
@@ -132,6 +149,7 @@ export function TerminalHost({ bridge = tauriBridge }: { bridge?: TerminalBridge
       style={rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : undefined}
       onFocus={() => dispatch({ type: "pane_focused", pane: "reader" })}
     >
+      {shown ? <Remeasure measure={measure} /> : null}
       {sessions.length > 0 ? (
         <Suspense fallback={null}>
           {sessions.map(([key, c]) => (
