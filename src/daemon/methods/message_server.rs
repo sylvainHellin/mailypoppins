@@ -237,7 +237,11 @@ fn fetch_request(
     let name = string_param(params, "account")?;
     let account = super::account::ready_account(&snapshot.accounts, &name)?;
     let wanted = string_param(params, "mailbox")?;
-    let catalogue = crate::catalogue::Catalogue::load(account);
+    // The fetch files what it gets under this folder: an unreadable
+    // catalogue, a read pool that stayed busy among the reasons, is an error
+    // rather than a folder guessed from the configured mailboxes alone.
+    let catalogue = crate::catalogue::Catalogue::try_load(account)
+        .map_err(|e| internal(format!("reading the mailboxes of {}: {e:#}", account.name)))?;
     let (mailbox, server_name) = fetch_storage(account, &catalogue, &wanted)?;
     let folder_id = catalogue
         .folders
@@ -2126,6 +2130,37 @@ mod tests {
                 .any(|c| c.row_id == hit),
             "the fetched hit is not a re-thread candidate"
         );
+    }
+
+    /// `message.fetch` files a hit under the folder the catalogue names and
+    /// selects that folder on the server, so a read pool that stayed busy is
+    /// `-32603` before the operation starts, where the configured mailboxes
+    /// alone would fetch from, and file under, a folder the server may not
+    /// have.
+    #[test]
+    fn a_fetch_is_refused_while_the_pool_is_busy() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let fx = crate::reconcile::tests::fixture_in(&crate::config::account_dir("alice"));
+        crate::daemon::methods::pooled::list_archives(&fx.store);
+        let snapshot = super::super::super::config::Snapshot {
+            revision: 0,
+            state: super::super::super::config::ConfigState::Ok,
+            config: Arc::new(crate::config::GlobalConfig::default()),
+            accounts: Arc::new(vec![AccountConfig {
+                name: "alice".to_string(),
+                ..Default::default()
+            }]),
+        };
+        let params = json!({"account": "alice", "mailbox": "archive", "message_id": "<m@x>"});
+        let request = fetch_request(&params, &snapshot).expect("an idle pool");
+        assert_eq!(request.server_name, "Archives");
+
+        let _busy = crate::daemon::methods::pooled::busy(fx.store.path());
+        let error = fetch_request(&params, &snapshot)
+            .err()
+            .expect("a busy pool is an error");
+        assert_eq!(error.code, -32603, "{}", error.message);
+        assert!(error.message.contains("stayed checked out"), "{}", error.message);
     }
 
     /// A server-search hit from any folder the server lists is fetchable
