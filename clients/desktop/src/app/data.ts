@@ -73,10 +73,68 @@ export function useBoot(dispatch: Dispatch<Action>, onMenuItem: (id: string) => 
   }, [dispatch]);
 }
 
+/**
+ * What the loaders read: each value one of their effects depends on, so the
+ * component that runs them, compared entry by entry (app/store.tsx), renders
+ * only when a load may be due, not on a status tick or a toast.
+ */
+export function dataDeps(s: AppState) {
+  const view = s.view;
+  const calendarView = view === "calendar" ? s.calendarView : null;
+  const contactsAccount = view === "contacts" ? (s.contactsView?.account ?? null) : null;
+  const names = accountNames(s);
+  const signaturesAccount = signaturesWanted(s);
+  const band = bandWanted(s);
+  const { account, mailbox, message } = s.selection;
+  const meta = view === "mail" && s.reader.meta?.invite ? s.reader.meta : null;
+  const inviteKey = meta ? readerKey(meta.account, meta.row_id) : null;
+  return {
+    connState: s.connection.state,
+    instance: s.bootstrap?.instance_id,
+    hasBootstrap: s.bootstrap !== null,
+    accounts: s.accounts,
+    names: names.join("\u0000"),
+    mailboxes: s.mailboxes,
+    outbox: s.outbox,
+    calendarView,
+    calendar: s.calendar,
+    calendars: s.calendars,
+    reminders: s.reminders,
+    contactsAccount,
+    contactsQuery: s.contactsView?.query ?? "",
+    contacts: contactsAccount ? s.contacts[contactsAccount] : undefined,
+    configWanted: view === "settings" || s.overlay === "account_wizard" || (s.bootstrap !== null && names.length === 0),
+    config: s.config,
+    credentialsRead: credentialsWanted(s),
+    credentials: s.credentials,
+    signaturesAccount,
+    signatures: signaturesAccount ? s.signatures[signaturesAccount] : undefined,
+    blockedOpen: s.overlay === "blocked_senders",
+    blocked: s.blockedSenders,
+    notesOpen: s.overlay === "notes",
+    notes: s.notes,
+    bandSelector: band?.selector,
+    bandGen: band?.gen,
+    account,
+    mailbox,
+    messages: s.messages,
+    grouped: listsConversations(s, account, mailbox),
+    expanded: s.expanded,
+    message,
+    reader: s.reader,
+    readerAhead: s.readerAhead,
+    meta,
+    inviteKey,
+    invite: inviteKey ? s.invites[inviteKey] : undefined,
+    refusals: refusalsWanted(s).join("\u0000"),
+    search: s.search,
+  };
+}
+
+export type DataDeps = ReturnType<typeof dataDeps>;
+
 /** Refresh version_info whenever the connection state moves. */
-export function useVersionInfo(state: AppState, dispatch: Dispatch<Action>): void {
-  const connState = state.connection.state;
-  const instance = state.bootstrap?.instance_id;
+export function useVersionInfo({ connState, instance }: DataDeps, dispatch: Dispatch<Action>): void {
   useEffect(() => {
     let live = true;
     cmd
@@ -89,7 +147,11 @@ export function useVersionInfo(state: AppState, dispatch: Dispatch<Action>): voi
   }, [connState, instance, dispatch]);
 }
 
-export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
+/**
+ * Starts the loads `d` (dataDeps) calls for; `getState` reads, at the time of
+ * a request, what a request records without waiting on.
+ */
+export function useDataSync(d: DataDeps, getState: () => AppState, dispatch: Dispatch<Action>): void {
   const inflight = useRef(new Set<string>());
 
   function run(tag: string, job: () => Promise<void>) {
@@ -98,10 +160,9 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
     void job().finally(() => inflight.current.delete(tag));
   }
 
-  const hasBootstrap = state.bootstrap !== null;
+  const { hasBootstrap, accounts, names, mailboxes, outbox, calendarView, calendar, calendars, reminders } = d;
 
   // Accounts.
-  const accounts = state.accounts;
   useEffect(() => {
     if (!hasBootstrap || !isStale(accounts)) return;
     const gen = accounts.gen;
@@ -114,8 +175,6 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   }, [hasBootstrap, accounts, dispatch]);
 
   // Mailboxes, per account.
-  const names = accountNames(state).join("\u0000");
-  const mailboxes = state.mailboxes;
   useEffect(() => {
     if (!hasBootstrap) return;
     for (const account of names ? names.split("\u0000") : []) {
@@ -136,7 +195,6 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   // Each outbox this window reads: created on the first open of the view
   // or the first `state.invalidate` of `outbox:<account>`, and stale again
   // on the next one and on every bootstrap.
-  const outbox = state.outbox;
   useEffect(() => {
     if (!hasBootstrap) return;
     for (const [account, l] of Object.entries(outbox)) {
@@ -155,9 +213,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   // while it shows: what went stale behind another view is read when the
   // view comes back. A move to other days is a new generation, so the
   // answer carries the days it was asked for.
-  const calendarView = state.view === "calendar" ? state.calendarView : null;
   const range = calendarView ? viewRange(calendarView) : null;
-  const calendar = state.calendar;
   useEffect(() => {
     if (!hasBootstrap || !range || !isStale(calendar)) return;
     const gen = calendar.gen;
@@ -170,7 +226,6 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
     );
     // `range` is keyed by its days.
   }, [hasBootstrap, range?.days, calendar, dispatch]);
-  const calendars = state.calendars;
   const calendarShown = calendarView !== null;
   useEffect(() => {
     if (!hasBootstrap || !calendarShown || !isStale(calendars)) return;
@@ -186,7 +241,6 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   // The waiting calendar reminders, whatever the view: the banner lists them
   // over every view, read at each bootstrap and each
   // `calendar.reminders_changed`.
-  const reminders = state.reminders;
   useEffect(() => {
     if (!hasBootstrap || !isStale(reminders)) return;
     const gen = reminders.gen;
@@ -201,9 +255,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   // The contacts the Contacts view shows, and only while it shows, for the
   // view's query; a list that went stale behind another view is read when
   // the view comes back.
-  const contactsAccount = state.view === "contacts" ? (state.contactsView?.account ?? null) : null;
-  const contactsQuery = state.contactsView?.query ?? "";
-  const contacts = contactsAccount ? state.contacts[contactsAccount] : undefined;
+  const { contactsAccount, contactsQuery, contacts } = d;
   useEffect(() => {
     if (!hasBootstrap || !contactsAccount || !contacts || !isStale(contacts)) return;
     const gen = contacts.gen;
@@ -221,9 +273,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   // all it is read too, since its `absent` state is what shows the
   // first-run screen (`needsSetup`); the account wizard reads it to pick
   // `config_init` over `config_add_account`.
-  const configWanted =
-    state.view === "settings" || state.overlay === "account_wizard" || (hasBootstrap && accountNames(state).length === 0);
-  const config = state.config;
+  const { configWanted, config } = d;
   useEffect(() => {
     if (!hasBootstrap || !configWanted || !isStale(config)) return;
     const gen = config.gen;
@@ -239,8 +289,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   // server rejected a login, while the Settings view shows or an account's
   // check is up: stale with the configuration, after a stored password,
   // after a sign-in and with each account check (PERSO-296).
-  const credentialsRead = credentialsWanted(state);
-  const credentials = state.credentials;
+  const { credentialsRead, credentials } = d;
   useEffect(() => {
     if (!hasBootstrap || !credentialsRead || !isStale(credentials)) return;
     const gen = credentials.gen;
@@ -255,8 +304,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   // The signature listing the Signatures dialog or the new-draft wizard
   // shows, and only while one of them is open: a listing that went stale
   // behind a closed one is read when it opens again.
-  const signaturesAccount = signaturesWanted(state);
-  const signatures = signaturesAccount ? state.signatures[signaturesAccount] : undefined;
+  const { signaturesAccount, signatures } = d;
   useEffect(() => {
     if (!hasBootstrap || !signaturesAccount || !signatures || !isStale(signatures)) return;
     const gen = signatures.gen;
@@ -271,8 +319,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
 
   // The blocked senders, read while their dialog is open (PERSO-261); an
   // event or a block's answer replaces the list without a read.
-  const blockedOpen = state.overlay === "blocked_senders";
-  const blocked = state.blockedSenders;
+  const { blockedOpen, blocked } = d;
   useEffect(() => {
     if (!hasBootstrap || !blockedOpen || !isStale(blocked)) return;
     const gen = blocked.gen;
@@ -286,8 +333,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
 
   // The notes, read while their list is open (PERSO-315); a `note.changed`
   // replaces the list without a read.
-  const notesOpen = state.overlay === "notes";
-  const notes = state.notes;
+  const { notesOpen, notes } = d;
   useEffect(() => {
     if (!hasBootstrap || !notesOpen || !isStale(notes)) return;
     const gen = notes.gen;
@@ -301,11 +347,11 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
 
   // The note on the mail the reader shows, its band above the body: read
   // for each selector the reader shows, and again after every `note.changed`.
-  const band = bandWanted(state);
-  const bandKey = band ? `${band.selector}@${band.gen}` : null;
+  const { bandSelector, bandGen } = d;
   useEffect(() => {
-    if (!hasBootstrap || !band) return;
-    const { selector, gen } = band;
+    if (!hasBootstrap || bandSelector === undefined || bandGen === undefined) return;
+    const selector = bandSelector;
+    const gen = bandGen;
     run(`band:${selector}@${gen}`, () =>
       cmd
         .noteGet(selector)
@@ -313,22 +359,17 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
         // A band that did not read shows nothing: the note is the list's too.
         .catch(() => dispatch({ type: "note_band_loaded", selector, gen, note: null })),
     );
-    // `band` is keyed by bandKey.
-  }, [hasBootstrap, bandKey, dispatch]);
+  }, [hasBootstrap, bandSelector, bandGen, dispatch]);
 
   // The selected mailbox's list.
   // The answer carries the list generation it was asked at, so a reload that
   // started before an optimistic mutation is dropped when it lands.
-  const { account, mailbox } = state.selection;
-  const messages = state.messages;
-  const listGenRef = useRef(state.listGen);
-  listGenRef.current = state.listGen;
-  const grouped = listsConversations(state, account, mailbox);
+  const { account, mailbox, messages, grouped } = d;
   useEffect(() => {
     if (!hasBootstrap || !account || !mailbox || messages.key === null || !isStale(messages)) return;
     const key = messages.key;
     const gen = messages.gen;
-    const lgen = listGenRef.current[key] ?? 0;
+    const lgen = getState().listGen[key] ?? 0;
     if (!grouped) {
       run(`messages:${key}@${gen}`, () =>
         cmd
@@ -356,11 +397,11 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
         dispatch({ type: "messages_failed", key, gen, error: asGuiError(e) });
       },
     );
-  }, [hasBootstrap, account, mailbox, messages, grouped, dispatch]);
+  }, [hasBootstrap, account, mailbox, messages, grouped, getState, dispatch]);
 
   // The expansions under conversation rows (ticket 0142): each one stale is read
   // through the `latest` its row last listed, in the listed mailbox.
-  const expanded = state.expanded;
+  const expanded = d.expanded;
   const listKeyNow = messages.key;
   useEffect(() => {
     if (!hasBootstrap || !account || !mailbox || !grouped || listKeyNow === null) return;
@@ -382,10 +423,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   // `mpmsg` document the reader's iframe loads by itself. The read waits out
   // a burst of moves (src/app/readerPace.ts), and one a later move replaced
   // still fills the cache but no longer the reader.
-  const message = state.selection.message;
-  const reader = state.reader;
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const { message, reader } = d;
   useEffect(() => {
     if (!hasBootstrap || !account || !message || !message.verified) return;
     const key = readerKey(account, message.row_id);
@@ -397,8 +435,9 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
     const rowId = message.row_id;
     let live = true;
     const cancel = headersPace.paced(key, () => {
-      const cacheGen = stateRef.current.readerCache.gen;
-      readMeta(stateRef.current, account, rowId).then(
+      const s = getState();
+      const cacheGen = s.readerCache.gen;
+      readMeta(s, account, rowId).then(
         (meta) => dispatch(live ? { type: "reader_loaded", key, gen, cacheGen, meta } : { type: "reader_prefetched", key, cacheGen, meta }),
         (e: unknown) => {
           if (live) dispatch({ type: "reader_failed", key, gen, error: asGuiError(e) });
@@ -409,7 +448,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
       live = false;
       cancel();
     };
-  }, [hasBootstrap, account, message, reader, dispatch]);
+  }, [hasBootstrap, account, message, reader, getState, dispatch]);
 
   // Read ahead: once the reader shows the selection and the app is idle,
   // the headers of the next row the way the cursor last moved, so the next
@@ -421,12 +460,12 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
     account && message?.verified && reader.meta !== null && !isStale(reader.load) && reader.key === readerKey(account, message.row_id)
       ? reader.key
       : null;
-  const ahead = state.readerAhead;
+  const ahead = d.readerAhead;
   const readAheadDone = useRef<string | null>(null);
   useEffect(() => {
     if (!hasBootstrap || !shownKey) return;
     return whenIdle(() => {
-      const s = stateRef.current;
+      const s = getState();
       const next = readAhead(s);
       if (!next) return;
       const key = readerKey(next.account, next.rowId);
@@ -440,13 +479,11 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
         () => {},
       );
     });
-  }, [hasBootstrap, shownKey, ahead, dispatch]);
+  }, [hasBootstrap, shownKey, ahead, getState, dispatch]);
 
   // The reader's invitation card, while the reader shows that invitation:
   // created by `reader_loaded`, stale again with the account's calendar.
-  const meta = state.view === "mail" && state.reader.meta?.invite ? state.reader.meta : null;
-  const inviteKey = meta ? readerKey(meta.account, meta.row_id) : null;
-  const invite = inviteKey ? state.invites[inviteKey] : undefined;
+  const { meta, inviteKey, invite } = d;
   useEffect(() => {
     if (!hasBootstrap || !meta || !inviteKey || !invite || !isStale(invite)) return;
     const gen = invite.gen;
@@ -461,7 +498,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
   }, [hasBootstrap, meta, inviteKey, invite, dispatch]);
 
   // The account whose Graph refusal the New invitation form needs, once.
-  const refusals = refusalsWanted(state).join("\u0000");
+  const refusals = d.refusals;
   useEffect(() => {
     if (!hasBootstrap || !refusals) return;
     for (const account of refusals.split("\u0000")) {
@@ -475,7 +512,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
     }
   }, [hasBootstrap, refusals, dispatch]);
 
-  useSearchSync(state, dispatch);
+  useSearchSync(d.search, dispatch);
 }
 
 /**
@@ -483,8 +520,7 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
  * and the cancel of a server search the user walked away from (a new query,
  * Escape, another mailbox) while it still ran.
  */
-function useSearchSync(state: AppState, dispatch: Dispatch<Action>): void {
-  const search = state.search;
+function useSearchSync(search: AppState["search"], dispatch: Dispatch<Action>): void {
   const current = useRef(search);
   current.current = search;
 

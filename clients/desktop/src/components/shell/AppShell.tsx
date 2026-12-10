@@ -8,14 +8,14 @@ import { AgentHost, AgentSlotProvider } from "@/components/notes/AgentPanel";
 import { SignInCancel } from "@/components/settings/SignInCancel";
 import { MENU_ACTIONS, runDialog, useRunAction, type ListGeometry } from "@/app/actions";
 import { useCloseGuard } from "@/app/compose";
-import { useBoot, useDataSync, useVersionInfo } from "@/app/data";
+import { dataDeps, useBoot, useDataSync, useVersionInfo } from "@/app/data";
 import { useLayout } from "@/app/layout";
 import { useStoredTheme } from "@/app/theme";
 import { hiddenPaletteRows, useStoredReaderMode } from "@/app/readerMode";
 import { useStoredTerminalFont } from "@/app/terminalFont";
 import { updatePaletteEntries, useUpdateEvents } from "@/app/updates";
 import { screenFor, type AppState } from "@/app/state";
-import { useAppSelector, useAppState, useDispatch, useGetState } from "@/app/store";
+import { useAppSelector, useDispatch, useGetState } from "@/app/store";
 import type { ActionId } from "@/keymap/catalog";
 import { useKeymap } from "@/keymap/useKeymap";
 import * as cmd from "@/lib/commands";
@@ -118,12 +118,12 @@ export function AppShell() {
   );
 }
 
-/** The reads the state calls for; it renders nothing, and on every change. */
+/** The reads the state calls for; it renders nothing, and only when a read may be due. */
 function DataSync() {
-  const s = useAppState();
+  const d = useAppSelector(dataDeps);
   const dispatch = useDispatch();
-  useVersionInfo(s, dispatch);
-  useDataSync(s, dispatch);
+  useVersionInfo(d, dispatch);
+  useDataSync(d, useGetState(), dispatch);
   return null;
 }
 

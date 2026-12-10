@@ -110,4 +110,12 @@ describe.each(MODES)("a cursor move in the $mode list", (mode) => {
     expect(r.count("MessageListPane")).toBe(0);
     expect(rowRenders(r)).toBe(0);
   });
+
+  it("renders no loader when only an operation's progress changes", async () => {
+    await onTheList(mode);
+    const stop = countRenders();
+    act(() => emitEnvelope("operation.progress", { operation_id: "op-renders", phase: "fetch", done: 3, total: 10 }));
+    await settle();
+    expect(stop().count("DataSync")).toBe(0);
+  });
 });
