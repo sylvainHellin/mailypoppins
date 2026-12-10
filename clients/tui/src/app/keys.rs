@@ -6677,12 +6677,20 @@ mod tests {
     }
 
     /// `a`, `d` and `w` switch the layout, anchored on the day under the
-    /// cursor; `t` goes back to today.
+    /// cursor; `t` goes back to today, read through the clock seam pinned
+    /// just before midnight so the test and the view agree on it.
     #[test]
     fn calendar_layout_keys_and_today() {
         use super::super::CalendarLayout;
         let day = |raw: &str| chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").unwrap();
         let mut app = app_in_calendar();
+        let zone = app.calendar_view.zone;
+        let midnight = mp_core::calendar_model::day_start(
+            zone,
+            chrono::Utc::now().with_timezone(&zone).date_naive(),
+        );
+        let _now =
+            crate::app::test_clock::PinnedNow::set(midnight - chrono::Duration::milliseconds(1));
         app.handle_key(KeyEvent::from(KeyCode::Char('j'))); // Tue 2026-08-04
         app.handle_key(KeyEvent::from(KeyCode::Char('d')));
         assert_eq!(app.calendar_view.layout, CalendarLayout::Day);
@@ -6692,9 +6700,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('a')));
         assert_eq!(app.calendar_view.layout, CalendarLayout::Agenda);
         app.handle_key(KeyEvent::from(KeyCode::Char('t')));
-        let today = chrono::Utc::now()
-            .with_timezone(&app.calendar_view.zone)
-            .date_naive();
+        let today = crate::app::calendar_now().with_timezone(&zone).date_naive();
         assert_eq!(app.calendar_view.anchor, today);
     }
 

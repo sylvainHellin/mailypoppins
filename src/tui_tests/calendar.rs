@@ -968,6 +968,7 @@ fn calls(log: &CallLog, method: &str) -> Vec<Value> {
 /// of the view; showing it again brings them back.
 #[test]
 fn hiding_a_calendar_in_the_overlay_removes_its_events() {
+    let _now = pin_just_before_midnight();
     let _data = seeded();
     let log = CallLog::default();
     let mut app = app_over(log.clone());
@@ -1049,6 +1050,7 @@ fn the_layouts_ask_calendar_view_for_their_days() {
 /// a calendar hidden by another client leaves this one's view.
 #[test]
 fn a_calendar_changed_event_reloads_the_view() {
+    let _now = pin_just_before_midnight();
     let _data = seeded();
     let mut app = app_over(CallLog::default());
     app.apply_bootstrap(&mp_protocol::state::Bootstrap {
@@ -1087,6 +1089,7 @@ fn a_calendar_changed_event_reloads_the_view() {
 /// calendar scope is granted instead of holding the startup answer.
 #[test]
 fn a_calendar_changed_event_asks_the_credentials_again() {
+    let _now = pin_just_before_midnight();
     let _data = seeded();
     let mut app = app_over(CallLog::default());
     app.apply_bootstrap(&mp_protocol::state::Bootstrap {
@@ -1382,6 +1385,7 @@ impl Queries for Writes {
 /// show-as `Right` moved to are one `event.update` with those fields. A failed change reopens the form, and a settled one says so.
 #[test]
 fn an_attendee_edits_the_reminder_through_event_update() {
+    let _now = pin_just_before_midnight();
     let _data = seeded();
     let mut app = app_over(CallLog::default());
     app.switch_view(View::Calendar);
@@ -1471,6 +1475,7 @@ fn an_attendee_edits_the_reminder_through_event_update() {
 /// `y` is one `event.delete`; `n` keeps the event.
 #[test]
 fn d_deletes_an_event_that_tells_nobody_and_refuses_a_live_meeting() {
+    let _now = pin_just_before_midnight();
     let _data = seeded();
     let mut app = app_over(CallLog::default());
     app.switch_view(View::Calendar);
@@ -1785,6 +1790,7 @@ fn server_with_series() -> FakeCalendarBackend {
 /// occurrence alone.
 #[test]
 fn an_occurrence_asks_its_scope_before_a_change() {
+    let _now = pin_just_before_midnight();
     let data = crate::config::test_env::TestDataDir::new();
     std::fs::create_dir_all(crate::config::account_dir(ACCOUNT)).expect("an account dir");
     let store = crate::store::Store::open(crate::config::store_path(ACCOUNT)).expect("a store");
@@ -1796,7 +1802,7 @@ fn an_occurrence_asks_its_scope_before_a_change() {
             &store,
             &server_with_series().serving(ACCOUNT),
             ACCOUNT,
-            Utc::now(),
+            calendar_now(),
         ))
         .expect("the fake server syncs");
     let log = CallLog::default();
