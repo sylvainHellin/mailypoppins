@@ -6,8 +6,10 @@ import { lazyView, unloadedChunks } from "@/components/shell/lazy";
 
 // The failure screens (components/shell/AppShell.tsx) and the reminder banner
 // (components/shell/Shell.tsx) stay out of the first paint, in the chunk of
-// the setup screen (rareViews.ts): the idle preload fetches that one chunk,
-// so they add no file and no preload link of their own to the page.
+// the setup screen (rareViews.ts): none of rareViews, DaemonUnavailableScreen,
+// VersionMismatchScreen and ReminderBanner is imported before the app
+// renders. The idle preload then fetches that one chunk, with all four in
+// it, so they add no file and no preload link of their own to the page.
 const imported = vi.hoisted(() => ({ rare: false, daemon: false, version: false, reminder: false }));
 vi.mock("@/components/shell/rareViews", async (importOriginal) => {
   imported.rare = true;
@@ -27,7 +29,9 @@ vi.mock("@/components/screens/VersionMismatchScreen", async (importOriginal) => 
 });
 
 describe("the failure screens and the reminder banner", () => {
-  it("are loaded by the idle preload with the setup screen's chunk", async () => {
+  it("stay out of the first paint and are loaded by the idle preload with the setup screen's chunk", async () => {
+    // The app's static imports have all run by now (test/render imports App).
+    expect(imported).toEqual({ rare: false, daemon: false, version: false, reminder: false });
     renderApp();
     await shellReady({ chunks: false });
     await waitFor(() => expect(unloadedChunks()).toBe(0));
