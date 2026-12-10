@@ -1278,7 +1278,7 @@ const FOR_MESSAGE_SITES: [(&str, &str, &str); 16] = [
     ),
     (
         "src/daemon/methods/message_server.rs",
-        "restore",
+        "land_restored",
         "fallback after a failed twins probe, so the restored row is still logged by selector",
     ),
     (
