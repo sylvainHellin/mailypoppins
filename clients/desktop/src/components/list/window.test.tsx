@@ -139,25 +139,27 @@ describe("the windowed message list", () => {
 
   it("j and k cross the window's edge with the cursor row mounted, focused and in view", async () => {
     const { user } = await bigApp();
-    await user.keyboard("j".repeat(30));
-    await waitFor(() => expect(pos(cursorRow())).toBe(30));
+    // The viewport holds 12.5 rows: the 14th row is the first past its bottom edge.
+    await user.keyboard("j".repeat(14));
+    await waitFor(() => expect(pos(cursorRow())).toBe(14));
     await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
     expect(inView(cursorRow())).toBe(true);
     // Nearest: the row sits on the viewport's bottom edge.
-    expect(scrollBox().scrollTop).toBe(30 * ROW_HEIGHT - VIEWPORT);
+    expect(scrollBox().scrollTop).toBe(14 * ROW_HEIGHT - VIEWPORT);
     expect(options().length).toBeLessThanOrEqual(MOUNT_BOUND);
 
     await user.keyboard("G");
     await waitFor(() => expect(pos(cursorRow())).toBe(N));
-    await user.keyboard("k".repeat(10));
-    await waitFor(() => expect(pos(cursorRow())).toBe(N - 10));
+    // Rows N-11 to N lie wholly in view after G.
+    await user.keyboard("k".repeat(11));
+    await waitFor(() => expect(pos(cursorRow())).toBe(N - 11));
     await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
     expect(inView(cursorRow())).toBe(true);
     // Moving up inside the viewport does not scroll; past its top edge it scrolls by the rows crossed.
     expect(scrollBox().scrollTop).toBe(N * ROW_HEIGHT - VIEWPORT);
-    await user.keyboard("k".repeat(10));
-    await waitFor(() => expect(pos(cursorRow())).toBe(N - 20));
-    expect(scrollBox().scrollTop).toBe((N - 21) * ROW_HEIGHT);
+    await user.keyboard("k".repeat(3));
+    await waitFor(() => expect(pos(cursorRow())).toBe(N - 14));
+    expect(scrollBox().scrollTop).toBe((N - 15) * ROW_HEIGHT);
     expect(document.activeElement).toBe(cursorRow());
   });
 
