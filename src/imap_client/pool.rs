@@ -868,7 +868,9 @@ mod tests {
     /// The dial of `config` with [`DIAL_DEADLINE`], against a server holding
     /// `step` for [`HELD`] or more, which must end at the deadline rather
     /// than at the server's answer, as no refusal, with an error naming the
-    /// server and `step`.
+    /// server, `step` and the deadline. The time bound stops at [`HELD`]: a
+    /// dial that waited for the answer takes at least that, and a tighter
+    /// bound would race the machine's load again.
     fn dial_past_the_deadline(config: &ImapConfig, step: &str) {
         use super::super::open_imap_session_within;
         let started = Instant::now();
@@ -890,6 +892,10 @@ mod tests {
         assert!(
             text.contains(&format!("127.0.0.1:{}", config.port)) && text.contains(step),
             "the error names the server and the step: {text}"
+        );
+        assert!(
+            text.contains(&format!("within {DIAL_DEADLINE:?}")),
+            "the error names this dial's deadline: {text}"
         );
     }
 
