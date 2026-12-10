@@ -23,16 +23,16 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 17 |││                                       ││Danke, sieht gut aus.                                                      ││
 18 |││                                       ││                                                                           ││
 19 |││                                       ││Ein Punkt bleibt offen: der export-Schritt.                                ││
-20 |││                                       ││                                                                           ││
-21 |││╭ Note ───────────────────────────────╮││                                                                           ││
-22 |│││r     Reply …                        │││                                                                           ││
-23 |│││d     Decline …                      │││                                                                           ││
-24 |│││s     Summarize                      │││                                                                           ││
-25 |│││e     Explain                        │││                                                                           ││
-26 |│││p     Review                         │││                                                                           ││
-27 |│││t     Task                           │││                                                                           ││
-28 |│││f     Forward …                      │││                                                                           ││
-29 |│││Space free text                      │││                                                                           ││
+20 |││╭ Note ───────────────────────────────╮││                                                                           ││
+21 |│││r     Reply …                        │││                                                                           ││
+22 |│││d     Decline …                      │││                                                                           ││
+23 |│││s     Summarize                      │││                                                                           ││
+24 |│││e     Explain                        │││                                                                           ││
+25 |│││p     Review                         │││                                                                           ││
+26 |│││t     Task                           │││                                                                           ││
+27 |│││f     Forward …                      │││                                                                           ││
+28 |│││Space free text                      │││                                                                           ││
+29 |│││⇧key  save, then send to agent       │││                                                                           ││
 30 |││╰─────────────────────────────────────╯││                                                                           ││
 31 |│╰───────────────────────────────────────╯│                                                                           ││
 32 |│╭ Activity ─────────────────────────────╮│                                                                           ││

@@ -46,10 +46,12 @@ pub enum NoteStage {
     /// already has a note, Backspace to clear it.
     Choose,
     /// Typing the line of text: of the preset `preset` names, or free text
-    /// when it names none.
+    /// when it names none. `send` when the preset was picked by its capital
+    /// letter: Enter then saves and sends.
     Text {
         preset: Option<String>,
         text: String,
+        send: bool,
     },
 }
 
@@ -60,10 +62,12 @@ pub enum NotePromptOutcome {
     Pending,
     /// Esc: nothing is written.
     Cancel,
-    /// Write the note.
+    /// Write the note, then, with `send`, send the open notes to the agent
+    /// as `x` does (PERSO-428).
     Save {
         preset: Option<String>,
         text: String,
+        send: bool,
     },
     /// Remove the note the mail has.
     Clear,
@@ -94,6 +98,7 @@ impl NotePrompt {
             Some(note) if note.state != NoteState::Done => NoteStage::Text {
                 preset: note.preset.clone(),
                 text: note.text.clone(),
+                send: false,
             },
             _ => NoteStage::Choose,
         };
@@ -123,15 +128,21 @@ impl NotePrompt {
         if key.code == KeyCode::Esc {
             return NotePromptOutcome::Cancel;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
+        // Ctrl+S saves and sends: the TUI asks the terminal for no keyboard
+        // enhancement, so Ctrl+Enter would read as a plain Enter.
+        let send_now = key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('s' | 'S'));
+        if key.modifiers.contains(KeyModifiers::CONTROL) && !send_now {
             return NotePromptOutcome::Pending;
         }
         match &mut self.stage {
+            NoteStage::Choose if send_now => NotePromptOutcome::Pending,
             NoteStage::Choose => match key.code {
                 KeyCode::Char(' ') => {
                     self.stage = NoteStage::Text {
                         preset: None,
                         text: String::new(),
+                        send: false,
                     };
                     NotePromptOutcome::Pending
                 }
@@ -139,7 +150,15 @@ impl NotePrompt {
                     NotePromptOutcome::Clear
                 }
                 KeyCode::Char(c) => {
-                    let Some(preset) = self.preset(&c.to_string()).cloned() else {
+                    let (preset, send) = match self.preset(&c.to_string()) {
+                        Some(preset) => (Some(preset.clone()), false),
+                        // A preset's capital letter saves and sends.
+                        None if c.is_uppercase() => {
+                            (self.preset(&c.to_lowercase().to_string()).cloned(), true)
+                        }
+                        None => (None, false),
+                    };
+                    let Some(preset) = preset else {
                         return NotePromptOutcome::Refused(format!(
                             "No preset on {c}; Space types free text"
                         ));
@@ -148,19 +167,21 @@ impl NotePrompt {
                         self.stage = NoteStage::Text {
                             preset: Some(preset.key),
                             text: String::new(),
+                            send,
                         };
                         NotePromptOutcome::Pending
                     } else {
                         NotePromptOutcome::Save {
                             preset: Some(preset.key),
                             text: String::new(),
+                            send,
                         }
                     }
                 }
                 _ => NotePromptOutcome::Pending,
             },
-            NoteStage::Text { preset, text } => match key.code {
-                KeyCode::Enter => {
+            NoteStage::Text { preset, text, send } => match key.code {
+                _ if send_now || key.code == KeyCode::Enter => {
                     let line = text.trim().to_string();
                     if preset.is_none() && line.is_empty() {
                         return NotePromptOutcome::Refused(
@@ -170,6 +191,7 @@ impl NotePrompt {
                     NotePromptOutcome::Save {
                         preset: preset.clone(),
                         text: line,
+                        send: *send || send_now,
                     }
                 }
                 // Backspace on an empty line goes back to the presets, which
@@ -278,7 +300,7 @@ impl NotesOverlay {
         }
     }
 
-    /// How many notes are open, the ones `x` hands off.
+    /// How many notes are open, the ones `x` sends to the agent.
     pub fn open_count(&self) -> usize {
         self.notes
             .iter()
@@ -631,8 +653,10 @@ impl App {
         match outcome {
             NotePromptOutcome::Pending | NotePromptOutcome::Cancel => {}
             NotePromptOutcome::Refused(why) => self.set_status_level(why, StatusLevel::Warning),
-            NotePromptOutcome::Save { preset, text } => {
-                self.save_note(&prompt.target, preset.as_deref(), &text);
+            NotePromptOutcome::Save { preset, text, send } => {
+                if self.save_note(&prompt.target, preset.as_deref(), &text) && send {
+                    self.push_action(super::Action::HandOffNotes);
+                }
             }
             NotePromptOutcome::Clear => {
                 if let Some(note) = &prompt.existing {
@@ -645,8 +669,13 @@ impl App {
     /// Write a note: `note.set` on one selector, an id or a new email,
     /// `note.set_many` on several selectors. The rows follow with the
     /// `note.changed` the write publishes; the status line says what was
-    /// written, or why not.
-    pub(crate) fn save_note(&mut self, target: &NoteTarget, preset: Option<&str>, text: &str) {
+    /// written, or why not. True once the daemon took the note.
+    pub(crate) fn save_note(
+        &mut self,
+        target: &NoteTarget,
+        preset: Option<&str>,
+        text: &str,
+    ) -> bool {
         let mut params = json!({ "text": text });
         if let Some(preset) = preset {
             params["preset"] = json!(preset);
@@ -676,9 +705,13 @@ impl App {
             }
         };
         match self.daemon_call(method, params) {
-            Ok(_) => self.set_status_level(what, StatusLevel::Success),
+            Ok(_) => {
+                self.set_status_level(what, StatusLevel::Success);
+                true
+            }
             Err(e) => {
-                self.set_status_level(format!("Cannot set the note: {e}"), StatusLevel::Error)
+                self.set_status_level(format!("Cannot set the note: {e}"), StatusLevel::Error);
+                false
             }
         }
     }
@@ -722,7 +755,7 @@ impl App {
 
     /// A key in the notes list: `j`/`k` move, Enter opens the mail, `a`
     /// adds a note for a new email, `e` edits, `d` drops, `D` clears every
-    /// done note, `y` copies the batch prompt, `x` hands the open notes to
+    /// done note, `y` copies the batch prompt, `x` sends the open notes to
     /// the agent, Esc or `q` closes. While `a` or `e` has its prompt open,
     /// every key is the prompt's.
     pub(crate) fn handle_notes_key(&mut self, key: KeyEvent) {
@@ -941,7 +974,8 @@ mod tests {
             p.key(key(KeyCode::Char('s'))),
             NotePromptOutcome::Save {
                 preset: Some("s".to_string()),
-                text: String::new()
+                text: String::new(),
+                send: false
             }
         );
     }
@@ -959,7 +993,8 @@ mod tests {
             p.key(key(KeyCode::Enter)),
             NotePromptOutcome::Save {
                 preset: Some("r".to_string()),
-                text: "ok".to_string()
+                text: "ok".to_string(),
+                send: false
             }
         );
     }
@@ -983,7 +1018,8 @@ mod tests {
             p.key(key(KeyCode::Enter)),
             NotePromptOutcome::Save {
                 preset: None,
-                text: "x".to_string()
+                text: "x".to_string(),
+                send: false
             }
         );
         assert_eq!(p.key(key(KeyCode::Esc)), NotePromptOutcome::Cancel);
@@ -998,7 +1034,8 @@ mod tests {
             p.stage,
             NoteStage::Text {
                 preset: Some("r".to_string()),
-                text: "say yes".to_string()
+                text: "say yes".to_string(),
+                send: false
             }
         );
         for _ in 0.."say yes".len() {
@@ -1021,10 +1058,76 @@ mod tests {
             p.key(key(KeyCode::Char('e'))),
             NotePromptOutcome::Save {
                 preset: Some("e".to_string()),
-                text: String::new()
+                text: String::new(),
+                send: false
             }
         );
         assert_eq!(p.key(key(KeyCode::Delete)), NotePromptOutcome::Clear);
+    }
+
+    fn ctrl_s() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)
+    }
+
+    /// Ctrl+S saves the line being typed and asks for the send, the free
+    /// text still needing words; Enter only saves.
+    #[test]
+    fn ctrl_s_saves_the_line_and_sends() {
+        let mut p = prompt(None);
+        p.key(key(KeyCode::Char(' ')));
+        assert!(matches!(p.key(ctrl_s()), NotePromptOutcome::Refused(_)));
+        p.key(key(KeyCode::Char('x')));
+        assert_eq!(
+            p.key(ctrl_s()),
+            NotePromptOutcome::Save {
+                preset: None,
+                text: "x".to_string(),
+                send: true
+            }
+        );
+        let mut p = prompt(None);
+        p.key(key(KeyCode::Char('r')));
+        p.key(key(KeyCode::Char('o')));
+        assert_eq!(
+            p.key(ctrl_s()),
+            NotePromptOutcome::Save {
+                preset: Some("r".to_string()),
+                text: "o".to_string(),
+                send: true
+            }
+        );
+    }
+
+    /// A preset's capital letter sends too: at once for a preset with no
+    /// text, on the Enter of its line for one that needs text; a capital no
+    /// preset has is refused.
+    #[test]
+    fn a_capital_preset_letter_saves_and_sends() {
+        let mut p = prompt(None);
+        assert_eq!(
+            p.key(key(KeyCode::Char('S'))),
+            NotePromptOutcome::Save {
+                preset: Some("s".to_string()),
+                text: String::new(),
+                send: true
+            }
+        );
+        let mut p = prompt(None);
+        assert_eq!(p.key(key(KeyCode::Char('R'))), NotePromptOutcome::Pending);
+        p.key(key(KeyCode::Char('o')));
+        assert_eq!(
+            p.key(key(KeyCode::Enter)),
+            NotePromptOutcome::Save {
+                preset: Some("r".to_string()),
+                text: "o".to_string(),
+                send: true
+            }
+        );
+        let mut p = prompt(None);
+        assert!(matches!(
+            p.key(key(KeyCode::Char('Z'))),
+            NotePromptOutcome::Refused(_)
+        ));
     }
 
     /// A row's state is its note's: a draft by id, a message by the key of

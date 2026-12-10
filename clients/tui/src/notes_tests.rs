@@ -300,7 +300,8 @@ fn n_on_a_noted_row_edits_it_and_on_a_done_one_offers_clear() {
         prompt.stage,
         NoteStage::Text {
             preset: Some("r".to_string()),
-            text: "say yes".to_string()
+            text: "say yes".to_string(),
+            send: false
         }
     );
     typed(&mut app, "!");
@@ -840,6 +841,60 @@ fn x_in_a_herdr_pane_routes_and_an_unroutable_agent_starts_anew() {
     );
 }
 
+/// Send-now: a capital preset letter over the list, and Ctrl+S on the line
+/// typed in the notes list, save the note, then queue the send `x` makes.
+#[test]
+fn send_now_saves_the_note_then_sends_the_open_notes() {
+    let (mut app, daemon) = app(vec![received(1, "a@x")], vec![]);
+    press(&mut app, 'n');
+    press(&mut app, 'S');
+    assert!(app.note_prompt.is_none());
+    assert_eq!(
+        calls(&daemon).last().cloned(),
+        Some((
+            "note.set".to_string(),
+            json!({"selector": "mp://work/inbox/a@x", "preset": "s", "text": ""})
+        ))
+    );
+    assert!(matches!(
+        app.pending_actions.back(),
+        Some(Action::HandOffNotes)
+    ));
+
+    app.pending_actions.clear();
+    press(&mut app, 'N');
+    press(&mut app, 'a');
+    press(&mut app, ' ');
+    typed(&mut app, "ask Anna");
+    app.handle_key(KeyEvent::new(
+        KeyCode::Char('s'),
+        crossterm::event::KeyModifiers::CONTROL,
+    ));
+    assert_eq!(
+        calls(&daemon).last().cloned(),
+        Some((
+            "note.set".to_string(),
+            json!({"account": "work", "text": "ask Anna"})
+        ))
+    );
+    assert!(matches!(
+        app.pending_actions.back(),
+        Some(Action::HandOffNotes)
+    ));
+
+    app.pending_actions.clear();
+    press(&mut app, 'a');
+    press(&mut app, ' ');
+    typed(&mut app, "only save");
+    key(&mut app, KeyCode::Enter);
+    assert!(
+        !app.pending_actions
+            .iter()
+            .any(|a| matches!(a, Action::HandOffNotes)),
+        "Enter saves without sending"
+    );
+}
+
 /// `a` asks for a new email from the active account; `e` edits the cursor
 /// note by its selector, its text pre-filled.
 #[test]
@@ -914,5 +969,9 @@ fn the_keys_are_in_the_help() {
     assert_eq!(
         find("NOTES", "x"),
         Some("Send the open notes to the agent ([agent] open_in)")
+    );
+    assert_eq!(
+        find("NOTES", "Ctrl+S"),
+        Some("In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)")
     );
 }

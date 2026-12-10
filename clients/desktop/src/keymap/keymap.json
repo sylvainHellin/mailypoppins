@@ -444,6 +444,10 @@
         "action": "Send the open notes to the agent ([agent] open_in)"
       },
       {
+        "key": "Ctrl+S",
+        "action": "In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)"
+      },
+      {
         "key": "Esc / q",
         "action": "Close the list"
       }

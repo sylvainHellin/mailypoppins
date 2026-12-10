@@ -108,8 +108,8 @@ use crate::tui::ui::golden_frames::{
     frame_snapshot, help_overlay_app, mail_fixture, mail_view_flagged_filter_app,
     mail_view_jump_date_prompt_app, mail_view_note_prompt_app, mail_view_with_notes_app,
     mail_view_with_selection_app, mail_view_with_the_status_axis_app, mail_view_zoomed_list_app,
-    mail_view_zoomed_preview_app, notes_overlay_app, pin_theme, search_form_empty_app,
-    search_form_filled_app, signatures_overlay_app, HEIGHT, WIDTH,
+    mail_view_zoomed_preview_app, notes_overlay_app, notes_overlay_text_prompt_app, pin_theme,
+    search_form_empty_app, search_form_filled_app, signatures_overlay_app, HEIGHT, WIDTH,
 };
 
 /// The one account the fixture configures for a hand-built app that names none,
@@ -516,6 +516,12 @@ fn golden_mail_view_note_prompt_daemon() {
 #[test]
 fn golden_notes_overlay_daemon() {
     same_frame(notes_overlay_app, "notes list");
+}
+
+/// The notes list with `a`'s prompt typing free text (PERSO-428).
+#[test]
+fn golden_notes_overlay_text_prompt_daemon() {
+    same_frame(notes_overlay_text_prompt_app, "notes list text prompt");
 }
 
 /// The server-search form (#0086b), empty.

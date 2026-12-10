@@ -890,6 +890,32 @@ pub fn golden_notes_overlay() {
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
+/// The notes list with `a`'s prompt typing free text (PERSO-428): the line
+/// says Enter saves and Ctrl+S saves and sends.
+pub fn notes_overlay_text_prompt_app() -> App {
+    let mut app = notes_overlay_app();
+    if let Overlay::Notes(overlay) = &mut app.overlay {
+        let mut prompt = crate::app::NotePrompt::new(
+            crate::app::NoteTarget::NewEmail("work".to_string()),
+            mp_core::config::default_note_presets(),
+            None,
+        );
+        prompt.stage = crate::app::NoteStage::Text {
+            preset: None,
+            text: "Ask Anna".to_string(),
+            send: false,
+        };
+        overlay.prompt = Some(prompt);
+    }
+    app
+}
+
+#[test]
+pub fn golden_notes_overlay_text_prompt() {
+    let mut app = notes_overlay_text_prompt_app();
+    assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
+}
+
 /// The jump-to-date prompt armed (#0017): the `date:` input row the list pane
 /// borrows from the search slot, with the typed text and the block cursor,
 /// over an unfiltered list. Nothing else moves, which is the property that
@@ -1051,6 +1077,24 @@ pub fn help_overlay_app() -> App {
 pub fn golden_help_overlay() {
     let mut app = help_overlay_app();
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
+}
+
+/// The help overlay filtered on `agent` shows the notes list's `x` and the
+/// note prompt's send-now keys in their PERSO-428 wording.
+#[test]
+pub fn help_overlay_names_the_send_to_agent_keys() {
+    let mut app = help_overlay_app();
+    app.help_filter = "agent".to_string();
+    let text = text_rows(&render_buffer(&mut app, WIDTH, HEIGHT));
+    for wording in [
+        "Send the open notes to the agent",
+        "Ctrl+S      In the note prompt: save, then",
+    ] {
+        assert!(
+            text.contains(wording),
+            "the help does not say {wording:?}:\n{text}"
+        );
+    }
 }
 
 /// The command palette (`:` / `Ctrl+p`, #0100) floating over the dimmed mail

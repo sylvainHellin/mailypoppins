@@ -1674,6 +1674,12 @@ pub static KEYMAP: &[KeyBinding] = &[
         ),
         "Send to agent",
     ),
+    manual(
+        "Ctrl+S",
+        KeyCtx::Notes,
+        "In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)",
+        false,
+    ),
     short(
         manual("Esc / q", KeyCtx::Notes, "Close the list", true),
         "Close",

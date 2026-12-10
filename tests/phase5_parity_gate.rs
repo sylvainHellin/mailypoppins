@@ -874,12 +874,13 @@ fn the_manual_rows_are_exactly_what_this_runs_binary_dumps() {
     );
     assert_eq!(
         derived.len(),
-        43,
+        44,
         "Phase 0 counted 20 documented-only Manual rows (15 server search, 5 activity log), \
          PERSO-174 added the server search's `cF` and `te`, PERSO-255 the event card's `p`, \
          `Tab` and `m`, PERSO-270 the card's `V`, `E`, `D`, `e`, `j/k` and \
          `Esc / q / Enter`, PERSO-273 the server search's `S`, PERSO-261 its `B`, and PERSO-218 \
-         the activity log's `l`, and PERSO-315 the notes list's nine; a new one needs a `docs/baselines/pre-daemon/manual-keys.md` row and a \
+         the activity log's `l`, PERSO-315 the notes list's nine, and PERSO-428 the note prompt's \
+         `Ctrl+S`; a new one needs a `docs/baselines/pre-daemon/manual-keys.md` row and a \
          checklist row"
     );
 }

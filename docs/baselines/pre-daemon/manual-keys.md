@@ -141,6 +141,7 @@ Catalogued as `NOTES`, every key below, and its footer names them.
 - `D` clears every done note (`note.clear_done`).
 - `y` copies the batch prompt of the open notes (`note.export`).
 - `x` sends the open notes to the agent `[agent]` names (`note.export`, then `note.handoff` once they are delivered): inside Herdr over hc to the running agent, queued, sent, steered or started; elsewhere a new agent per press.
+- `Ctrl+S` in the note prompt saves the line, then sends the open notes as `x` does; on the presets, a preset's capital letter does the same, at once or on the Enter of its line.
 - `Esc` / `q` close the list; while the prompt is open they are the prompt's, and `Esc` cancels it.
 
 ## Compose wizard

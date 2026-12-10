@@ -401,16 +401,31 @@ pub(super) fn note_prompt_line(prompt: &NotePrompt, width: usize, choices: bool)
                 ),
             ])
         }
-        NoteStage::Text { text: typed, .. } => {
+        NoteStage::Text {
+            text: typed, send, ..
+        } => {
             let prefix = prompt.text_prefix();
             let avail = width
                 .saturating_sub(display_width(&prefix))
                 .saturating_sub(1);
-            Line::from(vec![
+            // The keys that end the line, while the line leaves room for them.
+            let hint = if *send {
+                "  Enter save and send"
+            } else {
+                "  Enter save  Ctrl+S save and send"
+            };
+            let mut spans = vec![
                 Span::styled(prefix, accent),
                 Span::styled(super::util::scrolled_input_value(typed, avail), text),
                 Span::styled("\u{2588}", accent),
-            ])
+            ];
+            if display_width(typed) + display_width(hint) <= avail {
+                spans.push(Span::styled(
+                    hint,
+                    Style::default().fg(theme::active().text_muted),
+                ));
+            }
+            Line::from(spans)
         }
     }
 }
@@ -813,6 +828,15 @@ pub(super) fn render_note_presets(prompt: &NotePrompt, frame: &mut Frame, area: 
         Span::styled("Space ", key),
         Span::styled("free text", text),
     ]));
+    if !prompt.presets.is_empty() {
+        lines.push(Line::from(vec![
+            Span::styled("\u{21e7}key  ", key),
+            Span::styled(
+                truncate("save, then send to agent", width.saturating_sub(6)),
+                muted,
+            ),
+        ]));
+    }
     let height = (lines.len() as u16 + 2).min(area.height);
     let box_width = (width as u16 + 2).min(area.width);
     let rect = Rect {
