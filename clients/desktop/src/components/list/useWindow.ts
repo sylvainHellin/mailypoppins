@@ -74,7 +74,9 @@ export function useWindow(
   active: boolean,
 ): Window {
   const [view, setView] = useState<View>({ top: 0, height: FALLBACK_HEIGHT, apply: false, measured: false });
-  const [revealed, setRevealed] = useState<Revealed>({ cursor: -1, count: -1, seq: -1, measured: false });
+  // What the last commit revealed: written once the render that revealed it
+  // commits, so the reveal costs no second pass of the render.
+  const revealed = useRef<Revealed>({ cursor: -1, count: -1, seq: -1, measured: false });
 
   // The view the last commit rendered, and where the box has scrolled since:
   // a scroll that keeps the window's rows moves only `box`, not the state.
@@ -85,17 +87,20 @@ export function useWindow(
     box.current = { top: view.top, height: view.height };
   }, [view]);
 
-  // React's "state from the previous render": the reveal lands in this render,
-  // not in an effect after it, so the window and the cursor row commit together.
+  // The reveal lands in this render, not in an effect after it, so the window
+  // and the cursor row commit together. Every render until that commit works
+  // it out again and finds the same top, so only a reveal that scrolls sets
+  // state while rendering, and its second pass sets none.
   // The first render of a new box cannot measure it and reveals against the
   // fallback height; the box's first measure reveals again with its own.
   let shown = view;
-  if (
-    active &&
-    cursor >= 0 &&
-    (revealed.cursor !== cursor || revealed.count !== count || revealed.seq !== seq || revealed.measured !== view.measured)
-  ) {
-    setRevealed({ cursor, count, seq, measured: view.measured });
+  const r = revealed.current;
+  const reveal =
+    active && cursor >= 0 && (r.cursor !== cursor || r.count !== count || r.seq !== seq || r.measured !== view.measured);
+  useLayoutEffect(() => {
+    if (reveal) revealed.current = { cursor, count, seq, measured: view.measured };
+  });
+  if (reveal) {
     // The nearest edge is measured from where the box is: the committed view's
     // top lags a scroll inside its rows, while a view not yet committed is ahead of the box.
     const from = view === committed.current ? box.current.top : view.top;

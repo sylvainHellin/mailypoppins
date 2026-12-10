@@ -28,6 +28,7 @@ vi.mock("@/components/list/useWindow", async (load) => {
   };
 });
 import { renderApp, shellReady } from "@/test/render";
+import { countRenders } from "@/test/renders";
 import { setWidth } from "@/test/setup";
 import { CANNED_THREAD, emitEnvelope, mock, resetMock } from "@/test/tauri-mock";
 
@@ -276,6 +277,23 @@ describe("the windowed message list", () => {
     await waitFor(() => expect(pos(cursorRow())).toBe(2));
     await waitFor(() => expect(document.activeElement).toBe(cursorRow()));
     expect(inView(cursorRow())).toBe(true);
+  });
+
+  it("renders the list pane once per commit on a move inside the viewport, with no render React throws away", async () => {
+    const { user } = await bigApp();
+    await user.keyboard("j");
+    await waitFor(() => expect(pos(cursorRow())).toBe(1));
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    const before = renders.n;
+    const stop = countRenders();
+    await user.keyboard("j");
+    await waitFor(() => expect(pos(cursorRow())).toBe(2));
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    const committed = stop().count("MessageListPane");
+    expect(committed).toBeGreaterThan(0);
+    // StrictMode (renderApp) calls each render twice; setting state while
+    // rendering would run the pane once more before its commit.
+    expect(renders.n - before).toBe(2 * committed);
   });
 
   it("renders the list on a scroll only when the scroll moves the window's rows", async () => {
