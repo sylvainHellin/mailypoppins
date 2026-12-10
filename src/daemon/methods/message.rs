@@ -155,12 +155,12 @@ impl Method for MessageReadMethod {
         params: Value,
         _cancel: CancelToken,
     ) -> BoxFuture<'a, Result<Outcome, DomainError>> {
-        // The store reads are synchronous and, but for a whole-mailbox
-        // `message.list`, finish in milliseconds on the task that called them.
-        // That one listing is the exception: at tens of thousands of rows it is
-        // over a hundred milliseconds of SQLite and row building, which would
-        // hold a runtime worker every other connection shares, so
-        // [`list_off_thread`] moves its `list` projection to the blocking pool.
+        // The store reads are synchronous and borrow the account's read pool,
+        // whose borrow waits while the pool is busy, so each runs on the
+        // blocking pool rather than holding a runtime worker every other
+        // connection shares. A whole-mailbox `message.list` is also over a
+        // hundred milliseconds of SQLite at tens of thousands of rows;
+        // [`list_off_thread`] moves its `list` projection there.
         Box::pin(async move {
             let accounts = self.config.accounts();
             // `message.get` and `message.attachments` are the reads of this
@@ -188,15 +188,23 @@ impl Method for MessageReadMethod {
                 {
                     super::message_eml::attachments_hit(&params, &accounts, server).await
                 }
-                mp_protocol::attachment::METHOD_MESSAGE_ATTACHMENTS => {
-                    attachments(&params, &accounts)
-                }
                 "message.list" => list_off_thread(&params, &accounts).await,
-                "message.thread" => thread(&params, &accounts),
-                mp_protocol::rendition::METHOD_MESSAGE_HTML => {
-                    html(&params, &accounts, config.reader.remote_images)
+                // The other reads borrow the read pool, whose wait for a
+                // busy pool would hold the runtime's thread.
+                name => {
+                    let remote_images = config.reader.remote_images;
+                    super::read_off_thread(name, move || match name {
+                        mp_protocol::attachment::METHOD_MESSAGE_ATTACHMENTS => {
+                            attachments(&params, &accounts)
+                        }
+                        "message.thread" => thread(&params, &accounts),
+                        mp_protocol::rendition::METHOD_MESSAGE_HTML => {
+                            html(&params, &accounts, remote_images)
+                        }
+                        _ => search(&params, &accounts),
+                    })
+                    .await
                 }
-                _ => search(&params, &accounts),
             };
             result.map(Outcome::query).map_err(DomainError::from)
         })
@@ -1225,18 +1233,26 @@ pub(super) async fn get(
     let body_limit = body_limit_param(params)?;
 
     // The store is read and closed before any await: the server leg is
-    // seconds of network, and the connection is not `Sync`.
+    // seconds of network, and the connection is not `Sync`; on a blocking
+    // thread, since a busy read pool makes the borrow wait. The paths are
+    // resolved here, where a test's data-root override is, as
+    // [`list_off_thread`] resolves its own.
     let (row, mut shown, missing) = {
-        let store = read_store(&crate::config::store_path(&name))
-            .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
-        let row = address(params, &store, &name)?;
+        let (params, name) = (params.clone(), name.clone());
+        let path = crate::config::store_path(&name);
         let blobs = BlobStore::new(crate::config::blobs_dir(&name));
-        let shown = crate::read_cmd::shown_message(&store, &blobs, &name, &row);
-        // A body just read is a blob that is there: only a row that showed
-        // none can be one the retention sweep evicted, so only that one
-        // reads its blob a second time to tell.
-        let missing = wants_body && shown.body.is_none() && read::body_is_missing(&blobs, &row);
-        (row, shown, missing)
+        super::read_off_thread("message.get", move || {
+            let store = read_store(&path)
+                .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
+            let row = address(&params, &store, &name)?;
+            let shown = crate::read_cmd::shown_message(&store, &blobs, &name, &row);
+            // A body just read is a blob that is there: only a row that
+            // showed none can be one the retention sweep evicted, so only
+            // that one reads its blob a second time to tell.
+            let missing = wants_body && shown.body.is_none() && read::body_is_missing(&blobs, &row);
+            Ok((row, shown, missing))
+        })
+        .await?
     };
     if missing {
         use super::message_body::Recovered;
@@ -1801,7 +1817,11 @@ impl Method for MessageInviteMethod {
         Box::pin(async move {
             let accounts = self.config.accounts();
             let folded = self.spec.name == "message.invite";
-            let mut answer = invite(&params, &accounts, folded).map_err(DomainError::from)?;
+            let reads = Arc::clone(&accounts);
+            let mut answer =
+                super::read_off_thread(self.spec.name, move || invite(&params, &reads, folded))
+                    .await
+                    .map_err(DomainError::from)?;
             if folded {
                 server_event(&mut answer, &accounts).await;
             }
@@ -4898,6 +4918,65 @@ mod tests {
             assert_eq!(drained.unwrap().completed, 1);
             assert_eq!(*log.lock().unwrap(), ["drain set_flagged", "caller move"]);
             assert!(daemon.ops().is_empty());
+        }
+    }
+
+    /// Each store read of a message waits for a busy read pool on the
+    /// blocking pool: the runtime's one thread stays free for the task beside
+    /// it, and the read answers the pool's error once its wait ran out.
+    #[test]
+    fn a_message_read_waits_for_a_busy_pool_off_the_runtime_thread() {
+        use super::super::pooled;
+        let row = json!({"account": "alice", "row_id": 1});
+        let reads = [
+            ("message.get", row.clone()),
+            (
+                mp_protocol::attachment::METHOD_MESSAGE_ATTACHMENTS,
+                row.clone(),
+            ),
+            ("message.thread", row.clone()),
+            (mp_protocol::rendition::METHOD_MESSAGE_HTML, row.clone()),
+            (
+                "message.search",
+                json!({"account": "alice", "query": "Receipt"}),
+            ),
+            ("message.invite", row),
+        ];
+        for (name, params) in reads {
+            let (ran, answer) = pooled::while_busy(|| async move {
+                let config = pooled::config(vec![AccountConfig {
+                    name: "alice".to_string(),
+                    ..Default::default()
+                }]);
+                let spec = MethodSpec::new(name, MethodKind::Query, 1);
+                let method: Box<dyn Method> = if name == "message.invite" {
+                    Box::new(MessageInviteMethod { spec, config })
+                } else {
+                    let (fetcher, _) = super::super::super::server_copies::tests::counting(b"raw");
+                    let copies = Arc::new(ServerCopies::new(fetcher));
+                    let announce: super::super::message_body::Announce = Arc::new(|_, _| {});
+                    let bodies = Arc::new(super::super::message_body::BodyFetches::new(
+                        Arc::clone(&copies),
+                        announce,
+                    ));
+                    Box::new(MessageReadMethod {
+                        spec,
+                        config,
+                        copies,
+                        bodies,
+                    })
+                };
+                method
+                    .call(&pooled::ctx(), params, CancelToken::new())
+                    .await
+                    .map(|_| ())
+            });
+            assert!(ran, "{name} held the runtime's thread while it waited");
+            assert_eq!(
+                answer.map_err(|e| e.code()),
+                Err(-32603),
+                "{name} on a busy pool"
+            );
         }
     }
 }
