@@ -41,7 +41,6 @@ use std::sync::Arc;
 use insta::assert_snapshot;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
-#[cfg(test)]
 use ratatui::style::Color;
 use ratatui::style::Modifier;
 use ratatui::Terminal;
@@ -81,12 +80,18 @@ pub fn pin_theme() {
 /// Render `app` through [`super::view`] on a `TestBackend` and return the
 /// snapshot body: the text rows, then the meaning-carrying style runs.
 pub fn frame_snapshot(app: &mut App, width: u16, height: u16) -> String {
-    let buffer = render_buffer(app, width, height);
+    buffer_snapshot(&render_buffer(app, width, height))
+}
+
+/// The snapshot body of an already rendered `buffer`, as [`frame_snapshot`]
+/// prints it.
+fn buffer_snapshot(buffer: &Buffer) -> String {
+    let (width, height) = (buffer.area().width, buffer.area().height);
     format!(
         "== text {width}x{height} (trailing spaces trimmed) ==\n{}\n\
          == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==\n{}",
-        text_rows(&buffer),
-        style_runs(&buffer)
+        text_rows(buffer),
+        style_runs(buffer)
     )
 }
 
@@ -169,6 +174,21 @@ pub fn cell_tags(style: ratatui::style::Style) -> String {
 
 /// Per-row runs of equal style tags, skipping untagged stretches.
 pub fn style_runs(buffer: &Buffer) -> String {
+    tag_runs(buffer, |x, y| {
+        let cell = &buffer[(x, y)];
+        // `Cell` exposes fg/bg/modifiers separately; rebuild the style so
+        // the tagging works off one value.
+        let style = ratatui::style::Style::default()
+            .fg(cell.fg)
+            .bg(cell.bg)
+            .add_modifier(cell.modifier);
+        cell_tags(style)
+    })
+}
+
+/// Per-row runs of equal tags as `tag(x, y)` names each cell, skipping the
+/// cells it names with an empty string and the rows with no run left.
+fn tag_runs(buffer: &Buffer, tag: impl Fn(u16, u16) -> String) -> String {
     let area = *buffer.area();
     let mut out: Vec<String> = Vec::new();
 
@@ -177,14 +197,7 @@ pub fn style_runs(buffer: &Buffer) -> String {
         let mut current: Option<(String, u16)> = None;
 
         for x in 0..area.width {
-            let cell = &buffer[(x, y)];
-            // `Cell` exposes fg/bg/modifiers separately; rebuild the style so
-            // the tagging works off one value.
-            let style = ratatui::style::Style::default()
-                .fg(cell.fg)
-                .bg(cell.bg)
-                .add_modifier(cell.modifier);
-            let tags = cell_tags(style);
+            let tags = tag(x, y);
             match &current {
                 Some((open, _)) if *open == tags => {}
                 Some((open, start)) => {
@@ -208,6 +221,160 @@ pub fn style_runs(buffer: &Buffer) -> String {
     }
 
     out.join("\n")
+}
+
+/// [`frame_snapshot`] plus a third section, the [`chrome_runs`]: the frames
+/// the cards redesign (PERSO-429) is judged at, where the colour of a frame
+/// and of its title is what changes.
+pub fn cards_frame_snapshot(app: &mut App, width: u16, height: u16) -> String {
+    let buffer = render_buffer(app, width, height);
+    format!(
+        "{}\n\
+         == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==\n{}",
+        buffer_snapshot(&buffer),
+        chrome_runs(&buffer)
+    )
+}
+
+/// Whether `symbol` is a box-drawing glyph (U+2500 to U+257F).
+fn is_box(symbol: &str) -> bool {
+    let mut chars = symbol.chars();
+    matches!((chars.next(), chars.next()), (Some(c), None) if ('\u{2500}'..='\u{257f}').contains(&c))
+}
+
+/// Whether a box glyph has an arm reaching to its right, so a title can
+/// follow it on the same edge (`╭`, `╰`, `─`, `├`, ...).
+fn reaches_right(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "─" | "━"
+            | "═"
+            | "╌"
+            | "┄"
+            | "╭"
+            | "╰"
+            | "┌"
+            | "└"
+            | "┏"
+            | "┗"
+            | "╔"
+            | "╚"
+            | "├"
+            | "┬"
+            | "┴"
+            | "┼"
+            | "╠"
+            | "╦"
+            | "╩"
+            | "╬"
+    )
+}
+
+/// Whether a box glyph has an arm reaching to its left, so a title can end
+/// at it on the same edge (`─`, `╮`, `╯`, `┤`, ...).
+fn reaches_left(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "─" | "━"
+            | "═"
+            | "╌"
+            | "┄"
+            | "╮"
+            | "╯"
+            | "┐"
+            | "┘"
+            | "┓"
+            | "┛"
+            | "╗"
+            | "╝"
+            | "┤"
+            | "┬"
+            | "┴"
+            | "┼"
+            | "╣"
+            | "╦"
+            | "╩"
+            | "╬"
+    )
+}
+
+/// The theme slot a colour is, by name, or its own spelling when no slot is.
+///
+/// Slots are tried in a fixed order and the first that matches names the
+/// colour, the chrome slots first: in the default palette `border` is also
+/// `text_faint`, `border_focused` also `unread` and `info`, and `selection`
+/// also `unread_count` and `code`, and a frame cell is read as the chrome
+/// colour it is drawn with.
+fn slot_name(color: Color) -> String {
+    let t = theme::active();
+    let slots = [
+        ("border", t.border),
+        ("border_focused", t.border_focused),
+        ("panel_bg", t.panel_bg),
+        ("bg", t.bg),
+        ("surface", t.surface),
+        ("text", t.text),
+        ("text_muted", t.text_muted),
+        ("text_faint", t.text_faint),
+        ("selection", t.selection),
+        ("unread", t.unread),
+        ("unread_count", t.unread_count),
+        ("accent", t.accent),
+        ("accent_alt", t.accent_alt),
+        ("heading", t.heading),
+        ("emphasis", t.emphasis),
+        ("code", t.code),
+        ("success", t.success),
+        ("warning", t.warning),
+        ("error", t.error),
+        ("info", t.info),
+    ];
+    if let Some((name, _)) = slots.iter().find(|(_, slot)| *slot == color) {
+        return (*name).to_string();
+    }
+    match color {
+        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Color::Indexed(i) => format!("idx{i}"),
+        other => format!("{other:?}").to_lowercase(),
+    }
+}
+
+/// Per-row runs of the fg and bg of the border and title cells, each colour
+/// named by its theme slot ([`slot_name`]); a reset colour prints nothing,
+/// and a chrome cell with both reset prints `default`.
+///
+/// A border cell is a box-drawing glyph. A title cell is any cell between
+/// a box glyph reaching right and the next box glyph reaching left on the
+/// same row, which is where a frame's top or bottom edge carries its title;
+/// the text between two vertical bars is content and is not recorded.
+/// Box glyphs inside content (a calendar gridline, a quote bar, a
+/// conversation branch) are recorded too, which is what they look like.
+pub fn chrome_runs(buffer: &Buffer) -> String {
+    let width = buffer.area().width;
+    tag_runs(buffer, |x, y| {
+        let symbol = |x: u16| buffer[(x, y)].symbol();
+        let chrome = is_box(symbol(x))
+            || ((0..x).rev().find(|&l| is_box(symbol(l))))
+                .is_some_and(|l| reaches_right(symbol(l)))
+                && ((x + 1..width).find(|&r| is_box(symbol(r))))
+                    .is_some_and(|r| reaches_left(symbol(r)));
+        if !chrome {
+            return String::new();
+        }
+        let cell = &buffer[(x, y)];
+        let mut tags = Vec::new();
+        if cell.fg != Color::Reset {
+            tags.push(format!("fg:{}", slot_name(cell.fg)));
+        }
+        if cell.bg != Color::Reset {
+            tags.push(format!("bg:{}", slot_name(cell.bg)));
+        }
+        if tags.is_empty() {
+            "default".to_string()
+        } else {
+            tags.join("+")
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1296,6 +1463,204 @@ pub fn golden_compose_wizard_with_body() {
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
+// ---------------------------------------------------------------------------
+// Cards sizes (PERSO-429)
+// ---------------------------------------------------------------------------
+//
+// The screens the cards redesign is judged at, at the two sizes its figures
+// are drawn at, with the chrome runs on top of the style runs: today's look,
+// pinned before the redesign changes it, so each of its steps is a snapshot
+// diff.
+
+/// The wide size of the cards figures, width by height.
+pub const CARDS_WIDE: (u16, u16) = (160, 44);
+/// The narrow size of the cards figures, width by height.
+pub const CARDS_NARROW: (u16, u16) = (80, 24);
+
+/// The mail view with the reader focused: the default fixture with the
+/// keyboard on the body instead of the list, so the focused frame moves.
+pub fn mail_view_reader_focus_app() -> App {
+    let mut app = mail_fixture();
+    app.focus = crate::app::Focus::Preview;
+    app
+}
+
+/// The Inbox as conversations (#0142): the invite alone on top, the
+/// Statusbericht conversation open on its three members (one of them the
+/// user's own reply from Sent), the newsletter conversation closed, and two
+/// lone rows. The cursor on the first member.
+pub fn conversation_app() -> App {
+    use crate::app::{ConvHeader, ConvRole};
+    let mut app = mail_fixture();
+    app.list_modes.grouped_by_default = true;
+    let base = (*app.emails).clone();
+    let thread = "<kw31@example.com>";
+    let header = |mut e: EmailEntry, thread: &str, count: u64, expanded: bool| {
+        e.conv = Some(ConvRole::Header(ConvHeader {
+            thread_id: thread.to_string(),
+            count,
+            participants: vec!["Anna Weber".into(), "Sylvain".into()],
+            member_ids: e.msg.into_iter().collect(),
+            latest_read: e.read,
+            date_display: e.date_display.clone(),
+            date_sort: e.date_sort.clone(),
+            expanded,
+            ..Default::default()
+        }));
+        e
+    };
+    let member = |row: i64, from: &str, date: &str, mailbox: &str, own: bool| {
+        let mut e = email(
+            row,
+            from,
+            "Re: Statusbericht KW31",
+            date,
+            true,
+            false,
+            false,
+        );
+        e.conv = Some(ConvRole::Member {
+            thread_id: thread.to_string(),
+            mailbox: mailbox.to_string(),
+            own,
+        });
+        e
+    };
+    app.emails = Arc::new(vec![
+        base[0].clone(),
+        header(base[1].clone(), thread, 3, true),
+        member(
+            21,
+            "Anna Weber <anna.weber@example.com>",
+            "2026-07-27",
+            "inbox",
+            false,
+        ),
+        member(
+            22,
+            "Sylvain <sylvain@example.org>",
+            "2026-07-26",
+            "sent",
+            true,
+        ),
+        member(
+            23,
+            "Anna Weber <anna.weber@example.com>",
+            "2026-07-25",
+            "inbox",
+            false,
+        ),
+        base[2].clone(),
+        header(base[3].clone(), "<news@example.edu>", 2, false),
+        base[4].clone(),
+    ]);
+    app.email_cache = vec![Some(Arc::clone(&app.emails)), None, None, None];
+    app.rebuild_visible();
+    app.list_index = 2;
+    app.prime_preview_body(BODY_ROW_2);
+    app
+}
+
+/// The calendar week grid of the frozen calendar, cursor on the first event.
+pub fn calendar_week_app() -> App {
+    let mut app = calendar_fixture();
+    app.calendar_view.layout = CalendarLayout::Week;
+    app.recompute_calendar_entries(None);
+    app
+}
+
+#[test]
+pub fn golden_cards_mail_list_focus_160x44() {
+    let (w, h) = CARDS_WIDE;
+    assert_snapshot!(cards_frame_snapshot(&mut mail_fixture(), w, h));
+}
+
+#[test]
+pub fn golden_cards_mail_list_focus_80x24() {
+    let (w, h) = CARDS_NARROW;
+    assert_snapshot!(cards_frame_snapshot(&mut mail_fixture(), w, h));
+}
+
+#[test]
+pub fn golden_cards_mail_reader_focus_160x44() {
+    let (w, h) = CARDS_WIDE;
+    assert_snapshot!(cards_frame_snapshot(
+        &mut mail_view_reader_focus_app(),
+        w,
+        h
+    ));
+}
+
+#[test]
+pub fn golden_cards_mail_reader_focus_80x24() {
+    let (w, h) = CARDS_NARROW;
+    assert_snapshot!(cards_frame_snapshot(
+        &mut mail_view_reader_focus_app(),
+        w,
+        h
+    ));
+}
+
+#[test]
+pub fn golden_cards_conversation_160x44() {
+    let (w, h) = CARDS_WIDE;
+    assert_snapshot!(cards_frame_snapshot(&mut conversation_app(), w, h));
+}
+
+#[test]
+pub fn golden_cards_conversation_80x24() {
+    let (w, h) = CARDS_NARROW;
+    assert_snapshot!(cards_frame_snapshot(&mut conversation_app(), w, h));
+}
+
+#[test]
+pub fn golden_cards_calendar_week_160x44() {
+    let (w, h) = CARDS_WIDE;
+    assert_snapshot!(cards_frame_snapshot(&mut calendar_week_app(), w, h));
+}
+
+#[test]
+pub fn golden_cards_calendar_week_80x24() {
+    let (w, h) = CARDS_NARROW;
+    assert_snapshot!(cards_frame_snapshot(&mut calendar_week_app(), w, h));
+}
+
+#[test]
+pub fn golden_cards_command_palette_160x44() {
+    let (w, h) = CARDS_WIDE;
+    assert_snapshot!(cards_frame_snapshot(&mut command_palette_app(), w, h));
+}
+
+#[test]
+pub fn golden_cards_command_palette_80x24() {
+    let (w, h) = CARDS_NARROW;
+    assert_snapshot!(cards_frame_snapshot(&mut command_palette_app(), w, h));
+}
+
+#[test]
+pub fn golden_cards_contacts_160x44() {
+    let (w, h) = CARDS_WIDE;
+    assert_snapshot!(cards_frame_snapshot(&mut contacts_fixture(), w, h));
+}
+
+#[test]
+pub fn golden_cards_contacts_80x24() {
+    let (w, h) = CARDS_NARROW;
+    assert_snapshot!(cards_frame_snapshot(&mut contacts_fixture(), w, h));
+}
+
+#[test]
+pub fn golden_cards_help_160x44() {
+    let (w, h) = CARDS_WIDE;
+    assert_snapshot!(cards_frame_snapshot(&mut help_overlay_app(), w, h));
+}
+
+#[test]
+pub fn golden_cards_help_80x24() {
+    let (w, h) = CARDS_NARROW;
+    assert_snapshot!(cards_frame_snapshot(&mut help_overlay_app(), w, h));
+}
+
 /// The oracle is only worth anything if it is reproducible: two renders of the
 /// same fixture must be byte-identical. This catches a `now()` or a hash-order
 /// dependency creeping into a renderer without waiting for a snapshot review
@@ -1346,5 +1711,53 @@ pub fn legend_tags_the_states_it_claims_to() {
     assert_eq!(
         cell_tags(ratatui::style::Style::default().fg(Color::Rgb(1, 2, 3))),
         ""
+    );
+}
+
+/// Guards the chrome legend on a buffer built by hand. Row 0 is a pane top
+/// with a title: its box glyphs and every title cell between the corner and
+/// the rule are chrome, the title text in its own colour, the space after the
+/// last box glyph is not. Row 1 is a body line: the text between two
+/// vertical bars is content, a colour no slot names prints as hex, and a reset
+/// background prints nothing. The border colour is also `text_faint`'s and the
+/// focused one also `unread`'s and `info`'s: the chrome slot names them.
+#[test]
+pub fn chrome_runs_name_border_and_title_colours_by_slot() {
+    use ratatui::layout::Rect;
+    use ratatui::style::Style;
+
+    pin_theme();
+    let theme = theme::active();
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 2));
+    let frame = Style::default().fg(theme.border).bg(theme.panel_bg);
+    let title = Style::default().fg(theme.text).bg(theme.panel_bg);
+    for (x, symbol, style) in [
+        (0, "╭", frame),
+        (1, " ", frame),
+        (2, "A", title),
+        (3, "b", title),
+        (4, " ", frame),
+        (5, "─", frame),
+        (6, "╮", frame),
+        (7, " ", frame),
+    ] {
+        buffer[(x, 0)].set_symbol(symbol).set_style(style);
+    }
+    let bar = Style::default().fg(theme.border_focused);
+    let text = Style::default().fg(theme.text);
+    for (x, symbol, style) in [
+        (0, "│", bar),
+        (1, "a", text),
+        (2, "b", text),
+        (3, "│", bar),
+        (4, "─", Style::default().fg(Color::Rgb(1, 2, 3))),
+    ] {
+        buffer[(x, 1)].set_symbol(symbol).set_style(style);
+    }
+
+    assert_eq!(
+        chrome_runs(&buffer),
+        "00 |fg:border+bg:panel_bg@0..2 fg:text+bg:panel_bg@2..4 fg:border+bg:panel_bg@4..7\n\
+         01 |fg:border_focused@0..1 fg:border_focused@3..4 fg:#010203@4..5"
     );
 }

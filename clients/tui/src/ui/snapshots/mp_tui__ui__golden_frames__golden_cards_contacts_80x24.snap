@@ -1,0 +1,58 @@
+---
+source: clients/tui/src/ui/golden_frames.rs
+expression: "cards_frame_snapshot(&mut contacts_fixture(), w, h)"
+---
+== text 80x24 (trailing spaces trimmed) ==
+00 |╭──────────────────────────────────────────────────────────────────────────────╮
+01 |│╭ Contacts (3) ───────────╮╭ Details ────────────────────────────────────────╮│
+02 |││/ type / to search       ││Planung Müller                                   ││
+03 |││Planung Müller <planun…  ││                                                 ││
+04 |││Anna Weber <anna.weber…  ││Email        planung@example.org                 ││
+05 |││Buchhaltung <buchhaltu…  ││Interactions sent-to 12, cc 3, received 20       ││
+06 |││                         ││First seen   2026-01-04                          ││
+07 |││                         ││Last seen    2026-07-28                          ││
+08 |││                         ││                                                 ││
+09 |││                         ││Enter compose · v vCard · r refresh              ││
+10 |││                         ││                                                 ││
+11 |││                         ││                                                 ││
+12 |││                         ││                                                 ││
+13 |││                         ││                                                 ││
+14 |││                         ││                                                 ││
+15 |││                         ││                                                 ││
+16 |││                         ││                                                 ││
+17 |││                         ││                                                 ││
+18 |││                         ││                                                 ││
+19 |││                         ││                                                 ││
+20 |││                         ││                                                 ││
+21 |│╰─────────────────────────╯╰─────────────────────────────────────────────────╯│
+22 |│  CONTACTS   j/k Navigate contacts  / Fuzzy search …              Space Views │
+23 |╰──────────────────────────────────────────────────────────────────────────────╯
+== style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
+02 |bold@29..43
+03 |bg:surface+fg:selection+bold@2..27
+22 |bold@2..12 bold@14..17 bold@37..38 bold@67..72
+== chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
+00 |fg:border+bg:bg@0..80
+01 |fg:border+bg:bg@0..80
+02 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+03 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+04 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+05 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+06 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+07 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+08 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+09 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+10 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+11 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+12 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+13 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+14 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+15 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+16 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+17 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+18 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+19 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+20 |fg:border+bg:bg@0..2 fg:border+bg:bg@27..29 fg:border+bg:bg@78..80
+21 |fg:border+bg:bg@0..80
+22 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
+23 |fg:border+bg:bg@0..80
