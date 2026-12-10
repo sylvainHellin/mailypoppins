@@ -25,45 +25,21 @@ mod util;
 mod website_screenshot;
 mod widgets;
 
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Style};
-use ratatui::widgets::{Block, BorderType, Borders};
+use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::style::Style;
+use ratatui::widgets::Block;
 use ratatui::Frame;
 
 use super::app::{App, Overlay, View};
 use super::theme::{self, Theme};
 
-/// Whether `theme` gets the outer frame around the whole TUI.
-///
-/// A theme that paints its own background would otherwise run straight into
-/// the terminal's, with no edge between the two designs; the frame is that
-/// edge. The `terminal` theme paints none (`bg` is `Color::Reset`), so there
-/// is no seam to mark and the frame would cost two columns and two rows for
-/// nothing.
-pub(crate) fn has_outer_frame(theme: &Theme) -> bool {
-    theme.bg != Color::Reset
-}
-
-/// Draw the outer frame for `theme` over `area` and return the area left
-/// inside it, where everything else lays out: panes, hint bar, overlays.
-///
-/// The frame is a rounded border like every pane's, in the theme's unfocused
-/// border colour, on the theme's ground; it carries no title. A theme without
-/// a frame ([`has_outer_frame`]) gets `area` back untouched and nothing drawn.
-/// The decision is read every frame, so the frame follows the active theme
-/// without a flag of its own.
-fn render_outer_frame(frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
-    if !has_outer_frame(theme) {
-        return area;
-    }
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.border))
-        .style(Style::default().bg(theme.bg));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    inner
+/// Paint the whole terminal in the theme's ground: the canvas the cards
+/// are drawn on, inside them and in the gaps between them (PERSO-429). The
+/// `terminal` theme's ground is `Color::Reset`, so it paints nothing and the
+/// terminal's own background shows through.
+fn paint_canvas(frame: &mut Frame, theme: &Theme) {
+    let area = frame.area();
+    frame.render_widget(Block::default().style(Style::default().bg(theme.bg)), area);
 }
 
 /// The stacked regions of the herdr-style left column.
@@ -80,14 +56,15 @@ const SIDEBAR_MIN_MAILBOX_ROWS: u16 = 3;
 
 /// Height of the mailbox sidebar, and of the headers pane sized from it.
 ///
-/// The sidebar wants a row per mailbox plus its borders, `spare` blank rows
+/// The sidebar wants a row per mailbox plus its frame and padding, `spare` blank rows
 /// and the alert block (a rejected login or a failed sync), but it is capped at a third of `available` so
 /// that an account with many folders does not squeeze the email list below it
 /// to a handful of rows. The sidebar scrolls to keep the open mailbox on
 /// screen (#0141), so the cap hides nothing for good; the floor keeps a few
 /// mailbox rows above the failure block on a short terminal.
 fn sidebar_height(app: &App, available: u16, spare: u16) -> u16 {
-    let fixed = 2 + sidebar::alert_rows(app);
+    // Two frame rows and two padding rows.
+    let fixed = 4 + sidebar::alert_rows(app);
     let wanted = app.mailboxes.len() as u16 + spare + fixed;
     let cap = (available / 3).max(fixed + SIDEBAR_MIN_MAILBOX_ROWS);
     wanted.min(cap)
@@ -99,12 +76,14 @@ fn sidebar_height(app: &App, available: u16, spare: u16) -> u16 {
 fn split_left_column(app: &App, area: ratatui::layout::Rect, sidebar_height: u16) -> LeftColumn {
     let mut constraints = vec![Constraint::Length(sidebar_height), Constraint::Min(0)];
     if app.show_activity_log {
-        constraints.push(Constraint::Length(6));
+        // Four lines of log inside the card's frame and padding.
+        constraints.push(Constraint::Length(8));
     }
 
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints(constraints)
+        .spacing(1)
         .split(area);
 
     LeftColumn {
@@ -139,13 +118,12 @@ pub fn prepare(app: &mut App) {
 /// Render the entire UI from the current app state. It reads nothing from
 /// the daemon: [`prepare`] is the step before it that does.
 pub fn view(app: &mut App, frame: &mut Frame) {
-    // The outer frame (painted themes only) is drawn first, and from here on
-    // `area` is its inside: no pane, popup or overlay dim ever touches it.
-    // The width tiers below stay keyed on `app.terminal_width`, the
-    // terminal's own size, so a classic 80-column terminal keeps the full
-    // split with 78 columns inside the frame, and the key handler's own
-    // narrow-tier check (`terminal_width < 80`) agrees with the layout.
-    let area = render_outer_frame(frame, frame.area(), theme::active());
+    // The canvas goes down first; the cards draw no ground of their own.
+    // The width tiers below stay keyed on `app.terminal_width`, which is
+    // the frame's width, so the key handler's own narrow-tier check
+    // (`terminal_width < 80`) agrees with the layout.
+    paint_canvas(frame, theme::active());
+    let area = frame.area();
 
     // Bottom row: the herdr-style mode/hint bar (#0032), one line without a
     // box, so every row above it is a pane's. The former status bar is gone:
@@ -182,13 +160,14 @@ pub fn view(app: &mut App, frame: &mut Frame) {
         let columns = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
+            .spacing(1)
             .split(main_area);
 
         let left_col = columns[0];
         let right_col = columns[1];
 
         if app.view == View::Mail {
-            // Two border rows, one per mailbox, one spare, plus whatever the
+            // Frame and padding rows, one per mailbox, one spare, plus whatever the
             // #0071 sync-failure block needs when there is a failure to show,
             // capped so the email list keeps most of the column.
             // The headers pane on the right is sized from the same number,
@@ -205,6 +184,7 @@ pub fn view(app: &mut App, frame: &mut Frame) {
             let right_panels = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([Constraint::Length(sidebar_height), Constraint::Min(0)])
+                .spacing(1)
                 .split(right_col);
             headers::render_headers(app, frame, right_panels[0]);
             preview::render_body(app, frame, right_panels[1]);
@@ -414,55 +394,17 @@ fn render_prefix_popup(app: &App, frame: &mut Frame, area: ratatui::layout::Rect
 
 #[cfg(test)]
 mod tests {
-    //! The outer frame (painted themes only): where it is drawn, what stays
-    //! inside it, and the small-terminal tiers it costs two columns of.
+    //! The canvas the cards are drawn on, the gaps between them, and the
+    //! rows the layout gives the hint bar and each card.
 
     use ratatui::backend::TestBackend;
     use ratatui::buffer::{Buffer, Cell};
-    use ratatui::style::Modifier;
     use ratatui::Terminal;
 
     use super::golden_frames::{self as gf, render_buffer};
-    use super::{has_outer_frame, render_outer_frame};
+    use super::paint_canvas;
     use crate::app::App;
     use crate::theme::{self, Theme};
-
-    /// Every cell of the buffer's perimeter, paired with the glyph the frame
-    /// puts there.
-    fn perimeter(area: ratatui::layout::Rect) -> Vec<((u16, u16), &'static str)> {
-        let (right, bottom) = (area.width - 1, area.height - 1);
-        let mut cells = vec![
-            ((0, 0), "╭"),
-            ((right, 0), "╮"),
-            ((0, bottom), "╰"),
-            ((right, bottom), "╯"),
-        ];
-        for x in 1..right {
-            cells.push(((x, 0), "─"));
-            cells.push(((x, bottom), "─"));
-        }
-        for y in 1..bottom {
-            cells.push(((0, y), "│"));
-            cells.push(((right, y), "│"));
-        }
-        cells
-    }
-
-    /// Assert the perimeter of `buffer` is the outer frame, undimmed, in the
-    /// active theme's border colour on its ground.
-    fn assert_framed(buffer: &Buffer, what: &str) {
-        let theme = theme::active();
-        for ((x, y), glyph) in perimeter(*buffer.area()) {
-            let cell = &buffer[(x, y)];
-            assert_eq!(cell.symbol(), glyph, "{what}: frame glyph at ({x},{y})");
-            assert_eq!(cell.fg, theme.border, "{what}: frame colour at ({x},{y})");
-            assert_eq!(cell.bg, theme.bg, "{what}: frame ground at ({x},{y})");
-            assert!(
-                !cell.modifier.contains(Modifier::DIM),
-                "{what}: an overlay dimmed the frame at ({x},{y})"
-            );
-        }
-    }
 
     fn row_text(buffer: &Buffer, y: u16) -> String {
         (0..buffer.area().width)
@@ -470,25 +412,50 @@ mod tests {
             .collect()
     }
 
+    /// A painted theme grounds every cell in its `bg`; the terminal theme
+    /// paints nothing, so the terminal's own background shows.
     #[test]
-    fn only_the_terminal_theme_goes_without_a_frame() {
-        for name in theme::THEME_NAMES {
-            let theme = Theme::by_name(name).unwrap();
-            assert_eq!(has_outer_frame(&theme), *name != "terminal", "theme {name}");
+    fn the_canvas_is_the_themes_ground_and_the_terminal_theme_paints_none() {
+        for (theme, painted) in [(Theme::mailypoppins(), true), (Theme::terminal(), false)] {
+            let mut terminal = Terminal::new(TestBackend::new(20, 6)).unwrap();
+            terminal.draw(|frame| paint_canvas(frame, &theme)).unwrap();
+            let buffer = terminal.backend().buffer();
+            for y in 0..6 {
+                for x in 0..20 {
+                    if painted {
+                        assert_eq!(buffer[(x, y)].bg, theme.bg, "ground at ({x},{y})");
+                    } else {
+                        assert_eq!(buffer[(x, y)], Cell::default(), "nothing at ({x},{y})");
+                    }
+                }
+            }
         }
     }
 
+    /// The cards start at the terminal's edge, with no frame around the
+    /// whole screen, and stand one cell apart, the gap on the canvas.
     #[test]
-    fn a_painted_theme_draws_the_four_rounded_corners() {
+    fn the_cards_stand_one_cell_apart_on_the_canvas() {
         let mut app = gf::mail_fixture();
         let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
-        assert_framed(&buffer, "mail view");
-        // The panes moved inside: the sidebar's own corner and title now sit
-        // one cell in, and the last panes close one row above the hint bar.
-        assert_eq!(buffer[(1, 1)].symbol(), "╭");
-        assert!(row_text(&buffer, 1).contains(" Mail "));
-        assert_eq!(buffer[(1, gf::HEIGHT - 3)].symbol(), "╰");
-        assert_eq!(buffer[(gf::WIDTH - 2, gf::HEIGHT - 3)].symbol(), "╯");
+        let ground = theme::active().bg;
+        assert_eq!(buffer[(0, 0)].symbol(), "╭", "the sidebar card's corner");
+        assert!(row_text(&buffer, 0).contains(" Mail "));
+        let left_edge = (1..gf::WIDTH)
+            .find(|&x| buffer[(x, 0)].symbol() == "╮")
+            .expect("the sidebar card's right corner");
+        let gap = &buffer[(left_edge + 1, 0)];
+        assert_eq!(gap.symbol(), " ", "a gap column between the columns");
+        assert_eq!(gap.bg, ground, "the gap is canvas");
+        assert_eq!(buffer[(left_edge + 2, 0)].symbol(), "╭", "the headers card");
+        // Under the sidebar, a gap row, then the list card.
+        let bottom = (1..gf::HEIGHT)
+            .find(|&y| buffer[(0, y)].symbol() == "╰")
+            .expect("the sidebar card's bottom corner");
+        assert_eq!(buffer[(0, bottom + 1)].symbol(), " ", "a gap row");
+        assert_eq!(buffer[(0, bottom + 1)].bg, ground);
+        assert_eq!(buffer[(0, bottom + 2)].symbol(), "╭", "the list card");
+        assert_eq!(buffer[(gf::WIDTH - 1, gf::HEIGHT - 2)].symbol(), "╯");
     }
 
     type Fixture = fn() -> App;
@@ -504,27 +471,26 @@ mod tests {
     /// The golden size and one terminal of each width tier.
     const SIZES: [(u16, u16); 4] = [(gf::WIDTH, gf::HEIGHT), (80, 24), (79, 24), (39, 16)];
 
-    /// The hint bar is one line without a box, the last row inside the outer
-    /// frame, in every view and width tier (PERSO-361); a pane closes on the
-    /// row above it.
+    /// The hint bar is one line without a box, the last row of the screen,
+    /// in every view and width tier (PERSO-361); a card closes on the row
+    /// above it.
     #[test]
-    fn the_hint_bar_is_one_unboxed_line_at_the_bottom_of_the_frame() {
+    fn the_hint_bar_is_one_unboxed_line_at_the_bottom_of_the_screen() {
         for (width, height) in SIZES {
             for (name, fixture, badge) in VIEWS {
                 let what = format!("{name} at {width}x{height}");
                 let mut app = fixture();
                 let buffer = render_buffer(&mut app, width, height);
-                let bar = row_text(&buffer, height - 2);
+                let bar = row_text(&buffer, height - 1);
                 assert!(bar.contains(badge), "{what}: the badge: {bar}");
-                let inside: String = bar.chars().skip(1).take(usize::from(width) - 2).collect();
                 assert!(
-                    !inside.contains(['│', '─', '╭', '╮', '╰', '╯']),
+                    !bar.contains(['│', '─', '╭', '╮', '╰', '╯']),
                     "{what}: a box around the hints: {bar}"
                 );
                 assert_eq!(
-                    buffer[(1, height - 3)].symbol(),
+                    buffer[(0, height - 2)].symbol(),
                     "╰",
-                    "{what}: a pane closes right above the hint bar"
+                    "{what}: a card closes right above the hint bar"
                 );
             }
         }
@@ -547,7 +513,7 @@ mod tests {
     }
 
     /// The rows the View box and the hint bar's box held are the message
-    /// list's: with the activity log closed, the list pane runs from under
+    /// list's: with the activity log closed, the list card runs from under
     /// the sidebar down to the hint bar.
     #[test]
     fn the_message_list_runs_down_to_the_hint_bar() {
@@ -555,105 +521,46 @@ mod tests {
         app.show_activity_log = false;
         let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
         let top = (0..gf::HEIGHT)
-            .find(|&y| row_text(&buffer, y).starts_with("│╭ Inbox "))
-            .expect("the list pane's title row");
-        for y in top + 1..gf::HEIGHT - 3 {
-            assert_eq!(buffer[(1, y)].symbol(), "│", "row {y} is the list's");
+            .find(|&y| {
+                let row = row_text(&buffer, y);
+                row.starts_with('╭') && row.contains(" Inbox ")
+            })
+            .expect("the list card's title row");
+        for y in top + 1..gf::HEIGHT - 2 {
+            assert_eq!(buffer[(0, y)].symbol(), "│", "row {y} is the list's");
         }
-        assert_eq!(buffer[(1, gf::HEIGHT - 3)].symbol(), "╰");
+        assert_eq!(buffer[(0, gf::HEIGHT - 2)].symbol(), "╰");
     }
 
     /// The week grid's one-line Event strip, which stood beside the View
-    /// box, spans the frame under the grid.
+    /// box, spans the screen under the grid, one gap row below it.
     #[test]
-    fn the_week_grids_event_strip_spans_the_frame() {
+    fn the_week_grids_event_strip_spans_the_screen() {
         let mut app = gf::calendar_fixture();
         app.calendar_view.layout = crate::app::CalendarLayout::Week;
         app.recompute_calendar_entries(None);
         let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
-        let top = row_text(&buffer, gf::HEIGHT - 5);
-        assert!(top.starts_with("│╭ Event "), "the strip's title: {top}");
-        assert_eq!(buffer[(gf::WIDTH - 2, gf::HEIGHT - 5)].symbol(), "╮");
-        let line = row_text(&buffer, gf::HEIGHT - 4);
+        let top = row_text(&buffer, gf::HEIGHT - 4);
+        assert!(top.starts_with("╭ Event "), "the strip's title: {top}");
+        assert_eq!(buffer[(gf::WIDTH - 1, gf::HEIGHT - 4)].symbol(), "╮");
+        let line = row_text(&buffer, gf::HEIGHT - 3);
         assert!(line.contains("Enter for the card"), "{line}");
-        assert_eq!(buffer[(1, gf::HEIGHT - 6)].symbol(), "╰", "the grid closes");
+        assert_eq!(buffer[(0, gf::HEIGHT - 5)].symbol(), " ", "the gap row");
+        assert_eq!(buffer[(0, gf::HEIGHT - 6)].symbol(), "╰", "the grid closes");
     }
 
+    /// The width tiers stay keyed on the terminal's own width: an
+    /// 80-column terminal keeps the full split and 79 drops to the
+    /// sidebar-and-list tier.
     #[test]
-    fn the_terminal_theme_draws_no_frame_and_keeps_the_whole_area() {
-        let terminal_theme = Theme::terminal();
-        let backend = TestBackend::new(40, 12);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let mut inner = None;
-        terminal
-            .draw(|frame| {
-                inner = Some(render_outer_frame(frame, frame.area(), &terminal_theme));
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        assert_eq!(inner, Some(*buffer.area()), "no frame, no lost cells");
-        for ((x, y), _) in perimeter(*buffer.area()) {
-            assert_eq!(
-                buffer[(x, y)],
-                Cell::default(),
-                "nothing drawn at ({x},{y})"
-            );
-        }
-
-        // A painted theme, on the same area, gives up one cell on each side.
-        let painted = Theme::mailypoppins();
-        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
-        terminal
-            .draw(|frame| {
-                inner = Some(render_outer_frame(frame, frame.area(), &painted));
-            })
-            .unwrap();
-        assert_eq!(inner, Some(ratatui::layout::Rect::new(1, 1, 38, 10)));
-        assert_eq!(terminal.backend().buffer()[(0, 0)].symbol(), "╭");
-        assert_eq!(terminal.backend().buffer()[(39, 11)].symbol(), "╯");
-    }
-
-    #[test]
-    fn overlays_and_popups_stay_inside_the_frame() {
-        type Fixture = fn() -> App;
-        let fixtures: [(&str, Fixture); 6] = [
-            ("help", gf::help_overlay_app),
-            ("palette", gf::command_palette_app),
-            ("account picker", gf::account_picker_app),
-            ("signatures", gf::signatures_overlay_app),
-            ("search", gf::search_form_filled_app),
-            ("compose", gf::compose_wizard_with_body_app),
-        ];
-        // The full size and a cramped one, where a modal sized from the area
-        // would reach the edge if it were given the whole terminal.
-        for (width, height) in [(gf::WIDTH, gf::HEIGHT), (50, 14)] {
-            for (name, fixture) in fixtures {
-                let mut app = fixture();
-                let buffer = render_buffer(&mut app, width, height);
-                assert_framed(&buffer, &format!("{name} at {width}x{height}"));
-            }
-            // The which-key popup, which floats without a modal overlay.
-            let mut app = gf::mail_fixture();
-            app.pending_prefix = Some('g');
-            let buffer = render_buffer(&mut app, width, height);
-            assert_framed(&buffer, &format!("which-key at {width}x{height}"));
-        }
-    }
-
-    /// The width tiers stay keyed on the terminal's own width, so an
-    /// 80-column terminal keeps the full split inside the frame and 79 drops
-    /// to the sidebar-and-list tier, as before the frame.
-    #[test]
-    fn the_width_tiers_survive_the_two_framed_columns() {
+    fn the_width_tiers_hold_at_80_and_40_columns() {
         let mut app = gf::mail_fixture();
         let wide = render_buffer(&mut app, 80, 24);
-        assert_framed(&wide, "80x24");
         let wide_text: String = (0..24).map(|y| row_text(&wide, y)).collect();
         assert!(wide_text.contains(" Headers "), "80 columns: full split");
 
         let mut app = gf::mail_fixture();
         let medium = render_buffer(&mut app, 79, 24);
-        assert_framed(&medium, "79x24");
         let medium_text: String = (0..24).map(|y| row_text(&medium, y)).collect();
         assert!(
             !medium_text.contains(" Headers "),
@@ -663,7 +570,6 @@ mod tests {
 
         let mut app = gf::mail_fixture();
         let narrow = render_buffer(&mut app, 39, 16);
-        assert_framed(&narrow, "39x16");
         let narrow_text: String = (0..16).map(|y| row_text(&narrow, y)).collect();
         assert!(!narrow_text.contains(" Mail "), "39 columns: list alone");
         assert!(narrow_text.contains(" Inbox "), "39 columns: list kept");
@@ -671,11 +577,12 @@ mod tests {
 
     /// An account with many folders gets a sidebar of at most a third of the
     /// column, so the email list below it keeps the room (and the headers pane
-    /// beside it stays aligned); an account with few keeps its natural height.
+    /// beside it stays aligned); an account with few keeps its natural height,
+    /// a row per mailbox, a spare row, and the card's frame and padding.
     #[test]
     fn the_sidebar_is_capped_so_the_email_list_keeps_the_room() {
         let mut app = gf::mail_fixture();
-        let natural = app.mailboxes.len() as u16 + 3;
+        let natural = app.mailboxes.len() as u16 + 5;
         assert_eq!(super::sidebar_height(&app, 60, 1), natural);
 
         app.mailboxes = (0..12)
@@ -689,12 +596,12 @@ mod tests {
             .collect();
         app.mailbox_counts = vec![0; 12];
         assert_eq!(super::sidebar_height(&app, 30, 1), 10, "a third of 30");
-        assert_eq!(super::sidebar_height(&app, 90, 1), 15, "uncapped when tall");
-        assert_eq!(super::sidebar_height(&app, 9, 1), 5, "floor of 3 mailboxes");
+        assert_eq!(super::sidebar_height(&app, 90, 1), 17, "uncapped when tall");
+        assert_eq!(super::sidebar_height(&app, 9, 1), 7, "floor of 3 mailboxes");
     }
 
-    /// No terminal is too small to paint: down to a single cell the frame and
-    /// the layout inside it render without a panic, with and without a modal.
+    /// No terminal is too small to paint: down to a single cell the layout
+    /// renders without a panic, with and without a modal.
     #[test]
     fn tiny_terminals_render_without_panicking() {
         for width in 1..=8 {
@@ -705,10 +612,10 @@ mod tests {
                 let _ = render_buffer(&mut app, width, height);
             }
         }
-        // At three cells a side the frame is whole and the inside is one cell.
+        // At three cells a side the list card is whole above the hint bar.
         let mut app = gf::mail_fixture();
         let buffer = render_buffer(&mut app, 3, 3);
         assert_eq!(buffer[(0, 0)].symbol(), "╭");
-        assert_eq!(buffer[(2, 2)].symbol(), "╯");
+        assert_eq!(buffer[(2, 1)].symbol(), "╯");
     }
 }

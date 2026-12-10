@@ -3,52 +3,53 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│╭ Mail ─────────────────────────────────╮╭ Headers ──────────────────────────────────────────────────────────────────╮│
-02 |││> 󰅲 Inbox  5                           ││ From: Planung Muller <planung@example.org>                                ││
-03 |││  󰏫 Drafts  2                          ││ To: sylvain@example.org                                                   ││
-04 |││  󰑫 Sent 41                            ││ Subj: Einladung: Baustellenübergabe — 会 議  ✓                              ││
-05 |││  󰄼 Archive 128                        ││ Date: 2026-07-28  [inbox]                                                 ││
-06 |││                                       ││ Attach:  yes                                                             ││
-07 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-08 |│╭ Inbox ────────────────────────────────╮╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮│
-09 |││   DATE       SUBJECT                  ││Bauprojekt Ubergabe                                                        ││
-10 |││  2026-07-28 󰃭  Einladung:╭ Command palette ─────────────────────────────────────────╮10:30:00+02:00              ││
-11 |││   2026-07-27 Re: Statusberi│> █                                                       │                            ││
-12 |││  2026-07-26  Scan 2026-07│Quit                                                      │                            ││
-13 |││   2026-07-24 Wochenrückblic│Cycle focus forward                                       │                            ││
-14 |││   2026-07-21  Rechnung 202│Cycle focus backward                                      │ Exchange (no Graph in v1). ││
-15 |││                            │Toggle this help                                          │────────────────────────────╯│
-16 |││                            │Zoom / unzoom the focused pane                            │────────────────────────────╮│
-17 |││                            │Toggle activity log                                       │                            ││
-18 |││                            │Calendar reminders (snooze, dismiss, open)                │                            ││
-19 |││                            │Send current draft (approve + send)                       │                            ││
-20 |││                            │Notes for the agent (every account)                       │                            ││
-21 |││                            │Search all mail (sender, subject, body)                   │                            ││
-22 |││                            │New draft                                                 │                            ││
-23 |││                            │Manage signatures                                         │                            ││
-24 |││                            │Go to mailboxes (sidebar)                                 │                            ││
-25 |││                            │Go to message list                                        │                            ││
-26 |││                            │Go to reader (body)                                       │                            ││
-27 |││                            │Go to mailbox (fuzzy picker)                              │                            ││
-28 |││                            │type filter  ↑/↓ nav  Enter run  Esc cancel               │                            ││
-29 |││                            ╰──────────────────────────────────────────────────────────╯                            ││
-30 |││                                       ││                                                                           ││
-31 |│╰───────────────────────────────────────╯│                                                                           ││
-32 |│╭ Activity ─────────────────────────────╮│                                                                           ││
-33 |││  No activity yet                      ││                                                                           ││
-34 |││                                       ││                                                                           ││
-35 |││                                       ││                                                                           ││
-36 |││                                       ││                                                                           ││
-37 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-38 |│                                                                                                                      │
-39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+00 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+01 |│                                        │ │                                                                           │
+02 |│ > 󰅲 Inbox  5                           │ │  From: Planung Muller <planung@example.org>                               │
+03 |│   󰏫 Drafts  2                          │ │  To: sylvain@example.org                                                  │
+04 |│   󰑫 Sent 41                            │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
+05 |│   󰄼 Archive 128                        │ │  Date: 2026-07-28  [inbox]                                                │
+06 |│                                        │ │  Attach:  yes                                                            │
+07 |│                                        │ │                                                                           │
+08 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+09 |
+10 |╭  Inbox  ──────────────────╭ Command palette ─────────────────────────────────────────╮─────────────────────────────╮
+11 |│                             │> █                                                       │                             │
+12 |│    DATE       SUBJECT       │Quit                                                      │                             │
+13 |│   2026-07-28 󰃭  Einladung:│Cycle focus forward                                       │3T10:30:00+02:00             │
+14 |│    2026-07-27 Re: Statusberi│Cycle focus backward                                      │                             │
+15 |│   2026-07-26  Scan 2026-07│Toggle this help                                          │                             │
+16 |│    2026-07-24 Wochenrückblic│Zoom / unzoom the focused pane                            │                             │
+17 |│    2026-07-21  Rechnung 202│Toggle activity log                                       │to Exchange (no Graph in     │
+18 |│                             │Calendar reminders (snooze, dismiss, open)                │                             │
+19 |│                             │Send current draft (approve + send)                       │                             │
+20 |│                             │Notes for the agent (every account)                       │─────────────────────────────╯
+21 |│                             │Search all mail (sender, subject, body)                   │
+22 |│                             │New draft                                                 │─────────────────────────────╮
+23 |│                             │Manage signatures                                         │                             │
+24 |│                             │Go to mailboxes (sidebar)                                 │                             │
+25 |│                             │Go to message list                                        │                             │
+26 |│                             │Go to reader (body)                                       │                             │
+27 |│                             │Go to mailbox (fuzzy picker)                              │                             │
+28 |│                             │type filter  ↑/↓ nav  Enter run  Esc cancel               │                             │
+29 |╰─────────────────────────────╰──────────────────────────────────────────────────────────╯                             │
+30 |                                           │ Grüße                                                                     │
+31 |╭ Activity ──────────────────────────────╮ │                                                                           │
+32 |│                                        │ │                                                                           │
+33 |│   No activity yet                      │ │                                                                           │
+34 |│                                        │ │                                                                           │
+35 |│                                        │ │                                                                           │
+36 |│                                        │ │                                                                           │
+37 |│                                        │ │                                                                           │
+38 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+39 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@43..50
-03 |bold@43..48
-04 |bold@43..50
-05 |bold@43..50
-06 |bold@43..52
-09 |bold@43..62
-10 |bg:surface+fg:selection+bold@2..30
-12 |bold@2..30 bg:surface@31..35
+02 |bold@45..52
+03 |bold@45..50
+04 |bold@45..52
+05 |bold@45..52
+06 |bold@45..54
+10 |bold@3..10
+12 |bg:surface@31..35
+13 |bg:surface+fg:selection+bold@2..30
+15 |bold@2..30

@@ -3,52 +3,53 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│╭ Mail ─────────────────────────────────╮╭ Headers ──────────────────────────────────────────────────────────────────╮│
-02 |││> 󰅲 Inbox  5                           ││ From: Anna Weber <anna.weber@example.com>                                 ││
-03 |││  󰏫 Drafts  2                          ││ To: sylvain@example.org                                                   ││
-04 |││  󰑫 Sent 41                            ││ Subj: Re: Statusbericht KW31                                              ││
-05 |││  󰄼 Archive 128                        ││ Date: 2026-07-27  [inbox]                                                 ││
-06 |││                                       ││                                                                           ││
-07 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-08 |│╭ Inbox ────────────────────────────────╮╭ Body ─────────────────────────────────────────────────────────────────────╮│
-09 |││      DATE       SUBJECT               ││Danke, sieht gut aus.                                                      ││
-10 |││󰄴    2026-07-28 󰃭  Einladung: Baust… ││                                                                           ││
-11 |││󰄱     2026-07-27 Re: Statusbericht KW… ││Ein Punkt bleibt offen: der export-Schritt.                                ││
-12 |││󰄴    2026-07-26  Scan 2026-07-26 (3… ││                                                                           ││
-13 |││󰄱     2026-07-24 Wochenrückblick: seh… ││                                                                           ││
-14 |││󰄱     2026-07-21  Rechnung 2026-0714  ││                                                                           ││
-15 |││                                       ││                                                                           ││
-16 |││                                       ││                                                                           ││
-17 |││                                       ││                                                                           ││
-18 |││                                       ││                                                                           ││
-19 |││                                       ││                                                                           ││
-20 |││                                       ││                                                                           ││
-21 |││                                       ││                                                                           ││
-22 |││                                       ││                                                                           ││
-23 |││                                       ││                                                                           ││
-24 |││                                       ││                                                                           ││
-25 |││                                       ││                                                                           ││
-26 |││                                       ││                                                                           ││
-27 |││                                       ││                                                                           ││
-28 |││                                       ││                                                                           ││
-29 |││                                       ││                                                                           ││
-30 |││                                       ││                                                                           ││
-31 |│╰───────────────────────────────────────╯│                                                                           ││
-32 |│╭ Activity ─────────────────────────────╮│                                                                           ││
-33 |││  No activity yet                      ││                                                                           ││
-34 |││                                       ││                                                                           ││
-35 |││                                       ││                                                                           ││
-36 |││                                       ││                                                                           ││
-37 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-38 |│  2 SELECTED   j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive …        Space Views │
-39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+00 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+01 |│                                        │ │                                                                           │
+02 |│ > 󰅲 Inbox  5                           │ │  From: Anna Weber <anna.weber@example.com>                                │
+03 |│   󰏫 Drafts  2                          │ │  To: sylvain@example.org                                                  │
+04 |│   󰑫 Sent 41                            │ │  Subj: Re: Statusbericht KW31                                             │
+05 |│   󰄼 Archive 128                        │ │  Date: 2026-07-27  [inbox]                                                │
+06 |│                                        │ │                                                                           │
+07 |│                                        │ │                                                                           │
+08 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+09 |
+10 |╭  Inbox  ─────────────────────────────╮ ╭ Body ─────────────────────────────────────────────────────────────────────╮
+11 |│                                        │ │                                                                           │
+12 |│       DATE       SUBJECT               │ │ Danke, sieht gut aus.                                                     │
+13 |│ 󰄴    2026-07-28 󰃭  Einladung: Baus…  │ │                                                                           │
+14 |│ 󰄱     2026-07-27 Re: Statusbericht K…  │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
+15 |│ 󰄴    2026-07-26  Scan 2026-07-26 (…  │ │                                                                           │
+16 |│ 󰄱     2026-07-24 Wochenrückblick: se…  │ │                                                                           │
+17 |│ 󰄱     2026-07-21  Rechnung 2026-0714  │ │                                                                           │
+18 |│                                        │ │                                                                           │
+19 |│                                        │ │                                                                           │
+20 |│                                        │ │                                                                           │
+21 |│                                        │ │                                                                           │
+22 |│                                        │ │                                                                           │
+23 |│                                        │ │                                                                           │
+24 |│                                        │ │                                                                           │
+25 |│                                        │ │                                                                           │
+26 |│                                        │ │                                                                           │
+27 |│                                        │ │                                                                           │
+28 |│                                        │ │                                                                           │
+29 |╰────────────────────────────────────────╯ │                                                                           │
+30 |                                           │                                                                           │
+31 |╭ Activity ──────────────────────────────╮ │                                                                           │
+32 |│                                        │ │                                                                           │
+33 |│   No activity yet                      │ │                                                                           │
+34 |│                                        │ │                                                                           │
+35 |│                                        │ │                                                                           │
+36 |│                                        │ │                                                                           │
+37 |│                                        │ │                                                                           │
+38 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+39 |  2 SELECTED   j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply  a Archive …          Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@43..50
-03 |bold@43..48
-04 |bold@43..50
-05 |bold@43..50
-10 |fg:selection+bold@2..5 bold@5..6 fg:selection+bold@6..41
-11 |bg:surface+fg:selection+bold@2..41 bg:surface+fg:selection@71..77
-12 |fg:selection+bold@2..5 bold@5..6 fg:selection+bold@6..41
-38 |bold@2..14 bold@16..19 bold@30..31 bold@40..45 bold@57..62 bold@69..70 bold@79..80 bold@88..89 bold@107..112
+02 |bold@45..52
+03 |bold@45..50
+04 |bold@45..52
+05 |bold@45..52
+10 |bold@3..10
+13 |fg:selection+bold@2..5 bold@5..6 fg:selection+bold@6..40
+14 |bg:surface+fg:selection+bold@2..40 bg:surface+fg:selection@73..79
+15 |fg:selection+bold@2..5 bold@5..6 fg:selection+bold@6..40
+39 |bold@1..13 bold@15..18 bold@29..30 bold@39..44 bold@56..61 bold@68..69 bold@78..79 bold@87..88 bold@108..113

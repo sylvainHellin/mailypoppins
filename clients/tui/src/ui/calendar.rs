@@ -19,7 +19,7 @@ use chrono::{Datelike, NaiveDate, Timelike};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Padding, Paragraph, Wrap};
 use ratatui::Frame;
 
 use mp_client::format::{
@@ -33,7 +33,7 @@ use super::super::app::{
 };
 use super::super::theme;
 use super::util::{display_width, truncate};
-use super::widgets::{focus_style, modal_stack_areas, render_modal_shell};
+use super::widgets::{card, focus_style, modal_stack_areas, render_modal_shell};
 
 /// Below this content width the agenda drops its event card.
 const DETAIL_MIN_WIDTH: u16 = 56;
@@ -100,6 +100,7 @@ pub(super) fn render_calendar_split(
             Constraint::Min(0),
             Constraint::Length(SELECTED_STRIP_HEIGHT),
         ])
+        .spacing(1)
         .split(list_area.union(detail_area));
     if app.calendar_view.layout == CalendarLayout::Day {
         render_day(app, frame, rows[0], None);
@@ -116,6 +117,7 @@ fn split(area: Rect, left_percent: u16) -> std::rc::Rc<[Rect]> {
             Constraint::Percentage(left_percent),
             Constraint::Percentage(100 - left_percent),
         ])
+        .spacing(1)
         .split(area)
 }
 
@@ -144,12 +146,7 @@ fn scope_banner(app: &App) -> Option<String> {
 /// Draw the pane's border and title, the re-login banner on its first row and
 /// the jump-to-date prompt on its last, and answer the area left between.
 fn pane(app: &App, frame: &mut Frame, area: Rect, title: &str) -> Rect {
-    let block = Block::default()
-        .title(title.to_string())
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().border))
-        .style(Style::default().bg(theme::active().bg));
+    let block = card(title, false, None);
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 {
@@ -900,12 +897,8 @@ fn render_selected_strip(app: &App, frame: &mut Frame, area: Rect) {
     if area.height == 0 || area.width < 4 {
         return;
     }
-    let block = Block::default()
-        .title(" Event ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().border))
-        .style(Style::default().bg(theme::active().bg));
+    // A small card: one line, no padding rows, so it fits its three rows.
+    let block = card("Event", false, None).padding(Padding::horizontal(1));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let cv = &app.calendar_view;
@@ -936,12 +929,7 @@ fn render_selected_strip(app: &App, frame: &mut Frame, area: Rect) {
 
 /// The card beside the agenda and the day grid.
 fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
-    let block = Block::default()
-        .title(" Event ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().border))
-        .style(Style::default().bg(theme::active().bg));
+    let block = card("Event", false, None);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(event) = app.selected_event() else {

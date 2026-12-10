@@ -14,13 +14,17 @@
 //!   header / content / footer rows;
 //! - [`render_action_button`] \u2014 the ` esc close ` accent chip;
 //! - [`focus_style`] \u2014 the focused row of a form or chooser;
+//! - [`card`] \u2014 the rounded, padded block every pane is drawn in, its
+//!   title a pill when the pane has the focus;
 //! - `panel_contrast_fg` lives on [`super::super::theme::Theme`].
 
 use ratatui::layout::{Alignment, Constraint, Direction, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph};
 use ratatui::Frame;
 
+use super::super::glyphs;
 use super::super::theme::Theme;
 
 /// Dim every cell of `area` by OR-ing in `Modifier::DIM`, so a modal drawn on
@@ -180,6 +184,57 @@ pub(super) fn focus_style(theme: &Theme) -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
+/// The block every pane is drawn in: a card of the cards design (PERSO-429).
+///
+/// A rounded frame in `border`, or `border_focused` when the pane has the
+/// focus, with one cell of padding inside it. The focused card's title sits
+/// in a pill of the focus colour (`ink` text between the two caps of
+/// [`glyphs::PILL_LEFT`] and [`glyphs::PILL_RIGHT`]); an unfocused card's
+/// title is plain `text_muted` text. The card sets no background: it is
+/// drawn on the canvas `view` paints, so card and gaps share one ground.
+/// `bottom_title`, when given, goes into the bottom border with the
+/// alignment the caller gave it.
+pub(super) fn card(
+    title: &str,
+    focused: bool,
+    bottom_title: Option<Line<'static>>,
+) -> Block<'static> {
+    let theme = super::super::theme::active();
+    let name = title.trim();
+    let (frame_colour, title) = if focused {
+        let cap = Style::default().fg(theme.border_focused);
+        let pill = Style::default()
+            .fg(theme.ink)
+            .bg(theme.border_focused)
+            .add_modifier(Modifier::BOLD);
+        let line = Line::from(vec![
+            Span::raw(" "),
+            Span::styled(glyphs::PILL_LEFT.rich, cap),
+            Span::styled(format!(" {name} "), pill),
+            Span::styled(glyphs::PILL_RIGHT.rich, cap),
+            Span::raw(" "),
+        ]);
+        (theme.border_focused, line)
+    } else {
+        let line = Line::from(vec![
+            Span::raw(" "),
+            Span::styled(name.to_string(), Style::default().fg(theme.text_muted)),
+            Span::raw(" "),
+        ]);
+        (theme.border, line)
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(frame_colour))
+        .padding(Padding::uniform(1))
+        .title(title);
+    match bottom_title {
+        Some(line) => block.title_bottom(line),
+        None => block,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +248,92 @@ mod tests {
         assert_eq!(focus_style(&terminal).fg, Some(Color::Magenta));
         assert_ne!(focus_style(&terminal).fg, Some(terminal.selection));
         assert!(focus_style(&terminal).add_modifier.contains(Modifier::BOLD));
+    }
+
+    /// `card` drawn alone on a fresh 20x5 buffer.
+    fn draw_card(focused: bool) -> (ratatui::buffer::Buffer, Rect) {
+        use ratatui::widgets::Widget;
+        let area = Rect::new(0, 0, 20, 5);
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        let block = card("Inbox", focused, None);
+        let inner = block.inner(area);
+        block.render(area, &mut buffer);
+        (buffer, inner)
+    }
+
+    const CORNERS: [((u16, u16), &str); 4] = [
+        ((0, 0), "\u{256D}"),
+        ((19, 0), "\u{256E}"),
+        ((0, 4), "\u{2570}"),
+        ((19, 4), "\u{256F}"),
+    ];
+
+    /// The focused card: a rounded frame in `border_focused`, its title in
+    /// a pill of that colour with `ink` text between the two caps, one cell
+    /// of padding inside the frame, and no fill of its own anywhere.
+    #[test]
+    fn a_focused_card_has_the_focus_frame_and_its_title_in_a_pill() {
+        let t = super::super::super::theme::active();
+        let (buffer, inner) = draw_card(true);
+        for ((x, y), glyph) in CORNERS {
+            let cell = &buffer[(x, y)];
+            assert_eq!(cell.symbol(), glyph, "corner at ({x},{y})");
+            assert_eq!(cell.fg, t.border_focused, "corner colour at ({x},{y})");
+            assert_eq!(cell.bg, Color::Reset, "a frame cell carries no fill");
+        }
+        assert_eq!(buffer[(2, 0)].symbol(), glyphs::PILL_LEFT.rich);
+        assert_eq!(buffer[(2, 0)].fg, t.border_focused);
+        assert_eq!(buffer[(2, 0)].bg, Color::Reset, "the cap's outside");
+        for (i, ch) in " Inbox ".chars().enumerate() {
+            let cell = &buffer[(3 + i as u16, 0)];
+            assert_eq!(cell.symbol(), ch.to_string(), "pill text at {}", 3 + i);
+            assert_eq!(cell.fg, t.ink, "pill text colour at {}", 3 + i);
+            assert_eq!(cell.bg, t.border_focused, "pill fill at {}", 3 + i);
+            assert!(cell.modifier.contains(Modifier::BOLD));
+        }
+        assert_eq!(buffer[(10, 0)].symbol(), glyphs::PILL_RIGHT.rich);
+        assert_eq!(buffer[(10, 0)].fg, t.border_focused);
+        assert_eq!(buffer[(10, 0)].bg, Color::Reset);
+        assert_eq!(inner, Rect::new(2, 2, 16, 1), "padding of one cell");
+        assert_eq!(buffer[(5, 2)].bg, Color::Reset, "no card fill");
+    }
+
+    /// An unfocused card: the frame in `border` and its title as plain
+    /// muted text, no pill.
+    #[test]
+    fn an_unfocused_card_has_the_plain_frame_and_a_muted_title() {
+        let t = super::super::super::theme::active();
+        let (buffer, inner) = draw_card(false);
+        for ((x, y), glyph) in CORNERS {
+            let cell = &buffer[(x, y)];
+            assert_eq!(cell.symbol(), glyph, "corner at ({x},{y})");
+            assert_eq!(cell.fg, t.border, "corner colour at ({x},{y})");
+        }
+        assert_eq!(buffer[(1, 0)].symbol(), " ");
+        for (i, ch) in "Inbox".chars().enumerate() {
+            let cell = &buffer[(2 + i as u16, 0)];
+            assert_eq!(cell.symbol(), ch.to_string(), "title at {}", 2 + i);
+            assert_eq!(cell.fg, t.text_muted, "title colour at {}", 2 + i);
+            assert_eq!(cell.bg, Color::Reset, "no pill fill at {}", 2 + i);
+        }
+        let top: String = (0..20)
+            .map(|x| buffer[(x, 0)].symbol().to_string())
+            .collect();
+        assert!(!top.contains(glyphs::PILL_LEFT.rich), "no pill: {top}");
+        assert_eq!(inner, Rect::new(2, 2, 16, 1), "padding of one cell");
+    }
+
+    /// The bottom title the caller passes sits in the bottom border.
+    #[test]
+    fn a_card_keeps_its_bottom_title() {
+        use ratatui::text::Line;
+        use ratatui::widgets::Widget;
+        let area = Rect::new(0, 0, 20, 5);
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        card("Inbox", false, Some(Line::from(" 1/28 ").right_aligned())).render(area, &mut buffer);
+        let bottom: String = (0..20)
+            .map(|x| buffer[(x, 4)].symbol().to_string())
+            .collect();
+        assert!(bottom.ends_with(" 1/28 \u{256F}"), "{bottom}");
     }
 }

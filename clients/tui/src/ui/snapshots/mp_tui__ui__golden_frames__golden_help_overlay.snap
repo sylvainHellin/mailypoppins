@@ -3,49 +3,50 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│╭ Mail ─────────────────────────────────╮╭ Headers ──────────────────────────────────────────────────────────────────╮│
-02 |││> 󰅲 Inbox  5                     ╭ Help ──────────────────────────────────────────╮>                                ││
-03 |││  󰏫 Drafts  2                    │  GLOBAL                                        │                                 ││
-04 |││  󰑫 Sent 41                      │  q           Quit                              │  ✓                              ││
-05 |││  󰄼 Archive 128                  │  1-9         Jump to mailbox                   │                                 ││
-06 |││                                 │  Tab         Cycle focus forward               │                                 ││
-07 |│╰─────────────────────────────────│  Shift+Tab   Cycle focus backward              │─────────────────────────────────╯│
-08 |│╭ Inbox ──────────────────────────│  ?           Toggle this help                  │─────────────────────────────────╮│
-09 |││   DATE       SUBJECT            │  :           Command palette (run an action by │                                 ││
-10 |││  2026-07-28 󰃭  Einladung: Baus│  Ctrl+p      Command palette (run an action by │8-03T10:30:00+02:00              ││
-11 |││   2026-07-27 Re: Statusbericht K│  z           Zoom / unzoom the focused pane    │                                 ││
-12 |││  2026-07-26  Scan 2026-07-26 (│  !           Toggle activity log               │                                 ││
-13 |││   2026-07-24 Wochenrückblick: se│  R           Calendar reminders (snooze, dismis│                                 ││
-14 |││   2026-07-21  Rechnung 2026-071│  x           Send current draft (approve + send│ed to Exchange (no Graph in v1). ││
-15 |││                                 │  N           Notes for the agent (every account│─────────────────────────────────╯│
-16 |││                                 │  ff          Search all mail (sender, subject, │─────────────────────────────────╮│
-17 |││                                 │  cn          New draft                         │                                 ││
-18 |││                                 │  cs          Manage signatures                 │                                 ││
-19 |││                                 │  gm          Go to mailboxes (sidebar)         │                                 ││
-20 |││                                 │  gl          Go to message list                │                                 ││
-21 |││                                 │  gr          Go to reader (body)               │                                 ││
-22 |││                                 │  gf          Go to mailbox (fuzzy picker)      │                                 ││
-23 |││                                 │  ga          Switch account                    │                                 ││
-24 |││                                 │  ss          Quick sync                        │                                 ││
-25 |││                                 │  sS          Full sync                         │                                 ││
-26 |││                                 │  sx          Cancel the running sync           │                                 ││
-27 |││                                 │  sl          Activity log overlay              │                                 ││
-28 |││                                 │  sc          Open config.toml in $EDITOR       │                                 ││
-29 |││                                 │  sf          Open log file in $EDITOR          │                                 ││
-30 |││                                 │  sb          Blocked senders (unblock one)     │                                 ││
-31 |│╰─────────────────────────────────│  Space m     Switch to Mail view               │                                 ││
-32 |│╭ Activity ───────────────────────│  Space c     Switch to Contacts view           │                                 ││
-33 |││  No activity yet                │  Space a     Switch to Calendar view           │                                 ││
-34 |││                                 │                                                │                                 ││
-35 |││                                 │  MESSAGE (list, headers, body)                 │                                 ││
-36 |││                                 │  J / K       Next / previous message           │                                 ││
-37 |│╰─────────────────────────────────╰─────────────────── 1-34/168 ───────────────────╯─────────────────────────────────╯│
-38 |│  HELP                                                                                                                │
-39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+00 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+01 |│                                  ╭ Help ──────────────────────────────────────────╮                                  │
+02 |│ > 󰅲 Inbox  5                     │  GLOBAL                                        │rg>                               │
+03 |│   󰏫 Drafts  2                    │  q           Quit                              │                                  │
+04 |│   󰑫 Sent 41                      │  1-9         Jump to mailbox                   │ 議  ✓                             │
+05 |│   󰄼 Archive 128                  │  Tab         Cycle focus forward               │                                  │
+06 |│                                  │  Shift+Tab   Cycle focus backward              │                                  │
+07 |│                                  │  ?           Toggle this help                  │                                  │
+08 |╰──────────────────────────────────│  :           Command palette (run an action by │──────────────────────────────────╯
+09 |                                   │  Ctrl+p      Command palette (run an action by │
+10 |╭  Inbox  ───────────────────────│  z           Zoom / unzoom the focused pane    │──────────────────────────────────╮
+11 |│                                  │  !           Toggle activity log               │                                  │
+12 |│    DATE       SUBJECT            │  R           Calendar reminders (snooze, dismis│                                  │
+13 |│   2026-07-28 󰃭  Einladung: Baus│  x           Send current draft (approve + send│-08-03T10:30:00+02:00             │
+14 |│    2026-07-27 Re: Statusbericht K│  N           Notes for the agent (every account│                                  │
+15 |│   2026-07-26  Scan 2026-07-26 (│  ff          Search all mail (sender, subject, │                                  │
+16 |│    2026-07-24 Wochenrückblick: se│  cn          New draft                         │                                  │
+17 |│    2026-07-21  Rechnung 2026-071│  cs          Manage signatures                 │nced to Exchange (no Graph in     │
+18 |│                                  │  gm          Go to mailboxes (sidebar)         │                                  │
+19 |│                                  │  gl          Go to message list                │                                  │
+20 |│                                  │  gr          Go to reader (body)               │──────────────────────────────────╯
+21 |│                                  │  gf          Go to mailbox (fuzzy picker)      │
+22 |│                                  │  ga          Switch account                    │──────────────────────────────────╮
+23 |│                                  │  ss          Quick sync                        │                                  │
+24 |│                                  │  sS          Full sync                         │                                  │
+25 |│                                  │  sx          Cancel the running sync           │                                  │
+26 |│                                  │  sl          Activity log overlay              │                                  │
+27 |│                                  │  sc          Open config.toml in $EDITOR       │                                  │
+28 |│                                  │  sf          Open log file in $EDITOR          │                                  │
+29 |╰──────────────────────────────────│  sb          Blocked senders (unblock one)     │                                  │
+30 |                                   │  Space m     Switch to Mail view               │                                  │
+31 |╭ Activity ────────────────────────│  Space c     Switch to Contacts view           │                                  │
+32 |│                                  │  Space a     Switch to Calendar view           │                                  │
+33 |│   No activity yet                │                                                │                                  │
+34 |│                                  │  MESSAGE (list, headers, body)                 │                                  │
+35 |│                                  │  J / K       Next / previous message           │                                  │
+36 |│                                  │  Enter       Read (focus the body pane)        │                                  │
+37 |│                                  │  e           Open in editor (mail read-only)   │                                  │
+38 |╰──────────────────────────────────╰─────────────────── 1-36/168 ───────────────────╯──────────────────────────────────╯
+39 |  HELP
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-03 |bold@36..44
-10 |bg:surface+fg:selection+bold@2..35
-12 |bold@2..35
-35 |bold@36..67
-38 |bold@2..8
+02 |bold@36..44
+10 |bold@3..10
+13 |bg:surface+fg:selection+bold@2..35
+15 |bold@2..35
+34 |bold@36..67
+39 |bold@1..7

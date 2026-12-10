@@ -1,7 +1,7 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::Frame;
 
 use mp_client::format::cancelled_instances_line;
@@ -10,16 +10,10 @@ use mp_core::types::EventFrontmatter;
 use super::super::app::{App, Focus, MailboxKind};
 use super::super::glyphs;
 use super::super::theme;
-use super::util::pane_border_style;
+use super::widgets::card;
 
 pub(super) fn render_body(app: &mut App, frame: &mut Frame, area: Rect) {
-    let border_style = pane_border_style(app.focus, Focus::Preview);
-    let block = Block::default()
-        .title(" Body ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(border_style)
-        .style(Style::default().bg(theme::active().bg));
+    let block = card("Body", app.focus == Focus::Preview, None);
 
     if app.selected_email().is_none() {
         frame.render_widget(block, area);
@@ -33,11 +27,19 @@ pub(super) fn render_body(app: &mut App, frame: &mut Frame, area: Rect) {
     let body_area = if let Some(event) = app.preview_invite.event() {
         let is_sent = app.active_kind() == MailboxKind::Sent;
         let card_lines = event_card_lines(event, is_sent);
-        // +2 for the card's own top/bottom border.
-        let card_height = (card_lines.len() as u16 + 2).min(area.height.saturating_sub(3));
+        // The card wraps, so it is as tall as the rows its lines wrap to
+        // inside the frame and the padding, not as the lines it holds.
+        let rows = Paragraph::new(card_lines.clone())
+            .wrap(Wrap { trim: false })
+            .line_count(area.width.saturating_sub(CARD_CHROME));
+        let rows = u16::try_from(rows).unwrap_or(u16::MAX);
+        let card_height = rows
+            .saturating_add(CARD_CHROME)
+            .min(area.height.saturating_sub(BODY_KEEPS_ROWS));
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Length(card_height), Constraint::Min(0)])
+            .spacing(1)
             .split(area);
         render_event_card(card_lines, frame, chunks[0]);
         chunks[1]
@@ -49,12 +51,15 @@ pub(super) fn render_body(app: &mut App, frame: &mut Frame, area: Rect) {
     // asked and, once the agent closed it, its result. Read with `note.get`
     // for the cursor row by `App::refresh_preview_note`, so a row with no
     // note costs no call and shows no band.
-    let body_area = match note_band_lines(app, body_area.width.saturating_sub(2) as usize) {
+    let body_area = match note_band_lines(app, body_area.width.saturating_sub(CARD_CHROME) as usize)
+    {
         Some((title, lines)) => {
-            let band_height = (lines.len() as u16 + 2).min(body_area.height.saturating_sub(3));
+            let band_height = (lines.len() as u16 + CARD_CHROME)
+                .min(body_area.height.saturating_sub(BODY_KEEPS_ROWS));
             let chunks = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([Constraint::Length(band_height), Constraint::Min(0)])
+                .spacing(1)
                 .split(body_area);
             render_note_band(title, lines, frame, chunks[0]);
             chunks[1]
@@ -255,25 +260,23 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// Render the bordered note band into `area`, in its state's title.
+/// Rows (and columns) a card spends around its content: the frame and one
+/// cell of padding on each side.
+const CARD_CHROME: u16 = 4;
+
+/// Rows the body card keeps under the invitation and note cards above it,
+/// a gap included, so it never shrinks below one line of text.
+const BODY_KEEPS_ROWS: u16 = CARD_CHROME + 2;
+
+/// Render the note card into `area`, in its state's title. It is never
+/// focused: the focus is the body's, under it.
 fn render_note_band(title: String, lines: Vec<Line<'static>>, frame: &mut Frame, area: Rect) {
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().accent_alt))
-        .style(Style::default().bg(theme::active().bg));
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    frame.render_widget(Paragraph::new(lines).block(card(&title, false, None)), area);
 }
 
-/// Render the bordered event summary card into `area`.
+/// Render the event summary card into `area`, never focused.
 fn render_event_card(lines: Vec<Line<'static>>, frame: &mut Frame, area: Rect) {
-    let block = Block::default()
-        .title(format!(" {} Invitation ", glyphs::INVITE.rich))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().accent))
-        .style(Style::default().bg(theme::active().bg));
+    let block = card(&format!("{} Invitation", glyphs::INVITE.rich), false, None);
     let card = Paragraph::new(lines)
         .block(block)
         .wrap(Wrap { trim: false });

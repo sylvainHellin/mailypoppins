@@ -3,47 +3,47 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│╭ Contacts (3) ─────────────────────────╮╭ Details ──────────────────────────────────────────────────────────────────╮│
-02 |││/ type / to search                     ││Planung Müller                                                             ││
-03 |││Planung Müller <planung@example.org>   ││                                                                           ││
-04 |││Anna Weber <anna.weber@example.com>    ││Email        planung@example.org                                           ││
-05 |││Buchhaltung <buchhaltung@example.org>  ││Interactions sent-to 12, cc 3, received 20                                 ││
-06 |││                                       ││First seen   2026-01-04                                                    ││
-07 |││                                       ││Last seen    2026-07-28                                                    ││
-08 |││                                       ││                                                                           ││
-09 |││                                       ││Enter compose · v vCard · r refresh                                        ││
-10 |││                                       ││                                                                           ││
-11 |││                                       ││                                                                           ││
-12 |││                                       ││                                                                           ││
-13 |││                                       ││                                                                           ││
-14 |││                                       ││                                                                           ││
-15 |││                                       ││                                                                           ││
-16 |││                                       ││                                                                           ││
-17 |││                                       ││                                                                           ││
-18 |││                                       ││                                                                           ││
-19 |││                                       ││                                                                           ││
-20 |││                                       ││                                                                           ││
-21 |││                                       ││                                                                           ││
-22 |││                                       ││                                                                           ││
-23 |││                                       ││                                                                           ││
-24 |││                                       ││                                                                           ││
-25 |││                                       ││                                                                           ││
-26 |││                                       ││                                                                           ││
-27 |││                                       ││                                                                           ││
-28 |││                                       ││                                                                           ││
-29 |││                                       ││                                                                           ││
-30 |││                                       ││                                                                           ││
-31 |││                                       ││                                                                           ││
-32 |││                                       ││                                                                           ││
-33 |││                                       ││                                                                           ││
-34 |││                                       ││                                                                           ││
-35 |││                                       ││                                                                           ││
-36 |││                                       ││                                                                           ││
-37 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-38 |│  CONTACTS   j/k Navigate contacts  / Fuzzy search  Enter / n Compose  v Send vCard  c Copy email …       Space Views │
-39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+00 |╭ Contacts (3) ──────────────────────────╮ ╭ Details ──────────────────────────────────────────────────────────────────╮
+01 |│                                        │ │                                                                           │
+02 |│ / type / to search                     │ │ Planung Müller                                                            │
+03 |│ Planung Müller <planung@example.org>   │ │                                                                           │
+04 |│ Anna Weber <anna.weber@example.com>    │ │ Email        planung@example.org                                          │
+05 |│ Buchhaltung <buchhaltung@example.or…   │ │ Interactions sent-to 12, cc 3, received 20                                │
+06 |│                                        │ │ First seen   2026-01-04                                                   │
+07 |│                                        │ │ Last seen    2026-07-28                                                   │
+08 |│                                        │ │                                                                           │
+09 |│                                        │ │ Enter compose · v vCard · r refresh                                       │
+10 |│                                        │ │                                                                           │
+11 |│                                        │ │                                                                           │
+12 |│                                        │ │                                                                           │
+13 |│                                        │ │                                                                           │
+14 |│                                        │ │                                                                           │
+15 |│                                        │ │                                                                           │
+16 |│                                        │ │                                                                           │
+17 |│                                        │ │                                                                           │
+18 |│                                        │ │                                                                           │
+19 |│                                        │ │                                                                           │
+20 |│                                        │ │                                                                           │
+21 |│                                        │ │                                                                           │
+22 |│                                        │ │                                                                           │
+23 |│                                        │ │                                                                           │
+24 |│                                        │ │                                                                           │
+25 |│                                        │ │                                                                           │
+26 |│                                        │ │                                                                           │
+27 |│                                        │ │                                                                           │
+28 |│                                        │ │                                                                           │
+29 |│                                        │ │                                                                           │
+30 |│                                        │ │                                                                           │
+31 |│                                        │ │                                                                           │
+32 |│                                        │ │                                                                           │
+33 |│                                        │ │                                                                           │
+34 |│                                        │ │                                                                           │
+35 |│                                        │ │                                                                           │
+36 |│                                        │ │                                                                           │
+37 |│                                        │ │                                                                           │
+38 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+39 |  CONTACTS   j/k Navigate contacts  / Fuzzy search  Enter / n Compose  v Send vCard  c Copy email …         Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@43..57
-03 |bg:surface+fg:selection+bold@2..41
-38 |bold@2..12 bold@14..17 bold@37..38 bold@53..62 bold@72..73 bold@86..87 bold@107..112
+02 |bold@45..59
+03 |bg:surface+fg:selection+bold@2..40
+39 |bold@1..11 bold@13..16 bold@36..37 bold@52..61 bold@71..72 bold@85..86 bold@108..113

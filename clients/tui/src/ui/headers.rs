@@ -1,13 +1,14 @@
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::Frame;
 
 use super::super::app::{App, EmailEntry, Focus, MemberRecipients};
 use super::super::glyphs;
 use super::super::theme;
-use super::util::{display_width, pane_border_style};
+use super::util::display_width;
+use super::widgets::card;
 use mp_core::parse::readable_recipients;
 
 pub(super) fn header_line<'a>(label: &'a str, value: &'a str) -> Line<'a> {
@@ -33,13 +34,7 @@ fn wrapped_rows(line: &Line, width: u16) -> u16 {
 }
 
 pub(super) fn render_headers(app: &mut App, frame: &mut Frame, area: Rect) {
-    let border_style = pane_border_style(app.focus, Focus::Headers);
-    let block = Block::default()
-        .title(" Headers ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(border_style)
-        .style(Style::default().bg(theme::active().bg));
+    let block = card("Headers", app.focus == Focus::Headers, None);
 
     let inner = block.inner(area);
 

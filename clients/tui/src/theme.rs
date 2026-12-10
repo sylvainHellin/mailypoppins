@@ -130,7 +130,7 @@ impl Theme {
             text: Color::Rgb(205, 214, 244),           // text
             text_muted: Color::Rgb(166, 173, 200),     // subtext0
             text_faint: Color::Rgb(108, 112, 134),     // overlay0
-            border: Color::Rgb(137, 180, 250),         // blue
+            border: Color::Rgb(69, 71, 90),            // surface1
             border_focused: Color::Rgb(250, 179, 135), // peach
             panel_bg: Color::Rgb(24, 24, 37),          // mantle (below base)
             overlay_rule: Color::Rgb(69, 71, 90),      // surface1
@@ -139,7 +139,7 @@ impl Theme {
             flag: Color::Rgb(249, 226, 175),           // yellow
             ink: Color::Rgb(17, 17, 27),               // crust
             selection: Color::Rgb(166, 227, 161),      // green
-            unread: Color::Rgb(137, 180, 250),         // blue
+            unread: Color::Rgb(250, 179, 135),         // peach, as signal
             unread_count: Color::Rgb(250, 179, 135),   // peach
             accent: Color::Rgb(137, 180, 250),         // blue
             accent_alt: Color::Rgb(148, 226, 213),     // teal
@@ -170,7 +170,7 @@ impl Theme {
             text: Color::Rgb(76, 79, 105),           // text
             text_muted: Color::Rgb(86, 88, 111),     // subtext1 darkened to 4.5:1 on surface
             text_faint: Color::Rgb(129, 133, 146),   // overlay0 darkened to 3:1
-            border: Color::Rgb(30, 102, 245),        // blue
+            border: Color::Rgb(129, 133, 146),       // overlay0 darkened to 3:1
             border_focused: Color::Rgb(179, 70, 8),  // peach darkened to 4.5:1, it titles overlays
             panel_bg: Color::Rgb(230, 233, 239),     // mantle (below base)
             overlay_rule: Color::Rgb(188, 192, 204), // surface1
@@ -179,8 +179,8 @@ impl Theme {
             flag: Color::Rgb(146, 93, 19),           // yellow darkened to 4.5:1, as emphasis
             ink: Color::Rgb(239, 241, 245),          // base
             selection: Color::Rgb(41, 102, 27),      // green darkened to 4.5:1 on surface
-            unread: Color::Rgb(13, 90, 244),         // blue darkened to 4.5:1
-            unread_count: Color::Rgb(254, 100, 11),  // peach
+            unread: Color::Rgb(179, 70, 8),          // peach darkened, as signal
+            unread_count: Color::Rgb(179, 70, 8),    // peach darkened, as signal
             accent: Color::Rgb(13, 90, 244),         // blue darkened to 4.5:1
             accent_alt: Color::Rgb(18, 116, 122),    // teal darkened to 4.5:1
             heading: Color::Rgb(115, 48, 202),       // mauve darkened to 4.5:1 on surface
@@ -206,7 +206,7 @@ impl Theme {
             text: Color::Rgb(244, 241, 232),  // #F4F1E8 Cream
             text_muted: Color::Rgb(180, 191, 206), // #B4BFCE muted-foreground
             text_faint: Color::Rgb(125, 139, 163), // #7D8BA3 disabled-foreground
-            border: Color::Rgb(125, 139, 163), // #7D8BA3
+            border: Color::Rgb(37, 64, 106),  // #25406A
             border_focused: Color::Rgb(75, 163, 204), // #4BA3CC ring, Ocean lightened
             panel_bg: Color::Rgb(19, 43, 77), // #132B4D overlay, raised above bg
             overlay_rule: Color::Rgb(46, 77, 124), // #2E4D7C
@@ -215,8 +215,8 @@ impl Theme {
             flag: Color::Rgb(242, 193, 78),   // #F2C14E terminal yellow
             ink: Color::Rgb(12, 27, 51),      // #0C1B33 Prussian
             selection: Color::Rgb(255, 138, 61), // #FF8A3D Pumpkin, readable as text
-            unread: Color::Rgb(75, 163, 204), // #4BA3CC
-            unread_count: Color::Rgb(255, 138, 61), // #FF8A3D
+            unread: Color::Rgb(255, 103, 0),  // #FF6700, as signal
+            unread_count: Color::Rgb(255, 103, 0), // #FF6700, as signal
             accent: Color::Rgb(109, 182, 218), // #6DB6DA link
             accent_alt: Color::Rgb(92, 200, 200), // #5CC8C8 terminal cyan
             heading: Color::Rgb(215, 162, 232), // #D7A2E8 terminal magenta
@@ -251,7 +251,7 @@ impl Theme {
             flag: Color::Rgb(138, 97, 0),        // #8A6100 terminal yellow
             ink: Color::Rgb(244, 241, 232),      // #F4F1E8 Cream
             selection: Color::Rgb(170, 67, 0),   // #AA4300 Pumpkin darkened, 4.5:1 on surface
-            unread: Color::Rgb(31, 111, 147),    // #1F6F93
+            unread: Color::Rgb(178, 70, 0),      // #B24600, as signal
             unread_count: Color::Rgb(178, 70, 0), // #B24600
             accent: Color::Rgb(26, 99, 133),     // #1A6385 link
             accent_alt: Color::Rgb(28, 116, 116), // #1C7474 terminal cyan darkened, 4.5:1 on panel_bg
@@ -274,7 +274,7 @@ impl Theme {
             text: Color::Rgb(192, 202, 245),           // fg
             text_muted: Color::Rgb(169, 177, 214),     // fg_dark
             text_faint: Color::Rgb(86, 95, 137),       // comment
-            border: Color::Rgb(122, 162, 247),         // blue
+            border: Color::Rgb(59, 66, 97),            // fg_gutter
             border_focused: Color::Rgb(255, 158, 100), // orange
             panel_bg: Color::Rgb(22, 22, 30),          // darker than bg
             overlay_rule: Color::Rgb(59, 66, 97),      // fg_gutter
@@ -283,7 +283,7 @@ impl Theme {
             flag: Color::Rgb(224, 175, 104),           // yellow
             ink: Color::Rgb(26, 27, 38),               // bg
             selection: Color::Rgb(158, 206, 106),      // green
-            unread: Color::Rgb(122, 162, 247),         // blue
+            unread: Color::Rgb(255, 158, 100),         // orange, as signal
             unread_count: Color::Rgb(255, 158, 100),   // orange
             accent: Color::Rgb(122, 162, 247),         // blue
             accent_alt: Color::Rgb(115, 218, 202),     // teal
@@ -316,7 +316,7 @@ impl Theme {
             text: Color::Reset,       // terminal default foreground
             text_muted: Color::Gray,
             text_faint: Color::Gray, // stays legible on the DarkGray status bar
-            border: Color::Blue,
+            border: Color::DarkGray,
             border_focused: Color::Cyan,
             // Modals inherit the terminal background; `panel_contrast_fg`
             // falls back to `surface` so their border/dim still reads.
@@ -327,7 +327,7 @@ impl Theme {
             flag: Color::Yellow,
             ink: Color::Black,
             selection: Color::White, // cursor-row fg over DarkGray surface
-            unread: Color::Blue,
+            unread: Color::Yellow,
             unread_count: Color::Yellow,
             accent: Color::Blue,
             accent_alt: Color::Cyan,
@@ -688,10 +688,7 @@ mod tests {
 
     /// PERSO-429: the default theme carries the cards palette, the constants
     /// of `.sync/tui-redesign/designs/cards/build.py` (lines 30-46), each in
-    /// the slot of the same meaning. The design's `BORDER` (`#25406A`) for
-    /// `border` and its `ORANGE` for `unread` and `unread_count` wait for the
-    /// unit that redraws those cells, since the golden frames name a colour
-    /// by the first slot that holds it.
+    /// the slot of the same meaning; its `ORANGE` marks unread mail too.
     #[test]
     fn the_default_theme_carries_the_cards_palette() {
         let t = Theme::mailypoppins();
@@ -705,6 +702,9 @@ mod tests {
             ("MUTED", t.text_muted, Color::Rgb(0xB4, 0xBF, 0xCE)),
             ("FAINT", t.text_faint, Color::Rgb(0x7D, 0x8B, 0xA3)),
             ("ORANGE", t.signal, Color::Rgb(0xFF, 0x67, 0x00)),
+            ("ORANGE", t.unread, Color::Rgb(0xFF, 0x67, 0x00)),
+            ("ORANGE", t.unread_count, Color::Rgb(0xFF, 0x67, 0x00)),
+            ("BORDER", t.border, Color::Rgb(0x25, 0x40, 0x6A)),
             ("CURSOR", t.surface, Color::Rgb(0x17, 0x4A, 0x68)),
             ("SOFT", t.soft, Color::Rgb(0x1A, 0x33, 0x58)),
             ("LINK", t.accent, Color::Rgb(0x6D, 0xB6, 0xDA)),

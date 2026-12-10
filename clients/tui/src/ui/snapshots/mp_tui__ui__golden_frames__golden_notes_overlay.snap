@@ -3,57 +3,55 @@ source: clients/tui/src/ui/golden_frames.rs
 expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 ---
 == text 120x40 (trailing spaces trimmed) ==
-00 |╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-01 |│╭ Mail ─────────────────────────────────╮╭ Headers ──────────────────────────────────────────────────────────────────╮│
-02 |││> 󰅲 Inbox  5                           ││ From: Planung Muller <planung@example.org>                                ││
-03 |││  󰏫 Drafts  2                          ││ To: sylvain@example.org                                                   ││
-04 |││  󰑫 Sent 41                            ││ Subj: Einladung: Baustellenübergabe — 会 議  ✓                              ││
-05 |││  󰄼 Archive 128                        ││ Date: 2026-07-28  [inbox]                                                 ││
-06 |││                                       ││ Attach:  yes                                                             ││
-07 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-08 |│╭ Inbox ────────────────────────────────╮╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮│
-09 |││   DATE       SUBJECT                  ││Bauprojekt Ubergabe                                                        ││
-10 |││  2026-07-28 󰃭  Einladung: Baustell… ││When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00              ││
-11 |││   2026-07-27 Re: Statusbericht KW31   ││Where: Raum 2.14, Arcisstrasse                                             ││
-12 |││  2026-07-26  Scan 2026-07-26 (3 Se… ││Organizer: planung@example.org                                             ││
-13 |││   2026-07-24 Wochenrückblick: sehr l… ││Your RSVP: No response yet                                                 ││
-14 |││   2026-07╭──────────────────────────────────────────────────────────────────────────────────────────────╮h in v1). ││
-15 |││          │Notes for the agent                                                                  esc close│──────────╯│
-16 |││          │ work  New email  ·  Ask Anna for the slides of Thursday                                     │──────────╮│
-17 |││          │ work  Subject of m3@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │          ││
-18 |││          │ work  Subject of m2@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │          ││
-19 |││          │ work  Subject of m1@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │          ││
-20 |││          │                                                                                              │          ││
-21 |││          │From Stefan Fuchs <s.fuchs@example.org>                                                       │          ││
-22 |││          │Reply: Yes for Tuesday, ask for the agenda                                                    │          ││
-23 |││          │Result: Drafted a reply: mp://work/drafts/d-tuesday                                           │          ││
-24 |││          │                                                                                              │          ││
-25 |││          │j/k nav  Enter open  a new  e edit  d drop  D clear done  y copy  x send 2 to agent  Esc close│          ││
-26 |││          ╰──────────────────────────────────────────────────────────────────────────────────────────────╯          ││
-27 |││                                       ││                                                                           ││
-28 |││                                       ││                                                                           ││
-29 |││                                       ││                                                                           ││
-30 |││                                       ││                                                                           ││
-31 |│╰───────────────────────────────────────╯│                                                                           ││
-32 |│╭ Activity ─────────────────────────────╮│                                                                           ││
-33 |││  No activity yet                      ││                                                                           ││
-34 |││                                       ││                                                                           ││
-35 |││                                       ││                                                                           ││
-36 |││                                       ││                                                                           ││
-37 |│╰───────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯│
-38 |│  NOTES   j/k Navigate  Enter Open  x Send to agent  Esc / q Close                                                    │
-39 |╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+00 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
+01 |│                                        │ │                                                                           │
+02 |│ > 󰅲 Inbox  5                           │ │  From: Planung Muller <planung@example.org>                               │
+03 |│   󰏫 Drafts  2                          │ │  To: sylvain@example.org                                                  │
+04 |│   󰑫 Sent 41                            │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
+05 |│   󰄼 Archive 128                        │ │  Date: 2026-07-28  [inbox]                                                │
+06 |│                                        │ │  Attach:  yes                                                            │
+07 |│                                        │ │                                                                           │
+08 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+09 |
+10 |╭  Inbox  ─────────────────────────────╮ ╭ 󰃭 Invitation ─────────────────────────────────────────────────────────────╮
+11 |│                                        │ │                                                                           │
+12 |│    DATE       SUBJECT                  │ │ Bauprojekt Ubergabe                                                       │
+13 |│   2026-07-28 󰃭  Einladung: Baustel…  │ │ When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00             │
+14 |│    2026-07╭──────────────────────────────────────────────────────────────────────────────────────────────╮           │
+15 |│   2026-07│Notes for the agent                                                                  esc close│           │
+16 |│    2026-07│ work  New email  ·  Ask Anna for the slides of Thursday                                     │           │
+17 |│    2026-07│ work  Subject of m3@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │aph in     │
+18 |│           │ work  Subject of m2@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
+19 |│           │ work  Subject of m1@example.org  ·  Reply: Yes for Tuesday, ask for the agenda              │           │
+20 |│           │                                                                                              │───────────╯
+21 |│           │From Stefan Fuchs <s.fuchs@example.org>                                                       │
+22 |│           │Reply: Yes for Tuesday, ask for the agenda                                                    │───────────╮
+23 |│           │Result: Drafted a reply: mp://work/drafts/d-tuesday                                           │           │
+24 |│           │                                                                                              │           │
+25 |│           │j/k nav  Enter open  a new  e edit  d drop  D clear done  y copy  x send 2 to agent  Esc close│           │
+26 |│           ╰──────────────────────────────────────────────────────────────────────────────────────────────╯           │
+27 |│                                        │ │                                                                           │
+28 |│                                        │ │ │ Bitte bis Freitag bestätigen.                                           │
+29 |╰────────────────────────────────────────╯ │                                                                           │
+30 |                                           │ Grüße                                                                     │
+31 |╭ Activity ──────────────────────────────╮ │                                                                           │
+32 |│                                        │ │                                                                           │
+33 |│   No activity yet                      │ │                                                                           │
+34 |│                                        │ │                                                                           │
+35 |│                                        │ │                                                                           │
+36 |│                                        │ │                                                                           │
+37 |│                                        │ │                                                                           │
+38 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+39 |  NOTES   j/k Navigate  Enter Open  x Send to agent  Esc / q Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
-02 |bold@43..50
-03 |bold@43..48
-04 |bold@43..50
-05 |bold@43..50
-06 |bold@43..52
-09 |bold@43..62
-10 |bg:surface+fg:selection+bold@2..41 bold@43..49
-11 |bold@43..50
-12 |bold@2..41 bold@43..54
-13 |bold@43..54
-15 |bold@13..32 bold@97..107
+02 |bold@45..52
+03 |bold@45..50
+04 |bold@45..52
+05 |bold@45..52
+06 |bold@45..54
+10 |bold@3..10
+12 |bold@45..64
+13 |bg:surface+fg:selection+bold@2..40 bold@45..51
+15 |bold@2..12 bold@13..32 bold@97..107
 18 |bg:surface@15..93
-38 |bold@2..9 bold@11..14 bold@25..30 bold@37..38 bold@54..61
+39 |bold@1..8 bold@10..13 bold@24..29 bold@36..37 bold@53..60

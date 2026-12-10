@@ -7,7 +7,8 @@ use ratatui::Frame;
 use super::super::app::{App, EmailEntry, Focus, NotePrompt, NoteStage, TextInput};
 use super::super::glyphs;
 use super::super::theme;
-use super::util::{display_width, pane_border_style, truncate};
+use super::util::{display_width, truncate};
+use super::widgets::card;
 
 /// The glyph of a draft's server state, `None` for one that is not mirrored.
 fn draft_sync_glyph(state: mp_protocol::state::DraftSyncState) -> Option<&'static str> {
@@ -518,7 +519,8 @@ fn list_window(cursor: usize, len: usize, shown: u16) -> (usize, usize) {
 
 pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
     ROWS_BUILT.set(0);
-    let border_style = pane_border_style(app.focus, Focus::List);
+    // The list keeps the focus while the search line has the keyboard.
+    let focused = matches!(app.focus, Focus::List | Focus::Search);
     // Two independent narrowings, so the title names whichever are on (#0079).
     let mut narrowings: Vec<&str> = Vec::new();
     if !app.search_query.is_empty() && app.focus != Focus::Search {
@@ -531,16 +533,10 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
         narrowings.push("noted");
     }
     let title = if narrowings.is_empty() {
-        format!(" {} ", app.active_label())
+        app.active_label().to_string()
     } else {
-        format!(" {} ({}) ", app.active_label(), narrowings.join(", "))
+        format!("{} ({})", app.active_label(), narrowings.join(", "))
     };
-    let mut block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(border_style)
-        .style(Style::default().bg(theme::active().bg));
     // The jump-to-date and attach prompts name their keys on the pane's
     // bottom border (PERSO-403), as the search overlay does: the bar below
     // names none while a text input holds the keyboard, and the prompt's own
@@ -551,9 +547,11 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
         Some(TextInput::AttachFile) => Some(" Enter: attach | Esc: cancel "),
         _ => None,
     };
-    if let Some(keys) = prompt_keys {
-        block = block.title_bottom(Line::from(keys).alignment(Alignment::Center));
-    }
+    let block = card(
+        &title,
+        focused,
+        prompt_keys.map(|keys| Line::from(keys).alignment(Alignment::Center)),
+    );
 
     let inner = block.inner(area);
     frame.render_widget(block, area);

@@ -294,11 +294,11 @@ mod tests {
         hint_row_at(app, gf::WIDTH)
     }
 
-    /// The hint bar on a terminal of `width` columns: the last row inside
-    /// the outer frame.
+    /// The hint bar on a terminal of `width` columns: the last row of the
+    /// screen.
     fn hint_row_at(app: &mut App, width: u16) -> String {
         let buffer = render_buffer(app, width, gf::HEIGHT);
-        let y = gf::HEIGHT - 2;
+        let y = gf::HEIGHT - 1;
         (0..width).map(|x| buffer[(x, y)].symbol()).collect()
     }
 
@@ -326,7 +326,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{view}: no G badge: {row}"))
                 .1;
             let Some((first, _)) = popup.first() else {
-                assert_eq!(hints.trim(), "│", "{view}: the badge alone: {row}");
+                assert_eq!(hints.trim(), "", "{view}: the badge alone: {row}");
                 continue;
             };
             assert!(
@@ -381,12 +381,12 @@ mod tests {
         for (fixture, _) in OTHER_VIEWS {
             for width in [300, gf::WIDTH, 100, 80] {
                 let row = hint_row_at(&mut fixture(), width);
-                assert!(row.ends_with(&format!("  {VIEW_KEYS} │")), "{width}: {row}");
+                assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{width}: {row}");
             }
         }
         let row = hint_row(&mut gf::mail_view_zoomed_preview_app());
         assert!(row.contains(" BODY ZOOM "), "{row}");
-        assert!(row.ends_with(&format!("  {VIEW_KEYS} │")), "{row}");
+        assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
     }
 
     /// The leader the bar names leads where it says: Space lists the other
@@ -405,9 +405,9 @@ mod tests {
         }
     }
 
-    /// The hint bar without the frame, the pad and the view keys it ends on.
+    /// The hint bar without the pad and the view keys it ends on.
     fn before_the_view_keys(row: &str, keys: &str) -> String {
-        row.strip_suffix(&format!("{keys} │"))
+        row.strip_suffix(&format!("{keys} "))
             .unwrap_or_else(|| panic!("{keys:?} is not at the end: {row}"))
             .trim_end()
             .to_string()
@@ -459,11 +459,11 @@ mod tests {
         app.reminders = vec![reminder.clone(), reminder];
         let row = hint_row_at(&mut app, 80);
         assert!(
-            row.starts_with("│  MAIL   profile demo  \u{25f7} 2 (R)  j/k Navigate  "),
+            row.starts_with("  MAIL   profile demo  \u{25f7} 2 (R)  j/k Navigate  "),
             "{row}"
         );
         assert!(row.contains(" …  "), "80 columns cut the hints: {row}");
-        assert!(row.ends_with(&format!("  {VIEW_KEYS} │")), "{row}");
+        assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
     }
 
     /// A line too short for the view keys beside the badge shows none of
@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn a_line_too_short_for_the_view_keys_shows_none_of_them() {
         let row = hint_row_at(&mut gf::mail_fixture(), 20);
-        assert!(row.starts_with("│  MAIL "), "{row}");
+        assert!(row.starts_with("  MAIL "), "{row}");
         assert!(!row.contains("Space") && !row.contains("Views"), "{row}");
     }
 
@@ -485,7 +485,7 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char(' ')));
         let row = hint_row(&mut app);
         assert!(
-            row.starts_with("│  SPACE   Space m Mail  Space c Contacts  Space a Calendar  "),
+            row.starts_with("  SPACE   Space m Mail  Space c Contacts  Space a Calendar  "),
             "{row}"
         );
         assert!(!row.contains("Views"), "{row}");
@@ -592,7 +592,7 @@ mod tests {
     /// none beside a dialog: the line is empty but for the profile.
     #[test]
     fn a_text_input_that_holds_the_keyboard_takes_the_hints_off_the_bar() {
-        let inside = |row: String| row.trim_matches('│').trim().to_string();
+        let inside = |row: String| row.trim().to_string();
         let mut wrong = Vec::new();
         for (name, _, mut app) in text_inputs() {
             let row = inside(hint_row(&mut app));

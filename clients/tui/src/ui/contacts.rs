@@ -10,12 +10,13 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Paragraph, Row, Table, TableState};
 use ratatui::Frame;
 
 use super::super::app::App;
 use super::super::theme;
 use super::util::truncate;
+use super::widgets::card;
 
 /// Below this content width we drop the detail pane and show the list only.
 const DETAIL_MIN_WIDTH: u16 = 56;
@@ -29,6 +30,7 @@ pub(super) fn render_contacts(app: &App, frame: &mut Frame, area: Rect) {
         let cols = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
+            .spacing(1)
             .split(area);
         render_list(app, frame, cols[0]);
         render_detail(app, frame, cols[1]);
@@ -55,18 +57,8 @@ pub(super) fn render_contacts_split(
 /// contact list with the cursor highlighted.
 fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let cv = &app.contacts_view;
-    let border = if cv.searching {
-        theme::active().border_focused
-    } else {
-        theme::active().border
-    };
-    let title = format!(" Contacts ({}) ", cv.matches.len());
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(border))
-        .style(Style::default().bg(theme::active().bg));
+    let title = format!("Contacts ({})", cv.matches.len());
+    let block = card(&title, cv.searching, None);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -185,12 +177,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
 
 /// The detail pane for the selected contact: available fields.
 fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
-    let block = Block::default()
-        .title(" Details ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme::active().border))
-        .style(Style::default().bg(theme::active().bg));
+    let block = card("Details", false, None);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -299,7 +286,7 @@ mod tests {
         for (label, value) in fields {
             let row = rows
                 .lines()
-                .find(|row| row.contains(&format!("│{label}")))
+                .find(|row| row.contains(&format!("│ {label}")))
                 .unwrap_or_else(|| panic!("no {label} field in\n{rows}"));
             let (before, after) = row
                 .split_once(label)

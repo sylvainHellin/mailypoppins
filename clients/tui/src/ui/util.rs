@@ -1,17 +1,4 @@
-use ratatui::style::Style;
 use unicode_width::UnicodeWidthChar;
-
-use super::super::app::Focus;
-use super::super::theme;
-
-pub(super) fn pane_border_style(current_focus: Focus, pane: Focus) -> Style {
-    let focused = current_focus == pane || (current_focus == Focus::Search && pane == Focus::List);
-    if focused {
-        Style::default().fg(theme::active().border_focused)
-    } else {
-        Style::default().fg(theme::active().border)
-    }
-}
 
 /// Cut `s` to at most `max_width` display cells, ellipsising when it does not
 /// fit. Callers pass column counts, so the measure is display width and not a

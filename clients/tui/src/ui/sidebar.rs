@@ -1,12 +1,13 @@
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::super::app::{App, Focus, StatusLevel};
 use super::super::theme;
-use super::util::{display_width, pane_border_style, take_width, truncate};
+use super::util::{display_width, take_width, truncate};
+use super::widgets::card;
 
 /// What the sidebar says under the mailboxes about the account it is showing:
 /// a headline, the reason under it, and the rows the reason may wrap onto.
@@ -201,18 +202,12 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
 }
 
 pub(super) fn render_sidebar(app: &App, frame: &mut Frame, area: Rect) {
-    let border_style = pane_border_style(app.focus, Focus::Sidebar);
     let sidebar_title = if app.accounts.len() > 1 {
-        format!(" {} ", app.account_config.name.to_uppercase())
+        app.account_config.name.to_uppercase()
     } else {
-        " Mail ".to_string()
+        "Mail".to_string()
     };
-    let block = Block::default()
-        .title(sidebar_title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(border_style)
-        .style(Style::default().bg(theme::active().bg));
+    let block = card(&sidebar_title, app.focus == Focus::Sidebar, None);
 
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -286,15 +281,10 @@ pub(super) fn render_sidebar(app: &App, frame: &mut Frame, area: Rect) {
 }
 
 pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
-    let block = Block::default()
-        .title(" Activity ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        // The plain unfocused pane border, not `accent_alt`: in the terminal
-        // theme `accent_alt` and `border_focused` are both Cyan, so the log
-        // panel used to read as the focused pane.
-        .border_style(Style::default().fg(theme::active().border))
-        .style(Style::default().bg(theme::active().bg));
+    // Never focused, so always the plain card: an `accent_alt` frame read
+    // as the focused pane in the terminal theme, where it and
+    // `border_focused` are both Cyan.
+    let block = card("Activity", false, None);
 
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -518,11 +508,11 @@ mod tests {
             "Approve failed: line 12: the key attachments is written twice".to_string(),
             StatusLevel::Error,
         );
-        // 30 wide leaves 28 inside the border and 21 beside the time; 7 tall
-        // leaves 5 rows: the refusal takes four, `Synced` one, and the
-        // oldest entry is pushed off the top.
-        let rows = render_activity(&app, 30, 7);
-        let inner: Vec<&str> = rows[1..6].iter().map(|r| r.as_str()).collect();
+        // 32 wide leaves 28 inside the frame and its padding and 21 beside
+        // the time; 9 tall leaves 5 rows: the refusal takes four, `Synced`
+        // one, and the oldest entry is pushed off the top.
+        let rows = render_activity(&app, 32, 9);
+        let inner: Vec<&str> = rows[2..7].iter().map(|r| r.as_str()).collect();
         let text = inner.join("\n");
         assert!(
             !text.contains("oldest"),
@@ -536,7 +526,7 @@ mod tests {
         assert!(
             inner[2..]
                 .iter()
-                .all(|row| row.starts_with(&format!("\u{2502}{}", " ".repeat(7)))),
+                .all(|row| row.starts_with(&format!("\u{2502}{}", " ".repeat(8)))),
             "continuation rows are indented under the message: {text}"
         );
         assert!(!text.contains('\u{2026}'), "nothing is cut: {text}");
