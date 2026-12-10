@@ -73,10 +73,15 @@ pub fn ensure(conn: &Connection, present: &HashSet<String>) -> Result<()> {
 
 /// How many rows `account`/`mailbox` holds, as `COUNT(*)` would answer.
 ///
-/// A count the triggers no longer keep (a store written by a build without
-/// them) answers 0 and logs a warning: a negative count, or no count for a
-/// mailbox that holds rows. Only a missing count costs a second read, an
-/// indexed probe of `messages`; a present one costs the one lookup.
+/// The triggers live in the file and fire for every build's writes, so a
+/// count drifts only through a write they do not see: a count row edited or
+/// deleted by hand or by another tool, `messages` written while a trigger is
+/// dropped (`ensure` rebuilds the set only on the next open), or writes after
+/// an open whose `ensure` failed on a table missing a trigger, which the
+/// open only warns about. A negative count, or no count for a mailbox that
+/// holds rows, answers 0 and logs a warning; a count too high is not seen.
+/// Only a missing count costs a second read, an indexed probe of `messages`;
+/// a present one costs the one lookup.
 pub fn total(store: &Store, account: &str, mailbox: &str) -> Result<u64> {
     let total: Option<i64> = store
         .cached_row(
