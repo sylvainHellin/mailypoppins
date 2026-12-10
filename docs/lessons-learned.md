@@ -4271,3 +4271,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A future dropped from a `buffered` stream (a pass that stops at the first silence) leaves its pooled session in the middle of a command; returned to the pool, the next borrower reads the old command's tail. `PooledSession::command` marks a session busy until its command completes, and a session dropped while busy never goes back to the pool.
 - The account's health check reads the store only for an account whose runtime is Ready: a store still opening holds its lock, and the health report and bootstrap would wait on it.
 - A server pushes FETCH responses nobody asked for (flag updates). A reader that takes the first FETCH as its answer must check it carries what was asked (the headers, the body bytes), or a flag update becomes a search hit or an empty draft copy.
+
+## A test sandbox leaks through every home lookup it does not own (2026-12-10, PERSO-410, PERSO-411)
+
+- Resolve `~` and the home folder through `config::home_dir()` and `config::expand_tilde`, never `dirs::home_dir` or `shellexpand::tilde`: those read the real `$HOME` and escape the test sandbox. The only exception is the parity oracle's build cache, which must outlive a run.
+- A sandbox keyed by pid alone inherits a dead run's files when the pid comes back; key it by pid and start time, and prune other runs only after a day without a change.
+- A test that depends on today reads the clock through the app's seam (`app::calendar_now()` pinned with `test_clock::PinnedNow`), pinned just before midnight, or it fails once a day.

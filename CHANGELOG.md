@@ -197,6 +197,7 @@ All notable changes to this project are documented in this file.
 - TUI: the hint bar at the bottom is one line without a box and the View box under the mailboxes is gone, so the panes gain its rows; the line ends on `Space Views`, which lists the three views when pressed; a pending leader lists only the keys that run in the view the user is in, and while a text input holds the keyboard (the mail filter, the jump-to-date, attach-file and note prompts, the contacts search) the bar names no key (PERSO-361).
 
 ### Fixed
+- Test runs keep every home lookup, `~` expansions included, in a sandbox of their own that a later run prunes only once it is a day idle, and the calendar tests no longer fail around midnight (PERSO-410, PERSO-411).
 - A move into a folder the server no longer has rolls back at its first refusal, and the account's health check names each configured folder the server does not list (PERSO-390).
 - A sync pass on a silent server stops at the first silence, and a listing cut off mid-command never returns its connection to the pool (PERSO-396).
 - An unsolicited FETCH is neither a server-search hit nor the drafts mirror's answer (PERSO-364).
