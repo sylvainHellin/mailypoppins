@@ -42,7 +42,7 @@
 //!     pub fn account(&self) -> &str;
 //!     pub fn readiness(&self) -> Readiness;
 //!     pub async fn tick(&self, kind: TickKind) -> TickOutcome;
-//!     pub fn read_conn(&self) -> PooledRead;
+//!     pub fn read_conn(&self) -> anyhow::Result<PooledRead>;
 //! }
 //!
 //! pub enum Readiness { Opening, Ready, Blocked { reason: String } }  // Clone + Debug + PartialEq
@@ -77,7 +77,7 @@
 //! impl ReadPool {
 //!     pub fn open(store_path: &Path, size: usize) -> anyhow::Result<Self>;
 //!     pub fn size(&self) -> usize;
-//!     pub fn get(&self) -> PooledRead;                  // blocks until one is free
+//!     pub fn get(&self) -> anyhow::Result<PooledRead>; // waits READ_WAIT at most for one
 //!     pub fn try_get(&self) -> Option<PooledRead>;      // None when every connection is out
 //! }
 //! pub struct PooledRead;                                // Send, Deref<Target = rusqlite::Connection>
@@ -155,10 +155,12 @@
 //!   daemon is the account's engine. Only the guarded pass, which is not a
 //!   tick and does not go through this type (`mp sync --mailbox`,
 //!   `mp sync --dry-run`, an account's first sync), stays unbounded.
-//! - **`read_conn()` blocks and never fails.** The plan's signature returns
-//!   `PooledRead`, not `Result<PooledRead>` and not a future, so exhaustion is
-//!   a wait rather than an error. `ReadPool::try_get` is the non-blocking form,
-//!   and it exists so a test can prove the pool is bounded without a timer.
+//! - **`read_conn()` blocks, a bounded time.** The plan's signature returned
+//!   `PooledRead`, so exhaustion was a wait with no end; it is a wait of
+//!   `READ_WAIT` at most now, and then an error naming the store, so a
+//!   connection that never comes back fails the reads behind it instead of
+//!   hanging them. `ReadPool::try_get` is the non-blocking form, and it
+//!   exists so a test can prove the pool is bounded without a timer.
 //! - **A pooled connection returns to the pool on drop**, and the pool hands
 //!   out exactly `size` of them, clamped to at least 1.
 //! - **`DEFAULT_READ_POOL_SIZE` is 2**, the number
@@ -739,7 +741,7 @@ async fn a_runtime_whose_lock_is_held_elsewhere_is_blocked_and_never_runs_an_eng
 
     // The read-only degrade: a blocked runtime still serves reads, which is the
     // whole reason it is worth having (`src/engine_lock.rs`).
-    let read = runtime.read_conn();
+    let read = runtime.read_conn().expect("a pooled read connection");
     let one: i64 = read
         .query_row("SELECT 1", [], |row| row.get(0))
         .expect("a blocked runtime still reads its store");
@@ -862,12 +864,12 @@ async fn read_conn_waits_for_a_busy_pool_and_is_served_as_soon_as_one_returns() 
         .expect("a runtime starts against a free lock"),
     );
 
-    let held = runtime.read_conn();
+    let held = runtime.read_conn().expect("a pooled read connection");
 
     let waiter = {
         let runtime = Arc::clone(&runtime);
         tokio::task::spawn_blocking(move || {
-            let read = runtime.read_conn();
+            let read = runtime.read_conn().expect("a pooled read connection");
             read.query_row("SELECT 1", [], |row| row.get::<_, i64>(0))
                 .expect("the pooled connection answers once it is free")
         })
@@ -907,7 +909,7 @@ async fn a_preview_read_is_served_while_a_list_load_and_a_write_are_in_flight() 
     // The long read: one of the pool's connections, held for the whole
     // measurement, standing for a 5 k-row list load
     // (docs/baselines/decisions/read-pool.md).
-    let list_load = runtime.read_conn();
+    let list_load = runtime.read_conn().expect("a pooled read connection");
     let rows: i64 = list_load
         .query_row("SELECT 1", [], |row| row.get(0))
         .expect("the list load reads");
@@ -954,7 +956,7 @@ async fn a_preview_read_is_served_while_a_list_load_and_a_write_are_in_flight() 
         let runtime = Arc::clone(&runtime);
         tokio::task::spawn_blocking(move || {
             let started = Instant::now();
-            let read = runtime.read_conn();
+            let read = runtime.read_conn().expect("a pooled read connection");
             let one: i64 = read
                 .query_row("SELECT 1", [], |row| row.get(0))
                 .expect("the preview read answers");

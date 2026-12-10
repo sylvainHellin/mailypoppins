@@ -948,8 +948,9 @@ impl AccountRuntime {
         true
     }
 
-    /// Check a read connection out of the pool, waiting until one is free.
-    pub fn read_conn(&self) -> PooledRead {
+    /// Check a read connection out of the pool, waiting
+    /// [`READ_WAIT`](super::pool::READ_WAIT) at most for one to be free.
+    pub fn read_conn(&self) -> anyhow::Result<PooledRead> {
         self.pool.get()
     }
 
@@ -3313,7 +3314,7 @@ mod tests {
         assert!(outcome.phases.is_empty());
         assert_eq!(outcome.error, None);
 
-        let read = runtime.read_conn();
+        let read = runtime.read_conn().expect("a pooled read connection");
         let one: i64 = read
             .query_row("SELECT 1", [], |row| row.get(0))
             .expect("a blocked runtime still reads");

@@ -22,12 +22,36 @@
 //! it is the bound of two concurrent readers per account that keeps a preview
 //! off the back of a long read, not where the connection lives.
 //!
-//! ## Why exhaustion is a wait and not an error
+//! ## Why exhaustion is a bounded wait
 //!
 //! [`ReadPool::get`] blocks on a condition variable until a connection comes
-//! back; an error would push a retry loop into every caller for a condition
-//! that resolves in microseconds. [`ReadPool::try_get`] is the non-blocking
-//! form, for a caller that needs to know rather than wait.
+//! back; an error at once would push a retry loop into every caller for a
+//! condition that resolves in milliseconds. The wait is bounded by
+//! [`READ_WAIT`], though, so a connection that never comes back (a reader
+//! stuck in a query, a checkout leaked into a long-lived value) fails the
+//! requests behind it with an error that names the store instead of
+//! hanging them for good. [`ReadPool::try_get`] is the non-blocking form,
+//! for a caller that needs to know rather than wait.
+//!
+//! ## How a request finds its runtime's pool
+//!
+//! A daemon method knows its account's store path and nothing of the
+//! runtime serving it. Every open pool is therefore registered, for its
+//! lifetime, under the identity (device and inode) of the file its
+//! connections were opened on, and [`read_store`] looks the file up there:
+//! a request reads on a pooled connection when a runtime serves the file,
+//! and opens a store of its own only when none does (a one-shot CLI
+//! command, a test with no runtime). Keying by the file rather than by the
+//! path means a path spelled differently still finds the pool, and a store
+//! file replaced under the runtime (a rebuild writes a new file) no longer
+//! matches the pool's connections, which still read the old one.
+//!
+//! Opening a store per request was what this replaces, and it was not only
+//! the cost of the open (the validation, about fifty statements): SQLite's
+//! unix VFS keeps the descriptor of a closed connection open while another
+//! connection of the process holds a lock on the file, and hands it to a
+//! later open, so a daemon kept one descriptor per request that had ever
+//! run concurrently with another.
 //!
 //! Every connection is opened through [`Store::open`], so it carries the
 //! store's pragmas - WAL, `busy_timeout`, `synchronous = NORMAL`,
@@ -35,17 +59,25 @@
 //! opened over a path that has no store yet creates one, which is how a
 //! runtime's first read also brings the account's store into existence.
 
+use std::collections::BTreeMap;
 use std::ops::Deref;
-use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 
 use super::Store;
 
 /// Read connections per account runtime, the size `docs/baselines/decisions/read-pool.md`
 /// chose. The writer connection is separate and outside the pool.
 pub const DEFAULT_READ_POOL_SIZE: usize = 2;
+
+/// How long [`ReadPool::get`] waits for a connection before it gives up. A
+/// read holds its connection for milliseconds, the longest (a whole 50k-row
+/// mailbox) for under a second, so a wait this long means a connection that
+/// is not coming back.
+pub const READ_WAIT: Duration = Duration::from_secs(30);
 
 /// A bounded set of read connections over one account's store.
 pub struct ReadPool {
@@ -62,7 +94,28 @@ struct PoolInner {
     idle: Mutex<Vec<Store>>,
     /// Signalled whenever a connection returns to `idle`.
     free: Condvar,
+    /// The path the pool was opened with, for an error.
+    path: PathBuf,
+    /// The file the connections were opened on, which is the pool's key in
+    /// [`POOLS`]; `None` when it could not be read, and then the pool is
+    /// not registered.
+    file: Option<FileId>,
 }
+
+/// A file by device and inode: what a connection is open on, whatever path
+/// named it.
+type FileId = (u64, u64);
+
+/// The identity of the file at `path`, `None` when there is none.
+fn file_id(path: &Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// The pools open in this process, by the file they read. A dropped pool
+/// takes its own entry out; the `Weak` only keeps a registry entry from
+/// keeping a pool's connections alive.
+static POOLS: Mutex<BTreeMap<FileId, Weak<PoolInner>>> = Mutex::new(BTreeMap::new());
 
 /// Take a lock whose holder may have panicked. A poisoned pool is still a
 /// correct pool: the data behind the mutex is a list of connections, and a
@@ -90,13 +143,17 @@ impl ReadPool {
                 )
             })?);
         }
-        Ok(ReadPool {
-            inner: Arc::new(PoolInner {
-                size,
-                idle: Mutex::new(idle),
-                free: Condvar::new(),
-            }),
-        })
+        let inner = Arc::new(PoolInner {
+            size,
+            idle: Mutex::new(idle),
+            free: Condvar::new(),
+            path: store_path.to_path_buf(),
+            file: file_id(store_path),
+        });
+        if let Some(file) = inner.file {
+            lock(&POOLS).insert(file, Arc::downgrade(&inner));
+        }
+        Ok(ReadPool { inner })
     }
 
     /// How many connections this pool owns.
@@ -104,26 +161,18 @@ impl ReadPool {
         self.inner.size
     }
 
-    /// Check a connection out, waiting until one is free.
+    /// Check a connection out, waiting [`READ_WAIT`] at most for one to be
+    /// free.
     ///
     /// Blocking, so a caller on an async runtime reaches it through
     /// `spawn_blocking` exactly as it reaches any other store read.
-    pub fn get(&self) -> PooledRead {
-        let mut idle = lock(&self.inner.idle);
-        loop {
-            if let Some(store) = idle.pop() {
-                drop(idle);
-                return PooledRead {
-                    store: Some(store),
-                    pool: Arc::clone(&self.inner),
-                };
-            }
-            idle = self
-                .inner
-                .free
-                .wait(idle)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
+    pub fn get(&self) -> Result<PooledRead> {
+        self.get_within(READ_WAIT)
+    }
+
+    /// [`ReadPool::get`], giving up after `wait`.
+    pub fn get_within(&self, wait: Duration) -> Result<PooledRead> {
+        checkout(&self.inner, wait)
     }
 
     /// Check a connection out if one is free right now, `None` if every
@@ -134,6 +183,49 @@ impl ReadPool {
             store: Some(store),
             pool: Arc::clone(&self.inner),
         })
+    }
+}
+
+impl Drop for ReadPool {
+    /// Take the pool out of the registry, unless another pool over the same
+    /// file replaced it there: no request borrows a connection of a pool
+    /// whose runtime is gone, while a checkout still out keeps its own.
+    fn drop(&mut self) {
+        let Some(file) = self.inner.file else { return };
+        let mut pools = lock(&POOLS);
+        let ours = pools
+            .get(&file)
+            .is_some_and(|entry| Weak::ptr_eq(entry, &Arc::downgrade(&self.inner)));
+        if ours {
+            pools.remove(&file);
+        }
+    }
+}
+
+/// Check a connection of `pool` out, waiting `wait` at most.
+fn checkout(pool: &Arc<PoolInner>, wait: Duration) -> Result<PooledRead> {
+    let deadline = Instant::now() + wait;
+    let mut idle = lock(&pool.idle);
+    loop {
+        if let Some(store) = idle.pop() {
+            return Ok(PooledRead {
+                store: Some(store),
+                pool: Arc::clone(pool),
+            });
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(anyhow!(
+                "every read connection of {} stayed checked out for {wait:?}; a reader is stuck \
+                 or holds its connection past its read",
+                pool.path.display(),
+            ));
+        }
+        idle = pool
+            .free
+            .wait_timeout(idle, left)
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .0;
     }
 }
 
@@ -167,12 +259,76 @@ impl Deref for PooledRead {
     }
 }
 
+impl PooledRead {
+    /// The [`Store`] the connection belongs to, for the store's own read
+    /// functions.
+    pub fn store(&self) -> &Store {
+        self.store
+            .as_ref()
+            .expect("a checked-out connection is only taken back in Drop")
+    }
+}
+
 impl Drop for PooledRead {
     fn drop(&mut self) {
         if let Some(store) = self.store.take() {
             lock(&self.pool.idle).push(store);
             // One waiter, because one connection came back.
             self.pool.free.notify_one();
+        }
+    }
+}
+
+/// A store to read from: a connection of the pool of the runtime serving
+/// the file, or a store opened for this read alone when no runtime does.
+pub enum Reader {
+    Pooled(PooledRead),
+    Owned(Store),
+}
+
+impl Deref for Reader {
+    type Target = Store;
+
+    fn deref(&self) -> &Store {
+        match self {
+            Reader::Pooled(read) => read.store(),
+            Reader::Owned(store) => store,
+        }
+    }
+}
+
+/// The store at `path` to read from, on a pooled connection when a pool of
+/// this process reads that file.
+///
+/// A pool's connections are opened, validated and migrated by
+/// [`Store::open`] once, when its runtime starts, so a read through one
+/// opens nothing; a store opened here pays that open and is closed with the
+/// [`Reader`]. A pool all of whose connections stay out longer than
+/// [`READ_WAIT`] is an error, not an open beside it: the bound on concurrent
+/// readers is the pool's point.
+#[track_caller]
+pub fn read_store(path: &Path) -> Result<Reader> {
+    let file = file_id(path);
+    let pool = file.and_then(|file| lock(&POOLS).get(&file).and_then(Weak::upgrade));
+    match pool {
+        Some(pool) => Ok(Reader::Pooled(checkout(&pool, READ_WAIT)?)),
+        None => Ok(Reader::Owned(Store::open(path)?)),
+    }
+}
+
+/// [`read_store`] for a caller that wants only a store that already exists,
+/// as [`open_store_in`](super::open_store_in) does: `None` when the file is
+/// missing or cannot be read, with the failure logged.
+#[track_caller]
+pub fn read_existing(path: &Path) -> Option<Reader> {
+    if !path.exists() {
+        return None;
+    }
+    match read_store(path) {
+        Ok(reader) => Some(reader),
+        Err(e) => {
+            log::warn!("[store] could not read the store at {}: {e:#}", path.display());
+            None
         }
     }
 }
@@ -210,7 +366,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("store.sqlite3");
         let pool = ReadPool::open(&path, 1).expect("a pool opens");
-        let read = pool.get();
+        let read = pool.get().expect("the one connection is free");
 
         let journal: String = read
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
@@ -226,6 +382,29 @@ mod tests {
             .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
             .expect("foreign_keys is readable");
         assert_eq!(foreign_keys, 1);
+    }
+
+    /// A checkout waits for a busy pool a bounded time and then says why it
+    /// gave up, rather than hanging its request for good behind a
+    /// connection that never comes back.
+    #[test]
+    fn a_checkout_gives_up_on_a_pool_that_stays_busy() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = ReadPool::open(&dir.path().join("store.sqlite3"), 1).expect("a pool opens");
+        let held = pool.get().expect("the one connection is free");
+
+        let started = std::time::Instant::now();
+        let refused = pool
+            .get_within(Duration::from_millis(50))
+            .err()
+            .expect("a pool whose one connection stays out cannot serve");
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        let message = format!("{refused:#}");
+        assert!(message.contains("checked out"), "{message}");
+        assert!(message.contains("store.sqlite3"), "{message}");
+
+        drop(held);
+        assert!(pool.get_within(Duration::from_millis(50)).is_ok());
     }
 
     /// Zero is not a pool: it is clamped to one connection.
