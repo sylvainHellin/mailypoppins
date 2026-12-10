@@ -481,18 +481,33 @@ mod tests {
     use super::*;
 
     fn config(port: u16) -> ImapConfig {
+        // An account and a user of its own per call, since the list keys a
+        // refused password by the user, it is one for the whole process,
+        // and the OS gives a later test's server the port of an earlier one.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         ImapConfig {
-            // An account and a user of its own per server, since the list keys
-            // a refused password by the user and tests run side by side.
-            account: format!("pool-{port}"),
+            account: format!("pool-{n}"),
             host: "127.0.0.1".into(),
             port,
-            username: format!("nobody-{port}@example.com"),
+            username: format!("nobody-{n}@example.com"),
             password: "unused".into(),
             accept_invalid_certs: false,
             fetch_concurrency: 4,
             body_fetch_deadline_secs: 30,
         }
+    }
+
+    /// PERSO-414: a server the OS gives the port an earlier test's server
+    /// had inherits none of its refusals, the list being one for the whole
+    /// process.
+    #[test]
+    fn a_refusal_left_on_a_port_reaches_no_later_server_on_it() {
+        use crate::login_gate::{in_a_row_for_test, refuse_for_test, Login};
+        refuse_for_test(Login::Imap(config(4243).login()));
+        let later = Login::Imap(config(4243).login());
+        // The secret `refuse_for_test` records a refusal of.
+        assert_eq!(in_a_row_for_test(&later, "refused"), 0);
     }
 
     /// The reconnect half of the pool, over the one failure that is instant and

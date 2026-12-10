@@ -7091,18 +7091,36 @@ mod smtp_durability_tests {
 
     /// The SMTP configuration of `port`'s server, with a password it refuses.
     fn refused_config(port: u16) -> SmtpConfig {
+        // An account and a user of its own per call, since the list keys a
+        // refused password by the user, it is one for the whole process,
+        // and the OS gives a later test's server the port of an earlier one.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
         SmtpConfig {
-            // An account and a user of its own per server (the user below),
-            // since the list keys a refused password by the user and tests run
-            // side by side.
-            account: format!("{ACCOUNT}-{port}"),
+            account: format!("{ACCOUNT}-refused-{n}"),
             host: "127.0.0.1".to_string(),
             port,
-            username: format!("alice-{port}@example.com"),
+            username: format!("alice-{n}@example.com"),
             password: "the-password-of-yesterday".to_string(),
             default_from: "me@example.com".to_string(),
             accept_invalid_certs: false,
         }
+    }
+
+    /// PERSO-414: a server the OS gives the port an earlier test's server
+    /// had inherits none of its refusals: the list is one for the whole
+    /// process, and a test that found its fresh password held, or counted
+    /// one step too many, was reading the earlier test's row.
+    #[test]
+    fn a_refusal_left_on_a_port_reaches_no_later_server_on_it() {
+        use crate::login_gate::{self, Login};
+        let earlier = refused_config(4242);
+        refused_and_released(&earlier);
+        let later = refused_config(4242);
+        assert_eq!(
+            login_gate::in_a_row_for_test(&Login::Smtp(later.login()), &later.password),
+            0
+        );
     }
 
     /// PERSO-296: an SMTP login the server takes resets the count of its
