@@ -670,7 +670,7 @@ mod tests {
         };
         let viewer = chrono_tz::Europe::Berlin;
         let counts = crate::daemon::methods::pooled::second_run(|| {
-            view(&[&alice], range.clone(), viewer, &ViewFilter::default()).unwrap()
+            view(&[&alice], range, viewer, &ViewFilter::default()).unwrap()
         });
         assert_eq!(counts, (0, 0), "(opens, prepares) of a warm calendar.view");
         let counts =
