@@ -10,25 +10,14 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import type { TooltipContent } from "@/components/ui/tooltip"
+import { tooltipLayer } from "@/components/ui/tooltip-layer"
 import { PanelLeftIcon } from "lucide-react"
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
 const SIDEBAR_WIDTH = "16rem"
-const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 
@@ -36,8 +25,6 @@ type SidebarContextProps = {
   state: "expanded" | "collapsed"
   open: boolean
   setOpen: (open: boolean) => void
-  openMobile: boolean
-  setOpenMobile: (open: boolean) => void
   isMobile: boolean
   toggleSidebar: () => void
 }
@@ -67,7 +54,6 @@ function SidebarProvider({
   onOpenChange?: (open: boolean) => void
 }) {
   const isMobile = useIsMobile()
-  const [openMobile, setOpenMobile] = React.useState(false)
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -90,8 +76,8 @@ function SidebarProvider({
 
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
-    return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open)
-  }, [isMobile, setOpen, setOpenMobile])
+    return setOpen((open) => !open)
+  }, [setOpen])
 
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
@@ -119,11 +105,9 @@ function SidebarProvider({
       open,
       setOpen,
       isMobile,
-      openMobile,
-      setOpenMobile,
       toggleSidebar,
     }),
-    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar]
+    [state, open, setOpen, isMobile, toggleSidebar]
   )
 
   return (
@@ -162,7 +146,7 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset"
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const { state } = useSidebar()
 
   if (collapsible === "none") {
     return (
@@ -179,34 +163,12 @@ function Sidebar({
     )
   }
 
-  if (isMobile) {
-    return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
-        <SheetContent
-          dir={dir}
-          data-sidebar="sidebar"
-          data-slot="sidebar"
-          data-mobile="true"
-          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
-          style={
-            {
-              "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
-            } as React.CSSProperties
-          }
-          side={side}
-        >
-          <SheetHeader className="sr-only">
-            <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
-          </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
-        </SheetContent>
-      </Sheet>
-    )
-  }
-
+  // No off-canvas sheet below `md`: the shell's narrow layout, which starts
+  // at the same width (hooks/use-mobile.ts), draws the sidebar with
+  // `collapsible="none"` as a pane of its own, and this rail is hidden there.
   return (
     <div
+      dir={dir}
       className="group peer hidden text-sidebar-foreground md:block"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
@@ -496,6 +458,89 @@ const sidebarMenuButtonVariants = cva(
   }
 )
 
+type TooltipModule = NonNullable<ReturnType<typeof tooltipLayer.current>>
+
+/**
+ * A menu button's tooltip, which loads on demand (tooltip-layer.ts). Until it
+ * has, the button is drawn as it will be without its trigger, and its first
+ * hover or focus starts the load (again after a failed one). When it arrives,
+ * the button is drawn again inside its tooltip, a new element: one the focus
+ * was on takes the focus back, and one under the pointer gets the
+ * `mouseenter` the pointer gave the old one, so its tooltip opens as if the
+ * layer had been there all along.
+ */
+function useTooltipLayer(wanted: boolean) {
+  const [module, setModule] = React.useState<TooltipModule | null>(
+    tooltipLayer.current
+  )
+  const ref = React.useRef<HTMLElement | null>(null)
+  const hovered = React.useRef(false)
+  const carried = React.useRef<{ focused: boolean; hovered: boolean } | null>(
+    null
+  )
+
+  React.useEffect(() => {
+    if (!wanted || module) return
+    const take = () => {
+      const element = ref.current
+      carried.current = {
+        focused: element !== null && element === document.activeElement,
+        hovered: hovered.current,
+      }
+      setModule(tooltipLayer.current())
+    }
+    if (tooltipLayer.current()) return take()
+    return tooltipLayer.onLoaded(take)
+  }, [wanted, module])
+
+  React.useLayoutEffect(() => {
+    const element = ref.current
+    if (!carried.current?.focused || !element) return
+    if (document.activeElement !== element) element.focus({ preventScroll: true })
+  }, [module])
+
+  // After the tooltip's own effects, which listen for the `mouseenter`.
+  React.useEffect(() => {
+    const was = carried.current
+    carried.current = null
+    if (was?.hovered) ref.current?.dispatchEvent(new MouseEvent("mouseenter"))
+  }, [module])
+
+  const triggerProps = React.useMemo<React.ComponentProps<"button">>(() => {
+    if (!wanted || module) return {}
+    const load = () => void tooltipLayer.load().catch(() => undefined)
+    return {
+      onPointerEnter: (event) => {
+        if (event.pointerType === "touch") return
+        hovered.current = true
+        load()
+      },
+      onPointerLeave: () => {
+        hovered.current = false
+      },
+      onFocus: load,
+    }
+  }, [wanted, module])
+
+  return { module, ref, triggerProps }
+}
+
+/**
+ * The element a tooltip's trigger draws, given the button's `disabled`:
+ * the trigger takes that prop for itself (it then opens no tooltip) and
+ * would otherwise draw an enabled button.
+ */
+function keepDisabled(
+  render: useRender.ComponentProps<"button">["render"],
+  disabled: boolean | undefined
+): useRender.ComponentProps<"button">["render"] {
+  if (render === undefined) return <button type="button" disabled={disabled} />
+  if (React.isValidElement<{ disabled?: boolean }>(render)) {
+    return React.cloneElement(render, { disabled })
+  }
+  return render
+}
+
 function SidebarMenuButton({
   render,
   isActive = false,
@@ -510,15 +555,23 @@ function SidebarMenuButton({
     tooltip?: string | React.ComponentProps<typeof TooltipContent>
   } & VariantProps<typeof sidebarMenuButtonVariants>) {
   const { isMobile, state } = useSidebar()
+  const layer = useTooltipLayer(Boolean(tooltip))
   const comp = useRender({
     defaultTagName: "button",
+    ref: layer.ref,
     props: mergeProps<"button">(
       {
         className: cn(sidebarMenuButtonVariants({ variant, size }), className),
       },
+      layer.triggerProps,
       props
     ),
-    render: !tooltip ? render : <TooltipTrigger render={render} />,
+    render:
+      !tooltip || !layer.module ? (
+        render
+      ) : (
+        <layer.module.TooltipTrigger render={keepDisabled(render, props.disabled)} />
+      ),
     state: {
       slot: "sidebar-menu-button",
       sidebar: "menu-button",
@@ -527,7 +580,7 @@ function SidebarMenuButton({
     },
   })
 
-  if (!tooltip) {
+  if (!tooltip || !layer.module) {
     return comp
   }
 
@@ -537,6 +590,7 @@ function SidebarMenuButton({
     }
   }
 
+  const { Tooltip, TooltipContent } = layer.module
   return (
     <Tooltip>
       {comp}

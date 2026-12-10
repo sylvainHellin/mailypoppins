@@ -1,4 +1,4 @@
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/ui/tooltip-provider";
 import { AppShell } from "@/components/shell/AppShell";
 import { StoreProvider } from "@/app/store";
 import type { AppState } from "@/app/state";

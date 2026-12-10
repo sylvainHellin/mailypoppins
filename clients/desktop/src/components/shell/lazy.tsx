@@ -166,6 +166,53 @@ export function lazyComponent<P extends object>(
   return Object.assign(Lazy, { useSettled });
 }
 
+/** A module the first paint does not draw with, such as the sidebar's tooltips. */
+export type LazyModule<T> = {
+  /** The module once it has loaded, else null. */
+  current: () => T | null;
+  /** Start its load, again after a failed one; resolves once it has loaded. */
+  load: () => Promise<T>;
+  /** Call `listener` when it has loaded; returns the unsubscribe. */
+  onLoaded: (listener: () => void) => () => void;
+  /** Back to not loaded, for a test. */
+  forget: () => void;
+};
+
+/**
+ * A module its users load when they first need it (a hover, a focus) and the
+ * idle preload loads otherwise; until then they draw without it.
+ */
+export function lazyModule<T>(load: () => Promise<T>): LazyModule<T> {
+  let value: T | null = null;
+  let loading: Promise<T> | null = null;
+  const listeners = new Set<() => void>();
+  const start = () =>
+    (loading ??= load().then(
+      (v) => {
+        value = v;
+        for (const listener of [...listeners]) listener();
+        return v;
+      },
+      (e: unknown) => {
+        loading = null;
+        throw e;
+      },
+    ));
+  chunks.push({ start, loaded: () => value !== null });
+  return {
+    current: () => value,
+    load: start,
+    onLoaded: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    forget: () => {
+      value = null;
+      loading = null;
+    },
+  };
+}
+
 /** A dialog whose props say it is shown with `open`, `dialog` or `prompt`. */
 export function lazyOverlay<P extends object>(load: () => Promise<ComponentType<P>>): LazyComponent<P> {
   return lazyComponent(load, (p) => {
