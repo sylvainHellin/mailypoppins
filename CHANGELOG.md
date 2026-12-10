@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-10
+
 ### Added
 - Daemon: `message.list_window` answers a window of one mailbox's list, up to 1,000 lean rows around a row, an edge, a day, a position or a cursor, with the mailbox's total and the window's position, so a list view no longer has to hold the whole mailbox; a 200-row window is 53,264 B on the 5k bench and 54,626 B on the 50k bench, about 270 B a row, with no store open and no statement prepared per call; no client calls it yet.
 - `[reader] remote_images = true` in `config.toml` lets a mail's HTML load images over `https:` from any server the mail names, in the desktop reader and in the browser rendition of a message, a draft and a search hit (default off). Each fetch gives that server the time, your IP address and the name of your browser or of the app, and a mail's styling can make a fetch depend on the window size, the colour scheme and the pointer; `http:` images, scripts, remote stylesheets, fonts, frames and forms stay blocked (PERSO-352).

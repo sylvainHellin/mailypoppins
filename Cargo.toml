@@ -5,7 +5,7 @@ exclude = ["clients/desktop"]
 
 [package]
 name = "mailypoppins"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
 description = "Terminal email client: Markdown drafts on disk, received mail in a local store"
 license = "MIT"
