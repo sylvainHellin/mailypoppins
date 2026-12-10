@@ -594,12 +594,16 @@ fn an_evicted_body_the_server_holds_does_not_hold_the_preview() {
     let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
     let (fetcher, downloads) = held_server(&gate);
     let mut app = app_on_inbox_of(TestDaemon::with_fetcher(&["alice"], fetcher));
-    // The server lets the download go two seconds in, so a preview that
-    // waits for it takes that long.
-    let release = {
+    // The server holds the download until the test lets it go below, so a
+    // preview that waited for it would only come back on the backstop: the
+    // server lets go on its own after `HOLD`. The bound sits far below the
+    // hold and far above a loaded machine's slowest frame, so it catches the
+    // wait without timing the frame (PERSO-411).
+    const HOLD: std::time::Duration = std::time::Duration::from_secs(30);
+    let backstop = {
         let gate = std::sync::Arc::clone(&gate);
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            std::thread::sleep(HOLD);
             gate.add_permits(1);
         })
     };
@@ -607,13 +611,14 @@ fn an_evicted_body_the_server_holds_does_not_hold_the_preview() {
     let started = std::time::Instant::now();
     app.refresh_preview_body();
     let waited = started.elapsed();
+    gate.add_permits(1);
     assert!(
-        waited < std::time::Duration::from_secs(1),
+        waited < HOLD / 3,
         "the frame waited {waited:?} for the server"
     );
     let text = app.preview_body.text().to_string();
     assert!(text.contains("being fetched"), "{text}");
-    release.join().unwrap();
+    drop(backstop);
 
     // The daemon's `message.body_fetched` lets the memo go, and the next
     // frame shows the body the server sent.

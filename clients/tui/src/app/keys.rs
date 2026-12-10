@@ -530,7 +530,7 @@ impl App {
             }
             A::CalendarToday => {
                 self.pending_prefix = None;
-                let today = chrono::Utc::now()
+                let today = super::calendar_now()
                     .with_timezone(&self.calendar_view.zone)
                     .date_naive();
                 self.calendar_go_to(today);

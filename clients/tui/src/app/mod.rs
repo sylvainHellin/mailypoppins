@@ -10,7 +10,9 @@ mod reminders;
 mod types;
 
 pub use availability::{Availability, FreeBusyKey, AVAILABILITY_DEBOUNCE, AVAILABILITY_INTERVAL};
-pub use calendar::{day_part, DayPart};
+#[cfg(any(test, feature = "test-support"))]
+pub use calendar::test_clock;
+pub use calendar::{calendar_now, day_part, DayPart};
 pub use event_form::{EventCalendarChoice, EventEdit, EventForm, EventFormRow, RepeatPattern};
 pub use keymap::{
     dump_json, dump_markdown, help_sections, hint_bindings, leader_is_view_agnostic,

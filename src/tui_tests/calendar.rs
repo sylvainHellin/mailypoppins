@@ -30,10 +30,11 @@ use crate::calendar_model::{
 };
 use crate::calendar_sync::sync_account;
 use crate::config::{AccountConfig, CalendarBackendKind};
+use crate::tui::app::test_clock::PinnedNow;
 use crate::tui::app::{
-    AccountState, Action, App, BgResult, CalendarLayout, Credentials, EventCalendarChoice,
-    EventForm, EventFormRow, EventRemoveOverlay, EventScopeChooser, Overlay, RsvpChoice,
-    RsvpOverlay, RsvpRow, View,
+    calendar_now, AccountState, Action, App, BgResult, CalendarLayout, Credentials,
+    EventCalendarChoice, EventForm, EventFormRow, EventRemoveOverlay, EventScopeChooser, Overlay,
+    RsvpChoice, RsvpOverlay, RsvpRow, View,
 };
 use crate::tui::commands::{dispatch, settled};
 use crate::tui::events::{Applied, Awaited};
@@ -808,9 +809,18 @@ fn account() -> AccountConfig {
     }
 }
 
+/// Pins the Calendar view's now, which every helper here reads too, one
+/// millisecond before the midnight that began today: the test and the view
+/// it drives then agree on one today, as a clock read again after midnight
+/// would not (PERSO-411).
+fn pin_just_before_midnight() -> PinnedNow {
+    let midnight = Utc::now().date_naive().and_time(NaiveTime::MIN).and_utc();
+    PinnedNow::set(midnight - chrono::Duration::milliseconds(1))
+}
+
 /// Midnight UTC `days` from today, `hours` later.
 fn at(days: u64, hours: i64) -> DateTime<Utc> {
-    (Utc::now().date_naive() + Days::new(days))
+    (calendar_now().date_naive() + Days::new(days))
         .and_time(NaiveTime::MIN)
         .and_utc()
         + chrono::Duration::hours(hours)
@@ -914,7 +924,7 @@ fn seeded() -> crate::config::test_env::TestDataDir {
             &store,
             &server().serving(ACCOUNT),
             ACCOUNT,
-            Utc::now(),
+            calendar_now(),
         ))
         .expect("the fake server syncs");
     data
@@ -927,7 +937,7 @@ fn app_over(log: CallLog) -> App {
     app.account_config = account();
     app.session = Some(TestDaemon::with_accounts(vec![account()]).recording_session(log));
     app.calendar_view.zone = chrono_tz::UTC;
-    app.calendar_view.anchor = Utc::now().date_naive();
+    app.calendar_view.anchor = calendar_now().date_naive();
     app
 }
 
@@ -1004,11 +1014,12 @@ fn hiding_a_calendar_in_the_overlay_removes_its_events() {
 /// Saturday or a Sunday the meeting falls in the next week.
 #[test]
 fn the_layouts_ask_calendar_view_for_their_days() {
+    let _now = pin_just_before_midnight();
     let _data = seeded();
     let log = CallLog::default();
     let mut app = app_over(log.clone());
     app.switch_view(View::Calendar);
-    let today = Utc::now().date_naive();
+    let today = calendar_now().date_naive();
     let meeting_day = at(2, 0).date_naive();
     assert_eq!(
         app.selected_calendar_entry().map(|entry| entry.day),
@@ -1184,6 +1195,7 @@ fn an_answer_is_one_event_respond_with_its_comment_and_choice() {
 /// sends again.
 #[test]
 fn the_event_form_creates_through_event_create_and_retries_with_its_transaction_id() {
+    let _now = pin_just_before_midnight();
     let _data = seeded();
     let mut app = app_over(CallLog::default());
     app.switch_view(View::Calendar);

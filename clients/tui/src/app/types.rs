@@ -1970,7 +1970,7 @@ pub struct CalendarView {
 impl Default for CalendarView {
     fn default() -> Self {
         let zone = mp_core::calendar_model::local_zone();
-        let today = chrono::Utc::now().with_timezone(&zone).date_naive();
+        let today = super::calendar_now().with_timezone(&zone).date_naive();
         Self {
             loaded: false,
             layout: CalendarLayout::default(),

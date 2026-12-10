@@ -19,6 +19,56 @@ use super::{
     EventScopeChooser, MessageRef, Overlay, RsvpOverlay, StatusLevel, Tz, View,
 };
 
+/// The instant the Calendar view calls now, which decides its today: the
+/// system clock, or in a test the instant [`test_clock::PinnedNow`] holds on
+/// this thread (PERSO-411).
+pub fn calendar_now() -> DateTime<Utc> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(now) = test_clock::pinned() {
+        return now;
+    }
+    Utc::now()
+}
+
+/// A fixed now for the Calendar view on one test thread, so a test and the
+/// view agree on today even when midnight passes while the test runs
+/// (PERSO-411).
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_clock {
+    use std::cell::Cell;
+
+    use chrono::{DateTime, Utc};
+
+    thread_local! {
+        static PINNED: Cell<Option<DateTime<Utc>>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn pinned() -> Option<DateTime<Utc>> {
+        PINNED.with(Cell::get)
+    }
+
+    /// Holds [`super::calendar_now`] at one instant on this thread,
+    /// restoring the previous pin on drop.
+    pub struct PinnedNow {
+        previous: Option<DateTime<Utc>>,
+    }
+
+    impl PinnedNow {
+        pub fn set(now: DateTime<Utc>) -> Self {
+            Self {
+                previous: PINNED.with(|c| c.replace(Some(now))),
+            }
+        }
+    }
+
+    impl Drop for PinnedNow {
+        fn drop(&mut self) {
+            PINNED.with(|c| c.set(self.previous));
+        }
+    }
+}
+
 /// The part of one day an event covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DayPart {
@@ -178,7 +228,7 @@ impl App {
     /// session shows an empty view rather than reading anything itself.
     pub fn load_calendar(&mut self) {
         let zone = self.calendar_view.zone;
-        self.calendar_view.today = Utc::now().with_timezone(&zone).date_naive();
+        self.calendar_view.today = calendar_now().with_timezone(&zone).date_naive();
         let (first, last) = self.calendar_view.layout.days(self.calendar_view.anchor);
         let (events, calendars, error) = match self.queries() {
             None => (Vec::new(), Vec::new(), None),
