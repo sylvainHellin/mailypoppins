@@ -83,6 +83,10 @@ describe.each(MODES)("a cursor move in the $mode list", (mode) => {
     const { user } = await onTheList(mode);
     const r = await oneMove(user);
     expect(rowRenders(r)).toBe(2);
+    // What sits around the list shows nothing a move changes.
+    for (const name of ["AppSidebar", "StatusRegion", "ActivityStack", "ListHeader"]) {
+      expect([name, r.count(name)]).toEqual([name, 0]);
+    }
   });
 
   it("renders no closed dialog, nor the wrapper that loads it", async () => {
