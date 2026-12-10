@@ -214,6 +214,67 @@ struct Ready<'a> {
     item: Option<&'a str>,
 }
 
+/// A raw message of a batch, parsed for ingest, with the conversation id the
+/// server answered beside its bytes (PERSO-211).
+struct FromRaw {
+    email: crate::parse::FetchedEmail,
+    hints: Option<ingest::ThreadHints>,
+    #[cfg(test)]
+    _held: held_parsed::Held,
+}
+
+/// How many bytes of parsed copies of raw messages ([`FromRaw`]) the current
+/// thread holds, and the most it has held at once: the seam that shows a
+/// pass parses a batch a stage at a time ([`ingest::STAGE_BYTES`]).
+///
+/// Per thread, as [`super::held_bodies`] is.
+#[cfg(test)]
+pub(crate) mod held_parsed {
+    use std::cell::Cell;
+
+    thread_local! {
+        static LIVE: Cell<usize> = const { Cell::new(0) };
+        static PEAK: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The parsed bytes of one message, alive.
+    pub(crate) struct Held(usize);
+
+    impl Held {
+        /// The parsed copy `email`, alive until this drops.
+        pub(crate) fn of(email: &crate::parse::FetchedEmail) -> Held {
+            let bytes = email.body_text.len()
+                + email.html_body.as_ref().map_or(0, String::len)
+                + email.calendar_ics.as_ref().map_or(0, Vec::len)
+                + email
+                    .attachments
+                    .iter()
+                    .map(|a| a.content.len())
+                    .sum::<usize>();
+            let live = LIVE.get() + bytes;
+            LIVE.set(live);
+            PEAK.set(PEAK.get().max(live));
+            Held(bytes)
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            LIVE.set(LIVE.get() - self.0);
+        }
+    }
+
+    /// Start counting the peak from what the thread holds now.
+    pub(crate) fn reset_peak() {
+        PEAK.set(LIVE.get());
+    }
+
+    /// The most parsed bytes alive at once since [`reset_peak`].
+    pub(crate) fn peak() -> usize {
+        PEAK.get()
+    }
+}
+
 /// What one target's pass did, as far as its cursor is concerned.
 struct Closed<'a> {
     /// Every UID whose body came back, written or not.
@@ -829,187 +890,208 @@ async fn run_pass<B: SyncBackend>(
                     .count();
                 continue;
             }
-            // The batch is parsed whole, and the blob files of every message
-            // ingest can write are staged together, so their fsyncs wait on
-            // the disk at once instead of one message's after the other's.
-            // The rows are then written one transaction per message, in the
-            // batch's order, each once every blob it references is synced and
-            // renamed into place ([`ingest::stage_blobs`]).
-            let from_raw: Vec<Option<(crate::parse::FetchedEmail, Option<ingest::ThreadHints>)>> =
-                batch
+            // The batch is parsed a stage at a time, and the blob files of
+            // every message of a stage ingest can write are staged together,
+            // so their fsyncs wait on the disk at once instead of one
+            // message's after the other's. The rows are then written one
+            // transaction per message, in the batch's order, each once every
+            // blob it references is synced and renamed into place
+            // ([`ingest::stage_blobs`]). A stage holds at most
+            // [`ingest::STAGE_BYTES`] of raw messages, or one larger message,
+            // and its parsed copies drop before the next stage is parsed, so
+            // a batch of large messages holds one parsed message at a time.
+            let weights = batch.iter().map(|message| match &message.body {
+                FetchedBody::Raw(raw) => raw.len(),
+                // Parsed already, by the download: staging copies nothing.
+                FetchedBody::Parsed(_) | FetchedBody::Refused(_) => 0,
+            });
+            for stage in ingest::stage_ranges(weights, ingest::STAGE_BYTES) {
+                let batch = &batch[stage];
+                let from_raw: Vec<Option<FromRaw>> = batch
                     .iter()
                     .map(|message| match &message.body {
                         FetchedBody::Raw(raw) => {
                             parse_rfc822_to_fetched_email(raw).map(|mut email| {
                                 email.flags = message.flags;
-                                // The headers are in the bytes; the
-                                // conversation id the server answered beside
-                                // them is not (PERSO-211).
+                                // The headers are in the bytes; the conversation id
+                                // the server answered beside them is not (PERSO-211).
                                 let hints = ingest::ThreadHints::conversation(
                                     message.conversation_id.as_deref(),
                                 );
-                                (email, hints)
+                                FromRaw {
+                                    #[cfg(test)]
+                                    _held: held_parsed::Held::of(&email),
+                                    email,
+                                    hints,
+                                }
                             })
                         }
                         FetchedBody::Parsed(_) | FetchedBody::Refused(_) => None,
                     })
                     .collect();
-            let ready: Vec<Option<Ready<'_>>> = batch
-                .iter()
-                .zip(&from_raw)
-                .map(|(message, from_raw)| match (&message.body, from_raw) {
-                    (FetchedBody::Raw(raw), Some((email, hints))) => Some(Ready {
-                        email,
-                        raw: Some(raw.as_slice()),
-                        hints: hints.as_ref(),
-                        item: None,
-                    }),
-                    (FetchedBody::Parsed(parsed), _) => Some(Ready {
-                        email: &parsed.email,
-                        raw: None,
-                        hints: Some(&parsed.threading),
-                        item: Some(parsed.item.as_str()),
-                    }),
-                    (FetchedBody::Raw(_), None) | (FetchedBody::Refused(_), _) => None,
-                })
-                .collect();
-            let inputs: Vec<IngestInput<'_>> = batch
-                .iter()
-                .zip(&ready)
-                .filter_map(|(message, ready)| {
-                    ready.map(|ready| IngestInput {
-                        account,
-                        mailbox: target.role.as_str(),
-                        uid: message.uid,
-                        email: ready.email,
-                        raw: ready.raw,
+                let ready: Vec<Option<Ready<'_>>> = batch
+                    .iter()
+                    .zip(&from_raw)
+                    .map(|(message, from_raw)| match (&message.body, from_raw) {
+                        (FetchedBody::Raw(raw), Some(FromRaw { email, hints, .. })) => {
+                            Some(Ready {
+                                email,
+                                raw: Some(raw.as_slice()),
+                                hints: hints.as_ref(),
+                                item: None,
+                            })
+                        }
+                        (FetchedBody::Parsed(parsed), _) => Some(Ready {
+                            email: &parsed.email,
+                            raw: None,
+                            hints: Some(&parsed.threading),
+                            item: Some(parsed.item.as_str()),
+                        }),
+                        (FetchedBody::Raw(_), None) | (FetchedBody::Refused(_), _) => None,
                     })
-                })
-                .collect();
-            let mut staged = ingest::stage_blobs(blobs, &inputs).into_iter();
-            for (message, ready) in batch.iter().zip(&ready) {
-                let Some(Ready {
-                    email, hints, item, ..
-                }) = *ready
-                else {
-                    match &message.body {
-                        FetchedBody::Refused(words) => {
-                            warn!(
+                    .collect();
+                let inputs: Vec<IngestInput<'_>> = batch
+                    .iter()
+                    .zip(&ready)
+                    .filter_map(|(message, ready)| {
+                        ready.map(|ready| IngestInput {
+                            account,
+                            mailbox: target.role.as_str(),
+                            uid: message.uid,
+                            email: ready.email,
+                            raw: ready.raw,
+                        })
+                    })
+                    .collect();
+                let mut staged = ingest::stage_blobs(blobs, &inputs).into_iter();
+                for (message, ready) in batch.iter().zip(&ready) {
+                    let Some(Ready {
+                        email, hints, item, ..
+                    }) = *ready
+                    else {
+                        match &message.body {
+                            FetchedBody::Refused(words) => {
+                                warn!(
                                 "Skipping UID {} in '{}': the server refused to send it: {words}",
                                 message.uid, target.server_name
                             );
-                            note_failure(message.uid, None, Failure::Refused(words));
+                                note_failure(message.uid, None, Failure::Refused(words));
+                            }
+                            FetchedBody::Raw(_) | FetchedBody::Parsed(_) => {
+                                warn!(
+                                    "Skipping UID {} in '{}': the message did not parse",
+                                    message.uid, target.server_name
+                                );
+                                note_failure(
+                                    message.uid,
+                                    None,
+                                    Failure::Unwritable("the message did not parse"),
+                                );
+                            }
                         }
-                        FetchedBody::Raw(_) | FetchedBody::Parsed(_) => {
+                        continue;
+                    };
+
+                    let staged = staged.next().unwrap_or_else(|| {
+                        Err(anyhow::anyhow!(
+                            "no blobs were staged for UID {}",
+                            message.uid
+                        ))
+                    });
+                    let outcome = staged.and_then(|staged| {
+                        ingest::ingest_listed_staged(
+                            store,
+                            blobs,
+                            staged,
+                            &RebindPolicy::UnlessListed(&server_uids),
+                            hints,
+                            // A copy with a handle of its own is asked about by it
+                            // (PERSO-245); a UID no IMAP server issues names no copy
+                            // the watch could have journalled.
+                            &|message_id| match item {
+                                Some(item) => {
+                                    departures.departed_item(&target.server_name, message_id, item)
+                                }
+                                None => u32::try_from(message.uid).is_ok_and(|uid| {
+                                    departures.departed(
+                                        message_id,
+                                        &super::departures::Listed {
+                                            source: &target.server_name,
+                                            uid,
+                                            uidvalidity: uid_validity,
+                                            folder: folder.as_ref(),
+                                        },
+                                    )
+                                }),
+                            },
+                        )
+                    });
+                    match outcome {
+                        Ok(outcome) => {
+                            written += 1;
+                            // Whatever row now holds this UID is off limits to the rest
+                            // of the pass: see the gate's comment above.
+                            server_uids.insert(message.uid);
+                            // New mail an earlier pass could not write is new
+                            // mail still, though the rule reads it as old by now
+                            // (PERSO-335).
+                            let was_arrival = ingest::clear_ingest_failure(
+                                store,
+                                account,
+                                target.role.as_str(),
+                                message.uid,
+                            );
+                            if outcome.inserted {
+                                result.saved += 1;
+                                result
+                                    .fresh_observations
+                                    .push(FreshObservation::of(&target.role, email));
+                            }
+                            if outcome.uid_rebound {
+                                result.uid_rebound += 1;
+                            }
+                            let announced = was_arrival
+                                || is_new_mail(message.uid, Some(&email.date)) == Some(true);
+                            if outcome.inserted && target.role.is_inbox() && announced {
+                                result
+                                    .new_inbox_mail
+                                    .push(super::InboxArrival::of(&outcome, email));
+                            }
+                        }
+                        // The copy a local move or delete is taking off the server
+                        // (PERSO-240). No failure: nothing is owed, so it neither
+                        // counts against the retry budget nor holds the prune back,
+                        // since the message's own row is where the user put it, or
+                        // gone because the user deleted it. A copy that is still
+                        // listed once the departure has landed is a second one, and
+                        // the pass that sees it then ingests it.
+                        Err(e) if e.downcast_ref::<ingest::Departed>().is_some() => {
+                            withheld = true;
+                            info!(
+                                "[sync] '{}': not ingesting UID {}: {e}",
+                                target.server_name, message.uid
+                            );
+                        }
+                        Err(e) => {
+                            // A parsed message's UID is a hash; its Message-ID is
+                            // what a reader of the failure can look up.
+                            let error = match &message.body {
+                                FetchedBody::Raw(_) | FetchedBody::Refused(_) => format!("{e:#}"),
+                                FetchedBody::Parsed(parsed) => format!(
+                                    "{e:#} (message {})",
+                                    ingest::resolve_message_id(&parsed.email, None)
+                                ),
+                            };
                             warn!(
-                                "Skipping UID {} in '{}': the message did not parse",
+                                "Failed to ingest UID {} from '{}': {error}",
                                 message.uid, target.server_name
                             );
                             note_failure(
                                 message.uid,
-                                None,
-                                Failure::Unwritable("the message did not parse"),
+                                Some(&email.date),
+                                Failure::Unwritable(&error),
                             );
                         }
-                    }
-                    continue;
-                };
-
-                let staged = staged.next().unwrap_or_else(|| {
-                    Err(anyhow::anyhow!(
-                        "no blobs were staged for UID {}",
-                        message.uid
-                    ))
-                });
-                let outcome = staged.and_then(|staged| {
-                    ingest::ingest_listed_staged(
-                        store,
-                        blobs,
-                        staged,
-                        &RebindPolicy::UnlessListed(&server_uids),
-                        hints,
-                        // A copy with a handle of its own is asked about by it
-                        // (PERSO-245); a UID no IMAP server issues names no copy
-                        // the watch could have journalled.
-                        &|message_id| match item {
-                            Some(item) => {
-                                departures.departed_item(&target.server_name, message_id, item)
-                            }
-                            None => u32::try_from(message.uid).is_ok_and(|uid| {
-                                departures.departed(
-                                    message_id,
-                                    &super::departures::Listed {
-                                        source: &target.server_name,
-                                        uid,
-                                        uidvalidity: uid_validity,
-                                        folder: folder.as_ref(),
-                                    },
-                                )
-                            }),
-                        },
-                    )
-                });
-                match outcome {
-                    Ok(outcome) => {
-                        written += 1;
-                        // Whatever row now holds this UID is off limits to the rest
-                        // of the pass: see the gate's comment above.
-                        server_uids.insert(message.uid);
-                        // New mail an earlier pass could not write is new
-                        // mail still, though the rule reads it as old by now
-                        // (PERSO-335).
-                        let was_arrival = ingest::clear_ingest_failure(
-                            store,
-                            account,
-                            target.role.as_str(),
-                            message.uid,
-                        );
-                        if outcome.inserted {
-                            result.saved += 1;
-                            result
-                                .fresh_observations
-                                .push(FreshObservation::of(&target.role, email));
-                        }
-                        if outcome.uid_rebound {
-                            result.uid_rebound += 1;
-                        }
-                        let announced = was_arrival
-                            || is_new_mail(message.uid, Some(&email.date)) == Some(true);
-                        if outcome.inserted && target.role.is_inbox() && announced {
-                            result
-                                .new_inbox_mail
-                                .push(super::InboxArrival::of(&outcome, email));
-                        }
-                    }
-                    // The copy a local move or delete is taking off the server
-                    // (PERSO-240). No failure: nothing is owed, so it neither
-                    // counts against the retry budget nor holds the prune back,
-                    // since the message's own row is where the user put it, or
-                    // gone because the user deleted it. A copy that is still
-                    // listed once the departure has landed is a second one, and
-                    // the pass that sees it then ingests it.
-                    Err(e) if e.downcast_ref::<ingest::Departed>().is_some() => {
-                        withheld = true;
-                        info!(
-                            "[sync] '{}': not ingesting UID {}: {e}",
-                            target.server_name, message.uid
-                        );
-                    }
-                    Err(e) => {
-                        // A parsed message's UID is a hash; its Message-ID is
-                        // what a reader of the failure can look up.
-                        let error = match &message.body {
-                            FetchedBody::Raw(_) | FetchedBody::Refused(_) => format!("{e:#}"),
-                            FetchedBody::Parsed(parsed) => format!(
-                                "{e:#} (message {})",
-                                ingest::resolve_message_id(&parsed.email, None)
-                            ),
-                        };
-                        warn!(
-                            "Failed to ingest UID {} from '{}': {error}",
-                            message.uid, target.server_name
-                        );
-                        note_failure(message.uid, Some(&email.date), Failure::Unwritable(&error));
                     }
                 }
             }
@@ -1760,6 +1842,48 @@ mod tests {
         assert_eq!(checked.len(), 3);
         assert!(checked.iter().all(|(_, blobs)| *blobs == 3), "{checked:?}");
         assert_the_batch_is_staged_before_its_first_commit(&log);
+    }
+
+    /// A batch of messages each larger than a stage is parsed and staged one
+    /// message at a time: beside the batch's raw bytes, the pass holds one
+    /// message's parsed copy at most, as when each message was parsed and
+    /// written on its own, and not the batch's.
+    #[test]
+    fn a_batch_of_large_messages_holds_one_parsed_message_at_a_time() {
+        let fx = Fixture::new();
+        let line = format!("{}\r\n", "x".repeat(74));
+        let attachment = line.repeat(ingest::STAGE_BYTES / line.len() + 1);
+        assert!(attachment.len() > ingest::STAGE_BYTES);
+        let large = |name: &str| {
+            format!(
+                "From: a@example.com\r\nTo: b@example.com\r\nSubject: {name}\r\n\
+                 Message-ID: <{name}@example.com>\r\nDate: Thu, 7 Aug 2025 10:00:00 +0000\r\n\
+                 MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+                 --b\r\nContent-Type: text/plain\r\n\r\n{name} body\r\n\
+                 --b\r\nContent-Type: application/octet-stream\r\n\
+                 Content-Disposition: attachment; filename=\"{name}.bin\"\r\n\r\n\
+                 {name}{attachment}--b--\r\n"
+            )
+            .into_bytes()
+        };
+        let mut backend = FakeBackend::default();
+        backend.script(
+            "INBOX",
+            vec![Ok(fetch(vec![
+                (1, large("one")),
+                (2, large("two")),
+                (3, large("three")),
+            ]))],
+        );
+        held_parsed::reset_peak();
+        fx.run(&mut backend, &targets());
+        assert_eq!(fx.rows("inbox"), vec![1, 2, 3]);
+        let peak = held_parsed::peak();
+        assert!(
+            peak > attachment.len() && peak < 2 * attachment.len(),
+            "{peak} parsed bytes held at once, for attachments of {}",
+            attachment.len()
+        );
     }
 
     struct Fixture {

@@ -4,6 +4,12 @@
 //! already holds `--rows` messages.
 //!
 //!   ingestbench --dir D [--blobs B] [--rows 1000] [--messages 200]
+//!   ingestbench --dir D --large MIB [--messages 20] [--stage-bytes N]
+//!
+//! The second form ingests one batch of large messages a stage of at most
+//! `N` raw bytes at a time (`ingest::STAGE_BYTES` by default; 0 parses one
+//! message at a time, a huge `N` the whole batch at once) and prints the
+//! process's peak resident set.
 //!
 //! Prints one line of `key=value` pairs: the milliseconds per message, the
 //! share the per-message `COMMIT` statements take (SQLite profile events),
@@ -18,9 +24,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use mailypoppins::ingest::{
-    clear_ingest_failure, ingest_listed_staged, stage_blobs, IngestInput, RebindPolicy,
+    clear_ingest_failure, ingest_listed_staged, stage_blobs, stage_ranges, IngestInput,
+    RebindPolicy, STAGE_BYTES,
 };
-use mailypoppins::parse::{AttachmentData, FetchedEmail};
+use mailypoppins::parse::{parse_rfc822_to_fetched_email, AttachmentData, FetchedEmail};
 use mailypoppins::store::{BlobHash, BlobStore, Store};
 use mailypoppins::types::MessageFlags;
 use rusqlite::ffi;
@@ -137,6 +144,61 @@ fn ingest_batch(
     }
 }
 
+/// Raw message `k` carrying a base64 attachment of `mib` MiB, as a large
+/// mail arrives over IMAP.
+fn large_raw(k: i64, mib: usize) -> Vec<u8> {
+    let line = format!("{}\r\n", "QUJD".repeat(19));
+    let lines = (mib << 20) * 4 / 3 / line.len();
+    format!(
+        "Message-ID: <large-{k}@x>\r\nSubject: large {k}\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+         --b\r\nContent-Type: text/plain\r\n\r\nlarge body {k}\r\n\
+         --b\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\
+         Content-Disposition: attachment; filename=\"large-{k}.bin\"\r\n\r\n\
+         {k:076}\r\n{}--b--\r\n",
+        line.repeat(lines)
+    )
+    .into_bytes()
+}
+
+/// The process's peak resident set (`VmHWM`), in MiB.
+fn peak_rss_mib() -> f64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmHWM:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<f64>().ok())
+        .map_or(f64::NAN, |kb| kb / 1024.0)
+}
+
+/// `--large MIB`: one batch of `--messages` raw messages, each with an
+/// attachment of MIB MiB, held whole as the engine holds a fetched batch,
+/// parsed and ingested the way the engine does; prints the peak RSS.
+fn large_batch(store: &Store, blobs: &BlobStore, messages: i64, mib: usize) {
+    let raws: Vec<Vec<u8>> = (0..messages).map(|k| large_raw(k, mib)).collect();
+    let mut listed = HashSet::new();
+    let start = Instant::now();
+    let budget: usize = arg("--stage-bytes", Some(&STAGE_BYTES.to_string()))
+        .parse()
+        .unwrap();
+    for stage in stage_ranges(raws.iter().map(Vec::len), budget) {
+        let emails: Vec<FetchedEmail> = raws[stage.clone()]
+            .iter()
+            .map(|raw| parse_rfc822_to_fetched_email(raw).unwrap())
+            .collect();
+        let batch: Vec<(i64, &FetchedEmail, &[u8])> = stage
+            .zip(&emails)
+            .map(|(k, email)| (k as i64 + 1, email, raws[k].as_slice()))
+            .collect();
+        ingest_batch(store, blobs, &batch, &mut listed);
+    }
+    println!(
+        "large messages={messages} attachment_mib={mib} ms_per_msg={:.1} peak_rss_mib={:.0}",
+        start.elapsed().as_secs_f64() * 1e3 / messages as f64,
+        peak_rss_mib()
+    );
+}
+
 /// The cost of a write that finds its blob already stored, against the stat
 /// alone that once settled it: microseconds per blob for the write (hash and
 /// check), the hash alone, and the stat.
@@ -173,6 +235,10 @@ fn main() {
     std::fs::create_dir_all(&dir).unwrap();
     let store = Store::open(dir.join("store.sqlite3")).unwrap();
     let blobs = BlobStore::new(&blobs_dir);
+    if let Ok(mib) = arg("--large", Some("")).parse::<usize>() {
+        large_batch(&store, &blobs, messages, mib);
+        return;
+    }
     store
         .conn()
         .execute(

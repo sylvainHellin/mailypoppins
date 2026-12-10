@@ -313,6 +313,41 @@ pub fn stage_blobs<'a>(
         .collect()
 }
 
+/// The most raw bytes the sync engine parses and stages at once, a message
+/// larger than this being a stage of its own ([`stage_ranges`]).
+///
+/// A batch's messages are parsed and their blobs staged a stage at a time,
+/// and a stage's parsed copies are dropped before the next is parsed, so
+/// beside the batch's raw bytes ingest holds at most one stage's parsed
+/// bytes: one large message, as when every message was parsed and written
+/// on its own, or a few small ones whose fsyncs still wait together. Twenty
+/// messages of typical size fit in one stage.
+pub const STAGE_BYTES: usize = 8 << 20;
+
+/// Split items weighing `weights` into consecutive stages of at most
+/// `budget` in total, an item heavier than `budget` alone in its own; one
+/// range of indices per stage, in order, covering every item.
+pub fn stage_ranges(
+    weights: impl IntoIterator<Item = usize>,
+    budget: usize,
+) -> Vec<std::ops::Range<usize>> {
+    let mut stages = Vec::new();
+    let (mut start, mut held) = (0, 0);
+    let mut end = 0;
+    for weight in weights {
+        if end > start && held + weight > budget {
+            stages.push(start..end);
+            (start, held) = (end, 0);
+        }
+        held += weight;
+        end += 1;
+    }
+    if end > start {
+        stages.push(start..end);
+    }
+    stages
+}
+
 /// The `content_id` and `is_inline` columns of one attachment reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InlineMark {
@@ -3917,6 +3952,20 @@ mod tests {
         let blobs_per_row: Vec<usize> = checked.iter().map(|(_, blobs)| *blobs).collect();
         // Body, HTML and two attachments; body, raw and one attachment.
         assert_eq!(blobs_per_row, vec![4, 3]);
+    }
+
+    /// Stages hold at most the budget, a heavier item alone in its own, and
+    /// cover every item in order.
+    #[test]
+    fn stage_ranges_keep_each_stage_within_the_budget() {
+        assert_eq!(stage_ranges([], 10), Vec::<std::ops::Range<usize>>::new());
+        assert_eq!(stage_ranges([3, 3, 3, 3], 10), vec![0..3, 3..4]);
+        assert_eq!(stage_ranges([0, 0, 0], 10), vec![0..3]);
+        assert_eq!(
+            stage_ranges([12, 1, 1, 30, 9, 1], 10),
+            vec![0..1, 1..3, 3..4, 4..6]
+        );
+        assert_eq!(stage_ranges([10, 10], 10), vec![0..1, 1..2]);
     }
 
     /// PERSO-333 review: a failure counts towards the give-up only once
