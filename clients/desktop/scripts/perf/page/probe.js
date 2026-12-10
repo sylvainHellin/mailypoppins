@@ -471,8 +471,29 @@
           detail: `row ${rowId} now ${row.flags.seen ? "read" : "unread"}: label ${s.row ? "changed" : `unchanged (${JSON.stringify(s.label)})`}; sidebar ${s.box ? "shows" : "lacks"} "${wantBox}" (${JSON.stringify(s.boxLabel)})`,
         });
       }, timeoutMs);
+      // A daemon that patches every listing change (MP_PERF_LIST_PATCH) also
+      // sends the row as the list now has it, before the counts' invalidate.
+      if (window.__mpPerf?.listPatch) P.backend.emitEnvelope("list.patch", { account: "work", mailbox: "inbox", total: inbox.length, ops: [{ op: "update", row: leanRow(row, shift) }] });
       P.backend.emitEnvelope("state.invalidate", { resource: "mailbox:work/inbox", scope: { query: "counts" } });
     });
+
+  /** A fixture row as a `list.patch` carries it (`ListRow`): its `false` flags and pane-only fields left out. */
+  function leanRow(row, shift) {
+    const flags = {};
+    for (const [k, v] of Object.entries(row.flags)) if (v) flags[k] = true;
+    return {
+      date_display: row.date_display,
+      flags,
+      from: row.from,
+      ...(row.has_attachments ? { has_attachments: true } : {}),
+      id: row.id + shift,
+      ...(row.is_invite ? { is_invite: true } : {}),
+      key: row.selector.slice(row.selector.lastIndexOf("/") + 1),
+      ord: [Date.parse(`${row.date_sort}Z`) / 1000, row.id + shift],
+      subject: row.subject,
+      to: row.to,
+    };
+  }
 
   P.domNodes = () => document.getElementsByTagName("*").length;
   // The joint session history, which a navigation of the reader's frame grows.

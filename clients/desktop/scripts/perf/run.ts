@@ -12,6 +12,15 @@
 // bootstrap event and every daemon answer back by that delay, only the
 // startup is measured, and each startup metric is named `slow<ms>.startup.*`
 // so it never compares with the immediate fixture's.
+// MP_PERF_LIST_PATCH=0 runs a daemon without the `list.patch` capability: the
+// invalidation gesture then sends only the `state.invalidate`, and the app
+// reads the list again, as before the capability. By default the fixture
+// offers it and the gesture also sends the row's `list.patch`, as the daemon
+// does; the metrics keep their names either way.
+// MP_PERF_FLAT=1 shows the inbox as a flat list instead of conversations
+// (the prefs' `flatListAccounts`): a daemon patches flat rows only, so only
+// this mode measures what a patch spares; its figures compare with a flat
+// run's, never with the default conversation run's.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, openSync, readdirSync, readFileSync, writeFileSync, closeSync } from "node:fs";
@@ -34,6 +43,10 @@ const BURST_GAP_MS = 16;
 const DAEMON_DELAY = Number(process.env.MP_PERF_DAEMON_DELAY ?? 0);
 /** The startup metrics' prefix: none on the immediate fixture, `slow<ms>.` on a slow daemon. */
 const STARTUP = DAEMON_DELAY > 0 ? `slow${DAEMON_DELAY}.startup` : "startup";
+/** Whether the fixture daemon patches every listing change (`list.patch`). */
+const LIST_PATCH = process.env.MP_PERF_LIST_PATCH !== "0";
+/** Whether the inbox shows as a flat list rather than conversations. */
+const FLAT = process.env.MP_PERF_FLAT === "1";
 
 /**
  * What one scale measures. Every scale loads `runs` fresh pages; the key
@@ -257,7 +270,7 @@ async function oneRun(
   });
   try {
     await page.send("Performance.enable", { timeDomain: "threadTicks" });
-    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mpPerf = ${JSON.stringify({ scale, seed: SEED, daemonDelay: DAEMON_DELAY })};\n${PROBE}\n${GEN}` });
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mpPerf = ${JSON.stringify({ scale, seed: SEED, daemonDelay: DAEMON_DELAY, listPatch: LIST_PATCH, flat: FLAT })};\n${PROBE}\n${GEN}` });
     const loaded = new Promise<void>((resolve) => {
       const off = ctx.cdp.on("Page.loadEventFired", (_p, sid) => {
         if (sid === page.sessionId) {
@@ -527,7 +540,7 @@ async function main(): Promise<void> {
     if (why) m.noisy = why;
   }
   details.bundle_chunks = bundle.chunks;
-  details.config = { scales: SCALES, seed: SEED, daemon_delay_ms: DAEMON_DELAY, viewport: [WIDTH, HEIGHT], burst_gap_ms: BURST_GAP_MS, plans };
+  details.config = { scales: SCALES, seed: SEED, daemon_delay_ms: DAEMON_DELAY, list_patch: LIST_PATCH, flat: FLAT, viewport: [WIDTH, HEIGHT], burst_gap_ms: BURST_GAP_MS, plans };
   details.duration_s = Math.round((Date.now() - t0) / 1000);
   const result: Result = {
     harness: "clients/desktop/scripts/perf/run.ts",

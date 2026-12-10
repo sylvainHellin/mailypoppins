@@ -1,5 +1,5 @@
 // Runs in the page before the app (Page.addScriptToEvaluateOnNewDocument),
-// after `window.__mpPerf = { scale, seed, daemonDelay }`: traps the browser preview's
+// after `window.__mpPerf = { scale, seed, daemonDelay, listPatch }`: traps the browser preview's
 // `window.mpFixture = backend` and replaces the `work/inbox` rows with a
 // generated mailbox of `scale` rows, deterministic for a seed, threaded
 // through `mock.threads`, with some HTML bodies in `fixtures.html`.
@@ -15,7 +15,8 @@
   try {
     const key = "mailypoppins.desktop.prefs.v1";
     const prefs = JSON.parse(localStorage.getItem(key) ?? "{}");
-    localStorage.setItem(key, JSON.stringify({ ...prefs, hadAccounts: true }));
+    // MP_PERF_FLAT: the inbox as a flat list (scripts/perf/run.ts).
+    localStorage.setItem(key, JSON.stringify({ ...prefs, hadAccounts: true, ...(cfg.flat ? { flatListAccounts: ["work"] } : {}) }));
   } catch {
     // No storage: the app starts as on a first run.
   }
@@ -142,6 +143,9 @@
       window.__perfNextId = 100000 + cfg.scale + 1000;
       // MP_PERF_DAEMON_DELAY: a daemon that answers late (scripts/perf/run.ts).
       v.mock.daemonDelayMs = cfg.daemonDelay ?? 0;
+      // MP_PERF_LIST_PATCH: a daemon that patches every listing change
+      // (src/app/listPatch.ts, LIST_PATCH_CAPABILITY).
+      if (cfg.listPatch) v.mock.bootstrap.capabilities = [...(v.mock.bootstrap.capabilities ?? []), "list.patch"];
       if (window.__perf) window.__perf.attach(v);
       performance.mark("perf:fixture-ready");
     },
