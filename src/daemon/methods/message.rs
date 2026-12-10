@@ -4606,9 +4606,9 @@ mod tests {
         }
 
         /// A settled archive announces the row's removal from the Inbox and
-        /// the archive listing's invalidate once the server took it, and a
-        /// refused one, whose rollback put the row back, announces nothing
-        /// (PERSO-286).
+        /// the archive listing's invalidate once the server took it, then the
+        /// `list.patch` pair that moves the row (D3b), and a refused one,
+        /// whose rollback put the row back, announces nothing (PERSO-286).
         #[tokio::test]
         async fn a_settled_move_announces_the_row_only_once_it_landed() {
             use crate::daemon::state::events::Event;
@@ -4647,6 +4647,31 @@ mod tests {
                     Event::Invalidate {
                         resource: ResourceId::new("mailbox:alice/archive"),
                         scope: json!({"query": "list"}),
+                    },
+                    Event::Patch {
+                        payload: json!({
+                            "account": "alice",
+                            "mailbox": "inbox",
+                            "total": 0,
+                            "ops": [{"op": "remove", "id": 1, "ord": [1784538000, 1]}],
+                        }),
+                    },
+                    Event::Patch {
+                        payload: json!({
+                            "account": "alice",
+                            "mailbox": "archive",
+                            "total": 1,
+                            "ops": [{"op": "insert", "row": {
+                                "id": 1,
+                                "key": "inbox-1@example.com",
+                                "ord": [1784538000, 1],
+                                "date_display": "Mon, 20 Jul 2026 09:00:00 +0000",
+                                "from": "Organizer <me@example.com>",
+                                "to": "a@example.com",
+                                "subject": "Receipt",
+                                "flags": {},
+                            }}],
+                        }),
                     },
                 ]
             );
