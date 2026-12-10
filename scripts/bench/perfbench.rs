@@ -1080,6 +1080,11 @@ struct Case {
     expect_rows: Option<u64>,
     req_bytes: usize,
     resp_bytes: usize,
+    /// Count a refusal as an answer: a read the fixture holds nothing for
+    /// (an event, an invitation) still does its store work before refusing.
+    tolerant: bool,
+    /// The last refusal a tolerant case got.
+    refusal: Option<String>,
 }
 
 impl Case {
@@ -1087,6 +1092,12 @@ impl Case {
     /// drifted fails the run instead of timing different work.
     fn expecting(mut self, rows: u64) -> Case {
         self.expect_rows = Some(rows);
+        self
+    }
+
+    /// Take a refusal as the answer; only the count pass calls such a case.
+    fn tolerant(mut self) -> Case {
+        self.tolerant = true;
         self
     }
 
@@ -1120,6 +1131,8 @@ impl Case {
             expect_rows: None,
             req_bytes: 0,
             resp_bytes: 0,
+            tolerant: false,
+            refusal: None,
         }
     }
 
@@ -1128,8 +1141,10 @@ impl Case {
     fn hit(&mut self, wire: &mut Wire) -> Result<(f64, Option<f64>)> {
         let Some(chunk) = self.chunk else {
             let answer = wire.call(self.method, self.params.clone())?;
-            if let Err(e) = &answer.result {
-                bail!("{}: {} refused: {e}", self.label, self.method);
+            match &answer.result {
+                Err(e) if self.tolerant => self.refusal = Some(e.to_string()),
+                Err(e) => bail!("{}: {} refused: {e}", self.label, self.method),
+                Ok(_) => {}
             }
             (self.req_bytes, self.resp_bytes) = (answer.req_bytes, answer.resp_bytes);
             if let Ok(result) = &answer.result {
@@ -2464,7 +2479,7 @@ mod counts {
 
     /// Read methods no timed pass calls, counted here as well: a thread
     /// and a message's parts, and `mailbox.list` with its listings.
-    fn counted_only() -> Vec<Case> {
+    fn counted_only(noted: &str) -> Vec<Case> {
         let at = json!({"account": "alpha", "id": "Bulk/16"});
         let messages = json!({"limit": 20});
         vec![
@@ -2485,6 +2500,126 @@ mod counts {
                 json!({"account": "alpha", "mailbox": "Bulk", "messages": messages}),
             ),
         ]
+        .into_iter()
+        .chain(other_reads(noted))
+        .collect()
+    }
+
+    /// Every other query a client sends that may read a store: calendar,
+    /// contacts, notes, drafts, hooks, senders, the outbox, signatures,
+    /// diagnostics, invitations, configuration. The fixture holds no
+    /// event, invitation or draft, so those reads count the work they do
+    /// before refusing.
+    fn other_reads(noted: &str) -> Vec<Case> {
+        let alpha = json!({"account": "alpha"});
+        let at = json!({"account": "alpha", "id": "Bulk/16"});
+        let note = json!({"account": "alpha", "selector": noted});
+        vec![
+            Case::new("calendar.list", "calendar.list", None, alpha.clone()),
+            Case::new(
+                "calendar.view",
+                "calendar.view",
+                None,
+                json!({"start": "2026-01-01T00:00:00+00:00", "end": "2026-12-31T00:00:00+00:00"}),
+            ),
+            Case::new("calendar.reminders", "calendar.reminders", None, json!({})),
+            Case::new(
+                "event.get",
+                "event.get",
+                None,
+                json!({"account": "alpha", "event": "perf-absent"}),
+            ),
+            Case::new(
+                "contact.search",
+                "contact.search",
+                None,
+                json!({"account": "alpha", "query": "a", "limit": 20}),
+            ),
+            Case::new("contact.stats", "contact.stats", None, alpha.clone()),
+            Case::new("note.list", "note.list", None, json!({})),
+            Case::new("note.get", "note.get", None, note),
+            Case::new("note.export", "note.export", None, json!({})),
+            Case::new("note.presets", "note.presets", None, json!({})),
+            Case::new("draft.list", "draft.list", None, alpha.clone()),
+            Case::new("draft.validate", "draft.validate", None, alpha.clone()),
+            Case::new(
+                "draft.preview",
+                "draft.preview",
+                None,
+                json!({"account": "alpha", "id": "perf-absent"}),
+            ),
+            Case::new("hook.list", "hook.list", None, alpha.clone()),
+            Case::new("sender.list", "sender.list", None, json!({})),
+            Case::new("send.outbox_list", "send.outbox_list", None, alpha.clone()),
+            Case::new("send.hold_status", "send.hold_status", None, alpha.clone()),
+            Case::new("signature.list", "signature.list", None, alpha.clone()),
+            Case::new("diagnostic.health", "diagnostic.health", None, json!({})),
+            Case::new(
+                "diagnostic.log_path",
+                "diagnostic.log_path",
+                None,
+                json!({}),
+            ),
+            Case::new(
+                "diagnostic.logs",
+                "diagnostic.logs",
+                None,
+                json!({"lines": 20}),
+            ),
+            Case::new("message.ics", "message.ics", None, at.clone()),
+            Case::new("message.invite", "message.invite", None, at),
+            Case::new("config.get", "config.get", None, json!({})),
+            Case::new("account.list", "account.list", None, json!({})),
+            Case::new("account.credentials", "account.credentials", None, alpha),
+        ]
+        .into_iter()
+        // A refusal is reported with its counts rather than ending the
+        // pass: these reads are counted, not timed.
+        .map(Case::tolerant)
+        .collect()
+    }
+
+    /// What one write costs, counted once each (a write is not repeatable
+    /// on the same message): a mark-read, a star and a move, through
+    /// `mutate_with`. Run last, after the parallel rounds, since the move
+    /// takes a message out of `Bulk`.
+    fn writes(wire: &mut Wire, metrics: &mut Vec<Metric>) -> Result<()> {
+        let id = json!("Bulk/40");
+        let writes = [
+            (
+                "message.set_read",
+                json!({"account": "alpha", "id": id, "read": true, "settle": false}),
+            ),
+            (
+                "message.set_flag",
+                json!({"account": "alpha", "id": id, "flagged": true, "settle": false}),
+            ),
+            (
+                "message.move",
+                json!({"account": "alpha", "id": id, "destination": "archive", "settle": false}),
+            ),
+        ];
+        for (method, params) in writes {
+            let before = counters::snapshot();
+            let answer = wire.call(method, params)?;
+            let delta = counters::snapshot().since(&before);
+            if let Err(e) = &answer.result {
+                eprintln!("[perfbench counts] {method}: refused: {e}");
+            }
+            report_sites(method, &delta);
+            for (what, unit, n) in [
+                ("store_opens", "opens", delta.opens),
+                ("prepares", "stmts", delta.prepares),
+            ] {
+                metrics.push(value(
+                    &format!("counts.write.{method}.{what}"),
+                    "",
+                    unit,
+                    n as f64,
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn main() -> Result<()> {
@@ -2537,7 +2672,23 @@ mod counts {
         ));
         metrics.push(value("counts.startup.store_fds", "", "fds", all));
         metrics.push(value("counts.startup.store_db_fds", "", "fds", main));
-        for mut case in method_cases().into_iter().chain(counted_only()) {
+        // A note on a stored message, so the note reads resolve it.
+        let got = wire.call("message.get", json!({"account": "alpha", "id": "Bulk/16"}))?;
+        let selector = got
+            .result
+            .as_ref()
+            .ok()
+            .and_then(|message| message.get("selector")?.as_str())
+            .unwrap_or("Bulk/16")
+            .to_string();
+        let noted = wire.call(
+            "note.set",
+            json!({"account": "alpha", "selector": selector, "text": "perf"}),
+        )?;
+        if let Err(e) = &noted.result {
+            eprintln!("[perfbench counts] note.set: refused: {e}");
+        }
+        for mut case in method_cases().into_iter().chain(counted_only(&selector)) {
             // Two warm calls: the first of a kind may fill a cache.
             let cold = counters::snapshot();
             case.hit(&mut wire)?;
@@ -2551,6 +2702,9 @@ mod counts {
                 case.hit(&mut wire)?;
             }
             let delta = counters::snapshot().since(&before);
+            if let Some(refusal) = &case.refusal {
+                eprintln!("[perfbench counts] {}: refused: {refusal}", case.label);
+            }
             report_sites(case.label, &delta);
             metrics.push(per_call(case.label, "store_opens", "opens", delta.opens));
             metrics.push(per_call(case.label, "prepares", "stmts", delta.prepares));
@@ -2570,6 +2724,7 @@ mod counts {
         ));
         metrics.push(value("counts.parallel.store_fds", "", "fds", all));
         metrics.push(value("counts.parallel.store_db_fds", "", "fds", main));
+        writes(&mut wire, &mut metrics)?;
         println!("{}", serde_json::to_string(&metrics)?);
         std::io::stdout().flush()?;
         // The daemon's runtime has no stop of its own here; the process ends.
