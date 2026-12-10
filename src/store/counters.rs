@@ -162,7 +162,7 @@ mod tests {
     /// counted when it is prepared, not again when a cached copy runs.
     #[test]
     fn an_open_and_a_fresh_prepare_count_and_a_cached_run_does_not() {
-        assert!(COUNTING, "the tests build with mp-core's test-support");
+        const { assert!(COUNTING, "the tests build with mp-core's test-support") };
         arm();
         let dir = tempfile::tempdir().expect("tempdir");
         let before = on_this_thread();

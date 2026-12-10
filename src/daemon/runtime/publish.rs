@@ -147,12 +147,14 @@ pub async fn reseed_from_store(canonical: &Arc<CanonicalState>, account: &Accoun
     }
 }
 
+/// An account's seed and the total and unread counts its sidebar shows per
+/// slug.
+type Hierarchy = (crate::daemon::state::AccountSeed, Vec<(String, (u64, u64))>);
+
 /// The hierarchy `account`'s catalogue resolves to and the counts its sidebar
 /// shows per slug, read off the async thread; `None`, logged, when the store
 /// could not be read.
-async fn read_hierarchy(
-    account: &AccountConfig,
-) -> Option<(crate::daemon::state::AccountSeed, Vec<(String, (u64, u64))>)> {
+async fn read_hierarchy(account: &AccountConfig) -> Option<Hierarchy> {
     let cfg = account.clone();
     let read = tokio::task::spawn_blocking(move || hierarchy(&cfg)).await;
     let name = &account.name;
@@ -171,9 +173,7 @@ async fn read_hierarchy(
 
 /// [`read_hierarchy`]'s blocking body: the account's seed and the counts its
 /// sidebar shows per slug, read from its store.
-fn hierarchy(
-    cfg: &AccountConfig,
-) -> anyhow::Result<(crate::daemon::state::AccountSeed, Vec<(String, (u64, u64))>)> {
+fn hierarchy(cfg: &AccountConfig) -> anyhow::Result<Hierarchy> {
     let store = crate::store::pool::read_store(&crate::config::store_path(&cfg.name))?;
     let stored = crate::store::read::mailbox_read_counts(&store, &cfg.name)?;
     let listed = crate::catalogue::listing::load(&store, &cfg.name)?;
