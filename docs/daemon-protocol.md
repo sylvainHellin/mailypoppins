@@ -122,7 +122,7 @@ The families, all of them reserved here and served over the phases of the migrat
 Every method registered on the dispatcher declares a kind, and the kind fixes what its answer carries beyond `result`: a `revision`, which is the daemon state revision the call moved to, and `affected`, the resources whose cached copies the call invalidated (`account:work`, `mailbox:work/inbox`, `message:work/inbox/41`).
 Both are daemon-side facts and do not appear in the JSON-RPC `result`; they are what the daemon fans out as `state.event` notifications, so a client that applied an event never has to guess which of its caches went stale.
 
-- **Query** reads and changes nothing, so its answer carries no revision and no affected resource. `account.list`, `account.credentials`, `mailbox.list`, `mailbox.list_server`, `message.attachments`, `message.get`, `message.html`, `message.list`, `message.ics`, `message.invite`, `message.list_server`, `message.search`, `message.thread`, `message.release_handle`, `calendar.list`, `calendar.view`, `event.get`, `operation.status`, `state.bootstrap`, `draft.list`, `draft.path`, `draft.preview`, `draft.validate`, `send.outbox_list`, `send.hold_status`, `contact.search`, `contact.stats`, `config.get`, `config.probe`, `config.validate`, `diagnostic.health`, `diagnostic.log_path`, `diagnostic.logs`, `hook.list`, `hook.test`, `sender.list`, `note.export`, `note.get`, `note.list`, `note.presets`, `signature.list`, `signature.read`, `draft.attachments` and `draft.html` are the queries this build serves. The two `*.list_server` queries open a session on the account's mail server rather than reading the store, and are queries all the same: they write nothing, here or there.
+- **Query** reads and changes nothing, so its answer carries no revision and no affected resource. `account.list`, `account.credentials`, `mailbox.list`, `mailbox.list_server`, `message.attachments`, `message.get`, `message.html`, `message.list`, `message.list_window`, `message.ics`, `message.invite`, `message.list_server`, `message.search`, `message.thread`, `message.release_handle`, `calendar.list`, `calendar.view`, `event.get`, `operation.status`, `state.bootstrap`, `draft.list`, `draft.path`, `draft.preview`, `draft.validate`, `send.outbox_list`, `send.hold_status`, `contact.search`, `contact.stats`, `config.get`, `config.probe`, `config.validate`, `diagnostic.health`, `diagnostic.log_path`, `diagnostic.logs`, `hook.list`, `hook.test`, `sender.list`, `note.export`, `note.get`, `note.list`, `note.presets`, `signature.list`, `signature.read`, `draft.attachments` and `draft.html` are the queries this build serves. The two `*.list_server` queries open a session on the account's mail server rather than reading the store, and are queries all the same: they write nothing, here or there.
 - **Command** changes state at once, so its answer carries the revision the change moved the daemon to and at least one affected resource. A command that changed nothing observable is a query, and a command with an empty `affected` would leave every client stale with no event to fix it. `operation.cancel`, `config.reload`, `config.set_password`, `config.add_account`, `config.init`, `config.reset_secrets`, the five `message.*` mutations (`message.archive`, `message.delete`, `message.move`, `message.set_flag`, `message.set_read`), `send.outbox_discard`, `send.cancel_hold`, `sender.block`, `sender.unblock`, the six `note.*` writers (`note.clear`, `note.clear_done`, `note.done`, `note.handoff`, `note.set`, `note.set_many`), the four `signature.*` writers (`signature.create`, `signature.delete`, `signature.rename`, `signature.set_default`), `contact.vcard_draft`, `calendar.set_visibility`, `calendar.dismiss_reminder`, `calendar.snooze_reminder` and the nine `draft.*` writers are the commands this build serves; a reload that reconciled nothing is the one case with an empty `affected`, and it still announces itself with a `config.changed` event.
 - **Operation** runs long enough to be worth cancelling and observes a cancellation token. `sync.quick`, `sync.full`, `sync.watch`, `message.fetch`, `message.list_conversations`, `message.list_stream`, `message.search_server`, `send.approved`, `send.draft`, `send.invite`, `send.outbox_retry`, `contact.rebuild`, `calendar.freebusy`, `calendar.rebuild`, `calendar.rsvp`, `event.cancel`, `event.create`, `event.delete`, `event.respond`, `event.update`, `diagnostic.store_gc`, `diagnostic.support_bundle`, `config.cutover`, `config.oauth2_login` and `hook.replay` are the operations this build serves, and the `test.operation` hook registers one more. Cancelling is the method's own answer, `operation_cancelled` (`-32008`) with `{operation_id}`, never a cancellation imposed on it from outside: a method that has already committed a write reports the write rather than being reported as cancelled behind its own back.
 - **ClientIntegration** is work only the client's process can do, such as opening a browser or revealing a file. The daemon answers with the instruction and the client carries it out.
@@ -347,6 +347,9 @@ With `messages` the answer is the listings rather than the hierarchy, and the st
 `mailbox` names one mailbox the way `message.list`'s does (store key, then label, then server name) and is refused with `message.list`'s `-32602` when the account has no such mailbox; without it every mailbox of the hierarchy but Drafts is listed, in the hierarchy's order.
 Each listing is `message.list`'s answer for its mailbox under `limit`, without `account`, with the row's `label` beside it; `ignored` is not read with `messages`.
 A daemon older than the member ignores it and answers the hierarchy, which a client tells apart by the missing `listings` and completes with a `message.list` per mailbox, so a new client costs an old daemon the requests it always did.
+The combined answer is one frame under the 16 MiB response cap (`mp_protocol::MAX_RESPONSE_BYTES`), and the daemon serialises every listing before it checks the cap.
+An account whose listings together pass the cap therefore fails as a whole: the answer is `frame_too_large` (`-32004`) with `{limit, seen}` on the request's id, and carries no listing.
+`mp list-messages` then asks again the older way, a plain `mailbox.list` and one `message.list` per mailbox, each of which has only its own mailbox to fit.
 
 `message.list` takes `{"account": str, "mailbox": str, "limit": u32|null}` and returns:
 
@@ -391,6 +394,7 @@ It is per store and per session, it survives no store rebuild, and a client that
 A row whose mailbox holds another row under the same `Message-ID`, stored with or without its angle brackets (PERSO-247), carries the selector of its own copy, `mp://<account>/<mailbox>/<key>/<uid>`, whether or not the twin is in the answer, so two copies never share one selector (PERSO-244); `message.search` hits, `message.thread` members, the streamed rows, a conversation's `latest` and a resolved `message.search_server` hit follow the same rule, and so does every answer that names one stored row: `message.get`, `message.attachments`, a mutation's, `message.fetch`'s, the `source` of `draft.reply` and `draft.forward`, a sent draft's `sent_copy`, an invitation event's `source` and a hook's payload (PERSO-340).
 It goes on the row rather than behind a `message.selector` query, because the daemon already had the string in hand when it built the row and a query per keypress would be a round trip to learn something the listing could have said.
 A client could compose it from `message_id`, the answer's `mailbox` and its own account name, since `mp_core::selector` is a shared module; it may not, because that is a second implementation of the percent-encoding and of `message_key`'s normalisation, and `tests/cli_selector_contract.rs` pins only the CLI's spelling.
+The one join a client makes is `message.list_window`'s: it joins the two daemon-issued parts, the answer's `selector_prefix` and a row's `key`, and nothing else.
 The cost is one key per row: P6-U10 measured a warm listing of 5 000 rows at 94 ms with fourteen keys, and this is the fifteenth, about forty bytes of ASCII, paid once per listing rather than once per copy.
 `note` is the state of the note on the message (`open`, `handed_off` or `done`, [The `note.*` family](#the-note-family)), absent when it has none, so a list draws the note glyph beside the star without a second call (PERSO-315).
 A note is held by the message's account and `Message-ID`, whatever mailbox holds it, so every copy carries it: the Inbox and the Sent copy, a copy under a label, and both copies of a `Message-ID` held twice in one mailbox.
@@ -402,8 +406,10 @@ An absent `limit` and `limit: null` both mean every message; `limit: 0` means no
 An empty mailbox of a ready account is an empty listing, not an error.
 
 `limit: null` is the small-mailbox path.
-The whole answer is one frame, so a mailbox past about 34 000 rows of about 488 bytes each breaches the 16 MiB response cap and answers `frame_too_large` instead of a listing.
+The whole answer is one frame, so a mailbox past about 34 000 rows of about 488 bytes each breaches the 16 MiB response cap (`mp_protocol::MAX_RESPONSE_BYTES`).
+The daemon serialises the answer before it checks the cap, and answers `frame_too_large` (`-32004`) with `{limit, seen}` on the request's id instead of a listing.
 A client that lists a whole mailbox for a list view calls `message.list_stream` ([The streamed listing](#the-streamed-listing)), which carries the same rows in 1 MiB chunks; `limit: null` stays accepted, with its cap, so an older client keeps working on every mailbox it could already open.
+A client that draws a part of a mailbox at a time calls `message.list_window` ([The windowed listing](#the-windowed-listing)), whose answer holds at most 1 000 rows.
 `mp list-messages`, whose `-n` caps each mailbox, and the `envelope` projection of `mp dump-mailbox` stay on `message.list`.
 
 `mp list-messages` renders from the wire alone: it opens no store of its own, and a client that never had one prints the same listing.
@@ -1241,6 +1247,91 @@ A fetch that ingested a row publishes the mailbox's counts change, so a listing 
 A fetch that found the message already there publishes nothing, having changed nothing.
 
 Both operations are `durable`: a search a user started must not be torn down because the window that started it went away, and a fetch that has written a row has nothing to be cancelled back to.
+
+### The windowed listing
+
+`message.list_window` reads a run of one mailbox's rows around a place, with the mailbox's total and the run's position, so a list view holds a few hundred rows of a mailbox of any size.
+It is a *query*, `durable` and `since: 1`; a client calls it only when the handshake lists it, and lists through `message.list_stream` otherwise.
+
+```text
+message.list_window {account, mailbox, view?, anchor, before?, after?}
+        -> {account, mailbox, selector_prefix, total, position, rows,
+            anchor_index, before_cursor, after_cursor, at_start, at_end, as_of}
+```
+
+```json
+{"account": "work", "mailbox": "inbox", "view": "messages", "anchor": {"id": 3140}, "before": 1, "after": 1}
+```
+
+```json
+{
+  "account": "work",
+  "mailbox": "inbox",
+  "selector_prefix": "mp://work/inbox/",
+  "total": 50000,
+  "position": 4119,
+  "anchor_index": 1,
+  "before_cursor": "dzEAMTc4Mjk5MzQ1MAAzMTQxAHdvcmsAaW5ib3g",
+  "after_cursor": "dzEAMTc4Mjg4OTIwMAAzMTM5AHdvcmsAaW5ib3g",
+  "at_start": false,
+  "at_end": false,
+  "as_of": 81234,
+  "rows": [{
+    "id": 3141,
+    "uid": 1846,
+    "key": "Bericht@example.com",
+    "ord": [1782993450, 3141],
+    "from": "Ivana <ivana@example.com>",
+    "to": "alice@example.com",
+    "subject": "Re: Obermeyer Center steering meeting",
+    "date_sort": "2026-07-02T11:57:30",
+    "date_display": "Thu, 2 Jul 2026 13:57:30 +0200",
+    "flags": {"seen": true, "answered": true, "forwarded": false, "flagged": false},
+    "has_attachments": false,
+    "is_invite": false
+  }, {"id": 3140, "...": "..."}]
+}
+```
+
+The answer is `mp_protocol::listing::MessageListWindow` and the request `MessageListWindowParams`; the fixtures `message.list_window.{request,response}.json` hold both in full.
+`account` and `mailbox` are refused as `message.list` refuses them, and the answer echoes the resolved mailbox id.
+
+The rows are a slice of `message.list`'s order, `date_sort DESC, id DESC`.
+`anchor` names a gap between two rows: `before` rows are read above it and `after` rows below it, so the row just below the gap, the anchor's own row when it names one, is `rows[anchor_index]`.
+It is an object with exactly one of these members:
+
+- `{"edge": "start"}` is the top and `{"edge": "end"}` the bottom.
+- `{"id": i64, "ord"?: [i64, i64]}` is just above row `id`, a `ListRow.id` of an earlier answer. When the mailbox no longer holds that row, the gap is the place `ord` names, the `ord` the row had, so a view stays where the row was; without `ord` it is the top.
+- `{"date": "YYYY-MM-DD"}` is just above the newest row stamped at or before the last second of that UTC day. Rows stored without a stamp sort below every dated row, so a day before every dated row puts the gap above them rather than at the end.
+- `{"position": u64}` is just above the row at that index of the order; a position at or past `total` is the end.
+- `{"after": cursor}` and `{"before": cursor}` hand back a cursor of an earlier answer. Both spellings name the same gap; the request's own `before` and `after` say which way to read.
+
+`before` and `after` are non-negative integers and default to `0`.
+`after` is cut to 1 000 (`mp_protocol::listing::LIST_WINDOW_MAX_ROWS`) first and `before` to what is left, so one answer carries at most 1 000 rows whatever was asked.
+A request at the end that asks for more than the budget below it therefore reads nothing above: `{"edge": "end"}` with `after: 1000` answers no row, and a client reading up from the end asks `after: 0`.
+
+`before_cursor` names the gap just above `rows[0]` and `after_cursor` the gap just below the last row; both name the anchor's gap when no row was read.
+The next page down is `{"anchor": {"after": after_cursor}, "after": 200}` and the next page up is `{"anchor": {"before": before_cursor}, "before": 200}`.
+A cursor is the key of a gap, so it stays where it was when rows are inserted or removed around it: walking `after_cursor` from the top lists every row of `message.list` once, in its order, and walking `before_cursor` from the bottom lists them in reverse.
+A cursor is opaque, a base64url string the daemon issues and a client hands back unread; it carries the account and the mailbox it was issued for.
+A cursor of another account or mailbox, one that does not decode, an empty one or one over 4 096 characters is `-32602`.
+
+`total` is how many messages the mailbox holds, as `message.list`'s.
+`position` is the index of `rows[0]` in the order, or of the anchor's gap when no row was read, so the rows are entries `position` to `position + rows.len() - 1` of the whole listing.
+`at_start` says nothing is above `rows[0]` and `at_end` that nothing is below the last row.
+`as_of` is the daemon's state revision, the one `state.event` carries, read before the rows: a change whose event is at or below it is in the rows.
+A change whose event is above it may be in them as well, since the store is read after the revision, so a client that applies such an event to a window applies it as a repeat-safe edit.
+There is no `filtered_total` yet: the answer windows the whole mailbox, and `total` is the count of the rows the cursors walk.
+
+A row is `mp_protocol::listing::ListRow`: `message.list`'s row without `message_id`, `cc`, `reply_to`, `bcc` and `selector`, which only a reading pane shows, and with `key` and `ord`.
+`key` is the last segment of the row's selector, already percent-encoded, with the `/<uid>` of a row whose mailbox holds a twin under the same `Message-ID` (PERSO-244).
+The row's selector is the answer's `selector_prefix` followed by its `key`; a client joins the two daemon-issued parts and nothing else, and still never builds a selector from a `Message-ID` of its own.
+`ord` is the row's place in the order, `[date, id]`: the integer stamp the mailbox sorts by, or `-9223372036854775808` for a row stored without one, and the row id.
+A row is above another when its `ord` is the greater pair, compared member by member; `date_sort` is the text to show and not the order, since a leap-second date sorts below the `:59` of the same minute although its text is the greater.
+`note` is as `message.list`'s.
+
+`filter` and `view: "conversations"` are `-32602`, each refusal naming the member, until the daemon serves them; `view` is `"messages"` when absent.
+Every other member is refused as an unknown parameter.
 
 ### The streamed listing
 

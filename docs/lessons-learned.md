@@ -4462,3 +4462,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - An answer carries the `BodyKey` (account, row, list generation) it was sent for, and `take_preview_answers` drops one whose key is not the current one, so a slow answer never paints over the row the cursor moved to. One read is in flight at a time: the session serves calls in order, so a second read would only queue behind the first.
 - A test or harness that looks at the pane right after a step calls `App::settle_preview()` (test-support), which waits for the read; `golden_frames::render_buffer` does it, and `golden_frames::draw_only` draws without it, to prove a frame sends no read.
 - While a read is out, the run loop polls input every 4 ms, and those short polls are not idle ticks: the status and spinner tick follows `event::IdleTick`, which is due only after 250 ms with no terminal input, so steady typing never ticks.
+
+## A row-value comparison never matches a row whose column is NULL (2026-12-10)
+
+`(date_sort, id) < (?1, ?2)` is NULL, not true, for a row whose `date_sort` is NULL, so a keyset page written as one row-value comparison silently skips every undated row, and a walk from the top never reaches them.
+`ORDER BY date_sort DESC` still sorts those rows last, so the full listing and the keyset walk disagree only on stores that hold a legacy undated row.
+`store::window` reads them with statements of their own (`date_sort IS NULL AND id <= ?`) and continues a walk from the dated rows into them, and its tests list a NULL row against the full listing.
