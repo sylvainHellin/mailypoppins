@@ -7,6 +7,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use super::super::app::{App, SearchField, SearchOverlayFocus};
+use super::super::glyphs;
 use super::super::theme;
 use super::headers::header_line;
 use super::util::truncate;
@@ -280,9 +281,9 @@ fn render_search_results_list(app: &App, frame: &mut Frame, area: Rect) {
             let is_cursor = list_focus && i == app.server_search_index;
             let contact = truncate(&readable_sender(&result.entry.from), contact_width);
             let subject_prefix = if result.entry.has_attachments {
-                "\u{f0c6} "
+                format!("{} ", glyphs::ATTACHMENT.rich)
             } else {
-                ""
+                String::new()
             };
             let subject = truncate(
                 &format!("{}{}", subject_prefix, result.entry.subject),

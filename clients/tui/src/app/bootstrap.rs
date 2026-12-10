@@ -43,6 +43,8 @@
 
 use mp_protocol::state::{AccountState as WireAccountState, Bootstrap, FolderPolicy, MailboxRow};
 
+use crate::glyphs;
+
 use super::{AccountState, App, MailboxInfo, MailboxKind, StatusLevel};
 
 impl App {
@@ -366,11 +368,11 @@ pub(super) fn mailbox_info(template: &[MailboxInfo], row: &MailboxRow) -> Mailbo
                 .flatten()
         });
     let icon = match (row.role.as_str(), row.policy, base) {
-        ("trash", ..) => "\u{f0a7a}",
-        ("junk", ..) => "\u{f0029}",
+        ("trash", ..) => glyphs::MAILBOX_TRASH.rich,
+        ("junk", ..) => glyphs::MAILBOX_JUNK.rich,
         (_, _, Some(info)) => info.icon,
-        (_, FolderPolicy::StatusOnly, None) => "\u{f0315}",
-        (_, _, None) => "\u{f0247}",
+        (_, FolderPolicy::StatusOnly, None) => glyphs::MAILBOX_STATUS_ONLY.rich,
+        (_, _, None) => glyphs::MAILBOX_OTHER.rich,
     };
     // A daemon that predates the `server` member: the configured mailbox's
     // name, and for a mailbox the config does not describe its label, which is

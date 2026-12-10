@@ -10,6 +10,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use super::super::app::{App, ComposeField, ComposeMode, ComposeWizard};
+use super::super::glyphs;
 use super::super::theme;
 
 pub(super) fn render_compose_wizard(app: &mut App, frame: &mut Frame, area: Rect) {
@@ -375,9 +376,9 @@ fn render_suggestions(wizard: &ComposeWizard, frame: &mut Frame, area: Rect) {
 
 fn tier_marker(tier: u8) -> &'static str {
     match tier {
-        2 => "\u{f0012}", // nf-md-account_check
-        1 => "\u{f0016}", // nf-md-account_multiple
-        _ => "\u{f01f0}", // nf-md-email
+        2 => glyphs::RECIPIENT_KNOWN.rich,
+        1 => glyphs::RECIPIENT_SEEN.rich,
+        _ => glyphs::RECIPIENT_ADDRESS.rich,
     }
 }
 

@@ -56,6 +56,15 @@ pub struct Theme {
     /// Also the tint of an expanded conversation's rows in the mail list
     /// (PERSO-179), the quieter of the two fills a list row can take.
     pub panel_bg: Color,
+    /// Rules on an overlay panel, as far from `panel_bg` as `border` is from
+    /// `bg` (the cards design's `OVERLAY_RULE`).
+    pub overlay_rule: Color,
+    /// The quieter fill: the cursor row of an unfocused pane, chips, neutral
+    /// and inactive pills, a step below the `surface` of the focused cursor
+    /// row (the cards design's `SOFT`).
+    pub soft: Color,
+    /// How panes and focus are drawn.
+    pub chrome: Chrome,
 
     // Selection / activity states
     /// Cursor row foreground, highlighted sidebar item, checked checkboxes.
@@ -84,11 +93,32 @@ pub struct Theme {
     /// Inline code and code blocks in the body preview.
     pub code: Color,
 
+    // Signals
+    /// The one loud colour: unread dot and count pill, the cursor bar, today
+    /// and the now line (the cards design's `ORANGE`).
+    pub signal: Color,
+    /// A flagged message (the cards design's `YELLOW`).
+    pub flag: Color,
+    /// Dark text on a filled pill (the cards design's `INK`).
+    pub ink: Color,
+
     // Status levels
     pub success: Color,
     pub warning: Color,
     pub error: Color,
     pub info: Color,
+}
+
+/// How a theme draws its panes and marks the focused one (PERSO-429).
+///
+/// The quiet design (`docs/tui-design/quiet.md`), panes told apart by tone
+/// with no frames, would be a second variant; until it is built, every
+/// theme draws cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chrome {
+    /// Rounded frames around every pane; the focused one has a frame in
+    /// `border_focused` and its title in a pill of that colour.
+    Cards,
 }
 
 impl Theme {
@@ -103,6 +133,11 @@ impl Theme {
             border: Color::Rgb(137, 180, 250),         // blue
             border_focused: Color::Rgb(250, 179, 135), // peach
             panel_bg: Color::Rgb(24, 24, 37),          // mantle (below base)
+            overlay_rule: Color::Rgb(69, 71, 90),      // surface1
+            soft: Color::Rgb(24, 24, 37),              // mantle
+            signal: Color::Rgb(250, 179, 135),         // peach
+            flag: Color::Rgb(249, 226, 175),           // yellow
+            ink: Color::Rgb(17, 17, 27),               // crust
             selection: Color::Rgb(166, 227, 161),      // green
             unread: Color::Rgb(137, 180, 250),         // blue
             unread_count: Color::Rgb(250, 179, 135),   // peach
@@ -115,6 +150,7 @@ impl Theme {
             warning: Color::Rgb(249, 226, 175),        // yellow
             error: Color::Rgb(243, 139, 168),          // red
             info: Color::Rgb(137, 180, 250),           // blue
+            chrome: Chrome::Cards,
         }
     }
 
@@ -129,26 +165,32 @@ impl Theme {
     /// the darkened values, or the light theme's text falls under 4.5:1 again.
     pub const fn catppuccin_latte() -> Self {
         Self {
-            bg: Color::Rgb(239, 241, 245),          // base
-            surface: Color::Rgb(204, 208, 218),     // surface0
-            text: Color::Rgb(76, 79, 105),          // text
-            text_muted: Color::Rgb(86, 88, 111),    // subtext1 darkened to 4.5:1 on surface
-            text_faint: Color::Rgb(129, 133, 146),  // overlay0 darkened to 3:1
-            border: Color::Rgb(30, 102, 245),       // blue
-            border_focused: Color::Rgb(179, 70, 8), // peach darkened to 4.5:1, it titles overlays
-            panel_bg: Color::Rgb(230, 233, 239),    // mantle (below base)
-            selection: Color::Rgb(41, 102, 27),     // green darkened to 4.5:1 on surface
-            unread: Color::Rgb(13, 90, 244),        // blue darkened to 4.5:1
-            unread_count: Color::Rgb(254, 100, 11), // peach
-            accent: Color::Rgb(13, 90, 244),        // blue darkened to 4.5:1
-            accent_alt: Color::Rgb(18, 116, 122),   // teal darkened to 4.5:1
-            heading: Color::Rgb(115, 48, 202),      // mauve darkened to 4.5:1 on surface
-            emphasis: Color::Rgb(146, 93, 19),      // yellow darkened to 4.5:1
-            code: Color::Rgb(152, 60, 7),           // peach darkened to 4.5:1 on surface
-            success: Color::Rgb(41, 102, 28),       // green darkened to 4.5:1 on surface
-            warning: Color::Rgb(146, 93, 19),       // yellow darkened to 4.5:1
-            error: Color::Rgb(208, 15, 56),         // red darkened to 4.5:1
-            info: Color::Rgb(28, 95, 229),          // blue darkened to 4.5:1
+            bg: Color::Rgb(239, 241, 245),           // base
+            surface: Color::Rgb(204, 208, 218),      // surface0
+            text: Color::Rgb(76, 79, 105),           // text
+            text_muted: Color::Rgb(86, 88, 111),     // subtext1 darkened to 4.5:1 on surface
+            text_faint: Color::Rgb(129, 133, 146),   // overlay0 darkened to 3:1
+            border: Color::Rgb(30, 102, 245),        // blue
+            border_focused: Color::Rgb(179, 70, 8),  // peach darkened to 4.5:1, it titles overlays
+            panel_bg: Color::Rgb(230, 233, 239),     // mantle (below base)
+            overlay_rule: Color::Rgb(188, 192, 204), // surface1
+            soft: Color::Rgb(220, 224, 232),         // crust
+            signal: Color::Rgb(179, 70, 8),          // peach darkened to 4.5:1, as border_focused
+            flag: Color::Rgb(146, 93, 19),           // yellow darkened to 4.5:1, as emphasis
+            ink: Color::Rgb(239, 241, 245),          // base
+            selection: Color::Rgb(41, 102, 27),      // green darkened to 4.5:1 on surface
+            unread: Color::Rgb(13, 90, 244),         // blue darkened to 4.5:1
+            unread_count: Color::Rgb(254, 100, 11),  // peach
+            accent: Color::Rgb(13, 90, 244),         // blue darkened to 4.5:1
+            accent_alt: Color::Rgb(18, 116, 122),    // teal darkened to 4.5:1
+            heading: Color::Rgb(115, 48, 202),       // mauve darkened to 4.5:1 on surface
+            emphasis: Color::Rgb(146, 93, 19),       // yellow darkened to 4.5:1
+            code: Color::Rgb(152, 60, 7),            // peach darkened to 4.5:1 on surface
+            success: Color::Rgb(41, 102, 28),        // green darkened to 4.5:1 on surface
+            warning: Color::Rgb(146, 93, 19),        // yellow darkened to 4.5:1
+            error: Color::Rgb(208, 15, 56),          // red darkened to 4.5:1
+            info: Color::Rgb(28, 95, 229),           // blue darkened to 4.5:1
+            chrome: Chrome::Cards,
         }
     }
 
@@ -166,7 +208,12 @@ impl Theme {
             text_faint: Color::Rgb(125, 139, 163), // #7D8BA3 disabled-foreground
             border: Color::Rgb(125, 139, 163), // #7D8BA3
             border_focused: Color::Rgb(75, 163, 204), // #4BA3CC ring, Ocean lightened
-            panel_bg: Color::Rgb(20, 42, 74), // #142A4A card, raised above bg
+            panel_bg: Color::Rgb(19, 43, 77), // #132B4D overlay, raised above bg
+            overlay_rule: Color::Rgb(46, 77, 124), // #2E4D7C
+            soft: Color::Rgb(26, 51, 88),     // #1A3358
+            signal: Color::Rgb(255, 103, 0),  // #FF6700 Pumpkin
+            flag: Color::Rgb(242, 193, 78),   // #F2C14E terminal yellow
+            ink: Color::Rgb(12, 27, 51),      // #0C1B33 Prussian
             selection: Color::Rgb(255, 138, 61), // #FF8A3D Pumpkin, readable as text
             unread: Color::Rgb(75, 163, 204), // #4BA3CC
             unread_count: Color::Rgb(255, 138, 61), // #FF8A3D
@@ -179,6 +226,7 @@ impl Theme {
             warning: Color::Rgb(255, 114, 18), // #FF7212 the app's warning, Pumpkin lightened
             error: Color::Rgb(255, 122, 133), // #FF7A85 destructive
             info: Color::Rgb(75, 163, 204),   // #4BA3CC
+            chrome: Chrome::Cards,
         }
     }
 
@@ -197,6 +245,11 @@ impl Theme {
             border: Color::Rgb(119, 131, 154),   // #77839A
             border_focused: Color::Rgb(31, 111, 147), // #1F6F93 ring
             panel_bg: Color::Rgb(236, 232, 221), // #ECE8DD muted, set off from bg
+            overlay_rule: Color::Rgb(119, 131, 154), // #77839A, as border
+            soft: Color::Rgb(236, 232, 221),     // #ECE8DD muted
+            signal: Color::Rgb(178, 70, 0),      // #B24600 Pumpkin darkened
+            flag: Color::Rgb(138, 97, 0),        // #8A6100 terminal yellow
+            ink: Color::Rgb(244, 241, 232),      // #F4F1E8 Cream
             selection: Color::Rgb(170, 67, 0),   // #AA4300 Pumpkin darkened, 4.5:1 on surface
             unread: Color::Rgb(31, 111, 147),    // #1F6F93
             unread_count: Color::Rgb(178, 70, 0), // #B24600
@@ -209,6 +262,7 @@ impl Theme {
             warning: Color::Rgb(178, 70, 0),  // #B24600 the app's warning, Pumpkin darkened
             error: Color::Rgb(180, 35, 46),   // #B4232E destructive
             info: Color::Rgb(31, 111, 147),   // #1F6F93
+            chrome: Chrome::Cards,
         }
     }
 
@@ -223,6 +277,11 @@ impl Theme {
             border: Color::Rgb(122, 162, 247),         // blue
             border_focused: Color::Rgb(255, 158, 100), // orange
             panel_bg: Color::Rgb(22, 22, 30),          // darker than bg
+            overlay_rule: Color::Rgb(59, 66, 97),      // fg_gutter
+            soft: Color::Rgb(31, 35, 53),              // bg of the storm variant
+            signal: Color::Rgb(255, 158, 100),         // orange
+            flag: Color::Rgb(224, 175, 104),           // yellow
+            ink: Color::Rgb(26, 27, 38),               // bg
             selection: Color::Rgb(158, 206, 106),      // green
             unread: Color::Rgb(122, 162, 247),         // blue
             unread_count: Color::Rgb(255, 158, 100),   // orange
@@ -235,6 +294,7 @@ impl Theme {
             warning: Color::Rgb(224, 175, 104),        // yellow
             error: Color::Rgb(247, 118, 142),          // red
             info: Color::Rgb(122, 162, 247),           // blue
+            chrome: Chrome::Cards,
         }
     }
 
@@ -261,6 +321,11 @@ impl Theme {
             // Modals inherit the terminal background; `panel_contrast_fg`
             // falls back to `surface` so their border/dim still reads.
             panel_bg: Color::Reset,
+            overlay_rule: Color::Gray,
+            soft: Color::DarkGray, // no tone to spare between bg and surface
+            signal: Color::Yellow,
+            flag: Color::Yellow,
+            ink: Color::Black,
             selection: Color::White, // cursor-row fg over DarkGray surface
             unread: Color::Blue,
             unread_count: Color::Yellow,
@@ -273,6 +338,7 @@ impl Theme {
             warning: Color::Yellow,
             error: Color::Red,
             info: Color::Blue,
+            chrome: Chrome::Cards,
         }
     }
 
@@ -427,6 +493,8 @@ mod tests {
             t.border,
             t.border_focused,
             t.panel_bg,
+            t.overlay_rule,
+            t.soft,
             t.selection,
             t.unread,
             t.unread_count,
@@ -435,6 +503,9 @@ mod tests {
             t.heading,
             t.emphasis,
             t.code,
+            t.signal,
+            t.flag,
+            t.ink,
             t.success,
             t.warning,
             t.error,
@@ -612,6 +683,141 @@ mod tests {
                 }
             }
         }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// PERSO-429: the default theme carries the cards palette, the constants
+    /// of `.sync/tui-redesign/designs/cards/build.py` (lines 30-46), each in
+    /// the slot of the same meaning. The design's `BORDER` (`#25406A`) for
+    /// `border` and its `ORANGE` for `unread` and `unread_count` wait for the
+    /// unit that redraws those cells, since the golden frames name a colour
+    /// by the first slot that holds it.
+    #[test]
+    fn the_default_theme_carries_the_cards_palette() {
+        let t = Theme::mailypoppins();
+        let mut failures = Vec::new();
+        for (token, slot, value) in [
+            ("CANVAS", t.bg, Color::Rgb(0x0C, 0x1B, 0x33)),
+            ("OVERLAY", t.panel_bg, Color::Rgb(0x13, 0x2B, 0x4D)),
+            ("OVERLAY_RULE", t.overlay_rule, Color::Rgb(0x2E, 0x4D, 0x7C)),
+            ("FOCUS", t.border_focused, Color::Rgb(0x4B, 0xA3, 0xCC)),
+            ("TEXT", t.text, Color::Rgb(0xF4, 0xF1, 0xE8)),
+            ("MUTED", t.text_muted, Color::Rgb(0xB4, 0xBF, 0xCE)),
+            ("FAINT", t.text_faint, Color::Rgb(0x7D, 0x8B, 0xA3)),
+            ("ORANGE", t.signal, Color::Rgb(0xFF, 0x67, 0x00)),
+            ("CURSOR", t.surface, Color::Rgb(0x17, 0x4A, 0x68)),
+            ("SOFT", t.soft, Color::Rgb(0x1A, 0x33, 0x58)),
+            ("LINK", t.accent, Color::Rgb(0x6D, 0xB6, 0xDA)),
+            ("GREEN", t.success, Color::Rgb(0x8F, 0xD1, 0x9E)),
+            ("RED", t.error, Color::Rgb(0xFF, 0x7A, 0x85)),
+            ("YELLOW", t.flag, Color::Rgb(0xF2, 0xC1, 0x4E)),
+            ("INK", t.ink, Color::Rgb(0x0C, 0x1B, 0x33)),
+        ] {
+            if slot != value {
+                failures.push(format!("{token}: {slot:?}, the design has {value:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The one chrome there is: every built-in theme draws cards.
+    #[test]
+    fn every_built_in_theme_draws_cards() {
+        for name in THEME_NAMES {
+            let t = Theme::by_name(name).expect("an advertised theme");
+            assert_eq!(t.chrome, Chrome::Cards, "{name}");
+        }
+    }
+
+    /// The pairs the cards design measures (its NOTES.md, "Contrast", and
+    /// the table `build.py` prints), at the minimum `build.py` holds them
+    /// to: text 4.5:1, faint text, the cursor bar, the flag and the focus
+    /// frame 3:1. Faint is not drawn on the cursor fill, where it measures
+    /// 2.75:1; muted stands in for it there.
+    fn cards_pairs(t: &Theme) -> Vec<Pair> {
+        let mut pairs = Vec::new();
+        for (ground_name, ground) in [
+            ("bg", t.bg),
+            ("panel_bg", t.panel_bg),
+            ("soft", t.soft),
+            ("surface", t.surface),
+        ] {
+            pairs.push(("text", t.text, ground_name, ground, TEXT, "primary text"));
+            pairs.push((
+                "text_muted",
+                t.text_muted,
+                ground_name,
+                ground,
+                TEXT,
+                "secondary text",
+            ));
+            if ground_name != "surface" {
+                pairs.push((
+                    "text_faint",
+                    t.text_faint,
+                    ground_name,
+                    ground,
+                    UI,
+                    "dates, counts",
+                ));
+            }
+        }
+        for (ground_name, ground, use_) in [
+            ("accent", t.accent, "mode pill, active view pill"),
+            ("border_focused", t.border_focused, "focus title pill"),
+            ("signal", t.signal, "unread count pill"),
+            ("success", t.success, "sync pill"),
+            ("error", t.error, "error pill"),
+        ] {
+            pairs.push(("ink", t.ink, ground_name, ground, TEXT, use_));
+        }
+        for (slot, fg, ground_name, ground, need, use_) in [
+            ("signal", t.signal, "bg", t.bg, TEXT, "today, unread"),
+            ("signal", t.signal, "surface", t.surface, UI, "cursor bar"),
+            ("accent", t.accent, "bg", t.bg, TEXT, "links"),
+            ("success", t.success, "bg", t.bg, TEXT, "sync done"),
+            ("error", t.error, "bg", t.bg, TEXT, "errors"),
+            ("flag", t.flag, "bg", t.bg, UI, "flag"),
+            (
+                "flag",
+                t.flag,
+                "surface",
+                t.surface,
+                UI,
+                "flag on the cursor row",
+            ),
+            (
+                "border_focused",
+                t.border_focused,
+                "bg",
+                t.bg,
+                UI,
+                "focus frame",
+            ),
+        ] {
+            pairs.push((slot, fg, ground_name, ground, need, use_));
+        }
+        pairs
+    }
+
+    #[test]
+    fn the_default_theme_keeps_every_cards_pair_at_its_minimum() {
+        let t = Theme::mailypoppins();
+        let mut failures = Vec::new();
+        let pairs = cards_pairs(&t);
+        for (slot, fg, ground_name, ground, need, use_) in &pairs {
+            let (a, b) = (
+                luminance(*fg).expect("an RGB slot"),
+                luminance(*ground).expect("an RGB ground"),
+            );
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            if ratio < *need {
+                failures.push(format!(
+                    "{slot} on {ground_name} ({use_}) is {ratio:.2}:1, under {need}:1"
+                ));
+            }
+        }
+        assert_eq!(pairs.len(), 11 + 5 + 8, "every pair is checked");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 

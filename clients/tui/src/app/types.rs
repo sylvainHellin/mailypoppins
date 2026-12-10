@@ -8,6 +8,8 @@ use mp_protocol::listing::{ConversationRow, MessageListRow, ThreadMessage};
 use mp_core::parse::{resolve_date, FetchedEmail};
 use mp_core::types::MailboxRole;
 
+use crate::glyphs;
+
 // ---------------------------------------------------------------------------
 // MessageRef
 // ---------------------------------------------------------------------------
@@ -3383,28 +3385,28 @@ pub fn build_mailboxes(config: &mp_core::config::AccountConfig) -> Vec<MailboxIn
     let mut result = vec![
         MailboxInfo {
             label: "Inbox".to_string(),
-            icon: "\u{f0172}",
+            icon: glyphs::MAILBOX_INBOX.rich,
             id: MailboxRole::Inbox.as_str().to_string(),
             kind: MailboxKind::Inbox,
             server_name: config.mailboxes.inbox.as_ref().map(|m| m.server.clone()),
         },
         MailboxInfo {
             label: "Drafts".to_string(),
-            icon: "\u{f03eb}",
+            icon: glyphs::DRAFTS.rich,
             id: mp_core::selector::DRAFTS_MAILBOX.to_string(),
             kind: MailboxKind::Drafts,
             server_name: None,
         },
         MailboxInfo {
             label: "Sent".to_string(),
-            icon: "\u{f046b}",
+            icon: glyphs::MAILBOX_SENT.rich,
             id: MailboxRole::Sent.as_str().to_string(),
             kind: MailboxKind::Sent,
             server_name: config.mailboxes.sent.as_ref().map(|m| m.server.clone()),
         },
         MailboxInfo {
             label: "Archive".to_string(),
-            icon: "\u{f013c}",
+            icon: glyphs::MAILBOX_ARCHIVE.rich,
             id: MailboxRole::Archive.as_str().to_string(),
             kind: MailboxKind::Archive,
             server_name: config.mailboxes.archive.as_ref().map(|m| m.server.clone()),
@@ -3415,7 +3417,7 @@ pub fn build_mailboxes(config: &mp_core::config::AccountConfig) -> Vec<MailboxIn
         for m in extras {
             result.push(MailboxInfo {
                 label: m.server.clone(),
-                icon: "\u{f0247}",
+                icon: glyphs::MAILBOX_OTHER.rich,
                 id: MailboxRole::Other(m.server.clone()).as_str().to_string(),
                 kind: MailboxKind::Extra,
                 server_name: Some(m.server.clone()),

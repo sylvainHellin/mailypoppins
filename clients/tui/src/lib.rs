@@ -12,6 +12,7 @@ mod event;
 pub mod events;
 #[cfg(test)]
 mod events_resync_tests;
+pub mod glyphs;
 pub(crate) mod helpers;
 #[cfg(test)]
 mod hold_tests;

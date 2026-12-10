@@ -8,6 +8,7 @@ use mp_client::format::cancelled_instances_line;
 use mp_core::types::EventFrontmatter;
 
 use super::super::app::{App, Focus, MailboxKind};
+use super::super::glyphs;
 use super::super::theme;
 use super::util::pane_border_style;
 
@@ -268,7 +269,7 @@ fn render_note_band(title: String, lines: Vec<Line<'static>>, frame: &mut Frame,
 /// Render the bordered event summary card into `area`.
 fn render_event_card(lines: Vec<Line<'static>>, frame: &mut Frame, area: Rect) {
     let block = Block::default()
-        .title(" \u{f00ed} Invitation ")
+        .title(format!(" {} Invitation ", glyphs::INVITE.rich))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme::active().accent))

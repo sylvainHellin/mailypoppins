@@ -5,15 +5,10 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 use super::super::app::{App, EmailEntry, Focus, MemberRecipients};
+use super::super::glyphs;
 use super::super::theme;
 use super::util::{display_width, pane_border_style};
 use mp_core::parse::readable_recipients;
-
-/// Nerd Font paperclip: the header-pane attachment affordance, the same glyph
-/// the list uses so a message that has attachments reads the same in both
-/// places (#0096). Pairs with the `to`/`ts` open/save-attachment actions that
-/// already work from the headers pane.
-const ATTACHMENT_GLYPH: &str = "\u{f0c6}";
 
 pub(super) fn header_line<'a>(label: &'a str, value: &'a str) -> Line<'a> {
     Line::from(vec![
@@ -134,7 +129,7 @@ impl HeaderFields {
             },
             attach: email
                 .has_attachments
-                .then(|| format!("{ATTACHMENT_GLYPH} yes")),
+                .then(|| format!("{} yes", glyphs::ATTACHMENT.rich)),
         }
     }
 
@@ -299,7 +294,7 @@ mod tests {
         let text = render_text(&mut app, 60, 14);
         assert!(text.contains("Attach:"), "missing attachment row:\n{text}");
         assert!(
-            text.contains(ATTACHMENT_GLYPH),
+            text.contains(glyphs::ATTACHMENT.rich),
             "missing paperclip glyph:\n{text}"
         );
 

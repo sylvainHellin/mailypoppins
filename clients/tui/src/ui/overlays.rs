@@ -11,6 +11,7 @@ use super::super::app::{
     PersistentError, PickerPurpose, RsvpOverlay, RsvpRow, SignaturesMode, SignaturesOverlay,
     ThreadEntry, ThreadOverlay,
 };
+use super::super::glyphs;
 use super::super::theme;
 use super::util::truncate;
 use super::widgets::{focus_style, modal_stack_areas, render_action_button, render_modal_shell};
@@ -640,9 +641,9 @@ pub(super) fn render_attachment_picker(picker: &AttachmentPicker, frame: &mut Fr
 
         if is_save {
             let check = if picker.selected_set.contains(&i) {
-                "\u{f0132} " // nf-md-checkbox_marked
+                format!("{} ", glyphs::CHECKBOX_CHECKED.rich)
             } else {
-                "\u{f0131} " // nf-md-checkbox_blank_outline
+                format!("{} ", glyphs::CHECKBOX_BLANK.rich)
             };
             let check_style = if picker.selected_set.contains(&i) {
                 Style::default().fg(theme::active().selection)
@@ -1290,7 +1291,8 @@ pub(super) fn render_dir_picker(picker: &DirPicker, frame: &mut Frame, area: Rec
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| dir.display().to_string());
                 let display = format!(
-                    "\u{f024b} {}",
+                    "{} {}",
+                    glyphs::DIRECTORY.rich,
                     truncate(&name, inner_width.saturating_sub(2))
                 );
                 let style = if i + 1 == picker.selected {
@@ -1729,13 +1731,25 @@ pub(super) fn render_thread_overlay(overlay: &ThreadOverlay, frame: &mut Frame, 
 fn thread_line(entry: &ThreadEntry, cursor: bool, width: usize) -> Line<'static> {
     // Status glyph, same precedence as the mail list (#TKT-0051 / #0007).
     let (glyph, glyph_style) = if entry.flagged {
-        ("\u{f024}", Style::default().fg(theme::active().warning))
+        (
+            glyphs::FLAG.rich,
+            Style::default().fg(theme::active().warning),
+        )
     } else if !entry.read {
-        ("\u{f444}", Style::default().fg(theme::active().unread))
+        (
+            glyphs::UNREAD.rich,
+            Style::default().fg(theme::active().unread),
+        )
     } else if entry.answered {
-        ("\u{f045a}", Style::default().fg(theme::active().success))
+        (
+            glyphs::ANSWERED.rich,
+            Style::default().fg(theme::active().success),
+        )
     } else if entry.forwarded {
-        ("\u{f028d}", Style::default().fg(theme::active().accent_alt))
+        (
+            glyphs::FORWARDED.rich,
+            Style::default().fg(theme::active().accent_alt),
+        )
     } else {
         (" ", Style::default())
     };

@@ -5,64 +5,19 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table, 
 use ratatui::Frame;
 
 use super::super::app::{App, EmailEntry, Focus, NotePrompt, NoteStage, TextInput};
+use super::super::glyphs;
 use super::super::theme;
 use super::util::{display_width, pane_border_style, truncate};
-
-/// Nerd Font calendar glyph shown before a subject when the email carries an
-/// iMIP invite (`event:` frontmatter). Distinct from the attachment paperclip
-/// (`\u{f0c6}`); an invite may show both.
-const INVITE_GLYPH: &str = "\u{f00ed}";
-
-/// Nerd Font dot shown for a message the server has not marked `\Seen`.
-const UNREAD_GLYPH: &str = "\u{f444}";
-
-/// Nerd Font reply arrow: a reply to this message has gone out (#TKT-0051).
-const ANSWERED_GLYPH: &str = "\u{f045a}";
-
-/// Nerd Font forward arrow, the mirror of [`ANSWERED_GLYPH`]: this message has
-/// been forwarded (#TKT-0051).
-const FORWARDED_GLYPH: &str = "\u{f028d}";
-
-/// Nerd Font filled flag shown before the subject of a starred message
-/// (`\Flagged`, #0007). Rendered in the theme's `warning` colour so it reads
-/// as the standout marker it is, orthogonally to the status glyph (a message
-/// can be flagged and unread at once).
-const FLAG_GLYPH: &str = "\u{f024}";
-
-/// The Nerd Font glyphs of a row's note (PERSO-315), drawn after the flag:
-/// a sticky note while it is open, a paper plane once it was handed to the
-/// agent, a checked box once the agent closed it with its result.
-const NOTE_OPEN_GLYPH: &str = "\u{f249}";
-const NOTE_HANDED_OFF_GLYPH: &str = "\u{f1d8}";
-const NOTE_DONE_GLYPH: &str = "\u{f14a}";
-
-/// Nerd Font warning triangle shown before the filename of a draft the index
-/// could not parse (#0080). The whole row is drawn in the theme's `error`
-/// colour; the glyph names it as the broken file it is at a glance.
-const SKIP_GLYPH: &str = "\u{f071}";
-
-/// The Drafts sidebar glyph, shown before the subject of a conversation a
-/// draft answers or forwards (#0142).
-const DRAFT_GLYPH: &str = "\u{f03eb}";
-
-/// The glyphs a mirrored draft's row leads with (#0143): its copy in the
-/// server's Drafts folder is up to date, a push is owed, the draft and the
-/// server both changed, or the push was refused. A draft that is not mirrored
-/// shows none.
-const DRAFT_SYNCED_GLYPH: &str = "\u{f0c2}";
-const DRAFT_PENDING_GLYPH: &str = "\u{f0ee}";
-const DRAFT_CONFLICT_GLYPH: &str = "\u{f126}";
-const DRAFT_FAILED_GLYPH: &str = "\u{f0e7}";
 
 /// The glyph of a draft's server state, `None` for one that is not mirrored.
 fn draft_sync_glyph(state: mp_protocol::state::DraftSyncState) -> Option<&'static str> {
     use mp_protocol::state::DraftSyncState;
     match state {
         DraftSyncState::Local => None,
-        DraftSyncState::Synced => Some(DRAFT_SYNCED_GLYPH),
-        DraftSyncState::Pending => Some(DRAFT_PENDING_GLYPH),
-        DraftSyncState::Conflict => Some(DRAFT_CONFLICT_GLYPH),
-        DraftSyncState::Failed => Some(DRAFT_FAILED_GLYPH),
+        DraftSyncState::Synced => Some(glyphs::SYNC_DONE.rich),
+        DraftSyncState::Pending => Some(glyphs::SYNC_PENDING.rich),
+        DraftSyncState::Conflict => Some(glyphs::SYNC_CONFLICT.rich),
+        DraftSyncState::Failed => Some(glyphs::SYNC_FAILED.rich),
     }
 }
 
@@ -266,12 +221,18 @@ fn member_lead(place: Place, label: &str, email: &EmailEntry, width: usize) -> V
 /// - a read message with no history keeps the blank cell it always had.
 fn status_marker(email: &EmailEntry) -> Span<'static> {
     if !email.read {
-        Span::styled(UNREAD_GLYPH, Style::default().fg(theme::active().unread))
+        Span::styled(
+            glyphs::UNREAD.rich,
+            Style::default().fg(theme::active().unread),
+        )
     } else if email.answered {
-        Span::styled(ANSWERED_GLYPH, Style::default().fg(theme::active().success))
+        Span::styled(
+            glyphs::ANSWERED.rich,
+            Style::default().fg(theme::active().success),
+        )
     } else if email.forwarded {
         Span::styled(
-            FORWARDED_GLYPH,
+            glyphs::FORWARDED.rich,
             Style::default().fg(theme::active().accent_alt),
         )
     } else {
@@ -352,9 +313,12 @@ fn subject_spans(
 /// The coloured flag glyph for a starred message, or `None` for an unflagged
 /// one (#0007), in its own span so it takes the `warning` colour.
 fn flag_span(email: &EmailEntry) -> Option<Span<'static>> {
-    email
-        .flagged
-        .then(|| Span::styled(FLAG_GLYPH, Style::default().fg(theme::active().warning)))
+    email.flagged.then(|| {
+        Span::styled(
+            glyphs::FLAG.rich,
+            Style::default().fg(theme::active().warning),
+        )
+    })
 }
 
 /// The glyph of a note's state and its colour (PERSO-315): the accent while
@@ -363,9 +327,9 @@ pub(super) fn note_glyph(state: mp_protocol::note::NoteState) -> (&'static str, 
     use mp_protocol::note::NoteState;
     let theme = theme::active();
     match state {
-        NoteState::Open => (NOTE_OPEN_GLYPH, theme.accent),
-        NoteState::HandedOff => (NOTE_HANDED_OFF_GLYPH, theme.accent_alt),
-        NoteState::Done => (NOTE_DONE_GLYPH, theme.success),
+        NoteState::Open => (glyphs::NOTE_OPEN.rich, theme.accent),
+        NoteState::HandedOff => (glyphs::NOTE_HANDED_OFF.rich, theme.accent_alt),
+        NoteState::Done => (glyphs::NOTE_DONE.rich, theme.success),
     }
 }
 
@@ -437,19 +401,20 @@ fn invite_and_attachment_prefix(email: &EmailEntry) -> String {
     if email.skip.is_some() {
         // A parse-skipped draft carries neither invite nor attachment badge;
         // the warning triangle stands in for both and names the error row.
-        prefix.push_str(SKIP_GLYPH);
+        prefix.push_str(glyphs::PARSE_SKIP.rich);
         prefix.push(' ');
         return prefix;
     }
     if email.is_invite {
-        prefix.push_str(INVITE_GLYPH);
+        prefix.push_str(glyphs::INVITE.rich);
         prefix.push(' ');
     }
     if email.has_attachments {
-        prefix.push_str("\u{f0c6} ");
+        prefix.push_str(glyphs::ATTACHMENT.rich);
+        prefix.push(' ');
     }
     if email.header().is_some_and(|h| h.has_draft) {
-        prefix.push_str(DRAFT_GLYPH);
+        prefix.push_str(glyphs::DRAFTS.rich);
         prefix.push(' ');
     }
     if let Some(glyph) = email.draft_sync.and_then(draft_sync_glyph) {
@@ -880,9 +845,15 @@ fn list_row(
     let mut cells = Vec::new();
     if has_selection {
         let icon = if is_in_selection {
-            Span::styled("\u{f0134}", Style::default().fg(theme::active().selection))
+            Span::styled(
+                glyphs::CHECKBOX_CHECKED_OUTLINE.rich,
+                Style::default().fg(theme::active().selection),
+            )
         } else {
-            Span::styled("\u{f0131}", Style::default().fg(theme::active().text_faint))
+            Span::styled(
+                glyphs::CHECKBOX_BLANK.rich,
+                Style::default().fg(theme::active().text_faint),
+            )
         };
         cells.push(Cell::from(icon));
     }
@@ -1073,7 +1044,7 @@ mod badge_tests {
     #[test]
     fn invite_badge_precedes_attachment_paperclip() {
         let p = invite_and_attachment_prefix(&entry(true, true));
-        assert!(p.starts_with(INVITE_GLYPH), "prefix={p:?}");
+        assert!(p.starts_with(glyphs::INVITE.rich), "prefix={p:?}");
         assert!(p.contains('\u{f0c6}'), "paperclip missing: {p:?}");
     }
 
@@ -1084,10 +1055,10 @@ mod badge_tests {
         use mp_protocol::state::DraftSyncState;
         let mut e = entry(false, false);
         for (state, glyph) in [
-            (DraftSyncState::Synced, DRAFT_SYNCED_GLYPH),
-            (DraftSyncState::Pending, DRAFT_PENDING_GLYPH),
-            (DraftSyncState::Conflict, DRAFT_CONFLICT_GLYPH),
-            (DraftSyncState::Failed, DRAFT_FAILED_GLYPH),
+            (DraftSyncState::Synced, glyphs::SYNC_DONE.rich),
+            (DraftSyncState::Pending, glyphs::SYNC_PENDING.rich),
+            (DraftSyncState::Conflict, glyphs::SYNC_CONFLICT.rich),
+            (DraftSyncState::Failed, glyphs::SYNC_FAILED.rich),
         ] {
             e.draft_sync = Some(state);
             assert_eq!(invite_and_attachment_prefix(&e), format!("{glyph} "));
@@ -1104,7 +1075,7 @@ mod badge_tests {
     #[test]
     fn invite_only_has_calendar_no_paperclip() {
         let p = invite_and_attachment_prefix(&entry(true, false));
-        assert!(p.starts_with(INVITE_GLYPH));
+        assert!(p.starts_with(glyphs::INVITE.rich));
         assert!(!p.contains('\u{f0c6}'));
     }
 
@@ -1123,9 +1094,12 @@ mod badge_tests {
         });
 
         let prefix = invite_and_attachment_prefix(&e);
-        assert!(prefix.starts_with(SKIP_GLYPH), "prefix={prefix:?}");
         assert!(
-            !prefix.contains(INVITE_GLYPH),
+            prefix.starts_with(glyphs::PARSE_SKIP.rich),
+            "prefix={prefix:?}"
+        );
+        assert!(
+            !prefix.contains(glyphs::INVITE.rich),
             "no invite badge on an error row"
         );
         assert!(!prefix.contains('\u{f0c6}'), "no paperclip on an error row");
@@ -1147,9 +1121,9 @@ mod badge_tests {
             status_marker(&e).content.to_string()
         };
 
-        assert_eq!(marker(false, true, true), UNREAD_GLYPH);
-        assert_eq!(marker(true, true, true), ANSWERED_GLYPH);
-        assert_eq!(marker(true, false, true), FORWARDED_GLYPH);
+        assert_eq!(marker(false, true, true), glyphs::UNREAD.rich);
+        assert_eq!(marker(true, true, true), glyphs::ANSWERED.rich);
+        assert_eq!(marker(true, false, true), glyphs::FORWARDED.rich);
         assert_eq!(marker(true, false, false), " ");
     }
 
@@ -1162,7 +1136,7 @@ mod badge_tests {
         assert!(flag_span(&e).is_none(), "an unflagged row has no star");
         e.flagged = true;
         let star = flag_span(&e).expect("a flagged row shows the star");
-        assert_eq!(star.content, FLAG_GLYPH);
+        assert_eq!(star.content, glyphs::FLAG.rich);
         assert_eq!(star.style.fg, Some(theme::active().warning));
         // Orthogonal to the read axis: still starred once read.
         e.read = true;
@@ -1177,13 +1151,21 @@ mod badge_tests {
         let mut e = entry(false, false);
         assert!(note_span(&e).is_none(), "a row with no note has no glyph");
         for (state, glyph, colour) in [
-            (NoteState::Open, NOTE_OPEN_GLYPH, theme::active().accent),
+            (
+                NoteState::Open,
+                glyphs::NOTE_OPEN.rich,
+                theme::active().accent,
+            ),
             (
                 NoteState::HandedOff,
-                NOTE_HANDED_OFF_GLYPH,
+                glyphs::NOTE_HANDED_OFF.rich,
                 theme::active().accent_alt,
             ),
-            (NoteState::Done, NOTE_DONE_GLYPH, theme::active().success),
+            (
+                NoteState::Done,
+                glyphs::NOTE_DONE.rich,
+                theme::active().success,
+            ),
         ] {
             e.note = Some(state);
             let span = note_span(&e).expect("a noted row shows the glyph");
@@ -1193,7 +1175,10 @@ mod badge_tests {
         e.flagged = true;
         let spans = subject_spans(&e, Vec::new(), "Hello", false, 40);
         let contents: Vec<&str> = spans.iter().map(|s| s.content.as_ref()).collect();
-        assert_eq!(contents[..4], [FLAG_GLYPH, " ", NOTE_DONE_GLYPH, " "]);
+        assert_eq!(
+            contents[..4],
+            [glyphs::FLAG.rich, " ", glyphs::NOTE_DONE.rich, " "]
+        );
         assert_eq!(contents[4], "Hello");
     }
 

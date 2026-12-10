@@ -1672,6 +1672,8 @@ pub fn frames_are_reproducible() {
         calendar_fixture as fn() -> App,
         contacts_fixture as fn() -> App,
         drafts_fixture as fn() -> App,
+        conversation_app as fn() -> App,
+        calendar_week_app as fn() -> App,
     ] {
         let first = frame_snapshot(&mut build(), WIDTH, HEIGHT);
         let second = frame_snapshot(&mut build(), WIDTH, HEIGHT);
