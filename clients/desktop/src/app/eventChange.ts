@@ -357,7 +357,6 @@ export function isEventChangeOperation(s: AppState, operationId: string): boolea
 
 const VERB = { update: ["Updating", "Updated"], cancel: ["Cancelling", "Cancelled"], delete: ["Deleting", "Deleted"] } as const;
 
-/** The attendees an invitation mail's change did not reach yet, under what became of them, each with the server's reason (PERSO-204). */
 /**
  * What a settled change says: what was done, for a cancel who was told,
  * or that no mail was sent when nobody else was invited (PERSO-389), and
