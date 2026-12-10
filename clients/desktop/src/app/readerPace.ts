@@ -4,11 +4,15 @@
 // BURST_MS passed without a move; the next move cancels it, and the messages
 // the burst passed over are never read. A move after a pause starts at
 // once, still through a timer, so a move already queued behind it goes first.
+// BURST_MS spans a held key's repeat (30 ms on macOS at its fastest, about
+// 33 ms on Windows, 40 ms under X11) with room for a busy frame, and stays
+// under the 80 ms or so between two presses of a person who waits for the
+// reader: a wider window made each such step wait out a burst that was none.
 //
 // Each kind of work keeps its own pace: the headers' read and the body's
 // load both start for one move, and must not count as two moves in a burst.
 
-export const BURST_MS = 100;
+export const BURST_MS = 50;
 
 export class Pacer {
   private shown: string | null = null;

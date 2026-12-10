@@ -17,6 +17,19 @@ describe("the reader's pace", () => {
     expect(p.delay("c", 1500)).toBe(0);
   });
 
+  it("takes a held key's repeat for a burst, and a step a person makes after the reader showed the last one for a move", () => {
+    const p = new Pacer();
+    // A held key repeats every 30 ms on macOS at its fastest, 40 ms under X11.
+    expect(p.delay("a", 1000)).toBe(0);
+    expect(p.delay("b", 1030)).toBeGreaterThan(0);
+    expect(p.delay("c", 1070)).toBeGreaterThan(0);
+    // Pressing again once the reader showed the message: about 80 ms apart.
+    const q = new Pacer();
+    expect(q.delay("a", 1000)).toBe(0);
+    expect(q.delay("b", 1080)).toBe(0);
+    expect(q.delay("c", 1160)).toBe(0);
+  });
+
   it("reads ahead as soon as the app is idle after a move that came after a pause", () => {
     const p = new Pacer();
     p.delay("a", performance.now());
