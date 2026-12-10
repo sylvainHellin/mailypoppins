@@ -1229,7 +1229,8 @@ async fn a_cancel_of_a_pass_that_joined_another_clients_tick_stops_it_for_both()
 /// The first connection's pass runs the tick and is held at its second
 /// mailbox boundary by the commit-hold hook; the second connection's pass
 /// waits for it there; the hook is then released, the first pass runs to its
-/// end and the second rides a follow-up past the released hook.
+/// end and the second runs a follow-up past the released hook, which the
+/// second `sync.completed` of the account shows.
 #[tokio::test]
 async fn a_pass_during_another_clients_tick_is_answered_with_an_outcome() {
     let tmp = TempDir::new().expect("a temporary sync-slice root");
@@ -1287,6 +1288,32 @@ async fn a_pass_during_another_clients_tick_is_answered_with_an_outcome() {
         joined["result"]["outcome"].is_object(),
         "the pass that waited is answered with the outcome of its follow-up: {joined}"
     );
+
+    // Each tick's runner publishes its `sync.completed` and a joiner none,
+    // and the scheduler leaves this account alone: two of them say a second
+    // tick ran after the held one, where the pass that joined the held tick
+    // would have left one.
+    let start = Instant::now();
+    let mut completed = 0;
+    while completed < 2 {
+        let left = SETTLE_DEADLINE.saturating_sub(start.elapsed());
+        let notification = tokio::time::timeout(left, runner.next_notification())
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "{completed} sync.completed of {} within {SETTLE_DEADLINE:?}: the pass \
+                     that waited rode the held tick instead of a follow-up",
+                    fixture::SERVER_ACCOUNT
+                )
+            })
+            .expect("the daemon keeps the stream open");
+        let params = &notification.params;
+        if params["kind"] == KIND_SYNC_COMPLETED
+            && params["payload"]["account"] == fixture::SERVER_ACCOUNT
+        {
+            completed += 1;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
