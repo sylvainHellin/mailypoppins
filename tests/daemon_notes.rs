@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use mp_client::{ClientError, ClientInfo, ClientKind, Connection, Identity};
-use mp_protocol::events::{KIND_DRAFT_CHANGED, KIND_NOTE_CHANGED};
+use mp_protocol::events::{KIND_DRAFT_CHANGED, KIND_INVALIDATE, KIND_NOTE_CHANGED};
 use mp_protocol::note::{Note, NoteExport, NoteListing, NoteState};
 
 use mailypoppins::ingest::{ingest_message, record_mailbox_cursor, IngestInput, MailboxCursor};
@@ -250,28 +250,46 @@ async fn next_notes_event(conn: &mut Connection) -> NoteListing {
     }
 }
 
-/// Bootstrap `conn` and hold it until the seeded draft has been announced.
+/// Bootstrap `conn` and hold it until the daemon's start has announced the
+/// seeded state: the draft and the Inbox's counts.
 ///
-/// The daemon's draft watcher announces a draft already on disk at its first
-/// settle, a poll and a debounce after the start, with a `draft.changed`. A
-/// connection that bootstrapped before that hears it later, in the middle of
-/// whatever the test waits for (PERSO-405); one that bootstrapped after it
-/// holds the draft in its snapshot and hears nothing.
-async fn bootstrap_past_the_seeded_draft(conn: &mut Connection) {
+/// Both land a while after the socket answers, each once. The draft watcher
+/// announces a draft already on disk at its first settle, a poll and a
+/// debounce after the start, with a `draft.changed` (PERSO-405). The
+/// drainer's first drain, a quiet period after the runtime starts, publishes
+/// the counts of every mailbox whose store counts differ from the
+/// configuration's zero seed, which is the Inbox and its seeded messages,
+/// with a counts `state.invalidate` (PERSO-417). A connection that
+/// bootstrapped before either hears it later, in the middle of whatever the
+/// test waits for; one that bootstrapped after it holds it in its snapshot
+/// and hears nothing.
+async fn bootstrap_past_the_start(conn: &mut Connection) {
     let id = DRAFT.rsplit('/').next().unwrap();
     let bootstrap = ok(conn, "state.bootstrap", json!({})).await;
-    let held = bootstrap["snapshot"]["drafts"][ACCOUNT]
+    let snapshot = &bootstrap["snapshot"];
+    let mut draft_owed = !snapshot["drafts"][ACCOUNT]
         .as_array()
         .unwrap_or_else(|| panic!("the snapshot carries the drafts of {ACCOUNT}: {bootstrap}"))
         .iter()
         .any(|row| row["id"] == id);
-    if held {
-        return;
-    }
-    loop {
-        let event = next_domain_event(conn, DEADLINE, "the seeded draft's announcement").await;
+    let inbox = snapshot["mailboxes"][ACCOUNT]
+        .as_array()
+        .unwrap_or_else(|| panic!("the snapshot carries the mailboxes of {ACCOUNT}: {bootstrap}"))
+        .iter()
+        .find(|row| row["slug"] == "inbox")
+        .unwrap_or_else(|| panic!("the snapshot carries the Inbox: {bootstrap}"));
+    let mut counts_owed = inbox["total"] == json!(0);
+    let counts = format!("mailbox:{ACCOUNT}/inbox");
+    while draft_owed || counts_owed {
+        let event = next_domain_event(conn, DEADLINE, "the seeded state's announcement").await;
         if event.kind == KIND_DRAFT_CHANGED && event.payload["id"] == id {
-            return;
+            draft_owed = false;
+        }
+        if event.kind == KIND_INVALIDATE
+            && event.payload["resource"] == counts.as_str()
+            && event.payload["scope"] == json!({"query": "counts"})
+        {
+            counts_owed = false;
         }
     }
 }
@@ -602,7 +620,7 @@ async fn a_note_is_replaced_closed_and_cleared() {
     assert_eq!(row_note(&mut conn, THESIS).await, json!("done"));
 
     let mut watcher = slice.connect().await;
-    bootstrap_past_the_seeded_draft(&mut watcher).await;
+    bootstrap_past_the_start(&mut watcher).await;
     let cleared = ok(&mut conn, "note.clear", json!({"selector": THESIS})).await;
     assert_eq!(cleared, json!({"removed": 1}));
     assert!(next_notes_event(&mut watcher).await.notes.is_empty());
