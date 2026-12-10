@@ -71,6 +71,8 @@ A move's time runs from the `keydown` event's timestamp.
 - `jump.G.*` and `jump.gg.*`: to the last and the first row.
 - `react.commits_per_move`, `react.renders_per_move`: from React's DevTools hook, which the probe installs before React loads; a render is a function or class component that mounted or did work in the commit.
 - `ipc.invokes_per_move`, `ipc.bytes_per_move`: fixture `invoke` calls and the JSON size of their answers, which stands in for the bytes over the IPC; `details["commands@<scale>"].per_move` breaks them down by command.
+- `selection.history_growth`: the entries `history.length` gained from the first move down to the last jump, one value per run. It counts the joint session history, which a navigation of the reader's frame grows and a Back walks.
+  Chromium caps `history.length` at 50, so a history that grows on every move reads 50 minus the entries before the first move: 48 with the harness's plan.
 
 ### Invalidation
 

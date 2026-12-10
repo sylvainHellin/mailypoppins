@@ -1,7 +1,10 @@
 // One reader frame reused from message to message, carrying nothing of one
 // message into the next: its sandbox and attributes as they were, the last
 // message hidden until the next one loaded, the reader back at the top, and
-// no history entry a Back could take the frame to an earlier message by.
+// its `src` never set again, the navigation for which a browser adds a
+// history entry that Back could take the frame to an earlier message by.
+// jsdom keeps no frame history; the perf harness counts the entries in
+// Chromium (`selection.history_growth`).
 
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,10 +33,9 @@ function doc(f: HTMLIFrameElement): string | null {
 }
 
 describe("the reader frame's history", () => {
-  it("replaces the reused frame's document on each move, so a move adds no history entry", async () => {
+  it("replaces the reused frame's document on each move and never sets its src again", async () => {
     const { user } = renderApp();
     await shellReady();
-    const entries = window.history.length;
     await press(user, "j");
     const f = frame()!;
     const first = f.getAttribute("src");
@@ -47,11 +49,11 @@ describe("the reader frame's history", () => {
       docs.push(doc(f)!);
       fireEvent.load(f);
     }
-    // The `src` a navigation would push an entry for is never set again.
+    // The `src` a navigation would push a history entry for is never set
+    // again: each move replaced the frame's document instead.
     expect(f.getAttribute("src")).toBe(first);
     expect(replaced).toEqual(docs.map((src) => ({ frame: f, src })));
     expect(new Set([first, ...docs]).size).toBe(4);
-    expect(window.history.length).toBe(entries);
   });
 
   it("takes the frame back to the first message's document when the cursor returns to it", async () => {

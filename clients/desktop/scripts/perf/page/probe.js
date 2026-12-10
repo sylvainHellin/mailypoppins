@@ -424,4 +424,6 @@
     });
 
   P.domNodes = () => document.getElementsByTagName("*").length;
+  // The joint session history, which a navigation of the reader's frame grows.
+  P.historyLength = () => history.length;
 })();

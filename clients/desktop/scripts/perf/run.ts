@@ -347,6 +347,7 @@ async function selectionGestures(
 ): Promise<void> {
   const { down: DOWN, up: UP, burst: BURST, jumps: JUMPS } = plan;
   const budgetMove = moveBudget(scale);
+  const historyBefore = await page.eval<number>("__perf.historyLength()");
   {
     const a = await page.eval<number>("performance.now()");
     const pmA = await perfMetrics(page);
@@ -421,6 +422,8 @@ async function selectionGestures(
       acc.add("jump.gg.reader_shown", "ms", ms(gg.w.keyLast, gg.w.readerShown));
     }
   }
+  // The session history entries all the gestures added.
+  acc.add("selection.history_growth", "count", (await page.eval<number>("__perf.historyLength()")) - historyBefore);
 }
 
 /** Per invoke command, the calls and answer bytes of one gesture, averaged over the gestures counted. */
