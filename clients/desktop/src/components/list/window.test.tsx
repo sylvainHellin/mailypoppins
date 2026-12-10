@@ -70,11 +70,39 @@ function totalHeight(): number {
   return h;
 }
 
-/** The cursor row lies inside the scroll box's viewport. */
-function inView(row: HTMLElement | null): boolean {
+/** The cursor row lies inside the scroll box's viewport of `viewport` px. */
+function inView(row: HTMLElement | null, viewport = VIEWPORT): boolean {
   const top = (pos(row) - 1) * ROW_HEIGHT;
   const st = scrollBox().scrollTop;
-  return top >= st && top + ROW_HEIGHT <= st + VIEWPORT;
+  return top >= st && top + ROW_HEIGHT <= st + viewport;
+}
+
+/** The rows in the window's flow, which the viewport at `scrollTop` must lie among. */
+function flowPositions(): number[] {
+  return options()
+    .filter((o) => o.style.position !== "absolute")
+    .map(pos);
+}
+
+/**
+ * Give every message list's scroll box, mounted now or later, a laid-out
+ * height of `px` for the length of `body`, as a browser would: jsdom answers
+ * 0. The box is the scrolling sibling of the pane's header, sized by the pane
+ * whatever it holds, so it has its height while the list still loads.
+ */
+async function withListHeight(px: number, body: () => Promise<void>): Promise<void> {
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      const listBox = this.classList.contains("overflow-y-auto") && this.previousElementSibling?.tagName === "HEADER";
+      return listBox ? px : 0;
+    },
+  });
+  try {
+    await body();
+  } finally {
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  }
 }
 
 async function bigApp() {
@@ -161,6 +189,32 @@ describe("the windowed message list", () => {
     await waitFor(() => expect(pos(cursorRow())).toBe(N - 14));
     expect(scrollBox().scrollTop).toBe((N - 15) * ROW_HEIGHT);
     expect(document.activeElement).toBe(cursorRow());
+  });
+
+  it("shows the cursor row in a box shorter than the fallback height when the list mounts again", async () => {
+    // Unzooming the reader mounts the list anew: its first render cannot
+    // measure the box yet, and the row it reveals must still end up in view.
+    await withListHeight(600, async () => {
+      const { user } = await bigApp();
+      await user.keyboard("j");
+      await user.keyboard("G");
+      await user.keyboard("k".repeat(3));
+      await waitFor(() => expect(pos(cursorRow())).toBe(N - 3));
+      expect(inView(cursorRow(), 600)).toBe(true);
+      await waitFor(() => expect(document.getElementById("mp-reader-scroll")).not.toBeNull());
+      act(() => document.getElementById("mp-reader-scroll")?.focus());
+
+      await user.keyboard("z");
+      await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+      await user.keyboard("z");
+      await waitFor(() => expect(cursorRow()).not.toBeNull());
+      expect(pos(cursorRow())).toBe(N - 3);
+      expect(inView(cursorRow(), 600)).toBe(true);
+      // The window's own rows cover the viewport, not only the pinned cursor row.
+      const first = Math.floor(scrollBox().scrollTop / ROW_HEIGHT) + 1;
+      expect(flowPositions()).toContain(first);
+      expect(flowPositions()).toContain(pos(cursorRow()));
+    });
   });
 
   it("a page move lands on the row a page further, mounted and focused", async () => {

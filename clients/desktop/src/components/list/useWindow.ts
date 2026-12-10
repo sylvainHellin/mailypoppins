@@ -50,9 +50,12 @@ export function revealTop(top: number, viewport: number, index: number, count: n
   return Math.min(Math.max(0, next), max);
 }
 
-/** Where the box is scrolled to; `apply` when the hook chose it and the box is still to follow. */
-type View = { top: number; height: number; apply: boolean };
-type Revealed = { cursor: number; count: number; seq: number };
+/**
+ * Where the box is scrolled to; `apply` when the hook chose it and the box is
+ * still to follow; `measured` once `height` is the box's own, not the fallback.
+ */
+type View = { top: number; height: number; apply: boolean; measured: boolean };
+type Revealed = { cursor: number; count: number; seq: number; measured: boolean };
 
 /**
  * The window of a list of `count` rows in the scroll box `ref`, which shows
@@ -66,17 +69,23 @@ export function useWindow(
   seq: number,
   active: boolean,
 ): Window {
-  const [view, setView] = useState<View>({ top: 0, height: FALLBACK_HEIGHT, apply: false });
-  const [revealed, setRevealed] = useState<Revealed>({ cursor: -1, count: -1, seq: -1 });
+  const [view, setView] = useState<View>({ top: 0, height: FALLBACK_HEIGHT, apply: false, measured: false });
+  const [revealed, setRevealed] = useState<Revealed>({ cursor: -1, count: -1, seq: -1, measured: false });
 
   // React's "state from the previous render": the reveal lands in this render,
   // not in an effect after it, so the window and the cursor row commit together.
+  // The first render of a new box cannot measure it and reveals against the
+  // fallback height; the box's first measure reveals again with its own.
   let shown = view;
-  if (active && cursor >= 0 && (revealed.cursor !== cursor || revealed.count !== count || revealed.seq !== seq)) {
-    setRevealed({ cursor, count, seq });
+  if (
+    active &&
+    cursor >= 0 &&
+    (revealed.cursor !== cursor || revealed.count !== count || revealed.seq !== seq || revealed.measured !== view.measured)
+  ) {
+    setRevealed({ cursor, count, seq, measured: view.measured });
     const top = revealTop(view.top, view.height, cursor, count);
     if (top !== view.top) {
-      shown = { top, height: view.height, apply: true };
+      shown = { ...view, top, apply: true };
       setView(shown);
     }
   }
@@ -90,11 +99,12 @@ export function useWindow(
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const height = () => el.clientHeight || FALLBACK_HEIGHT;
     const measure = (): View | null => {
       const top = el.scrollTop;
-      const height = el.clientHeight || FALLBACK_HEIGHT;
+      const h = height();
       const v = committed.current;
-      return v.top === top && v.height === height ? null : { top, height, apply: false };
+      return v.top === top && v.height === h ? null : { top, height: h, apply: false, measured: true };
     };
     // A scroll or resize renders at once, and only when the box moved. An
     // update left in the queue, even one that changes nothing (the event a
@@ -106,8 +116,10 @@ export function useWindow(
       const next = measure();
       if (next) flushSync(() => setView(next));
     };
-    const first = measure();
-    if (first) setView(first);
+    // The first measure runs before this commit's reveal reaches the box: a
+    // position still to apply stays the one to render, not the box's 0.
+    const v = committed.current;
+    if (!v.measured) setView({ ...v, top: v.apply ? v.top : el.scrollTop, height: height(), measured: true });
     el.addEventListener("scroll", update, { passive: true });
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
     ro?.observe(el);
