@@ -752,7 +752,6 @@ fn run(
                 source.display()
             );
         }
-        let root = work.join(scale);
         let phase = |label: &str| {
             let at = began.elapsed().as_secs_f64();
             eprintln!("[perfbench] {at:>6.1}s {scale}: {label}");
@@ -760,37 +759,14 @@ fn run(
         let calibrated =
             |of: &str, samples: &[f64]| dist(&format!("{CALIB}{of}"), scale, "ms", samples);
         phase("mirror the fixture");
-        // The blob links are made once per fixture: walking the 50k
-        // fixture's 66k blob files to check them took minutes whenever
-        // other jobs had pushed their inodes out of the cache.
-        let linked = root.with_extension("linked");
-        let stamp = std::fs::read(source.join(".stamp")).ok();
-        let relink = stamp.is_none() || std::fs::read(&linked).ok() != stamp;
-        if relink {
-            let _ = std::fs::remove_file(&linked);
-        }
-        mirror_fixture(&source, &root, false, relink)
-            .with_context(|| format!("mirroring {}", source.display()))?;
-        if let (true, Some(stamp)) = (relink, &stamp) {
-            std::fs::write(&linked, stamp)?;
-        }
-        let paths = Paths::of(&root);
+        let paths = prepare(&source, &work.join(scale))?;
         phase("cold start");
         let mut calib = Vec::new();
         cold_start(mp, &paths, scale, &mut metrics, &mut calib)?;
         metrics.push(calibrated("cold_start", &calib));
 
-        let mut daemon = Daemon::spawn(mp, &paths)?;
+        let (daemon, mut wire) = start(mp, &paths)?;
         DAEMON_PID.store(daemon.child.id(), Ordering::SeqCst);
-        let mut wire = daemon.handshake(Duration::from_secs(60))?;
-        for account in ["alpha", "beta"] {
-            until_ok(
-                &mut wire,
-                "mailbox.list",
-                &json!({"account": account}),
-                OPEN_LIMIT,
-            )?;
-        }
         phase("daemon methods");
         let mut calib = Vec::new();
         methods(&mut wire, scale, &mut metrics, &mut calib)?;
@@ -856,6 +832,40 @@ fn run(
     )?;
     eprintln!("[perfbench] {} metrics in {}", metrics.len(), out.display());
     Ok(())
+}
+
+/// Mirror the fixture at `source` to the work root `root` and return its
+/// paths. The blob links are made once per fixture: walking the 50k
+/// fixture's 66k blob files to check them took minutes whenever other jobs
+/// had pushed their inodes out of the cache.
+fn prepare(source: &Path, root: &Path) -> Result<Paths> {
+    let linked = root.with_extension("linked");
+    let stamp = std::fs::read(source.join(".stamp")).ok();
+    let relink = stamp.is_none() || std::fs::read(&linked).ok() != stamp;
+    if relink {
+        let _ = std::fs::remove_file(&linked);
+    }
+    mirror_fixture(source, root, false, relink)
+        .with_context(|| format!("mirroring {}", source.display()))?;
+    if let (true, Some(stamp)) = (relink, &stamp) {
+        std::fs::write(&linked, stamp)?;
+    }
+    Ok(Paths::of(root))
+}
+
+/// A daemon on `paths`, answering, with both accounts open.
+fn start(mp: &Path, paths: &Paths) -> Result<(Daemon, Wire)> {
+    let mut daemon = Daemon::spawn(mp, paths)?;
+    let mut wire = daemon.handshake(Duration::from_secs(60))?;
+    for account in ["alpha", "beta"] {
+        until_ok(
+            &mut wire,
+            "mailbox.list",
+            &json!({"account": account}),
+            OPEN_LIMIT,
+        )?;
+    }
+    Ok((daemon, wire))
 }
 
 /// Make the work root a mirror of the fixture. Every file under a `blobs`
@@ -998,12 +1008,33 @@ struct Case {
     latency: Vec<f64>,
     cpu: Vec<f64>,
     ttfc: Vec<f64>,
-    rows: u64,
+    /// The rows of the last answer: a listing's messages, a search's hits.
+    rows: Option<u64>,
+    /// The rows the fixture guarantees, checked on every call.
+    expect_rows: Option<u64>,
     req_bytes: usize,
     resp_bytes: usize,
 }
 
 impl Case {
+    /// Insist on `rows` rows in every answer, so a fixture or a daemon that
+    /// drifted fails the run instead of timing different work.
+    fn expecting(mut self, rows: u64) -> Case {
+        self.expect_rows = Some(rows);
+        self
+    }
+
+    fn check_rows(&self) -> Result<()> {
+        match self.expect_rows {
+            Some(want) if self.rows != Some(want) => bail!(
+                "{}: expected {want} rows, the daemon answered {:?}",
+                self.label,
+                self.rows
+            ),
+            _ => Ok(()),
+        }
+    }
+
     fn new(
         label: &'static str,
         method: &'static str,
@@ -1019,7 +1050,8 @@ impl Case {
             latency: Vec::new(),
             cpu: Vec::new(),
             ttfc: Vec::new(),
-            rows: 0,
+            rows: None,
+            expect_rows: None,
             req_bytes: 0,
             resp_bytes: 0,
         }
@@ -1034,13 +1066,27 @@ impl Case {
                 bail!("{}: {} refused: {e}", self.label, self.method);
             }
             (self.req_bytes, self.resp_bytes) = (answer.req_bytes, answer.resp_bytes);
+            if let Ok(result) = &answer.result {
+                self.rows = ["messages", "hits"]
+                    .iter()
+                    .find_map(|key| result.get(key)?.as_array())
+                    .map(|rows| rows.len() as u64);
+            }
+            self.check_rows()?;
             return Ok((ms(answer.elapsed), None));
         };
         let streamed = wire.stream(self.method, chunk, self.params.clone())?;
         (self.req_bytes, self.resp_bytes) = (streamed.req_bytes, streamed.resp_bytes);
-        self.rows = streamed.rows;
+        self.rows = Some(streamed.rows);
+        self.check_rows()?;
         let first = streamed.ttfc.unwrap_or(streamed.elapsed);
         Ok((ms(streamed.elapsed), Some(ms(first))))
+    }
+
+    /// Whether this case runs in `round` of `rounds`: its runs spread evenly
+    /// over the rounds.
+    fn runs_in(&self, round: usize, rounds: usize) -> bool {
+        round * self.runs / rounds != (round + 1) * self.runs / rounds
     }
 
     fn push(self, scale: &str, metrics: &mut Vec<Metric>) {
@@ -1049,7 +1095,9 @@ impl Case {
         metrics.push(dist(&name("cpu"), scale, "ms", &self.cpu));
         if self.chunk.is_some() {
             metrics.push(dist(&name("ttfc"), scale, "ms", &self.ttfc));
-            metrics.push(value(&name("rows"), scale, "rows", self.rows as f64));
+        }
+        if let Some(rows) = self.rows {
+            metrics.push(value(&name("rows"), scale, "rows", rows as f64));
         }
         metrics.push(value(&name("req_bytes"), scale, "B", self.req_bytes as f64));
         metrics.push(value(
@@ -1060,6 +1108,13 @@ impl Case {
         ));
     }
 }
+
+/// The `limit` of a measured search, which the common term always fills.
+const SEARCH_LIMIT: u64 = 100;
+
+/// The `Bulk` bodies carrying the rare term, `mkfixture --needles` in
+/// `run.sh`, at every scale.
+const RARE_HITS: u64 = 10;
 
 /// Every daemon method a client calls, over warm runs. The runs go round
 /// robin, each case's spread evenly over the rounds with one calibration
@@ -1075,16 +1130,44 @@ fn methods(
     metrics: &mut Vec<Metric>,
     calib: &mut Vec<f64>,
 ) -> Result<()> {
+    let mut cases = method_cases();
+    for case in &mut cases {
+        let (warm, _) = case.hit(wire)?;
+        case.runs = runs_for(warm);
+    }
+    let rounds = cases.iter().map(|c| c.runs).max().unwrap_or(0);
+    for round in 0..rounds {
+        calibrate(calib, 1)?;
+        for case in &mut cases {
+            if !case.runs_in(round, rounds) {
+                continue;
+            }
+            let cpu0 = daemon_cpu_ms()?;
+            let (took, first) = case.hit(wire)?;
+            case.cpu.push(daemon_cpu_ms()? - cpu0);
+            case.latency.push(took);
+            case.ttfc.extend(first);
+        }
+    }
+    for case in cases {
+        case.push(scale, metrics);
+    }
+    Ok(())
+}
+
+/// The daemon methods [`methods`] and the A/B mode time, on the fixture's
+/// addresses.
+fn method_cases() -> Vec<Case> {
     let a = "alpha";
     let bulk = json!({"account": a, "mailbox": "Bulk"});
     let get = |id: &str, body: bool| json!({"account": a, "id": id, "body": body});
-    let search = |query: &str| json!({"account": a, "query": query, "limit": 100});
+    let search = |query: &str| json!({"account": a, "query": query, "limit": SEARCH_LIMIT});
     let list = |limit: u32| json!({"account": a, "mailbox": "Bulk", "limit": limit});
-    let mut cases = vec![
+    vec![
         Case::new("state.bootstrap", "state.bootstrap", None, json!({})),
         Case::new("mailbox.list", "mailbox.list", None, json!({"account": a})),
-        Case::new("message.list.20", "message.list", None, list(20)),
-        Case::new("message.list.200", "message.list", None, list(200)),
+        Case::new("message.list.20", "message.list", None, list(20)).expecting(20),
+        Case::new("message.list.200", "message.list", None, list(200)).expecting(200),
         Case::new(
             "message.get.nobody",
             "message.get",
@@ -1120,13 +1203,15 @@ fn methods(
             "message.search",
             None,
             search("body:concrete"),
-        ),
+        )
+        .expecting(SEARCH_LIMIT),
         Case::new(
             "message.search.rare",
             "message.search",
             None,
             search("body:zolvertrix"),
-        ),
+        )
+        .expecting(RARE_HITS),
         Case::new(
             "message.list_stream",
             "message.list_stream",
@@ -1139,29 +1224,7 @@ fn methods(
             Some("message.conversations"),
             bulk,
         ),
-    ];
-    for case in &mut cases {
-        let (warm, _) = case.hit(wire)?;
-        case.runs = runs_for(warm);
-    }
-    let rounds = cases.iter().map(|c| c.runs).max().unwrap_or(0);
-    for round in 0..rounds {
-        calibrate(calib, 1)?;
-        for case in &mut cases {
-            if round * case.runs / rounds == (round + 1) * case.runs / rounds {
-                continue;
-            }
-            let cpu0 = daemon_cpu_ms()?;
-            let (took, first) = case.hit(wire)?;
-            case.cpu.push(daemon_cpu_ms()? - cpu0);
-            case.latency.push(took);
-            case.ttfc.extend(first);
-        }
-    }
-    for case in cases {
-        case.push(scale, metrics);
-    }
-    Ok(())
+    ]
 }
 
 // ---------------------------------------------------------------------------
@@ -1181,73 +1244,8 @@ fn cli(
     metrics: &mut Vec<Metric>,
     calib: &mut Vec<f64>,
 ) -> Result<()> {
-    let commands: Vec<(&str, Vec<&str>)> = vec![
-        ("version", vec!["--version"]),
-        (
-            "list.20",
-            vec![
-                "list-messages",
-                "-A",
-                "alpha",
-                "--mailbox",
-                "Bulk",
-                "-n",
-                "20",
-            ],
-        ),
-        (
-            "list.5000",
-            vec![
-                "list-messages",
-                "-A",
-                "alpha",
-                "--mailbox",
-                "Bulk",
-                "-n",
-                "5000",
-            ],
-        ),
-        ("list.all_mailboxes", vec!["list-messages", "-A", "alpha"]),
-        (
-            "search.local",
-            vec![
-                "search",
-                "--local",
-                "body:zolvertrix",
-                "-n",
-                "100",
-                "-A",
-                "alpha",
-            ],
-        ),
-        (
-            "show",
-            vec![
-                "show",
-                "-A",
-                "alpha",
-                "inbox/<alpha-inbox-42@fixture.invalid>",
-            ],
-        ),
-    ];
-    let invoke = |args: &[&str], check: bool| -> Result<Duration> {
-        let mut cmd = Command::new(mp);
-        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null());
-        cmd.stderr(if check { Stdio::piped() } else { Stdio::null() });
-        paths.env(&mut cmd);
-        let began = Instant::now();
-        let out = cmd.output()?;
-        let took = began.elapsed();
-        if check && !out.status.success() {
-            bail!(
-                "mp {} failed ({}): {}",
-                args.join(" "),
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-        }
-        Ok(took)
-    };
+    let commands = cli_commands();
+    let invoke = |args: &[&str], check: bool| invoke(mp, paths, args, check);
     for (_, args) in &commands {
         invoke(args, true)?;
     }
@@ -1313,77 +1311,172 @@ fn cli(
     counted
 }
 
+/// One CLI command on the fixture copy at `paths`, timed from spawn to exit
+/// with its output thrown away; `check` insists on success.
+fn invoke(mp: &Path, paths: &Paths, args: &[&str], check: bool) -> Result<Duration> {
+    let mut cmd = Command::new(mp);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null());
+    cmd.stderr(if check { Stdio::piped() } else { Stdio::null() });
+    paths.env(&mut cmd);
+    let began = Instant::now();
+    let out = cmd.output()?;
+    let took = began.elapsed();
+    if check && !out.status.success() {
+        bail!(
+            "mp {} failed ({}): {}",
+            args.join(" "),
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(took)
+}
+
+/// The commands [`cli`] and the A/B mode time.
+fn cli_commands() -> Vec<(&'static str, Vec<&'static str>)> {
+    vec![
+        ("version", vec!["--version"]),
+        (
+            "list.20",
+            vec![
+                "list-messages",
+                "-A",
+                "alpha",
+                "--mailbox",
+                "Bulk",
+                "-n",
+                "20",
+            ],
+        ),
+        (
+            "list.5000",
+            vec![
+                "list-messages",
+                "-A",
+                "alpha",
+                "--mailbox",
+                "Bulk",
+                "-n",
+                "5000",
+            ],
+        ),
+        ("list.all_mailboxes", vec!["list-messages", "-A", "alpha"]),
+        (
+            "search.local",
+            vec![
+                "search",
+                "--local",
+                "body:zolvertrix",
+                "-n",
+                "100",
+                "-A",
+                "alpha",
+            ],
+        ),
+        (
+            "show",
+            vec![
+                "show",
+                "-A",
+                "alpha",
+                "inbox/<alpha-inbox-42@fixture.invalid>",
+            ],
+        ),
+    ]
+}
+
 // ---------------------------------------------------------------------------
 // Reads under a writer
 // ---------------------------------------------------------------------------
 
-/// Warm reads while a thread of this process ingests rows into `alpha/Bulk`
-/// through the sync's own [`ingest_message`], the way a sync pass writes.
-/// Last in the run, so its extra rows touch no other metric.
-fn writer(
-    wire: &mut Wire,
-    paths: &Paths,
-    scale: &str,
-    metrics: &mut Vec<Metric>,
-    calib: &mut Vec<f64>,
-) -> Result<()> {
-    use mailypoppins::ingest::{ingest_message, IngestInput};
-    use mailypoppins::parse::FetchedEmail;
-    use mailypoppins::store::{BlobStore, Store};
-    use mailypoppins::types::MessageFlags;
+/// A thread of this process ingesting rows into `alpha/Bulk` of one fixture
+/// copy through the sync's own [`ingest_message`], the way a sync pass
+/// writes, until it is finished.
+struct Ingest {
+    stop: Arc<AtomicBool>,
+    written: Arc<AtomicU64>,
+    handle: std::thread::JoinHandle<Result<()>>,
+}
 
-    let dir = paths.data.join("accounts").join("alpha");
-    let stop = Arc::new(AtomicBool::new(false));
-    let written = Arc::new(AtomicU64::new(0));
-    let (s, w) = (stop.clone(), written.clone());
-    let handle = std::thread::spawn(move || -> Result<()> {
-        let store = Store::open(dir.join("store.sqlite3"))?;
-        let blobs = BlobStore::new(dir.join("blobs"));
-        let mut i: i64 = 0;
-        while !s.load(Ordering::SeqCst) {
-            let email = FetchedEmail {
-                from: format!("Writer {i} <writer{i}@fixture.invalid>"),
-                to: "alpha@fixture.invalid".to_string(),
-                cc: None,
-                reply_to: None,
-                bcc: None,
-                subject: format!("written under load {i}"),
-                date: "Tue, 01 Dec 2026 10:00:00 +0000".to_string(),
-                body_text: "concrete formwork pour schedule for the east core\n".repeat(20),
-                html_body: None,
-                has_attachments: false,
-                server_has_attachments: None,
-                message_id: Some(format!("<perf-writer-{i}@fixture.invalid>")),
-                attachments: Vec::new(),
-                flags: MessageFlags::seen(false),
-                calendar_ics: None,
-                event: None,
-            };
-            ingest_message(
-                &store,
-                &blobs,
-                &IngestInput {
-                    account: "alpha",
-                    mailbox: "Bulk",
-                    uid: 10_000_000 + i,
-                    email: &email,
-                    raw: None,
-                },
-            )?;
-            i += 1;
-            w.fetch_add(1, Ordering::SeqCst);
+impl Ingest {
+    /// Start ingesting, and return once the first row is in.
+    fn start(paths: &Paths) -> Result<Ingest> {
+        use mailypoppins::ingest::{ingest_message, IngestInput};
+        use mailypoppins::parse::FetchedEmail;
+        use mailypoppins::store::{BlobStore, Store};
+        use mailypoppins::types::MessageFlags;
+
+        let dir = paths.data.join("accounts").join("alpha");
+        let stop = Arc::new(AtomicBool::new(false));
+        let written = Arc::new(AtomicU64::new(0));
+        let (s, w) = (stop.clone(), written.clone());
+        let handle = std::thread::spawn(move || -> Result<()> {
+            let store = Store::open(dir.join("store.sqlite3"))?;
+            let blobs = BlobStore::new(dir.join("blobs"));
+            let mut i: i64 = 0;
+            while !s.load(Ordering::SeqCst) {
+                let email = FetchedEmail {
+                    from: format!("Writer {i} <writer{i}@fixture.invalid>"),
+                    to: "alpha@fixture.invalid".to_string(),
+                    cc: None,
+                    reply_to: None,
+                    bcc: None,
+                    subject: format!("written under load {i}"),
+                    date: "Tue, 01 Dec 2026 10:00:00 +0000".to_string(),
+                    body_text: "concrete formwork pour schedule for the east core\n".repeat(20),
+                    html_body: None,
+                    has_attachments: false,
+                    server_has_attachments: None,
+                    message_id: Some(format!("<perf-writer-{i}@fixture.invalid>")),
+                    attachments: Vec::new(),
+                    flags: MessageFlags::seen(false),
+                    calendar_ics: None,
+                    event: None,
+                };
+                ingest_message(
+                    &store,
+                    &blobs,
+                    &IngestInput {
+                        account: "alpha",
+                        mailbox: "Bulk",
+                        uid: 10_000_000 + i,
+                        email: &email,
+                        raw: None,
+                    },
+                )?;
+                i += 1;
+                w.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(())
+        });
+        let began = Instant::now();
+        while written.load(Ordering::SeqCst) == 0 {
+            if handle.is_finished() || began.elapsed() > Duration::from_secs(60) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
-        Ok(())
-    });
-    let began = Instant::now();
-    while written.load(Ordering::SeqCst) == 0 {
-        if handle.is_finished() || began.elapsed() > Duration::from_secs(60) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
+        Ok(Ingest {
+            stop,
+            written,
+            handle,
+        })
     }
-    let measured = Instant::now();
-    let reads: [(&str, &str, Value); 2] = [
+
+    /// Stop, and return the rows written.
+    fn finish(self) -> Result<u64> {
+        let rows = self.written.load(Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
+        self.handle
+            .join()
+            .map_err(|_| anyhow!("the writer thread panicked"))??;
+        Ok(rows)
+    }
+}
+
+/// The reads timed while an [`Ingest`] runs.
+fn writer_reads() -> [(&'static str, &'static str, Value); 2] {
+    [
         (
             "message.get.plain",
             "message.get",
@@ -1394,7 +1487,21 @@ fn writer(
             "message.list",
             json!({"account": "alpha", "mailbox": "Bulk", "limit": 20}),
         ),
-    ];
+    ]
+}
+
+/// Warm reads while an [`Ingest`] writes into the store the daemon reads.
+/// Last in the run, so its extra rows touch no other metric.
+fn writer(
+    wire: &mut Wire,
+    paths: &Paths,
+    scale: &str,
+    metrics: &mut Vec<Metric>,
+    calib: &mut Vec<f64>,
+) -> Result<()> {
+    let ingest = Ingest::start(paths)?;
+    let measured = Instant::now();
+    let reads = writer_reads();
     // Round robin with a calibration sample per round, as for the methods.
     let mut samples = vec![Vec::with_capacity(WARM_RUNS); reads.len()];
     let mut outcome = Ok(());
@@ -1428,12 +1535,8 @@ fn writer(
             samples,
         ));
     }
-    let rows = written.load(Ordering::SeqCst) as f64;
     let secs = measured.elapsed().as_secs_f64();
-    stop.store(true, Ordering::SeqCst);
-    handle
-        .join()
-        .map_err(|_| anyhow!("the writer thread panicked"))??;
+    let rows = ingest.finish()? as f64;
     metrics.push(value(
         "writer.insert_rate",
         scale,
@@ -1446,6 +1549,10 @@ fn writer(
 // ---------------------------------------------------------------------------
 // The TUI
 // ---------------------------------------------------------------------------
+
+/// How long one TUI driver may run in all before the run fails: each of its
+/// steps has its own budget, this one catches a call that never returns.
+const TUI_LIMIT: Duration = Duration::from_secs(300);
 
 /// Run the TUI driver as a child on this fixture's environment and take its
 /// metrics; `count` routes it through a counting proxy instead of timing it.
@@ -1463,11 +1570,30 @@ fn tui_pass(paths: &Paths, scale: &str, count: bool, metrics: &mut Vec<Metric>) 
         "PERFBENCH_DAEMON_PID",
         DAEMON_PID.load(Ordering::SeqCst).to_string(),
     );
-    let out = cmd.output()?;
-    if !out.status.success() {
-        bail!("the TUI driver failed ({})", out.status);
+    let mut child = cmd.spawn()?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        stdout.read_to_string(&mut text).map(|_| text)
+    });
+    let began = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if began.elapsed() > TUI_LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("the TUI driver was still running after {TUI_LIMIT:?} and was killed");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !status.success() {
+        bail!("the TUI driver failed ({status})");
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = reader
+        .join()
+        .map_err(|_| anyhow!("the TUI driver's reader panicked"))??;
     let line = text
         .lines()
         .rev()
@@ -1492,18 +1618,33 @@ mod tui {
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use mp_client::{ClientInfo, ClientKind, Connection, Identity};
-    use mp_tui::app::{mailbox_key, Action, App, BgResult, Message};
+    use mp_tui::app::{mailbox_key, Action, App, BgResult, EntryKey, Message};
     use mp_tui::queries;
     use mp_tui::session::{Connector, Session};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
-    /// The socket the session dials: a static because [`Connector`]'s halves
-    /// are plain function pointers.
+    /// The socket the TUI's session dials (the counting proxy's under
+    /// `--count`): a static because [`Connector`]'s halves are plain function
+    /// pointers.
     static SOCKET: OnceLock<PathBuf> = OnceLock::new();
+
+    /// The daemon's own socket, which the checker's session dials, so what
+    /// it asks is never counted as the TUI's.
+    static DIRECT: OnceLock<PathBuf> = OnceLock::new();
 
     const WIDTH: u16 = 200;
     const HEIGHT: u16 = 50;
+
+    /// How long one step may take to show its preview before the run fails.
+    const PREVIEW_BUDGET: Duration = Duration::from_secs(20);
+
+    /// Moves per burst, pressed with no frame between them, the way a held
+    /// key reaches the run loop's coalescing drain.
+    const BURST: usize = 20;
+
+    /// Bursts per pass.
+    const BURSTS: usize = 10;
 
     fn identity() -> Identity {
         Identity {
@@ -1517,8 +1658,15 @@ mod tui {
     }
 
     fn open() -> Pin<Box<dyn Future<Output = Connection> + Send>> {
-        Box::pin(async {
-            let socket = SOCKET.get().expect("socket set before the session").clone();
+        dial(SOCKET.get().expect("socket set before the session").clone())
+    }
+
+    fn open_direct() -> Pin<Box<dyn Future<Output = Connection> + Send>> {
+        dial(DIRECT.get().expect("socket set before the session").clone())
+    }
+
+    fn dial(socket: PathBuf) -> Pin<Box<dyn Future<Output = Connection> + Send>> {
+        Box::pin(async move {
             let info = ClientInfo {
                 kind: ClientKind::Tui,
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1559,31 +1707,40 @@ mod tui {
         }
     }
 
-    /// Do what the run loop's action executor does for a mailbox load, on
-    /// this thread; every other queued action (auto-fetch and the like,
-    /// which needs a server) is dropped.
-    fn pump(app: &mut App) -> Result<()> {
+    /// Run the queued actions the way the run loop's executor does: every
+    /// action that is daemon calls and no terminal through the command layer
+    /// the executor calls first, and a mailbox load inline (the executor's
+    /// background thread, joined). What is left needs a terminal or a mail
+    /// server; its name goes to `skipped`, so a step that queues one fails
+    /// instead of being timed without its work.
+    fn pump(app: &mut App, skipped: &mut Vec<String>) -> Result<()> {
         while let Some(action) = app.pending_actions.pop_front() {
-            let Action::LoadMailbox {
-                mailbox_idx,
-                generation,
-            } = action
-            else {
-                continue;
-            };
-            let Some(mb) = app.mailboxes.get(mailbox_idx) else {
-                continue;
-            };
-            let mailbox = mailbox_key(mb);
-            let account = app.account_config.name.clone();
-            let expanded = app
-                .mailbox_lists_conversations(mailbox_idx)
-                .then(|| app.expanded_threads());
             let handle = app
                 .session
                 .as_ref()
                 .map(Session::handle)
                 .ok_or_else(|| anyhow!("no session"))?;
+            let Action::LoadMailbox {
+                mailbox_idx,
+                generation,
+            } = action
+            else {
+                if !mp_tui::commands::dispatch(app, &handle, &action) {
+                    let name = format!("{action:?}");
+                    let end = name.find(['(', ' ', '{']).unwrap_or(name.len());
+                    skipped.push(name[..end].to_string());
+                }
+                continue;
+            };
+            let mb = app
+                .mailboxes
+                .get(mailbox_idx)
+                .ok_or_else(|| anyhow!("a load of mailbox {mailbox_idx}, which is not there"))?;
+            let mailbox = mailbox_key(mb);
+            let account = app.account_config.name.clone();
+            let expanded = app
+                .mailbox_lists_conversations(mailbox_idx)
+                .then(|| app.expanded_threads());
             let entries = queries::list_mailbox(&handle, &account, &mailbox, expanded.as_deref())?;
             app.bg_count += 1;
             let account_index = app.active_account;
@@ -1598,6 +1755,147 @@ mod tui {
             );
         }
         Ok(())
+    }
+
+    /// The test backend's screen as text, one line per row.
+    fn screen(terminal: &Terminal<TestBackend>) -> String {
+        let buffer = terminal.backend().buffer();
+        let width = usize::from(buffer.area.width.max(1));
+        let mut text = String::with_capacity(buffer.content.len() + 64);
+        for row in buffer.content.chunks(width) {
+            for cell in row {
+                text.push_str(cell.symbol());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    /// A run of whole words, at most 40 characters, from the start of the
+    /// first line of `body` long enough to tell one message from another.
+    /// It starts a line, so the preview pane's wrap cannot split it.
+    fn snippet(body: &str) -> Option<String> {
+        let line = body.lines().map(str::trim).find(|l| l.len() >= 12)?;
+        let mut out = String::new();
+        for word in line.split_whitespace() {
+            if !out.is_empty() && out.len() + 1 + word.len() > 40 {
+                break;
+            }
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(word);
+        }
+        Some(out)
+    }
+
+    /// The text the preview of the row under the cursor must show, read on
+    /// the checker's own session with the call the preview memo makes.
+    fn expected_preview(app: &App, direct: &dyn mp_client::queries::Queries) -> Result<String> {
+        let entry = app
+            .selected_email()
+            .ok_or_else(|| anyhow!("no row under the cursor"))?;
+        let Some(EntryKey::Msg(msg)) = entry.key() else {
+            bail!("the row under the cursor is not a message");
+        };
+        let account = &app.account_config.name;
+        let body = if entry.member_mailbox().is_some() {
+            queries::message_preview(direct, account, msg)?.and_then(|p| p.reading_text())
+        } else {
+            queries::message_body(direct, account, msg)?
+        };
+        body.as_deref()
+            .and_then(snippet)
+            .ok_or_else(|| anyhow!("{msg} has no body text to recognise its preview by"))
+    }
+
+    /// What one step (a key, or a burst of them) cost, up to the frame
+    /// showing the preview of the row it landed on.
+    struct Step {
+        /// To the first frame with the cursor on its new row, in ms.
+        cursor: f64,
+        /// To the first frame showing that row's preview, in ms.
+        preview: f64,
+        /// The CPU of this process and the daemon over the step, in ms.
+        cpu: f64,
+        /// Daemon requests and bytes up to the preview frame (`--count`).
+        requests: u64,
+        bytes: u64,
+    }
+
+    /// Everything a step needs besides the app.
+    struct Rig<'a> {
+        terminal: Terminal<TestBackend>,
+        bg_rx: &'a mpsc::Receiver<BgResult>,
+        direct: mp_client::session::QueryHandle,
+        proxy: Option<&'a Proxy>,
+    }
+
+    fn cpu_now() -> Result<f64> {
+        Ok(clock_ms(libc::CLOCK_PROCESS_CPUTIME_ID)? + daemon_cpu_ms()?)
+    }
+
+    /// Press `keys` with no frame between them, run what they queued, then
+    /// drain and draw the way the run loop does until a frame shows the
+    /// preview of the row under the cursor. The checker's read of the
+    /// expected text is taken out of the time and the CPU.
+    fn step(app: &mut App, rig: &mut Rig, keys: &[char]) -> Result<Step> {
+        let counted = |proxy: Option<&Proxy>| {
+            proxy.map_or((0, 0), |p| {
+                let (r, b, _) = p.counters.snapshot();
+                (r, b)
+            })
+        };
+        let (r0, b0) = counted(rig.proxy);
+        let from = app.list_index;
+        let cpu0 = cpu_now()?;
+        let began = Instant::now();
+        let mut skipped = Vec::new();
+        for &c in keys {
+            press(app, c);
+        }
+        let (mut aside, mut aside_cpu) = (Duration::ZERO, 0.0);
+        let (mut cursor, mut expected) = (None, None::<String>);
+        loop {
+            while let Ok(result) = rig.bg_rx.try_recv() {
+                mp_tui::bg::handle_bg_result(app, result);
+            }
+            pump(app, &mut skipped)?;
+            if !skipped.is_empty() {
+                bail!("{keys:?} queued {skipped:?}, which the driver cannot run");
+            }
+            rig.terminal.draw(|f| mp_tui::ui::view(app, f))?;
+            let at = ms(began.elapsed() - aside);
+            // No keys (the settling step) moves nothing and waits only for
+            // the preview.
+            if cursor.is_none() && (keys.is_empty() || app.list_index != from) {
+                cursor = Some(at);
+            }
+            if expected.is_none() {
+                let (t, c) = (Instant::now(), cpu_now()?);
+                expected = Some(expected_preview(app, &rig.direct)?);
+                aside_cpu += cpu_now()? - c;
+                aside += t.elapsed();
+            }
+            let want = expected.as_deref().unwrap_or_default();
+            if let Some(cursor) = cursor.filter(|_| screen(&rig.terminal).contains(want)) {
+                let (r1, b1) = counted(rig.proxy);
+                return Ok(Step {
+                    cursor,
+                    preview: at,
+                    cpu: cpu_now()? - cpu0 - aside_cpu,
+                    requests: r1 - r0,
+                    bytes: b1 - b0,
+                });
+            }
+            if began.elapsed() > PREVIEW_BUDGET + aside {
+                bail!(
+                    "{keys:?} from row {from}: no frame showed the cursor moved ({}) and the preview {want:?} within {PREVIEW_BUDGET:?}",
+                    cursor.is_some()
+                );
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
     }
 
     pub fn main(socket: &Path, count: bool, down: usize, up: usize) -> Result<()> {
@@ -1617,6 +1915,13 @@ mod tui {
         } else {
             SOCKET.set(socket.to_path_buf()).ok();
             None
+        };
+        DIRECT.set(socket.to_path_buf()).ok();
+        let counted = || {
+            proxy.as_ref().map_or((0.0, 0.0), |p| {
+                let (r, b, _) = p.counters.snapshot();
+                (r as f64, b as f64)
+            })
         };
 
         let session = Session::connect(Connector { open, reopen })?;
@@ -1652,6 +1957,9 @@ mod tui {
                 });
             });
         }
+        // What startup queues that needs a mail server (the auto-fetch) is
+        // named on stderr and left out, as an offline fixture must.
+        let mut startup_skipped = Vec::new();
         let accounts = app.accounts.len();
         let mut opened = 0;
         loop {
@@ -1665,7 +1973,7 @@ mod tui {
                 }
                 mp_tui::bg::handle_bg_result(&mut app, result);
             }
-            pump(&mut app)?;
+            pump(&mut app, &mut startup_skipped)?;
             if opened == accounts && !app.emails.is_empty() {
                 break;
             }
@@ -1676,6 +1984,7 @@ mod tui {
         }
         terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
         let first_frame = ms(began.elapsed());
+        let (first_requests, first_bytes) = counted();
 
         // The big mailbox, by its digit.
         let bulk = app
@@ -1691,51 +2000,81 @@ mod tui {
         }
         let t = Instant::now();
         press(&mut app, char::from(b'1' + bulk as u8));
-        pump(&mut app)?;
+        pump(&mut app, &mut startup_skipped)?;
         terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
         let open_bulk = ms(t.elapsed());
+        let (open_requests, open_bytes) = counted();
         let rows = app.emails.len();
+        if !startup_skipped.is_empty() {
+            eprintln!("[perfbench tui] startup actions left out: {startup_skipped:?}");
+        }
+
+        let direct = Session::connect(Connector {
+            open: open_direct,
+            reopen,
+        })?;
+        let mut rig = Rig {
+            terminal,
+            bg_rx: &bg_rx,
+            direct: direct.handle(),
+            proxy: proxy.as_ref(),
+        };
+        // The first row's preview, so the first timed move starts from a
+        // settled screen.
+        step(&mut app, &mut rig, &[])?;
 
         let mut metrics = Vec::new();
         let scale = "?";
-        if let Some(proxy) = &proxy {
-            let (mut requests, mut bytes) = (Vec::new(), Vec::new());
-            for c in std::iter::repeat_n('j', down).chain(std::iter::repeat_n('k', up)) {
-                let (r0, b0, _) = proxy.counters.snapshot();
-                press(&mut app, c);
-                pump(&mut app)?;
-                terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
-                // An answer the session has read has crossed the proxy.
-                let (r1, b1, _) = proxy.counters.snapshot();
-                requests.push((r1 - r0) as f64);
-                bytes.push((b1 - b0) as f64);
+        let (mut calib, mut cpus) = (Vec::new(), Vec::new());
+        let mut moves = |c: char, n: usize, app: &mut App, rig: &mut Rig| -> Result<Vec<Step>> {
+            let mut steps = Vec::with_capacity(n);
+            for i in 0..n {
+                if !count && i % 10 == 0 {
+                    calibrate(&mut calib, 1)?;
+                }
+                let s = step(app, rig, &[c])?;
+                cpus.push(s.cpu);
+                steps.push(s);
             }
+            Ok(steps)
+        };
+        let downs = moves('j', down, &mut app, &mut rig)?;
+        let ups = moves('k', up, &mut app, &mut rig)?;
+        let bursts = (0..BURSTS)
+            .map(|_| step(&mut app, &mut rig, &['j'; BURST]))
+            .collect::<Result<Vec<Step>>>()?;
+        let of = |steps: &[Step], f: fn(&Step) -> f64| steps.iter().map(f).collect::<Vec<f64>>();
+        let burst = format!("tui.burst{BURST}");
+        if count {
+            let all: Vec<Step> = downs.into_iter().chain(ups).collect();
+            let requests = of(&all, |s| s.requests as f64);
+            let bytes = of(&all, |s| s.bytes as f64);
             metrics.push(dist("tui.requests_per_move", scale, "requests", &requests));
             metrics.push(dist("tui.bytes_per_move", scale, "B", &bytes));
+            let requests = of(&bursts, |s| s.requests as f64);
+            let bytes = of(&bursts, |s| s.bytes as f64);
+            metrics.push(dist(
+                &format!("{burst}.requests"),
+                scale,
+                "requests",
+                &requests,
+            ));
+            metrics.push(dist(&format!("{burst}.bytes"), scale, "B", &bytes));
+            let at_first = [
+                ("tui.first_full_frame.requests", "requests", first_requests),
+                ("tui.first_full_frame.bytes", "B", first_bytes),
+                (
+                    "tui.open_bulk.requests",
+                    "requests",
+                    open_requests - first_requests,
+                ),
+                ("tui.open_bulk.bytes", "B", open_bytes - first_bytes),
+                ("tui.open_bulk.rows", "rows", rows as f64),
+            ];
+            for (name, unit, v) in at_first {
+                metrics.push(value(name, scale, unit, v));
+            }
         } else {
-            // Per move, the CPU of this process and of the daemon together,
-            // with a calibration sample every ten moves and draws.
-            let mut cpus = Vec::with_capacity(down + up);
-            let mut calib = Vec::new();
-            let mut moves = |c: char, n: usize, app: &mut App| -> Result<Vec<f64>> {
-                let mut samples = Vec::with_capacity(n);
-                for i in 0..n {
-                    if i % 10 == 0 {
-                        calibrate(&mut calib, 1)?;
-                    }
-                    let cpu0 = clock_ms(libc::CLOCK_PROCESS_CPUTIME_ID)? + daemon_cpu_ms()?;
-                    let t = Instant::now();
-                    press(app, c);
-                    pump(app)?;
-                    terminal.draw(|f| mp_tui::ui::view(app, f))?;
-                    samples.push(ms(t.elapsed()));
-                    let cpu1 = clock_ms(libc::CLOCK_PROCESS_CPUTIME_ID)? + daemon_cpu_ms()?;
-                    cpus.push(cpu1 - cpu0);
-                }
-                Ok(samples)
-            };
-            let downs = moves('j', down, &mut app)?;
-            let ups = moves('k', up, &mut app)?;
             let (mut draws, mut draw_cpus) = (Vec::new(), Vec::new());
             for i in 0..WARM_RUNS {
                 if i % 10 == 0 {
@@ -1743,7 +2082,7 @@ mod tui {
                 }
                 let cpu0 = clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)?;
                 let t = Instant::now();
-                terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
+                rig.terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
                 draws.push(ms(t.elapsed()));
                 draw_cpus.push(clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)? - cpu0);
             }
@@ -1751,19 +2090,46 @@ mod tui {
             metrics.push(dist("tui.draw_only.cpu", scale, "ms", &draw_cpus));
             metrics.push(value("tui.first_full_frame", scale, "ms", first_frame));
             metrics.push(value("tui.open_bulk", scale, "ms", open_bulk));
-            metrics.push(value("tui.bulk_rows", scale, "rows", rows as f64));
-            metrics.push(dist("tui.move_down", scale, "ms", &downs));
-            metrics.push(dist("tui.move_up", scale, "ms", &ups));
+            for (dir, steps) in [("down", &downs), ("up", &ups)] {
+                let name = format!("tui.move_{dir}");
+                metrics.push(dist(
+                    &format!("{name}.preview"),
+                    scale,
+                    "ms",
+                    &of(steps, |s| s.preview),
+                ));
+                metrics.push(dist(
+                    &format!("{name}.cursor"),
+                    scale,
+                    "ms",
+                    &of(steps, |s| s.cursor),
+                ));
+            }
+            metrics.push(dist(
+                &format!("{burst}.preview"),
+                scale,
+                "ms",
+                &of(&bursts, |s| s.preview),
+            ));
+            metrics.push(dist(
+                &format!("{burst}.cursor"),
+                scale,
+                "ms",
+                &of(&bursts, |s| s.cursor),
+            ));
             metrics.push(dist("tui.draw_only", scale, "ms", &draws));
             metrics.push(dist(&format!("{CALIB}tui"), scale, "ms", &calib));
         }
-        if app.list_index + up != down {
+        let want = down - up + BURSTS * BURST;
+        if app.list_index != want {
             bail!(
-                "the cursor is at {} after {down} down and {up} up: a key did not move it",
+                "the cursor is at {} after {down} down, {up} up and {BURSTS} bursts of {BURST}, not at {want}: a key did not move it",
                 app.list_index
             );
         }
         println!("{}", serde_json::to_string(&metrics)?);
+        drop(rig);
+        drop(direct);
         drop(app);
         Ok(())
     }
@@ -1776,6 +2142,17 @@ mod tui {
 #[derive(Deserialize)]
 struct ResultFile {
     metrics: Vec<Metric>,
+}
+
+/// The change from `old` to `new` in percent: infinite from zero to anything
+/// else, -100 to zero, and NaN only when a side has no headline.
+fn change(old: Option<f64>, new: Option<f64>) -> f64 {
+    match (old, new) {
+        (Some(o), Some(n)) if o == n => 0.0,
+        (Some(o), Some(n)) if o == 0.0 => f64::INFINITY.copysign(n),
+        (Some(o), Some(n)) => (n - o) / o.abs() * 100.0,
+        _ => f64::NAN,
+    }
 }
 
 /// Before, after and the change of every metric both files hold, the largest
@@ -1805,13 +2182,7 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
     // the daemon runs on other cores than the calibration, so dividing by it
     // made the spread between baseline runs larger, not smaller.
     let is_calib = |m: &Metric| m.name.starts_with(CALIB);
-    let change = |old: &Metric, new: &Metric| -> f64 {
-        match (old.headline(), new.headline()) {
-            (Some(o), Some(n)) if o != 0.0 => (n - o) / o * 100.0,
-            (Some(o), Some(n)) if o == n => 0.0,
-            _ => f64::NAN,
-        }
-    };
+    let change = |old: &Metric, new: &Metric| change(old.headline(), new.headline());
     let mut unsteady = false;
     for (old, new) in rows.iter().filter(|(o, _)| is_calib(o)) {
         let c = change(old, new);
@@ -1847,6 +2218,10 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
         let c = change(old, new);
         let flag = if is_calib(old) {
             "calibration"
+        } else if c.is_infinite() || c == -100.0 {
+            // Work that appeared or vanished is news even on a noisy metric.
+            moved += 1;
+            "MOVED"
         } else if old.noisy || new.noisy || is_noisy(&noisy, new) {
             "noisy"
         } else if c.abs() > threshold {
@@ -1857,6 +2232,8 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
         };
         let pct = if c.is_nan() {
             "-".to_string()
+        } else if c.is_infinite() {
+            "from 0".to_string()
         } else {
             format!("{c:+.1}%")
         };
@@ -1893,6 +2270,18 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A count that leaves zero is an infinite change, sorted first and never
+    /// hidden as NaN; one that reaches zero is -100%.
+    #[test]
+    fn a_change_from_or_to_zero_is_never_lost() {
+        assert_eq!(change(Some(0.0), Some(3.0)), f64::INFINITY);
+        assert_eq!(change(Some(0.0), Some(-3.0)), f64::NEG_INFINITY);
+        assert_eq!(change(Some(4.0), Some(0.0)), -100.0);
+        assert_eq!(change(Some(0.0), Some(0.0)), 0.0);
+        assert_eq!(change(Some(4.0), Some(5.0)), 25.0);
+        assert!(change(None, Some(5.0)).is_nan());
+    }
 
     /// `sync_file` leaves `dst` equal to `src` whatever it held before:
     /// missing, longer, shorter, or different in one chunk only.
