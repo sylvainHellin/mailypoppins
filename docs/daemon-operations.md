@@ -515,8 +515,8 @@ This is the read-only degrade `src/engine_lock.rs` describes, and it is why star
 
 ### The read pool
 
-Each runtime opens two read connections over the account's store, the size `docs/baselines/decisions/read-pool.md` measured, plus the writer connection a sync uses, which is not one of the two.
-A read checks a connection out and returns it on drop; when both are out, the next read waits rather than failing, since exhaustion resolves in microseconds and a retry loop in every caller would not.
+Each runtime opens four read connections over the account's store (`docs/baselines/decisions/read-pool.md`), plus the writer connection a sync uses, which is not one of the four.
+Every daemon read, from any client, checks a connection out and returns it on drop; when all four are out, the next read waits up to 30 seconds, then fails with an error naming the store.
 Every pooled connection is opened through `Store::open`, so it carries the store's pragmas, `busy_timeout` included, and the first one created the store file if the account had never synced.
 
 A runtime's store therefore exists from the moment it comes up ready, which is a change from Phase 3a: an account nobody has synced now has a `store.sqlite3` as soon as a daemon with the opt-in has started.

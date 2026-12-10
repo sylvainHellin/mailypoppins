@@ -154,3 +154,10 @@ done
 
 The spike is deleted at the Phase 1a exit gate (P1a-U7), so after that commit this file is the
 record and the commands above no longer run.
+
+## Four connections once every daemon read uses the pool (2026-12-10)
+
+The measurement above sized the pool for the runtime's own reads, while each daemon request opened a store of its own.
+Since every daemon read checks out a pooled connection, the pool also bounds how many clients read one account at once.
+With two connections, the search-churn soak test (`tests/daemon_soak.rs`, four clients rotating three listings and two searches) puts the four clients' median read at 3.13, 3.74 and 3.44 times a lone client's, above the test's convoy factor of 3; with four connections it is 1.54, 1.59 and 1.95, in runs interleaved with the two-connection ones at a load average of 18 to 28 (`.agents/research/2026-12-10-readpool-findings.md`).
+Four connections per account cost two more descriptors on each database and two more page and statement caches than two.

@@ -2,9 +2,11 @@
 //!
 //! `docs/baselines/decisions/read-pool.md` measured the question this module
 //! answers: how many read connections one account's runtime holds so that a
-//! preview read is not stuck behind a 5000-row listing. The answer is
-//! [`DEFAULT_READ_POOL_SIZE`], two, and the writer connection is not one of
-//! them: a sync transaction must never occupy a read slot.
+//! preview read is not stuck behind a 5000-row listing. It found two; every
+//! daemon read now goes through the pool, and four clients reading at once
+//! queue behind two connections, so [`DEFAULT_READ_POOL_SIZE`] is four. The
+//! writer connection is not one of them: a sync transaction must never
+//! occupy a read slot.
 //!
 //! ## Why a pool of whole connections and not one shared connection
 //!
@@ -19,7 +21,7 @@
 //! the calling thread instead, because the signature the plan fixes,
 //! `read_conn(&self) -> PooledRead`, gives the caller a connection rather than
 //! taking its query. The property the numbers depend on is the same either way:
-//! it is the bound of two concurrent readers per account that keeps a preview
+//! it is the bound on concurrent readers per account that keeps a preview
 //! off the back of a long read, not where the connection lives.
 //!
 //! ## Why exhaustion is a bounded wait
@@ -69,9 +71,12 @@ use anyhow::{anyhow, Context, Result};
 
 use super::Store;
 
-/// Read connections per account runtime, the size `docs/baselines/decisions/read-pool.md`
-/// chose. The writer connection is separate and outside the pool.
-pub const DEFAULT_READ_POOL_SIZE: usize = 2;
+/// Read connections per account runtime. `docs/baselines/decisions/read-pool.md`
+/// chose two when only the runtime read through the pool; with every daemon
+/// read on it, two made four concurrent clients queue (the search-churn soak
+/// test's median read at 3.1 to 3.7 times a lone client's) and four does not
+/// (1.5 to 2.0). The writer connection is separate and outside the pool.
+pub const DEFAULT_READ_POOL_SIZE: usize = 4;
 
 /// How long [`ReadPool::get`] waits for a connection before it gives up. A
 /// read holds its connection for milliseconds, the longest (a whole 50k-row
