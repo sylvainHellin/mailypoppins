@@ -46,16 +46,11 @@ export function createStore(initial: AppState): Store {
     pending = false;
     for (const l of [...listeners]) l();
   };
-  let later: () => void;
-  if (typeof MessageChannel === "function") {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => pending && notify();
-    // Node's port (the tests) would otherwise keep the process alive.
-    (channel.port1 as { unref?: () => void }).unref?.();
-    later = () => channel.port2.postMessage(null);
-  } else {
-    later = () => setTimeout(() => pending && notify(), 0);
-  }
+  const channel = new MessageChannel();
+  channel.port1.onmessage = () => pending && notify();
+  // Node's port (the tests) would otherwise keep the process alive.
+  (channel.port1 as { unref?: () => void }).unref?.();
+  const later = () => channel.port2.postMessage(null);
   return {
     get: () => state,
     dispatch: (action) => {
@@ -129,10 +124,7 @@ export const deepEqual = (a: unknown, b: unknown): boolean => sameEntries(a, b, 
 
 /** An array or an object made by a literal, whose entries are all it holds (a `Date` or a `Map` is neither). */
 function plain(v: unknown): v is object {
-  if (typeof v !== "object" || v === null) return false;
-  if (Array.isArray(v)) return true;
-  const proto: unknown = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
+  return Array.isArray(v) || (typeof v === "object" && v !== null && Object.getPrototypeOf(v) === Object.prototype);
 }
 
 /**

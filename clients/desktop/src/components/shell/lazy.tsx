@@ -33,7 +33,6 @@ export function preloadLazy(): Promise<unknown> {
 }
 
 type Shown = { onLoaded?: () => void };
-type LazyOptions = { preload?: boolean; holdsKeys?: boolean };
 
 export type LazyComponent<P> = ComponentType<P & Shown> & {
   /**
@@ -49,16 +48,15 @@ export type LazyComponent<P> = ComponentType<P & Shown> & {
  * `load` resolves to the component; `isOpen` reads from its props whether it
  * is shown; `fallback` is drawn in its place while it loads. Escape typed
  * while it loads closes it through its `onOpenChange`, or, with none, reaches
- * it once loaded. With `preload` false the idle preload leaves its chunk
- * out, for a component a normal session never or seldom shows; with
- * `holdsKeys` false the keys typed while it loads go where they would have
- * gone, for a component that does not take the focus, such as a banner.
+ * it once loaded. With `holdsKeys` false the keys typed while it loads go
+ * where they would have gone, for a component that does not take the focus,
+ * such as a banner.
  */
 export function lazyComponent<P extends object>(
   load: () => Promise<ComponentType<P>>,
   isOpen: (props: P) => boolean,
   fallback: ReactNode = null,
-  { preload = true, holdsKeys = true }: LazyOptions = {},
+  holdsKeys = true,
 ): LazyComponent<P> {
   let component: ComponentType<P> | null = null;
   let loading: Promise<ComponentType<P>> | null = null;
@@ -75,7 +73,7 @@ export function lazyComponent<P extends object>(
         throw e;
       },
     ));
-  if (preload) chunks.push({ start, loaded: () => component !== null });
+  chunks.push({ start, loaded: () => component !== null });
 
   function useSettled(wanted: boolean): boolean {
     const [, rerender] = useState(0);
@@ -176,16 +174,9 @@ export function lazyOverlay<P extends object>(load: () => Promise<ComponentType<
   });
 }
 
-/**
- * A component shown whenever it is rendered, such as a full-pane view,
- * `fallback` until it loads; with `preload` false only a render loads it.
- */
-export function lazyView<P extends object>(
-  load: () => Promise<ComponentType<P>>,
-  fallback: ReactNode,
-  options: LazyOptions = {},
-): LazyComponent<P> {
-  return lazyComponent(load, () => true, fallback, options);
+/** A component shown whenever it is rendered, such as a full-pane view, `fallback` until it loads. */
+export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>, fallback: ReactNode, holdsKeys = true): LazyComponent<P> {
+  return lazyComponent(load, () => true, fallback, holdsKeys);
 }
 
 /** Load every lazy chunk once the app has painted and gone idle. */

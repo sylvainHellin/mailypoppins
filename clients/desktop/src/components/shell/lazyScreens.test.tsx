@@ -4,18 +4,17 @@ import { describe, expect, it, vi } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
 import { lazyView, unloadedChunks } from "@/components/shell/lazy";
 
-// The failure screens (components/shell/AppShell.tsx) load only when one
-// shows: the idle preload, which loads every dialog's chunk, leaves them out,
-// so a session that never loses the daemon never fetches them.
-// Nor does it load the banners a session seldom shows (components/shell/Shell.tsx),
-// which stay out of the first paint and load when one shows, holding no keys.
-const imported = vi.hoisted(() => ({ daemon: false, version: false, reminder: false, config: false }));
-vi.mock("@/components/reminders/ReminderBanner", async (importOriginal) => {
-  imported.reminder = true;
+// The failure screens (components/shell/AppShell.tsx) and the reminder banner
+// (components/shell/Shell.tsx) stay out of the first paint, in the chunk of
+// the setup screen (rareViews.ts): the idle preload fetches that one chunk,
+// so they add no file and no preload link of their own to the page.
+const imported = vi.hoisted(() => ({ rare: false, daemon: false, version: false, reminder: false }));
+vi.mock("@/components/shell/rareViews", async (importOriginal) => {
+  imported.rare = true;
   return importOriginal();
 });
-vi.mock("@/components/settings/ConfigProblemBanner", async (importOriginal) => {
-  imported.config = true;
+vi.mock("@/components/reminders/ReminderBanner", async (importOriginal) => {
+  imported.reminder = true;
   return importOriginal();
 });
 vi.mock("@/components/screens/DaemonUnavailableScreen", async (importOriginal) => {
@@ -27,19 +26,19 @@ vi.mock("@/components/screens/VersionMismatchScreen", async (importOriginal) => 
   return importOriginal();
 });
 
-describe("the failure screens and the seldom-shown banners", () => {
-  it("are not loaded by the idle preload", async () => {
+describe("the failure screens and the reminder banner", () => {
+  it("are loaded by the idle preload with the setup screen's chunk", async () => {
     renderApp();
     await shellReady({ chunks: false });
     await waitFor(() => expect(unloadedChunks()).toBe(0));
-    expect(imported).toEqual({ daemon: false, version: false, reminder: false, config: false });
+    expect(imported).toEqual({ rare: true, daemon: true, version: true, reminder: true });
   });
 });
 
 describe("a lazy view that holds no keys", () => {
   it("lets the keys typed while it loads reach their handlers at once", async () => {
     let arrive: (c: () => ReactNode) => void = () => undefined;
-    const Banner = lazyView(() => new Promise<() => ReactNode>((resolve) => (arrive = resolve)), null, { preload: false, holdsKeys: false });
+    const Banner = lazyView(() => new Promise<() => ReactNode>((resolve) => (arrive = resolve)), null, false);
     const keys: string[] = [];
     const onKey = (e: KeyboardEvent) => keys.push(e.key);
     window.addEventListener("keydown", onKey);

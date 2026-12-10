@@ -3,6 +3,7 @@ import type { ListGeometry } from "@/app/actions";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { MessageListPane } from "@/components/list/MessageListPane";
+import { ConfigProblemBanner } from "@/components/settings/ConfigProblemBanner";
 import { lazyView } from "@/components/shell/lazy";
 import { useFocusLoaded } from "@/components/views/focusLoaded";
 import { ViewLoading } from "@/components/views/ViewLoading";
@@ -24,12 +25,10 @@ const OutboxView = lazyView(
   () => import("@/components/outbox/OutboxView").then((m) => m.OutboxView),
   <ViewLoading label="outbox" />,
 );
-// So are the banners a session seldom shows, mounted only while they show and
-// loaded only then: the idle preload would add their files' preload links to
-// every session's page. They take no focus, so the keys typed meanwhile go on.
-const BANNER = { preload: false, holdsKeys: false };
-const ConfigProblemBanner = lazyView(() => import("@/components/settings/ConfigProblemBanner").then((m) => m.ConfigProblemBanner), null, BANNER);
-const ReminderBanner = lazyView(() => import("@/components/reminders/ReminderBanner").then((m) => m.ReminderBanner), null, BANNER);
+// The reminder banner is mounted only while it shows, from the chunk of the
+// seldom-shown views (rareViews.ts). It takes no focus, so the keys typed
+// while that chunk loads go on.
+const ReminderBanner = lazyView(() => import("@/components/shell/rareViews").then((m) => m.ReminderBanner), null, false);
 
 /**
  * Move DOM focus to the focused pane's roving item when the model asks. A

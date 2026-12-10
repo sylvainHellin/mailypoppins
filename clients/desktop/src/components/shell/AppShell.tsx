@@ -47,25 +47,21 @@ const ActivityLogDialog = lazyOverlay(() => import("@/components/activity/Activi
 const PasswordDialog = lazyOverlay(() => import("@/components/settings/PasswordDialog").then((m) => m.PasswordDialog));
 const AccountWizard = lazyOverlay(() => import("@/components/settings/AccountWizard").then((m) => m.AccountWizard));
 const DeviceCodeDialog = lazyOverlay(() => import("@/components/settings/DeviceCodeDialog").then((m) => m.DeviceCodeDialog));
-// The setup screen's own chunk is small, but it holds the account wizard
-// (AccountWizardForm), which an eager import would pull into the entry: the
-// connecting screen stays up while it loads.
+// The setup screen and the failure screens share the chunk of the views a
+// session seldom shows (rareViews.ts); the setup screen holds the account
+// wizard (AccountWizardForm), which an eager import would pull into the
+// entry. The connecting screen stays up while the chunk loads.
 const SetupScreen = lazyView(
-  () => import("@/components/screens/SetupScreen").then((m) => m.SetupScreen),
+  () => import("@/components/shell/rareViews").then((m) => m.SetupScreen),
   <ConnectingScreen reason={null} />,
 );
-// The failure screens show only when the daemon cannot be reached or runs
-// another version; the connecting screen stays up while one loads, and the
-// idle preload leaves them out (the files are local, so the load is quick).
 const DaemonUnavailableScreen = lazyView(
-  () => import("@/components/screens/DaemonUnavailableScreen").then((m) => m.DaemonUnavailableScreen),
+  () => import("@/components/shell/rareViews").then((m) => m.DaemonUnavailableScreen),
   <ConnectingScreen reason={null} />,
-  { preload: false },
 );
 const VersionMismatchScreen = lazyView(
-  () => import("@/components/screens/VersionMismatchScreen").then((m) => m.VersionMismatchScreen),
+  () => import("@/components/shell/rareViews").then((m) => m.VersionMismatchScreen),
   <ConnectingScreen reason={null} />,
-  { preload: false },
 );
 // It reads its overlay from the store; `open` only tells the wrapper when to load it.
 const ComposeLeaveDialog = lazyComponent<{ open: boolean }>(
