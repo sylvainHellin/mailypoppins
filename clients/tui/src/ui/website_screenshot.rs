@@ -57,7 +57,7 @@ fn demo_app() -> App {
     };
     app.accounts = vec![account];
     app.mailboxes = vec![
-        mailbox("Inbox", "\u{f0172}", MailboxKind::Inbox),
+        mailbox("Inbox", "\u{f0687}", MailboxKind::Inbox),
         mailbox("Drafts", "\u{f03eb}", MailboxKind::Drafts),
         mailbox("Sent", "\u{f046b}", MailboxKind::Sent),
         mailbox("Archive", "\u{f013c}", MailboxKind::Archive),
@@ -307,22 +307,28 @@ fn frame_app() -> App {
 }
 
 /// The website's frame shows its sidebar counts, not the loading marker of
-/// an account whose store is still opening.
+/// an account whose store is still opening: the inbox's unread letters and
+/// the drafts' own count at the end of their rows, none beside the rest.
 #[test]
 fn the_website_frame_shows_the_mailbox_counts() {
-    let buffer = render_buffer(&mut demo_app(), WIDTH, HEIGHT);
+    let mut app = demo_app();
+    let unread = app.mailbox_unread[0].to_string();
+    let buffer = render_buffer(&mut app, WIDTH, HEIGHT);
     let text = super::golden_frames::text_rows(&buffer);
     assert!(!text.contains("··"), "{text}");
     for (label, count) in [
-        ("Inbox", 12),
-        ("Drafts", 2),
-        ("Sent", 366),
-        ("Archive", 1284),
+        ("Inbox", &unread[..]),
+        ("Drafts", "2"),
+        ("Sent", ""),
+        ("Archive", ""),
     ] {
-        assert!(
-            text.contains(&format!("{label} {count:>2}")),
-            "{label}: {text}"
-        );
+        // What the row holds between the name and the card's right edge.
+        let shown = text
+            .lines()
+            .find_map(|line| line.split_once(&format!(" {label} ")))
+            .and_then(|(_, rest)| rest.split('\u{2502}').next())
+            .map(str::trim);
+        assert_eq!(shown, Some(count), "{label}: {text}");
     }
 }
 

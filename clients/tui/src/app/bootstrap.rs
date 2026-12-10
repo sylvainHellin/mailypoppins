@@ -685,7 +685,7 @@ mod tests {
 
         assert_eq!(app.mailboxes[0].label, "Posteingang");
         assert_eq!(app.mailboxes[0].kind, MailboxKind::Inbox);
-        assert_eq!(app.mailboxes[0].icon, "\u{f0172}", "the icon is the role's");
+        assert_eq!(app.mailboxes[0].icon, "\u{f0687}", "the icon is the role's");
         assert_eq!(app.mailboxes.len(), 5);
         assert_eq!(app.mailboxes[4].kind, MailboxKind::Extra);
         assert_eq!(app.mailboxes[4].id, "Projekte");

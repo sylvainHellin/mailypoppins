@@ -7,10 +7,10 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 01 |
 02 |╭ Mail ────────────────────────────────────────────────╮ ╭ Headers ────────────────────────────────────────────────────────────────────────────────────────────╮
 03 |│                                                      │ │                                                                                                     │
-04 |│ > 󰅲 Inbox  5                                         │ │  From: Planung Muller <planung@example.org>                                                         │
-05 |│   󰏫 Drafts  2                                        │ │  To: sylvain@example.org                                                                            │
-06 |│   󰑫 Sent 41                                          │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                                                       │
-07 |│   󰄼 Archive 128                                      │ │  Date: 2026-07-28  [inbox]                                                                          │
+04 |│ 󰚇 Inbox                                            2 │ │  From: Planung Muller <planung@example.org>                                                         │
+05 |│ 󰏫 Drafts                                           2 │ │  To: sylvain@example.org                                                                            │
+06 |│ 󰑫 Sent                                               │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                                                       │
+07 |│ 󰄼 Archive                                            │ │  Date: 2026-07-28  [inbox]                                                                          │
 08 |│                                                      │ │  Attach:  yes                                                                                      │
 09 |│                                                      │ │                                                                                                     │
 10 |╰──────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -39,7 +39,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 33 |                                                         │                                                                                                     │
 34 |╭ Activity ────────────────────────────────────────────╮ │                                                                                                     │
 35 |│                                                      │ │                                                                                                     │
-36 |│   No activity yet                                    │ │                                                                                                     │
+36 |│ No activity yet                                      │ │                                                                                                     │
 37 |│                                                      │ │                                                                                                     │
 38 |│                                                      │ │                                                                                                     │
 39 |│                                                      │ │                                                                                                     │
@@ -49,7 +49,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 43 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@146..153 bold@155..158
-04 |bold@59..66
+04 |bold@4..9 bold@53..54 bold@59..66
 05 |bold@59..64
 06 |bold@59..66
 07 |bold@59..66

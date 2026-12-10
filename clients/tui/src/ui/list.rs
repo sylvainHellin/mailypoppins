@@ -332,14 +332,36 @@ fn row_spec(
     }
 }
 
-/// The cursor on a row: none, the focused list's, or the unfocused list's.
+/// The cursor on a row: none, the focused card's, or the unfocused card's.
+/// The sidebar's rows take the same cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RowCursor {
+pub(super) enum RowCursor {
     Off,
     /// The `surface` fill and the orange [`glyphs::CURSOR_BAR`].
     Focused,
-    /// The `soft` fill, no bar: the list keeps its place without the focus.
+    /// The `soft` fill, no bar: the card keeps its place without the focus.
     Soft,
+}
+
+/// Paint `cursor` on the line of `fill`, the card's inner width with its
+/// padding columns: its fill, and the bar in the left padding column for
+/// the focused one. `Off` paints nothing.
+pub(super) fn paint_row_cursor(buf: &mut Buffer, fill: Rect, cursor: RowCursor) {
+    let theme = theme::active();
+    let ground = match cursor {
+        RowCursor::Off => return,
+        RowCursor::Focused => theme.surface,
+        RowCursor::Soft => theme.soft,
+    };
+    buf.set_style(fill, Style::default().bg(ground));
+    if cursor == RowCursor::Focused {
+        buf.set_string(
+            fill.x,
+            fill.y,
+            glyphs::CURSOR_BAR.rich,
+            Style::default().fg(theme.signal),
+        );
+    }
 }
 
 /// Draw `row` on the line of `fill`, the card's inner width with its padding
@@ -359,22 +381,10 @@ fn draw_row(
     cursor: RowCursor,
 ) {
     let theme = theme::active();
-    let ground = match cursor {
-        RowCursor::Focused => Some(theme.surface),
-        RowCursor::Soft => Some(theme.soft),
-        RowCursor::Off => row.tint,
-    };
-    if let Some(bg) = ground {
-        buf.set_style(fill, Style::default().bg(bg));
+    if let (RowCursor::Off, Some(tint)) = (cursor, row.tint) {
+        buf.set_style(fill, Style::default().bg(tint));
     }
-    if cursor == RowCursor::Focused {
-        buf.set_string(
-            fill.x,
-            fill.y,
-            glyphs::CURSOR_BAR.rich,
-            Style::default().fg(theme.signal),
-        );
-    }
+    paint_row_cursor(buf, fill, cursor);
     let faint = Style::default().fg(if cursor == RowCursor::Focused {
         theme.text_muted
     } else {

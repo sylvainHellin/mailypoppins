@@ -7,10 +7,10 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 01 |                                                       ╭ Help ──────────────────────────────────────────╮
 02 |╭ Mail ────────────────────────────────────────────────│  GLOBAL                                        │──────────────────────────────────────────────────────╮
 03 |│                                                      │  q           Quit                              │                                                      │
-04 |│ > 󰅲 Inbox  5                                         │  1-9         Jump to mailbox                   │                                                      │
-05 |│   󰏫 Drafts  2                                        │  Tab         Cycle focus forward               │                                                      │
-06 |│   󰑫 Sent 41                                          │  Shift+Tab   Cycle focus backward              │                                                      │
-07 |│   󰄼 Archive 128                                      │  ?           Toggle this help                  │                                                      │
+04 |│ 󰚇 Inbox                                            2 │  1-9         Jump to mailbox                   │                                                      │
+05 |│ 󰏫 Drafts                                           2 │  Tab         Cycle focus forward               │                                                      │
+06 |│ 󰑫 Sent                                               │  Shift+Tab   Cycle focus backward              │                                                      │
+07 |│ 󰄼 Archive                                            │  ?           Toggle this help                  │                                                      │
 08 |│                                                      │  :           Command palette (run an action by │                                                      │
 09 |│                                                      │  Ctrl+p      Command palette (run an action by │                                                      │
 10 |╰──────────────────────────────────────────────────────│  z           Zoom / unzoom the focused pane    │──────────────────────────────────────────────────────╯
@@ -39,17 +39,18 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 33 |                                                       │                                                │                                                      │
 34 |╭ Activity ────────────────────────────────────────────│  MESSAGE (list, headers, body)                 │                                                      │
 35 |│                                                      │  J / K       Next / previous message           │                                                      │
-36 |│   No activity yet                                    │  Enter       Read (focus the body pane)        │                                                      │
+36 |│ No activity yet                                      │  Enter       Read (focus the body pane)        │                                                      │
 37 |│                                                      │  e           Open in editor (mail read-only)   │                                                      │
 38 |│                                                      │  r           Reply                             │                                                      │
 39 |│                                                      │  a           Archive                           │                                                      │
 40 |│                                                      │  d           Delete                            │                                                      │
 41 |╰──────────────────────────────────────────────────────│  u           Toggle read/unread                │──────────────────────────────────────────────────────╯
 42 |                                                       ╰─────────────────── 1-40/168 ───────────────────╯
-43 |  HELP   󰅲 Inbox   1/5 
+43 |  HELP   󰚇 Inbox   1/5 
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@146..153 bold@155..158
 02 |bold@56..64
+04 |bold@4..9 bold@53..54
 12 |bold@3..10 bold@12..13
 14 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..55
 16 |bold@4..22

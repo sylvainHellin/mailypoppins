@@ -7,9 +7,9 @@ expression: "cards_frame_snapshot(&mut mail_view_reader_focus_app(), w, h)"
 01 |
 02 |╭ Mail ────────────────────╮ ╭ Headers ────────────────────────────────────────╮
 03 |│                          │ │                                                 │
-04 |│ > 󰅲 Inbox  5             │ │  From: Planung Muller <planung@example.org>     │
-05 |│   󰏫 Drafts  2            │ │  To: sylvain@example.org                        │
-06 |│   󰑫 Sent 41              │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓   │
+04 |│ 󰚇 Inbox                2 │ │  From: Planung Muller <planung@example.org>     │
+05 |│ 󰏫 Drafts               2 │ │  To: sylvain@example.org                        │
+06 |│ 󰑫 Sent                   │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓   │
 07 |│                          │ │                                                 │
 08 |╰──────────────────────────╯ ╰─────────────────────────────────────────────────╯
 09 |
@@ -19,17 +19,17 @@ expression: "cards_frame_snapshot(&mut mail_view_reader_focus_app(), w, h)"
 13 |                             │ When: 2026-08-03T09:00:00+02:00  →              │
 14 |╭ Activity ────────────────╮ │                                                 │
 15 |│                          │ ╰─────────────────────────────────────────────────╯
-16 |│   No activity yet        │
+16 |│ No activity yet          │
 17 |│                          │ ╭  Body  ───────────────────────────────────────╮
 18 |│                          │ │                                                 │
 19 |│                          │ │ Hallo Sylvain,                                  │
 20 |│                          │ │                                                 │
 21 |╰──────────────────────────╯ ╰─────────────────────────────────────────────────╯
 22 |
-23 |  BODY   󰅲 Inbox   1/5             j/k Scroll line by line …  Space Views
+23 |  BODY   󰚇 Inbox   1/5             j/k Scroll line by line …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@66..73 bold@75..78
-04 |bold@31..38
+04 |bold@4..9 bold@25..26 bold@31..38
 05 |bold@31..36
 06 |bold@31..38
 10 |bold@10..11

@@ -127,9 +127,9 @@ const ACCOUNT: &str = "fixture";
 ///
 /// They are the four numbers the hand-built fixture assigns to
 /// `App::mailbox_counts` (`vec![5, 2, 41, 128]`), so the daemon-built sidebar
-/// has the same column to render. `unread` and `badge` stay 0: the sidebar's
-/// count column shows the total alone, and a second number nothing renders
-/// would be a fixture detail no frame could catch.
+/// has the same column to render: the drafts' total, the one the sidebar
+/// shows. `unread` and `badge` stay 0: the inbox's unread count reaches the
+/// sidebar from the list the query layer loads, as in the hand-built fixture.
 const TOTALS: [(&str, u64); 4] = [("inbox", 5), ("drafts", 2), ("sent", 41), ("archive", 128)];
 
 // ---------------------------------------------------------------------------
@@ -570,15 +570,24 @@ fn golden_opening_account_daemon() {
     let fixture = bootstrap_over_daemon(false, &TOTALS, &[]);
     let frame = fixture.frame(mail_fixture());
 
-    assert!(
-        frame.contains("Inbox ··") && frame.contains("Drafts ··"),
-        "an opening account shows the #0003 loading marker, not a count:\n{frame}"
-    );
-    assert!(
-        !frame.contains("Inbox  5"),
-        "an opening account shows no count at all:\n{frame}"
-    );
+    for label in ["Inbox", "Drafts"] {
+        assert_eq!(
+            sidebar_count(&frame, label),
+            Some("··"),
+            "an opening account shows the #0003 loading marker, not a count:\n{frame}"
+        );
+    }
     assert_snapshot!(frame);
+}
+
+/// What the sidebar row of `label` holds between the name and the card's
+/// right edge: its count, the loading marker, or nothing.
+fn sidebar_count<'a>(frame: &'a str, label: &str) -> Option<&'a str> {
+    frame
+        .lines()
+        .find_map(|line| line.split_once(&format!(" {label} ")))
+        .and_then(|(_, rest)| rest.split('\u{2502}').next())
+        .map(str::trim)
 }
 
 /// A bootstrap that carries one mailbox row more renders a different frame.
@@ -609,19 +618,20 @@ fn golden_extra_mailbox_daemon() {
 /// A bootstrap that carries a different count renders a different frame.
 ///
 /// The count column is the narrowest thing a wrong snapshot can move, so it is
-/// the sharpest test that the numbers travel: six in the inbox where the fixture
-/// has five.
+/// the sharpest test that the numbers travel: three drafts where the fixture
+/// has two, the one total the sidebar shows.
 #[test]
 fn a_different_count_in_the_bootstrap_changes_the_frame() {
     let moved = bootstrap_over_daemon(
         true,
-        &[("inbox", 6), ("drafts", 2), ("sent", 41), ("archive", 128)],
+        &[("inbox", 5), ("drafts", 3), ("sent", 41), ("archive", 128)],
         &[],
     );
     let frame = moved.frame(mail_fixture());
 
-    assert!(
-        frame.contains("Inbox  6"),
+    assert_eq!(
+        sidebar_count(&frame, "Drafts"),
+        Some("3"),
         "the sidebar shows the snapshot's total:\n{frame}"
     );
     assert_ne!(

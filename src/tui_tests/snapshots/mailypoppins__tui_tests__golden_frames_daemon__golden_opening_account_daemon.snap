@@ -7,10 +7,10 @@ expression: frame
 01 |
 02 |╭ Mail ──────────────────────────────────╮ ╭ Headers ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
-04 |│ > 󰅲 Inbox ··                           │ │  From: Planung Muller <planung@example.org>                               │
-05 |│   󰏫 Drafts ··                          │ │  To: sylvain@example.org                                                  │
-06 |│   󰑫 Sent ··                            │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
-07 |│   󰄼 Archive ··                         │ │  Date: 2026-07-28  [inbox]                                                │
+04 |│ 󰚇 Inbox                             ·· │ │  From: Planung Muller <planung@example.org>                               │
+05 |│ 󰏫 Drafts                            ·· │ │  To: sylvain@example.org                                                  │
+06 |│ 󰑫 Sent                              ·· │ │  Subj: Einladung: Baustellenübergabe — 会 議  ✓                             │
+07 |│ 󰄼 Archive                           ·· │ │  Date: 2026-07-28  [inbox]                                                │
 08 |│                                        │ │  Attach:  yes                                                            │
 09 |│                                        │ │                                                                           │
 10 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
@@ -35,17 +35,17 @@ expression: frame
 29 |                                           │                                                                           │
 30 |╭ Activity ──────────────────────────────╮ │ │ Bitte bis Freitag bestätigen.                                           │
 31 |│                                        │ │                                                                           │
-32 |│   No activity yet                      │ │ Grüße                                                                     │
+32 |│ No activity yet                        │ │ Grüße                                                                     │
 33 |│                                        │ │                                                                           │
 34 |│                                        │ │                                                                           │
 35 |│                                        │ │                                                                           │
 36 |│                                        │ │                                                                           │
 37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
 38 |
-39 |  MAIL   󰅲 Inbox   1/5      j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …  Space Views
+39 |  MAIL   󰚇 Inbox   1/5      j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@106..113 bold@115..118
-04 |bold@45..52
+04 |bold@4..9 bold@45..52
 05 |bold@45..50
 06 |bold@45..52
 07 |bold@45..52

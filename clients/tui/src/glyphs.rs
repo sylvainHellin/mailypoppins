@@ -86,7 +86,7 @@ pub const CHECKBOX_BLANK: Glyph = Glyph::nerd("\u{f0131}", "\u{2610}");
 
 // Mailboxes in the sidebar: the folder name stands alone without them.
 
-pub const MAILBOX_INBOX: Glyph = Glyph::nerd_only("\u{f0172}");
+pub const MAILBOX_INBOX: Glyph = Glyph::nerd_only("\u{f0687}");
 pub const MAILBOX_SENT: Glyph = Glyph::nerd_only("\u{f046b}");
 pub const MAILBOX_ARCHIVE: Glyph = Glyph::nerd_only("\u{f013c}");
 pub const MAILBOX_TRASH: Glyph = Glyph::nerd_only("\u{f0a7a}");

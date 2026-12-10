@@ -7,9 +7,9 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 01 |               ╭ Help ──────────────────────────────────────────╮
 02 |╭ Mail ────────│  GLOBAL                                        │──────────────╮
 03 |│              │  q           Quit                              │              │
-04 |│ > 󰅲 Inbox  5 │  1-9         Jump to mailbox                   │mple.org>     │
-05 |│   󰏫 Drafts  2│  Tab         Cycle focus forward               │              │
-06 |│   󰑫 Sent 41  │  Shift+Tab   Cycle focus backward              │be — 会 議  ✓   │
+04 |│ 󰚇 Inbox      │  1-9         Jump to mailbox                   │mple.org>     │
+05 |│ 󰏫 Drafts     │  Tab         Cycle focus forward               │              │
+06 |│ 󰑫 Sent       │  Shift+Tab   Cycle focus backward              │be — 会 議  ✓   │
 07 |│              │  ?           Toggle this help                  │              │
 08 |╰──────────────│  :           Command palette (run an action by │──────────────╯
 09 |               │  Ctrl+p      Command palette (run an action by │
@@ -19,17 +19,18 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 13 |               │  x           Send current draft (approve + send│              │
 14 |╭ Activity ────│  N           Notes for the agent (every account│              │
 15 |│              │  ff          Search all mail (sender, subject, │──────────────╯
-16 |│   No activity│  cn          New draft                         │
+16 |│ No activity y│  cn          New draft                         │
 17 |│              │  cs          Manage signatures                 │──────────────╮
 18 |│              │  gm          Go to mailboxes (sidebar)         │              │
 19 |│              │  gl          Go to message list                │              │
 20 |│              │  gr          Go to reader (body)               │              │
 21 |╰──────────────│  gf          Go to mailbox (fuzzy picker)      │──────────────╯
 22 |               ╰─────────────────── 1-20/168 ───────────────────╯
-23 |  HELP   󰅲 Inbox   1/5 
+23 |  HELP   󰚇 Inbox   1/5 
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@66..73 bold@75..78
 02 |bold@16..24
+04 |bold@4..9
 10 |bold@3..10 bold@12..13
 23 |bold@2..8
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==

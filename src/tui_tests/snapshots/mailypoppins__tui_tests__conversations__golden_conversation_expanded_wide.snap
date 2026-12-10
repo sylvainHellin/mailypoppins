@@ -42,7 +42,7 @@ expression: wide
 36 |│                                                                                                                      │
 37 |╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────── 2/7 ╯
 38 |
-39 |  MAIL ZOOM   󰅲 Inbox   2/7          j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor …  Space Views
+39 |  MAIL ZOOM   󰚇 Inbox   2/7          j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@95..100
 02 |bold@3..10

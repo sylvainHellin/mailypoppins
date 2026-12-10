@@ -7,9 +7,9 @@ expression: "cards_frame_snapshot(&mut conversation_app(), w, h)"
 01 |
 02 |╭ Mail ────────────────────╮ ╭ Headers ────────────────────────────────────────╮
 03 |│                          │ │                                                 │
-04 |│ > 󰅲 Inbox  5             │ │  From: Anna Weber <anna.weber@example.com>      │
-05 |│   󰏫 Drafts  2            │ │  To: sylvain@example.org                        │
-06 |│   󰑫 Sent 41              │ │  Subj: Re: Statusbericht KW31                   │
+04 |│ 󰚇 Inbox                2 │ │  From: Anna Weber <anna.weber@example.com>      │
+05 |│ 󰏫 Drafts               2 │ │  To: sylvain@example.org                        │
+06 |│ 󰑫 Sent                   │ │  Subj: Re: Statusbericht KW31                   │
 07 |│                          │ │                                                 │
 08 |╰──────────────────────────╯ ╰─────────────────────────────────────────────────╯
 09 |
@@ -19,17 +19,17 @@ expression: "cards_frame_snapshot(&mut conversation_app(), w, h)"
 13 |                             │                                                 │
 14 |╭ Activity ────────────────╮ │ Ein Punkt bleibt offen: der export-Schritt.     │
 15 |│                          │ │                                                 │
-16 |│   No activity yet        │ │                                                 │
+16 |│ No activity yet          │ │                                                 │
 17 |│                          │ │                                                 │
 18 |│                          │ │                                                 │
 19 |│                          │ │                                                 │
 20 |│                          │ │                                                 │
 21 |╰──────────────────────────╯ ╰─────────────────────────────────────────────────╯
 22 |
-23 |  MAIL   󰅲 Inbox   3/8              j/k Navigate  v Select …  Space Views
+23 |  MAIL   󰚇 Inbox   3/8              j/k Navigate  v Select …  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@66..73 bold@75..78
-04 |bold@31..38
+04 |bold@4..9 bold@25..26 bold@31..38
 05 |bold@31..36
 06 |bold@31..38
 10 |bold@3..10 bold@12..13

@@ -1,11 +1,13 @@
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use super::super::app::{App, Focus, StatusLevel};
+use super::super::app::{App, Focus, MailboxKind, StatusLevel};
 use super::super::theme;
+use super::list::{paint_row_cursor, RowCursor};
 use super::util::{display_width, take_width, truncate};
 use super::widgets::card;
 
@@ -207,18 +209,20 @@ pub(super) fn render_sidebar(app: &App, frame: &mut Frame, area: Rect) {
     } else {
         "Mail".to_string()
     };
-    let block = card(&sidebar_title, app.focus == Focus::Sidebar, None);
+    let focused = app.focus == Focus::Sidebar;
+    let block = card(&sidebar_title, focused, None);
 
     let inner = block.inner(area);
+    // The cursor's fill spans the padding columns too, as the list card's
+    // does, so it is measured from the frame alone.
+    let framed = Block::bordered().inner(area);
     frame.render_widget(block, area);
-
-    let mut lines: Vec<Line> = Vec::new();
 
     // A sidebar taller than its pane scrolls (#0141): an account whose server
     // lists more folders than the terminal has rows keeps the highlighted
     // mailbox, or the open one, on screen rather than below the border.
     let rows = (inner.height as usize).saturating_sub(alert_rows(app) as usize);
-    let anchor = if app.focus == Focus::Sidebar {
+    let anchor = if focused {
         app.sidebar_index
     } else {
         app.active_mailbox
@@ -233,33 +237,28 @@ pub(super) fn render_sidebar(app: &App, frame: &mut Frame, area: Rect) {
         .get(app.active_account)
         .is_some_and(|a| a.opening);
 
+    let mut drawn = 0u16;
     for (i, mb) in app.mailboxes.iter().enumerate().skip(skip).take(rows) {
-        let is_selected = i == app.active_mailbox;
-        let is_highlighted = app.focus == Focus::Sidebar && i == app.sidebar_index;
-        let count = app.mailbox_counts.get(i).copied().unwrap_or(0);
-
-        let marker = if is_selected { ">" } else { " " };
-
-        let count_col = if opening {
-            "··".to_string()
+        let y = inner.y + drawn;
+        drawn += 1;
+        let cursor = if focused && i == app.sidebar_index {
+            RowCursor::Focused
+        } else if !focused && i == app.active_mailbox {
+            RowCursor::Soft
         } else {
-            format!("{count:>2}")
+            RowCursor::Off
         };
-        let label = format!("{} {} {} {}", marker, mb.icon, mb.label, count_col);
-
-        let style = if is_highlighted {
-            Style::default()
-                .fg(theme::active().selection)
-                .add_modifier(Modifier::BOLD)
-        } else if is_selected {
-            Style::default().fg(theme::active().accent)
-        } else {
-            Style::default().fg(theme::active().text)
+        let row = MailboxRow {
+            icon: mb.icon,
+            label: &mb.label,
+            count: mailbox_count(app, i, mb.kind, opening),
+            open: i == app.active_mailbox,
         };
-
-        lines.push(Line::from(Span::styled(label, style)));
+        let fill = Rect::new(framed.x, y, framed.width, 1);
+        draw_mailbox_row(frame.buffer_mut(), fill, inner, &row, cursor);
     }
 
+    let mut lines: Vec<Line> = Vec::new();
     for alert in account_alerts(app) {
         let width = inner.width.saturating_sub(1) as usize;
         lines.push(Line::from(Span::styled(
@@ -276,8 +275,97 @@ pub(super) fn render_sidebar(app: &App, frame: &mut Frame, area: Rect) {
         }
     }
 
-    let sidebar_content = Paragraph::new(lines);
-    frame.render_widget(sidebar_content, inner);
+    let below = Rect {
+        y: inner.y + drawn,
+        height: inner.height.saturating_sub(drawn),
+        ..inner
+    };
+    frame.render_widget(Paragraph::new(lines), below);
+}
+
+/// A mailbox's row in the sidebar card.
+struct MailboxRow<'a> {
+    icon: &'a str,
+    label: &'a str,
+    /// The count against the right edge and its style; `None` shows none.
+    count: Option<(String, Style)>,
+    /// The mailbox the list shows.
+    open: bool,
+}
+
+/// The count a mailbox's row shows, as the desktop sidebar shows it: the
+/// drafts' own number, muted; elsewhere the unread, `signal` and bold in the
+/// inbox and a folder, muted in the sent and the archive; nothing at zero.
+/// While the account's store is opening every count is a muted `··`.
+fn mailbox_count(
+    app: &App,
+    index: usize,
+    kind: MailboxKind,
+    opening: bool,
+) -> Option<(String, Style)> {
+    let theme = theme::active();
+    let muted = Style::default().fg(theme.text_muted);
+    if opening {
+        return Some(("\u{b7}\u{b7}".to_string(), muted));
+    }
+    let of = |counts: &[usize]| counts.get(index).copied().unwrap_or(0);
+    let (count, style) = match kind {
+        MailboxKind::Drafts => (of(&app.mailbox_counts), muted),
+        MailboxKind::Inbox | MailboxKind::Extra => (
+            of(&app.mailbox_unread),
+            Style::default()
+                .fg(theme.signal)
+                .add_modifier(Modifier::BOLD),
+        ),
+        MailboxKind::Sent | MailboxKind::Archive => (of(&app.mailbox_unread), muted),
+    };
+    (count > 0).then(|| (count.to_string(), style))
+}
+
+/// Draw `row` on the line of `fill`, the card's inner width with its padding
+/// columns, its content inside `content`'s columns: the icon, the name two
+/// cells on, cut by display width to leave a gap before the count, and the
+/// count against the right edge. The open mailbox's name is bold.
+fn draw_mailbox_row(
+    buf: &mut Buffer,
+    fill: Rect,
+    content: Rect,
+    row: &MailboxRow,
+    cursor: RowCursor,
+) {
+    let theme = theme::active();
+    paint_row_cursor(buf, fill, cursor);
+    let y = fill.y;
+    let right = content.right();
+    let icon_style = Style::default().fg(if row.open || cursor == RowCursor::Focused {
+        theme.text
+    } else {
+        theme.text_muted
+    });
+    let (after_icon, _) = buf.set_stringn(
+        content.x,
+        y,
+        row.icon,
+        usize::from(content.width),
+        icon_style,
+    );
+    let name_x = after_icon + u16::from(display_width(row.icon) > 0);
+    let count_w = row
+        .count
+        .as_ref()
+        .map_or(0, |(count, _)| display_width(count) + 1);
+    let room = usize::from(right.saturating_sub(name_x)).saturating_sub(count_w);
+    let mut name_style = Style::default().fg(theme.text);
+    if row.open {
+        name_style = name_style.add_modifier(Modifier::BOLD);
+    }
+    buf.set_stringn(name_x, y, truncate(row.label, room), room, name_style);
+    if let Some((count, style)) = &row.count {
+        let x = right.saturating_sub(display_width(count) as u16);
+        if x >= name_x {
+            buf.set_string(x, y, count, *style);
+        }
+    }
 }
 
 pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
@@ -290,7 +378,7 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(block, area);
 
     if app.status_log.is_empty() {
-        let empty = Paragraph::new("  No activity yet")
+        let empty = Paragraph::new("No activity yet")
             .style(Style::default().fg(theme::active().text_muted));
         frame.render_widget(empty, inner);
         return;
@@ -301,8 +389,10 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
     // reads whole instead of ending in an ellipsis (PERSO-359); only an entry
     // taller than the pane is cut, after its first rows. The newest rows stay
     // at the bottom; the oldest scroll off the top.
+    // The time stands at the padding, the message a cell after it.
+    const GUTTER: usize = "HH:MM ".len();
     let visible = inner.height as usize;
-    let width = inner.width.saturating_sub(7) as usize;
+    let width = (inner.width as usize).saturating_sub(GUTTER);
     let mut lines: Vec<Line> = Vec::new();
     for entry in app.status_log.iter().rev() {
         if lines.len() >= visible {
@@ -313,7 +403,7 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
             StatusLevel::Success => theme::active().success,
             StatusLevel::Error => theme::active().error,
             StatusLevel::Warning => theme::active().warning,
-            StatusLevel::Info => theme::active().info,
+            StatusLevel::Info => theme::active().text,
             StatusLevel::Progress => theme::active().accent_alt,
         };
         let mut rows = wrap_words(&entry.message, width);
@@ -330,9 +420,9 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
             .enumerate()
             .map(|(i, row)| {
                 let gutter = if i == 0 {
-                    format!(" {time} ")
+                    format!("{time} ")
                 } else {
-                    " ".repeat(7)
+                    " ".repeat(GUTTER)
                 };
                 Line::from(vec![
                     Span::styled(gutter, Style::default().fg(theme::active().text_faint)),
@@ -355,6 +445,7 @@ mod tests {
     use super::*;
     use mp_core::sync_health::SyncHealth;
     use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
     use ratatui::Terminal;
 
     /// A minimal `AccountState`, built as a struct literal rather than through
@@ -480,6 +571,194 @@ mod tests {
             .join("\n")
     }
 
+    /// The sidebar drawn alone on a `width` x `height` buffer.
+    fn render_buffer(app: &App, width: u16, height: u16) -> ratatui::buffer::Buffer {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| render_sidebar(app, frame, frame.area()))
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    fn mailbox(
+        label: &str,
+        icon: &'static str,
+        kind: crate::app::MailboxKind,
+    ) -> crate::app::MailboxInfo {
+        crate::app::MailboxInfo {
+            label: label.to_string(),
+            icon,
+            id: label.to_lowercase(),
+            kind,
+            server_name: None,
+        }
+    }
+
+    /// Inbox, Drafts, Sent, Archive and the folder Nursery, with their
+    /// totals and unread counts: the inbox holds 12 with 3 unread, the
+    /// drafts 2, the folder 58 with 4 unread.
+    fn mailboxes_app() -> App {
+        use crate::app::MailboxKind;
+        use crate::glyphs;
+        let mut app = app_with(vec![account("perso", SyncHealth::default())], 0);
+        app.mailboxes = vec![
+            mailbox("Inbox", glyphs::MAILBOX_INBOX.rich, MailboxKind::Inbox),
+            mailbox("Drafts", glyphs::DRAFTS.rich, MailboxKind::Drafts),
+            mailbox("Sent", glyphs::MAILBOX_SENT.rich, MailboxKind::Sent),
+            mailbox(
+                "Archive",
+                glyphs::MAILBOX_ARCHIVE.rich,
+                MailboxKind::Archive,
+            ),
+            mailbox("Nursery", glyphs::MAILBOX_OTHER.rich, MailboxKind::Extra),
+        ];
+        app.mailbox_counts = vec![12, 2, 366, 1284, 58];
+        app.mailbox_unread = vec![3, 0, 0, 0, 4];
+        app
+    }
+
+    /// Row `y` as it reads on screen: the cell a wide glyph covers is
+    /// skipped, so a cut that split a glyph would show as a missing cell.
+    fn row_text(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+        let mut text = String::new();
+        let mut x = 0;
+        while x < buffer.area.width {
+            let symbol = buffer[(x, y)].symbol();
+            text.push_str(symbol);
+            x += display_width(symbol).max(1) as u16;
+        }
+        text
+    }
+
+    /// A row is the mailbox's icon, its name two cells on, and its count
+    /// against the right padding: the unread count, `signal` and bold in
+    /// the inbox and a folder; the drafts' own count, muted; nothing where
+    /// none is unread. The inbox icon is the design's tray, U+F0687.
+    #[test]
+    fn a_row_has_its_icon_and_its_count_against_the_right_edge() {
+        let theme = theme::active();
+        let app = mailboxes_app();
+        // 30 wide: the frame and the padding leave columns 2 to 27.
+        let buffer = render_buffer(&app, 30, 9);
+        assert_eq!(buffer[(2, 2)].symbol(), "\u{f0687}", "the inbox tray");
+        assert_eq!(&row_text(&buffer, 2)[..], {
+            let mut want = "\u{2502} \u{f0687} Inbox".to_string();
+            want.push_str(&" ".repeat(27 - 9));
+            want.push_str("3 \u{2502}");
+            want
+        });
+        assert_eq!(buffer[(27, 2)].fg, theme.signal, "the unread count");
+        assert!(buffer[(27, 2)].modifier.contains(Modifier::BOLD));
+        assert_eq!(buffer[(27, 3)].symbol(), "2", "the drafts' count");
+        assert_eq!(buffer[(27, 3)].fg, theme.text_muted);
+        assert!(
+            !row_text(&buffer, 4).contains("366"),
+            "nothing unread in Sent"
+        );
+        assert!(!row_text(&buffer, 5).contains("1284"));
+        assert_eq!(buffer[(27, 6)].symbol(), "4", "the folder's unread count");
+        assert_eq!(buffer[(27, 6)].fg, theme.signal);
+        assert_eq!(buffer[(4, 6)].symbol(), "N");
+        assert_eq!(buffer[(4, 6)].fg, theme.text);
+    }
+
+    /// The cursor is drawn only while the sidebar has the focus, as the list
+    /// card draws its own: the `surface` fill across the row and its padding
+    /// with the orange bar in the left padding column. Without the focus the
+    /// open mailbox keeps a `soft` fill and no bar, and no `>` marks it.
+    #[test]
+    fn the_cursor_shows_only_while_the_sidebar_has_the_focus() {
+        use crate::glyphs;
+        let theme = theme::active();
+        let mut app = mailboxes_app();
+        let unfocused = render_buffer(&app, 30, 9);
+        for y in 0..9 {
+            assert!(
+                !row_text(&unfocused, y).contains(glyphs::CURSOR_BAR.rich),
+                "no bar without the focus: {}",
+                row_text(&unfocused, y)
+            );
+            assert!(!row_text(&unfocused, y).contains('>'));
+        }
+        for x in 1..=28 {
+            assert_eq!(unfocused[(x, 2)].bg, theme.soft, "the open inbox at {x}");
+            assert_eq!(unfocused[(x, 3)].bg, Color::Reset, "drafts at {x}");
+        }
+        assert!(
+            unfocused[(4, 2)].modifier.contains(Modifier::BOLD),
+            "the open name"
+        );
+
+        app.focus = Focus::Sidebar;
+        app.sidebar_index = 2;
+        let focused = render_buffer(&app, 30, 9);
+        assert_eq!(focused[(1, 4)].symbol(), glyphs::CURSOR_BAR.rich);
+        assert_eq!(focused[(1, 4)].fg, theme.signal);
+        for x in 1..=28 {
+            assert_eq!(focused[(x, 4)].bg, theme.surface, "the cursor row at {x}");
+            assert_eq!(focused[(x, 2)].bg, Color::Reset, "the open inbox at {x}");
+        }
+        assert!(
+            focused[(4, 2)].modifier.contains(Modifier::BOLD),
+            "still the open one"
+        );
+    }
+
+    /// A name of wide characters is cut by display cells on a whole glyph,
+    /// before the count, never through the middle of a two-cell glyph.
+    #[test]
+    fn a_wide_mailbox_name_is_cut_on_a_whole_cell() {
+        use crate::app::MailboxKind;
+        let mut app = app_with(vec![account("perso", SyncHealth::default())], 0);
+        app.mailboxes = vec![mailbox(
+            "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{30d5}\u{30a9}\u{30eb}\u{30c0}",
+            "*",
+            MailboxKind::Extra,
+        )];
+        app.mailbox_counts = vec![9];
+        app.mailbox_unread = vec![5];
+        // 16 wide leaves 12 inside: the icon and its space take 2, the count
+        // and its gap 2, so the name gets 8 cells: three glyphs and `…`.
+        let buffer = render_buffer(&app, 16, 5);
+        let row = row_text(&buffer, 2);
+        assert!(
+            row.contains("* \u{65e5}\u{672c}\u{8a9e}\u{2026}"),
+            "cut after three whole glyphs: {row}"
+        );
+        assert_eq!(buffer[(13, 2)].symbol(), "5", "{row}");
+        assert_eq!(
+            buffer[(11, 2)].symbol(),
+            " ",
+            "a gap before the count: {row}"
+        );
+    }
+
+    /// The Activity card in the cards tones: the time `text_faint`, an
+    /// information entry `text`, a success `success`; the padding replaces
+    /// the typed leading space.
+    #[test]
+    fn the_activity_rows_take_the_cards_tones() {
+        let theme = theme::active();
+        let mut app = App::default_for_tests();
+        app.push_status("Synced".to_string(), StatusLevel::Success);
+        app.push_status("Opened".to_string(), StatusLevel::Info);
+        let mut terminal = Terminal::new(TestBackend::new(32, 6)).unwrap();
+        terminal
+            .draw(|frame| render_activity_log(&app, frame, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        assert_eq!(
+            buffer[(2, 2)].fg,
+            theme.text_faint,
+            "the time at the padding"
+        );
+        assert_ne!(buffer[(2, 2)].symbol(), " ");
+        assert_eq!(buffer[(8, 2)].symbol(), "S");
+        assert_eq!(buffer[(8, 2)].fg, theme.success);
+        assert_eq!(buffer[(8, 3)].symbol(), "O");
+        assert_eq!(buffer[(8, 3)].fg, theme.text);
+    }
+
     /// The rendered Activity pane, one string per terminal row.
     fn render_activity(app: &App, width: u16, height: u16) -> Vec<String> {
         let backend = TestBackend::new(width, height);
@@ -509,10 +788,10 @@ mod tests {
             "Approve failed: line 12: the key attachments is written twice".to_string(),
             StatusLevel::Error,
         );
-        // 32 wide leaves 28 inside the frame and its padding and 21 beside
+        // 31 wide leaves 27 inside the frame and its padding and 21 beside
         // the time; 9 tall leaves 5 rows: the refusal takes four, `Synced`
         // one, and the oldest entry is pushed off the top.
-        let rows = render_activity(&app, 32, 9);
+        let rows = render_activity(&app, 31, 9);
         let inner: Vec<&str> = rows[2..7].iter().map(|r| r.as_str()).collect();
         let text = inner.join("\n");
         assert!(
@@ -527,7 +806,7 @@ mod tests {
         assert!(
             inner[2..]
                 .iter()
-                .all(|row| row.starts_with(&format!("\u{2502}{}", " ".repeat(8)))),
+                .all(|row| row.starts_with(&format!("\u{2502}{}", " ".repeat(7)))),
             "continuation rows are indented under the message: {text}"
         );
         assert!(!text.contains('\u{2026}'), "nothing is cut: {text}");

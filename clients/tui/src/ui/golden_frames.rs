@@ -496,7 +496,7 @@ pub fn mail_fixture() -> App {
     app.account_config.name = "fixture".to_string();
 
     app.mailboxes = vec![
-        mailbox("Inbox", "\u{f0172}", MailboxKind::Inbox),
+        mailbox("Inbox", "\u{f0687}", MailboxKind::Inbox),
         mailbox("Drafts", "\u{f03eb}", MailboxKind::Drafts),
         mailbox("Sent", "\u{f046b}", MailboxKind::Sent),
         mailbox("Archive", "\u{f013c}", MailboxKind::Archive),

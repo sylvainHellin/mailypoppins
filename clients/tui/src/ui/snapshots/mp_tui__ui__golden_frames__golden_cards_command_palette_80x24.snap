@@ -7,9 +7,9 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 01 |
 02 |╭ Mail ───╭ Command palette ─────────────────────────────────────────╮─────────╮
 03 |│         │> █                                                       │         │
-04 |│ > 󰅲 Inbo│Quit                                                      │org>     │
-05 |│   󰏫 Draf│Cycle focus forward                                       │         │
-06 |│   󰑫 Sent│Cycle focus backward                                      │会 議  ✓   │
+04 |│ 󰚇 Inbox │Quit                                                      │org>     │
+05 |│ 󰏫 Drafts│Cycle focus forward                                       │         │
+06 |│ 󰑫 Sent  │Cycle focus backward                                      │会 議  ✓   │
 07 |│         │Toggle this help                                          │         │
 08 |╰─────────│Zoom / unzoom the focused pane                            │─────────╯
 09 |          │Toggle activity log                                       │
@@ -19,7 +19,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 13 |          │Search all mail (sender, subject, body)                   │         │
 14 |╭ Activity│New draft                                                 │         │
 15 |│         │Manage signatures                                         │─────────╯
-16 |│   No act│Go to mailboxes (sidebar)                                 │
+16 |│ No activ│Go to mailboxes (sidebar)                                 │
 17 |│         │Go to message list                                        │─────────╮
 18 |│         │Go to reader (body)                                       │         │
 19 |│         │Go to mailbox (fuzzy picker)                              │         │
@@ -29,7 +29,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 23 |
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@66..73 bold@75..78
-04 |bg:surface@11..15
+04 |bold@4..9 bg:surface@11..15
 10 |bold@3..10
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..10 fg:border_focused+bg:bg@10..70 fg:border+bg:bg@70..80
