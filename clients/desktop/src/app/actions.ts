@@ -1,7 +1,7 @@
 // Runs a GUI action, whichever path asked: a key, the palette, a native menu
 // item, or a button. One table, so no path can do something another cannot.
 
-import { useCallback, useRef, type Dispatch, type RefObject } from "react";
+import { useCallback, type Dispatch, type RefObject } from "react";
 import { listWidthFor } from "@/app/layout";
 import { createMutations } from "@/app/mutations";
 import * as compose from "@/app/compose";
@@ -747,19 +747,18 @@ export function moveDestinations(s: AppState, account: string, sources: string[]
  * buttons act on what the reader shows.
  */
 export function useRunAction(
-  state: AppState,
+  getState: () => AppState,
   dispatch: Dispatch<Action>,
   list?: RefObject<ListGeometry | null>,
 ): (id: ActionId) => void {
-  const ref = useRef(state);
-  ref.current = state;
   return useCallback(
     (id: ActionId) => {
-      const hidden = hiddenNotice(ref.current, id);
+      const state = getState();
+      const hidden = hiddenNotice(state, id);
       if (hidden) return dispatch({ type: "notice", text: hidden });
-      runAction(id, ref.current, dispatch, list?.current ?? undefined);
+      runAction(id, state, dispatch, list?.current ?? undefined);
     },
-    [dispatch, list],
+    [getState, dispatch, list],
   );
 }
 

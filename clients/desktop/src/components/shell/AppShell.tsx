@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, type ComponentType } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ComponentType, type RefObject } from "react";
 import { Shell } from "@/components/shell/Shell";
 import { ConnectingScreen } from "@/components/screens/ConnectingScreen";
 import { DaemonUnavailableScreen } from "@/components/screens/DaemonUnavailableScreen";
@@ -15,8 +15,8 @@ import { useStoredTheme } from "@/app/theme";
 import { hiddenPaletteRows, useStoredReaderMode } from "@/app/readerMode";
 import { useStoredTerminalFont } from "@/app/terminalFont";
 import { updatePaletteEntries, useUpdateEvents } from "@/app/updates";
-import { screenFor } from "@/app/state";
-import { useAppState, useDispatch } from "@/app/store";
+import { screenFor, type AppState } from "@/app/state";
+import { useAppSelector, useAppState, useDispatch, useGetState } from "@/app/store";
 import type { ActionId } from "@/keymap/catalog";
 import { useKeymap } from "@/keymap/useKeymap";
 import * as cmd from "@/lib/commands";
@@ -61,13 +61,17 @@ const ComposeLeaveDialog = lazyComponent<{ open: boolean }>(
   (p) => p.open,
 );
 
-/** The root: boot, loaders, keyboard, and the screen the connection calls for. */
+/**
+ * The root: boot, loaders, keyboard, and the screen the connection calls for.
+ * It reads no state itself: each part below subscribes to the slice it shows
+ * (app/store.tsx), so a cursor move renders none of the closed dialogs.
+ */
 export function AppShell() {
-  const s = useAppState();
   const dispatch = useDispatch();
+  const getState = useGetState();
   // What the Shell draws, so Widen and Narrow list step from it.
   const listGeometry = useRef<ListGeometry | null>(null);
-  const run = useRunAction(s, dispatch, listGeometry);
+  const run = useRunAction(getState, dispatch, listGeometry);
 
   const onMenu = useCallback(
     (id: string) => {
@@ -77,27 +81,110 @@ export function AppShell() {
     [run],
   );
   useBoot(dispatch, onMenu);
-  useVersionInfo(s, dispatch);
   useStoredTheme(dispatch);
   useStoredReaderMode(dispatch);
   useStoredTerminalFont(dispatch);
-  useDataSync(s, dispatch);
-  useKeymap(s, dispatch);
-  useCloseGuard(s, dispatch);
+  useKeymap(getState, dispatch);
+  useCloseGuard(getState, dispatch);
   usePreloadWhenIdle();
   const checkUpdates = useCallback(() => run("check_updates"), [run]);
   useUpdateEvents(dispatch, checkUpdates);
-  const updateRows = useMemo(() => updatePaletteEntries(s.update), [s.update]);
-  const hiddenRows = hiddenPaletteRows(s);
+
+  const layout = useLayout();
+  useEffect(() => dispatch({ type: "set_layout", layout }), [layout, dispatch]);
+
+  // The embedded editors and the agent live beside the body, so a screen
+  // change never unmounts one (components/compose/TerminalHost.tsx).
+  return (
+    <TerminalSlotProvider>
+      <AgentSlotProvider>
+        <DataSync />
+        <Screen listGeometry={listGeometry} />
+        <TerminalHost />
+        <AgentHost />
+        <PrefixPopup />
+        <Overlays run={run} />
+      </AgentSlotProvider>
+    </TerminalSlotProvider>
+  );
+}
+
+/** The reads the state calls for; it renders nothing, and on every change. */
+function DataSync() {
+  const s = useAppState();
+  const dispatch = useDispatch();
+  useVersionInfo(s, dispatch);
+  useDataSync(s, dispatch);
+  return null;
+}
+
+/** What `Screen` reads: the screen and what its failure and setup screens show. */
+function screenSlice(s: AppState) {
+  const connection = s.connection;
+  return {
+    screen: screenFor(s),
+    failed: connection.state === "failed" ? connection.error : null,
+    reconnecting: connection.state === "reconnecting" ? connection.reason : null,
+    version: s.version,
+    configPath: s.config.data?.path ?? "",
+  };
+}
+
+/** The screen the connection calls for: the shell, the setup screen or a connection screen. */
+function Screen({ listGeometry }: { listGeometry: RefObject<ListGeometry | null> }) {
+  const dispatch = useDispatch();
+  const { screen, failed, reconnecting, version, configPath } = useAppSelector(screenSlice);
+  const restartAsked = useCallback(() => dispatch({ type: "overlay", overlay: "restart" }), [dispatch]);
+  const retry = useCallback(() => {
+    cmd.retryConnect().catch((e: unknown) => dispatch({ type: "error", error: asGuiError(e) }));
+  }, [dispatch]);
+  if (screen === "unavailable" && failed) {
+    return <DaemonUnavailableScreen error={failed} onRetry={retry} onRestart={restartAsked} />;
+  }
+  if (screen === "version_mismatch" && failed) {
+    return <VersionMismatchScreen error={failed} version={version} onRestart={restartAsked} />;
+  }
+  if (screen === "connecting") return <ConnectingScreen reason={reconnecting} />;
+  if (screen === "setup") return <SetupScreen path={configPath} />;
+  return <Shell listGeometry={listGeometry} />;
+}
+
+/** What `Overlays` reads: the open overlay and the dialog it shows, and the palette's rows. */
+function overlaySlice(s: AppState) {
+  const o = s.overlay;
+  return {
+    overlay: o,
+    dialog: o === "mutation" ? s.dialog : null,
+    composeDialog: o === "compose" ? s.composeDialog : null,
+    attachDialog: o === "attachments" ? s.attachDialog : null,
+    rsvpDialog: o === "rsvp" ? s.rsvpDialog : null,
+    inviteDialog: o === "invite" ? s.inviteDialog : null,
+    eventDialog: o === "event" ? s.eventDialog : null,
+    eventRemoveDialog: o === "event_remove" ? s.eventRemoveDialog : null,
+    eventScopeDialog: o === "event_scope" ? s.eventScopeDialog : null,
+    serverSearchDialog: o === "server_search" ? s.serverSearchDialog : null,
+    signaturesDialog: o === "signatures" ? s.signaturesDialog : null,
+    blockDialog: o === "block_sender" ? s.blockDialog : null,
+    notePrompt: o === "note_prompt" ? s.notePrompt : null,
+    passwordDialog: o === "password" ? s.passwordDialog : null,
+    accountWizard: o === "account_wizard" ? s.accountWizard : null,
+    update: s.update,
+    hiddenRows: hiddenPaletteRows(s),
+    paletteRecent: s.prefs.paletteRecent,
+  };
+}
+
+/** The dialogs, each rendered only while it is open or closing (components/shell/lazy.tsx). */
+function Overlays({ run }: { run: (id: ActionId) => void }) {
+  const dispatch = useDispatch();
+  const getState = useGetState();
+  const o = useAppSelector(overlaySlice);
+  const updateRows = useMemo(() => updatePaletteEntries(o.update), [o.update]);
   // A palette run leads its search's equal matches from then on.
   const runFromPalette = (id: ActionId) => {
     dispatch({ type: "palette_ran", id });
     run(id);
   };
-
-  const layout = useLayout();
-  useEffect(() => dispatch({ type: "set_layout", layout }), [layout, dispatch]);
-
   const restart = useCallback(() => {
     cmd.restartDaemon().catch((e: unknown) => {
       const err = asGuiError(e);
@@ -105,80 +192,53 @@ export function AppShell() {
       dispatch({ type: "notice", text: `The restart failed: ${err.message}` });
     });
   }, [dispatch]);
-  const retry = useCallback(() => {
-    cmd.retryConnect().catch((e: unknown) => dispatch({ type: "error", error: asGuiError(e) }));
-  }, [dispatch]);
-  const askRestart = useCallback(() => dispatch({ type: "overlay", overlay: "restart" }), [dispatch]);
-
-  const screen = screenFor(s);
-  let body;
-  if (screen === "unavailable" && s.connection.state === "failed") {
-    body = <DaemonUnavailableScreen error={s.connection.error} onRetry={retry} onRestart={askRestart} />;
-  } else if (screen === "version_mismatch" && s.connection.state === "failed") {
-    body = <VersionMismatchScreen error={s.connection.error} version={s.version} onRestart={askRestart} />;
-  } else if (screen === "connecting") {
-    body = <ConnectingScreen reason={s.connection.state === "reconnecting" ? s.connection.reason : null} />;
-  } else if (screen === "setup") {
-    body = <SetupScreen path={s.config.data?.path ?? ""} />;
-  } else {
-    body = <Shell listGeometry={listGeometry} />;
-  }
-
   const close = (open: boolean) => {
     if (!open) dispatch({ type: "overlay", overlay: null });
   };
-  // The embedded editors and the agent live beside the body, so a screen
-  // change never unmounts one (components/compose/TerminalHost.tsx).
+  const confirm = () => {
+    const s = getState();
+    if (s.dialog) runDialog(s.dialog, dispatch, undefined, s.compose);
+  };
+  const pick = (slug: string) => {
+    const dialog = getState().dialog;
+    if (dialog) runDialog(dialog, dispatch, slug);
+  };
+  const overlay = o.overlay;
   return (
-    <TerminalSlotProvider>
-      <AgentSlotProvider>
-        {body}
-        <TerminalHost />
-        <AgentHost />
-        <PrefixPopup state={s} />
-        <CommandPalette
-          open={s.overlay === "palette"}
-          onOpenChange={close}
-          onRun={runFromPalette}
-          extra={updateRows}
-          hidden={hiddenRows}
-          recent={s.prefs.paletteRecent}
-        />
-        <KeyHelp open={s.overlay === "help"} onOpenChange={close} />
-        <RestartDaemonDialog open={s.overlay === "restart"} onOpenChange={close} onConfirm={restart} />
-        <InterceptedLinksDialog open={s.overlay === "intercepted"} onOpenChange={close} />
-        <ConfirmMutationDialog
-          dialog={s.overlay === "mutation" && s.dialog && s.dialog.kind !== "move" ? s.dialog : null}
-          onOpenChange={close}
-          onConfirm={() => s.dialog && runDialog(s.dialog, dispatch, undefined, s.compose)}
-        />
-        <MovePicker
-          state={s}
-          dialog={s.overlay === "mutation" && s.dialog?.kind === "move" ? s.dialog : null}
-          onOpenChange={close}
-          onPick={(slug) => s.dialog && runDialog(s.dialog, dispatch, slug)}
-        />
-        <ComposeWizard dialog={s.overlay === "compose" ? s.composeDialog : null} onOpenChange={close} />
-        <AttachmentsDialog dialog={s.overlay === "attachments" ? s.attachDialog : null} onOpenChange={close} />
-        <AccountPicker open={s.overlay === "account_picker"} onOpenChange={close} />
-        <FolderPicker open={s.overlay === "folder_picker"} onOpenChange={close} />
-        <RsvpDialog dialog={s.overlay === "rsvp" ? s.rsvpDialog : null} onOpenChange={close} />
-        <NewInvitationDialog dialog={s.overlay === "invite" ? s.inviteDialog : null} onOpenChange={close} />
-        <NewEventDialog dialog={s.overlay === "event" ? s.eventDialog : null} onOpenChange={close} />
-        <EventRemoveDialog dialog={s.overlay === "event_remove" ? s.eventRemoveDialog : null} onOpenChange={close} />
-        <EventScopeDialog dialog={s.overlay === "event_scope" ? s.eventScopeDialog : null} onOpenChange={close} />
-        <ServerSearchDialog dialog={s.overlay === "server_search" ? s.serverSearchDialog : null} onOpenChange={close} />
-        <SignaturesDialog dialog={s.overlay === "signatures" ? s.signaturesDialog : null} onOpenChange={close} />
-        <BlockSenderDialog dialog={s.overlay === "block_sender" ? s.blockDialog : null} onOpenChange={close} />
-        <BlockedSendersDialog open={s.overlay === "blocked_senders"} onOpenChange={close} />
-        <NotePromptDialog prompt={s.overlay === "note_prompt" ? s.notePrompt : null} />
-        <NotesListDialog open={s.overlay === "notes"} onOpenChange={close} />
-        <ActivityLogDialog open={s.overlay === "activity"} onOpenChange={close} />
-        <PasswordDialog dialog={s.overlay === "password" ? s.passwordDialog : null} onOpenChange={close} />
-        <AccountWizard dialog={s.overlay === "account_wizard" ? s.accountWizard : null} onOpenChange={close} />
-        <DeviceCodeDialog open={s.overlay === "device_code"} />
-        <ComposeLeaveDialog open={s.overlay === "compose_leave"} />
-      </AgentSlotProvider>
-    </TerminalSlotProvider>
+    <>
+      <CommandPalette
+        open={overlay === "palette"}
+        onOpenChange={close}
+        onRun={runFromPalette}
+        extra={updateRows}
+        hidden={o.hiddenRows}
+        recent={o.paletteRecent}
+      />
+      <KeyHelp open={overlay === "help"} onOpenChange={close} />
+      <RestartDaemonDialog open={overlay === "restart"} onOpenChange={close} onConfirm={restart} />
+      <InterceptedLinksDialog open={overlay === "intercepted"} onOpenChange={close} />
+      <ConfirmMutationDialog dialog={o.dialog && o.dialog.kind !== "move" ? o.dialog : null} onOpenChange={close} onConfirm={confirm} />
+      <MovePicker dialog={o.dialog?.kind === "move" ? o.dialog : null} onOpenChange={close} onPick={pick} />
+      <ComposeWizard dialog={o.composeDialog} onOpenChange={close} />
+      <AttachmentsDialog dialog={o.attachDialog} onOpenChange={close} />
+      <AccountPicker open={overlay === "account_picker"} onOpenChange={close} />
+      <FolderPicker open={overlay === "folder_picker"} onOpenChange={close} />
+      <RsvpDialog dialog={o.rsvpDialog} onOpenChange={close} />
+      <NewInvitationDialog dialog={o.inviteDialog} onOpenChange={close} />
+      <NewEventDialog dialog={o.eventDialog} onOpenChange={close} />
+      <EventRemoveDialog dialog={o.eventRemoveDialog} onOpenChange={close} />
+      <EventScopeDialog dialog={o.eventScopeDialog} onOpenChange={close} />
+      <ServerSearchDialog dialog={o.serverSearchDialog} onOpenChange={close} />
+      <SignaturesDialog dialog={o.signaturesDialog} onOpenChange={close} />
+      <BlockSenderDialog dialog={o.blockDialog} onOpenChange={close} />
+      <BlockedSendersDialog open={overlay === "blocked_senders"} onOpenChange={close} />
+      <NotePromptDialog prompt={o.notePrompt} />
+      <NotesListDialog open={overlay === "notes"} onOpenChange={close} />
+      <ActivityLogDialog open={overlay === "activity"} onOpenChange={close} />
+      <PasswordDialog dialog={o.passwordDialog} onOpenChange={close} />
+      <AccountWizard dialog={o.accountWizard} onOpenChange={close} />
+      <DeviceCodeDialog open={overlay === "device_code"} />
+      <ComposeLeaveDialog open={overlay === "compose_leave"} />
+    </>
   );
 }

@@ -202,9 +202,8 @@ function tabIsOurs(target: EventTarget | null): boolean {
   return target.closest("[data-pane]") !== null;
 }
 
-export function useKeymap(state: AppState, dispatch: Dispatch<Action>): void {
-  const ref = useRef(state);
-  ref.current = state;
+/** `getState` reads the store at each key, so a key typed before the last one rendered sees its change. */
+export function useKeymap(getState: () => AppState, dispatch: Dispatch<Action>): void {
   const prefix = useRef<PendingPrefix | null>(null);
 
   useEffect(() => {
@@ -231,7 +230,7 @@ export function useKeymap(state: AppState, dispatch: Dispatch<Action>): void {
     // Over a full-pane view or the outbox view, a key for an action on the
     // hidden mailbox selection does nothing, from any pane.
     const run = (id: ActionId) => {
-      if (!hiddenNotice(ref.current, id)) runAction(id, ref.current, dispatch);
+      if (!hiddenNotice(getState(), id)) runAction(id, getState(), dispatch);
     };
     const notice = (combo: string) => {
       const entry = describeKey(combo);
@@ -241,7 +240,7 @@ export function useKeymap(state: AppState, dispatch: Dispatch<Action>): void {
     };
 
     const onKey = (e: KeyboardEvent) => {
-      const s = ref.current;
+      const s = getState();
       if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
       // The next key ends a pending prefix wherever it goes, resolved or not.
       const pending = take();
@@ -342,12 +341,12 @@ export function useKeymap(state: AppState, dispatch: Dispatch<Action>): void {
       }
 
       function pageBy(n: number) {
-        if (ref.current.focus === "reader") scrollReader(n * LINE_PX);
+        if (getState().focus === "reader") scrollReader(n * LINE_PX);
         else dispatch({ type: "move_selection", to: n, relative: true });
       }
 
       function move(delta: 1 | -1) {
-        const f = ref.current.focus;
+        const f = getState().focus;
         if (f === "sidebar") dispatch({ type: "move_sidebar_cursor", delta });
         else if (f === "list") dispatch({ type: "move_selection", to: delta, relative: true });
         else scrollReader(delta * LINE_PX);
@@ -501,7 +500,7 @@ export function useKeymap(state: AppState, dispatch: Dispatch<Action>): void {
     const onMessage = (e: MessageEvent) => {
       const forwarded = forwardedKey(e);
       if (!forwarded) return;
-      if (ref.current.focus !== "reader") flushSync(() => dispatch({ type: "pane_focused", pane: "reader" }));
+      if (getState().focus !== "reader") flushSync(() => dispatch({ type: "pane_focused", pane: "reader" }));
       forwarded.frame.dispatchEvent(new KeyboardEvent("keydown", { ...forwarded.init, bubbles: true, cancelable: true }));
     };
 
@@ -518,5 +517,5 @@ export function useKeymap(state: AppState, dispatch: Dispatch<Action>): void {
       window.removeEventListener("message", onMessage);
       disarm();
     };
-  }, [dispatch]);
+  }, [getState, dispatch]);
 }

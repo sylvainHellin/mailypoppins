@@ -5,7 +5,7 @@
 // otherwise; the editor's saves reach the list as the watcher's
 // `draft.changed`, so nothing here reloads a list.
 
-import { useEffect, useRef, type Dispatch } from "react";
+import { useEffect, type Dispatch } from "react";
 import type { Action } from "@/app/reducer";
 import { actionTargets } from "@/app/reducer";
 import { createMutations } from "@/app/mutations";
@@ -246,9 +246,7 @@ export async function closeWindow(s: AppState, dispatch: Dispatch<Action>): Prom
  * editor running the handler does nothing and the window closes as before.
  * Outside Tauri (a plain browser) there is no window to guard.
  */
-export function useCloseGuard(s: AppState, dispatch: Dispatch<Action>): void {
-  const latest = useRef(s);
-  latest.current = s;
+export function useCloseGuard(getState: () => AppState, dispatch: Dispatch<Action>): void {
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let gone = false;
@@ -260,7 +258,7 @@ export function useCloseGuard(s: AppState, dispatch: Dispatch<Action>): void {
     }
     win
       .onCloseRequested((event) => {
-        if (runningEditors(latest.current).length === 0) return;
+        if (runningEditors(getState()).length === 0) return;
         event.preventDefault();
         dispatch({ type: "compose_close_requested" });
       })
@@ -275,7 +273,7 @@ export function useCloseGuard(s: AppState, dispatch: Dispatch<Action>): void {
       gone = true;
       unlisten?.();
     };
-  }, [dispatch]);
+  }, [getState, dispatch]);
 }
 
 async function created(dispatch: Dispatch<Action>, account: string, what: string, write: Promise<DraftCreated>): Promise<void> {

@@ -17,9 +17,9 @@ import { ReminderBanner } from "@/components/reminders/ReminderBanner";
 import { ViewHost } from "@/components/views/ViewHost";
 import { AgentSlot, AgentTab } from "@/components/notes/AgentPanel";
 import { VIEW_TITLES } from "@/app/views";
-import { useAppState, useDispatch } from "@/app/store";
+import { useAppSelector, useDispatch } from "@/app/store";
 import { listWidthFor, useWidth } from "@/app/layout";
-import { LIST_WIDTH_MIN, type Pane } from "@/app/state";
+import { LIST_WIDTH_MIN, type AppState, type Pane } from "@/app/state";
 
 // The outbox view is its own chunk (components/shell/lazy.tsx).
 const OutboxView = lazyView(
@@ -61,25 +61,45 @@ function useFocusFollow(focus: Pane, seq: number): void {
   }, [focus, seq]);
 }
 
+/** Follows the model's focus requests; its own component, so a move renders it and not the shell. */
+function FocusFollow() {
+  const { focus, focusSeq } = useAppSelector((s) => ({ focus: s.focus, focusSeq: s.focusSeq }));
+  useFocusFollow(focus, focusSeq);
+  return null;
+}
+
+/** What the shell lays out: the panes shown and their widths. */
+function shellSlice(s: AppState) {
+  return {
+    focus: s.focus,
+    layout: s.layout,
+    zoomed: s.zoomed,
+    view: s.view,
+    outboxView: s.outboxView !== null,
+    agentShown: s.agent?.shown ?? false,
+    listWidth: s.prefs.listWidth,
+    sidebarCollapsed: s.prefs.sidebarCollapsed,
+  };
+}
+
 /**
  * The inset shell. Wide: sidebar, list, reader. Medium: the sidebar is an
  * icon rail. Narrow: one of the three at a time, the focused one. Outside
  * Mail one full-pane view stands for the list and the reader.
  */
 export function Shell({ listGeometry }: { listGeometry?: RefObject<ListGeometry | null> }) {
-  const s = useAppState();
   const dispatch = useDispatch();
-  useFocusFollow(s.focus, s.focusSeq);
+  const s = useAppSelector(shellSlice);
   const onViewLoaded = useFocusLoaded();
   const [panesRef, paneWidth] = useWidth();
-  const list = listWidthFor(s.prefs.listWidth, paneWidth);
+  const list = listWidthFor(s.listWidth, paneWidth);
   useLayoutEffect(() => {
     if (listGeometry) listGeometry.current = { width: list.width, max: list.max };
   }, [listGeometry, list.width, list.max]);
 
   const layout = s.layout;
   const narrow = layout === "narrow";
-  const sidebarOpen = layout === "wide" && !s.prefs.sidebarCollapsed;
+  const sidebarOpen = layout === "wide" && !s.sidebarCollapsed;
   const showList = narrow ? s.focus === "list" : !(s.zoomed && s.focus === "reader");
   const showReader = narrow ? s.focus === "reader" : !(s.zoomed && s.focus === "list");
   const showSidebar = !narrow || s.focus === "sidebar";
@@ -97,7 +117,7 @@ export function Shell({ listGeometry }: { listGeometry?: RefObject<ListGeometry 
     >
       {narrow && showSidebar ? (
         <div className="flex min-w-0 flex-1 flex-col bg-sidebar">
-          <StatusRegion state={s} />
+          <StatusRegion />
           <AppSidebar collapsible="none" />
         </div>
       ) : showSidebar ? (
@@ -105,7 +125,7 @@ export function Shell({ listGeometry }: { listGeometry?: RefObject<ListGeometry 
       ) : null}
       {narrow && s.focus === "sidebar" ? null : (
         <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
-          <StatusRegion state={s} />
+          <StatusRegion />
           <ConfigProblemBanner />
           <ReminderBanner />
           <EditingBanner />
@@ -141,12 +161,13 @@ export function Shell({ listGeometry }: { listGeometry?: RefObject<ListGeometry 
               </div>
             ) : null}
             {/* The agent the notes went to (PERSO-315), to the right of the reader. */}
-            {!view && showReader && !narrow && s.agent?.shown ? <AgentSlot /> : null}
+            {!view && showReader && !narrow && s.agentShown ? <AgentSlot /> : null}
             {!view && showReader && !narrow ? <AgentTab /> : null}
           </div>
         </SidebarInset>
       )}
       <ActivityStack />
+      <FocusFollow />
     </SidebarProvider>
   );
 }

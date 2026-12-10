@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Kbd } from "@/components/ui/kbd";
-import { screenFor, type AppState } from "@/app/state";
+import { screenFor } from "@/app/state";
+import { useAppSelector } from "@/app/store";
 import { isEditable } from "@/keymap/useKeymap";
 import { usePendingPrefix } from "@/keymap/pendingPrefix";
 import { prefixFamilyName, prefixPopupRows, type PrefixRow } from "@/keymap/prefixRows";
@@ -30,15 +31,19 @@ function Column({ rows }: { rows: PrefixRow[] }) {
  * the window; an open dialog hides it.
  * The live region stays mounted, so a screen reader hears each family.
  */
-export function PrefixPopup({ state }: { state: AppState }) {
+export function PrefixPopup() {
   const pending = usePendingPrefix();
+  // The state only while a prefix is armed: otherwise no change renders it.
+  const armed = pending !== null;
+  const state = useAppSelector((s) => (armed ? s : null), Object.is);
   const shown =
     pending !== null &&
+    state !== null &&
     state.overlay === null &&
     screenFor(state) === "shell" &&
     !isEditable(document.activeElement);
   // The rows read the state only while a prefix is armed.
-  const rows = useMemo(() => (shown && pending ? prefixPopupRows(state, pending.key) : []), [shown, pending, state]);
+  const rows = useMemo(() => (shown && pending && state ? prefixPopupRows(state, pending.key) : []), [shown, pending, state]);
   const title = pending ? prefixFamilyName(pending.key) : "";
   const columns = rows.length > ONE_COLUMN_MAX ? [rows.slice(0, Math.ceil(rows.length / 2)), rows.slice(Math.ceil(rows.length / 2))] : [rows];
 

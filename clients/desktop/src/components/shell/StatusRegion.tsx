@@ -6,7 +6,7 @@ import { checkAccount, checkLabel, loginRejected, sharedPassword, shownChecks } 
 import { openConfig } from "@/app/interop";
 import type { HealthCheck, RejectedLogin } from "@/protocol/types";
 import { queueDepth, queueText } from "@/app/outbox";
-import { useAppState, useDispatch } from "@/app/store";
+import { shallowEqual, useAppSelector, useDispatch, useGetState } from "@/app/store";
 import { signInOrShow } from "@/app/signin";
 import { LIFETIME_MS } from "@/app/activity";
 import { useWindDown } from "@/hooks/use-wind-down";
@@ -43,7 +43,8 @@ function NoticeLine({ text }: { text: string }) {
  */
 function HealthLine({ check, rejected }: { check: HealthCheck; rejected: RejectedAccount | null }) {
   const dispatch = useDispatch();
-  const s = useAppState();
+  const getState = useGetState();
+  const shared = useAppSelector((s) => (rejected ? sharedPassword(s, rejected.account) : false));
   return (
     <div
       data-health={check.name}
@@ -65,13 +66,13 @@ function HealthLine({ check, rejected }: { check: HealthCheck; rejected: Rejecte
           size="xs"
           variant="outline"
           aria-label={`Sign ${rejected.account} in again`}
-          onClick={() => signInOrShow(s, dispatch, rejected.account)}
+          onClick={() => signInOrShow(getState(), dispatch, rejected.account)}
         >
           <LogIn aria-hidden="true" />
           Sign in again
         </Button>
       ) : rejected && rejected.kind !== "ews" && rejected.kind !== "caldav" ? (
-        <PasswordButton account={rejected.account} kind={sharedPassword(s, rejected.account) ? null : rejected.kind} />
+        <PasswordButton account={rejected.account} kind={shared ? null : rejected.kind} />
       ) : null /* An EWS or CalDAV calendar's login (PERSO-256, PERSO-257) is the calendar check's; its detail names the command. */}
       <Button
         size="icon-xs"
@@ -116,15 +117,27 @@ function rejectedAccount(state: AppState, check: HealthCheck): RejectedAccount |
   return account !== null && kind !== null ? { account, kind } : null;
 }
 
+type Line = { check: HealthCheck; rejected: ReturnType<typeof rejectedAccount> };
+
+/** The health checks shown, each with the account whose login it rejected. */
+function healthLines(s: AppState): Line[] {
+  return shownChecks(s).map((check) => ({ check, rejected: rejectedAccount(s, check) }));
+}
+
+function sameLines(a: Line[], b: Line[]): boolean {
+  return a.length === b.length && a.every((l, i) => l.check === b[i].check && shallowEqual(l.rejected, b[i].rejected));
+}
+
 /**
  * The connection banners, the daemon's health checks that are not ok, the
  * transient notices and the queue depth (SYN-06), in one polite live region
  * that is always mounted, so a screen reader hears each change.
  */
-export function StatusRegion({ state }: { state: AppState }) {
-  const banner = bannerFor(state);
-  const notice = state.notice;
-  const queue = queueText(queueDepth(state));
+export function StatusRegion() {
+  const banner = useAppSelector(bannerFor);
+  const notice = useAppSelector((s) => s.notice);
+  const queue = useAppSelector((s) => queueText(queueDepth(s)));
+  const lines = useAppSelector(healthLines, sameLines);
 
   return (
     <div aria-live="polite" role="status" className="contents">
@@ -144,8 +157,8 @@ export function StatusRegion({ state }: { state: AppState }) {
           <span>The daemon is shutting down.</span>
         </div>
       ) : null}
-      {shownChecks(state).map((check) => (
-        <HealthLine key={check.name} check={check} rejected={rejectedAccount(state, check)} />
+      {lines.map(({ check, rejected }) => (
+        <HealthLine key={check.name} check={check} rejected={rejected} />
       ))}
       {notice ? <NoticeLine text={notice} /> : null}
       {/* Mounted at 0, visually hidden and empty, so the first depth is announced. */}

@@ -10,10 +10,10 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { moveDestinations } from "@/app/actions";
-import type { AppState, MutationDialog } from "@/app/state";
+import type { MutationDialog } from "@/app/state";
+import { useAppState } from "@/app/store";
 
 export type MovePickerProps = {
-  state: AppState;
   dialog: Extract<MutationDialog, { kind: "move" }> | null;
   onOpenChange: (open: boolean) => void;
   onPick: (slug: string) => void;
@@ -23,7 +23,9 @@ export type MovePickerProps = {
  * The TUI's `M` picker: the account's mailboxes less Drafts and the ones the
  * rows are in, filtered as the name is typed; Enter moves, Escape cancels.
  */
-export function MovePicker({ state, dialog, onOpenChange, onPick }: MovePickerProps) {
+export function MovePicker({ dialog, onOpenChange, onPick }: MovePickerProps) {
+  // Mounted only while open (components/shell/lazy.tsx), so the whole state is cheap to read.
+  const state = useAppState();
   const destinations = useMemo(
     () => (dialog ? moveDestinations(state, dialog.account, dialog.sources) : []),
     [state, dialog],
