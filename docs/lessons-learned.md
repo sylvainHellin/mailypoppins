@@ -4319,3 +4319,9 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - A failed sync turn still runs the drafts and notes mirrors on a fresh pooled session, so a test cannot use "the next tick logged in" as proof that a silent session was dropped; assert that every silent connection was hung up, that no byte reached it after the silence, and that no tick failed between the silence lifting and the ingest.
 - `Watch::before` refuses every read, write and flush on a connection marked silent, so a session reused by mistake sends nothing and only costs the mirror one warning; a test that needs to see such a reuse must make it cost a tick.
 - The daemon's first counts update arrives about 1.5 s after start and announces the seeded Inbox counts; a no-event window must wait for that announcement first (subscribe before the snapshot, wait for the event, never for a time).
+
+## Drafts and notes folders check UIDVALIDITY after a re-SELECT (2026-12-10, PERSO-418)
+
+- A pooled folder that re-SELECTs on a fresh session must compare UIDVALIDITY with the baseline its callers' UIDs came from, and on a mismatch keep no session, so every later command of that borrow fails too.
+- The call that sets the baseline (`select`, `open`) must check out without re-selecting, or one mismatch wedges the folder for good.
+- A same-UIDVALIDITY test is a guard, green on the old code by construction; the tests-first rule is met by the refusal tests, and each compare needs both kinds or an inverted compare passes.
