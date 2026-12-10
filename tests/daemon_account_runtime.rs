@@ -799,8 +799,8 @@ async fn a_zero_body_fetch_deadline_means_an_unbounded_tick() {
 #[test]
 fn the_default_pool_size_is_the_one_the_measurement_chose() {
     assert_eq!(
-        DEFAULT_READ_POOL_SIZE, 2,
-        "docs/baselines/decisions/read-pool.md: two read connections per account, \
+        DEFAULT_READ_POOL_SIZE, 4,
+        "docs/baselines/decisions/read-pool.md: four read connections per account, \
          the writer being a separate connection outside the pool"
     );
 }

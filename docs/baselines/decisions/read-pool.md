@@ -1,16 +1,17 @@
-# Decision: two read connections per account
+# Decision: four read connections per account
 
 Unit P1a-U5 of `.agents/workflow/native-gui-daemon/plan.md`, ticket #0119.
 The question is how many read connections a per-account runtime holds, measured under load rather
 than idle: what the preview read costs while a 5000-row listing and a sync-like write are in flight.
 
-The chosen size is two.
-One is not enough, because a single connection puts the preview behind whatever long read is already
-running, and four buys almost nothing over two.
+The size is four, since every daemon read checks out a pooled connection (last section).
+The first measurement, for the runtime's own reads alone, chose two: one is not enough, because a
+single connection puts the preview behind whatever long read is already running, and four bought
+almost nothing over two for that load.
 
 | field | value |
 | --- | --- |
-| `pool_size` | 2 read connections per account, plus the writer connection, which is not in the pool |
+| `pool_size` | 4 read connections per account, plus the writer connection, which is not in the pool (2 in the first measurement) |
 | `preview_p95_us` | 219.69 at size 1, 84.19 at size 2, 79.70 at size 4, all under contention |
 | `constraint` | `rusqlite::Connection` is `Send` but not `Sync` (`.agents/plans/preview-latency.md`), so a pool is N connections each owned by one thread, never one connection shared behind a lock |
 | `host` | Ubuntu 26.04 LTS, Linux 7.0.0-22-generic, AMD Ryzen 7 PRO 8845HS (16 threads), 28 GiB RAM, fixture on tmpfs |
@@ -95,11 +96,11 @@ and one short one (a preview), which is the shape the pool has to keep from coll
 
 ## The shape this implies
 
-- Each per-account runtime owns exactly two read connections, each pinned to its own thread for the
-  life of the runtime, opened through `Store::open` with the existing pragmas.
-- A read is dispatched to a free connection and waits when both are busy, FIFO, so a preview behind
-  a preview is still fast and a preview behind two long reads degrades to the size-1 case rather
-  than to an error.
+- Each per-account runtime owns exactly `DEFAULT_READ_POOL_SIZE` read connections, each pinned to
+  its own thread for the life of the runtime, opened through `Store::open` with the existing pragmas.
+- A read is dispatched to a free connection and waits when all are busy, FIFO, so a preview behind
+  a preview is still fast; a read that finds no free connection within 30 s fails with an error
+  naming the wait instead of hanging.
 - The writer connection is separate and outside the pool, one per account, because a sync
   transaction must never take a read slot and because SQLite serialises writers anyway.
 - The pool size is a constant in this phase, not a config key.
