@@ -36,6 +36,11 @@ ui=clients/tui/src/ui/mod.rs
 if [[ $(<"$ui") != *'pub fn list_rows_built'* ]]; then
     printf '\n/// Stub for a harness newer than this tree.\npub fn list_rows_built() -> usize {\n    0\n}\n' >>"$ui"
 fi
+# A tree from before the preview read left the draw has `view` read it, so
+# the step the harness takes before each frame does nothing there.
+if [[ $(<"$ui") != *'pub fn prepare'* ]]; then
+    printf '\n/// Stub for a harness newer than this tree.\npub fn prepare(_: &mut crate::app::App) {}\n' >>"$ui"
+fi
 cargo build --release --quiet --example perfbench
 cp "$CARGO_TARGET_DIR/release/examples/perfbench" "$dir/perfbench"
 

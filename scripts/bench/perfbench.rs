@@ -1951,6 +1951,7 @@ mod tui {
             if !skipped.is_empty() {
                 bail!("{keys:?} queued {skipped:?}, which the driver cannot run");
             }
+            mp_tui::ui::prepare(app);
             rig.terminal.draw(|f| mp_tui::ui::view(app, f))?;
             let at = ms(began.elapsed() - aside);
             rows_built = rows_built.max(mp_tui::ui::list_rows_built());
@@ -2019,6 +2020,7 @@ mod tui {
         app.terminal_width = WIDTH;
         app.terminal_height = HEIGHT;
         let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT))?;
+        mp_tui::ui::prepare(&mut app);
         terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
 
         let (boot_tx, boot_rx) = mpsc::channel();
@@ -2071,9 +2073,33 @@ mod tui {
             }
             std::thread::sleep(Duration::from_micros(200));
         }
+        mp_tui::ui::prepare(&mut app);
         terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
         let first_frame = ms(began.elapsed());
         let (first_requests, first_bytes) = counted();
+
+        let direct = Session::connect(Connector {
+            open: open_direct,
+            reopen,
+        })?;
+        let mut rig = Rig {
+            terminal,
+            bg_rx: &bg_rx,
+            direct: direct.handle(),
+            proxy: proxy.as_ref(),
+        };
+        // The Inbox's first row is the fixture's 10 MiB message: what its
+        // preview cost on top of the first frame, and what a move back onto
+        // it costs, so a preview that read the whole body shows here.
+        let first_preview = step(&mut app, &mut rig, &[])?;
+        let (inbox_requests, inbox_bytes) = counted();
+        let onto_10mib = if app.emails.len() > 1 {
+            step(&mut app, &mut rig, &['j'])?;
+            Some(step(&mut app, &mut rig, &['k'])?)
+        } else {
+            None
+        };
+        let (bulk_from_requests, bulk_from_bytes) = counted();
 
         // The big mailbox, by its digit.
         let bulk = app
@@ -2090,7 +2116,8 @@ mod tui {
         let t = Instant::now();
         press(&mut app, char::from(b'1' + bulk as u8));
         pump(&mut app, &mut startup_skipped)?;
-        terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
+        mp_tui::ui::prepare(&mut app);
+        rig.terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
         let open_bulk = ms(t.elapsed());
         let (open_requests, open_bytes) = counted();
         let rows = app.emails.len();
@@ -2098,16 +2125,6 @@ mod tui {
             eprintln!("[perfbench tui] startup actions left out: {startup_skipped:?}");
         }
 
-        let direct = Session::connect(Connector {
-            open: open_direct,
-            reopen,
-        })?;
-        let mut rig = Rig {
-            terminal,
-            bg_rx: &bg_rx,
-            direct: direct.handle(),
-            proxy: proxy.as_ref(),
-        };
         // The first row's preview, so the first timed move starts from a
         // settled screen.
         step(&mut app, &mut rig, &[])?;
@@ -2173,16 +2190,32 @@ mod tui {
             let at_first = [
                 ("tui.first_full_frame.requests", "requests", first_requests),
                 ("tui.first_full_frame.bytes", "B", first_bytes),
+                ("tui.first_preview.requests", "requests", inbox_requests),
+                ("tui.first_preview.bytes", "B", inbox_bytes),
                 (
                     "tui.open_bulk.requests",
                     "requests",
-                    open_requests - first_requests,
+                    open_requests - bulk_from_requests,
                 ),
-                ("tui.open_bulk.bytes", "B", open_bytes - first_bytes),
+                ("tui.open_bulk.bytes", "B", open_bytes - bulk_from_bytes),
                 ("tui.open_bulk.rows", "rows", rows as f64),
             ];
             for (name, unit, v) in at_first {
                 metrics.push(value(name, scale, unit, v));
+            }
+            if let Some(onto) = &onto_10mib {
+                metrics.push(value(
+                    "tui.move_onto_10mib.requests",
+                    scale,
+                    "requests",
+                    onto.requests as f64,
+                ));
+                metrics.push(value(
+                    "tui.move_onto_10mib.bytes",
+                    scale,
+                    "B",
+                    onto.bytes as f64,
+                ));
             }
         } else {
             let (mut draws, mut draw_cpus) = (Vec::new(), Vec::new());
@@ -2192,6 +2225,7 @@ mod tui {
                 }
                 let cpu0 = clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)?;
                 let t = Instant::now();
+                mp_tui::ui::prepare(&mut app);
                 rig.terminal.draw(|f| mp_tui::ui::view(&mut app, f))?;
                 draws.push(ms(t.elapsed()));
                 draw_cpus.push(clock_ms(libc::CLOCK_THREAD_CPUTIME_ID)? - cpu0);
@@ -2199,6 +2233,20 @@ mod tui {
             metrics.push(dist("tui.move.cpu", scale, "ms", &cpus));
             metrics.push(dist("tui.draw_only.cpu", scale, "ms", &draw_cpus));
             metrics.push(value("tui.first_full_frame", scale, "ms", first_frame));
+            metrics.push(value(
+                "tui.first_preview",
+                scale,
+                "ms",
+                first_frame + first_preview.preview,
+            ));
+            if let Some(onto) = &onto_10mib {
+                metrics.push(value(
+                    "tui.move_onto_10mib.preview",
+                    scale,
+                    "ms",
+                    onto.preview,
+                ));
+            }
             metrics.push(value("tui.open_bulk", scale, "ms", open_bulk));
             for (dir, steps) in [("down", &downs), ("up", &ups)] {
                 let name = format!("tui.move_{dir}");
