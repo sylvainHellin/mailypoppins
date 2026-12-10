@@ -374,9 +374,35 @@ pub struct MessagePreview {
     pub body_pending: Option<String>,
     pub to: Option<String>,
     pub cc: Option<String>,
+    /// Whether `body` is the head of a longer body, cut at the `body_limit`
+    /// the read asked for.
+    pub truncated: bool,
 }
 
 impl MessagePreview {
+    /// The `message.get` params of one row's preview read: the whole body
+    /// when `body_limit` is `None`, else at most that many bytes of it.
+    pub fn params(account: &str, row_id: i64, body_limit: Option<usize>) -> Value {
+        let mut params = json!({"account": account, "row_id": row_id, "body": true});
+        if let Some(limit) = body_limit {
+            params["body_limit"] = json!(limit);
+        }
+        params
+    }
+
+    /// What a preview reads off a `message.get` answer.
+    pub fn from_answer(answer: &Value) -> Self {
+        let text = |key: &str| answer[key].as_str().map(str::to_string);
+        MessagePreview {
+            body: text("body"),
+            body_unavailable: text("body_unavailable"),
+            body_pending: text("body_pending"),
+            to: text("to"),
+            cc: text("cc"),
+            truncated: answer["body_truncated"].as_bool().unwrap_or(false),
+        }
+    }
+
     /// What a reader shows where the body goes: the body, or the daemon's
     /// sentence for one it could not get back or is still fetching, in
     /// parentheses so it does not read as the sender's text; `None` for a
@@ -402,16 +428,8 @@ impl MessagePreview {
 /// One row's body and recipients through the one `message.get` that
 /// [`message_body`] sends.
 pub fn message_preview(q: &dyn Queries, account: &str, row_id: i64) -> Result<MessagePreview> {
-    let params = json!({"account": account, "row_id": row_id, "body": true});
-    let answer = q.call("message.get", params)?;
-    let text = |key: &str| answer[key].as_str().map(str::to_string);
-    Ok(MessagePreview {
-        body: text("body"),
-        body_unavailable: text("body_unavailable"),
-        body_pending: text("body_pending"),
-        to: text("to"),
-        cc: text("cc"),
-    })
+    let answer = q.call("message.get", MessagePreview::params(account, row_id, None))?;
+    Ok(MessagePreview::from_answer(&answer))
 }
 
 /// The browser rendition of one row, inline, through `message.html`: the same
@@ -1150,6 +1168,22 @@ mod tests {
                 .as_deref(),
             Some("hello")
         );
+    }
+
+    /// A capped preview read sends `body_limit` and reads `body_truncated`;
+    /// an uncapped one sends no limit and reads a whole body.
+    #[test]
+    fn a_capped_preview_read_asks_for_a_limit_and_reads_the_mark() {
+        let capped = MessagePreview::params("work", 7, Some(65_536));
+        assert_eq!(capped["body_limit"], json!(65_536));
+        assert_eq!(capped["row_id"], json!(7));
+        assert!(MessagePreview::params("work", 7, None)
+            .get("body_limit")
+            .is_none());
+        let cut = MessagePreview::from_answer(&json!({"body": "head\n", "body_truncated": true}));
+        assert!(cut.truncated);
+        assert_eq!(cut.reading_text().as_deref(), Some("head\n"));
+        assert!(!MessagePreview::from_answer(&json!({"body": "whole\n"})).truncated);
     }
 
     #[test]

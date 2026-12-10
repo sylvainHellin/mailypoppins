@@ -1222,6 +1222,7 @@ pub(super) async fn get(
     let account = super::account::ready_account(accounts, &name)?;
     let wants_body = flag_param(params, "body", true)?;
     let wait = flag_param(params, "wait_for_body", false)?;
+    let body_limit = body_limit_param(params)?;
 
     // The store is read and closed before any await: the server leg is
     // seconds of network, and the connection is not `Sync`.
@@ -1231,7 +1232,10 @@ pub(super) async fn get(
         let row = address(params, &store, &name)?;
         let blobs = BlobStore::new(crate::config::blobs_dir(&name));
         let shown = crate::read_cmd::shown_message(&store, &blobs, &name, &row);
-        let missing = wants_body && read::body_is_missing(&blobs, &row);
+        // A body just read is a blob that is there: only a row that showed
+        // none can be one the retention sweep evicted, so only that one
+        // reads its blob a second time to tell.
+        let missing = wants_body && shown.body.is_none() && read::body_is_missing(&blobs, &row);
         (row, shown, missing)
     };
     if missing {
@@ -1249,18 +1253,50 @@ pub(super) async fn get(
         }
     }
 
+    // The cut is made on the text a reader sees, after `for_reading` and
+    // after a recovered body, so it is the head of what the whole answer
+    // would have shown.
+    let truncated = match (body_limit, shown.body.as_mut()) {
+        (Some(limit), Some(body)) => match mp_core::body::cut_for_preview(body, limit) {
+            Some(head) => {
+                let end = head.len();
+                body.truncate(end);
+                true
+            }
+            None => false,
+        },
+        _ => false,
+    };
+
     let mut result = serde_json::to_value(&shown).map_err(|e| {
         internal(format!(
             "serialising {name}:{}/{}: {e}",
             row.mailbox, row.uid
         ))
     })?;
-    if !wants_body {
-        if let Some(object) = result.as_object_mut() {
+    if let Some(object) = result.as_object_mut() {
+        if !wants_body {
             object.remove("body");
+        } else if truncated {
+            object.insert("body_truncated".to_string(), Value::Bool(true));
         }
     }
     Ok(result)
+}
+
+/// `body_limit` of `message.get`: the most bytes of the body to answer, for a
+/// preview pane that shows a head of it. Optional and unsigned; anything else
+/// is `-32602`.
+fn body_limit_param(params: &Value) -> Result<Option<usize>, RpcError> {
+    match params.get("body_limit") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .map(|limit| Some(limit.min(usize::MAX as u64) as usize))
+            .ok_or_else(|| {
+                invalid_params("body_limit is a non-negative integer, or null for the whole body")
+            }),
+    }
 }
 
 /// The refusal of a drafts selector handed to `message.get`, which reads

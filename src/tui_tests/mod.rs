@@ -36,6 +36,7 @@ mod hold;
 mod invites;
 mod oracle;
 mod preview;
+mod preview_fetch;
 mod queries;
 mod reminders;
 mod senders;
