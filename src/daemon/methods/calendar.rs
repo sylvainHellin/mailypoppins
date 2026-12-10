@@ -3553,7 +3553,7 @@ mod tests {
             ),
         ];
         for (name, params) in reads {
-            let (ran, answer) = pooled::while_busy(|| async move {
+            let (ran, answer) = pooled::while_busy(move || async move {
                 let method = CalendarQueryMethod {
                     spec: MethodSpec::new(name, MethodKind::Query, 1),
                     config: pooled::config(vec![AccountConfig {
@@ -3597,7 +3597,7 @@ mod tests {
             ),
         ];
         for (name, params) in changes {
-            let (ran, answer) = pooled::while_busy(|| async move {
+            let (ran, answer) = pooled::while_busy(move || async move {
                 let method = CalendarMethod {
                     spec: MethodSpec::new(name, MethodKind::Command, 1),
                     config: pooled::config(vec![AccountConfig {

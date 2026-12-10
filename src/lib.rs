@@ -8,6 +8,7 @@ pub use mp_core::{
 };
 
 pub mod agenda;
+pub mod blocking;
 pub mod calendar_backend;
 pub mod calendar_cmd;
 pub mod calendar_sync;

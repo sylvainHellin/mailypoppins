@@ -198,8 +198,9 @@ impl ReadPool {
     /// Check a connection out, waiting [`READ_WAIT`] at most for one to be
     /// free.
     ///
-    /// Blocking, so a caller on an async runtime reaches it through
-    /// `spawn_blocking` exactly as it reaches any other store read.
+    /// Blocking only while every connection is out, and then with its
+    /// runtime worker handed on ([`checkout`]), so a caller on an async
+    /// runtime calls it in place.
     pub fn get(&self) -> Result<PooledRead> {
         self.get_within(self.inner.wait)
     }
@@ -237,7 +238,27 @@ impl Drop for ReadPool {
 }
 
 /// Check a connection of `pool` out, waiting `wait` at most.
+///
+/// A free connection is taken at once, for the cost of the lock. Only a
+/// checkout that has to wait leaves its runtime worker first
+/// ([`crate::blocking::in_place`]): a daemon request borrows on the
+/// runtime's thread, and a wait of up to [`READ_WAIT`] there would stall
+/// every other task that worker runs. The pool is almost never busy, so
+/// the requests pay nothing for that protection, where a hop to the
+/// blocking pool on every read cost about 60 µs of a 0.15 ms `message.get`.
 fn checkout(pool: &Arc<PoolInner>, wait: Duration) -> Result<PooledRead> {
+    if let Some(store) = lock(&pool.idle).pop() {
+        return Ok(PooledRead {
+            store: Some(store),
+            pool: Arc::clone(pool),
+        });
+    }
+    crate::blocking::in_place(|| wait_for(pool, wait))
+}
+
+/// [`checkout`] once no connection was free: wait for one to come back,
+/// `wait` at most.
+fn wait_for(pool: &Arc<PoolInner>, wait: Duration) -> Result<PooledRead> {
     let deadline = Instant::now() + wait;
     let mut idle = lock(&pool.idle);
     loop {
@@ -525,6 +546,68 @@ mod tests {
             pool.try_get().is_none(),
             "it borrowed the pool's connection"
         );
+    }
+
+    /// Whether a task beside a checkout that waits 300 ms for `pool` ran
+    /// while it waited, on the one worker of a multi-thread runtime as the
+    /// daemon's requests run: the checkout runs in a task of its own and
+    /// reads the flag as soon as it returns, before its task yields.
+    fn ran_beside_a_busy_checkout(pool: Arc<ReadPool>) -> bool {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            tokio::spawn(async move {
+                let ran = Arc::new(AtomicBool::new(false));
+                let flag = Arc::clone(&ran);
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    flag.store(true, Ordering::SeqCst);
+                });
+                let refused = pool.get_within(Duration::from_millis(300));
+                let ran = ran.load(Ordering::SeqCst);
+                assert!(refused.is_err(), "the one connection stayed out");
+                ran
+            })
+            .await
+            .expect("the checkout's task finished")
+        })
+    }
+
+    /// A checkout that finds every connection out waits with its runtime
+    /// worker handed on: the task beside it runs. Every borrow of the daemon
+    /// goes through this checkout, so this is the protection of all of them.
+    #[test]
+    fn a_busy_pool_checkout_leaves_the_runtime_worker_free() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = Arc::new(ReadPool::open(&dir.path().join("store.sqlite3"), 1).unwrap());
+        let held = pool.try_get().expect("the one connection is free");
+        assert!(
+            ran_beside_a_busy_checkout(pool),
+            "a checkout held the runtime's worker while it waited"
+        );
+        drop(held);
+    }
+
+    /// A current-thread runtime, which the CLI's reads run on, refuses to
+    /// hand its one thread on: a checkout there waits in place rather than
+    /// panicking, and gets the connection once it comes back.
+    #[test]
+    fn a_busy_pool_checkout_on_a_current_thread_runtime_waits_in_place() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = Arc::new(ReadPool::open(&dir.path().join("store.sqlite3"), 1).unwrap());
+        let held = pool.try_get().expect("the one connection is free");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let refused = runtime.block_on(async { pool.get_within(Duration::from_millis(20)) });
+        assert!(refused.is_err(), "the one connection stayed out");
+        drop(held);
+        let read = runtime.block_on(async { pool.get_within(Duration::from_millis(20)) });
+        assert!(read.is_ok(), "the connection came back");
     }
 
     /// Zero is not a pool: it is clamped to one connection.

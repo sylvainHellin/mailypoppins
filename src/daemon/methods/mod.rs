@@ -435,18 +435,26 @@ pub(crate) mod pooled {
         );
     }
 
-    /// Drive the request `call` makes on a current-thread runtime while
-    /// `alice`'s pool stays busy for 300 ms, beside a task that sleeps 20 ms:
-    /// whether that task finished before the request answered, and the
-    /// answer. A request that waits for the pool on the runtime's one thread
-    /// starves the task until it has answered.
+    /// Drive the request `call` makes on the one worker of a multi-thread
+    /// runtime, the daemon's flavour, while `alice`'s pool stays busy for
+    /// 300 ms, beside a task on that worker that sleeps 20 ms: whether that
+    /// task finished before the request answered, and the answer. A request
+    /// that waits for the pool holding the worker starves the task until it
+    /// has answered; one whose wait hands the worker's tasks on first
+    /// ([`crate::blocking::in_place`]), or that waits on the blocking pool,
+    /// lets it run.
+    ///
+    /// The flag is read in the request's own task as soon as the call
+    /// returns, before that task yields: read anywhere else, the worker a
+    /// held wait just freed could run the sleeper first.
     ///
     /// The runtime's threads resolve paths under `alice`'s data directory, as
     /// the test's own thread does, so a read the request hands to the
     /// blocking pool finds her store and its pool.
-    pub(crate) fn while_busy<T, F>(call: impl FnOnce() -> F) -> (bool, T)
+    pub(crate) fn while_busy<T, F>(call: impl FnOnce() -> F + Send + 'static) -> (bool, T)
     where
-        F: std::future::Future<Output = T>,
+        F: std::future::Future<Output = T> + Send + 'static,
+        T: Send + 'static,
     {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
@@ -457,22 +465,27 @@ pub(crate) mod pooled {
             Duration::from_millis(300),
         );
         let root = crate::config::mailypoppins_data_dir();
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
             .enable_all()
             .on_thread_start(move || {
                 std::mem::forget(crate::config::test_env::DataDirOverride::set(&root));
             })
             .build()
             .unwrap();
-        runtime.block_on(async {
-            let ran = Arc::new(AtomicBool::new(false));
-            let flag = Arc::clone(&ran);
+        runtime.block_on(async move {
             tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                flag.store(true, Ordering::SeqCst);
-            });
-            let answer = call().await;
-            (ran.load(Ordering::SeqCst), answer)
+                let ran = Arc::new(AtomicBool::new(false));
+                let flag = Arc::clone(&ran);
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    flag.store(true, Ordering::SeqCst);
+                });
+                let answer = call().await;
+                (ran.load(Ordering::SeqCst), answer)
+            })
+            .await
+            .expect("the request's task finished")
         })
     }
 

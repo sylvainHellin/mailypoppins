@@ -595,7 +595,7 @@ mod tests {
         ];
         for params in listings {
             let shown = params.to_string();
-            let (ran, answer) = pooled::while_busy(|| async move {
+            let (ran, answer) = pooled::while_busy(move || async move {
                 let method = MailboxList {
                     config: pooled::config(vec![AccountConfig {
                         name: "alice".to_string(),

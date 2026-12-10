@@ -4932,7 +4932,7 @@ mod tests {
             ),
         ];
         for (name, params) in reads {
-            let (ran, answer) = pooled::while_busy(|| async move {
+            let (ran, answer) = pooled::while_busy(move || async move {
                 let config = pooled::config(vec![AccountConfig {
                     name: "alice".to_string(),
                     ..Default::default()
@@ -4980,7 +4980,7 @@ mod tests {
             "message.materialise_markdown",
         ];
         for name in names {
-            let (ran, answer) = pooled::while_busy(|| async move {
+            let (ran, answer) = pooled::while_busy(move || async move {
                 let (fetcher, _) = super::super::super::server_copies::tests::counting(b"raw");
                 let method = MessageHandleMethod {
                     spec: MethodSpec::new(name, MethodKind::Query, 1),
@@ -5017,7 +5017,7 @@ mod tests {
             mp_protocol::listing::METHOD_MESSAGE_LIST_CONVERSATIONS,
         ];
         for name in names {
-            let (ran, answer) = pooled::while_busy(|| async move {
+            let (ran, answer) = pooled::while_busy(move || async move {
                 let config = pooled::config(vec![AccountConfig {
                     name: "alice".to_string(),
                     ..Default::default()
