@@ -835,3 +835,18 @@ Why: a pass that joined the tick already running answered with mail read before 
 Rejected: letting a larger pass ride a smaller follow-up and saying it got less (the first version of the fix); removing the now unreachable report (it is the only signal if the rule changes).
 Source: Jean-Claude's call in the night run of 2026-12-09, after review; Sylvain may revisit.
 Status: accepted
+
+## 2026-12-10 - 0.13 is tagged directly, with no release candidate first (PERSO-198)
+
+Why: Sylvain's choice; the candidate existed only to give the musl build and the Debian package their first run on GitHub's runner, and that first run now happens on the release itself.
+Rejected: tagging `v0.13.0-rc.1` first and asking again before 0.13 (the night run's recommendation).
+Source: Sylvain's answer on the night-run page, 2026-12-10.
+Status: accepted
+
+## 2026-12-10 - A draft accepts an address written as `"Name" <addr>` (PERSO-425)
+
+Why: it is how people and agents write a display name, and written that way the line is invalid YAML, so the whole draft failed to parse.
+The parser reads such a line in `to`, `cc`, `bcc`, `from` and `reply-to` as if the whole value were quoted; the file on disk keeps what was typed.
+Rejected: keeping the parser strict and documenting the quoted form; leaving it as is.
+Source: Sylvain's answer on the night-run page, 2026-12-10.
+Status: accepted
