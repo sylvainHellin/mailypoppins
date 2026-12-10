@@ -60,7 +60,6 @@ use super::super::state::CanonicalState;
 use super::{internal, invalid_params, only_params};
 use crate::config::AccountConfig;
 use crate::selector::{Namespace, Selector, DRAFTS_MAILBOX};
-use crate::store::Store;
 
 /// The family, in method-name order.
 pub const NOTE_METHOD_SPECS: [MethodSpec; 10] = [
@@ -504,7 +503,7 @@ fn received(
     accounts: &[AccountConfig],
 ) -> Result<crate::store::read::MessageRow, DomainError> {
     super::account::ready_account(accounts, &query.account)?;
-    let store = Store::open(crate::config::store_path(&query.account))
+    let store = crate::store::pool::read_store(&crate::config::store_path(&query.account))
         .map_err(|e| internal(format!("opening the store of {}: {e:#}", query.account)))?;
     crate::selector::resolve_received(&store, query)
         .map(|(row, _)| row)
@@ -585,7 +584,7 @@ fn pick(listing: &[Note], wanted: &[Note]) -> Vec<Note> {
 /// the configuration no longer names is orphaned, and one whose store cannot
 /// be read now is not, keeping the selector of the mailbox it was set in.
 pub fn resolve(notes: &mut [Note], accounts: &[AccountConfig]) {
-    let mut stores: HashMap<String, Option<Store>> = HashMap::new();
+    let mut stores: HashMap<String, Option<crate::store::pool::Reader>> = HashMap::new();
     let mut drafts: HashMap<String, HashSet<String>> = HashMap::new();
     for note in notes.iter_mut() {
         if note.message_id.is_none() && note.draft_id.is_none() {
@@ -615,7 +614,9 @@ pub fn resolve(notes: &mut [Note], accounts: &[AccountConfig]) {
         let store = stores.entry(note.account.clone()).or_insert_with(|| {
             super::account::ready_account(accounts, &note.account)
                 .ok()
-                .and_then(|_| Store::open(crate::config::store_path(&note.account)).ok())
+                .and_then(|_| {
+                    crate::store::pool::read_store(&crate::config::store_path(&note.account)).ok()
+                })
         });
         let Some(store) = store else {
             continue;
@@ -670,6 +671,56 @@ fn to_value<T: serde::Serialize>(method: &str, answer: &T) -> Result<Value, Doma
 
 #[cfg(test)]
 mod tests {
+    /// The note reads resolve a message through the runtime's read pool:
+    /// once warm, `note.list`'s resolution and `note.get`'s lookup open no
+    /// store and prepare no statement.
+    #[test]
+    fn the_note_reads_borrow_the_pool_and_prepare_nothing() {
+        let alice = super::super::pooled::alice();
+        let accounts = vec![AccountConfig {
+            name: "alice".to_string(),
+            ..Default::default()
+        }];
+        let message_id: String = alice
+            .fx
+            .store
+            .conn()
+            .query_row("SELECT message_id FROM messages LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let note: Note = serde_json::from_value(serde_json::json!({
+            "id": "aperfnot",
+            "account": "alice",
+            "message_id": message_id,
+            "state": "open",
+            "created": "2026-12-10T00:00:00Z",
+            "updated": "2026-12-10T00:00:00Z",
+            "orphaned": true,
+        }))
+        .unwrap();
+        let counts = super::super::pooled::second_run(|| {
+            let mut notes = vec![note.clone()];
+            resolve(&mut notes, &accounts);
+            assert!(!notes[0].orphaned, "the note's message is stored");
+        });
+        assert_eq!(
+            counts,
+            (0, 0),
+            "(opens, prepares) of a warm note resolution"
+        );
+        let rows =
+            crate::store::read::find_by_message_id(&alice.fx.store, "alice", &message_id).unwrap();
+        let selector = crate::selector::of_row(&alice.fx.store, "alice", &rows[0]).unwrap();
+        let query = query_of(&selector.to_string(), None).unwrap();
+        let counts = super::super::pooled::second_run(|| received(&query, &accounts).unwrap());
+        assert_eq!(
+            counts,
+            (0, 0),
+            "(opens, prepares) of a warm note.get lookup"
+        );
+    }
+
     use super::*;
     use crate::daemon::dispatch::CancelScope;
 
