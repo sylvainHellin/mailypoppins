@@ -856,11 +856,10 @@ mod tests {
         assert_eq!(server.logins(), 3);
     }
 
-    /// How long a test dial has. The deadline also runs through the greeting,
-    /// STARTTLS and the TLS handshake before the step a test holds, which a
-    /// loaded machine stretched past 300 ms: these seconds are for them, and
-    /// the held step never answers within them.
-    const DIAL_DEADLINE: Duration = Duration::from_secs(3);
+    /// How long a test dial has. A test of the LOGIN step starts it at LOGIN
+    /// ([`dial_past_the_login_deadline`]), as a loaded machine stretched the
+    /// TLS handshake before it past this.
+    const DIAL_DEADLINE: Duration = Duration::from_millis(300);
 
     /// How long a test holds the step its dial must not get past, far beyond
     /// [`DIAL_DEADLINE`]: a server answer arriving after it.
@@ -894,6 +893,13 @@ mod tests {
         );
     }
 
+    /// [`dial_past_the_deadline`] at the LOGIN step, with the deadline
+    /// started as the LOGIN starts: the greeting, STARTTLS and the TLS
+    /// handshake before it take what the machine gives them.
+    fn dial_past_the_login_deadline(config: &ImapConfig) {
+        super::super::deadline_from_login::during(|| dial_past_the_deadline(config, "login"));
+    }
+
     /// PERSO-296: a LOGIN of a password the server refused before, answered
     /// only after the dial's deadline, counts as one more step of the
     /// password's hold, since the late answer may well be a refusal: the row
@@ -916,7 +922,7 @@ mod tests {
         crate::login_gate::forget(&login);
 
         server.set_login_delay(HELD);
-        dial_past_the_deadline(&rejected, "login");
+        dial_past_the_login_deadline(&rejected);
         assert_eq!(in_a_row_for_test(&login, "wrong"), 2, "a step of the hold");
         // The server's late NO comes and goes.
         server.set_login_delay(Duration::ZERO);
@@ -952,7 +958,7 @@ mod tests {
         };
         let login = Login::Imap(fresh.login());
         server.set_login_delay(HELD);
-        dial_past_the_deadline(&fresh, "login");
+        dial_past_the_login_deadline(&fresh);
         assert_eq!(in_a_row_for_test(&login, "fresh"), 0, "nothing recorded");
 
         server.set_login_delay(Duration::ZERO);
@@ -963,7 +969,9 @@ mod tests {
     /// PERSO-296: a dial that runs out of time before its LOGIN was written
     /// (a server that never greets) counts nothing, even for a password the
     /// server refused before: the server was never asked, and the row is free
-    /// for the next dial.
+    /// for the next dial. Run under the deadline as production runs it, with
+    /// no TLS work before the held greeting, it also pins that the deadline
+    /// covers the steps before LOGIN.
     #[test]
     fn a_deadline_before_the_login_was_written_counts_nothing() {
         use crate::login_gate::{in_a_row_for_test, Login, LoginRejected};

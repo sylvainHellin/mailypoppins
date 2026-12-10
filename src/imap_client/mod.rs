@@ -633,9 +633,15 @@ impl Deadline<'_> {
         step: Step,
         run: impl std::future::Future<Output = anyhow::Result<T>>,
     ) -> anyhow::Result<T> {
-        let left = self
-            .end
-            .saturating_duration_since(std::time::Instant::now());
+        #[cfg(not(test))]
+        let end = self.end;
+        #[cfg(test)]
+        let end = match (deadline_from_login::on(), step) {
+            (false, _) => self.end,
+            (true, Step::Login) => std::time::Instant::now() + self.deadline,
+            (true, _) => return run.await,
+        };
+        let left = end.saturating_duration_since(std::time::Instant::now());
         async_std::future::timeout(left, run)
             .await
             .map_err(|_| StepTimedOut {
@@ -657,6 +663,39 @@ impl Deadline<'_> {
             run.await
         })
         .await
+    }
+}
+
+/// A test's hold on [`Deadline`]: a dial driven on its thread starts its
+/// deadline as its LOGIN starts and leaves the steps before it unbounded, so
+/// a test of the LOGIN step does not race the TLS handshake's CPU time on a
+/// loaded machine (PERSO-414). Outside tests one deadline runs over every
+/// step after the TCP connect.
+#[cfg(test)]
+pub(crate) mod deadline_from_login {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ON: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Whether the dials on this thread start their deadline at LOGIN.
+    pub(crate) fn on() -> bool {
+        ON.with(Cell::get)
+    }
+
+    /// Run `f` with the dials it drives on this thread starting their
+    /// deadline at LOGIN.
+    pub(crate) fn during<T>(f: impl FnOnce() -> T) -> T {
+        struct Off;
+        impl Drop for Off {
+            fn drop(&mut self) {
+                ON.with(|on| on.set(false));
+            }
+        }
+        ON.with(|on| on.set(true));
+        let _off = Off;
+        f()
     }
 }
 
