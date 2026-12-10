@@ -954,7 +954,15 @@ fn depth_marks() -> [Vec<(u16, u16)>; 3] {
 #[cfg(test)]
 fn depth_frame(theme: Theme) -> (Buffer, String) {
     let _pin = theme::test_theme::PinnedTheme::set(theme);
-    let buffer = render_buffer(&mut mail_fixture(), WIDTH, HEIGHT);
+    depth_frame_snapshot(&mut mail_fixture())
+}
+
+/// `app` drawn with the theme pinned on this thread, as the reduced-depth
+/// frames snapshot it, beside the buffer it was read off: the daemon twins
+/// of those frames capture through it too.
+pub fn depth_frame_snapshot(app: &mut App) -> (Buffer, String) {
+    let theme = theme::active();
+    let buffer = render_buffer(app, WIDTH, HEIGHT);
     let mut out = format!(
         "== text {WIDTH}x{HEIGHT} (trailing spaces trimmed) ==\n{}\n\
          == depth runs (rev, bold; a fill off the canvas and the focus and signal foregrounds, by slot) ==\n{}",
@@ -973,7 +981,6 @@ fn depth_frame(theme: Theme) -> (Buffer, String) {
 /// Per-row runs of what a frame at a reduced depth tells its marks apart
 /// by: `rev` and `bold`, a fill off the canvas, and the two foregrounds
 /// that carry a mark (the focus and the signal), named by slot.
-#[cfg(test)]
 fn depth_runs(buffer: &Buffer) -> String {
     let t = theme::active();
     tag_runs(buffer, |x, y| {

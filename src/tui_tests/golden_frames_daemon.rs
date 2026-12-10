@@ -101,15 +101,19 @@ use crate::daemon::runtime::InstanceMeta;
 use crate::daemon::server::DaemonState;
 use crate::daemon::state::Change;
 use crate::tui::app::App;
+use crate::tui::theme::test_theme::PinnedTheme;
+use crate::tui::theme::{Depth, Theme};
 use crate::tui::ui::golden_frames::{
     account_picker_app, block_chooser_app, block_chooser_own_domain_app, blocked_senders_app,
-    calendar_fixture, calendar_view_cancelled_event_detail_app, command_palette_app,
-    compose_wizard_with_body_app, contacts_fixture, drafts_fixture, drafts_view_attach_prompt_app,
+    calendar_fixture, calendar_view_cancelled_event_detail_app, calendar_week_app,
+    cards_frame_snapshot, command_palette_app, compose_wizard_with_body_app, contacts_fixture,
+    conversation_app, depth_frame_snapshot, drafts_fixture, drafts_view_attach_prompt_app,
     frame_snapshot, help_overlay_app, mail_fixture, mail_view_flagged_filter_app,
-    mail_view_jump_date_prompt_app, mail_view_note_prompt_app, mail_view_with_notes_app,
-    mail_view_with_selection_app, mail_view_with_the_status_axis_app, mail_view_zoomed_list_app,
-    mail_view_zoomed_preview_app, notes_overlay_app, notes_overlay_text_prompt_app, pin_theme,
-    search_form_empty_app, search_form_filled_app, signatures_overlay_app, HEIGHT, WIDTH,
+    mail_view_jump_date_prompt_app, mail_view_note_prompt_app, mail_view_reader_focus_app,
+    mail_view_with_notes_app, mail_view_with_selection_app, mail_view_with_the_status_axis_app,
+    mail_view_zoomed_list_app, mail_view_zoomed_preview_app, notes_overlay_app,
+    notes_overlay_text_prompt_app, pin_theme, search_form_empty_app, search_form_filled_app,
+    signatures_overlay_app, CARDS_NARROW, CARDS_WIDE, HEIGHT, WIDTH,
 };
 
 /// The one account the fixture configures for a hand-built app that names none,
@@ -369,11 +373,30 @@ fn cards_same_frame(build: fn() -> App, label: &str) {
 
 /// [`same_frame`] at `width` x `height`.
 fn same_frame_sized(build: fn() -> App, label: &str, width: u16, height: u16) {
+    same_frame_captured(build, label, |app| frame_snapshot(app, width, height));
+}
+
+/// [`same_frame`] as a cards-size golden frame captures it, the chrome runs
+/// included (PERSO-429), at `(width, height)`.
+fn cards_snapshot_same_frame(build: fn() -> App, label: &str, (width, height): (u16, u16)) {
+    same_frame_captured(build, label, |app| cards_frame_snapshot(app, width, height));
+}
+
+/// [`same_frame`] as a reduced-depth golden frame captures it, with `theme`
+/// pinned on this thread for both renders (PERSO-429).
+fn depth_same_frame(build: fn() -> App, label: &str, theme: Theme) {
+    let _pin = PinnedTheme::set(theme);
+    same_frame_captured(build, label, |app| depth_frame_snapshot(app).1);
+}
+
+/// [`same_frame`] through `capture`, the snapshot body its golden frame is
+/// pinned by.
+fn same_frame_captured(build: fn() -> App, label: &str, capture: impl Fn(&mut App) -> String) {
     pin_theme();
     let accounts = hand_accounts(&build());
     let fixture = bootstrap_over_accounts(&accounts, true, &TOTALS, &[]);
-    let daemon = frame_snapshot(&mut fixture.variant(build()), width, height);
-    let expected = frame_snapshot(&mut build(), width, height);
+    let daemon = capture(&mut fixture.variant(build()));
+    let expected = capture(&mut build());
     if daemon == expected {
         return;
     }
@@ -567,6 +590,109 @@ fn golden_compose_wizard_with_body_daemon() {
 #[test]
 fn golden_account_picker_daemon() {
     same_frame(account_picker_app, "account picker");
+}
+
+/// The mail view on a 256-colour terminal (PERSO-429): the depth runs and
+/// the chrome runs by the pinned theme's slots.
+#[test]
+fn golden_mail_view_at_256_colours_daemon() {
+    depth_same_frame(
+        mail_fixture,
+        "mail view at 256 colours",
+        Theme::mailypoppins().at_depth(Depth::Ansi256),
+    );
+}
+
+/// The mail view with no colour (`NO_COLOR`, PERSO-429).
+#[test]
+fn golden_mail_view_with_no_colour_daemon() {
+    depth_same_frame(
+        mail_fixture,
+        "mail view with no colour",
+        Theme::mailypoppins().at_depth(Depth::NoColor),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The cards sizes (PERSO-429), chrome runs included
+// ---------------------------------------------------------------------------
+
+#[test]
+fn golden_cards_mail_list_focus_160x44_daemon() {
+    cards_snapshot_same_frame(mail_fixture, "cards mail list focus", CARDS_WIDE);
+}
+
+#[test]
+fn golden_cards_mail_list_focus_80x24_daemon() {
+    cards_snapshot_same_frame(mail_fixture, "cards mail list focus", CARDS_NARROW);
+}
+
+#[test]
+fn golden_cards_mail_reader_focus_160x44_daemon() {
+    cards_snapshot_same_frame(
+        mail_view_reader_focus_app,
+        "cards mail reader focus",
+        CARDS_WIDE,
+    );
+}
+
+#[test]
+fn golden_cards_mail_reader_focus_80x24_daemon() {
+    cards_snapshot_same_frame(
+        mail_view_reader_focus_app,
+        "cards mail reader focus",
+        CARDS_NARROW,
+    );
+}
+
+#[test]
+fn golden_cards_conversation_160x44_daemon() {
+    cards_snapshot_same_frame(conversation_app, "cards conversation", CARDS_WIDE);
+}
+
+#[test]
+fn golden_cards_conversation_80x24_daemon() {
+    cards_snapshot_same_frame(conversation_app, "cards conversation", CARDS_NARROW);
+}
+
+#[test]
+fn golden_cards_calendar_week_160x44_daemon() {
+    cards_snapshot_same_frame(calendar_week_app, "cards calendar week", CARDS_WIDE);
+}
+
+#[test]
+fn golden_cards_calendar_week_80x24_daemon() {
+    cards_snapshot_same_frame(calendar_week_app, "cards calendar week", CARDS_NARROW);
+}
+
+#[test]
+fn golden_cards_command_palette_160x44_daemon() {
+    cards_snapshot_same_frame(command_palette_app, "cards command palette", CARDS_WIDE);
+}
+
+#[test]
+fn golden_cards_command_palette_80x24_daemon() {
+    cards_snapshot_same_frame(command_palette_app, "cards command palette", CARDS_NARROW);
+}
+
+#[test]
+fn golden_cards_contacts_160x44_daemon() {
+    cards_snapshot_same_frame(contacts_fixture, "cards contacts", CARDS_WIDE);
+}
+
+#[test]
+fn golden_cards_contacts_80x24_daemon() {
+    cards_snapshot_same_frame(contacts_fixture, "cards contacts", CARDS_NARROW);
+}
+
+#[test]
+fn golden_cards_help_160x44_daemon() {
+    cards_snapshot_same_frame(help_overlay_app, "cards help", CARDS_WIDE);
+}
+
+#[test]
+fn golden_cards_help_80x24_daemon() {
+    cards_snapshot_same_frame(help_overlay_app, "cards help", CARDS_NARROW);
 }
 
 // ---------------------------------------------------------------------------

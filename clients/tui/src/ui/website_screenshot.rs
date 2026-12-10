@@ -521,21 +521,20 @@ fn the_conversation_frame_hints_esc_back_beside_its_place() {
     assert!(row.contains("Esc Back"), "{row}");
 }
 
-/// The reader on a quoting reply keeps `Esc Back` and `Space Views` at 160
-/// columns; the quote fold, the lowest of its hints, joins them from 165
-/// (PERSO-429).
+/// The reader on a quoting reply hints the quote fold beside `Esc Back` and
+/// `Space Views` at 160 columns: `T Quotes` outranks `e Editor`, which gives
+/// way in its place and joins them from 165 (PERSO-429).
 #[test]
 fn the_quoted_frame_hints_the_quote_fold() {
     let row = status_line_of("quoted", 160);
-    for hint in ["Esc Back", "Space Views"] {
-        assert!(row.contains(hint), "{hint}: {row}");
-    }
-    let row = status_line_of("quoted", 165);
     for hint in ["T Quotes", "Esc Back", "Space Views"] {
         assert!(row.contains(hint), "{hint}: {row}");
     }
-    let row = status_line_of("quoted", 164);
-    assert!(!row.contains("T Quotes"), "{row}");
+    assert!(!row.contains("e Editor"), "{row}");
+    let row = status_line_of("quoted", 165);
+    for hint in ["e Editor", "T Quotes", "Esc Back", "Space Views"] {
+        assert!(row.contains(hint), "{hint}: {row}");
+    }
 }
 
 /// Write the page to `$MP_TUI_SCREENSHOT_HTML`, with the fonts read from

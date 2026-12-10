@@ -182,6 +182,8 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     // message set; otherwise the bar would advertise only `j/k` and `v`.
     let msg_pane = matches!(ctx, KeyCtx::List | KeyCtx::Headers | KeyCtx::Preview);
     let pending = app.pending_prefix();
+    // The key that gives way before every other, when one does.
+    let mut first_to_go: Option<&str> = None;
     let (badge, hints): (String, Vec<Hint>) = if let Some(p) = pending {
         // Leader pending: its continuations (Space -> the `m/c/a` view
         // switch; `g` -> `gm`, `gt`, ...), the ones the which-key popup
@@ -235,13 +237,19 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
                 }
             }
         }
-        // The quote fold, last and so among the first to give way, while
-        // the open message has a quoted run to fold.
+        // The quote fold, last on the line, while the open message has a
+        // quoted run to fold. It outranks the editor (PERSO-429): `e
+        // Editor` gives way first, before any other key of no rank.
         if ctx == KeyCtx::Preview && has_quote_runs(app.preview_body.text()) {
             let fold = KEYMAP
                 .iter()
                 .find(|kb| kb.ctx == KeyCtx::Preview && kb.action == KeyAction::ToggleQuotes);
-            hs.extend(fold.map(|kb| (kb.keys, Cow::Borrowed("Quotes"))));
+            if let Some(kb) = fold {
+                hs.push((kb.keys, Cow::Borrowed("Quotes")));
+                first_to_go = hint_bindings(KeyCtx::Message)
+                    .find(|kb| kb.action == KeyAction::OpenEditor)
+                    .map(|kb| kb.keys);
+            }
         }
         (mode_label(app, ctx), hs)
     };
@@ -336,14 +344,14 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     // is unreachable. Before any hint goes, the pills that repeat a card
     // give way: one shows only beside every hint.
     let room = |used: usize| total.saturating_sub(used + PILL_GAP + view_width);
-    let mut kept_hints = hints_that_fit(&hints, room(used));
+    let mut kept_hints = hints_that_fit(&hints, room(used), first_to_go);
     if kept_hints.contains(&false) && kept.iter().zip(&pills).any(|(k, p)| *k && p.yields) {
         for (keep, pill) in kept.iter_mut().zip(&pills) {
             *keep &= !pill.yields;
         }
         let shown: Vec<usize> = (0..pills.len()).filter(|&i| kept[i]).collect();
         used = shown.iter().map(|&i| pills[i].width()).sum::<usize>() + shown.len() - 1;
-        kept_hints = hints_that_fit(&hints, room(used));
+        kept_hints = hints_that_fit(&hints, room(used), first_to_go);
     }
     let mut spans: Vec<Span> = Vec::with_capacity(pills.len() * 4 + hints.len() * 4 + 4);
     for (i, pill) in pills.into_iter().enumerate().filter(|(i, _)| kept[*i]) {
@@ -397,9 +405,13 @@ fn hint_width(keys: &str, label: &str) -> usize {
 
 /// Which of `hints` stand on a line of `room` cells, two cells apart: taken
 /// by [`HINT_PRIORITY`] rank, a key of no rank after every ranked one and
-/// the earlier before the later, until the next does not fit.
-fn hints_that_fit(hints: &[Hint], room: usize) -> Vec<bool> {
+/// the earlier before the later, `first_to_go` after them all, until the
+/// next does not fit.
+fn hints_that_fit(hints: &[Hint], room: usize, first_to_go: Option<&str>) -> Vec<bool> {
     let rank = |keys: &str| {
+        if first_to_go == Some(keys) {
+            return HINT_PRIORITY.len() + 1;
+        }
         HINT_PRIORITY
             .iter()
             .position(|ranked| *ranked == keys)
