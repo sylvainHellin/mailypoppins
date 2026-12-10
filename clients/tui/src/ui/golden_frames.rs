@@ -1455,13 +1455,18 @@ pub fn help_overlay_names_the_send_to_agent_keys() {
     let mut app = help_overlay_app();
     app.help_filter = "agent".to_string();
     let text = text_rows(&render_buffer(&mut app, WIDTH, HEIGHT));
-    for wording in [
-        "Send the open notes to the agent",
-        "Ctrl+S      In the note prompt: save, then",
+    // A help row holds the description at the left and its keys at the
+    // right edge (PERSO-429), so each wording is checked with its key.
+    for (wording, keys) in [
+        ("Send the open notes to the agent", "x"),
+        ("In the note prompt: save, then", "Ctrl+S"),
     ] {
+        let rest = text
+            .lines()
+            .find_map(|row| row.split_once(wording).map(|(_, rest)| rest));
         assert!(
-            text.contains(wording),
-            "the help does not say {wording:?}:\n{text}"
+            rest.is_some_and(|rest| rest.contains(&format!("  {keys} "))),
+            "the help does not say {wording:?} with {keys:?}:\n{text}"
         );
     }
 }

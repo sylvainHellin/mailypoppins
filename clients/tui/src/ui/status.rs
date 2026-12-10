@@ -20,6 +20,13 @@ pub(super) const HINT_BAR_HEIGHT: u16 = 1;
 /// The fewest cells between the last pill and the first hint.
 const PILL_GAP: usize = 3;
 
+/// The command palette's keys on the status line while it is open.
+const PALETTE_HINTS: [(&str, &str); 3] = [
+    ("\u{2191}/\u{2193}", "Move"),
+    ("Enter", "Run"),
+    ("Esc", "Close"),
+];
+
 /// A `keys` + label pair of the hint bar; a label is owned when it is not a
 /// `KEYMAP` row's own (the event card's, PERSO-270).
 type Hint = (&'static str, Cow<'static, str>);
@@ -62,8 +69,9 @@ impl StatusPill {
 /// that prefix's continuations, making the leader discoverable (Space ->
 /// the `m/c/a` view switch; `g` -> `gm`, `gt`). The event card's keys
 /// depend on its event, so they come from the card rather than `KEYMAP`
-/// (PERSO-270). Overlay contexts with their own inline chips (confirm,
-/// pickers, compose, ...) show no hints (`key_context()` returns `None`),
+/// (PERSO-270), and the command palette shows its `PALETTE` badge and its
+/// own keys (figure cards-04). Overlay contexts with their own inline chips
+/// (confirm, pickers, compose, ...) show no hints (`key_context()` returns `None`),
 /// and neither does a text input that holds the keyboard (the mail filter,
 /// a prompt of the list, the contacts search). The line ends on the leader
 /// that changes the view ([`view_hint`]), whose own list names the views.
@@ -90,6 +98,39 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         .profile
         .as_ref()
         .map(|name| StatusPill::new(format!(" profile {name} "), t.warning, t.ink, 1));
+
+    // The command palette's own line (figure cards-04): its badge, the
+    // profile and its keys. Space types into the query there, so the view
+    // keys are not offered.
+    if matches!(app.overlay, Overlay::Palette(_)) {
+        let mut spans: Vec<Span> =
+            widgets::pill(" PALETTE ".to_string(), t.accent, t.ink, true).to_vec();
+        if let Some(pill) = profile {
+            spans.push(Span::raw(" "));
+            spans.extend(widgets::pill(pill.text, pill.fill, pill.fg, pill.bold));
+        }
+        let key_style = Style::default().fg(t.text).add_modifier(Modifier::BOLD);
+        let label_style = Style::default().fg(t.text_muted);
+        let mut right: Vec<Span> = Vec::new();
+        for (i, (keys, label)) in PALETTE_HINTS.iter().enumerate() {
+            if i > 0 {
+                right.push(Span::raw("  "));
+            }
+            right.push(Span::styled(*keys, key_style));
+            right.push(Span::raw(" "));
+            right.push(Span::styled(*label, label_style));
+        }
+        let left_width: usize = spans.iter().map(|span| span.width()).sum();
+        let right_width: usize = right.iter().map(|span| span.width()).sum();
+        if left_width + PILL_GAP + right_width <= usize::from(inner.width) {
+            let gap = usize::from(inner.width) - left_width - right_width;
+            spans.push(Span::raw(" ".repeat(gap)));
+            spans.extend(right);
+        }
+        let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
+        frame.render_widget(bar, inner);
+        return;
+    }
 
     // Only the profile, or an empty line, when there is nothing contextual
     // to show, so the panes above keep their height.

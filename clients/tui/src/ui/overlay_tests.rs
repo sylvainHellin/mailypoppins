@@ -40,8 +40,10 @@ fn contains(rect: Rect, x: u16, y: u16) -> bool {
 /// `app`'s overlay drawn at `width` x `height` sits in a panel that fits
 /// the frame: every cell of the panel is filled, the margin around it is
 /// blank canvas, and nothing of the overlay (no undimmed glyph) is drawn
-/// outside it. Returns the buffer and the panel.
+/// outside it, but on the status line the palette keeps live for its own
+/// keys. Returns the buffer and the panel.
 fn assert_overlay_in_its_panel(app: &mut App, width: u16, height: u16) -> (Buffer, Rect) {
+    let live_status = matches!(app.overlay, Overlay::Palette(_));
     let buffer = render_buffer(app, width, height);
     let t = theme::active();
     let panel = panel_rect(&buffer).unwrap_or_else(|| {
@@ -80,7 +82,8 @@ fn assert_overlay_in_its_panel(app: &mut App, width: u16, height: u16) -> (Buffe
             assert_eq!(cell.bg, t.bg, "margin cell ({x},{y}) is not canvas");
         }
     }
-    for y in 0..height {
+    let backdrop = if live_status { height - 1 } else { height };
+    for y in 0..backdrop {
         for x in 0..width {
             let cell = &buffer[(x, y)];
             if contains(panel, x, y) || cell.symbol() == " " {
@@ -114,7 +117,37 @@ fn the_palette_stays_in_its_panel_at_80x24_and_160x44() {
         let (buffer, panel) = assert_overlay_in_its_panel(&mut command_palette_app(), w, h);
         let rows = panel_rows(&buffer, panel).join("\n");
         assert!(rows.contains(": commands"), "{rows}");
-        assert!(rows.contains("Esc"), "the key hints stay: {rows}");
+        let status = row_text(&buffer, h - 1);
+        assert!(status.contains("Esc Close"), "the key hints stay: {status}");
+    }
+}
+
+/// While the palette is open the status line is its own (figure cards-04):
+/// the `PALETTE` badge and the palette's keys, undimmed, where an overlay
+/// with no key context left the row blank. Space types into the query, so
+/// the view keys are not offered. The row inside the panel that held the
+/// hints is the panel's closing padding row.
+#[test]
+fn the_palette_status_line_names_the_palette_and_its_keys() {
+    for (w, h) in [(80, 24), (160, 44)] {
+        let (buffer, panel) = assert_overlay_in_its_panel(&mut command_palette_app(), w, h);
+        let status = row_text(&buffer, h - 1);
+        assert!(status.trim_start().starts_with("[ PALETTE ]"), "{status}");
+        for hint in ["\u{2191}/\u{2193} Move", "Enter Run", "Esc Close"] {
+            assert!(status.contains(hint), "{hint:?} in {status}");
+        }
+        assert!(!status.contains("Views"), "Space types a space: {status}");
+        let badge_x = (0..w)
+            .find(|&x| buffer[(x, h - 1)].symbol() == "P")
+            .expect("the badge");
+        assert!(!buffer[(badge_x, h - 1)].modifier.contains(Modifier::DIM));
+        let rows = panel_rows(&buffer, panel);
+        assert_eq!(
+            rows.last().map(|row| row.trim()),
+            Some(""),
+            "the closing padding row: {rows:#?}"
+        );
+        assert!(!rows.join("\n").contains("type filter"), "{rows:#?}");
     }
 }
 
@@ -193,7 +226,13 @@ fn the_palette_draws_figure_cards_04() {
             && cursor_in_panel.trim_end().chars().count() == (panel.width - 2) as usize,
         "the keys end at the padding: {cursor_in_panel:?}"
     );
-    let label_x = panel.x + 2;
+    // The heading starts at the padding, its results 2 cells further in.
+    assert_ne!(buffer[(panel.x + 2, heading_y)].symbol(), " ");
+    for x in [panel.x + 2, panel.x + 3] {
+        assert_eq!(buffer[(x, cursor_y)].symbol(), " ", "indent at {x}");
+    }
+    let label_x = panel.x + 4;
+    assert_ne!(buffer[(label_x, cursor_y)].symbol(), " ");
     let hit = first
         .label
         .char_indices()
@@ -301,4 +340,212 @@ fn the_palette_reads_as_a_panel_at_256_colours_and_with_no_colour() {
 
 fn t_surface() -> ratatui::style::Color {
     theme::active().surface
+}
+
+/// The cells `x0..x1` of row `y` as text.
+fn cells(buffer: &Buffer, y: u16, x0: u16, x1: u16) -> String {
+    (x0..x1).map(|x| buffer[(x, y)].symbol()).collect()
+}
+
+/// The help overlay in the palette's grammar (PERSO-429 unit 9b), at 80x24
+/// and 160x44: the panel and its cleared margin stay between the top line
+/// and the status line; a padding row under the `Help` pill; the sections
+/// as muted headings with a rule to the padding; each binding with its
+/// description at the padding and its keys bold, ending at the other
+/// padding; and the position counter right-aligned in muted text. At 160
+/// columns no description is cut.
+#[test]
+fn the_help_overlay_draws_the_palette_grammar_between_the_top_and_status_lines() {
+    let t = theme::active();
+    let sections = crate::app::help_sections();
+    let (_, first_entries) = &sections[0];
+    let (keys, desc) = first_entries[0];
+    for (w, h) in [(160u16, 44u16), (80, 24)] {
+        let (buffer, panel) = assert_overlay_in_its_panel(&mut help_overlay_app(), w, h);
+        assert!(
+            panel.y >= 2 && panel.bottom() <= h - 2,
+            "{panel:?} and its margin cover the top line or the status line at {w}x{h}"
+        );
+        assert!(row_text(&buffer, panel.y).contains("[ Help ]"));
+        let (x0, x1) = (panel.x + 2, panel.right() - 2);
+        assert_eq!(
+            cells(&buffer, panel.y + 1, panel.x, panel.right()).trim(),
+            "",
+            "a padding row under the pill at {w}x{h}"
+        );
+
+        let heading_y = panel.y + 2;
+        let heading = cells(&buffer, heading_y, x0, x1);
+        assert!(heading.starts_with("global \u{2500}"), "{heading:?}");
+        assert_eq!(buffer[(x0, heading_y)].fg, t.text_muted);
+        assert_eq!(buffer[(x1 - 1, heading_y)].symbol(), "\u{2500}");
+        assert_eq!(buffer[(x1 - 1, heading_y)].fg, t.overlay_rule);
+
+        let entry_y = heading_y + 1;
+        let entry = cells(&buffer, entry_y, x0, x1);
+        assert!(entry.starts_with(desc), "the description first: {entry:?}");
+        assert!(entry.ends_with(keys), "the keys at the padding: {entry:?}");
+        let key_cell = &buffer[(x1 - 1, entry_y)];
+        assert_eq!(key_cell.fg, t.text);
+        assert!(key_cell.modifier.contains(Modifier::BOLD));
+        assert!(!buffer[(x0, entry_y)].modifier.contains(Modifier::BOLD));
+
+        let counter_y = panel.bottom() - 1;
+        let counter = cells(&buffer, counter_y, x0, x1);
+        assert!(
+            counter.trim_start().starts_with("1-") && counter.contains('/'),
+            "{counter:?}"
+        );
+        assert_ne!(buffer[(x1 - 1, counter_y)].symbol(), " ", "{counter:?}");
+        assert_eq!(buffer[(x1 - 1, counter_y)].fg, t.text_muted);
+
+        if w == 160 {
+            let rows = panel_rows(&buffer, panel).join("\n");
+            assert!(!rows.contains('\u{2026}'), "a cut description: {rows}");
+        }
+    }
+}
+
+/// A row of the help overlay too narrow for its description cuts it with
+/// an ellipsis and keeps the keys whole at the right edge.
+#[test]
+fn a_narrow_help_row_cuts_the_description_with_an_ellipsis() {
+    let line = super::overlays::help_entry_line("Command palette (run an action)", "Ctrl+p", 24);
+    let text: String = line
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(text.chars().count(), 24, "{text:?}");
+    assert!(text.ends_with("Ctrl+p"), "{text:?}");
+    assert!(text.contains('\u{2026}'), "{text:?}");
+}
+
+/// The cell holding the first character of `needle` on the screen.
+fn find_text(buffer: &Buffer, needle: &str) -> (u16, u16) {
+    let area = *buffer.area();
+    for y in 0..area.height {
+        let row = row_text(buffer, y);
+        if let Some(i) = row.find(needle) {
+            return (row[..i].chars().count() as u16, y);
+        }
+    }
+    panic!(
+        "{needle:?} not on screen:\n{}",
+        super::golden_frames::text_rows(buffer)
+    );
+}
+
+/// The confirm panel (PERSO-429 unit 9b): the verb of a destructive action
+/// in red, any other in orange, the rest of the title plain; the keys as
+/// pills in the soft tone. The panel lost its coloured frame in unit 9, so
+/// the title word now carries the state.
+#[test]
+fn the_confirm_panel_names_its_verb_in_the_state_colour_and_its_keys_as_pills() {
+    let t = theme::active();
+    for (title, action, colour) in [
+        (
+            "Delete this email?",
+            crate::app::ConfirmAction::Delete,
+            t.error,
+        ),
+        (
+            "Archive 3 emails?",
+            crate::app::ConfirmAction::Archive,
+            t.warning,
+        ),
+    ] {
+        let mut app = command_palette_app();
+        app.overlay = Overlay::Confirm(crate::app::ConfirmDialog {
+            title: title.to_string(),
+            detail: "From Bert".to_string(),
+            action,
+        });
+        let (buffer, _) = assert_overlay_in_its_panel(&mut app, 120, 40);
+        let (x, y) = find_text(&buffer, title);
+        assert_eq!(buffer[(x, y)].fg, colour, "{title}");
+        assert!(buffer[(x, y)].modifier.contains(Modifier::BOLD));
+        let rest = x + title.find(' ').unwrap() as u16 + 1;
+        assert_eq!(buffer[(rest, y)].fg, t.text, "{title}: the rest is plain");
+        for key in ["[ y ]", "[ n ]"] {
+            let (kx, ky) = find_text(&buffer, key);
+            assert_eq!(buffer[(kx + 2, ky)].bg, t.soft, "{key} is a soft pill");
+        }
+    }
+}
+
+/// The persistent error panel: `Error` in red and bold, its keys as pills
+/// in the soft tone.
+#[test]
+fn the_error_panel_names_the_error_in_red_and_its_keys_as_pills() {
+    let t = theme::active();
+    let mut app = command_palette_app();
+    app.overlay = Overlay::Error(crate::app::PersistentError {
+        message: "Sync failed: the server refused the login".to_string(),
+    });
+    let (buffer, _) = assert_overlay_in_its_panel(&mut app, 120, 40);
+    let (x, y) = find_text(&buffer, "Error");
+    assert_eq!(buffer[(x, y)].fg, t.error);
+    assert!(buffer[(x, y)].modifier.contains(Modifier::BOLD));
+    for key in ["[ s ]", "[ d ]"] {
+        let (kx, ky) = find_text(&buffer, key);
+        assert_eq!(buffer[(kx + 2, ky)].bg, t.soft, "{key} is a soft pill");
+    }
+}
+
+/// The success panel, the directory picker, shows its state on its title
+/// pill, green where the other panels' pill is the focus colour; the event
+/// removal names its verb in red like the confirm panel.
+#[test]
+fn the_success_and_removal_panels_show_their_state_on_the_title() {
+    let t = theme::active();
+    let mut app = command_palette_app();
+    app.overlay = Overlay::Dir(crate::app::DirPicker {
+        mode: crate::app::DirPickerMode::Zoxide,
+        query: String::new(),
+        zoxide_results: Vec::new(),
+        zoxide_available: true,
+        current_dir: std::path::PathBuf::from("/tmp"),
+        dir_entries: Vec::new(),
+        selected: 0,
+        sources: Vec::new(),
+    });
+    let (buffer, _) = assert_overlay_in_its_panel(&mut app, 120, 40);
+    let (x, y) = find_text(&buffer, "Save to");
+    assert_eq!(buffer[(x, y)].bg, t.success, "a green title pill");
+
+    let mut app = command_palette_app();
+    app.overlay = Overlay::EventRemove(Box::new(crate::app::EventRemoveOverlay {
+        account: "work".to_string(),
+        event: "e1".to_string(),
+        summary: "Q3 ledger".to_string(),
+        cancel: false,
+        attendees: 0,
+        comment: String::new(),
+        error: None,
+        scope: None,
+    }));
+    let (buffer, _) = assert_overlay_in_its_panel(&mut app, 120, 40);
+    let (x, y) = find_text(&buffer, "Delete the event?");
+    assert_eq!(buffer[(x, y)].fg, t.error);
+    assert_eq!(buffer[(x + 7, y)].fg, t.text);
+}
+
+/// With no colour the state word of a confirm panel is bold and the rest of
+/// its title is not, so the word still stands out.
+#[test]
+fn with_no_colour_the_confirm_verb_is_bold() {
+    let _pin = theme::test_theme::PinnedTheme::set(
+        theme::Theme::mailypoppins().at_depth(theme::Depth::NoColor),
+    );
+    let mut app = command_palette_app();
+    app.overlay = Overlay::Confirm(crate::app::ConfirmDialog {
+        title: "Delete this email?".to_string(),
+        detail: "From Bert".to_string(),
+        action: crate::app::ConfirmAction::Delete,
+    });
+    let buffer = render_buffer(&mut app, 120, 40);
+    let (x, y) = find_text(&buffer, "Delete this email?");
+    assert!(buffer[(x, y)].modifier.contains(Modifier::BOLD));
+    assert!(!buffer[(x + 7, y)].modifier.contains(Modifier::BOLD));
 }

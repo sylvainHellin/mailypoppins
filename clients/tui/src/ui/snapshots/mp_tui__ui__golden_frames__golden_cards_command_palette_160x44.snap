@@ -21,21 +21,21 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 15 |│                      │ │                  ────────────────────────────────────────────────────────────────────────                                           │
 16 |│                      │ │                                                                                            0+02:00  →  2026-08-03T10:30:00+02:00    │
 17 |│                      │ │                    global ─────────────────────────────────────────────────────────────    trasse                                   │
-18 |│                      │ │                  ▎ Quit                                                               q    le.org                                   │
-19 |│                      │ │                    Cycle focus forward                                              Tab    et                                       │
-20 |╰──────────────────────╯ │                    Cycle focus backward                                       Shift+Tab    rganizer; not synced to Exchange (no     │
-21 |                         │                    Toggle this help                                                   ?     respond.                                │
-22 |╭ Activity ────────────╮ │                    Zoom / unzoom the focused pane                                     z                                             │
-23 |│                      │ │                    Toggle activity log                                                !                                             │
-24 |│ No activity yet      │ │                    Calendar reminders (snooze, dismiss, open)                         R                                             │
-25 |│                      │ │                    Send current draft (approve + send)                                x                                             │
-26 |│                      │ │                    Notes for the agent (every account)                                N    rgabe.                                   │
-27 |│                      │ │                    Search all mail (sender, subject, body)                           ff                                             │
-28 |│                      │ │                    New draft                                                         cn    igen.                                    │
-29 |│                      │ │                    Manage signatures                                                 cs                                             │
-30 |│                      │ │                    Go to mailboxes (sidebar)                                         gm                                             │
-31 |│                      │ │                    Go to message list                                                gl                                             │
-32 |│                      │ │                                             type filter  ↑/↓ nav  Enter run  Esc cancel                                             │
+18 |│                      │ │                  ▎   Quit                                                             q    le.org                                   │
+19 |│                      │ │                      Cycle focus forward                                            Tab    et                                       │
+20 |╰──────────────────────╯ │                      Cycle focus backward                                     Shift+Tab    rganizer; not synced to Exchange (no     │
+21 |                         │                      Toggle this help                                                 ?     respond.                                │
+22 |╭ Activity ────────────╮ │                      Zoom / unzoom the focused pane                                   z                                             │
+23 |│                      │ │                      Toggle activity log                                              !                                             │
+24 |│ No activity yet      │ │                      Calendar reminders (snooze, dismiss, open)                       R                                             │
+25 |│                      │ │                      Send current draft (approve + send)                              x                                             │
+26 |│                      │ │                      Notes for the agent (every account)                              N    rgabe.                                   │
+27 |│                      │ │                      Search all mail (sender, subject, body)                         ff                                             │
+28 |│                      │ │                      New draft                                                       cn    igen.                                    │
+29 |│                      │ │                      Manage signatures                                               cs                                             │
+30 |│                      │ │                      Go to mailboxes (sidebar)                                       gm                                             │
+31 |│                      │ │                      Go to message list                                              gl                                             │
+32 |│                      │ │                                                                                                                                     │
 33 |│                      │ │                                                                                                                                     │
 34 |│                      │ │                                                              │ │                                                                    │
 35 |│                      │ │                                                              │ │                                                                    │
@@ -46,7 +46,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 40 |│                      │ │                                                              │ │                                                                    │
 41 |╰──────────────────────╯ ╰───────────────────────────────────────────────────────── 1/5 ╯ ╰────────────────────────────────────────────────────────────────────╯
 42 |
-43 |
+43 |  PALETTE                                                                                                                      ↑/↓ Move  Enter Run  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@146..153 bold@155..158
 02 |bold@28..35 bold@37..38
@@ -55,7 +55,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 06 |bold@92..106
 08 |bold@29..47
 13 |bold@47..59
-18 |bg:surface@44..46 bg:surface+bold@46..50 bg:surface@50..113 bg:surface+bold@113..114 bg:surface@114..116
+18 |bg:surface@44..48 bg:surface+bold@48..52 bg:surface@52..113 bg:surface+bold@113..114 bg:surface@114..116
 19 |bold@111..114
 20 |bold@105..114
 21 |bold@113..114
@@ -69,6 +69,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 29 |bold@112..114
 30 |bold@112..114
 31 |bold@112..114
+43 |bold@2..11 bold@129..132 bold@139..144 bold@150..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..24 fg:border_focused+bg:bg@25..28 fg:bg+bg:border_focused@28..35 fg:border_focused+bg:bg@35..37 fg:unread+bg:bg@37..38 fg:text_muted+bg:bg@38..45 fg:border_focused+bg:bg@45..89 fg:border+bg:bg@90..92 fg:text_muted+bg:bg@92..99 fg:border+bg:bg@99..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@88..89 fg:border+bg:bg@90..91 fg:border+bg:bg@159..160

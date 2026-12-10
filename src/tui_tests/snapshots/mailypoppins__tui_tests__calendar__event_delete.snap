@@ -51,7 +51,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 06 |bg:surface+bold@2..3 bg:surface+fg:selection+bold@3..40
 08 |bold@2..25
 14 |bold@2..16
-17 |bold@31..48
+17 |fg:error+bold@31..37
 18 |bold@2..16
 24 |bold@2..16
 25 |strike@3..40

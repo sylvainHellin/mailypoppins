@@ -6,15 +6,18 @@
 //! which drifted into subtly inconsistent margins and border styles. These
 //! primitives centralize that so overlays share one shell:
 //!
-//! - [`render_panel_shell`] \u2014 `Clear` + rounded bordered block, returns inner
-//!   `Rect`;
-//! - [`centered_modal_rect`] / [`render_modal_shell`] \u2014 centered, clamped
+//! - [`render_panel_shell`]: the overlay panel of the cards design, a
+//!   square `panel_bg` fill with no line frame, padded, inside a margin
+//!   cleared to the canvas, its title a pill; returns the content `Rect`;
+//! - [`render_panel_title`], [`render_panel_edge`], [`render_panel_rule`]:
+//!   the title pill, a line in a padding row, a rule across the panel;
+//! - [`centered_modal_rect`] / [`render_modal_shell`]: centered, clamped
 //!   popup;
-//! - [`modal_stack_areas`] \u2014 split a modal's inner area into
+//! - [`modal_stack_areas`]: split a modal's inner area into
 //!   header / content / footer rows;
-//! - [`render_action_button`] \u2014 the ` esc close ` accent chip;
-//! - [`focus_style`] \u2014 the focused row of a form or chooser;
-//! - [`card`] \u2014 the rounded, padded block every pane is drawn in, its
+//! - [`render_action_button`]: the ` esc close ` accent chip;
+//! - [`focus_style`]: the focused row of a form or chooser;
+//! - [`card`]: the rounded, padded block every pane is drawn in, its
 //!   title a pill when the pane has the focus;
 //! - `panel_contrast_fg` lives on [`super::super::theme::Theme`].
 
@@ -87,15 +90,22 @@ pub(super) fn render_panel_shell(
         area.height - 2,
     );
     if let Some(title) = title {
-        let name = title.trim();
-        if !name.is_empty() {
-            let line = Line::from(
-                pill(format!(" {name} "), theme.border_focused, theme.ink, true).to_vec(),
-            );
-            render_panel_edge(frame, area, true, line);
-        }
+        render_panel_title(frame, area, title, theme.border_focused);
     }
     Some(inner)
+}
+
+/// The title pill of the panel `panel`, `title` in `ink` on `fill`, in its
+/// top padding row: the focus colour for most panels, a state colour for a
+/// panel that announces one (the directory picker's green).
+pub(super) fn render_panel_title(frame: &mut Frame, panel: Rect, title: &str, fill: Color) {
+    let name = title.trim();
+    if name.is_empty() {
+        return;
+    }
+    let ink = super::super::theme::active().ink;
+    let line = Line::from(pill(format!(" {name} "), fill, ink, true).to_vec());
+    render_panel_edge(frame, panel, true, line);
 }
 
 /// With no colour the panel's fill and the canvas are both the terminal's

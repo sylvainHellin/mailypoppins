@@ -1,22 +1,23 @@
 use ratatui::layout::{Alignment, Constraint, Direction, Flex, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::super::app::{
     AccountPicker, AccountState, App, AttachmentPicker, AttachmentPickerMode, BlockChooser,
-    BlockedSendersOverlay, CommandPalette, ConfirmDialog, DirPicker, DirPickerMode, EventForm,
-    EventFormRow, EventRemoveOverlay, EventScopeChooser, MailboxPicker, NotesOverlay, PaletteRow,
-    PersistentError, PickerPurpose, RsvpOverlay, RsvpRow, SignaturesMode, SignaturesOverlay,
-    ThreadEntry, ThreadOverlay,
+    BlockedSendersOverlay, CommandPalette, ConfirmAction, ConfirmDialog, DirPicker, DirPickerMode,
+    EventForm, EventFormRow, EventRemoveOverlay, EventScopeChooser, MailboxPicker, NotesOverlay,
+    PaletteRow, PersistentError, PickerPurpose, RsvpOverlay, RsvpRow, SignaturesMode,
+    SignaturesOverlay, ThreadEntry, ThreadOverlay,
 };
 use super::super::glyphs;
 use super::super::theme;
 use super::util::truncate;
 use super::widgets::{
     centered_modal_rect, focus_style, modal_stack_areas, pill, render_action_button,
-    render_modal_shell, render_panel_edge, render_panel_rule, render_panel_shell, PANEL_RULE,
+    render_modal_shell, render_panel_edge, render_panel_rule, render_panel_shell,
+    render_panel_title, PANEL_PAD_X, PANEL_RULE,
 };
 
 /// Render the respond overlay (#0029, PERSO-200): Accept / Tentative /
@@ -411,12 +412,7 @@ pub(super) fn render_event_remove(overlay: &EventRemoveOverlay, frame: &mut Fram
         (false, _) => "Delete the event?",
     };
     let mut lines = vec![
-        Line::from(Span::styled(
-            title,
-            Style::default()
-                .fg(theme::active().warning)
-                .add_modifier(Modifier::BOLD),
-        )),
+        state_title(title, theme::active().error),
         Line::from(""),
         Line::from(Span::styled(truncate(&overlay.summary, width), normal)),
     ];
@@ -494,13 +490,13 @@ pub(super) fn render_confirm_dialog(dialog: &ConfirmDialog, frame: &mut Frame, a
 
     let stack = modal_stack_areas(inner, 0, 1);
 
+    let t = theme::active();
+    let state = match dialog.action {
+        ConfirmAction::Delete | ConfirmAction::DeleteSignature(_) => t.error,
+        _ => t.warning,
+    };
     let lines = vec![
-        Line::from(Span::styled(
-            &dialog.title,
-            Style::default()
-                .fg(theme::active().warning)
-                .add_modifier(Modifier::BOLD),
-        )),
+        state_title(&dialog.title, state),
         Line::from(""),
         Line::from(Span::styled(
             truncate(&dialog.detail, inner.width as usize),
@@ -511,15 +507,46 @@ pub(super) fn render_confirm_dialog(dialog: &ConfirmDialog, frame: &mut Frame, a
 
     if let Some(footer) = stack.footer {
         frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled("  [y]", Style::default().fg(theme::active().success)),
-                Span::styled("es  ", Style::default().fg(theme::active().text)),
-                Span::styled("[n]", Style::default().fg(theme::active().error)),
-                Span::styled("o", Style::default().fg(theme::active().text)),
-            ])),
+            Paragraph::new(key_pills(&[("y", "yes"), ("n", "no")])),
             footer,
         );
     }
+}
+
+/// The title of a panel that announces a state (PERSO-429): its first word,
+/// the verb or the state's name, bold in `state`, the rest plain text. The
+/// panel has no coloured frame, so the word carries the state, and with no
+/// colour its bold still does.
+fn state_title(title: &str, state: Color) -> Line<'static> {
+    let t = theme::active();
+    let (word, rest) = title
+        .split_once(' ')
+        .map_or((title, ""), |(w, _)| (w, &title[w.len()..]));
+    Line::from(vec![
+        Span::styled(
+            word.to_string(),
+            Style::default().fg(state).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(rest.to_string(), Style::default().fg(t.text)),
+    ])
+}
+
+/// A panel's keys as neutral pills in the soft tone, each followed by its
+/// action: `[ y ] yes   [ n ] no`.
+fn key_pills(keys: &[(&str, &str)]) -> Line<'static> {
+    let t = theme::active();
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (i, (key, label)) in keys.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::raw("   "));
+        }
+        spans.extend(pill(format!(" {key} "), t.soft, t.text, false));
+        spans.push(Span::styled(
+            format!(" {label}"),
+            Style::default().fg(t.text),
+        ));
+    }
+    Line::from(spans)
 }
 
 pub(super) fn render_attachment_picker(picker: &AttachmentPicker, frame: &mut Frame, area: Rect) {
@@ -1106,9 +1133,11 @@ pub(super) fn render_dir_picker(picker: &DirPicker, frame: &mut Frame, area: Rec
     };
     let title = format!(" Save to ({mode_label}) ");
 
-    let Some(block_inner) = render_panel_shell(frame, dialog_area, Some(&title)) else {
+    let Some(block_inner) = render_panel_shell(frame, dialog_area, None) else {
         return;
     };
+    // Its pill is green: the picker is where a save succeeds.
+    render_panel_title(frame, dialog_area, &title, theme::active().success);
 
     let inner_width = block_inner.width.saturating_sub(2) as usize;
 
@@ -1486,16 +1515,19 @@ pub(super) fn render_signatures_overlay(
 /// (PERSO-429): a 72-wide panel with the `: commands` pill, the query after
 /// an orange chevron and the match count on the query row, a rule under it,
 /// and the matching actions under the heading of their key context, each
-/// with its first matched character orange, bold and underlined and its keys
-/// on the right. The cursor row is the list card's: the `surface` fill
-/// across the panel and the orange bar at its left edge. The list scrolls so
-/// the cursor row stays visible, with its heading above it.
+/// 2 cells in, with its first matched character orange, bold and underlined
+/// and its keys on the right. The cursor row is the list card's: the
+/// `surface` fill across the panel and the orange bar at its left edge. The
+/// list scrolls so the cursor row stays visible, with its heading above it.
+/// The palette's keys are on the status line, its last row is padding.
 pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame, area: Rect) {
     /// The panel's rows above the list (padding, query, padding, rule,
-    /// padding) and below it (the padding row the key hints sit in).
+    /// padding) and below it (the closing padding row).
     const CHROME_ROWS: u16 = 6;
     /// The most list rows the panel grows to, as in the figure.
     const MAX_LIST_ROWS: u16 = 15;
+    /// The cells a result stands in from its group heading.
+    const RESULT_INDENT: u16 = 2;
     let theme = theme::active();
     let rows = palette.rows();
     let list_h = (rows.len().max(1) as u16).min(MAX_LIST_ROWS);
@@ -1533,16 +1565,6 @@ pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame
         return;
     }
     render_panel_rule(frame, Rect::new(panel.x, inner.y + 2, panel.width, 1));
-    render_panel_edge(
-        frame,
-        panel,
-        false,
-        Line::from(Span::styled(
-            "type filter  \u{2191}/\u{2193} nav  Enter run  Esc cancel",
-            muted,
-        ))
-        .alignment(Alignment::Right),
-    );
 
     // The list, from the row below the rule's padding row.
     let list = Rect::new(
@@ -1587,14 +1609,19 @@ pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame
                 let entry = &palette.entries[palette.filtered[pos]];
                 let on_cursor = pos == palette.selected;
                 let keys_w = entry.keys.chars().count();
-                let label_w = width.saturating_sub(keys_w + 2);
+                let label_w = width.saturating_sub(keys_w + 2 + RESULT_INDENT as usize);
                 let label = truncate(entry.label, label_w);
                 let mut text = Style::default().fg(theme.text);
                 if on_cursor {
                     text = text.add_modifier(Modifier::BOLD);
                 }
                 let line = Line::from(palette_label_spans(&label, &palette.query, text));
-                frame.render_widget(Paragraph::new(line), line_area);
+                let label_area = Rect {
+                    x: line_area.x + RESULT_INDENT.min(line_area.width),
+                    width: line_area.width.saturating_sub(RESULT_INDENT),
+                    ..line_area
+                };
+                frame.render_widget(Paragraph::new(line), label_area);
                 frame.render_widget(
                     Paragraph::new(Line::from(Span::styled(
                         entry.keys,
@@ -1773,15 +1800,7 @@ pub(super) fn render_persistent_error(error: &PersistentError, frame: &mut Frame
 
     let stack = modal_stack_areas(inner, 0, 1);
 
-    let mut lines = vec![
-        Line::from(Span::styled(
-            "Error",
-            Style::default()
-                .fg(theme::active().error)
-                .add_modifier(Modifier::BOLD),
-        )),
-        Line::from(""),
-    ];
+    let mut lines = vec![state_title("Error", theme::active().error), Line::from("")];
     for msg_line in error.message.lines() {
         lines.push(Line::from(Span::styled(
             truncate(msg_line, inner_width),
@@ -1792,12 +1811,7 @@ pub(super) fn render_persistent_error(error: &PersistentError, frame: &mut Frame
 
     if let Some(footer) = stack.footer {
         frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled("  [s]", Style::default().fg(theme::active().success)),
-                Span::styled("ync now  ", Style::default().fg(theme::active().text)),
-                Span::styled("[d]", Style::default().fg(theme::active().text_muted)),
-                Span::styled("ismiss", Style::default().fg(theme::active().text)),
-            ])),
+            Paragraph::new(key_pills(&[("s", "sync now"), ("d", "dismiss")])),
             footer,
         );
     }
@@ -1810,45 +1824,69 @@ pub(super) fn help_sections() -> Vec<(&'static str, Vec<(&'static str, &'static 
     crate::app::help_sections()
 }
 
+/// The cells between a binding's description and its keys on a help row.
+const HELP_GAP: usize = 2;
+
+/// One binding of the help overlay, `width` cells wide (PERSO-429): the
+/// description at the left in plain text, cut with an ellipsis when the row
+/// is too narrow for it, and the keys bold at the right edge.
+pub(super) fn help_entry_line(desc: &str, keys: &str, width: usize) -> Line<'static> {
+    let t = theme::active();
+    let keys_w = super::util::display_width(keys);
+    let desc = truncate(desc, width.saturating_sub(keys_w + HELP_GAP));
+    let pad = width.saturating_sub(super::util::display_width(&desc) + keys_w);
+    Line::from(vec![
+        Span::styled(desc, Style::default().fg(t.text)),
+        Span::raw(" ".repeat(pad)),
+        Span::styled(
+            keys.to_string(),
+            Style::default().fg(t.text).add_modifier(Modifier::BOLD),
+        ),
+    ])
+}
+
+/// A section heading of the help overlay, drawn as the palette draws its
+/// group headings: the name lowercase and muted, then a rule to the edge.
+fn help_heading_line(title: &str, width: usize) -> Line<'static> {
+    let t = theme::active();
+    let name = title.to_lowercase();
+    let rule = width.saturating_sub(super::util::display_width(&name) + 1);
+    Line::from(vec![
+        Span::styled(format!("{name} "), Style::default().fg(t.text_muted)),
+        Span::styled(PANEL_RULE.repeat(rule), Style::default().fg(t.overlay_rule)),
+    ])
+}
+
+/// The help overlay (PERSO-429): a panel in the palette's grammar between the
+/// top line and the status line (`area` is the body the caller leaves it),
+/// the `Help` pill and, while filtering, the filter beside it; a padding row;
+/// the sections, each a heading with a rule over its bindings; and the
+/// position counter right-aligned in the closing padding row. The panel is
+/// as wide as its longest binding, so a wide screen cuts none.
 pub(super) fn render_help_overlay(app: &mut App, frame: &mut Frame, area: Rect) {
-    let help_width = 52u16.min(area.width.saturating_sub(2));
-    let help_height = 42u16.min(area.height.saturating_sub(2));
-
-    let horizontal = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(help_width)])
-        .flex(Flex::Center)
-        .split(area);
-
-    let vertical = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(help_height)])
-        .flex(Flex::Center)
-        .split(horizontal[0]);
-
-    let help_area = vertical[0];
-
-    let section_line = |title: &str| -> Line {
-        Line::from(Span::styled(
-            format!("  {title}"),
-            Style::default()
-                .fg(theme::active().heading)
-                .add_modifier(Modifier::BOLD),
-        ))
-    };
-
-    let entry_line = |key: &str, desc: &str| -> Line {
-        Line::from(vec![
-            Span::styled(
-                format!("  {key:<12}"),
-                Style::default().fg(theme::active().accent),
-            ),
-            Span::styled(desc.to_string(), Style::default().fg(theme::active().text)),
-        ])
-    };
+    let t = theme::active();
+    let sections = help_sections();
+    let widest = sections
+        .iter()
+        .flat_map(|(title, entries)| {
+            std::iter::once(super::util::display_width(title) + 2).chain(entries.iter().map(
+                |(keys, desc)| {
+                    super::util::display_width(desc) + HELP_GAP + super::util::display_width(keys)
+                },
+            ))
+        })
+        .max()
+        .unwrap_or(0);
+    // As wide as the longest binding, but never into the panel's 2-column
+    // margin: a narrower screen cuts the longest descriptions instead.
+    let panel_w = u16::try_from(widest)
+        .unwrap_or(u16::MAX)
+        .saturating_add(2 * PANEL_PAD_X)
+        .min(area.width.saturating_sub(4));
+    let help_area = centered_modal_rect(area, panel_w, area.height);
 
     let filter = app.help_filter.to_lowercase();
-    let sections = help_sections();
+    let width = help_area.width.saturating_sub(2 * PANEL_PAD_X) as usize;
     let mut lines: Vec<Line> = Vec::new();
 
     for (title, entries) in &sections {
@@ -1867,86 +1905,67 @@ pub(super) fn render_help_overlay(app: &mut App, frame: &mut Frame, area: Rect) 
             continue;
         }
 
-        if !lines.is_empty() {
-            lines.push(Line::from(""));
-        }
-        lines.push(section_line(title));
-        for (key, desc) in matched {
-            lines.push(entry_line(key, desc));
+        lines.push(help_heading_line(title, width));
+        for (keys, desc) in matched {
+            lines.push(help_entry_line(desc, keys, width));
         }
     }
 
     if lines.is_empty() {
         lines.push(Line::from(Span::styled(
-            "  No matching bindings",
-            Style::default().fg(theme::active().text_faint),
+            "No matching bindings",
+            Style::default().fg(t.text_faint),
         )));
     }
 
-    let content_height = lines.len() as u16;
-
-    let show_filter_bar = app.help_filter_active || !app.help_filter.is_empty();
-    let inner_height = help_area.height.saturating_sub(2);
-    let filter_bar_height: u16 = if show_filter_bar && inner_height >= 3 {
-        1
-    } else {
-        0
+    let Some(inner) = render_panel_shell(frame, help_area, None) else {
+        return;
     };
-    let visible_height = inner_height.saturating_sub(filter_bar_height);
 
+    // The top padding row: the `Help` pill and, while filtering, the filter.
+    let mut top: Vec<Span> = pill(" Help ".to_string(), t.border_focused, t.ink, true).to_vec();
+    if app.help_filter_active || !app.help_filter.is_empty() {
+        top.push(Span::raw(" "));
+        top.push(Span::styled("/", Style::default().fg(t.accent)));
+        top.push(Span::styled(
+            app.help_filter.clone(),
+            Style::default().fg(t.text),
+        ));
+        if app.help_filter_active {
+            top.push(Span::styled("\u{2588}", Style::default().fg(t.accent)));
+        }
+    }
+    render_panel_edge(frame, help_area, true, Line::from(top));
+
+    // The list, from the row under the pill's padding row to the closing
+    // padding row, which holds the counter.
+    let list = Rect {
+        y: inner.y + 1,
+        height: inner.height.saturating_sub(1),
+        ..inner
+    };
+    let content_height = lines.len() as u16;
+    let visible_height = list.height;
     let max_scroll = content_height.saturating_sub(visible_height);
     app.help_scroll = app.help_scroll.min(max_scroll);
 
-    let bottom_title = if content_height > visible_height {
+    let counter = if content_height > visible_height {
         let top = app.help_scroll + 1;
         let bottom = (app.help_scroll + visible_height).min(content_height);
-        format!(" {top}-{bottom}/{content_height} ")
+        format!("{top}-{bottom}/{content_height}")
     } else {
-        " /filter  j/k scroll ".to_string()
-    };
-
-    let Some(block_inner) = render_panel_shell(frame, help_area, Some("Help")) else {
-        return;
+        "/filter  j/k scroll".to_string()
     };
     render_panel_edge(
         frame,
         help_area,
         false,
-        Line::from(Span::styled(
-            bottom_title,
-            Style::default().fg(theme::active().text_muted),
-        ))
-        .alignment(Alignment::Center),
+        Line::from(Span::styled(counter, Style::default().fg(t.text_muted)))
+            .alignment(Alignment::Right),
     );
 
-    let content_area = if filter_bar_height > 0 && block_inner.height >= 2 {
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Min(0)])
-            .split(block_inner);
-
-        let mut spans = vec![
-            Span::styled("/", Style::default().fg(theme::active().accent)),
-            Span::styled(
-                app.help_filter.as_str(),
-                Style::default().fg(theme::active().text),
-            ),
-        ];
-        if app.help_filter_active {
-            spans.push(Span::styled(
-                "\u{2588}",
-                Style::default().fg(theme::active().accent),
-            ));
-        }
-        frame.render_widget(Paragraph::new(Line::from(spans)), chunks[0]);
-
-        chunks[1]
-    } else {
-        block_inner
-    };
-
     let help = Paragraph::new(lines).scroll((app.help_scroll, 0));
-    frame.render_widget(help, content_area);
+    frame.render_widget(help, list);
 }
 
 #[cfg(test)]

@@ -335,10 +335,24 @@ fn render_overlays(app: &mut App, frame: &mut Frame, area: ratatui::layout::Rect
     // Exactly one overlay at a time by construction (#0032): a single match
     // on `app.overlay` replaces the former if-cascade of independent overlay
     // flags. Dim the whole frame first so the modal visually floats above the
-    // recessed main view.
+    // recessed main view; the command palette keeps the status line live
+    // for its own keys (figure cards-04), so its backdrop stops above it.
+    let palette = matches!(app.overlay, Overlay::Palette(_));
     if app.overlay.is_active() {
-        widgets::dim_background(frame, area);
+        let backdrop = if palette {
+            ratatui::layout::Rect {
+                height: area.height.saturating_sub(status::HINT_BAR_HEIGHT),
+                ..area
+            }
+        } else {
+            area
+        };
+        widgets::dim_background(frame, backdrop);
     }
+    // The palette and the help overlay sit between the top line and the
+    // status line: their cleared margin may take the gap rows, never the
+    // view pills or the status line.
+    let body = overlay_body(area);
     // The `Help`/`Activity`/`Search`/`Compose`/`EventCard` renderers take
     // `&mut App` (they clamp scroll offsets against the computed viewport), so
     // they can't run while holding an immutable borrow of `app.overlay`.
@@ -373,11 +387,11 @@ fn render_overlays(app: &mut App, frame: &mut Frame, area: ratatui::layout::Rect
             reminders::render_reminders_overlay(app, overlay, frame, area)
         }
         Overlay::Thread(overlay) => overlays::render_thread_overlay(overlay, frame, area),
-        Overlay::Palette(palette) => overlays::render_command_palette(palette, frame, area),
+        Overlay::Palette(palette) => overlays::render_command_palette(palette, frame, body),
         Overlay::Error(error) => overlays::render_persistent_error(error, frame, area),
     }
     if matches!(app.overlay, Overlay::Help) {
-        overlays::render_help_overlay(app, frame, area);
+        overlays::render_help_overlay(app, frame, body);
     } else if matches!(app.overlay, Overlay::Activity) {
         activity::render_activity_overlay(app, frame, area);
     } else if matches!(app.overlay, Overlay::Search) {
@@ -394,6 +408,21 @@ fn render_overlays(app: &mut App, frame: &mut Frame, area: ratatui::layout::Rect
     // hint bar shows the same set inline; this is the larger, centred surface.
     if !app.overlay.is_active() && app.pending_prefix().is_some() {
         render_prefix_popup(app, frame, area);
+    }
+}
+
+/// The rows of `area` an overlay panel and its cleared margin may take
+/// without covering the top line's view pills or the status line: from the
+/// gap row under the pills to the gap row above the status line.
+fn overlay_body(area: ratatui::layout::Rect) -> ratatui::layout::Rect {
+    let top = topline::TOP_LINE_HEIGHT.saturating_sub(1).min(area.height);
+    ratatui::layout::Rect {
+        y: area.y + top,
+        height: area
+            .height
+            .saturating_sub(top)
+            .saturating_sub(status::HINT_BAR_HEIGHT),
+        ..area
     }
 }
 

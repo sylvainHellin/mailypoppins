@@ -11,26 +11,26 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 05 |│   ────────────────────────────────────────────────────────────────────────   │
 06 |│                                                                              │
 07 |│     global ─────────────────────────────────────────────────────────────     │
-08 |╰─  ▎ Quit                                                               q     │
-09 |      Cycle focus forward                                              Tab     │
-10 |╭     Cycle focus backward                                       Shift+Tab     │
-11 |│     Toggle this help                                                   ?    ─┤
-12 |╰─    Zoom / unzoom the focused pane                                     z     │
-13 |      Toggle activity log                                                !     │
-14 |╭     Calendar reminders (snooze, dismiss, open)                         R     │
-15 |│     Send current draft (approve + send)                                x     │
-16 |│     Notes for the agent (every account)                                N     │
-17 |│     Search all mail (sender, subject, body)                           ff     │
-18 |│     New draft                                                         cn     │
-19 |│     Manage signatures                                                 cs     │
-20 |│     Go to mailboxes (sidebar)                                         gm     │
-21 |╰─    Go to message list                                                gl    ─╯
-22 |                               type filter  ↑/↓ nav  Enter run  Esc cancel
-23 |
+08 |╰─  ▎   Quit                                                             q     │
+09 |        Cycle focus forward                                            Tab     │
+10 |╭       Cycle focus backward                                     Shift+Tab     │
+11 |│       Toggle this help                                                 ?    ─┤
+12 |╰─      Zoom / unzoom the focused pane                                   z     │
+13 |        Toggle activity log                                              !     │
+14 |╭       Calendar reminders (snooze, dismiss, open)                       R     │
+15 |│       Send current draft (approve + send)                              x     │
+16 |│       Notes for the agent (every account)                              N     │
+17 |│       Search all mail (sender, subject, body)                         ff     │
+18 |│       New draft                                                       cn     │
+19 |│       Manage signatures                                               cs     │
+20 |│       Go to mailboxes (sidebar)                                       gm     │
+21 |╰─                                                                            ─╯
+22 |
+23 |  PALETTE                                      ↑/↓ Move  Enter Run  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@66..73 bold@75..78
 03 |bold@7..19
-08 |bg:surface@4..6 bg:surface+bold@6..10 bg:surface@10..73 bg:surface+bold@73..74 bg:surface@74..76
+08 |bg:surface@4..8 bg:surface+bold@8..12 bg:surface@12..73 bg:surface+bold@73..74 bg:surface@74..76
 09 |bold@71..74
 10 |bold@65..74
 11 |bold@73..74
@@ -43,7 +43,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 18 |bold@72..74
 19 |bold@72..74
 20 |bold@72..74
-21 |bold@72..74
+23 |bold@2..11 bold@49..52 bold@59..64 bold@70..73
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 bg:bg@2..4 fg:text+bg:panel_bg@4..76 bg:bg@76..78 fg:border+bg:bg@78..80
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
