@@ -231,7 +231,7 @@ fn run_loop(
     // completion is never swallowed. The spinner keeps a slow tick of its own
     // while `bg_count > 0`.
     let mut dirty = true;
-    let mut last_tick = Instant::now();
+    let mut idle = event::IdleTick::new(Instant::now());
     while app.running {
         if dirty {
             // The step before the frame sends the preview's read and lands
@@ -254,7 +254,7 @@ fn run_loop(
         let wait = if app.preview_pending() {
             PREVIEW_POLL
         } else {
-            event::TICK_RATE.saturating_sub(last_tick.elapsed())
+            idle.wait(Instant::now())
         };
         if let Some(msg) = event::poll_event_within(wait)? {
             // Drain whatever else is already queued before painting (#0108).
@@ -303,8 +303,8 @@ fn run_loop(
             }
             // Any input -- keypress or resize -- can change what is shown.
             dirty = true;
-        } else if last_tick.elapsed() >= event::TICK_RATE {
-            last_tick = Instant::now();
+            idle.input(Instant::now());
+        } else if idle.due(Instant::now()) {
             let status_ticks_before = app.status_ticks;
             app.tick_status();
             if app.status_ticks != status_ticks_before {
