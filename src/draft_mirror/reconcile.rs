@@ -699,8 +699,13 @@ pub async fn reconcile<F: DraftsFolder>(
                 // older one and the local text is kept as a conflict copy;
                 // should a client keep the message it edits, the cost is a
                 // conflict copy holding text the pull also holds, never text
-                // lost.
-                let raw = folder.fetch(newest.uid).await?.unwrap_or_default();
+                // lost. A newer copy gone before its read (a Graph item
+                // removed for good since the listing) is no text to pull,
+                // and the older copies still hold the draft's: the next pass
+                // sees it gone.
+                let Some(raw) = folder.fetch(newest.uid).await? else {
+                    continue;
+                };
                 let marked = carrier::read(&raw);
                 let same = marked.as_ref().is_some_and(|c| c.file_hash == local.hash);
                 let moved = local.hash != row.synced_hash;
@@ -721,7 +726,7 @@ pub async fn reconcile<F: DraftsFolder>(
             }
             Some(row) => {
                 let moved = local.hash != row.synced_hash;
-                settle_changed(
+                if settle_changed(
                     mirror,
                     folder,
                     local,
@@ -731,14 +736,19 @@ pub async fn reconcile<F: DraftsFolder>(
                     &at,
                     &mut report,
                 )
-                .await?;
-                settle_older(folder, local, &older, &mut doomed, &mut report).await?;
+                .await?
+                {
+                    settle_older(folder, local, &older, &mut doomed, &mut report).await?;
+                }
             }
             None => {
                 // No row: a rebuilt store or a crash before the row was
                 // written. The newest copy is the file's if it was written
-                // from it, or renders to it.
-                let raw = folder.fetch(newest.uid).await?.unwrap_or_default();
+                // from it, or renders to it. One gone before its read is
+                // neither, and is left for the next pass to see gone.
+                let Some(raw) = folder.fetch(newest.uid).await? else {
+                    continue;
+                };
                 if is_the_file(mirror, local, &raw)? {
                     record(
                         mirror,
@@ -984,7 +994,9 @@ fn in_flight(mirror: &Mirror<'_>, local: &LocalDraft) -> bool {
 
 /// The copy that changed under a draft whose row named an older one: pulled
 /// when the file has not moved since, a conflict when it has. `relink` is the
-/// new `Message-ID` of an Apple Mail edit, written with the pull.
+/// new `Message-ID` of an Apple Mail edit, written with the pull. False when
+/// the copy went between the listing and its read, which leaves the file and
+/// its row alone for the next pass to see the copy gone.
 #[allow(clippy::too_many_arguments)]
 async fn settle_changed<F: DraftsFolder>(
     mirror: &Mirror<'_>,
@@ -995,14 +1007,16 @@ async fn settle_changed<F: DraftsFolder>(
     relink: Option<&str>,
     at: &Place<'_>,
     report: &mut ReconcileReport,
-) -> Result<()> {
-    let raw = folder.fetch(uid).await?.unwrap_or_default();
+) -> Result<bool> {
+    let Some(raw) = folder.fetch(uid).await? else {
+        return Ok(false);
+    };
     if let Some(hash) = pull_into(mirror, local, &raw, moved, relink, report)? {
         let mid = relink.or(local.draft.frontmatter.server_message_id.as_deref());
         record(mirror, &local.id, uid, at, hash, mid.map(str::to_string))?;
         report.pulled += 1;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Apple Mail's edit of a draft whose copy is gone: the one copy no file

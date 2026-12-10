@@ -4600,6 +4600,103 @@ fn a_graph_draft_purged_after_the_listing_is_not_imported() {
     assert!(active.is_empty(), "{active:?}");
 }
 
+/// A Graph draft pushed once, whose file and row the purge tests below
+/// expect to come through a reconcile untouched.
+fn pushed_graph_draft(fx: &Fixture, graph: &mut FakeGraph) -> (PathBuf, String) {
+    let path = fx.write("angebot", "d1", "", "Hallo Robin");
+    block_on(push::push(
+        &fx.mirror(1),
+        &mut on_graph(&fx.store, graph),
+        "d1",
+    ))
+    .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    (path, text)
+}
+
+/// An Outlook edit of a Graph draft removed for good between the listing and
+/// the read of its MIME is not pulled: the file keeps its text, the row its
+/// hash, and the next pass sees the copy gone (PERSO-378).
+#[test]
+fn an_outlook_edit_purged_before_its_read_leaves_the_draft_alone() {
+    let fx = graph_fixture();
+    let mut graph = FakeGraph::default();
+    let (path, text) = pushed_graph_draft(&fx, &mut graph);
+    let row = fx.row("d1").expect("a row");
+    let id = graph.drafts()[0].id.clone();
+    graph.edit(
+        &id,
+        &outlook_copy(
+            &mid_of(&path),
+            "robin@example.com",
+            "Angebot",
+            "<p>Hallo aus Outlook</p>",
+        ),
+    );
+    graph.purge_before_mime = true;
+
+    let report = graph_reconciled(&fx, &mut graph);
+    assert_eq!((report.pulled, report.conflicts), (0, 0), "{report:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(fx.row("d1").unwrap().synced_hash, row.synced_hash);
+}
+
+/// An Outlook save beside the row's copy, removed for good before its MIME is
+/// read, is not pulled, and the row's copy, which still holds the text, is
+/// not removed (PERSO-378).
+#[test]
+fn an_outlook_save_beside_the_rows_copy_purged_before_its_read_keeps_that_copy() {
+    let fx = graph_fixture();
+    let mut graph = FakeGraph::default();
+    let (path, text) = pushed_graph_draft(&fx, &mut graph);
+    let row = fx.row("d1").expect("a row");
+    let first = graph.drafts()[0].id.clone();
+    graph.put(&outlook_copy(
+        &mid_of(&path),
+        "robin@example.com",
+        "Angebot",
+        "<p>Hallo aus Outlook</p>",
+    ));
+    graph.purge_before_mime = true;
+
+    let report = graph_reconciled(&fx, &mut graph);
+    assert_eq!((report.pulled, report.conflicts), (0, 0), "{report:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(fx.row("d1").unwrap().synced_hash, row.synced_hash);
+    let ids: Vec<&str> = graph.drafts().iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, vec![first.as_str()], "{:?}", graph.log);
+}
+
+/// With no row, a copy removed for good before its MIME is read neither
+/// recovers the row nor is pulled over the file (PERSO-378).
+#[test]
+fn a_rowless_graph_draft_whose_copy_is_purged_before_its_read_is_left_alone() {
+    let fx = graph_fixture();
+    let mut graph = FakeGraph::default();
+    let (path, text) = pushed_graph_draft(&fx, &mut graph);
+    draft_sync::delete(&fx.store, "tum", "d1").unwrap();
+    let id = graph.drafts()[0].id.clone();
+    graph.edit(
+        &id,
+        &outlook_copy(
+            &mid_of(&path),
+            "robin@example.com",
+            "Angebot",
+            "<p>Hallo aus Outlook</p>",
+        ),
+    );
+    graph.purge_before_mime = true;
+
+    let report = graph_reconciled(&fx, &mut graph);
+    assert_eq!(
+        (report.pulled, report.recovered, report.conflicts),
+        (0, 0, 0),
+        "{report:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(fx.row("d1"), None);
+}
+
 /// A draft whose text alone is above one Graph request is refused before
 /// anything is posted, as an op the drain does not retry for the same bytes:
 /// it stays local and can still be sent, and an edit pushes it again.
