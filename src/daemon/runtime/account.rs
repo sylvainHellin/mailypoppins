@@ -1106,12 +1106,14 @@ impl AccountRuntime {
                     let changed = tokio::select! {
                         changed = receiver.changed() => changed,
                         () = cancelled(cancel), if !asked => {
+                            // Asked before it is logged, so the line is never
+                            // read ahead of the stop it reports.
+                            stop_asked.store(true, Ordering::SeqCst);
                             info!(
                                 "[daemon] {}: a pass that joined the tick in flight was \
                                  cancelled; stopping that tick",
                                 self.account
                             );
-                            stop_asked.store(true, Ordering::SeqCst);
                             asked = true;
                             continue;
                         }

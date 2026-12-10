@@ -1156,8 +1156,17 @@ async fn a_cancel_of_a_pass_that_joined_another_clients_tick_stops_it_for_both()
     )
     .await;
     let second = operation_id(&second);
-    // Long enough for the second pass to reach the tick and join it.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The second pass has joined the held tick only once the daemon says so:
+    // cancelled before it joins, it would join a tick already released and
+    // stop nothing (PERSO-420).
+    await_daemon_log(
+        slice.root(),
+        &format!(
+            "[daemon] {}: a Quick tick joined the one in flight",
+            fixture::SERVER_ACCOUNT
+        ),
+    )
+    .await;
     let cancelled = call(
         &mut joiner,
         "operation.cancel",
@@ -1165,6 +1174,19 @@ async fn a_cancel_of_a_pass_that_joined_another_clients_tick_stops_it_for_both()
     )
     .await;
     assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
+    // The cancel's answer says the token is shut, not that the joiner has
+    // asked the tick to stop yet: it does so from its own task, and logs it
+    // once it has. Released before that, the tick would pass its held
+    // boundary without a stop and finish (PERSO-420).
+    await_daemon_log(
+        slice.root(),
+        &format!(
+            "[daemon] {}: a pass that joined the tick in flight was cancelled; \
+             stopping that tick",
+            fixture::SERVER_ACCOUNT
+        ),
+    )
+    .await;
     std::fs::write(hold.join("sync.quick.release"), b"").expect("release the hold");
 
     let ran = settle(&mut runner, &first).await;
