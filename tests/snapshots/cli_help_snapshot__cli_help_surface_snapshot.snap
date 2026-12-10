@@ -467,6 +467,7 @@ Commands:
   edit     Change the preset or the text of a note by its id, keeping the one left out, and open it again
   list     List the notes, newest first
   export   Print the batch prompt for the open notes, or for the notes named
+  send     Send the open notes to the mail agent, as the TUI's `x` does
   done     Close a note with what was done
   clear    Remove a note, or with --done every done note
   presets  List the presets a note takes, in prompt order
@@ -491,6 +492,7 @@ Examples:
   mp notes add inbox/abc@tum.de inbox/def@tum.de --preset s
   mp -A tum notes new --text "Ask Ada whether the review moves to Friday"
   mp notes export --handoff > /tmp/notes.md
+  mp notes send
   mp notes done mp://tum/inbox/abc@tum.de --result "Drafted the reply"
   mp notes clear --done
 
@@ -563,6 +565,26 @@ Options:
   -A, --account <ACCOUNT>  Account to use
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
+
+$ mp notes send --help
+Send the open notes to the mail agent, as the TUI's `x` does
+
+Writes the batch prompt for the open notes to a file and gives it to the pi running in the hc terminal `email`: queued after its turn while it works, sent while it is free, or a new pi started in the background when none runs. The notes are marked handed off once the agent has them. Refused, the notes left open, while the agent waits for an answer, when `hc` is not on PATH or when `[agent] harness` is not pi.
+
+Usage: mp notes send [OPTIONS]
+
+Options:
+      --json
+          Print {outcome, ids, batch} as JSON
+
+  -A, --account <ACCOUNT>
+          Account to use
+
+      --profile <NAME>
+          Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 $ mp notes done --help
 Close a note with what was done

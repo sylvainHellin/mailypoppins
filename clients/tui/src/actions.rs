@@ -2780,8 +2780,8 @@ pub(crate) fn hand_off_with(app: &mut App, launcher: &mut dyn Launcher) -> Resul
     }
     let now = chrono::Local::now();
     let date = now.format("%Y-%m-%d").to_string();
-    let batch = match launch::write_batch(
-        &launch::batch_dir(),
+    let batch = match mp_core::agent_batch::write_batch(
+        &mp_core::agent_batch::batch_dir(),
         &now.format("%Y%m%d-%H%M%S").to_string(),
         &export.text,
     ) {

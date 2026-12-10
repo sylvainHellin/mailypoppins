@@ -451,6 +451,7 @@ Examples:
   mp notes add inbox/abc@tum.de inbox/def@tum.de --preset s
   mp -A tum notes new --text \"Ask Ada whether the review moves to Friday\"
   mp notes export --handoff > /tmp/notes.md
+  mp notes send
   mp notes done mp://tum/inbox/abc@tum.de --result \"Drafted the reply\"
   mp notes clear --done")]
     Notes {
@@ -1860,6 +1861,19 @@ enum NotesAction {
         #[arg(long = "id", value_name = "ID")]
         ids: Vec<String>,
         /// Print the daemon's answer as JSON {text, ids}
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send the open notes to the mail agent, as the TUI's `x` does
+    ///
+    /// Writes the batch prompt for the open notes to a file and gives it to
+    /// the pi running in the hc terminal `email`: queued after its turn while
+    /// it works, sent while it is free, or a new pi started in the background
+    /// when none runs. The notes are marked handed off once the agent has
+    /// them. Refused, the notes left open, while the agent waits for an
+    /// answer, when `hc` is not on PATH or when `[agent] harness` is not pi.
+    Send {
+        /// Print {outcome, ids, batch} as JSON
         #[arg(long)]
         json: bool,
     },
@@ -6632,6 +6646,7 @@ async fn routed_notes(account: &str, action: NotesAction) -> Result<()> {
             false,
         ),
         NotesAction::Presets { json } => (wire::METHOD_NOTE_PRESETS, serde_json::json!({}), *json),
+        NotesAction::Send { .. } => unreachable!("`mp notes send` runs routed_notes_send"),
     };
 
     let mut connection = daemon_connection().await;
@@ -6692,8 +6707,148 @@ async fn routed_notes(account: &str, action: NotesAction) -> Result<()> {
                 );
             }
         }
+        NotesAction::Send { .. } => unreachable!("`mp notes send` runs routed_notes_send"),
     }
     Ok(())
+}
+
+/// `mp notes send`: what the TUI's `x` does where it reaches hc (PERSO-428).
+/// `note.export` renders the prompt for the open notes and changes nothing;
+/// the batch file is written and given to the agent in the hc terminal
+/// [`AGENT_TERMINAL`](mp_core::agent_send::AGENT_TERMINAL), a new one started
+/// in the background when none runs, since the CLI has no pane of its own;
+/// only then does `note.handoff` mark the notes it exported handed off.
+async fn routed_notes_send(agent: &mailypoppins::config::AgentConfig, json: bool) -> Result<()> {
+    use mp_core::agent_send::{self, AGENT_TERMINAL};
+    use mp_protocol::note::{self as wire, NoteExport};
+
+    let mut connection = daemon_connection().await;
+    let mut call = async |method: &str, params: serde_json::Value| -> Result<NoteExport> {
+        let answer = daemon_try_call(&mut connection, method, params)
+            .await
+            .map_err(|error| anyhow!("{}", error.message))?;
+        serde_json::from_value(answer)
+            .map_err(|e| anyhow!("reading the daemon's {method} answer: {e}"))
+    };
+    let export = call(wire::METHOD_NOTE_EXPORT, serde_json::json!({})).await?;
+    if export.ids.is_empty() {
+        bail!("No open notes to send");
+    }
+    let agent = agent.for_client(mailypoppins::config::AgentClient::Cli);
+    let command = notes_send_command(&agent)?;
+    let cwd = PathBuf::from(mailypoppins::config::expand_tilde(&agent.cwd));
+    if !cwd.is_dir() {
+        bail!(
+            "[agent] cwd {} is not a directory; the notes stay open",
+            cwd.display()
+        );
+    }
+    let now = chrono::Local::now();
+    let batch = mp_core::agent_batch::write_batch(
+        &mp_core::agent_batch::batch_dir(),
+        &now.format("%Y%m%d-%H%M%S").to_string(),
+        &export.text,
+    )
+    .map_err(|e| anyhow!("{e}; the notes stay open"))?;
+    let outcome = send_notes_batch(
+        &mut agent_send::ProcessHc,
+        AGENT_TERMINAL,
+        &command,
+        &batch,
+        &now.format("%Y-%m-%d").to_string(),
+        &cwd,
+    )?;
+    let done = notes_sent_line(outcome, export.ids.len());
+    call(
+        wire::METHOD_NOTE_HANDOFF,
+        serde_json::json!({ "ids": export.ids }),
+    )
+    .await
+    .map_err(|e| anyhow!("{done}, but the notes were not marked handed off: {e}"))?;
+    if json {
+        let answer = serde_json::json!({
+            "outcome": notes_sent_word(outcome),
+            "ids": export.ids,
+            "batch": batch,
+        });
+        println!("{}", serde_json::to_string_pretty(&answer)?);
+    } else {
+        println!("{} {done}", "\u{2713}".green());
+    }
+    Ok(())
+}
+
+/// The harness command `mp notes send` routes: `[agent] harness`'s, which
+/// must start pi, the one harness the routing takes.
+fn notes_send_command(agent: &mailypoppins::config::AgentConfig) -> Result<Vec<String>> {
+    let Some(command) = agent.default_command() else {
+        bail!(
+            "[agent.commands] names no {:?}; the notes stay open",
+            agent.harness
+        );
+    };
+    if !mp_core::agent_send::routable(&command) {
+        bail!(
+            "`mp notes send` gives the notes only to pi, and [agent] harness is {:?}; \
+             the notes stay open",
+            agent.harness
+        );
+    }
+    Ok(command)
+}
+
+/// Give `batch` to the agent in `terminal` through `hc`, a new one started
+/// in the background when none runs. No `hc` here, or a refusal, is the
+/// error; the notes are then to stay open.
+fn send_notes_batch(
+    hc: &mut dyn mp_core::agent_send::Hc,
+    terminal: &str,
+    command: &[String],
+    batch: &std::path::Path,
+    date: &str,
+    cwd: &std::path::Path,
+) -> Result<mp_core::agent_send::Outcome> {
+    use mp_core::agent_send::{self, Outcome, Placement, Request};
+    let request = Request {
+        terminal,
+        command,
+        batch,
+        date,
+        cwd,
+        placement: Placement::Background,
+    };
+    match agent_send::send(hc, request) {
+        Ok(Outcome::NotRoutable) => {
+            bail!("no `hc` on PATH to reach the agent with; the notes stay open")
+        }
+        Ok(outcome) => Ok(outcome),
+        Err(e) => bail!("Cannot send the notes: {e}; the notes stay open"),
+    }
+}
+
+/// The line `mp notes send` prints once the agent has `count` notes, as the
+/// TUI's status line says it.
+fn notes_sent_line(outcome: mp_core::agent_send::Outcome, count: usize) -> String {
+    use mp_core::agent_send::Outcome;
+    match outcome {
+        Outcome::Sent => format!("Sent {count} notes to the agent"),
+        Outcome::Queued => format!("Queued {count} notes for the agent after its turn"),
+        Outcome::Steered => format!("Sent {count} notes into the agent's current turn"),
+        Outcome::Started => format!("Started the agent on {count} notes"),
+        Outcome::NotRoutable => format!("Did not send {count} notes"),
+    }
+}
+
+/// The `outcome` word of `mp notes send --json`.
+fn notes_sent_word(outcome: mp_core::agent_send::Outcome) -> &'static str {
+    use mp_core::agent_send::Outcome;
+    match outcome {
+        Outcome::Sent => "sent",
+        Outcome::Queued => "queued",
+        Outcome::Steered => "steered",
+        Outcome::Started => "started",
+        Outcome::NotRoutable => "not_routable",
+    }
 }
 
 /// One note in a line: its id, its state, and what it is on.
@@ -8130,6 +8285,12 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             routed_blocked(json).await?;
         }
 
+        Some(Commands::Notes {
+            action: NotesAction::Send { json },
+        }) => {
+            routed_notes_send(&global_config.agent, json).await?;
+        }
+
         Some(Commands::Notes { action }) => {
             routed_notes(&account_config.name, action).await?;
         }
@@ -8794,6 +8955,170 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use mp_core::agent_send::{Hc, HcOutput, Outcome};
+
+    /// An `hc` that answers each call with the next scripted output and
+    /// records it; `None` answers as a missing program.
+    struct ScriptedHc {
+        answers: std::collections::VecDeque<Option<(i32, String)>>,
+        calls: Vec<Vec<String>>,
+    }
+
+    impl ScriptedHc {
+        fn new(answers: Vec<Option<(i32, &str)>>) -> Self {
+            ScriptedHc {
+                answers: answers
+                    .into_iter()
+                    .map(|answer| answer.map(|(code, out)| (code, out.to_string())))
+                    .collect(),
+                calls: Vec::new(),
+            }
+        }
+    }
+
+    impl Hc for ScriptedHc {
+        fn run(&mut self, args: &[String]) -> std::io::Result<HcOutput> {
+            self.calls.push(args.to_vec());
+            match self.answers.pop_front().expect("an answer scripted") {
+                Some((code, stdout)) => Ok(HcOutput {
+                    code,
+                    stdout,
+                    stderr: String::new(),
+                }),
+                None => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+            }
+        }
+    }
+
+    fn words(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    /// `hc ls --json` listing a live pi named `agent-test` with `status`.
+    fn pi_listed(status: &str) -> String {
+        format!(
+            r#"{{"terminals":[{{"address":"t1","agent":"pi","name":"agent-test","state":"live","status":"{status}"}}]}}"#
+        )
+    }
+
+    fn send(hc: &mut ScriptedHc) -> anyhow::Result<Outcome> {
+        let command = mailypoppins::config::AgentConfig::default()
+            .default_command()
+            .expect("the built-in pi command");
+        super::send_notes_batch(
+            hc,
+            "agent-test",
+            &command,
+            std::path::Path::new("/d/notes/batch-1.md"),
+            "2026-12-10",
+            std::path::Path::new("/w"),
+        )
+    }
+
+    /// A free agent gets the line by `hc send` to the terminal named, and
+    /// the CLI says it sent the notes; a working one gets it queued.
+    #[test]
+    fn mp_notes_send_sends_to_a_free_agent_and_queues_for_a_busy_one() {
+        let mut hc = ScriptedHc::new(vec![Some((0, &pi_listed("done"))), Some((0, ""))]);
+        assert_eq!(send(&mut hc).unwrap(), Outcome::Sent);
+        assert_eq!(
+            hc.calls[1],
+            words(&[
+                "send",
+                "agent-test",
+                "Work through the notes in /d/notes/batch-1.md."
+            ])
+        );
+        assert_eq!(
+            super::notes_sent_line(Outcome::Sent, 2),
+            "Sent 2 notes to the agent"
+        );
+
+        let listed = pi_listed("working");
+        let mut hc = ScriptedHc::new(vec![
+            Some((0, &listed)),
+            Some((0, &listed)),
+            Some((0, "")),
+            Some((0, "")),
+        ]);
+        assert_eq!(send(&mut hc).unwrap(), Outcome::Queued);
+        assert_eq!(hc.calls[3], words(&["keys", "agent-test", "alt+enter"]));
+        assert_eq!(
+            super::notes_sent_line(Outcome::Queued, 3),
+            "Queued 3 notes for the agent after its turn"
+        );
+        assert_eq!(
+            super::notes_sent_line(Outcome::Steered, 1),
+            "Sent 1 notes into the agent's current turn"
+        );
+        assert_eq!(
+            super::notes_sent_line(Outcome::Started, 4),
+            "Started the agent on 4 notes"
+        );
+        assert_eq!(super::notes_sent_word(Outcome::Started), "started");
+        assert_eq!(super::notes_sent_word(Outcome::Queued), "queued");
+    }
+
+    /// No agent: a new one starts detached under the terminal's name, since
+    /// the CLI has no pane or space of its own.
+    #[test]
+    fn mp_notes_send_starts_an_agent_in_the_background() {
+        let mut hc = ScriptedHc::new(vec![Some((0, r#"{"terminals":[]}"#)), Some((0, "{}"))]);
+        assert_eq!(send(&mut hc).unwrap(), Outcome::Started);
+        assert_eq!(
+            hc.calls[1][..7],
+            words(&[
+                "run",
+                "--bg",
+                "--no-parent",
+                "--name",
+                "agent-test",
+                "--cwd",
+                "/w"
+            ])[..]
+        );
+        assert!(
+            !hc.calls[1].iter().any(|w| w == "--label"),
+            "no Herdr tab: {:?}",
+            hc.calls[1]
+        );
+    }
+
+    /// No `hc` on PATH and an agent waiting for an answer are errors that say
+    /// why and that the notes stay open; nothing is typed into a blocked one.
+    #[test]
+    fn mp_notes_send_refuses_without_hc_or_with_a_blocked_agent() {
+        let mut hc = ScriptedHc::new(vec![None]);
+        let err = send(&mut hc).unwrap_err().to_string();
+        assert!(err.contains("no `hc` on PATH"), "{err}");
+        assert!(err.ends_with("the notes stay open"), "{err}");
+
+        let mut hc = ScriptedHc::new(vec![Some((0, &pi_listed("blocked"))), Some((9, ""))]);
+        let err = send(&mut hc).unwrap_err().to_string();
+        assert!(err.contains("is waiting for an answer"), "{err}");
+        assert!(err.ends_with("the notes stay open"), "{err}");
+        assert_eq!(hc.calls.len(), 2, "only `hc ls` and the guarded `hc send`");
+    }
+
+    /// Another harness is refused before any batch or hc call, naming it.
+    #[test]
+    fn mp_notes_send_takes_only_pi() {
+        let config: mailypoppins::config::AgentConfig =
+            toml::from_str("harness = \"claude\"").expect("an [agent] table");
+        let err = super::notes_send_command(&config).unwrap_err().to_string();
+        assert!(
+            err.contains("only to pi") && err.contains("\"claude\""),
+            "{err}"
+        );
+        let pi = super::notes_send_command(&mailypoppins::config::AgentConfig::default())
+            .expect("pi routes");
+        assert_eq!(pi[0], "pi");
+        let unnamed: mailypoppins::config::AgentConfig =
+            toml::from_str("harness = \"nope\"").expect("an [agent] table");
+        let err = super::notes_send_command(&unnamed).unwrap_err().to_string();
+        assert!(err.contains("names no \"nope\""), "{err}");
+    }
+
     /// A change to an event that tells someone, cut off by the daemon going
     /// away, says how to check it before it is made again, for a server
     /// event and for an invitation mail's.

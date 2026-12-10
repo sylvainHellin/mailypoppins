@@ -419,30 +419,6 @@ pub fn agent_cwd(configured: &str) -> PathBuf {
     PathBuf::from(mp_core::config::expand_tilde(configured))
 }
 
-/// The batch file of one hand-off under `dir`, named by its moment so a
-/// second hand-off never rewrites the file an agent may still be reading.
-pub fn batch_path(dir: &Path, stamp: &str) -> PathBuf {
-    dir.join(format!("batch-{stamp}.md"))
-}
-
-/// Write the batch prompt to [`batch_path`], creating `dir`, and prune the
-/// batch files there older than
-/// [`BATCH_KEPT_FOR`](mp_core::agent_batch::BATCH_KEPT_FOR), as the desktop
-/// app does.
-pub fn write_batch(dir: &Path, stamp: &str, text: &str) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let path = batch_path(dir, stamp);
-    std::fs::write(&path, text).map_err(|e| format!("writing {}: {e}", path.display()))?;
-    mp_core::agent_batch::prune_batches(dir, SystemTime::now());
-    Ok(path)
-}
-
-/// Where the batch files go: `<data_dir>/notes/`, beside the daemon's
-/// `notes.json`.
-pub fn batch_dir() -> PathBuf {
-    mp_core::config::mailypoppins_data_dir().join("notes")
-}
-
 /// Why a command did not run to a clean end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunFailure {
@@ -558,7 +534,6 @@ pub fn run_in_herdr(split: &[String], line: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn words(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| w.to_string()).collect()
@@ -876,42 +851,13 @@ mod tests {
         assert_eq!(herdr_pane_id("not json"), None);
     }
 
-    /// The batch file lands in its directory under its moment's name, the
-    /// directory created; `~` in the agent's directory is the home, which in
-    /// a test is the run's sandbox rather than the real one (PERSO-410).
+    /// `~` in the agent's directory is the home, which in a test is the
+    /// run's sandbox rather than the real one (PERSO-410).
     #[test]
-    fn the_batch_file_is_written_under_its_moment() {
-        let dir = tempfile::tempdir().expect("a scratch dir");
-        let notes = dir.path().join("notes");
-        let path = write_batch(&notes, "20261116-101500", "I have notes").expect("written");
-        assert_eq!(path, notes.join("batch-20261116-101500.md"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "I have notes");
+    fn the_agent_directory_expands_the_home() {
         let home = mp_core::config::test_home().expect("a test process has a sandbox home");
         assert_eq!(agent_cwd("~/pi-remote"), home.join("pi-remote"));
         assert_eq!(agent_cwd("/abs"), PathBuf::from("/abs"));
-    }
-
-    /// Writing a batch deletes the batch files older than a week and keeps
-    /// the recent ones and every file not named as a batch.
-    #[test]
-    fn writing_a_batch_prunes_the_batches_older_than_a_week() {
-        let dir = tempfile::tempdir().expect("a scratch dir");
-        let day = Duration::from_secs(24 * 60 * 60);
-        let aged = |name: &str, days: u32| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, "x").unwrap();
-            let file = std::fs::File::options().write(true).open(&path).unwrap();
-            file.set_modified(SystemTime::now() - day * days).unwrap();
-            path
-        };
-        let old = aged("batch-20261101-090000.md", 8);
-        let recent = aged("batch-20261112-090000.md", 6);
-        let other = aged("notes-20261101.md", 30);
-        let lookalike = aged("batch-mine.md", 30);
-        let written = write_batch(dir.path(), "20261116-101500", "new").expect("written");
-        assert!(!old.exists(), "the eight-day-old batch is pruned");
-        assert!(recent.exists() && written.exists());
-        assert!(other.exists() && lookalike.exists(), "only batch files go");
     }
 
     /// A command that fails says what it printed; one that runs answers its

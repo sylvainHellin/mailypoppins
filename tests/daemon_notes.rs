@@ -1306,3 +1306,99 @@ fn mp_notes_round_trip() {
     assert_eq!(code, Some(1));
     assert!(err.contains("preset q is not configured"), "{err}");
 }
+
+/// `mp notes send` against the daemon with `bin` as the whole PATH.
+fn mp_send(slice: &Slice, bin: &Path, args: &[&str]) -> (String, String, Option<i32>) {
+    let out = support::parity::mp_command(slice.root())
+        .env(support::parity::REQUIRE_ENV, "1")
+        .env("PATH", bin)
+        .args(["notes", "send"])
+        .args(args)
+        .output()
+        .expect("run `mp notes send`");
+    (
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+        out.status.code(),
+    )
+}
+
+/// The states of every note, in the daemon's order.
+fn note_states(slice: &Slice) -> Vec<NoteState> {
+    let (json_out, _, _) = slice.mp(&["notes", "list", "--json"]);
+    let listed: NoteListing = serde_json::from_str(&json_out).unwrap();
+    listed.notes.iter().map(|note| note.state).collect()
+}
+
+/// `mp notes send` gives the open notes to the agent as the TUI's `x` does:
+/// with no `hc` on PATH it says so and leaves them open; with one that lists
+/// no agent it writes the batch, starts a pi named `email` in the background
+/// on it, marks the notes handed off and says so, and a second send finds
+/// none left.
+#[test]
+fn mp_notes_send_gives_the_open_notes_to_the_agent() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let slice = Slice::with_config(&format!("{CONFIG}\n[agent]\ncwd = \"~\"\n"));
+    let (out, err, code) = slice.mp(&["notes", "add", THESIS, BUDGET, "--text", "Reply."]);
+    assert_eq!(code, Some(0), "{out}{err}");
+
+    let empty = slice.root().join("empty-bin");
+    std::fs::create_dir_all(&empty).unwrap();
+    let (out, err, code) = mp_send(&slice, &empty, &[]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(
+        err.contains("no `hc` on PATH") && err.contains("the notes stay open"),
+        "{err}"
+    );
+    assert_eq!(note_states(&slice), vec![NoteState::Open; 2]);
+
+    let bin = slice.root().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = slice.root().join("hc.log");
+    let hc = bin.join("hc");
+    std::fs::write(
+        &hc,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> {}\ncase \"$1\" in\n  ls) echo '{{\"terminals\":[]}}' ;;\n  *) echo '{{}}' ;;\nesac\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hc, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (out, err, code) = mp_send(&slice, &bin, &["--json"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let answer: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(answer["outcome"], "started");
+    assert_eq!(answer["ids"].as_array().map(Vec::len), Some(2), "{out}");
+    let batch = std::path::PathBuf::from(answer["batch"].as_str().unwrap());
+    assert!(batch.starts_with(slice.root().join("notes")), "{out}");
+    assert!(
+        std::fs::read_to_string(&batch)
+            .unwrap()
+            .starts_with("I have notes on 2 emails.\n"),
+        "{out}"
+    );
+    let calls = std::fs::read_to_string(&log).unwrap();
+    let run = calls.lines().nth(1).unwrap_or_default();
+    assert!(
+        run.starts_with(&format!(
+            "run --bg --no-parent --name email --cwd {}",
+            slice.root().display()
+        )),
+        "{calls}"
+    );
+    assert!(run.contains(&batch.display().to_string()), "{calls}");
+    assert_eq!(note_states(&slice), vec![NoteState::HandedOff; 2]);
+
+    let (out, err, code) = mp_send(&slice, &bin, &[]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(err.ends_with("No open notes to send\n"), "{err}");
+
+    let (out, err, code) = slice.mp(&["notes", "new", "--text", "Ask Ada."]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let (out, err, code) = mp_send(&slice, &bin, &[]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(out, "\u{2713} Started the agent on 1 notes\n");
+}
