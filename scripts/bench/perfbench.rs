@@ -7,7 +7,7 @@
 //! `perfbench run`. What each metric measures is in
 //! `docs/baselines/perf-campaign/README.md`.
 //!
-//! Four subcommands:
+//! Five subcommands:
 //!
 //! - `run` copies each fixture to a scratch root, starts `mp daemon run` on it
 //!   (never the user's daemon: every path is the copy's), measures, stops it,
@@ -18,6 +18,10 @@
 //! - `ab` starts an old and a new `mp` daemon, each on its own copy of the
 //!   fixture, times every case on both in alternating order, and reports the
 //!   ratio new/old of each time with a bootstrap interval.
+//! - `counts` is the in-process daemon `run` spawns as a child after the
+//!   timed passes: built with `test-support`, it counts the store connections
+//!   and statement prepares of every daemon method exactly, and prints them
+//!   as one JSON line.
 //! - `compare` prints two result files side by side, sorted by change.
 //!
 //! Every client here speaks the wire itself (NDJSON over the Unix socket), so
@@ -115,6 +119,11 @@ enum Cmd {
         #[arg(long)]
         old_tui: Option<PathBuf>,
     },
+    /// The in-process counting daemon (spawned by `run`): every daemon method
+    /// once more, with the store connections it opened and the statements it
+    /// prepared counted exactly, then parallel rounds and the store
+    /// descriptors they leave; prints its metrics as one JSON line.
+    Counts,
     /// Compare two result files: before, after and the change, sorted by it.
     Compare {
         before: PathBuf,
@@ -167,6 +176,7 @@ fn main() -> Result<()> {
             &scales,
             old_tui.as_deref(),
         ),
+        Cmd::Counts => counts::main(),
         Cmd::Compare {
             before,
             after,
@@ -844,6 +854,8 @@ fn run(
         ));
         drop(wire);
         daemon.stop()?;
+        phase("store work counts");
+        counts_pass(&paths, scale, &mut metrics)?;
         phase("done");
     }
     for m in &mut metrics {
@@ -2254,6 +2266,217 @@ mod tui {
         drop(direct);
         drop(app);
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Store work counts
+// ---------------------------------------------------------------------------
+
+/// Concurrent clients per kind in a parallel round, and the rounds: the
+/// `mp show` / `mp list-messages` bursts that left a daemon holding a parked
+/// descriptor per connection it had ever opened at once.
+const PARALLEL: usize = 16;
+const PARALLEL_ROUNDS: usize = 3;
+
+/// One parallel burst on `socket`: [`PARALLEL`] clients reading a message
+/// and as many listing a mailbox, each on its own connection, three times.
+fn parallel_rounds(paths: &Paths) -> Result<()> {
+    let get = json!({"account": "alpha", "id": "Bulk/1", "body": true});
+    let list = json!({"account": "alpha", "mailbox": "Bulk", "limit": 20});
+    for _ in 0..PARALLEL_ROUNDS {
+        let clients: Vec<_> = (0..2 * PARALLEL)
+            .map(|i| {
+                let paths = paths.clone();
+                let (method, params) = if i % 2 == 0 {
+                    ("message.get", get.clone())
+                } else {
+                    ("message.list", list.clone())
+                };
+                std::thread::spawn(move || -> Result<()> {
+                    let mut wire = Wire::open(&paths.socket(), &paths)?;
+                    if let Err(e) = wire.call(method, params)?.result {
+                        bail!("{method} refused in a parallel round: {e}");
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        for client in clients {
+            client
+                .join()
+                .map_err(|_| anyhow!("a parallel client panicked"))??;
+        }
+    }
+    Ok(())
+}
+
+/// The descriptors process `pid` holds on store files under `paths`: every
+/// `store.sqlite3*` file, and the main database files alone (where SQLite
+/// parks the descriptor of a closed connection while another connection of
+/// the process holds a lock on the same file).
+fn store_fds(pid: u32, paths: &Paths) -> Result<(f64, f64)> {
+    let (mut all, mut main) = (0.0, 0.0);
+    for entry in std::fs::read_dir(format!("/proc/{pid}/fd"))? {
+        let Ok(target) = std::fs::read_link(entry?.path()) else {
+            continue;
+        };
+        if !target.starts_with(&paths.data) {
+            continue;
+        }
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if name.starts_with("store.sqlite3") {
+            all += 1.0;
+            if name.trim_end_matches(" (deleted)") == "store.sqlite3" {
+                main += 1.0;
+            }
+        }
+    }
+    Ok((all, main))
+}
+
+/// The fixture copy the environment points at, as `run` set it for a child.
+fn paths_from_env() -> Result<Paths> {
+    let root = std::env::var_os("HOME").ok_or_else(|| anyhow!("no HOME"))?;
+    Ok(Paths::of(Path::new(&root)))
+}
+
+/// Spawn `perfbench counts` on `paths` (the daemon `run` measured is
+/// stopped by then: this one runs in the child's own process) and add its
+/// metrics.
+fn counts_pass(paths: &Paths, scale: &str, metrics: &mut Vec<Metric>) -> Result<()> {
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.arg("counts")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    paths.env(&mut cmd);
+    let out = cmd.output()?;
+    if !out.status.success() {
+        bail!("the counting daemon failed ({})", out.status);
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text
+        .lines()
+        .rev()
+        .find(|l| l.starts_with('['))
+        .ok_or_else(|| anyhow!("the counting daemon printed no metrics"))?;
+    let mut found: Vec<Metric> = serde_json::from_str(line)?;
+    for m in &mut found {
+        m.scale = scale.to_string();
+    }
+    metrics.extend(found);
+    Ok(())
+}
+
+/// The store work of every daemon method, counted exactly: the daemon runs
+/// in this process, built with `mp-core`'s `test-support` (an example gets
+/// the dev-dependency's features), so `store::counters` sees every
+/// connection it opens and every statement it prepares. Load cannot move a
+/// count, which is what makes them comparable across runs when no time is.
+mod counts {
+    use super::*;
+    use mailypoppins::daemon::lifecycle::{dispatch, DaemonAction};
+    use mailypoppins::store::counters;
+
+    /// Calls per case after the warm-up; each count is per call.
+    const CALLS: u64 = 5;
+
+    fn per_call(label: &str, what: &str, unit: &str, n: u64) -> Metric {
+        value(
+            &format!("counts.{label}.{what}"),
+            "",
+            unit,
+            n as f64 / CALLS as f64,
+        )
+    }
+
+    fn report_sites(label: &str, delta: &counters::Counts) {
+        for (site, n) in &delta.sites {
+            eprintln!("[perfbench counts] {label}: {n} store open(s) at {site}");
+        }
+    }
+
+    /// Read methods no timed pass calls, counted here as well: a thread
+    /// and a message's parts.
+    fn counted_only() -> Vec<Case> {
+        let at = json!({"account": "alpha", "id": "Bulk/16"});
+        vec![
+            Case::new("message.thread", "message.thread", None, at.clone()),
+            Case::new("message.attachments", "message.attachments", None, at),
+        ]
+    }
+
+    pub fn main() -> Result<()> {
+        if !counters::COUNTING {
+            bail!("this build cannot count: mp-core's test-support is off");
+        }
+        counters::arm();
+        let paths = paths_from_env()?;
+        let _ = std::fs::remove_file(paths.socket());
+        std::thread::spawn(|| {
+            let code = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .map(|rt| {
+                    rt.block_on(dispatch(DaemonAction::Run {
+                        foreground_logs: false,
+                    }))
+                });
+            eprintln!("[perfbench counts] the daemon ended: {code:?}");
+        });
+        let began = Instant::now();
+        let mut wire = loop {
+            match Wire::open(&paths.socket(), &paths) {
+                Ok(wire) => break wire,
+                Err(e) if began.elapsed() > Duration::from_secs(60) => {
+                    return Err(e.context("the counting daemon did not answer"))
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        for account in ["alpha", "beta"] {
+            until_ok(
+                &mut wire,
+                "mailbox.list",
+                &json!({"account": account}),
+                OPEN_LIMIT,
+            )?;
+        }
+        let mut metrics = Vec::new();
+        for mut case in method_cases().into_iter().chain(counted_only()) {
+            // Two warm calls: the first of a kind may fill a cache.
+            case.hit(&mut wire)?;
+            case.hit(&mut wire)?;
+            let before = counters::snapshot();
+            for _ in 0..CALLS {
+                case.hit(&mut wire)?;
+            }
+            let delta = counters::snapshot().since(&before);
+            report_sites(case.label, &delta);
+            metrics.push(per_call(case.label, "store_opens", "opens", delta.opens));
+            metrics.push(per_call(case.label, "prepares", "stmts", delta.prepares));
+        }
+        let before = counters::snapshot();
+        parallel_rounds(&paths)?;
+        let delta = counters::snapshot().since(&before);
+        report_sites("parallel", &delta);
+        let (all, main) = store_fds(std::process::id(), &paths)?;
+        metrics.push(value(
+            "counts.parallel.store_opens",
+            "",
+            "opens",
+            delta.opens as f64,
+        ));
+        metrics.push(value("counts.parallel.store_fds", "", "fds", all));
+        metrics.push(value("counts.parallel.store_db_fds", "", "fds", main));
+        println!("{}", serde_json::to_string(&metrics)?);
+        std::io::stdout().flush()?;
+        // The daemon's runtime has no stop of its own here; the process ends.
+        std::process::exit(0)
     }
 }
 

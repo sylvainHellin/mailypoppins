@@ -50,3 +50,9 @@ pub mod sync_health;
 pub mod timing;
 pub mod types;
 pub mod windows_zones;
+
+/// Whether this build carries the test seams of the `test-support` feature.
+/// The root crate reads it where a seam of its own has to follow the same
+/// switch, such as the store's work counters (`store::counters`): a
+/// feature of this crate is not one of the root crate's.
+pub const TEST_SUPPORT: bool = cfg!(feature = "test-support");

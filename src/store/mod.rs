@@ -53,6 +53,7 @@
 
 pub mod blobs;
 pub mod calendar;
+pub mod counters;
 pub mod draft_sync;
 pub mod drafts;
 pub mod fts;
@@ -96,7 +97,9 @@ impl Store {
     /// the existing file is unusable. Only a genuine filesystem failure (the
     /// directory cannot be created, the rebuilt file cannot be written) is
     /// reported as an error.
+    #[track_caller]
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        counters::opened(std::panic::Location::caller());
         let path = path.as_ref().to_path_buf();
         let mut span = TimingSpan::with_context("store_open", path.display().to_string());
 
@@ -186,6 +189,7 @@ impl Store {
     }
 
     /// Open the store for a named account: `<account_dir>/store.sqlite3`.
+    #[track_caller]
     pub fn open_account(account_name: &str) -> Result<Self> {
         Self::open(crate::config::store_path(account_name))
     }
@@ -269,6 +273,7 @@ impl Store {
 /// Stores are opened per call rather than parked on `AccountState`, because
 /// `rusqlite::Connection` is not `Sync` and the TUI clones account state
 /// across threads. This follows `crate::outbox::counts_for_account`.
+#[track_caller]
 pub fn open_store(account: &str) -> Option<Store> {
     // An account with no name has no directory of its own: its store would be
     // `accounts/store.sqlite3`, which in a test without a `TestDataDir` on
@@ -285,6 +290,7 @@ pub fn open_store(account: &str) -> Option<Store> {
 
 /// [`open_store`] for an account directory the caller already resolved, which
 /// is what a blocking task spawned off the caller's thread needs.
+#[track_caller]
 pub fn open_store_in(account_dir: &std::path::Path) -> Option<Store> {
     let path = crate::config::store_path_in(account_dir);
     if !path.exists() {
@@ -404,6 +410,7 @@ fn hold_first_open(path: &Path) {
 /// complete.
 fn open_validated(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+    counters::watch(&conn);
     apply_pragmas(&conn)?;
 
     if integrity_check_count(path) == 0 {
@@ -495,6 +502,7 @@ fn open_validated(path: &Path) -> Result<Connection> {
 /// Create the file and stamp the current schema version.
 fn create_fresh(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("creating {}", path.display()))?;
+    counters::watch(&conn);
     apply_pragmas(&conn)?;
     schema::create(&conn)?;
     Ok(conn)
