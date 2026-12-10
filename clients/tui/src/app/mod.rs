@@ -8,6 +8,7 @@ mod keymap;
 mod keys;
 mod notes;
 mod reminders;
+mod tier;
 mod types;
 
 pub use availability::{Availability, FreeBusyKey, AVAILABILITY_DEBOUNCE, AVAILABILITY_INTERVAL};
@@ -27,6 +28,7 @@ pub use notes::{
     note_state_of, NotePrompt, NotePromptOutcome, NoteStage, NoteTarget, NotesOverlay, PreviewNote,
 };
 pub use reminders::SNOOZE_MINUTES;
+pub use tier::{width_tier, Tier, MEDIUM_MIN_WIDTH, WIDE_MIN_WIDTH};
 pub use types::*;
 
 use std::collections::{HashSet, VecDeque};

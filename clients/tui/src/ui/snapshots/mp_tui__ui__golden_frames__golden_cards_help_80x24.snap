@@ -26,7 +26,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 20 |    Go to mailboxes (sidebar)                                             gm
 21 |                                                                    1-17/157
 22 |
-23 |  HELP   󰚇 Inbox   1/5 
+23 |  HELP                                        j/k Scroll  / Filter  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@66..73 bold@75..78
 02 |bold@5..11
@@ -46,6 +46,6 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 18 |bold@74..76
 19 |bold@74..76
 20 |bold@74..76
-23 |bold@2..8
+23 |bold@2..8 bold@48..51 bold@60..61 bold@70..73
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 04 |fg:#2e4d7c+bg:panel_bg@11..76

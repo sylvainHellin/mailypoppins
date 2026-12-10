@@ -40,10 +40,10 @@ fn contains(rect: Rect, x: u16, y: u16) -> bool {
 /// `app`'s overlay drawn at `width` x `height` sits in a panel that fits
 /// the frame: every cell of the panel is filled, the margin around it is
 /// blank canvas, and nothing of the overlay (no undimmed glyph) is drawn
-/// outside it, but on the status line the palette keeps live for its own
-/// keys. Returns the buffer and the panel.
+/// outside it, but on the status line the palette and help keep live for
+/// their own keys. Returns the buffer and the panel.
 fn assert_overlay_in_its_panel(app: &mut App, width: u16, height: u16) -> (Buffer, Rect) {
-    let live_status = matches!(app.overlay, Overlay::Palette(_));
+    let live_status = matches!(app.overlay, Overlay::Palette(_) | Overlay::Help);
     let buffer = render_buffer(app, width, height);
     let t = theme::active();
     let panel = panel_rect(&buffer).unwrap_or_else(|| {

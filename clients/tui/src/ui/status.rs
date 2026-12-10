@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 use super::super::app::{
-    hint_bindings, view_switch_bindings, App, KeyAction, KeyCtx, Overlay, View,
+    hint_bindings, view_switch_bindings, width_tier, App, KeyAction, KeyCtx, Overlay, Tier, View,
 };
 use super::super::{glyphs, theme};
 use super::util::display_width;
@@ -26,6 +26,20 @@ const PALETTE_HINTS: [(&str, &str); 3] = [
     ("Enter", "Run"),
     ("Esc", "Close"),
 ];
+
+/// The help overlay's keys on the status line (`handle_help_key`): `j/k`
+/// scroll it, `/` filters it, `Esc` or `?` closes it.
+const HELP_HINTS: [(&str, &str); 3] = [("j/k", "Scroll"), ("/", "Filter"), ("Esc", "Close")];
+
+/// The help overlay's keys while its filter takes the typing: `Enter`
+/// keeps the filter, `Esc` clears it.
+const HELP_FILTER_HINTS: [(&str, &str); 2] = [("Enter", "Keep"), ("Esc", "Clear")];
+
+/// The keys of a reading pane in the order they give way last (the cards
+/// design's `MAIL_PRIORITY`): moving, reading, the palette that finds the
+/// rest, then the actions on a message. A key not named here gives way
+/// first, from the end of the line.
+const HINT_PRIORITY: [&str; 10] = ["j/k", "Enter", ":", "r", "a", "v", "ff", "d", "?", "cn"];
 
 /// A `keys` + label pair of the hint bar; a label is owned when it is not a
 /// `KEYMAP` row's own (the event card's, PERSO-270).
@@ -69,8 +83,8 @@ impl StatusPill {
 /// that prefix's continuations, making the leader discoverable (Space ->
 /// the `m/c/a` view switch; `g` -> `gm`, `gt`). The event card's keys
 /// depend on its event, so they come from the card rather than `KEYMAP`
-/// (PERSO-270), and the command palette shows its `PALETTE` badge and its
-/// own keys (figure cards-04). Overlay contexts with their own inline chips
+/// (PERSO-270), and the command palette and the help overlay show their
+/// badge and their own keys (figure cards-04). Overlay contexts with their own inline chips
 /// (confirm, pickers, compose, ...) show no hints (`key_context()` returns `None`),
 /// and neither does a text input that holds the keyboard (the mail filter,
 /// a prompt of the list, the contacts search). The line ends on the leader
@@ -99,12 +113,18 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         .as_ref()
         .map(|name| StatusPill::new(format!(" profile {name} "), t.warning, t.ink, 1));
 
-    // The command palette's own line (figure cards-04): its badge, the
-    // profile and its keys. Space types into the query there, so the view
-    // keys are not offered.
-    if matches!(app.overlay, Overlay::Palette(_)) {
-        let mut spans: Vec<Span> =
-            widgets::pill(" PALETTE ".to_string(), t.accent, t.ink, true).to_vec();
+    // The command palette's and the help overlay's own line (figure
+    // cards-04): the badge, the profile and the overlay's keys. Space types
+    // into the palette's query and help holds the keyboard until it closes,
+    // so the view keys are not offered.
+    let own: Option<(&str, &[(&str, &str)])> = match app.overlay {
+        Overlay::Palette(_) => Some((" PALETTE ", &PALETTE_HINTS)),
+        Overlay::Help if app.help_filter_active => Some((" HELP ", &HELP_FILTER_HINTS)),
+        Overlay::Help => Some((" HELP ", &HELP_HINTS)),
+        _ => None,
+    };
+    if let Some((badge, own_hints)) = own {
+        let mut spans: Vec<Span> = widgets::pill(badge.to_string(), t.accent, t.ink, true).to_vec();
         if let Some(pill) = profile {
             spans.push(Span::raw(" "));
             spans.extend(widgets::pill(pill.text, pill.fill, pill.fg, pill.bold));
@@ -112,7 +132,7 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         let key_style = Style::default().fg(t.text).add_modifier(Modifier::BOLD);
         let label_style = Style::default().fg(t.text_muted);
         let mut right: Vec<Span> = Vec::new();
-        for (i, (keys, label)) in PALETTE_HINTS.iter().enumerate() {
+        for (i, (keys, label)) in own_hints.iter().enumerate() {
             if i > 0 {
                 right.push(Span::raw("  "));
             }
@@ -191,7 +211,11 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
             .map(|kb| (kb.keys, kb.hint_label().into()))
             .collect();
         if msg_pane {
-            for kb in hint_bindings(KeyCtx::Message) {
+            // The message actions, then the palette that finds every other
+            // one (figure cards-05), the recall path once hints give way.
+            let palette =
+                hint_bindings(KeyCtx::Global).filter(|kb| kb.action == KeyAction::OpenPalette);
+            for kb in hint_bindings(KeyCtx::Message).chain(palette) {
                 if !hs.iter().any(|(k, _)| *k == kb.keys) {
                     hs.push((kb.keys, kb.hint_label().into()));
                 }
@@ -203,9 +227,11 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     // The pills in the order they stand: the mode, the profile, the Mail
     // view's mailbox and position, the sync state, the waiting calendar
     // reminders (PERSO-255) with the key that opens them, from every view.
+    // On the narrow tier the list card's own title and foot show the
+    // mailbox and the position (figure cards-05), so the line leaves them out.
     let mut pills = vec![StatusPill::new(format!(" {badge} "), t.accent, t.ink, 0)];
     pills.extend(profile);
-    if app.view == View::Mail {
+    if app.view == View::Mail && width_tier(app.terminal_width) != Tier::Narrow {
         if let Some(mailbox) = app.mailboxes.get(app.active_mailbox) {
             let text = format!(" {} {} ", mailbox.icon, mailbox.label);
             pills.push(StatusPill::new(text, t.soft, t.text, 4));
@@ -262,36 +288,25 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         spans.extend(widgets::pill(pill.text, pill.fill, pill.fg, pill.bold));
     }
 
-    // Drop whole `keys` + label pairs that do not fit between the pills and
-    // the view keys and mark the cut with an ellipsis, rather than letting
-    // ratatui clip the last one mid-word (#0078). The help overlay (`?`)
-    // still lists every binding in full, so nothing dropped here is
-    // unreachable.
+    // Whole `keys` + label pairs give way where the line is too short for
+    // them all, never a clipped one (#0078, PERSO-429): the most telling
+    // stay ([`HINT_PRIORITY`]), the others go from the end of the line, and
+    // the ones kept stand in their own order. The help overlay (`?`) and
+    // the palette (`:`) still list every binding, so nothing left out here
+    // is unreachable.
     let room = total.saturating_sub(used + PILL_GAP + view_width);
+    let kept = hints_that_fit(&hints, room);
     let mut right: Vec<Span> = Vec::with_capacity(hints.len() * 4 + 4);
     let mut right_width = 0;
-    let mut truncated = false;
-    for (i, (keys, label)) in hints.iter().enumerate() {
-        let sep = usize::from(i > 0) * 2;
-        let width = sep + display_width(keys) + 1 + display_width(label);
-        // The ellipsis needs cells of its own unless this is the last pair.
-        let reserve = if i + 1 == hints.len() { 0 } else { 2 };
-        if right_width + width + reserve > room {
-            truncated = true;
-            break;
-        }
-        right_width += width;
-        if i > 0 {
+    for (keys, label) in hints.iter().zip(&kept).filter_map(|(h, k)| k.then_some(h)) {
+        if right_width > 0 {
+            right_width += 2;
             right.push(Span::raw("  "));
         }
+        right_width += hint_width(keys, label);
         right.push(Span::styled(*keys, key_style));
         right.push(Span::raw(" "));
         right.push(Span::styled(label.clone(), label_style));
-    }
-    let marker = if right_width == 0 { "…" } else { " …" };
-    if truncated && right_width + display_width(marker) <= room {
-        right_width += display_width(marker);
-        right.push(Span::styled(marker, label_style));
     }
     if let Some((keys, label, width)) = view {
         if right_width > 0 {
@@ -312,6 +327,37 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
 
     let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
     frame.render_widget(bar, inner);
+}
+
+/// The cells of one `keys` + label pair.
+fn hint_width(keys: &str, label: &str) -> usize {
+    display_width(keys) + 1 + display_width(label)
+}
+
+/// Which of `hints` stand on a line of `room` cells, two cells apart: taken
+/// by [`HINT_PRIORITY`] rank, a key of no rank after every ranked one and
+/// the earlier before the later, until the next does not fit.
+fn hints_that_fit(hints: &[Hint], room: usize) -> Vec<bool> {
+    let rank = |keys: &str| {
+        HINT_PRIORITY
+            .iter()
+            .position(|ranked| *ranked == keys)
+            .unwrap_or(HINT_PRIORITY.len())
+    };
+    let mut order: Vec<usize> = (0..hints.len()).collect();
+    order.sort_by_key(|&i| (rank(hints[i].0), i));
+    let mut kept = vec![false; hints.len()];
+    let mut width = 0;
+    for i in order {
+        let (keys, label) = &hints[i];
+        let next = width + usize::from(width > 0) * 2 + hint_width(keys, label);
+        if next > room {
+            break;
+        }
+        width = next;
+        kept[i] = true;
+    }
+    kept
 }
 
 /// The pill of the active account's last sync: green when it went through,
@@ -524,51 +570,44 @@ mod tests {
     }
 
     /// The context's hints give way to the view keys: where the line is too
-    /// short for both, whole hints are dropped from its end and marked with
-    /// `…`, and the view keys stay.
+    /// short for both, whole hints are left out, the others keep their
+    /// order, no marker stands for the missing ones, and the view keys stay.
     #[test]
     fn the_hints_are_cut_before_the_view_keys() {
         for (fixture, _) in OTHER_VIEWS {
             let keys = VIEW_KEYS;
             let whole = before_the_view_keys(&hint_row_at(&mut fixture(), 300), keys);
-            assert!(!whole.contains('…'), "300 columns hold every hint: {whole}");
+            let all: Vec<&str> = whole.split("  ").collect();
             for width in [gf::WIDTH, 100, 80, 60] {
                 let row = hint_row_at(&mut fixture(), width);
+                assert!(!row.contains('…'), "{width}: no marker: {row}");
                 let shown = before_the_view_keys(&row, keys);
-                let Some(kept) = shown.strip_suffix('…') else {
-                    assert_eq!(shown, whole, "{width}: nothing is cut");
-                    continue;
-                };
-                let kept = kept.trim_end();
-                assert!(
-                    whole
-                        .strip_prefix(kept)
-                        .is_some_and(|rest| kept.is_empty() || rest.starts_with("  ")),
-                    "{width}: cut between two hints: {row}"
-                );
+                let mut rest = all.iter();
+                for hint in shown.split("  ").filter(|hint| !hint.is_empty()) {
+                    assert!(
+                        rest.any(|whole| whole == &hint),
+                        "{width}: {hint:?} is not a whole hint in its place: {row}"
+                    );
+                }
             }
             let narrow = hint_row_at(&mut fixture(), 80);
             assert!(
-                before_the_view_keys(&narrow, keys).ends_with('…'),
-                "80 columns cut the hints: {narrow}"
+                before_the_view_keys(&narrow, keys).len() < whole.len(),
+                "80 columns leave hints out: {narrow}"
             );
         }
     }
 
-    /// On a 60-column line the pills and the view keys stay, the hints
-    /// between them are cut down to the first and marked with `…`, and
-    /// nothing runs into the pills or off the line (PERSO-429).
+    /// On a 60-column line the mode pill and the view keys stay, the
+    /// hints between them are the two most telling that fit, and nothing
+    /// runs into the pills or off the line (PERSO-429).
     #[test]
     fn a_60_column_line_keeps_the_view_keys_and_cuts_the_hints() {
         let row = hint_row_at(&mut gf::mail_fixture(), 60);
-        let inbox = glyphs::MAILBOX_INBOX.rich;
-        assert!(
-            row.starts_with(&format!(" [ MAIL ] [ {inbox} Inbox ] [ 1/5 ]   ")),
-            "{row}"
-        );
+        assert!(row.starts_with(" [ MAIL ]   "), "{row}");
         assert_eq!(
             hints_of(&row).trim(),
-            format!("j/k Navigate …  {VIEW_KEYS}"),
+            format!("j/k Navigate  Enter Read  {VIEW_KEYS}"),
             "{row}"
         );
         assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
@@ -706,22 +745,22 @@ mod tests {
     }
 
     /// The profile and the waiting reminders stand in pills beside the
-    /// others and the view keys still close the line at 80 columns, the
-    /// hints between them cut to the marker.
+    /// others and the view keys still close the line at 80 columns, where
+    /// the list card shows the mailbox and the position, and the most
+    /// telling hint keeps its place between them.
     #[test]
     fn the_view_keys_stay_beside_the_profile_and_the_reminders() {
         let mut app = gf::mail_fixture();
         app.profile = Some("demo".to_string());
         app.reminders = vec![reminder(), reminder()];
         let row = hint_row_at(&mut app, 80);
-        let (inbox, clock) = (glyphs::MAILBOX_INBOX.rich, glyphs::REMINDER.rich);
+        let clock = glyphs::REMINDER.rich;
         assert!(
-            row.starts_with(&format!(
-                " [ MAIL ] [ profile demo ] [ {inbox} Inbox ] [ 1/5 ] [ {clock} 2 (R) ]   "
-            )),
+            row.starts_with(&format!(" [ MAIL ] [ profile demo ] [ {clock} 2 (R) ]   ")),
             "{row}"
         );
-        assert_eq!(hints_of(&row).trim(), format!("…  {VIEW_KEYS}"), "{row}");
+        assert!(!row.contains("Inbox") && !row.contains("1/5"), "{row}");
+        assert!(hints_of(&row).trim().starts_with("j/k Navigate  "), "{row}");
         assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
         assert_eq!(row.chars().count(), 80, "{row}");
     }
@@ -980,5 +1019,141 @@ mod tests {
             !row.contains("E Edit"),
             "a mail's event is not edited: {row}"
         );
+    }
+
+    /// The app with the active account's last sync gone through, so the
+    /// status line carries its green pill.
+    fn synced(mut app: App) -> App {
+        let mut account = crate::app::AccountState::new(app.account_config.clone());
+        account.sync_health = mp_core::sync_health::SyncHealth::Ok {
+            at: chrono::Local::now(),
+        };
+        app.accounts = vec![account];
+        app
+    }
+
+    /// On every tier, in every reading pane, with or without the profile
+    /// and the reminders, each hint on the line is a whole `keys` + label
+    /// pair: one that does not fit is left out entirely, and no marker
+    /// stands in for it (PERSO-429). The line still ends on the view keys.
+    #[test]
+    fn no_hint_is_cut_at_80_120_or_160_columns() {
+        use crate::app::{hint_bindings, Focus};
+        let whole: Vec<String> = [KeyCtx::Sidebar, KeyCtx::List, KeyCtx::Headers]
+            .into_iter()
+            .chain([KeyCtx::Preview, KeyCtx::Message, KeyCtx::Global])
+            .flat_map(hint_bindings)
+            .map(|kb| format!("{} {}", kb.keys, kb.hint_label()))
+            .chain([VIEW_KEYS.to_string()])
+            .collect();
+        let mut wrong = Vec::new();
+        for focus in [Focus::Sidebar, Focus::List, Focus::Headers, Focus::Preview] {
+            for crowded in [false, true] {
+                for width in [80, 120, 160] {
+                    let mut app = synced(gf::mail_fixture());
+                    app.focus = focus;
+                    if crowded {
+                        app.profile = Some("demo".to_string());
+                        app.reminders = vec![reminder(), reminder()];
+                    }
+                    let row = hint_row_at(&mut app, width);
+                    let hints: Vec<&str> = hints_of(&row)
+                        .split("  ")
+                        .map(str::trim)
+                        .filter(|hint| !hint.is_empty())
+                        .collect();
+                    let cut: Vec<&&str> = hints
+                        .iter()
+                        .filter(|hint| !whole.iter().any(|w| w == **hint))
+                        .collect();
+                    if !cut.is_empty() || hints.last() != Some(&VIEW_KEYS) {
+                        wrong.push(format!("{focus:?} {crowded} {width}: {}", row.trim_end()));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "cut hints:\n{}", wrong.join("\n"));
+    }
+
+    /// The narrow status line is the short one of the narrow figure
+    /// (cards-05): the mode and the sync pill, the list card showing the
+    /// mailbox and the position, then the keys that matter most on one
+    /// card, moving, reading and the palette that finds the rest.
+    #[test]
+    fn the_narrow_status_line_is_short() {
+        let (w, _) = gf::CARDS_NARROW;
+        let row = hint_row_at(&mut synced(gf::mail_fixture()), w);
+        let done = glyphs::SYNC_DONE.rich;
+        assert!(
+            row.starts_with(&format!(" [ MAIL ] [ {done} synced ]   ")),
+            "{row}"
+        );
+        assert_eq!(
+            hints_of(&row).trim(),
+            format!("j/k Navigate  Enter Read  : Palette  {VIEW_KEYS}"),
+            "{row}"
+        );
+        assert_eq!(row.chars().count(), usize::from(w), "{row}");
+    }
+
+    /// Hints give way from the least telling: a wide line keeps moving,
+    /// reading and the palette, and leaves out the keys of no rank from the
+    /// end of the line first, in the order the line shows them.
+    #[test]
+    fn the_hints_give_way_from_the_least_telling() {
+        let row = hint_row_at(&mut synced(gf::mail_fixture()), 160);
+        let hints = hints_of(&row);
+        for kept in [
+            "j/k Navigate",
+            "Enter Read",
+            ": Palette",
+            "r Reply",
+            "a Archive",
+        ] {
+            assert!(hints.contains(kept), "{kept:?} kept: {row}");
+        }
+        assert!(
+            !hints.contains("Esc Back"),
+            "the last unranked goes first: {row}"
+        );
+        let at = |hint: &str| hints.find(hint).unwrap_or(usize::MAX);
+        assert!(
+            at("j/k") < at("Enter") && at("Enter") < at(": Palette"),
+            "{row}"
+        );
+    }
+
+    /// The help overlay's status line names its own keys beside its badge,
+    /// undimmed like the palette's: scroll, filter, close, and while the
+    /// filter takes the keys, keep it or clear it.
+    #[test]
+    fn the_help_overlay_names_its_own_keys() {
+        let t = crate::theme::active();
+        for width in [80, 120, 160] {
+            let mut app = gf::help_overlay_app();
+            let buffer = render_buffer(&mut app, width, gf::HEIGHT);
+            let y = gf::HEIGHT - 1;
+            let row = gf::row_text(&buffer, y);
+            assert!(row.starts_with(" [ HELP ]"), "{row}");
+            assert_eq!(
+                hints_of(&row).trim(),
+                "j/k Scroll  / Filter  Esc Close",
+                "{width}: {row}"
+            );
+            let x = row.find("Esc Close").unwrap() as u16;
+            let x = row[..usize::from(x)].chars().count() as u16;
+            let key = &buffer[(x, y)];
+            assert_eq!(key.fg, t.text, "{width}: a key is text");
+            assert!(key.modifier.contains(Modifier::BOLD), "{width}: and bold");
+            assert_eq!(
+                buffer[(x + 4, y)].fg,
+                t.text_muted,
+                "{width}: a label is muted"
+            );
+        }
+        let mut app = gf::help_overlay_app();
+        app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        let row = hint_row(&mut app);
+        assert_eq!(hints_of(&row).trim(), "Enter Keep  Esc Clear", "{row}");
     }
 }

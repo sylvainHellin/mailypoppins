@@ -19,11 +19,11 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 13 |│                      │     Toggle activity log                                                                                  !                            │
 14 |│                      │     Calendar reminders (snooze, dismiss, open)                                                           R                            │
 15 |│                      │     Send current draft (approve + send)                                                                  x                            │
-16 |│                      │     Notes for the agent (every account)                                                                  N    08-03T10:30:00+02:00    │
+16 |│                      │     Notes for the agent (every account)                                                                  N    0:00+02:00              │
 17 |│                      │     Search all mail (sender, subject, body)                                                             ff                            │
 18 |│                      │     New draft                                                                                           cn                            │
 19 |│                      │     Manage signatures                                                                                   cs                            │
-20 |╰──────────────────────╯     Go to mailboxes (sidebar)                                                                           gm    ced to Exchange (no     │
+20 |╰──────────────────────╯     Go to mailboxes (sidebar)                                                                           gm    hange (no Graph in      │
 21 |                             Go to message list                                                                                  gl                            │
 22 |╭ Activity ────────────╮     Go to reader (body)                                                                                 gr                            │
 23 |│                      │     Go to mailbox (fuzzy picker)                                                                        gf                            │
@@ -46,7 +46,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 40 |│                      │     Archive                                                                                              a                            │
 41 |╰──────────────────────╯                                                                                                   1-37/157    ────────────────────────╯
 42 |
-43 |  HELP   󰚇 Inbox   1/5 
+43 |  HELP                                                                                                                        j/k Scroll  / Filter  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@146..153 bold@155..158
 02 |bold@30..36
@@ -86,7 +86,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 38 |bold@130..131
 39 |bold@130..131
 40 |bold@130..131
-43 |bold@2..8
+43 |bold@2..8 bold@128..131 bold@140..141 bold@150..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..24 fg:border+bg:bg@135..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160

@@ -834,10 +834,12 @@ mod tests {
 
     /// An entry taller than the Activity pane keeps its start, which names
     /// the line that stops the draft, and ends its last row in an ellipsis,
-    /// at 80 and at 100 columns (PERSO-359).
+    /// at the narrowest width that draws the sidebar, 24 and 30 rows tall
+    /// (PERSO-359). Below 100 columns the Mail view is one card and has no
+    /// Activity pane.
     #[test]
     fn an_entry_taller_than_the_activity_pane_keeps_the_line_it_names() {
-        for (width, height) in [(80, 24), (100, 30)] {
+        for (width, height) in [(100, 24), (100, 30)] {
             let mut app = App::default_for_tests();
             app.push_status("Synced".to_string(), StatusLevel::Success);
             app.push_status(

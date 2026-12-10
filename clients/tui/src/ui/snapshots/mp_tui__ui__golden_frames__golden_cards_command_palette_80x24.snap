@@ -8,28 +8,29 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 02 |╭                                                                             ─╮
 03 |│      : commands  › ▏                                          92 of 92     │
 04 |│                                                                              │
-05 |│   ────────────────────────────────────────────────────────────────────────   │
+05 |│▎  ────────────────────────────────────────────────────────────────────────   │
 06 |│                                                                              │
 07 |│     global ─────────────────────────────────────────────────────────────     │
-08 |╰─  ▎   Quit                                                             q     │
-09 |        Cycle focus forward                                            Tab     │
-10 |╭       Cycle focus backward                                     Shift+Tab     │
-11 |│       Toggle this help                                                 ?    ─┤
-12 |╰─      Zoom / unzoom the focused pane                                   z     │
-13 |        Toggle activity log                                              !     │
-14 |╭       Calendar reminders (snooze, dismiss, open)                       R     │
+08 |│   ▎   Quit                                                             q     │
+09 |│       Cycle focus forward                                            Tab     │
+10 |│       Cycle focus backward                                     Shift+Tab     │
+11 |│       Toggle this help                                                 ?     │
+12 |│       Zoom / unzoom the focused pane                                   z     │
+13 |│       Toggle activity log                                              !     │
+14 |│       Calendar reminders (snooze, dismiss, open)                       R     │
 15 |│       Send current draft (approve + send)                              x     │
 16 |│       Notes for the agent (every account)                              N     │
 17 |│       Search all mail (sender, subject, body)                         ff     │
 18 |│       New draft                                                       cn     │
 19 |│       Manage signatures                                               cs     │
 20 |│       Go to mailboxes (sidebar)                                       gm     │
-21 |╰─                                                                            ─╯
+21 |╰─                                                                             ╯
 22 |
 23 |  PALETTE                                      ↑/↓ Move  Enter Run  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@66..73 bold@75..78
 03 |bold@7..19
+05 |bg:surface@1..2 bg:surface@78..79
 08 |bg:surface@4..8 bg:surface+bold@8..12 bg:surface@12..73 bg:surface+bold@73..74 bg:surface@74..76
 09 |bold@71..74
 10 |bold@65..74
@@ -45,23 +46,23 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 20 |bold@72..74
 23 |bold@2..11 bold@49..52 bold@59..64 bold@70..73
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-02 |fg:border+bg:bg@0..2 bg:bg@2..4 fg:text+bg:panel_bg@4..76 bg:bg@76..78 fg:border+bg:bg@78..80
-03 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-04 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-05 |fg:border+bg:bg@0..1 fg:#2e4d7c+bg:panel_bg@4..76 fg:border+bg:bg@79..80
-06 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-07 |fg:border+bg:bg@0..1 fg:#2e4d7c+bg:panel_bg@13..74 fg:border+bg:bg@79..80
-08 |fg:border+bg:bg@0..2 fg:border+bg:bg@79..80
-09 |fg:border+bg:bg@79..80
-10 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@79..80
-11 |fg:border_focused+bg:bg@0..1 fg:border+bg:bg@78..80
-12 |fg:border_focused+bg:bg@0..2 fg:border+bg:bg@79..80
-13 |fg:border+bg:bg@79..80
-14 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-15 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-16 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-17 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-18 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-19 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-20 |fg:border+bg:bg@0..1 fg:border+bg:bg@79..80
-21 |fg:border+bg:bg@0..2 bg:bg@2..4 fg:text+bg:panel_bg@4..76 bg:bg@76..78 fg:border+bg:bg@78..80
+02 |fg:border_focused+bg:bg@0..2 bg:bg@2..4 fg:text+bg:panel_bg@4..76 bg:bg@76..78 fg:border_focused+bg:bg@78..80
+03 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+04 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+05 |fg:border_focused+bg:bg@0..1 fg:#2e4d7c+bg:panel_bg@4..76 fg:border_focused+bg:bg@79..80
+06 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+07 |fg:border_focused+bg:bg@0..1 fg:#2e4d7c+bg:panel_bg@13..74 fg:border_focused+bg:bg@79..80
+08 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+09 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+10 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+11 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+12 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+13 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+14 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+15 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+16 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+17 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+18 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+19 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+20 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@79..80
+21 |fg:border_focused+bg:bg@0..2 bg:bg@2..4 fg:text+bg:panel_bg@4..76 bg:bg@76..78 fg:border_focused+bg:bg@78..80

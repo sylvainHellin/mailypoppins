@@ -33,7 +33,7 @@ use ratatui::style::Style;
 use ratatui::widgets::Block;
 use ratatui::Frame;
 
-use super::app::{App, Overlay, View};
+use super::app::{width_tier, App, Overlay, Tier, View};
 use super::theme::{self, Theme};
 
 /// Paint the whole terminal in the theme's ground: the canvas the cards
@@ -63,16 +63,16 @@ const SIDEBAR_MIN_MAILBOX_ROWS: u16 = 3;
 
 /// Height of the mailbox sidebar, and of the headers pane sized from it.
 ///
-/// The sidebar wants a row per mailbox plus its frame and padding, `spare` blank rows
+/// The sidebar wants a row per mailbox plus its frame and padding, a blank row
 /// and the alert block (a rejected login or a failed sync), but it is capped at a third of `available` so
 /// that an account with many folders does not squeeze the email list below it
 /// to a handful of rows. The sidebar scrolls to keep the open mailbox on
 /// screen (#0141), so the cap hides nothing for good; the floor keeps a few
 /// mailbox rows above the failure block on a short terminal.
-fn sidebar_height(app: &App, available: u16, spare: u16) -> u16 {
+fn sidebar_height(app: &App, available: u16) -> u16 {
     // Two frame rows and two padding rows.
     let fixed = 4 + sidebar::alert_rows(app);
-    let wanted = app.mailboxes.len() as u16 + spare + fixed;
+    let wanted = app.mailboxes.len() as u16 + 1 + fixed;
     let cap = (available / 3).max(fixed + SIDEBAR_MIN_MAILBOX_ROWS);
     wanted.min(cap)
 }
@@ -99,17 +99,16 @@ fn split_left_column(app: &App, area: ratatui::layout::Rect, sidebar_height: u16
     }
 }
 
-/// The narrowest terminal that stands the Mail view's sidebar, list and
-/// reader side by side (plan, "Width tiers"); narrower, the sidebar sits
-/// above the list.
-const THREE_COLUMN_MIN_WIDTH: u16 = 150;
-
-/// The sidebar column's width in the three-column layout (NOTES.md: 24,
-/// 64 and the rest at 160 columns).
+/// The sidebar column's width in the three-column layout of the wide tier
+/// (`Tier::Wide`, from 150 columns).
 const WIDE_SIDEBAR_WIDTH: u16 = 24;
 
-/// The list card's width in the three-column layout.
-const WIDE_LIST_WIDTH: u16 = 64;
+/// The reader card's width in the three-column layout: 76 cells of text
+/// inside its frame and padding, so a line a sender wrapped at 72 to 76
+/// characters stands unbroken (decision-log, 2026-12-10). The list takes
+/// what the sidebar and the reader leave: 54 cells at 160 columns, 44 at
+/// 150, and every column past 160.
+const WIDE_READER_WIDTH: u16 = 80;
 
 /// The cards of the three-column Mail view.
 struct ThreeColumns {
@@ -128,8 +127,8 @@ fn three_columns(app: &App, area: ratatui::layout::Rect) -> ThreeColumns {
         .direction(Direction::Horizontal)
         .constraints([
             Constraint::Length(WIDE_SIDEBAR_WIDTH),
-            Constraint::Length(WIDE_LIST_WIDTH),
             Constraint::Min(0),
+            Constraint::Length(WIDE_READER_WIDTH),
         ])
         .spacing(1)
         .split(area);
@@ -191,9 +190,9 @@ pub fn view(app: &mut App, frame: &mut Frame) {
 /// Everything [`view`] draws, before the depth pass.
 fn draw_view(app: &mut App, frame: &mut Frame) {
     // The canvas goes down first; the cards draw no ground of their own.
-    // The width tiers below stay keyed on `app.terminal_width`, which is
-    // the frame's width, so the key handler's own narrow-tier check
-    // (`terminal_width < 80`) agrees with the layout.
+    // The width tiers below are `width_tier(app.terminal_width)`, the
+    // frame's width, which the key handler reads too, so a key that moves
+    // the focus to a card the tier does not draw zooms it in.
     paint_canvas(frame, theme::active());
     let area = frame.area();
 
@@ -230,10 +229,8 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
         return;
     }
 
-    let show_right = app.terminal_width >= 80;
-    let show_sidebar = app.terminal_width >= 40;
-
-    if app.terminal_width >= THREE_COLUMN_MIN_WIDTH && app.view == View::Mail {
+    let tier = width_tier(app.terminal_width);
+    if tier == Tier::Wide && app.view == View::Mail {
         let wide = three_columns(app, main_area);
         sidebar::render_sidebar(app, frame, wide.sidebar);
         if let Some(activity) = wide.activity {
@@ -241,7 +238,14 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
         }
         list::render_email_list(app, frame, wide.list);
         preview::render_reader(app, frame, wide.reader);
-    } else if show_right {
+    } else if tier == Tier::Narrow && app.view == View::Mail {
+        // One card across the screen (figure cards-05): the focused pane,
+        // the list until the reader takes the keyboard, which zooms it in
+        // (`width_tier` in the key handler). The sidebar stands aside until
+        // `m` focuses it, and the Activity card, as under a zoom.
+        let pane = app.zoom_target().unwrap_or(super::app::Focus::List);
+        render_zoomed_pane(app, frame, main_area, pane);
+    } else if tier != Tier::Narrow {
         let columns = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
@@ -255,7 +259,7 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
             // Frame and padding rows, one per mailbox, one spare, plus whatever the
             // #0071 sync-failure block needs when there is a failure to show,
             // capped so the email list keeps most of the column.
-            let sidebar_height = sidebar_height(app, left_col.height, 1);
+            let sidebar_height = sidebar_height(app, left_col.height);
             let left = split_left_column(app, left_col, sidebar_height);
 
             sidebar::render_sidebar(app, frame, left.sidebar);
@@ -279,23 +283,12 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
                 calendar::render_calendar_split(app, frame, left_col, right_col);
             }
         }
-    } else if show_sidebar && app.view == View::Mail {
-        let sidebar_height = sidebar_height(app, main_area.height, 0);
-        let left = split_left_column(app, main_area, sidebar_height);
-
-        sidebar::render_sidebar(app, frame, left.sidebar);
-        list::render_email_list(app, frame, left.middle);
-        if let Some(activity) = left.activity {
-            sidebar::render_activity_log(app, frame, activity);
-        }
-    } else if app.view == View::Mail {
-        list::render_email_list(app, frame, main_area);
     } else if app.view == View::Contacts {
-        // Non-Mail without a right column (medium and narrow tiers): the mailbox
-        // sidebar is Mail-only chrome, so the active view's content fills the
-        // frame (#TKT-0048). `render_contacts` / `render_calendar` split
-        // themselves into list + detail when the single area is wide enough,
-        // and show the list alone otherwise.
+        // Off Mail on the narrow tier: the mailbox sidebar is Mail-only
+        // chrome, so the active view's content fills the frame (#TKT-0048).
+        // `render_contacts` / `render_calendar` split themselves into list +
+        // detail when the single area is wide enough, and show the list
+        // alone otherwise.
         contacts::render_contacts(app, frame, main_area);
     } else {
         calendar::render_calendar(app, frame, main_area);
@@ -335,11 +328,12 @@ fn render_overlays(app: &mut App, frame: &mut Frame, area: ratatui::layout::Rect
     // Exactly one overlay at a time by construction (#0032): a single match
     // on `app.overlay` replaces the former if-cascade of independent overlay
     // flags. Dim the whole frame first so the modal visually floats above the
-    // recessed main view; the command palette keeps the status line live
-    // for its own keys (figure cards-04), so its backdrop stops above it.
-    let palette = matches!(app.overlay, Overlay::Palette(_));
+    // recessed main view; the command palette and the help overlay keep the
+    // status line live for their own keys (figure cards-04), so their
+    // backdrop stops above it.
+    let own_keys = matches!(app.overlay, Overlay::Palette(_) | Overlay::Help);
     if app.overlay.is_active() {
-        let backdrop = if palette {
+        let backdrop = if own_keys {
             ratatui::layout::Rect {
                 height: area.height.saturating_sub(status::HINT_BAR_HEIGHT),
                 ..area
@@ -658,30 +652,63 @@ mod tests {
         assert_eq!(buffer[(0, gf::HEIGHT - 7)].symbol(), "╰", "the grid closes");
     }
 
-    /// The width tiers stay keyed on the terminal's own width: an
-    /// 80-column terminal keeps the full split and 79 drops to the
-    /// sidebar-and-list tier.
+    /// One function names the tier of a width, for the layout and the keys
+    /// alike: wide from 150 columns, medium from 100, narrow below.
     #[test]
-    fn the_width_tiers_hold_at_80_and_40_columns() {
-        let mut app = gf::mail_fixture();
-        let wide = render_buffer(&mut app, 80, 24);
-        let wide_text: String = (0..24).map(|y| row_text(&wide, y)).collect();
-        assert!(wide_text.contains(" message "), "80 columns: full split");
+    fn the_width_tiers_break_at_100_and_150_columns() {
+        use crate::app::{width_tier, Tier};
+        for (width, tier) in [
+            (0, Tier::Narrow),
+            (80, Tier::Narrow),
+            (99, Tier::Narrow),
+            (100, Tier::Medium),
+            (149, Tier::Medium),
+            (150, Tier::Wide),
+            (160, Tier::Wide),
+        ] {
+            assert_eq!(width_tier(width), tier, "{width}");
+        }
+    }
 
+    /// The width tiers stay keyed on the terminal's own width: 100 columns
+    /// keep the split with the reader, and 99 show one card, the list card
+    /// across the whole width, as on the narrow figure (cards-05), with no
+    /// sidebar and no Activity card.
+    #[test]
+    fn the_width_tiers_hold_at_100_columns() {
         let mut app = gf::mail_fixture();
-        let medium = render_buffer(&mut app, 79, 24);
+        let medium = render_buffer(&mut app, 100, 24);
         let medium_text: String = (0..24).map(|y| row_text(&medium, y)).collect();
-        assert!(
-            !medium_text.contains(" message "),
-            "79 columns: no right column"
-        );
-        assert!(medium_text.contains(" Mail "), "79 columns: sidebar kept");
+        assert!(medium_text.contains(" message "), "100 columns: the reader");
 
-        let mut app = gf::mail_fixture();
-        let narrow = render_buffer(&mut app, 39, 16);
-        let narrow_text: String = (0..16).map(|y| row_text(&narrow, y)).collect();
-        assert!(!narrow_text.contains(" Mail "), "39 columns: list alone");
-        assert!(narrow_text.contains(" Inbox "), "39 columns: list kept");
+        for (w, h) in [(99, 24), (80, 24), (39, 16)] {
+            let mut app = gf::mail_fixture();
+            let buffer = render_buffer(&mut app, w, h);
+            let text: String = (0..h).map(|y| row_text(&buffer, y)).collect();
+            assert!(!text.contains(" message "), "{w}: no reader");
+            assert!(!text.contains(" Mail "), "{w}: no sidebar");
+            assert!(!text.contains("Activity"), "{w}: no Activity card");
+            assert!(text.contains("Inbox"), "{w}: the list card");
+            assert_eq!(
+                corners(&buffer, CARDS_TOP),
+                [(0, "left"), (w - 1, "right")],
+                "{w}: one card across the width"
+            );
+            assert_eq!(buffer[(0, h - 3)].symbol(), "╰", "{w}: down to the gap row");
+        }
+    }
+
+    /// A narrow screen draws the focused pane alone, so the focus never
+    /// rests on a card the user cannot see: the reader when it has the
+    /// keyboard, the list otherwise.
+    #[test]
+    fn a_narrow_screen_draws_the_focused_pane() {
+        let (w, h) = gf::CARDS_NARROW;
+        let mut app = gf::mail_view_reader_focus_app();
+        let buffer = render_buffer(&mut app, w, h);
+        let top = row_text(&buffer, CARDS_TOP);
+        assert!(top.contains("message"), "{top}");
+        assert_eq!(corners(&buffer, CARDS_TOP), [(0, "left"), (w - 1, "right")]);
     }
 
     /// The x of every top-left and top-right card corner on row `y`.
@@ -696,33 +723,61 @@ mod tests {
     }
 
     /// At 160 columns the Mail view stands its three cards side by side,
-    /// sidebar 24, list 64 and reader 70 cells, one canvas cell apart.
+    /// sidebar 24, list 54 and reader 80 cells, one canvas cell apart
+    /// (decision-log, reader width). The reader keeps its 80 cells at every
+    /// wide width and the list takes what is left: 44 cells at 150.
     #[test]
-    fn the_wide_mail_view_is_three_cards_of_24_64_and_70() {
+    fn the_wide_mail_view_is_three_cards_of_24_54_and_80() {
+        for (w, list_right) in [(160, 78), (150, 68), (190, 108)] {
+            let h = gf::CARDS_WIDE.1;
+            let mut app = gf::mail_fixture();
+            app.show_activity_log = false;
+            let buffer = render_buffer(&mut app, w, h);
+            assert_eq!(
+                corners(&buffer, CARDS_TOP),
+                [
+                    (0, "left"),
+                    (23, "right"),
+                    (25, "left"),
+                    (list_right, "right"),
+                    (list_right + 2, "left"),
+                    (w - 1, "right")
+                ],
+                "{w}: {}",
+                row_text(&buffer, CARDS_TOP)
+            );
+            assert_eq!(w - (list_right + 2), 80, "{w}: the reader is 80 wide");
+            let top = row_text(&buffer, CARDS_TOP);
+            assert!(top[..top.find('╮').unwrap()].contains("Mail"), "{top}");
+            assert!(top.contains("Inbox"), "{top}");
+            // Each card runs down to the gap row over the status line.
+            for x in [0, 25, list_right + 2] {
+                assert_eq!(
+                    buffer[(x, h - 3)].symbol(),
+                    "╰",
+                    "{w}: the card at {x} closes"
+                );
+            }
+        }
+    }
+
+    /// The wide reader holds 76 cells of text, so a line its sender wrapped
+    /// at 76 characters stands on one row, unbroken.
+    #[test]
+    fn the_wide_reader_shows_a_76_character_line_unbroken() {
+        let line = "The figures are also on the shared ledger page, with the nursery line apart.";
+        assert_eq!(line.chars().count(), 76);
         let (w, h) = gf::CARDS_WIDE;
         let mut app = gf::mail_fixture();
-        app.show_activity_log = false;
+        app.list_index = 1;
+        app.prime_preview_body(format!("Dear Mary,\n\n{line}\n\nGeorge\n"));
         let buffer = render_buffer(&mut app, w, h);
-        assert_eq!(
-            corners(&buffer, CARDS_TOP),
-            [
-                (0, "left"),
-                (23, "right"),
-                (25, "left"),
-                (88, "right"),
-                (90, "left"),
-                (159, "right")
-            ],
-            "{}",
-            row_text(&buffer, CARDS_TOP)
+        let rows: Vec<String> = (0..h).map(|y| row_text(&buffer, y)).collect();
+        assert!(
+            rows.iter().any(|row| row.contains(line)),
+            "the line is broken:\n{}",
+            rows.join("\n")
         );
-        let top = row_text(&buffer, CARDS_TOP);
-        assert!(top[..top.find('╮').unwrap()].contains("Mail"), "{top}");
-        assert!(top.contains("Inbox"), "{top}");
-        // Each card runs down to the gap row over the status line.
-        for x in [0, 25, 90] {
-            assert_eq!(buffer[(x, h - 3)].symbol(), "╰", "the card at {x} closes");
-        }
     }
 
     /// In the wide layout the Activity card takes the lower half of the
@@ -801,7 +856,7 @@ mod tests {
     fn the_sidebar_is_capped_so_the_email_list_keeps_the_room() {
         let mut app = gf::mail_fixture();
         let natural = app.mailboxes.len() as u16 + 5;
-        assert_eq!(super::sidebar_height(&app, 60, 1), natural);
+        assert_eq!(super::sidebar_height(&app, 60), natural);
 
         app.mailboxes = (0..12)
             .map(|i| crate::app::MailboxInfo {
@@ -813,9 +868,9 @@ mod tests {
             })
             .collect();
         app.mailbox_counts = vec![0; 12];
-        assert_eq!(super::sidebar_height(&app, 30, 1), 10, "a third of 30");
-        assert_eq!(super::sidebar_height(&app, 90, 1), 17, "uncapped when tall");
-        assert_eq!(super::sidebar_height(&app, 9, 1), 7, "floor of 3 mailboxes");
+        assert_eq!(super::sidebar_height(&app, 30), 10, "a third of 30");
+        assert_eq!(super::sidebar_height(&app, 90), 17, "uncapped when tall");
+        assert_eq!(super::sidebar_height(&app, 9), 7, "floor of 3 mailboxes");
     }
 
     /// No terminal is too small to paint: down to a single cell the layout

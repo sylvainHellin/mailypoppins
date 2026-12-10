@@ -42,7 +42,7 @@ expression: snapshot
 36 |│                                        │ │                                                                           │
 37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
 38 |
-39 |  MAIL   󰚇 Inbox   1/5      j/k Navigate  v Select  J / K Next/prev  Enter Read  e Editor  r Reply …  Space Views
+39 |  MAIL   󰚇 Inbox   1/5             j/k Navigate  v Select  Enter Read  r Reply  a Archive  : Palette  Space Views
 == depth runs (rev, bold; a fill off the canvas and the focus and signal foregrounds, by slot) ==
 00 |fg:border_focused@1..2 bg:border_focused+bold@2..10 fg:border_focused@10..11 bg:idx237@13..25 bg:idx237@28..40 bold@106..113 fg:unread@114..115 bg:unread+bold@115..118 fg:unread@118..119
 04 |bg:idx237@1..4 bg:idx237+bold@4..9 bg:idx237@9..39 bg:idx237+fg:unread+bold@39..40 bg:idx237@40..41 bold@45..78 bold@79..80 bold@81..83
@@ -65,7 +65,7 @@ expression: snapshot
 26 |fg:border_focused@0..1 fg:border_focused@41..42
 27 |fg:border_focused@0..1 fg:border_focused@41..42
 28 |fg:border_focused@0..37 fg:border_focused@40..42 fg:border_focused@45..47
-39 |fg:border_focused@1..2 bg:border_focused+bold@2..8 fg:border_focused@8..9 bg:idx237@11..20 bg:idx237@23..28 bold@34..37 bold@48..49 bold@58..63 bold@75..80 bold@87..88 bold@97..98 bold@108..113
+39 |fg:border_focused@1..2 bg:border_focused+bold@2..8 fg:border_focused@8..9 bg:idx237@11..20 bg:idx237@23..28 bold@41..44 bold@55..56 bold@65..70 bold@77..78 bold@86..87 bold@97..98 bold@108..113
 == chrome runs (fg and bg of border and title cells, by theme slot) ==
 02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..42 fg:border+bg:bg@43..45 fg:text_muted+bg:bg@45..52 fg:border+bg:bg@52..120
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@41..42 fg:border+bg:bg@43..44 fg:border+bg:bg@119..120

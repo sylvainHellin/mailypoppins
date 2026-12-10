@@ -925,6 +925,13 @@ Rejected: a new key.
 Source: Jean-Claude's call, not vetoed on the design page 2026-12-10_send-to-agent.
 Status: accepted
 
+## 2026-12-10 - The wide Mail view gives the reader a fixed card of 80 cells, 76 of them text, beside a sidebar of 24, and the list takes the rest (PERSO-429)
+
+Why: Sylvain chose to widen the reader. Many senders wrap their plain text at 72 to 76 characters, and the old reader card of 70 cells held 66 characters of text, so those lines broke in two. At 160 columns the split is 24, 54 and 80; at 150 the list has 44 cells, and every column above 160 goes to the list.
+Rejected: keeping the 64/70 split and re-flowing the text; keeping it and letting lines of 72 to 78 characters break.
+Source: comment export of the Tidemark page `2026-12-10_tui-redesign`, answer `reader-width`, 10 Dec 2026.
+Status: accepted
+
 ## 2026-12-11 - mp's commands become nouns with verbs, and the old flat names stop working in 0.14 (PERSO-436)
 
 Why: 44 flat commands made `mp --help` hard to scan; the nouns are `draft`, `outbox`, `mail`, `attachment`, `notes`, `mailbox`, `block`, `calendar`, `event`, `account`, `config`, `signature`, `contacts`, `hooks`, `daemon`, `completions` and `util`, with `sync` and `watch` kept top-level (full tree in PERSO-436).

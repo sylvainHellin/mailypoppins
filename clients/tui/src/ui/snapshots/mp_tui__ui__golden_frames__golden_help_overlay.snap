@@ -42,7 +42,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 36 |│        Next / previous message                                                                          J / K        │
 37 |╰────                                                                                                  1-33/157    ────╯
 38 |
-39 |  HELP   󰚇 Inbox   1/5 
+39 |  HELP                                                                                j/k Scroll  / Filter  Esc Close
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@2..10 bold@106..113 bold@115..118
 02 |bold@10..16
@@ -78,4 +78,4 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 33 |bold@104..111
 34 |bold@104..111
 36 |bold@106..111
-39 |bold@2..8
+39 |bold@2..8 bold@88..91 bold@100..101 bold@110..113

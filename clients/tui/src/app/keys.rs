@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{
-    AccountPicker, Action, ActivityLevelFilter, App, AttachmentPicker, AttachmentPickerMode,
-    BlockChooser, BlockedSendersOverlay, CommandPalette, ComposeField, ComposeMode,
-    ComposeSuggestion, ComposeWizard, ConfirmAction, ConfirmDialog, DirPicker, DirPickerMode,
-    EmailEntry, EntryKey, EventFormRow, Focus, MailboxKind, MailboxPicker, Message, MessageRef,
-    Overlay, PickerPurpose, ResolveKeep, RsvpChoice, RsvpOverlay, RsvpRow, SearchField,
+    width_tier, AccountPicker, Action, ActivityLevelFilter, App, AttachmentPicker,
+    AttachmentPickerMode, BlockChooser, BlockedSendersOverlay, CommandPalette, ComposeField,
+    ComposeMode, ComposeSuggestion, ComposeWizard, ConfirmAction, ConfirmDialog, DirPicker,
+    DirPickerMode, EmailEntry, EntryKey, EventFormRow, Focus, MailboxKind, MailboxPicker, Message,
+    MessageRef, Overlay, PickerPurpose, ResolveKeep, RsvpChoice, RsvpOverlay, RsvpRow, SearchField,
     SearchOverlayFocus, SearchScope, SignaturesMode, SignaturesOverlay, StatusLevel, TextInput,
-    ThreadEntry, ThreadOverlay,
+    ThreadEntry, ThreadOverlay, Tier,
 };
 
 impl App {
@@ -367,12 +367,12 @@ impl App {
             A::GoReader => {
                 // `gr`: go to the body pane, an explicit "I am reading this"
                 // that marks the message read, as Tab into it does (#0110).
-                // Under 80 columns it zooms, as `Enter` does, because the
-                // split draws no body pane there.
+                // On the narrow tier it zooms, as `Enter` does, because the
+                // screen draws no body pane there.
                 self.pending_prefix = None;
                 if self.focus != Focus::Preview {
                     self.focus = Focus::Preview;
-                    if self.terminal_width < 80 {
+                    if width_tier(self.terminal_width) == Tier::Narrow {
                         self.zoomed = true;
                     }
                     self.queue_mark_open_read();
@@ -664,9 +664,10 @@ impl App {
             // into the body pane, which is the explicit open that marks it
             // read, the same as a `Tab` landing there (#0110). `$EDITOR` is
             // `e` (PERSO-92). Already in the body pane, there is nothing to do.
-            // Under 80 columns the split draws no body pane (`ui::render`), so
-            // the move also zooms: the zoom follows focus, and the body then
-            // fills the content area instead of taking the keyboard unseen.
+            // On the narrow tier the screen draws no body pane (`width_tier`,
+            // which the layout reads too), so the move also zooms: the zoom
+            // follows focus, and the body then fills the content area
+            // instead of taking the keyboard unseen.
             A::FocusBody => {
                 self.pending_prefix = None;
                 // `Enter` on a collapsed conversation with more than itself
@@ -678,7 +679,7 @@ impl App {
                 }
                 if self.focus != Focus::Preview {
                     self.focus = Focus::Preview;
-                    if self.terminal_width < 80 {
+                    if width_tier(self.terminal_width) == Tier::Narrow {
                         self.zoomed = true;
                     }
                     self.queue_mark_open_read();
@@ -5014,7 +5015,7 @@ mod tests {
         assert_eq!(app.focus, Focus::List);
     }
 
-    /// Under 80 columns `gr` zooms the body pane, as `Enter` does.
+    /// On the narrow tier `gr` zooms the body pane, as `Enter` does.
     #[test]
     fn gr_in_a_narrow_terminal_zooms_the_body_pane() {
         let mut app = app_with_emails(sample());
@@ -5025,7 +5026,7 @@ mod tests {
         assert_eq!(app.zoomed_pane(), Some(Focus::Preview));
     }
 
-    /// Under 80 columns the split draws no body pane, so `Enter` zooms it:
+    /// On the narrow tier the screen draws no body pane, so `Enter` zooms it:
     /// focus must never land in a pane the user cannot see.
     #[test]
     fn enter_in_a_narrow_terminal_zooms_the_body_pane() {
@@ -5038,6 +5039,32 @@ mod tests {
         assert_eq!(app.focus, Focus::Preview);
         assert_eq!(app.zoomed_pane(), Some(Focus::Preview));
         assert_eq!(queued_mark_reads(&app), 1);
+    }
+
+    /// The narrow tier ends at 100 columns for the keys as for the layout:
+    /// at 99 the screen holds one card, so focusing the reader with `Enter`
+    /// or `gr` zooms it; at 100 the split draws the reader beside the list
+    /// and the focus moves without a zoom.
+    #[test]
+    fn focusing_the_reader_zooms_it_below_100_columns_only() {
+        type Keys = fn(&mut App);
+        let enter: Keys = |app| {
+            app.handle_key(KeyEvent::from(KeyCode::Enter));
+        };
+        let gr: Keys = |app| {
+            app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+            app.handle_key(KeyEvent::from(KeyCode::Char('r')));
+        };
+        for (name, keys) in [("Enter", enter), ("gr", gr)] {
+            for (width, zoomed) in [(99, Some(Focus::Preview)), (100, None)] {
+                let mut app = app_with_emails(sample());
+                app.terminal_width = width;
+                app.list_index = 0;
+                keys(&mut app);
+                assert_eq!(app.focus, Focus::Preview, "{name} at {width}");
+                assert_eq!(app.zoomed_pane(), zoomed, "{name} at {width}");
+            }
+        }
     }
 
     /// At a width that draws the body pane, `Enter` only moves focus and

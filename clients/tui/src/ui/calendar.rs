@@ -48,7 +48,10 @@ const TIME_WIDTH: usize = 11;
 /// The all-day band's most rows, the last one saying how many more there are.
 const BAND_ROWS: usize = 3;
 
-/// Render the whole Calendar view into `area`: the medium and narrow tiers.
+/// Render the whole Calendar view into `area`, the narrow tier's single
+/// card: the agenda beside its event card, the day grid beside it when
+/// there is room, and otherwise a grid with the event under the cursor in a
+/// strip below it, as on the wider tiers, down to the agenda's own minimum.
 pub(super) fn render_calendar(app: &App, frame: &mut Frame, area: Rect) {
     match app.calendar_view.layout {
         CalendarLayout::Agenda if area.width >= DETAIL_MIN_WIDTH => {
@@ -61,6 +64,9 @@ pub(super) fn render_calendar(app: &App, frame: &mut Frame, area: Rect) {
             let cols = split(area, 60);
             render_day(app, frame, cols[0], None);
             render_detail(app, frame, cols[1]);
+        }
+        CalendarLayout::Day | CalendarLayout::Week if area.width >= DETAIL_MIN_WIDTH => {
+            render_grid_and_strip(app, frame, area);
         }
         CalendarLayout::Day => render_day(app, frame, area, None),
         CalendarLayout::Week => render_week(app, frame, area),
@@ -84,6 +90,12 @@ pub(super) fn render_calendar_split(
         render_detail(app, frame, detail_area);
         return;
     }
+    render_grid_and_strip(app, frame, list_area.union(detail_area));
+}
+
+/// The day or week grid over `area`, with the event under the cursor in a
+/// one-line strip below it.
+fn render_grid_and_strip(app: &App, frame: &mut Frame, area: Rect) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -91,7 +103,7 @@ pub(super) fn render_calendar_split(
             Constraint::Length(SELECTED_STRIP_HEIGHT),
         ])
         .spacing(1)
-        .split(list_area.union(detail_area));
+        .split(area);
     if app.calendar_view.layout == CalendarLayout::Day {
         render_day(app, frame, rows[0], None);
     } else {

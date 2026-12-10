@@ -22,9 +22,8 @@ use super::widgets::card;
 const DETAIL_MIN_WIDTH: u16 = 56;
 
 /// Render the whole Contacts view into `area`. Splits into list + detail when
-/// wide enough; list-only otherwise. Used by the single-area tiers (medium and
-/// narrow); the wide tier drives the two columns directly via
-/// [`render_contacts_split`].
+/// wide enough; list-only otherwise. Used by the narrow tier; the wider tiers
+/// drive the two columns directly via [`render_contacts_split`].
 pub(super) fn render_contacts(app: &App, frame: &mut Frame, area: Rect) {
     if area.width >= DETAIL_MIN_WIDTH {
         let cols = Layout::default()

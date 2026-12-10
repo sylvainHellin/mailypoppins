@@ -7,7 +7,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
 use super::super::app::{
-    extract_display_name, App, DateGroup, EmailEntry, Focus, NotePrompt, NoteStage, TextInput, Tz,
+    extract_display_name, width_tier, App, DateGroup, EmailEntry, Focus, NotePrompt, NoteStage,
+    TextInput, Tier, Tz,
 };
 use super::super::glyphs;
 use super::super::theme;
@@ -118,11 +119,8 @@ const MARKER_W: u16 = 2;
 /// The sender column of a wide terminal (the cards design, PERSO-429).
 const SENDER_W: u16 = 18;
 
-/// The sender column of a terminal narrower than [`NARROW_TERMINAL`].
+/// The sender column of the narrow tier (`Tier::Narrow`, figure cards-05).
 const SENDER_W_NARROW: u16 = 16;
-
-/// The terminal width below which the sender column narrows.
-const NARROW_TERMINAL: u16 = 100;
 
 /// The date column, right-aligned at the end of the row: `09:12`,
 /// `Yesterday`, `Tue`, `3 Dec`, `3 Dec 24`.
@@ -816,7 +814,8 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
         .collect();
     ROWS_BUILT.set(rows.len() + headings);
 
-    let cols = Columns::new(list_area.width, app.terminal_width < NARROW_TERMINAL);
+    let narrow = width_tier(app.terminal_width) == Tier::Narrow;
+    let cols = Columns::new(list_area.width, narrow);
     let buf = frame.buffer_mut();
     for (y, line) in (list_area.y..).zip(&lines) {
         let index = match *line {
