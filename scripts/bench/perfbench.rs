@@ -760,8 +760,20 @@ fn run(
         let calibrated =
             |of: &str, samples: &[f64]| dist(&format!("{CALIB}{of}"), scale, "ms", samples);
         phase("mirror the fixture");
-        mirror_fixture(&source, &root, false)
+        // The blob links are made once per fixture: walking the 50k
+        // fixture's 66k blob files to check them took minutes whenever
+        // other jobs had pushed their inodes out of the cache.
+        let linked = root.with_extension("linked");
+        let stamp = std::fs::read(source.join(".stamp")).ok();
+        let relink = stamp.is_none() || std::fs::read(&linked).ok() != stamp;
+        if relink {
+            let _ = std::fs::remove_file(&linked);
+        }
+        mirror_fixture(&source, &root, false, relink)
             .with_context(|| format!("mirroring {}", source.display()))?;
+        if let (true, Some(stamp)) = (relink, &stamp) {
+            std::fs::write(&linked, stamp)?;
+        }
         let paths = Paths::of(&root);
         phase("cold start");
         let mut calib = Vec::new();
@@ -846,14 +858,17 @@ fn run(
     Ok(())
 }
 
-/// Make the work root an exact mirror of the fixture. Every file under a
-/// `blobs` directory is a hard link to the fixture's own: a blob is
+/// Make the work root a mirror of the fixture. Every file under a `blobs`
+/// directory is a hard link to the fixture's own: a blob is
 /// content-addressed, written by a rename and removed by an unlink, never
-/// changed in place, so the fixture stays intact. The links are kept from one
-/// run to the next, since making or removing the 50k fixture's ~66k of them
-/// costs 10 s each on a busy disk; the store and the config, which a run
-/// writes, are copied afresh, and whatever the last run added is removed.
-fn mirror_fixture(from: &Path, to: &Path, in_blobs: bool) -> Result<()> {
+/// changed in place, so the fixture stays intact. The `blobs` directories are
+/// walked only when `link_blobs` is set, once per fixture, and otherwise left
+/// as the last run left them: the blobs a run's writer added are then
+/// unreferenced by the restored store, so no read meets them, and the next
+/// run's writer writes the same ones again. Every other file (the stores and
+/// the config, which a run writes) is synced to the fixture's bytes, and
+/// whatever else the last run added outside `blobs` is removed.
+fn mirror_fixture(from: &Path, to: &Path, in_blobs: bool, link_blobs: bool) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     std::fs::create_dir_all(to)?;
     std::fs::set_permissions(to, std::fs::metadata(from)?.permissions())?;
@@ -866,8 +881,11 @@ fn mirror_fixture(from: &Path, to: &Path, in_blobs: bool) -> Result<()> {
         stale.remove(&entry.file_name());
         let (src, dst) = (entry.path(), to.join(entry.file_name()));
         let kind = entry.file_type()?;
-        if kind.is_dir() {
-            mirror_fixture(&src, &dst, in_blobs || entry.file_name() == "blobs")?;
+        let blobs = in_blobs || entry.file_name() == "blobs";
+        if kind.is_dir() && blobs && !link_blobs && dst.is_dir() {
+            continue;
+        } else if kind.is_dir() {
+            mirror_fixture(&src, &dst, blobs, link_blobs)?;
         } else if kind.is_file() && in_blobs {
             match std::fs::symlink_metadata(&dst) {
                 Ok(have) if have.ino() == entry.metadata()?.ino() => continue,
@@ -877,7 +895,7 @@ fn mirror_fixture(from: &Path, to: &Path, in_blobs: bool) -> Result<()> {
             }
             std::fs::hard_link(&src, &dst)?;
         } else if kind.is_file() {
-            std::fs::copy(&src, &dst)?;
+            sync_file(&src, &dst)?;
         } else {
             bail!("{} is neither a file nor a directory", src.display());
         }
@@ -893,9 +911,42 @@ fn mirror_fixture(from: &Path, to: &Path, in_blobs: bool) -> Result<()> {
     Ok(())
 }
 
+/// Make `dst` byte for byte equal to `src`, rewriting only the 1 MiB chunks
+/// that differ: a run changes a few MiB of the 50k fixture's 223 MiB store,
+/// and a whole copy of it waited minutes on write-back when other jobs were
+/// loading the disk.
+fn sync_file(src: &Path, dst: &Path) -> Result<()> {
+    use std::os::unix::fs::FileExt;
+    if !std::fs::symlink_metadata(dst).is_ok_and(|m| m.is_file()) {
+        let _ = std::fs::remove_dir_all(dst);
+        std::fs::copy(src, dst)?;
+        return Ok(());
+    }
+    let from = std::fs::File::open(src)?;
+    let to = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dst)?;
+    let len = from.metadata()?.len();
+    to.set_len(len)?;
+    const CHUNK: u64 = 1 << 20;
+    let (mut want, mut have) = (vec![0u8; CHUNK as usize], vec![0u8; CHUNK as usize]);
+    let mut at = 0;
+    while at < len {
+        let n = CHUNK.min(len - at) as usize;
+        from.read_exact_at(&mut want[..n], at)?;
+        to.read_exact_at(&mut have[..n], at)?;
+        if want[..n] != have[..n] {
+            to.write_all_at(&want[..n], at)?;
+        }
+        at += n as u64;
+    }
+    Ok(())
+}
+
 /// Spawn to the first answered handshake, and to the first answered listing
-/// of the big mailbox, five times over; the page cache stays warm, so this is
-/// the process and the store open, not the disk.
+/// of the big mailbox, six times over with the first discarded; the page
+/// cache stays warm, so this is the process and the store open, not the disk.
 fn cold_start(
     mp: &Path,
     paths: &Paths,
@@ -1832,4 +1883,33 @@ fn compare(before: &Path, after: &Path, threshold: f64, noisy: Option<&Path>) ->
         rows.len()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `sync_file` leaves `dst` equal to `src` whatever it held before:
+    /// missing, longer, shorter, or different in one chunk only.
+    #[test]
+    fn sync_file_makes_an_exact_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        let body: Vec<u8> = (0..(3 << 20) + 12_345).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&src, &body).unwrap();
+
+        sync_file(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), body, "missing dst");
+
+        let mut longer = body.clone();
+        longer[(1 << 20) + 7] ^= 0xFF;
+        longer.extend_from_slice(&[9; 5_000_000]);
+        std::fs::write(&dst, &longer).unwrap();
+        sync_file(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), body, "longer dst");
+
+        std::fs::write(&dst, &body[..1000]).unwrap();
+        sync_file(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), body, "shorter dst");
+    }
 }

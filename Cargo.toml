@@ -175,6 +175,8 @@ socket2 = { version = "0.6", features = ["all"] }
 [[example]]
 name = "perfbench"
 path = "scripts/bench/perfbench.rs"
+# Its own tests (the work-copy sync) run with `cargo test --workspace`.
+test = true
 
 # Line tables keep file:line in backtraces but drop full debug info: test binaries
 # shrink several-fold, and cargo never deletes stale ones from target/debug.
