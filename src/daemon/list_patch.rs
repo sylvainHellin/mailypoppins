@@ -21,9 +21,10 @@
 //!
 //! An `insert` or `update` carries the row as `message.list_window` would
 //! answer it ([`window::dated_row_by_id`]); a `remove` carries the `id` and the
-//! `ord` the row had, which a move keeps and which the write path read before
-//! its commit. A row a job names is an `update` (a flag change) or an `insert`
-//! (a move, wherever it now is) in the mailbox that holds it now, and a
+//! `ord` the row had, which a move keeps and the publisher reads from the
+//! moved row, and which a delete's write path read before its commit. A row
+//! a job names is an `update` (a flag change) or an `insert` (a move,
+//! wherever it now is) in the mailbox that holds it now, and a
 //! `remove` from the mailbox a move or a delete took it out of when it is no
 //! longer there; a job publishes nothing for a mailbox a later call took the
 //! row out of, since that call's job publishes it. A move, a delete or a
@@ -107,7 +108,8 @@ pub struct Touched {
     /// The mailbox the row was in before the action.
     pub mailbox: String,
     /// The `ord` the row had before the action, for the `remove` of a row
-    /// the publisher no longer finds; `None` when the caller did not read it.
+    /// the publisher no longer finds; `None` when the caller did not read it
+    /// (every action but a delete: a moved or flagged row keeps its `ord`).
     pub ord: Option<[i64; 2]>,
 }
 

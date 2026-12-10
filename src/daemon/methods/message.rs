@@ -2267,17 +2267,15 @@ async fn mutate_with<E: OpExecutor>(
             pending_ops::Runner::Caller(scope)
         });
 
-    // The place the row had, read before the commit: the `remove` of a
-    // `list.patch` names it when the publisher no longer finds the row (D3b).
-    // One read on the primary key.
+    // The place a deleted row had, read before the commit: the `remove` of a
+    // `list.patch` names it, since the publisher no longer finds the row
+    // (D3b). A moved row keeps its `ord`, which the publisher reads from it.
     let ord_before = match kind {
-        Kind::Delete | Kind::Move | Kind::Archive => {
-            crate::store::window::key_by_id(&store, row.id)
-                .ok()
-                .flatten()
-                .map(|(date, id)| [date, id])
-        }
-        Kind::SetRead | Kind::SetFlag => None,
+        Kind::Delete => crate::store::window::key_by_id(&store, row.id)
+            .ok()
+            .flatten()
+            .map(|(date, id)| [date, id]),
+        Kind::Move | Kind::Archive | Kind::SetRead | Kind::SetFlag => None,
     };
 
     // Through the durable queue in every case, which is the one place a row
