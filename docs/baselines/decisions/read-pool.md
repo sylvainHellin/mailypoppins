@@ -96,11 +96,14 @@ and one short one (a preview), which is the shape the pool has to keep from coll
 
 ## The shape this implies
 
-- Each per-account runtime owns exactly `DEFAULT_READ_POOL_SIZE` read connections, each pinned to
-  its own thread for the life of the runtime, opened through `Store::open` with the existing pragmas.
-- A read is dispatched to a free connection and waits when all are busy, FIFO, so a preview behind
-  a preview is still fast; a read that finds no free connection within 30 s fails with an error
-  naming the wait instead of hanging.
+- Each per-account runtime owns exactly `DEFAULT_READ_POOL_SIZE` read connections for the life of
+  the runtime, opened through `Store::open` with the existing pragmas. The measurement's prototype
+  pinned each connection to a thread of its own; `src/store/pool.rs` instead hands a free connection
+  to the thread that asked and takes it back when the read drops it, which keeps the bound on
+  concurrent readers the numbers depend on.
+- A read takes a free connection and waits when all are busy; a returned connection wakes one
+  waiter (`Condvar::notify_one`), with no promise of arrival order. A read that finds no free
+  connection within 30 s fails with an error naming the store instead of hanging.
 - The writer connection is separate and outside the pool, one per account, because a sync
   transaction must never take a read slot and because SQLite serialises writers anyway.
 - The pool size is a constant in this phase, not a config key.
@@ -160,5 +163,8 @@ record and the commands above no longer run.
 
 The measurement above sized the pool for the runtime's own reads, while each daemon request opened a store of its own.
 Since every daemon read checks out a pooled connection, the pool also bounds how many clients read one account at once.
-With two connections, the search-churn soak test (`tests/daemon_soak.rs`, four clients rotating three listings and two searches) puts the four clients' median read at 3.13, 3.74 and 3.44 times a lone client's, above the test's convoy factor of 3; with four connections it is 1.54, 1.59 and 1.95, in runs interleaved with the two-connection ones at a load average of 18 to 28 (`.agents/research/2026-12-10-readpool-findings.md`).
+With two connections, the search-churn soak test (`tests/daemon_soak.rs`, four clients rotating three listings and two searches) puts the four clients' median read at 3.13, 3.74, 3.44 and 4.23 times a lone client's, above the test's convoy factor of 3; with four connections it is 1.54, 1.59, 1.95 and 2.19, in runs interleaved with the two-connection ones at a load average of 18 to 28 (`.agents/research/2026-12-10-readpool-findings.md`).
 Four connections per account cost two more descriptors on each database and two more page and statement caches than two.
+
+The pool covers the read methods `perfbench counts` drives: `state.bootstrap`, `mailbox.list` (the combined listing included), `message.list`, `message.list_stream`, `message.list_conversations`, `message.get`, `message.html`, `message.search`, `message.thread` and `message.attachments`, each at zero store opens and zero statement prepares per request.
+`draft.list` and the other `draft.*` reads, `note.*`, the `send.*` queries (`send.hold_status`, `send.outbox_list`), `calendar.*`, `hook.*`, `diagnostic.*` and `contact.*` still open a store per request, and a client calling them in parallel still opens connections beside the pool (the sites are listed in `.agents/research/2026-12-10-d1-review-sonnet.md`, F2).

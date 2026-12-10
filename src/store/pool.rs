@@ -2,9 +2,11 @@
 //!
 //! `docs/baselines/decisions/read-pool.md` measured the question this module
 //! answers: how many read connections one account's runtime holds so that a
-//! preview read is not stuck behind a 5000-row listing. It found two; every
-//! daemon read now goes through the pool, and four clients reading at once
-//! queue behind two connections, so [`DEFAULT_READ_POOL_SIZE`] is four. The
+//! preview read is not stuck behind a 5000-row listing. It found two; the
+//! daemon's main read methods now go through the pool (the decision record
+//! lists which, and which still open a store per request), and four clients
+//! reading at once queue behind two connections, so
+//! [`DEFAULT_READ_POOL_SIZE`] is four. The
 //! writer connection is not one of them: a sync transaction must never
 //! occupy a read slot.
 //!
@@ -72,8 +74,8 @@ use anyhow::{anyhow, Context, Result};
 use super::Store;
 
 /// Read connections per account runtime. `docs/baselines/decisions/read-pool.md`
-/// chose two when only the runtime read through the pool; with every daemon
-/// read on it, two made four concurrent clients queue (the search-churn soak
+/// chose two when only the runtime read through the pool; with the daemon's
+/// main read methods on it, two made four concurrent clients queue (the search-churn soak
 /// test's median read at 3.1 to 3.7 times a lone client's) and four does not
 /// (1.5 to 2.0). The writer connection is separate and outside the pool.
 pub const DEFAULT_READ_POOL_SIZE: usize = 4;
