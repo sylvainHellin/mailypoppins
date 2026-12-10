@@ -49,6 +49,9 @@ pub struct ImapNotesFolder {
     session: Option<PooledSession>,
     mailbox: Option<String>,
     uidplus: bool,
+    /// The UIDVALIDITY [`NotesFolder::open`] read, which numbers the
+    /// handles the pass holds.
+    uidvalidity: u32,
 }
 
 impl ImapNotesFolder {
@@ -58,6 +61,7 @@ impl ImapNotesFolder {
             session: None,
             mailbox: None,
             uidplus: false,
+            uidvalidity: 0,
         }
     }
 
@@ -65,22 +69,49 @@ impl ImapNotesFolder {
     /// then with the notes folder selected again once it was opened: a
     /// pooled session may have another mailbox selected, where a STORE or
     /// an EXPUNGE by UID would land.
+    ///
+    /// The folder selected again must carry the UIDVALIDITY
+    /// [`NotesFolder::open`] read: the pass still holds handles of that
+    /// numbering, which under another would name other versions. Under
+    /// another the command fails and the session is not kept, so every
+    /// later command of the pass fails too and the next pass opens the
+    /// folder anew (PERSO-418).
     async fn pooled(&mut self) -> Result<&mut PooledSession> {
         if self.session.is_none() {
             let mut session = crate::imap_client::checkout(&self.config).await?;
             if let Some(mailbox) = &self.mailbox {
                 let selected = session.command().select(mailbox).await;
-                if let Err(e) = session.check(selected) {
-                    return Err(crate::imap_client::words::keeping_silence(
-                        &e,
-                        anyhow!(
-                            "Failed to select {mailbox}: {}",
-                            crate::imap_client::words::server_words(&e)
-                        ),
+                let uidvalidity = match session.check(selected) {
+                    Ok(selected) => selected.uid_validity.unwrap_or_default(),
+                    Err(e) => {
+                        return Err(crate::imap_client::words::keeping_silence(
+                            &e,
+                            anyhow!(
+                                "Failed to select {mailbox}: {}",
+                                crate::imap_client::words::server_words(&e)
+                            ),
+                        ))
+                    }
+                };
+                if uidvalidity != self.uidvalidity {
+                    return Err(anyhow!(
+                        "{mailbox} came back under UIDVALIDITY {uidvalidity} \
+                         in place of {}: its UIDs name other messages now",
+                        self.uidvalidity
                     ));
                 }
             }
             self.session = Some(session);
+        }
+        Ok(self.session.as_mut().expect("checked out just now"))
+    }
+
+    /// The session, checked out of the pool when the last one failed, with
+    /// no folder selected again: what [`NotesFolder::open`] runs on, which
+    /// selects the folder itself and reads its UIDVALIDITY anew.
+    async fn unselected(&mut self) -> Result<&mut PooledSession> {
+        if self.session.is_none() {
+            self.session = Some(crate::imap_client::checkout(&self.config).await?);
         }
         Ok(self.session.as_mut().expect("checked out just now"))
     }
@@ -161,7 +192,7 @@ where
 impl NotesFolder for ImapNotesFolder {
     async fn open(&mut self) -> Result<()> {
         let result = async {
-            let pooled = self.pooled().await?;
+            let pooled = self.unselected().await?;
             let uidplus = pooled.caps().uidplus;
             let session = pooled.command();
             let words = |e: &async_imap::error::Error| crate::imap_client::words::server_words(e);
@@ -175,17 +206,18 @@ impl NotesFolder for ImapNotesFolder {
                 }),
                 false => None,
             };
-            session.select(&mailbox).await.map_err(|e| {
+            let selected = session.select(&mailbox).await.map_err(|e| {
                 refused.unwrap_or_else(|| {
                     keeping_silence(&e, anyhow!("Failed to select {mailbox}: {}", words(&e)))
                 })
             })?;
-            Ok((mailbox, uidplus))
+            Ok((mailbox, uidplus, selected.uid_validity.unwrap_or_default()))
         }
         .await;
-        let (mailbox, uidplus) = self.settle(result)?;
+        let (mailbox, uidplus, uidvalidity) = self.settle(result)?;
         self.mailbox = Some(mailbox);
         self.uidplus = uidplus;
+        self.uidvalidity = uidvalidity;
         Ok(())
     }
 

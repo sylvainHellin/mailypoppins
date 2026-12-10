@@ -169,22 +169,51 @@ impl ImapDraftsFolder {
     /// The folder's session, checked out afresh after a failed command
     /// dropped the last one and then given the drafts folder selected
     /// before, so a command after a failure runs in it again (PERSO-415).
+    ///
+    /// The folder selected again must carry the UIDVALIDITY its last
+    /// [`DraftsFolder::select`] read: the caller still holds UIDs of that
+    /// numbering, which under another would name other messages. Under
+    /// another the command fails and the session is not kept, so every
+    /// later command of the borrow fails too and the next pass's
+    /// [`DraftsFolder::select`] compares the folder with the stored row
+    /// (PERSO-418).
     async fn pooled(&mut self) -> Result<&mut PooledSession> {
         if self.session.is_none() {
             let mut session = crate::imap_client::checkout(&self.config).await?;
             if let Some(mailbox) = &self.mailbox {
                 let selected = session.command().select(mailbox).await;
-                if let Err(e) = session.check(selected) {
-                    return Err(crate::imap_client::words::keeping_silence(
-                        &e,
-                        anyhow!(
-                            "Failed to select {mailbox}: {}",
-                            crate::imap_client::words::server_words(&e)
-                        ),
+                let uidvalidity = match session.check(selected) {
+                    Ok(selected) => selected.uid_validity.unwrap_or_default(),
+                    Err(e) => {
+                        return Err(crate::imap_client::words::keeping_silence(
+                            &e,
+                            anyhow!(
+                                "Failed to select {mailbox}: {}",
+                                crate::imap_client::words::server_words(&e)
+                            ),
+                        ))
+                    }
+                };
+                if uidvalidity != self.uidvalidity {
+                    return Err(anyhow!(
+                        "{mailbox} came back under UIDVALIDITY {uidvalidity} \
+                         in place of {}: its UIDs name other messages now",
+                        self.uidvalidity
                     ));
                 }
             }
             self.session = Some(session);
+        }
+        Ok(self.session.as_mut().expect("checked out just now"))
+    }
+
+    /// The folder's session, checked out afresh after a failed command
+    /// dropped the last one, with no folder selected again: what a
+    /// [`DraftsFolder::select`] runs on, which selects one itself and
+    /// reads its UIDVALIDITY anew.
+    async fn unselected(&mut self) -> Result<&mut PooledSession> {
+        if self.session.is_none() {
+            self.session = Some(crate::imap_client::checkout(&self.config).await?);
         }
         Ok(self.session.as_mut().expect("checked out just now"))
     }
@@ -213,7 +242,7 @@ impl ImapDraftsFolder {
 impl DraftsFolder for ImapDraftsFolder {
     async fn select(&mut self, mailbox: &str) -> Result<FolderInfo> {
         let result = async {
-            let pooled = self.pooled().await?;
+            let pooled = self.unselected().await?;
             let uidplus = pooled.caps().uidplus;
             let selected = pooled.command().select(mailbox).await.map_err(|e| {
                 crate::imap_client::words::keeping_silence(
@@ -802,6 +831,83 @@ mod tests {
             "the search after the failure ran in the drafts folder"
         );
         assert_eq!(server.logins(), logins + 1, "on a fresh session");
+    }
+
+    /// The `UID STORE` and `UID EXPUNGE` lines the server read from
+    /// `from` on.
+    fn removals_since(
+        server: &crate::imap_client::fake_imap::RejectingImapServer,
+        from: usize,
+    ) -> Vec<String> {
+        server.commands()[from..]
+            .iter()
+            .filter(|line| {
+                let line = line.to_ascii_uppercase();
+                line.starts_with("UID STORE") || line.starts_with("UID EXPUNGE")
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// A drafts folder that comes back under another UIDVALIDITY when a
+    /// fresh session selects it again after a failed command numbers its
+    /// messages anew, so a UID read before the failure names no copy of
+    /// it: the next command fails before it sends anything by UID
+    /// (PERSO-418).
+    #[tokio::test]
+    async fn a_drafts_command_after_a_failed_one_refuses_a_new_uidvalidity() {
+        use crate::imap_client::silence_tests::{config, server};
+        let raw = b"Message-ID: <draft@example.com>\r\nSubject: a draft\r\n\r\nthe body\r\n";
+        let other = b"Message-ID: <other@example.com>\r\nSubject: another\r\n\r\nother\r\n";
+        let server = server();
+        server.set_mail("Drafts", 1, vec![(1, raw.to_vec())]);
+        let mut folder = ImapDraftsFolder::new(config(&server));
+        folder.select("Drafts").await.expect("selected");
+
+        server.refuse("SEARCH", Some("NO search refused"));
+        folder
+            .uids_of("<draft@example.com>")
+            .await
+            .expect_err("the refused search fails");
+        server.refuse("SEARCH", None);
+        server.set_mail("Drafts", 2, vec![(1, other.to_vec())]);
+
+        let sent = server.commands().len();
+        let failed = folder
+            .delete(&[1])
+            .await
+            .expect_err("a UID of the old numbering is not removed");
+        assert!(failed.to_string().contains("UIDVALIDITY"), "{failed:#}");
+        folder
+            .delete(&[1])
+            .await
+            .expect_err("nor by the command after it");
+        assert_eq!(removals_since(&server, sent), Vec::<String>::new());
+        assert_eq!(server.contents("Drafts").len(), 1, "the other copy stays");
+    }
+
+    /// The same UIDVALIDITY on the fresh session's SELECT is the folder
+    /// seen before, and the command runs (PERSO-418).
+    #[tokio::test]
+    async fn a_drafts_command_after_a_failed_one_runs_under_the_same_uidvalidity() {
+        use crate::imap_client::silence_tests::{config, server};
+        let raw = b"Message-ID: <draft@example.com>\r\nSubject: a draft\r\n\r\nthe body\r\n";
+        let server = server();
+        server.set_mail("Drafts", 1, vec![(1, raw.to_vec())]);
+        let mut folder = ImapDraftsFolder::new(config(&server));
+        folder.select("Drafts").await.expect("selected");
+
+        server.refuse("SEARCH", Some("NO search refused"));
+        folder
+            .uids_of("<draft@example.com>")
+            .await
+            .expect_err("the refused search fails");
+        server.refuse("SEARCH", None);
+
+        let sent = server.commands().len();
+        folder.delete(&[1]).await.expect("removed");
+        assert_eq!(removals_since(&server, sent).len(), 2, "STORE and EXPUNGE");
+        assert!(server.contents("Drafts").is_empty(), "the copy is gone");
     }
 
     /// The listing asks for the linking headers by name, so the draft source

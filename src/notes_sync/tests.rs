@@ -1704,3 +1704,43 @@ async fn a_notes_folder_cut_off_mid_command_does_not_pool_its_session() {
     .await;
     assert_eq!(added, 1, "the session cut off mid-SELECT was lent again");
 }
+
+/// A notes folder that comes back under another UIDVALIDITY when a fresh
+/// session selects it again after a failed command numbers its messages
+/// anew, so a handle read before the failure names no version in it: the
+/// next command fails before it sends anything by UID (PERSO-418).
+#[tokio::test]
+async fn a_notes_command_after_a_failed_one_refuses_a_new_uidvalidity() {
+    use crate::imap_client::silence_tests::{config, server};
+    let version = b"Message-ID: <v1@notes.example>\r\nSubject: a note\r\n\r\nold\r\n".to_vec();
+    let other = b"Message-ID: <v9@notes.example>\r\nSubject: other\r\n\r\nnew\r\n".to_vec();
+    let server = server();
+    server.set_mail(FOLDER, 1, vec![(1, version)]);
+    let mut folder = ImapNotesFolder::new(config(&server));
+    folder.open().await.expect("opened");
+
+    server.refuse("SEARCH", Some("NO search refused"));
+    folder
+        .entries()
+        .await
+        .expect_err("the refused search fails");
+    server.refuse("SEARCH", None);
+    server.set_mail(FOLDER, 2, vec![(1, other)]);
+
+    let sent = server.commands().len();
+    let failed = folder
+        .delete(&["1".to_string()])
+        .await
+        .expect_err("a UID of the old numbering is not removed");
+    assert!(failed.to_string().contains("UIDVALIDITY"), "{failed:#}");
+    let removals: Vec<String> = server.commands()[sent..]
+        .iter()
+        .filter(|line| {
+            let line = line.to_ascii_uppercase();
+            line.starts_with("UID STORE") || line.starts_with("UID EXPUNGE")
+        })
+        .cloned()
+        .collect();
+    assert_eq!(removals, Vec::<String>::new());
+    assert_eq!(server.contents(FOLDER).len(), 1, "the other version stays");
+}
