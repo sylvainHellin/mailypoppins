@@ -4389,3 +4389,12 @@ The suite stayed green throughout; only a listing of the home directory showed i
 
 - Every lookup of a Message-ID in the store asks for both bracketings and merges them, because copies of one message can differ in bracketing and a lookup that tried the bracketed form first, and the bare one only when that found nothing, left the bare copy unreachable and its twin unnamed.
 - One shared helper (`find_by_message_id`) carries the rule: review found the same fallback copied into the notes listing and the sent-copy lookup after the resolver was fixed.
+
+## A ratatui `Table` given every row of the list builds and scans them all on each frame (2026-12-10)
+
+- `render_email_list` built a `Row` for every visible entry and let `Table` scroll to the selected one, so a frame cost grew with the mailbox: 13 ms of the 13.2 ms frame at 10 000 conversation rows went to building rows (formatting the subject, contact and date cells) and to the table walking them, against 0.18 ms for the rest of the frame.
+- The list now builds only the rows `list_window` returns. With a fresh `TableState` and offset 0, ratatui 0.29 shows rows `start..start + height` where `start = selected + 1 - height` once the selected row passes the first page, and 0 before it. Handing the table that slice, with the selection at `list_index - start`, draws the same cells as handing it every row.
+- A member's tree glyph depends on the row below it, so the window takes one row of lookahead for `places` and drops it before building the rows.
+- `list_window_tests.rs` keeps the full build behind the test-only `FULL_BUILD` switch and compares the two buffers cell by cell. A window with one extra row above is invisible and passes; a window one row short, or one without the lookahead row, fails.
+- `ui::list_rows_built()` reports the rows the last frame built. The bound test and the harness's `tui.rows_built_per_frame` read it.
+- The harness runs the TUI from its own build, so a paired run times the TUI of both sides only with `--old-tui`, a `perfbench` that `scripts/bench/build-old.sh` builds from the old commit with this tree's harness.
