@@ -1960,6 +1960,58 @@ mod tests {
     }
 
     #[test]
+    fn opens_that_find_a_store_unusable_at_once_rebuild_it_once_and_share_the_file() {
+        const OPENERS: usize = 6;
+        for round in 0..20 {
+            let (_dir, path, _blobs) = account_dir();
+            Store::open(&path).unwrap();
+            stamp_a_wrong_version(&path);
+
+            // Every opener judges the old file before any of them rebuilds it.
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(OPENERS));
+            let (done, opened) = std::sync::mpsc::channel();
+            for _ in 0..OPENERS {
+                let path = path.clone();
+                let barrier = std::sync::Arc::clone(&barrier);
+                let done = done.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let _ = done.send(Store::open(&path).map_err(|e| format!("{e:#}")));
+                });
+            }
+            let stores: Vec<Store> = (0..OPENERS)
+                .map(|_| {
+                    opened
+                        .recv_timeout(BOUND)
+                        .expect("an open did not finish within 30 s")
+                        .unwrap_or_else(|e| panic!("round {round}: an open failed: {e}"))
+                })
+                .collect();
+
+            // A table made through one connection is seen through every
+            // other only if they all hold the file the one rebuild created.
+            stores[0]
+                .conn()
+                .execute_batch("CREATE TABLE made_through_the_first(x)")
+                .unwrap();
+            for store in &stores[1..] {
+                let seen: i64 = store
+                    .conn()
+                    .query_row(
+                        "SELECT count(*) FROM sqlite_master WHERE name = 'made_through_the_first'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    seen, 1,
+                    "round {round}: two opens ended on different files, so the store was rebuilt twice"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_row_whose_bytes_are_gone_is_named_rather_than_dropped_silently() {
         let (dir, path, blobs) = account_dir();
         {
