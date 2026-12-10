@@ -1290,9 +1290,11 @@ export type AppState = {
    * The note on the mail the reader shows (`note_get`), by its selector,
    * the band above the body, each read at the generation `gen` names: every
    * `note.changed` moves it, so the shown one is read again and an answer
-   * asked before it is dropped.
+   * asked before it is dropped. `listedFrom` is the first list generation
+   * read after the last `note.changed` or bootstrap: a list loaded at it or
+   * later still tells which rows carry a note while another event reloads it.
    */
-  noteBands: { gen: number; of: Record<string, { note: Note | null; gen: number }> };
+  noteBands: { gen: number; listedFrom: number; of: Record<string, { note: Note | null; gen: number }> };
   /** The list shows only the rows with a note on them (`fN`), beside the text filter. */
   notedOnly: boolean;
   /** The agent's terminal panel, null until a hand-off opens it. */
@@ -1447,7 +1449,7 @@ export function initialState(prefs: Prefs = DEFAULT_PREFS): AppState {
     blockedSenders: emptyLoadable<string[]>(),
     notes: emptyLoadable<Note[]>(),
     notePrompt: null,
-    noteBands: { gen: 1, of: {} },
+    noteBands: { gen: 1, listedFrom: 0, of: {} },
     notedOnly: false,
     agent: null,
     config: emptyLoadable(),

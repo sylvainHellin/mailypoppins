@@ -101,11 +101,14 @@ export function notesFailed(s: AppState, gen: number, error: GuiError): AppState
 
 /**
  * The whole list, from `note.changed`: the truth, so a read still under way
- * is dropped when it lands; every band is read again where it shows.
+ * is dropped when it lands; every band is read again where it shows, and
+ * only a list read after it (the caller marks the shown one stale) tells
+ * again which rows carry a note.
  */
 export function notesReplaced(s: AppState, notes: Note[]): AppState {
   const gen = s.notes.gen + 1;
-  return { ...s, notes: { data: notes, gen, loadedGen: gen, error: null }, noteBands: { ...s.noteBands, gen: s.noteBands.gen + 1 } };
+  const noteBands = { ...s.noteBands, gen: s.noteBands.gen + 1, listedFrom: s.messages.gen + 1 };
+  return { ...s, notes: { data: notes, gen, loadedGen: gen, error: null }, noteBands };
 }
 
 /** The selector of the mail the reader shows, whose note the band reads; null for none. */
@@ -120,12 +123,14 @@ export function bandSelector(s: AppState): string | null {
 /**
  * The selected message's row, in a list read since the last `note.changed`
  * (which every list goes stale on), says it carries no note: its band has
- * nothing to show and nothing to read.
+ * nothing to show and nothing to read. A list another event (a sync tick, a
+ * state.invalidate) is reloading still tells.
  */
 export function listedWithoutNote(s: AppState): boolean {
   const { account, message } = s.selection;
   const list = s.messages.data;
-  if (s.search || !account || !message || !list || list.account !== account || isStale(s.messages)) return false;
+  if (s.search || !account || !message || !list || list.account !== account) return false;
+  if (isStale(s.messages) && s.messages.loadedGen < s.noteBands.listedFrom) return false;
   if (list.kind === "messages") {
     const row = list.rows.find((r) => r.id === message.row_id);
     return row !== undefined && row.note === undefined;

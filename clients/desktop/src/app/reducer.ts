@@ -1794,7 +1794,8 @@ export function applyGuiEvent(s: AppState, e: GuiEvent): AppState {
         // Events may have been missed: the list is read again while it shows.
         blockedSenders: markStale(next.blockedSenders),
         notes: markStale(next.notes),
-        noteBands: { ...next.noteBands, gen: next.noteBands.gen + 1 },
+        // A note.changed may have been missed too: a list read before tells no longer which rows carry a note.
+        noteBands: { ...next.noteBands, gen: next.noteBands.gen + 1, listedFrom: Math.max(next.messages.gen, s.messages.gen + 1) },
         configProblem: sameInstance ? next.configProblem : null,
         dialog: closeDialog ? null : next.dialog,
         composeDialog: closeCompose ? null : next.composeDialog,

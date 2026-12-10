@@ -54,7 +54,9 @@ const row = (id: number, subject: string, noteState?: Note["state"]) => ({
 function listed(rows: ReturnType<typeof row>[]): AppState {
   let s = run(initialState(), rebootstrapped);
   const list: MessageList = { kind: "messages", account: "work", mailbox: "inbox", total: rows.length, rows };
-  s = { ...s, selection: { ...s.selection, account: "work", mailbox: "inbox" }, messages: { data: list, gen: 1, loadedGen: 1, error: null, key: "work/inbox" } };
+  // A list's generation only grows: the listing is read after the bootstrap's.
+  const gen = s.messages.gen + 1;
+  s = { ...s, selection: { ...s.selection, account: "work", mailbox: "inbox" }, messages: { data: list, gen, loadedGen: gen, error: null, key: "work/inbox" } };
   return run(s, { type: "select_message", message: { row_id: rows[0].id, message_id: rows[0].message_id, selector: rows[0].selector } });
 }
 
@@ -80,6 +82,27 @@ describe("the notes model", () => {
     s = run(s, changed([], 901));
     expect(isStale(s.messages)).toBe(true);
     expect(bandWanted(s)).toEqual({ selector: "mp://work/inbox/m1@x", gen: s.noteBands.gen });
+  });
+
+  it("the band reads nothing for a mail listed without a note while another event reloads its listing, until a note.changed", () => {
+    const synced = (revision: number): Action => ({
+      type: "gui_event",
+      event: { type: "event", event: { instance_id: fixtures.bootstrap.instance_id, revision, kind: "sync.completed", payload: { account: "work", severity: "ok" } } },
+    });
+    let s = listed([row(1, "One")]);
+    // The listing is flat, so its reload's answer is too.
+    s = { ...s, prefs: { ...s.prefs, flatListAccounts: ["work"] }, reader: { ...s.reader, key: "work#1" } };
+    s = run(s, synced(950));
+    expect(isStale(s.messages)).toBe(true);
+    expect(bandWanted(s)).toBeNull();
+    // The listing read before a note.changed no longer tells, until it is read again.
+    s = run(s, changed([], 951));
+    expect(bandWanted(s)).toEqual({ selector: "mp://work/inbox/m1@x", gen: s.noteBands.gen });
+    s = run(s, { type: "messages_loaded", key: s.messages.key!, gen: s.messages.gen, list: s.messages.data! });
+    expect(bandWanted(s)).toBeNull();
+    s = run(s, synced(952));
+    expect(isStale(s.messages)).toBe(true);
+    expect(bandWanted(s)).toBeNull();
   });
 
   it("the band reads the shown mail's note once per generation, and every note.changed reads it again", () => {
