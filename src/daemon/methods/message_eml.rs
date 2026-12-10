@@ -554,8 +554,11 @@ async fn fetch_raw(
     }
     // The folder behind the key from the catalogue (#0141), which knows a
     // discovered folder and a role found on the server as well as a
-    // configured one.
-    let server_name = crate::catalogue::Catalogue::load(account).server_for_key(mailbox);
+    // configured one. An unreadable catalogue, a read pool that stayed busy
+    // among the reasons, is an error rather than a guessed folder.
+    let server_name = crate::catalogue::Catalogue::try_load(account)
+        .map_err(|e| e.context(format!("reading the mailboxes of {}", account.name)))?
+        .server_for_key(mailbox);
     let imap = crate::config::ImapConfig::load(account)?;
     let mut session = crate::imap_client::open_imap_session(&imap).await?;
     let found =
@@ -717,6 +720,29 @@ JVBERi0xLjQK\r\n\
             .expect("the export");
 
         assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    }
+
+    /// The server's copy is fetched from the folder the catalogue names, so
+    /// a read pool that stayed busy is an error before any server is asked,
+    /// where the configured mailboxes alone would select a folder the server
+    /// may not have.
+    #[tokio::test]
+    async fn a_server_copy_is_refused_while_the_pool_is_busy() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let fx = crate::reconcile::tests::fixture_in(&crate::config::account_dir("alice"));
+        crate::daemon::methods::pooled::list_archives(&fx.store);
+        let alice = AccountConfig {
+            name: "alice".to_string(),
+            ..Default::default()
+        };
+
+        let _busy = crate::daemon::methods::pooled::busy(fx.store.path());
+        let error = fetch_raw(&alice, "<m@x>", "archive")
+            .await
+            .expect_err("a busy pool is an error");
+        let error = format!("{error:#}");
+        assert!(error.contains("reading the mailboxes of alice"), "{error}");
+        assert!(error.contains("stayed checked out"), "{error}");
     }
 
     /// A hit's `.eml` export and its forward as attachment address the hit's
