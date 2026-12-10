@@ -126,8 +126,13 @@ describe("a burst of moves", () => {
       slow.mockRestore();
     }
     const label = await shown();
-    // At most the first move of the burst, which cannot know a burst follows, and the last.
-    expect(metaCalls(from)).toBeLessThanOrEqual(2);
+    // The reads up to the row it landed on, the read ahead past it left out:
+    // at most one for the first move of the burst, which cannot know a burst
+    // follows, and the landing's own.
+    const landed = Number(selectedRow()?.getAttribute("data-row-id"));
+    const upTo = mock.calls.slice(from).filter((c) => c.cmd === "message_html_meta" && ((c.args as { row_id?: number })?.row_id ?? 0) <= landed);
+    expect(landed).toBeGreaterThan(1004);
+    expect(upTo.length).toBeLessThanOrEqual(2);
     expect(selectedRow()?.textContent).toContain(label);
     await waitFor(() => expect(frame()?.getAttribute("title")).toBe(`Message body: ${label}`));
   });

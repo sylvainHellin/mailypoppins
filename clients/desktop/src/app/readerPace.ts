@@ -22,6 +22,11 @@ export class Pacer {
       this.shown = key;
       this.changedAt = now;
     }
+    return this.quietIn(now);
+  }
+
+  /** The milliseconds until the moves stopped: 0 after a move that came after a pause, or once a burst is over. */
+  quietIn(now = performance.now()): number {
     return this.burst ? Math.max(0, BURST_MS - (now - this.changedAt)) : 0;
   }
 
@@ -38,13 +43,19 @@ export const headersPace = new Pacer();
 /** The pace of the reader frame's loads (src/components/reader/ReaderBody.tsx). */
 export const bodyPace = new Pacer();
 
-/** Run `work` once BURST_MS passed and the app is idle; the returned function cancels it. */
-export function whenIdle(work: () => void): () => void {
+/**
+ * Run `work` once the moves `pace` follows stopped and the app is idle: at
+ * once after a move that came after a pause, so it lands before a next move
+ * a person makes, and only BURST_MS after the last move of a burst, so a held
+ * key reads nothing ahead of the messages it passes over. The returned
+ * function cancels it.
+ */
+export function whenIdle(work: () => void, pace: Pacer = headersPace): () => void {
   let idle: number | null = null;
   const timer = setTimeout(() => {
     if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(() => work(), { timeout: 1000 });
     else work();
-  }, BURST_MS);
+  }, pace.quietIn());
   return () => {
     clearTimeout(timer);
     if (idle !== null) window.cancelIdleCallback(idle);
