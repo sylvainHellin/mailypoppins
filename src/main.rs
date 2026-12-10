@@ -7496,6 +7496,13 @@ fn main() -> Result<()> {
                 | Commands::Show { .. }
                 | Commands::Search { .. }
                 | Commands::List { .. }
+                | Commands::Blocked { .. }
+                | Commands::Notes {
+                    action: NotesAction::List { .. }
+                }
+                | Commands::Calendar {
+                    action: CalendarAction::List { .. }
+                }
         )
     );
     let mut runtime = if one_connection_read {

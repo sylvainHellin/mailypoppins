@@ -349,6 +349,9 @@ fn a_one_shot_read_starts_no_thread_before_its_first_request() {
         &["show", fixture::BERICHT],
         &["search", "--local", "ledger"],
         &["list"],
+        &["notes", "list"],
+        &["calendar", "list"],
+        &["blocked"],
     ] {
         let (out, _) = proxy.run(&root.daemon, args);
         assert!(out.status.success(), "mp {args:?}: {out:?}");
