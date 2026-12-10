@@ -6,8 +6,11 @@
 //! finds it with `hc ls --json` and gives it the line [`message`] names:
 //! typed key by key and queued as a pi follow-up with `alt+enter` while it
 //! works, sent with `hc send` while it is free, refused while it waits for an
-//! answer (`hc send` exit 9). With no such terminal, pi starts in a new one of
-//! that name, where the caller's [`Placement`] puts it. Any other harness, or
+//! answer (`hc send` exit 9, or `blocked` in a second `hc ls` right before the
+//! keys, which have no guard of their own). A shell of that name, left by a pi
+//! that exited, gets the pi start line typed in. With no such terminal, pi
+//! starts in a new one of that name, where the caller's [`Placement`] puts
+//! it. Any other harness, or
 //! no `hc` on this machine, is [`Outcome::NotRoutable`], and the caller starts
 //! a new agent as before.
 //!
@@ -118,7 +121,8 @@ pub enum Outcome {
     /// The agent was working and the line has a character `hc keys` cannot
     /// type: `hc send` steered it into the running turn instead.
     Steered,
-    /// No agent ran: one started on the batch.
+    /// No agent ran: one started on the batch, in a new terminal or in the
+    /// shell a pi that exited left under the agent's name.
     Started,
     /// Not pi, or no `hc` here: the caller starts an agent its own way.
     NotRoutable,
@@ -136,7 +140,7 @@ impl Outcome {
 pub enum SendError {
     /// The agent waits for an answer; nothing was typed.
     Blocked { terminal: String },
-    /// A live terminal of that name runs something other than pi.
+    /// A live terminal of that name runs something other than pi or a shell.
     NotPi {
         terminal: String,
         agent: Option<String>,
@@ -245,6 +249,31 @@ pub fn agent_argv(command: &[String], batch: &Path, date: &str) -> Vec<String> {
             named
         })
         .collect()
+}
+
+/// Whether hc's `agent` for a terminal names a shell, which a pi that
+/// exited in a terminal it was typed into leaves behind.
+fn is_shell(agent: &str) -> bool {
+    Path::new(agent)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| matches!(name, "bash" | "zsh" | "fish" | "sh"))
+}
+
+/// The line typed into such a shell to start the agent: `cd` to its
+/// directory, then `argv`, each word quoted as a POSIX shell and fish read
+/// it back.
+fn start_line(cwd: &Path, argv: &[String]) -> String {
+    let mut words = vec![
+        "cd".to_string(),
+        crate::mp_command::quote(&cwd.display().to_string()).into_owned(),
+        "&&".to_string(),
+    ];
+    words.extend(
+        argv.iter()
+            .map(|word| crate::mp_command::quote(word).into_owned()),
+    );
+    words.join(" ")
 }
 
 /// The `hc` arguments that start `argv` in a terminal named `terminal` in
@@ -356,12 +385,28 @@ pub fn send(hc: &mut dyn Hc, request: Request<'_>) -> Result<Outcome, SendError>
     let terminal = request.terminal;
     let line = message(request.batch);
     match find(&listed.stdout, terminal).map_err(SendError::Hc)? {
+        Found::Other { agent } if agent.as_deref().is_some_and(is_shell) => {
+            let argv = agent_argv(request.command, request.batch, request.date);
+            send_line(hc, terminal, &start_line(request.cwd, &argv)).map(|()| Outcome::Started)
+        }
         Found::Other { agent } => Err(SendError::NotPi {
             terminal: terminal.to_string(),
             agent,
         }),
         Found::Pi { status } if status.as_deref() == Some("working") => match keys(&line) {
             Some(typed) => {
+                // `hc keys` has no status guard: an agent that turned to a
+                // dialog since the first `hc ls` would get the keys in it.
+                let again = run_ok(hc, &ls)?;
+                if let Found::Pi { status } =
+                    find(&again.stdout, terminal).map_err(SendError::Hc)?
+                {
+                    if status.as_deref() == Some("blocked") {
+                        return Err(SendError::Blocked {
+                            terminal: terminal.to_string(),
+                        });
+                    }
+                }
                 let mut press = vec!["keys".to_string(), terminal.to_string()];
                 press.extend(typed);
                 run_ok(hc, &press)?;
@@ -567,12 +612,14 @@ mod tests {
         }
     }
 
-    /// A working agent gets the line typed key by key and queued with
-    /// `alt+enter`; nothing goes through `hc send`.
+    /// A working agent, still not blocked at a second `hc ls` right before
+    /// the keys, gets the line typed key by key and queued with `alt+enter`;
+    /// nothing goes through `hc send`.
     #[test]
     fn a_busy_agent_gets_the_line_typed_and_queued() {
         let command = pi_command();
-        let mut hc = Script::new(vec![(0, &pi(r#""working""#)), (0, "{}"), (0, "{}")]);
+        let working = pi(r#""working""#);
+        let mut hc = Script::new(vec![(0, &working), (0, &working), (0, "{}"), (0, "{}")]);
         let outcome = send(&mut hc, request(&command, Placement::Background));
         assert_eq!(outcome, Ok(Outcome::Queued));
         let typed: Vec<String> = "shift+w o r k space t h r o u g h space t h e space n o t e s \
@@ -585,7 +632,12 @@ mod tests {
         keys_call.extend(typed);
         assert_eq!(
             hc.calls,
-            vec![ls_args(), keys_call, words(&["keys", "email", "alt+enter"])]
+            vec![
+                ls_args(),
+                ls_args(),
+                keys_call,
+                words(&["keys", "email", "alt+enter"])
+            ]
         );
     }
 
@@ -670,21 +722,67 @@ mod tests {
         assert!(err.to_string().contains("finished"), "{err}");
     }
 
-    /// A live shell named `email` is no agent to type into.
+    /// A live shell named `email` (pi exited in a terminal it was typed
+    /// into) gets the pi start line typed in with `hc send`, in the agent's
+    /// directory: the agent starts there, and nothing else is run.
     #[test]
-    fn a_shell_named_like_the_agent_is_refused() {
+    fn a_shell_named_like_the_agent_gets_the_pi_start_line() {
         let command = pi_command();
-        let shell =
-            ls(r#"{"address":"t2","agent":"bash","name":"email","state":"live","status":null}"#);
-        let mut hc = Script::new(vec![(0, &shell)]);
+        let start = format!(
+            "cd '/home/me/pi-remote' && pi --name email '@{BATCH}' 'Work through these notes.'"
+        );
+        for shell in ["bash", "zsh", "fish", "sh", "/bin/bash"] {
+            let listed = ls(&format!(
+                r#"{{"address":"t2","agent":"{shell}","name":"email","state":"live","status":null}}"#
+            ));
+            let mut hc = Script::new(vec![(0, &listed), (0, r#"{"started":false}"#)]);
+            assert_eq!(
+                send(&mut hc, request(&command, Placement::Background)),
+                Ok(Outcome::Started),
+                "{shell}"
+            );
+            assert_eq!(
+                hc.calls,
+                vec![ls_args(), words(&["send", "email", &start])],
+                "{shell}"
+            );
+        }
+    }
+
+    /// A live terminal named `email` running neither pi nor a shell is no
+    /// agent to type into: refused, and nothing is sent.
+    #[test]
+    fn another_program_named_like_the_agent_is_refused() {
+        let command = pi_command();
+        for (agent, json) in [(Some("claude"), r#""claude""#), (None, "null")] {
+            let listed = ls(&format!(
+                r#"{{"address":"t2","agent":{json},"name":"email","state":"live","status":null}}"#
+            ));
+            let mut hc = Script::new(vec![(0, &listed)]);
+            assert_eq!(
+                send(&mut hc, request(&command, Placement::Background)),
+                Err(SendError::NotPi {
+                    terminal: "email".to_string(),
+                    agent: agent.map(str::to_string)
+                })
+            );
+            assert_eq!(hc.calls, vec![ls_args()]);
+        }
+    }
+
+    /// A working agent that turns to a dialog before the keys: the `hc ls`
+    /// right before typing finds it blocked, and no key is pressed.
+    #[test]
+    fn a_busy_agent_found_blocked_before_the_keys_is_refused() {
+        let command = pi_command();
+        let mut hc = Script::new(vec![(0, &pi(r#""working""#)), (0, &pi(r#""blocked""#))]);
         assert_eq!(
             send(&mut hc, request(&command, Placement::Background)),
-            Err(SendError::NotPi {
-                terminal: "email".to_string(),
-                agent: Some("bash".to_string())
+            Err(SendError::Blocked {
+                terminal: "email".to_string()
             })
         );
-        assert_eq!(hc.calls, vec![ls_args()]);
+        assert_eq!(hc.calls, vec![ls_args(), ls_args()]);
     }
 
     /// The new agent's command is today's pi command with a fixed session
