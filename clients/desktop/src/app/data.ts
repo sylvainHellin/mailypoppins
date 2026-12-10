@@ -16,6 +16,20 @@ import { credentialsWanted } from "@/app/health";
 import { EMPTY_SEARCH_FORM } from "@/app/search";
 import { bandWanted } from "@/app/notes";
 import { reloadConfigIfChanged } from "@/app/settings";
+import { readAhead } from "@/app/reducer";
+import { cachedMeta } from "@/app/readerCache";
+import { headersPace, whenIdle } from "@/app/readerPace";
+import { joinRead } from "@/lib/inflight";
+
+/**
+ * The headers of a message, one read at a time: a move onto the message the
+ * reader is reading ahead joins that read. The key carries the instance and
+ * the cache's generation, so no read asked before a change is joined after it.
+ */
+function readMeta(s: AppState, account: string, rowId: number) {
+  const instance = s.bootstrap?.instance_id ?? "";
+  return joinRead(`message_html_meta:${instance}/${readerKey(account, rowId)}@${s.readerCache.gen}`, () => cmd.messageHtmlMeta(account, rowId));
+}
 
 /**
  * Subscribe once, read the connection and version, route menu items, and on
@@ -363,23 +377,63 @@ export function useDataSync(state: AppState, dispatch: Dispatch<Action>): void {
     }
   }, [hasBootstrap, account, mailbox, grouped, listKeyNow, expanded, dispatch]);
 
-  // The reader: the headers of a verified selection. The body is the
-  // `mpmsg` document the reader's iframe loads by itself.
+  // The reader: the headers of a verified selection, which the reader's
+  // cache did not hold (the reducer shows those at once). The body is the
+  // `mpmsg` document the reader's iframe loads by itself. The read waits out
+  // a burst of moves (src/app/readerPace.ts), and one a later move replaced
+  // still fills the cache but no longer the reader.
   const message = state.selection.message;
   const reader = state.reader;
+  const stateRef = useRef(state);
+  stateRef.current = state;
   useEffect(() => {
     if (!hasBootstrap || !account || !message || !message.verified) return;
     const key = readerKey(account, message.row_id);
+    // Every selection change marks the pace, a move the cache served included,
+    // or the move after it would look like one after a pause.
+    headersPace.delay(key);
     if (reader.key === key && !isStale(reader.load)) return;
     const gen = reader.load.gen;
     const rowId = message.row_id;
-    run(`reader:${key}@${gen}`, () =>
-      cmd
-        .messageHtmlMeta(account, rowId)
-        .then((meta) => dispatch({ type: "reader_loaded", key, gen, meta }))
-        .catch((e: unknown) => dispatch({ type: "reader_failed", key, gen, error: asGuiError(e) })),
-    );
+    let live = true;
+    const cancel = headersPace.paced(key, () => {
+      const cacheGen = stateRef.current.readerCache.gen;
+      readMeta(stateRef.current, account, rowId).then(
+        (meta) => dispatch(live ? { type: "reader_loaded", key, gen, cacheGen, meta } : { type: "reader_prefetched", key, cacheGen, meta }),
+        (e: unknown) => {
+          if (live) dispatch({ type: "reader_failed", key, gen, error: asGuiError(e) });
+        },
+      );
+    });
+    return () => {
+      live = false;
+      cancel();
+    };
   }, [hasBootstrap, account, message, reader, dispatch]);
+
+  // Read ahead: once the reader shows the selection and the app is idle,
+  // the headers of the next row the way the cursor last moved, so the next
+  // move shows them at once.
+  const shownKey =
+    account && message?.verified && reader.meta !== null && !isStale(reader.load) && reader.key === readerKey(account, message.row_id)
+      ? reader.key
+      : null;
+  const ahead = state.readerAhead;
+  useEffect(() => {
+    if (!hasBootstrap || !shownKey) return;
+    return whenIdle(() => {
+      const s = stateRef.current;
+      const next = readAhead(s);
+      if (!next) return;
+      const key = readerKey(next.account, next.rowId);
+      if (cachedMeta(s.readerCache, key) || s.reader.key === key) return;
+      const cacheGen = s.readerCache.gen;
+      readMeta(s, next.account, next.rowId).then(
+        (meta) => dispatch({ type: "reader_prefetched", key, cacheGen, meta }),
+        () => {},
+      );
+    });
+  }, [hasBootstrap, shownKey, ahead, dispatch]);
 
   // The reader's invitation card, while the reader shows that invitation:
   // created by `reader_loaded`, stale again with the account's calendar.

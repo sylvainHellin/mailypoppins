@@ -72,8 +72,19 @@ describe("the notes model", () => {
     expect(isStale(run(s, rebootstrapped).notes)).toBe(true);
   });
 
-  it("the band reads the shown mail's note once per generation, and every note.changed reads it again", () => {
+  it("the band reads nothing for a mail its fresh listing shows without a note, and reads it once the listing is stale", () => {
     let s = listed([row(1, "One")]);
+    s = { ...s, reader: { ...s.reader, key: "work#1" } };
+    expect(bandWanted(s)).toBeNull();
+    expect(bandNote(s)).toBeNull();
+    s = run(s, changed([], 901));
+    expect(isStale(s.messages)).toBe(true);
+    expect(bandWanted(s)).toEqual({ selector: "mp://work/inbox/m1@x", gen: s.noteBands.gen });
+  });
+
+  it("the band reads the shown mail's note once per generation, and every note.changed reads it again", () => {
+    // A row its listing marks as noted: one without a note reads nothing (above).
+    let s = listed([row(1, "One", "open")]);
     s = { ...s, reader: { ...s.reader, key: "work#1" } };
     const g = s.noteBands.gen;
     const want = bandWanted(s);

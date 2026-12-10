@@ -11,6 +11,7 @@
 
 import {
   draftItems,
+  isStale,
   markStale,
   readerKey,
   type AgentPanel,
@@ -116,12 +117,32 @@ export function bandSelector(s: AppState): string | null {
   return null;
 }
 
+/**
+ * The selected message's row, in a list read since the last `note.changed`
+ * (which every list goes stale on), says it carries no note: its band has
+ * nothing to show and nothing to read.
+ */
+export function listedWithoutNote(s: AppState): boolean {
+  const { account, message } = s.selection;
+  const list = s.messages.data;
+  if (s.search || !account || !message || !list || list.account !== account || isStale(s.messages)) return false;
+  if (list.kind === "messages") {
+    const row = list.rows.find((r) => r.id === message.row_id);
+    return row !== undefined && row.note === undefined;
+  }
+  if (list.kind === "conversations") {
+    const row = list.rows.find((r) => r.latest.id === message.row_id);
+    return row !== undefined && row.latest.note === undefined;
+  }
+  return false;
+}
+
 /** The band to read: the reader's selector, when its note was not read at the current generation. */
 export function bandWanted(s: AppState): { selector: string; gen: number } | null {
   const selector = bandSelector(s);
   if (!selector) return null;
   const read = s.noteBands.of[selector];
-  return read && read.gen === s.noteBands.gen ? null : { selector, gen: s.noteBands.gen };
+  return (read && read.gen === s.noteBands.gen) || listedWithoutNote(s) ? null : { selector, gen: s.noteBands.gen };
 }
 
 /** A `note_get` answer for the band, dropped when a `note.changed` came after it was asked. */
@@ -133,7 +154,7 @@ export function bandLoaded(s: AppState, selector: string, gen: number, note: Not
 /** The note the band shows for the reader's mail, as last read; null for none. */
 export function bandNote(s: AppState): Note | null {
   const selector = bandSelector(s);
-  return selector ? (s.noteBands.of[selector]?.note ?? null) : null;
+  return selector && !listedWithoutNote(s) ? (s.noteBands.of[selector]?.note ?? null) : null;
 }
 
 /** The panel opens on a fresh agent, shown. */

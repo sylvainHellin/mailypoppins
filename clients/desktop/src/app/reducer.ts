@@ -142,6 +142,7 @@ import {
 import { viewPanes } from "@/app/views";
 import { logActivity, logEvent, withNotice } from "@/app/activity";
 import { withGivenUp } from "@/app/givenUp";
+import { cachedMeta, cacheMeta, clearMetas, dropAccountMetas, dropMeta, touchMeta } from "@/app/readerCache";
 import { checkAccount, checkLevel, checkLine, isHealthCheck, keptDismissals, knownCheck, loginMayHaveMoved, withCheck } from "@/app/health";
 import {
   closeOutbox,
@@ -319,7 +320,10 @@ export type Action =
   | { type: "thread_failed"; key: string; thread_id: string; gen: number; error: GuiError }
   /** A click on a conversation header (`member` null) or on one of its members (`memberKey`). */
   | { type: "select_conversation"; thread_id: string; member: string | null; focus?: Pane }
-  | { type: "reader_loaded"; key: string; gen: number; meta: MessageMeta }
+  /** The headers of `key`, asked at the reader's `gen` and the cache's `cacheGen`. */
+  | { type: "reader_loaded"; key: string; gen: number; cacheGen: number; meta: MessageMeta }
+  /** The headers of the neighbour the reader read ahead while the app was idle. */
+  | { type: "reader_prefetched"; key: string; cacheGen: number; meta: MessageMeta }
   | { type: "reader_failed"; key: string; gen: number; error: GuiError }
   | { type: "select_account"; account: string }
   | { type: "select_mailbox"; account: string; slug: string; focus?: Pane }
@@ -757,6 +761,17 @@ function currentIndex(s: AppState, items: ListItem[]): number {
             : sel.message !== null && sel.message.message_id === it.ref.message_id &&
               sel.message.selector === it.ref.selector,
   );
+}
+
+/** The message the reader reads ahead: the row next to the cursor the way the last move went; null for none. */
+export function readAhead(s: AppState): { account: string; rowId: number } | null {
+  const account = s.selection.account;
+  if (!account || s.view !== "mail" || s.outboxView) return null;
+  const items = visibleItems(s);
+  const cur = currentIndex(s, items);
+  const it = cur < 0 ? undefined : items[cur + s.readerAhead];
+  const ref = it && (it.kind === "message" || it.kind === "conversation" || it.kind === "member") ? it.ref : null;
+  return ref ? { account, rowId: ref.row_id } : null;
 }
 
 /** The `itemKey` of the row under the cursor, what `v` marks; null with no cursor row. */
@@ -1407,8 +1422,9 @@ function bootstrapModel(s: AppState, bootstrap: Bootstrap): AppState {
 
   next = retarget(next, { account, mailbox, message, draft, hit: null, conversation });
   if (same) next = { ...next, messages: { ...markStale(next.messages), key: next.messages.key } };
-  // The reader refetches once the list re-verifies the row.
-  next = { ...next, reader: { ...next.reader, load: markStale(next.reader.load) } };
+  // The reader refetches once the list re-verifies the row, and keeps no
+  // headers read before: row ids are the daemon instance's.
+  next = { ...next, reader: { ...next.reader, load: markStale(next.reader.load) }, readerCache: clearMetas(next.readerCache) };
   if (!message) next = { ...next, reader: emptyReader() };
   const cursor = next.sidebarCursor;
   if (cursor && !(names.includes(cursor.account) && (bootstrap.snapshot.mailboxes[cursor.account] ?? []).some((m) => m.slug === cursor.slug))) {
@@ -1469,10 +1485,39 @@ function endProgress(s: AppState, operationId: string): AppState {
   return { ...s, progress };
 }
 
+/** The reader's cached headers that `kind` may have changed go (src/app/readerCache.ts). */
+function readerCacheEvent(s: AppState, kind: string, payload: unknown): AppState {
+  const c = s.readerCache;
+  let next = c;
+  switch (kind) {
+    case "state.invalidate":
+    case "state.remove": {
+      const { family, parts } = parseResource((payload as StateInvalidatePayload | StateRemovePayload).resource);
+      if (family === "mailbox" || family === "message" || family === "account") next = dropAccountMetas(c, parts[0] ?? "");
+      break;
+    }
+    case "sync.completed":
+    case "mutations.rolled_back": {
+      const account = (payload as { account?: unknown }).account;
+      next = typeof account === "string" ? dropAccountMetas(c, account) : clearMetas(c);
+      break;
+    }
+    case "message.body_fetched": {
+      const { account, row_id } = payload as { account?: unknown; row_id?: unknown };
+      if (typeof account === "string" && typeof row_id === "number") next = dropMeta(c, readerKey(account, row_id));
+      break;
+    }
+    case "config.changed":
+      next = clearMetas(c);
+      break;
+  }
+  return next === c ? s : { ...s, readerCache: next };
+}
+
 function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
   // `sync.completed`, `config.changed`, `config.invalid` and
   // `diagnostic.check_changed` get a line in the activity log.
-  s = logEvent(s, kind, payload);
+  s = readerCacheEvent(logEvent(s, kind, payload), kind, payload);
   switch (kind) {
     case "state.invalidate": {
       const { resource } = payload as StateInvalidatePayload;
@@ -1940,8 +1985,29 @@ const LEAVES_OUTBOX: ReadonlySet<Action["type"]> = new Set<Action["type"]>([
 
 /** The reducer; the Contacts view and the sidebar follow the selection's account after every action. */
 export function reducer(s: AppState, a: Action): AppState {
-  const next = followExpansion(s, followContacts(reduce(s, a)));
+  const next = followReader(followExpansion(s, followContacts(reduce(s, a))));
   return LEAVES_EDITOR.has(a.type) ? composeFollow(s, next, a) : next;
+}
+
+/**
+ * A verified selection the reader does not show yet, whose headers the
+ * reader's cache holds, shows them in the same commit, without a request.
+ */
+function followReader(s: AppState): AppState {
+  const m = s.selection.message;
+  const account = s.selection.account;
+  if (!m || !m.verified || !account) return s;
+  const key = readerKey(account, m.row_id);
+  if (s.reader.key === key) return s;
+  const meta = cachedMeta(s.readerCache, key);
+  if (!meta) return s;
+  const load = s.reader.load;
+  const next: AppState = {
+    ...s,
+    readerCache: touchMeta(s.readerCache, key),
+    reader: { key, meta, load: { ...load, data: true, loadedGen: load.gen, error: null } },
+  };
+  return meta.invite ? wantInvite(next, meta.account, meta.row_id) : next;
 }
 
 function reduce(s: AppState, a: Action): AppState {
@@ -2062,9 +2128,16 @@ function reduce(s: AppState, a: Action): AppState {
     }
     case "reader_loaded": {
       const m = s.selection.message;
-      if (!m || !s.selection.account || readerKey(s.selection.account, m.row_id) !== a.key) return s;
-      const next = { ...s, reader: { key: a.key, meta: a.meta, load: loaded(s.reader.load, a.gen, true) } };
+      const readerCache = cacheMeta(s.readerCache, a.key, a.cacheGen, a.meta);
+      if (!m || !s.selection.account || readerKey(s.selection.account, m.row_id) !== a.key) {
+        return readerCache === s.readerCache ? s : { ...s, readerCache };
+      }
+      const next = { ...s, readerCache, reader: { key: a.key, meta: a.meta, load: loaded(s.reader.load, a.gen, true) } };
       return a.meta.invite ? wantInvite(next, a.meta.account, a.meta.row_id) : next;
+    }
+    case "reader_prefetched": {
+      const readerCache = cacheMeta(s.readerCache, a.key, a.cacheGen, a.meta);
+      return readerCache === s.readerCache ? s : { ...s, readerCache };
     }
     case "reader_failed": {
       const m = s.selection.message;
@@ -2111,7 +2184,8 @@ function reduce(s: AppState, a: Action): AppState {
       else idx = a.to;
       idx = Math.max(0, Math.min(items.length - 1, idx));
       const next = selectItem(s, items[idx]);
-      return { ...next, focusSeq: next.focusSeq + 1 };
+      const readerAhead = idx < cur ? -1 : idx > cur ? 1 : s.readerAhead;
+      return { ...next, focusSeq: next.focusSeq + 1, readerAhead };
     }
     case "move_sidebar_cursor": {
       const entries = sidebarEntries(s);

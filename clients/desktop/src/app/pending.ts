@@ -43,6 +43,7 @@ import {
 } from "@/app/state";
 import { holdFiredLine, logActivity, noticeLevel, noticeLine } from "@/app/activity";
 import { retryUntilPhrase } from "@/app/outboxRetry";
+import { patchMeta } from "@/app/readerCache";
 
 /** The notices `state.activity` keeps; a newer one drops the oldest, failure or not. */
 export const ACTIVITY_CAP = 20;
@@ -169,6 +170,8 @@ function setFlagEverywhere(s: AppState, account: string, rowId: number, axis: Fl
   if (s.reader.meta && s.reader.key === readerKey(account, rowId)) {
     s = { ...s, reader: { ...s.reader, meta: { ...s.reader.meta, flags: readerFlags(s.reader.meta.flags, axis, on) } } };
   }
+  const readerCache = patchMeta(s.readerCache, readerKey(account, rowId), (m) => ({ ...m, flags: readerFlags(m.flags, axis, on) }));
+  if (readerCache !== s.readerCache) s = { ...s, readerCache };
   return setFlagInConversations(s, account, rowId, flag, on);
 }
 

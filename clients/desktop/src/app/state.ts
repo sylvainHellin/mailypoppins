@@ -7,6 +7,7 @@ import type { ReaderMode } from "@/app/readerMode";
 import type { TerminalFontSetting } from "@/lib/terminal-font";
 import type { Action } from "@/app/reducer";
 import type { CalendarLoad } from "@/app/calendar";
+import { emptyReaderCache, type ReaderCache } from "@/app/readerCache";
 import type { RepeatFields } from "@/app/recurrence";
 import type {
   AccountCredentials,
@@ -1068,6 +1069,10 @@ export type AppState = {
    */
   expanded: Record<string, Expansion>;
   reader: ReaderState;
+  /** The headers of the messages shown or read ahead a moment ago (src/app/readerCache.ts). */
+  readerCache: ReaderCache;
+  /** The way the last list move went, where the reader reads ahead while the app is idle. */
+  readerAhead: 1 | -1;
   selection: Selection;
   /**
    * The selection's account was picked by a bootstrap, not by the user: the
@@ -1361,6 +1366,8 @@ export function initialState(prefs: Prefs = DEFAULT_PREFS): AppState {
     messages: { ...emptyLoadable<MessageList>(), key: null },
     expanded: {},
     reader: emptyReader(),
+    readerCache: emptyReaderCache(),
+    readerAhead: 1,
     selection: { account: null, mailbox: null, message: null, draft: null, hit: null },
     selectionAuto: false,
     view: "mail",

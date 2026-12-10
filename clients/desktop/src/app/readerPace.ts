@@ -1,0 +1,52 @@
+// When the reader starts work for the message just selected: its headers'
+// read and its body's load. A move that came less than BURST_MS after the
+// one before is part of a held key or a burst, so the work waits until
+// BURST_MS passed without a move; the next move cancels it, and the messages
+// the burst passed over are never read. A move after a pause starts at
+// once, still through a timer, so a move already queued behind it goes first.
+//
+// Each kind of work keeps its own pace: the headers' read and the body's
+// load both start for one move, and must not count as two moves in a burst.
+
+export const BURST_MS = 100;
+
+export class Pacer {
+  private shown: string | null = null;
+  private changedAt = Number.NEGATIVE_INFINITY;
+  private burst = false;
+
+  /** The milliseconds the work for `key` waits; the first call for a key marks the change to it. */
+  delay(key: string, now = performance.now()): number {
+    if (key !== this.shown) {
+      this.burst = now - this.changedAt < BURST_MS;
+      this.shown = key;
+      this.changedAt = now;
+    }
+    return this.burst ? Math.max(0, BURST_MS - (now - this.changedAt)) : 0;
+  }
+
+  /** Start `work` after `delay(key)`; the returned function cancels it. */
+  paced(key: string, work: () => void): () => void {
+    const timer = setTimeout(work, this.delay(key));
+    return () => clearTimeout(timer);
+  }
+}
+
+/** The pace of the reader's headers' reads (src/app/data.ts). */
+export const headersPace = new Pacer();
+
+/** The pace of the reader frame's loads (src/components/reader/ReaderBody.tsx). */
+export const bodyPace = new Pacer();
+
+/** Run `work` once BURST_MS passed and the app is idle; the returned function cancels it. */
+export function whenIdle(work: () => void): () => void {
+  let idle: number | null = null;
+  const timer = setTimeout(() => {
+    if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(() => work(), { timeout: 1000 });
+    else work();
+  }, BURST_MS);
+  return () => {
+    clearTimeout(timer);
+    if (idle !== null) window.cancelIdleCallback(idle);
+  };
+}
