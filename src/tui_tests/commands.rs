@@ -609,6 +609,67 @@ fn a_send_that_reached_no_server_lands_as_not_sent_yet() {
     assert_eq!(level, &StatusLevel::Warning);
 }
 
+/// The confirmed `cL` / `cS` (PERSO-395) is the daemon's `draft.resolve` on
+/// the row's id: keeping the server's text retires the conflict copy, keeping
+/// the local text leaves the copy under its own id at its draft's name, and
+/// the status line names what stayed and what went, as `mp draft resolve`
+/// does. A row no longer in conflict is refused in the daemon's words.
+#[test]
+fn the_confirmed_resolve_settles_the_conflict_through_the_daemon() {
+    let daemon = Daemon::new();
+    let dir = crate::config::drafts_dir(ACCOUNT);
+    let conflict = |of: &str, copy: &str| {
+        let id = a_draft(of);
+        let text = std::fs::read_to_string(dir.join(format!("{of}.md"))).unwrap();
+        let path = dir.join(format!("{of}.conflict.md"));
+        std::fs::write(&path, text.replace("Body.", "Local text.")).unwrap();
+        crate::draft::mark_conflict_copy(&path, copy, &id).unwrap();
+        crate::store::drafts::refresh_account(ACCOUNT).unwrap();
+        id
+    };
+    let resolve = |app: &mut App, id: &str, keep| {
+        let action = crate::tui::app::Action::ResolveConflict {
+            id: id.to_string(),
+            keep,
+        };
+        assert!(dispatch(app, &daemon, &action));
+        app.status_message.clone().unwrap_or_default()
+    };
+    let mut app = app_on_draft("copy-1", "draft");
+
+    let one = conflict("one", "copy-1");
+    let said = resolve(&mut app, "copy-1", crate::tui::app::ResolveKeep::Server);
+    assert_eq!(
+        said,
+        format!(
+            "Kept the server text in {}; {} went to drafts/.retired/",
+            Selector::for_draft(ACCOUNT, &one),
+            Selector::for_draft(ACCOUNT, "copy-1")
+        )
+    );
+    assert!(!dir.join("one.conflict.md").exists(), "the copy is retired");
+    assert!(draft_file_says("one", "Body."), "the draft is untouched");
+
+    let two = conflict("two", "copy-2");
+    let said = resolve(&mut app, &two, crate::tui::app::ResolveKeep::Local);
+    assert_eq!(
+        said,
+        format!(
+            "Kept the local text in {}; {} went to drafts/.retired/",
+            Selector::for_draft(ACCOUNT, "copy-2"),
+            Selector::for_draft(ACCOUNT, &two)
+        )
+    );
+    assert!(draft_file_says("two", "copy-2") && draft_file_says("two", "Local text."));
+    assert!(!dir.join("two.conflict.md").exists());
+
+    let said = resolve(&mut app, "copy-2", crate::tui::app::ResolveKeep::Server);
+    assert!(
+        said.starts_with("Resolve failed:") && said.contains("is not in conflict"),
+        "{said}"
+    );
+}
+
 /// True when the draft file `id` names contains `needle`.
 fn draft_file_says(id: &str, needle: &str) -> bool {
     let path = crate::config::drafts_dir(ACCOUNT).join(format!("{id}.md"));

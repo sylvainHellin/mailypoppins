@@ -2183,6 +2183,13 @@ pub enum Action {
     /// same reason [`Action::BatchApprove`] takes ids: deleting a draft is a
     /// local file removal, not a store mutation.
     BatchDeleteDrafts(Vec<String>),
+    /// Settle a drafts-mirror conflict for one side (PERSO-395): `id` is the
+    /// Drafts row the user confirmed on, the conflict copy or its draft, and
+    /// the daemon's `draft.resolve` retires the other text.
+    ResolveConflict {
+        id: String,
+        keep: ResolveKeep,
+    },
     /// Quick-move emails to another mailbox (#0018). `msgs` is the
     /// selection (or the cursor email); `dest_idx` indexes
     /// `App::mailboxes`.
@@ -2440,6 +2447,7 @@ impl Action {
             | Action::BatchArchive(_)
             | Action::BatchDelete(_)
             | Action::BatchDeleteDrafts(_)
+            | Action::ResolveConflict { .. }
             | Action::MoveToMailbox { .. }
             | Action::ToggleRead
             | Action::MarkAsRead(_)
@@ -2493,6 +2501,32 @@ pub enum ConfirmAction {
     /// replaces it on screen (one overlay at a time): both answers hand the
     /// list back, refreshed on a yes, untouched on a no.
     DeleteSignature(SignaturesOverlay),
+    /// Settle the drafts-mirror conflict of the Drafts row `id` for one side
+    /// (PERSO-395); the dialog names the text that goes.
+    Resolve {
+        id: String,
+        keep: ResolveKeep,
+    },
+}
+
+/// The side a hand resolve of a drafts-mirror conflict keeps (PERSO-395).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolveKeep {
+    /// The local text, which the mirror put in the conflict copy.
+    Local,
+    /// The server's text, which the mirror put in the draft.
+    Server,
+}
+
+impl ResolveKeep {
+    /// The `keep` word `draft.resolve` takes, which `mp draft resolve --keep`
+    /// spells the same.
+    pub fn word(self) -> &'static str {
+        match self {
+            ResolveKeep::Local => "local",
+            ResolveKeep::Server => "server",
+        }
+    }
 }
 
 /// Background RSVP send result (#0029).

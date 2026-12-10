@@ -60,8 +60,8 @@ use mp_protocol::send::SendOutcome;
 
 pub use super::app::MessageAddress;
 use super::app::{
-    mailbox_key, Action, App, BgResult, MailboxKind, MessageRef, RsvpChoice, SearchOverlayFocus,
-    SearchTarget, StatusLevel,
+    mailbox_key, Action, App, BgResult, MailboxKind, MessageRef, ResolveKeep, RsvpChoice,
+    SearchOverlayFocus, SearchTarget, StatusLevel,
 };
 use super::events::Awaited;
 use super::helpers::SYNC_SKIPPED_MARKER;
@@ -113,6 +113,7 @@ pub fn route(action: &Action) -> ActionRoute {
         Action::BatchArchive(_) => ActionRoute::Daemon(&["message.archive"]),
         Action::BatchDelete(_) => ActionRoute::Daemon(&["message.delete"]),
         Action::BatchDeleteDrafts(_) => ActionRoute::Daemon(&["draft.discard"]),
+        Action::ResolveConflict { .. } => ActionRoute::Daemon(&["draft.resolve"]),
         Action::MoveToMailbox { .. } => ActionRoute::Daemon(&["message.move"]),
         Action::ToggleRead | Action::MarkAsRead(_) | Action::BatchToggleRead(_) => {
             ActionRoute::Daemon(&["message.set_read"])
@@ -272,6 +273,10 @@ pub fn dispatch(app: &mut App, commands: &dyn Queries, action: &Action) -> bool 
         }
         Action::BatchDeleteDrafts(ids) => {
             delete_drafts_batch(app, commands, ids);
+            true
+        }
+        Action::ResolveConflict { id, keep } => {
+            resolve_conflict(app, commands, id, *keep);
             true
         }
         Action::MoveToMailbox { msgs, dest_idx } => {
@@ -2301,6 +2306,36 @@ fn delete_drafts_batch(app: &mut App, commands: &dyn Queries, ids: &[String]) {
         );
     }
     refresh_drafts_after_flip(app);
+}
+
+/// Settle the drafts-mirror conflict of the Drafts row `id` for `keep`
+/// (PERSO-395), the confirmed `cL` / `cS`: the daemon's `draft.resolve` keeps
+/// one text and retires the other, and the status line names both as
+/// `mp draft resolve` does. A refusal (no conflict, several copies, a send
+/// holding the draft) is the daemon's sentence.
+fn resolve_conflict(app: &mut App, commands: &dyn Queries, id: &str, keep: ResolveKeep) {
+    let account = app.account_config.name.clone();
+    let answer = commands
+        .call(
+            "draft.resolve",
+            json!({"account": account, "id": id, "keep": keep.word()}),
+        )
+        .and_then(|answer| {
+            serde_json::from_value::<mp_protocol::draft::DraftResolved>(answer)
+                .map_err(|e| anyhow::anyhow!("reading draft.resolve: {e}"))
+        });
+    match answer {
+        Ok(resolved) => {
+            app.set_status(format!(
+                "Kept the {} text in {}; {} went to drafts/.retired/",
+                resolved.kept,
+                resolved.selector,
+                Selector::for_draft(&resolved.account, &resolved.dropped)
+            ));
+            refresh_drafts_after_flip(app);
+        }
+        Err(e) => app.set_status_level(format!("Resolve failed: {e:#}"), StatusLevel::Error),
+    }
 }
 
 /// Put the list, the sidebar counts and the cached Drafts mailbox back in step

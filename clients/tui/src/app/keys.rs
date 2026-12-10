@@ -8,9 +8,9 @@ use super::{
     BlockChooser, BlockedSendersOverlay, CommandPalette, ComposeField, ComposeMode,
     ComposeSuggestion, ComposeWizard, ConfirmAction, ConfirmDialog, DirPicker, DirPickerMode,
     EmailEntry, EntryKey, EventFormRow, Focus, MailboxKind, MailboxPicker, Message, MessageRef,
-    Overlay, PickerPurpose, RsvpChoice, RsvpOverlay, RsvpRow, SearchField, SearchOverlayFocus,
-    SearchScope, SignaturesMode, SignaturesOverlay, StatusLevel, TextInput, ThreadEntry,
-    ThreadOverlay,
+    Overlay, PickerPurpose, ResolveKeep, RsvpChoice, RsvpOverlay, RsvpRow, SearchField,
+    SearchOverlayFocus, SearchScope, SignaturesMode, SignaturesOverlay, StatusLevel, TextInput,
+    ThreadEntry, ThreadOverlay,
 };
 
 impl App {
@@ -837,6 +837,14 @@ impl App {
                     self.push_action(Action::MarkDraft);
                 }
             }
+            A::ResolveKeepLocal => {
+                self.pending_prefix = None;
+                self.confirm_resolve(ResolveKeep::Local);
+            }
+            A::ResolveKeepServer => {
+                self.pending_prefix = None;
+                self.confirm_resolve(ResolveKeep::Server);
+            }
             A::Send => {
                 self.pending_prefix = None;
                 if let Some(email) = self.selected_email() {
@@ -1102,6 +1110,48 @@ impl App {
         });
     }
 
+    /// `cL` / `cS` (PERSO-395): the confirm that settles the cursor row's
+    /// drafts-mirror conflict for one side, naming the text that goes to
+    /// `drafts/.retired/`. The row is the conflict copy or its draft, both
+    /// listed in conflict; any other row is refused on the status line
+    /// without a dialog, the words `draft.resolve` would refuse it in. A live
+    /// selection is not a batch here: each conflict is settled on its own.
+    fn confirm_resolve(&mut self, keep: ResolveKeep) {
+        let Some(email) = self.selected_email() else {
+            return;
+        };
+        let in_conflict = email.draft_sync == Some(mp_protocol::state::DraftSyncState::Conflict);
+        let named = email
+            .selector
+            .clone()
+            .unwrap_or_else(|| format!("'{}'", email.subject));
+        let (Some(id), true) = (email.draft_id.clone(), in_conflict) else {
+            self.set_status(format!("{named} is not in conflict"));
+            return;
+        };
+        let (title, detail) = match keep {
+            ResolveKeep::Local => (
+                "Keep the local text?",
+                format!(
+                    "The server's text of '{}' goes to drafts/.retired/ and the local text replaces it on the server",
+                    email.subject
+                ),
+            ),
+            ResolveKeep::Server => (
+                "Keep the server's text?",
+                format!(
+                    "The local text of '{}' (the conflict copy) goes to drafts/.retired/",
+                    email.subject
+                ),
+            ),
+        };
+        self.overlay = Overlay::Confirm(ConfirmDialog {
+            title: title.to_string(),
+            detail,
+            action: ConfirmAction::Resolve { id, keep },
+        });
+    }
+
     fn handle_confirm_key(&mut self, key: KeyEvent) -> Option<Message> {
         match key.code {
             KeyCode::Char('y') | KeyCode::Enter => {
@@ -1200,6 +1250,9 @@ impl App {
                                 ConfirmAction::Delete => Action::Delete,
                                 ConfirmAction::Send => Action::Send,
                                 ConfirmAction::SendApproved => Action::SendApproved,
+                                ConfirmAction::Resolve { id, keep } => {
+                                    Action::ResolveConflict { id, keep }
+                                }
                                 // Consumed by the arm above; the resolver never
                                 // reaches this one.
                                 ConfirmAction::DeleteSignature(_) => return None,
@@ -7246,6 +7299,47 @@ mod tests {
         app.list_index = 0;
         app.focus = Focus::List;
         app
+    }
+
+    /// `cL` / `cS` on a Drafts row in conflict (PERSO-395) open a confirm
+    /// naming the text that goes, and `y` queues the resolve for that row and
+    /// side; on a row that is not in conflict they open nothing and say so.
+    #[test]
+    fn the_resolve_keys_confirm_a_conflict_and_refuse_any_other_row() {
+        let mut app = app_in_drafts();
+        app.handle_key(KeyEvent::from(KeyCode::Char('c')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('L')));
+        assert!(matches!(app.overlay, Overlay::None), "no dialog opened");
+        assert!(app.pending_actions.is_empty(), "nothing was queued");
+        let status = app.status_message.clone().unwrap_or_default();
+        assert!(status.ends_with("is not in conflict"), "{status}");
+
+        let mut row = draft_entry("draft-1", "Re: report");
+        row.draft_sync = Some(mp_protocol::state::DraftSyncState::Conflict);
+        app.emails = std::sync::Arc::new(vec![row]);
+        app.email_cache[1] = Some(std::sync::Arc::clone(&app.emails));
+        app.rebuild_visible();
+        for (keep_key, keep, lost) in [
+            ('L', ResolveKeep::Local, "The server's text"),
+            ('S', ResolveKeep::Server, "The local text"),
+        ] {
+            app.handle_key(KeyEvent::from(KeyCode::Char('c')));
+            app.handle_key(KeyEvent::from(KeyCode::Char(keep_key)));
+            match &app.overlay {
+                Overlay::Confirm(dialog) => {
+                    assert!(dialog.detail.starts_with(lost), "{}", dialog.detail);
+                    assert!(dialog.detail.contains("drafts/.retired/"));
+                }
+                _ => panic!("c{keep_key} opened no confirm"),
+            }
+            app.handle_key(KeyEvent::from(KeyCode::Char('y')));
+            match app.pending_actions.pop_front() {
+                Some(Action::ResolveConflict { id, keep: queued }) => {
+                    assert_eq!((id.as_str(), queued), ("draft-1", keep));
+                }
+                other => panic!("expected ResolveConflict, got {other:?}"),
+            }
+        }
     }
 
     /// `t a` on a Drafts row arms the prompt, typing edits it, an on-disk path

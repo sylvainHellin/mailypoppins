@@ -310,6 +310,14 @@
         "action": "Send all approved drafts (Drafts only)"
       },
       {
+        "key": "cL",
+        "action": "Resolve conflict, keep local text (Drafts only)"
+      },
+      {
+        "key": "cS",
+        "action": "Resolve conflict, keep server text (Drafts only)"
+      },
+      {
         "key": "fF",
         "action": "Show flagged only (toggle)"
       },

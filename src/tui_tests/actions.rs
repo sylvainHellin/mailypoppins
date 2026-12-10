@@ -259,6 +259,11 @@ const ACTION_ROUTING: &[(&str, ActionRoute, bool)] = &[
         false,
     ),
     (
+        "ResolveConflict",
+        ActionRoute::Daemon(&["draft.resolve"]),
+        false,
+    ),
+    (
         "MoveToMailbox",
         ActionRoute::Daemon(&["message.move"]),
         false,
@@ -505,6 +510,10 @@ fn one_of_each_action() -> Vec<Action> {
         Action::BatchArchive(Vec::new()),
         Action::BatchDelete(Vec::new()),
         Action::BatchDeleteDrafts(Vec::new()),
+        Action::ResolveConflict {
+            id: String::new(),
+            keep: crate::tui::app::ResolveKeep::Local,
+        },
         Action::MoveToMailbox {
             msgs: Vec::new(),
             dest_idx: 0,
@@ -644,6 +653,7 @@ fn variant_name(action: &Action) -> &'static str {
         Action::BatchArchive(_) => "BatchArchive",
         Action::BatchDelete(_) => "BatchDelete",
         Action::BatchDeleteDrafts(_) => "BatchDeleteDrafts",
+        Action::ResolveConflict { .. } => "ResolveConflict",
         Action::MoveToMailbox { .. } => "MoveToMailbox",
         Action::ToggleRead => "ToggleRead",
         Action::MarkAsRead(_) => "MarkAsRead",

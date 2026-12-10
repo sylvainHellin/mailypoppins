@@ -355,6 +355,10 @@ pub enum KeyAction {
     OpenThread,
     Approve,
     MarkDraft,
+    /// `cL` / `cS` on a Drafts row in conflict: settle it for the local or
+    /// the server's text, behind a confirm naming what goes (PERSO-395).
+    ResolveKeepLocal,
+    ResolveKeepServer,
     Send,
     SendAll,
     CopyMessageRef,
@@ -1521,6 +1525,30 @@ pub static KEYMAP: &[KeyBinding] = &[
         Guard::DraftsOnly,
         KeyAction::SendAll,
         "Send all approved drafts (Drafts only)",
+        false,
+    ),
+    // The hand resolve of a drafts-mirror conflict (PERSO-395), uppercase
+    // beside the status trio: `cL` keeps the local text (the conflict copy),
+    // `cS` the server's (the draft). Both act on the cursor row only and
+    // confirm first, since the other text goes to `drafts/.retired/`.
+    pg(
+        "cL",
+        Chord::Char('L'),
+        'c',
+        KeyCtx::List,
+        Guard::DraftsOnly,
+        KeyAction::ResolveKeepLocal,
+        "Resolve conflict, keep local text (Drafts only)",
+        false,
+    ),
+    pg(
+        "cS",
+        Chord::Char('S'),
+        'c',
+        KeyCtx::List,
+        Guard::DraftsOnly,
+        KeyAction::ResolveKeepServer,
+        "Resolve conflict, keep server text (Drafts only)",
         false,
     ),
     // `fF` flagged-only filter (the find family's list-scoped tail). No

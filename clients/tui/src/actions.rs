@@ -1309,6 +1309,7 @@ pub(super) fn handle_action(
         | Action::BatchArchive(_)
         | Action::BatchDelete(_)
         | Action::BatchDeleteDrafts(_)
+        | Action::ResolveConflict { .. }
         | Action::MoveToMailbox { .. }
         | Action::ToggleRead
         | Action::MarkAsRead(_)
