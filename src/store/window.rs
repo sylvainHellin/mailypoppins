@@ -508,7 +508,12 @@ mod tests {
 
         let mut walked = Vec::new();
         let mut anchor = Anchor::Start;
-        loop {
+        for pages in 1.. {
+            // A walk that stops advancing fails here rather than hanging.
+            assert!(
+                pages <= expected.len() + 1,
+                "the walk never reached the end"
+            );
             let page = window(&fx, anchor, 0, 3);
             assert_consistent(&fx, &page);
             assert_eq!(page.position, walked.len());
@@ -529,7 +534,11 @@ mod tests {
 
         let mut walked: Vec<ListKey> = Vec::new();
         let mut anchor = Anchor::End;
-        loop {
+        for pages in 1.. {
+            assert!(
+                pages <= expected.len() + 1,
+                "the climb never reached the start"
+            );
             let page = window(&fx, anchor, 4, 0);
             assert_consistent(&fx, &page);
             assert_eq!(page.anchor_index, page.rows.len());

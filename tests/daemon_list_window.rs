@@ -336,7 +336,10 @@ fn list_window_cursor_walks_list_the_whole_listing_in_order() {
         .await;
         assert!(page.at_start);
         assert_eq!(page.selector_prefix, "mp://alpha/inbox/");
-        loop {
+        // A walk that stops advancing fails at the bound rather than hanging.
+        let bound = total / 200 + 2;
+        for pages in 1.. {
+            assert!(pages <= bound, "the walk never reached the end");
             assert_eq!(page.total as usize, total);
             assert_eq!(
                 page.position as usize,
@@ -364,7 +367,8 @@ fn list_window_cursor_walks_list_the_whole_listing_in_order() {
         let mut climbed: Vec<Vec<ListRow>> = Vec::new();
         let mut page = window(&mut conn, json!({"anchor": {"edge": "end"}, "before": 200})).await;
         assert!(page.at_end);
-        loop {
+        for pages in 1.. {
+            assert!(pages <= bound, "the climb never reached the start");
             assert_eq!(
                 page.anchor_index as usize,
                 page.rows.len(),
