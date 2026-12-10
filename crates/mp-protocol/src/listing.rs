@@ -162,35 +162,81 @@ pub const LIST_WINDOW_MAX_ROWS: u32 = 1000;
 /// as it came.
 pub const ORD_UNDATED: i64 = -(1 << 53);
 
+/// The flags of a [`ListRow`]: the four axes of [`MessageFlags`], each sent
+/// only when set, so a row with none set carries `{}` and an absent member
+/// reads as `false`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ListFlags {
+    /// As [`MessageFlags::seen`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub seen: bool,
+    /// As [`MessageFlags::answered`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub answered: bool,
+    /// As [`MessageFlags::forwarded`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub forwarded: bool,
+    /// As [`MessageFlags::flagged`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub flagged: bool,
+}
+
+impl From<MessageFlags> for ListFlags {
+    fn from(flags: MessageFlags) -> Self {
+        Self {
+            seen: flags.seen,
+            answered: flags.answered,
+            forwarded: flags.forwarded,
+            flagged: flags.flagged,
+        }
+    }
+}
+
+impl From<ListFlags> for MessageFlags {
+    fn from(flags: ListFlags) -> Self {
+        Self {
+            seen: flags.seen,
+            answered: flags.answered,
+            forwarded: flags.forwarded,
+            flagged: flags.flagged,
+        }
+    }
+}
+
 /// One row of a `message.list_window` answer: the fields a list draws, its
 /// selector key and its place in the order.
 ///
 /// Leaner than [`MessageListRow`]: no `message_id`, `cc`, `reply_to` or
-/// `bcc`, which only a reading pane shows, and the selector without the
-/// account and mailbox every row of one answer shares.
+/// `bcc`, which only a reading pane shows, no `date_sort`, whose instant is
+/// `ord[0]`, the selector without the account and mailbox every row of one
+/// answer shares, and a `false` member left out rather than sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ListRow {
-    /// As [`MessageListRow::date_display`].
+    /// As [`MessageListRow::date_display`]: the `Date:` header as it came,
+    /// `""` when the message carried none.
     #[serde(default)]
     pub date_display: String,
-    /// As [`MessageListRow::date_sort`]: a string to show, not to compare;
-    /// `ord` is the order.
+    /// The four axes, each present only when set.
     #[serde(default)]
-    pub date_sort: String,
-    /// The four axes.
-    #[serde(default)]
-    pub flags: MessageFlags,
+    pub flags: ListFlags,
     /// The `From:` header, `""` when the message carried none.
     #[serde(default)]
     pub from: String,
-    /// As [`MessageListRow::has_attachments`].
-    #[serde(default)]
+    /// As [`MessageListRow::has_attachments`]; sent only when `true`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub has_attachments: bool,
     /// As [`MessageListRow::id`].
     pub id: i64,
-    /// As [`MessageListRow::is_invite`].
-    #[serde(default)]
+    /// As [`MessageListRow::is_invite`]; sent only when `true`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub is_invite: bool,
     /// The last segment of the row's selector, already percent-encoded: the
     /// `Message-ID` key, with `/<uid>` when its mailbox holds another row
@@ -202,10 +248,17 @@ pub struct ListRow {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub note: Option<crate::note::NoteState>,
     /// The row's place in the order, `[date, id]`: the integer stamp the
-    /// mailbox sorts by ([`ORD_UNDATED`] for a row stored without one) and
-    /// the row id. A row is above another when its `ord` is the greater pair,
-    /// compared member by member. Both members are integers a double holds
-    /// exactly, so a JavaScript client sends them back unchanged.
+    /// mailbox sorts by and the row id. A row is above another when its `ord`
+    /// is the greater pair, compared member by member. Both members are
+    /// integers a double holds exactly, so a JavaScript client sends them
+    /// back unchanged.
+    ///
+    /// `ord[0]` is the `Date:` header's instant in unix seconds (UTC), the
+    /// instant `message.list`'s `date_sort` spells, which a client formats in
+    /// its own time zone. `0` (a header the daemon could not parse) and
+    /// [`ORD_UNDATED`] (`-2^53`, a row stored without a stamp, below every
+    /// dated row) carry no date to show;
+    /// a client that wants one for such a row parses `date_display`.
     pub ord: [i64; 2],
     /// The `Subject:` header, `""` when the message carried none.
     #[serde(default)]
@@ -1460,34 +1513,63 @@ mod tests {
                 (
                     lean.id,
                     lean.uid,
-                    &lean.date_sort,
+                    utc_spelling(lean.ord[0]),
                     &lean.subject,
-                    lean.flags
+                    MessageFlags::from(lean.flags),
+                    lean.has_attachments,
+                    lean.is_invite,
+                    &lean.to,
                 ),
                 (
                     full.id,
                     full.uid,
-                    &full.date_sort,
+                    full.date_sort.clone(),
                     &full.subject,
-                    full.flags
+                    full.flags,
+                    full.has_attachments,
+                    full.is_invite,
+                    &full.to,
                 )
             );
         }
     }
 
-    /// A row round-trips through JSON, its `ord` as a two-member array and an
-    /// absent note left out rather than written as `null`.
+    /// `ord[0]` spelled as `message.list` spells `date_sort`: the UTC
+    /// civil time of a unix second, `YYYY-MM-DDTHH:MM:SS`.
+    fn utc_spelling(secs: i64) -> String {
+        let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+        // Days since 1970-01-01 to a proleptic Gregorian date.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        format!(
+            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
+            rem / 3600,
+            rem % 3600 / 60,
+            rem % 60
+        )
+    }
+
+    /// A row round-trips through JSON, its `ord` as a two-member array, and
+    /// every member that is `false` or absent is left out rather than sent:
+    /// an unset flag, `has_attachments`, `is_invite` and an absent note. No
+    /// `date_sort` is sent at all.
     #[test]
     fn list_row_round_trips() {
         let row = ListRow {
             date_display: "Mon, 30 Jun 2025 23:59:60 +0000".into(),
-            date_sort: "2025-06-30T23:59:60".into(),
-            flags: MessageFlags {
+            flags: ListFlags {
                 seen: true,
-                ..MessageFlags::default()
+                ..ListFlags::default()
             },
             from: "a@example.com".into(),
-            has_attachments: true,
+            has_attachments: false,
             id: 7,
             is_invite: false,
             key: "x%2Fy@example.com/12".into(),
@@ -1498,9 +1580,52 @@ mod tests {
             uid: 12,
         };
         let value = serde_json::to_value(&row).unwrap();
-        assert_eq!(value["ord"], serde_json::json!([ORD_UNDATED, 7]));
-        assert!(value.get("note").is_none());
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "date_display": "Mon, 30 Jun 2025 23:59:60 +0000",
+                "flags": {"seen": true},
+                "from": "a@example.com",
+                "id": 7,
+                "key": "x%2Fy@example.com/12",
+                "ord": [ORD_UNDATED, 7],
+                "subject": "",
+                "to": "",
+                "uid": 12,
+            })
+        );
         assert_eq!(serde_json::from_value::<ListRow>(value).unwrap(), row);
+
+        let set = ListRow {
+            flags: ListFlags {
+                seen: true,
+                answered: true,
+                forwarded: true,
+                flagged: true,
+            },
+            has_attachments: true,
+            is_invite: true,
+            to: "b@example.com".into(),
+            ..row
+        };
+        let value = serde_json::to_value(&set).unwrap();
+        assert_eq!(
+            value["flags"],
+            serde_json::json!({"seen": true, "answered": true, "forwarded": true, "flagged": true})
+        );
+        assert_eq!(
+            (&value["has_attachments"], &value["is_invite"], &value["to"]),
+            (
+                &serde_json::json!(true),
+                &serde_json::json!(true),
+                &serde_json::json!("b@example.com")
+            )
+        );
+        assert_eq!(serde_json::from_value::<ListRow>(value).unwrap(), set);
+        assert_eq!(
+            serde_json::to_value(ListRow::default()).unwrap()["flags"],
+            serde_json::json!({})
+        );
     }
 
     /// Each anchor form decodes from the object the protocol documents, and

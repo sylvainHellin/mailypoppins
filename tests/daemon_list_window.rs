@@ -32,8 +32,8 @@ use tempfile::TempDir;
 
 use mp_client::{ClientError, ClientInfo, ClientKind, Connection, Identity};
 use mp_protocol::listing::{
-    ListRow, MessageListRow, MessageListWindow, MessageListing, METHOD_MESSAGE_LIST_WINDOW,
-    ORD_UNDATED,
+    ListRow, MessageFlags, MessageListRow, MessageListWindow, MessageListing,
+    METHOD_MESSAGE_LIST_WINDOW, ORD_UNDATED,
 };
 
 use mailypoppins::ingest::{ingest_message, IngestInput};
@@ -240,6 +240,9 @@ async fn window_of(conn: &mut Connection, mailbox: &str, mut params: Value) -> M
             "total",
         ]
     );
+    for row in answer["rows"].as_array().expect("rows are an array") {
+        assert_lean(row);
+    }
     let window: MessageListWindow =
         serde_json::from_value(answer.clone()).expect("the answer decodes");
     assert_eq!(
@@ -261,6 +264,35 @@ async fn listing(conn: &mut Connection, mailbox: &str) -> MessageListing {
     serde_json::from_value(answer).expect("the listing decodes")
 }
 
+/// A row as the wire carries it: no `date_sort`, whose instant is `ord[0]`,
+/// and no member that is `false`.
+fn assert_lean(row: &Value) {
+    let members = row.as_object().expect("a row is an object");
+    assert!(!members.contains_key("date_sort"), "{row}");
+    for flag in members["flags"]
+        .as_object()
+        .expect("flags are an object")
+        .values()
+    {
+        assert_eq!(flag, &json!(true), "an unset flag is left out: {row}");
+    }
+    for member in ["has_attachments", "is_invite"] {
+        assert_ne!(members.get(member), Some(&json!(false)), "{row}");
+    }
+    assert!(
+        members.get("to").is_some_and(Value::is_string),
+        "`to` is always sent: {row}"
+    );
+}
+
+/// `ord[0]` spelled as `message.list` spells `date_sort`.
+fn utc_spelling(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0)
+        .expect("a stamp in chrono's range")
+        .format("%Y-%m-%dT%H:%M:%S")
+        .to_string()
+}
+
 /// A window row is the listing row's fields, and its key completes the
 /// prefix into the listing row's selector.
 fn assert_same_row(prefix: &str, lean: &ListRow, full: &MessageListRow) {
@@ -268,8 +300,17 @@ fn assert_same_row(prefix: &str, lean: &ListRow, full: &MessageListRow) {
     assert_eq!(lean.id, full.id);
     assert_eq!(lean.uid, full.uid);
     assert_eq!(lean.date_display, full.date_display);
-    assert_eq!(lean.date_sort, full.date_sort);
-    assert_eq!(lean.flags, full.flags);
+    // `ord[0]` is the instant `date_sort` spells, except where the listing
+    // reads its text from the header rather than the stamp: a header the
+    // daemon could not parse (stamp 0, no date), a leap second (the stamp
+    // folds it onto the second before) and a row stored without a stamp.
+    match lean.ord[0] {
+        0 => assert_eq!(full.date_sort, "", "{}", full.selector),
+        ORD_UNDATED => {}
+        _ if full.date_display.contains(":60") => {}
+        secs => assert_eq!(utc_spelling(secs), full.date_sort, "{}", full.selector),
+    }
+    assert_eq!(MessageFlags::from(lean.flags), full.flags);
     assert_eq!(lean.from, full.from);
     assert_eq!(lean.to, full.to);
     assert_eq!(lean.subject, full.subject);

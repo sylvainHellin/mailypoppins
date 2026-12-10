@@ -158,6 +158,7 @@ fn export_into(dir: &Path) -> usize {
         listing::MessageFlags,
         listing::MessageListRow,
         listing::MessageListing,
+        listing::ListFlags,
         listing::ListRow,
         listing::WindowEdge,
         listing::WindowAnchor,

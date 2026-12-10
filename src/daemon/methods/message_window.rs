@@ -29,7 +29,7 @@ use futures::future::BoxFuture;
 use serde_json::{Map, Value};
 
 use mp_protocol::listing::{
-    ListRow, MessageFlags, MessageListWindow, LIST_WINDOW_MAX_ROWS, METHOD_MESSAGE_LIST_WINDOW,
+    ListFlags, ListRow, MessageListWindow, LIST_WINDOW_MAX_ROWS, METHOD_MESSAGE_LIST_WINDOW,
 };
 use mp_protocol::RpcError;
 
@@ -210,13 +210,12 @@ impl WindowRead {
             .rows
             .iter()
             .map(|dated| {
-                let (row, stamped) = dated;
+                let (row, _) = dated;
                 let flags = row.flags();
                 let (date, id) = key_of_row(dated);
                 ListRow {
                     date_display: row.date_display.clone().unwrap_or_default(),
-                    date_sort: super::message::wire_date_sort(row, *stamped),
-                    flags: MessageFlags {
+                    flags: ListFlags {
                         seen: flags.seen,
                         answered: flags.answered,
                         forwarded: flags.forwarded,
