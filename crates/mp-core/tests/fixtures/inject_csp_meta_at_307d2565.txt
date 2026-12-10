@@ -5,7 +5,9 @@
 # `\n`, `\t` and `\s` stand for a line feed, a tab and a space.
 # No `out ` line is edited by hand or written by a later commit:
 # test_inject_csp_meta_gives_what_main_gave_below_the_pass_limit in
-# src/parse.rs says how they are produced.
+# src/parse.rs says how they are produced. The one exception is the 15 rows
+# a comment marks PERSO-412: 307d2565 kept a CSP tag there, the bug that
+# issue reports, and their `out ` lines give the fixed stripping's rendition.
 
 # A refresh tag: case, quotes, attribute order, whitespace
 in  <html><head><meta http-equiv="refresh" content="0;url=https://evil.tld/"><title>t</title></head><body>hi</body></html>
@@ -162,36 +164,41 @@ in  <html><head><meta http-equiv="Content-Security-Policy" content="default-src 
 out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta\thttp-equiv =\n'Content-Security-Policy'\n content = "default-src *"\n></head><body>hi</body></html>
 out {policy}<html><head></head><body>hi</body></html>
+# PERSO-412: the next mail keeps its tag, which is no CSP tag: a browser reads
+# its http-equiv as `Content-Security-Policy'  content='a`.
 in  <html><head><meta  http-equiv="Content-Security-Policy'  content='a"b'></head><body>hi</body></html>
-out {policy}<html><head></head><body>hi</body></html>
+out {policy}<html><head><meta  http-equiv="Content-Security-Policy'  content='a"b'></head><body>hi</body></html>
 in  <html><head><meta http-equiv="Content-Security-Policy" content="a>b<c"></head><body>hi</body></html>
 out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta http-equiv="Content-Security-Policy" content=""></head><body>hi</body></html>
 out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><Meta Http-Equiv="CONTENT-SECURITY-POLICY" Content='x'></head><body>hi</body></html>
 out {policy}<html><head></head><body>hi</body></html>
+# PERSO-412: from here to the end of the group, every mail but the
+# Report-Only one and the unclosed one now loses its CSP tag, whatever the
+# order, quoting and spacing of its attributes, `>` in a quoted value too.
 in  <html><head><meta http-equiv=Content-Security-Policy content="x"></head><body>hi</body></html>
-out {policy}<html><head><meta http-equiv=Content-Security-Policy content="x"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta http-equiv="Content-Security-Policy" content=x></head><body>hi</body></html>
-out {policy}<html><head><meta http-equiv="Content-Security-Policy" content=x></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta content="x" http-equiv="Content-Security-Policy"></head><body>hi</body></html>
-out {policy}<html><head><meta content="x" http-equiv="Content-Security-Policy"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta/http-equiv="Content-Security-Policy" content="x"></head><body>hi</body></html>
-out {policy}<html><head><meta/http-equiv="Content-Security-Policy" content="x"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta name="a" http-equiv="Content-Security-Policy" content="x"></head><body>hi</body></html>
-out {policy}<html><head><meta name="a" http-equiv="Content-Security-Policy" content="x"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta http-equiv="Content-Security-Policy" content="x" name="a"></head><body>hi</body></html>
-out {policy}<html><head><meta http-equiv="Content-Security-Policy" content="x" name="a"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta http-equiv="Content-Security-Policy"content="x"></head><body>hi</body></html>
-out {policy}<html><head><meta http-equiv="Content-Security-Policy"content="x"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta http-equiv="Content-Security-Policy-Report-Only" content="x"></head><body>hi</body></html>
 out {policy}<html><head><meta http-equiv="Content-Security-Policy-Report-Only" content="x"></head><body>hi</body></html>
 in  <html><head><meta http-equiv=" Content-Security-Policy" content="x"></head><body>hi</body></html>
-out {policy}<html><head><meta http-equiv=" Content-Security-Policy" content="x"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta http-equiv="Content-Security-Policy" content="x</head><body>hi</body></html>
 out {policy}<html><head><meta http-equiv="Content-Security-Policy" content="x</head><body>hi</body></html>
 in  <html><head><meta http-equiv="Content-Security-Policy" content="x><p>a</p>"y"></head><body>hi</body></html>
-out {policy}<html><head><meta http-equiv="Content-Security-Policy" content="x><p>a</p>"y"></head><body>hi</body></html>
+out {policy}<html><head></head><body>hi</body></html>
 in  <html><head><meta http-equiv='Content-Security-Policy' content='x">'></head><body>hi</body></html>
 out {policy}<html><head></head><body>hi</body></html>
 in  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><p>a</p><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'"><p>b</p><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">
@@ -372,22 +379,28 @@ in  <!doctype html><html><head><meta http-equiv="Content-Security-Policy" conten
 out <!doctype html>{policy}<html><head></head><body><p>x</p></body></html>
 
 # A tag cut elsewhere than in `<meta`: in an attribute name, in the keyword, in a value
+# PERSO-412: the next three mails follow a browser's parse: the outer tag,
+# which holds a CSP http-equiv, goes whole in one pass, and the tail after it
+# stays as text with no `<`.
 in  <meta http-eq<meta http-equiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">
-out {policy}
+out {policy}uiv="Content-Security-Policy" content="">
 in  <meta http-eq<meta http-eq<meta http-eq<meta http-equiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">
-out {policy}
+out {policy}uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">
 in  <meta http-eq<meta http-eq<meta http-eq<meta http-eq<meta http-eq<meta http-eq<meta http-equiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">
-out {policy}
+out {policy}uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">uiv="Content-Security-Policy" content="">
 in  <meta http-equiv=ref<meta http-equiv=refresh>resh><p>a</p>
 out {policy}resh><p>a</p>
+# PERSO-412: the outer tag holds a CSP http-equiv and goes whole, as a browser
+# reads it; the tail stays as text with no `<`.
 in  <meta http-equiv=re<meta http-equiv="Content-Security-Policy" content="">fresh content=0><p>a</p>
-out {policy}<p>a</p>
+out {policy}fresh content=0><p>a</p>
 in  <meta http-equiv="Content-Security-<meta http-equiv=refresh>Policy" content="x"><p>a</p>
 out {policy}<p>a</p>
 in  <meta http-equiv="Content-Security-Policy" content="<meta http-equiv=refresh>"><p>a</p>
 out {policy}<p>a</p>
+# PERSO-412: as above, the outer CSP tag goes whole and its tail stays as text.
 in  <meta http-equiv="Content-Security-Policy" con<meta http-equiv="Content-Security-Policy" content="">tent="x"><p>a</p>
-out {policy}<p>a</p>
+out {policy}tent="x"><p>a</p>
 in  <meta http-<meta http-equiv=refresh>equiv=refresh content=0><p>a</p>
 out {policy}equiv=refresh content=0><p>a</p>
 in  <meta http-equiv<meta http-equiv=refresh>=refresh content=0><p>a</p>

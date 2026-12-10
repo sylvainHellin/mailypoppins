@@ -403,10 +403,8 @@ pub fn ensure_utf8_charset(html: &str) -> String {
 
     // Where the declaration ends once `inject_csp_meta` has removed every
     // policy tag ahead of it and written its own, of either setting.
-    let policies_ahead: usize = csp_meta_regex()
-        .find_iter(&html[..insert])
-        .map(|found| found.len())
-        .sum();
+    let ahead = &html[..insert];
+    let policies_ahead = ahead.len() - strip_csp_meta(ahead).len();
     let declaration_end = insert + tag.find(meta).unwrap_or(0) + meta.len();
     let read = declaration_end.saturating_sub(policies_ahead) + longest_csp_meta_len()
         <= CHARSET_PRESCAN_BYTES;
@@ -538,19 +536,6 @@ pub fn inject_csp_meta(html: &str, remote_images: bool) -> String {
 /// program writes.
 const META_STRIP_PASSES: usize = 8;
 
-/// A CSP meta tag as [`inject_csp_meta`] writes it, and as a sender may have
-/// written one: whatever the case, with single or double quotes.
-fn csp_meta_regex() -> &'static regex::Regex {
-    use std::sync::OnceLock;
-    static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(
-            r#"(?i)<meta\s+http-equiv\s*=\s*["']Content-Security-Policy["']\s+content\s*=\s*(?:"[^"]*"|'[^']*')\s*/?>"#,
-        )
-        .expect("static CSP meta regex")
-    })
-}
-
 /// What [`strip_refresh_and_csp_meta`] made of a document.
 enum MetaStripped<'a> {
     /// Neither stripping finds a tag in it, and nothing else was changed.
@@ -560,7 +545,7 @@ enum MetaStripped<'a> {
 }
 
 /// `html` with no `<meta http-equiv="refresh">` tag ([`strip_meta_refresh`])
-/// and no CSP meta tag ([`csp_meta_regex`]) left in it: ours from a previous
+/// and no CSP meta tag ([`strip_csp_meta`]) left in it: ours from a previous
 /// render, or the sender's.
 ///
 /// The two strippings alternate until neither finds a tag (PERSO-353):
@@ -590,15 +575,15 @@ fn strip_refresh_and_csp_meta(html: &str) -> MetaStripped<'_> {
     for _ in 0..META_STRIP_PASSES {
         let stripped = match strip_meta_refresh(&html) {
             Cow::Owned(stripped) => stripped,
-            Cow::Borrowed(_) => match csp_meta_regex().replace_all(&html, "") {
+            Cow::Borrowed(_) => match strip_csp_meta(&html) {
                 Cow::Owned(stripped) => stripped,
                 Cow::Borrowed(_) => return MetaStripped::TagsGone(html),
             },
         };
         html = Cow::Owned(stripped);
     }
-    // The same case folding as `csp_meta_regex`, which holds every spelling
-    // `strip_meta_refresh` looks for.
+    // Both strippings look for `<meta` in any ASCII case, and this folds
+    // every such spelling.
     let meta = META.get_or_init(|| regex::Regex::new("(?i)<(meta)").expect("static meta regex"));
     MetaStripped::NoMetaTagLeft(meta.replace_all(&html, "&lt;$1").into_owned())
 }
@@ -627,11 +612,50 @@ fn strip_refresh_and_csp_meta(html: &str) -> MetaStripped<'_> {
 /// around it whole (`<me<meta http-equiv=refresh>ta ...>`), so the caller
 /// repeats the pass until one removes nothing
 /// ([`strip_refresh_and_csp_meta`]).
+///
+/// A refresh tag the document ends inside goes to the end of the document.
 fn strip_meta_refresh(html: &str) -> std::borrow::Cow<'_, str> {
-    let b = html.as_bytes();
     // Overlapping scans share what they find, so the pass walks no stretch
     // of the document once per tag (see `MetaScanMemo`).
     let mut memo = MetaScanMemo::default();
+    strip_meta_tags(html, |i| match scan_meta_attrs(html, i, &mut memo) {
+        (end, true) => Some(end),
+        (_, false) => None,
+    })
+}
+
+/// Remove every `<meta http-equiv="Content-Security-Policy" ...>` tag in one
+/// pass, as [`strip_meta_refresh`] removes a refresh tag: read the way the
+/// HTML tokenizer reads it, whatever the order of its attributes, their
+/// case, quoting, character references and the whitespace or `/` between
+/// them, and wherever its `<meta` stands, a comment included (PERSO-412).
+/// `html` itself when it holds none.
+///
+/// A tag the document ends inside stays: a browser reads no tag there, and
+/// the text it leaves is what the mail had.
+///
+/// A sender's policy cannot widen ours, since the policies of a document
+/// intersect, but it can narrow it: block the images `[reader]
+/// remote_images` allows, or in the desktop reader the script of its bridge.
+fn strip_csp_meta(html: &str) -> std::borrow::Cow<'_, str> {
+    let mut memo = MetaScanMemo::default();
+    strip_meta_tags(html, |i| match scan_meta_tag(html, i, is_csp, &mut memo) {
+        (Some(end), true) => Some(end),
+        _ => None,
+    })
+}
+
+/// `html` without the `<meta` tags that `remove` gives an end for, called
+/// with the index just past the `<meta` of each tag in turn: every `<meta`
+/// occurrence, in any ASCII case, whose name ends there, including one in
+/// another tag or a comment. The walk goes on past the end of a removed tag,
+/// and right after the `<meta` of one that stays. `html` itself when none
+/// goes.
+fn strip_meta_tags(
+    html: &str,
+    mut remove: impl FnMut(usize) -> Option<usize>,
+) -> std::borrow::Cow<'_, str> {
+    let b = html.as_bytes();
     let mut out = String::new();
     let (mut copied, mut i) = (0, 0);
     while let Some(off) = find_ascii_ci(&html[i..], "<meta") {
@@ -643,8 +667,7 @@ fn strip_meta_refresh(html: &str) -> std::borrow::Cow<'_, str> {
         {
             continue;
         }
-        let (end, refresh) = scan_meta_attrs(html, i, &mut memo);
-        if refresh {
+        if let Some(end) = remove(i) {
             out.push_str(&html[copied..start]);
             (copied, i) = (end, end);
         }
@@ -661,9 +684,11 @@ fn is_html_whitespace(c: u8) -> bool {
     matches!(c, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
 }
 
-/// What one pass of [`strip_meta_refresh`] has found so far. Tags overlap: a
-/// `<meta` inside an attribute value of another is examined too, and the two
-/// scans cover the same text, so each keeps what the next can use.
+/// What one pass of [`strip_meta_refresh`] or [`strip_csp_meta`] has found
+/// so far, for the one `http-equiv` keyword that pass looks for. Tags
+/// overlap: a `<meta` inside an attribute value of another is examined too,
+/// and the two scans cover the same text, so each keeps what the next can
+/// use.
 ///
 /// With the two maps a pass costs time in proportion to the size of the
 /// document, a logarithm for the lookups aside, because no stretch is walked
@@ -681,17 +706,18 @@ fn is_html_whitespace(c: u8) -> bool {
 ///   a kind share no text;
 /// - an unquoted value is the one case where the values of many tags end at
 ///   the same place, and `unquoted` holds that place;
-/// - [`is_refresh`] reads a value no further than settles its answer.
+/// - [`is_keyword`] reads a value no further than settles its answer.
 #[derive(Default)]
 struct MetaScanMemo {
     /// A position between two attributes, either where the whitespace and
     /// `/` before a name start or where the name starts, to the end of the
-    /// tag from there and whether an `http-equiv` attribute from there on
-    /// reads `refresh`. From that position a scan is the same whichever tag
-    /// it started in, so a document of many overlapping unclosed `<meta a="`
-    /// scans in linear time, and so does one whose unquoted values all end
-    /// where a long run of whitespace starts.
-    attrs: std::collections::HashMap<usize, (usize, bool)>,
+    /// tag from there (`None` when the document ends first) and whether an
+    /// `http-equiv` attribute from there on reads the pass's keyword. From
+    /// that position a scan is the same whichever tag it started in, so a
+    /// document of many overlapping unclosed `<meta a="` scans in linear
+    /// time, and so does one whose unquoted values all end where a long run
+    /// of whitespace starts.
+    attrs: std::collections::HashMap<usize, (Option<usize>, bool)>,
     /// The start of each unquoted value walked so far, to its end. Such a
     /// value ends at the next whitespace or `>` whatever is in it, a later
     /// `<meta` included, whose own unquoted value then ends at the same
@@ -726,9 +752,18 @@ impl MetaScanMemo {
 }
 
 /// Walk the attributes of a start tag from `i` (just past its name) with the
-/// HTML tokenizer's states and return the index one past the closing `>` (the
-/// input length if the tag never closes) and whether an `http-equiv`
-/// attribute reads `refresh`.
+/// HTML tokenizer's states ([`scan_meta_tag`]) and return the index one past
+/// the closing `>` (the input length if the tag never closes) and whether an
+/// `http-equiv` attribute reads `refresh`.
+fn scan_meta_attrs(html: &str, i: usize, memo: &mut MetaScanMemo) -> (usize, bool) {
+    let (end, refresh) = scan_meta_tag(html, i, is_refresh, memo);
+    (end.unwrap_or(html.len()), refresh)
+}
+
+/// Walk the attributes of a start tag from `i` (just past its name) with the
+/// HTML tokenizer's states and return the index one past the closing `>`
+/// (`None` if the document ends first) and whether an `http-equiv`
+/// attribute's value satisfies `reads`.
 ///
 /// The states that matter: a name or an unquoted value ends at whitespace,
 /// `/` (names only) or `>`, and any quote inside it is an ordinary character;
@@ -737,8 +772,14 @@ impl MetaScanMemo {
 /// outside a quoted value. Duplicate attributes all count (a browser keeps
 /// the first), which only ever removes more.
 ///
-/// `memo` holds what the earlier scans of this pass found ([`MetaScanMemo`]).
-fn scan_meta_attrs(html: &str, mut i: usize, memo: &mut MetaScanMemo) -> (usize, bool) {
+/// `memo` holds what the earlier scans of this pass found, with the same
+/// `reads` ([`MetaScanMemo`]).
+fn scan_meta_tag(
+    html: &str,
+    mut i: usize,
+    reads: fn(&str) -> bool,
+    memo: &mut MetaScanMemo,
+) -> (Option<usize>, bool) {
     let b = html.as_bytes();
     let ws = is_html_whitespace;
     let skip_ws = |mut i: usize| {
@@ -749,11 +790,11 @@ fn scan_meta_attrs(html: &str, mut i: usize, memo: &mut MetaScanMemo) -> (usize,
     };
     // The positions between attributes on this path, in the order met: where
     // the whitespace and `/` before a name start, when there are any, and
-    // then where the name starts. `last_refresh` is the index in `path` of
-    // the start of the last attribute that read `refresh`.
+    // then where the name starts. `last_match` is the index in `path` of
+    // the start of the last attribute that satisfied `reads`.
     let mut path = Vec::new();
-    let mut last_refresh = None;
-    let (end, tail_refresh) = loop {
+    let mut last_match = None;
+    let (end, tail_match) = loop {
         // Before attribute name: whitespace and `/` separate attributes. The
         // unquoted values of many tags end at the same place, so a run of
         // separators is looked up before it is walked, and walked once.
@@ -771,8 +812,8 @@ fn scan_meta_attrs(html: &str, mut i: usize, memo: &mut MetaScanMemo) -> (usize,
             }
         }
         match b.get(i) {
-            None => break (b.len(), false),
-            Some(b'>') => break (i + 1, false),
+            None => break (None, false),
+            Some(b'>') => break (Some(i + 1), false),
             _ => path.push(i),
         }
         // Attribute name: the first character may be `=`, quotes are ordinary.
@@ -804,17 +845,17 @@ fn scan_meta_attrs(html: &str, mut i: usize, memo: &mut MetaScanMemo) -> (usize,
                 &html[start..i]
             }
         };
-        if name.eq_ignore_ascii_case("http-equiv") && is_refresh(value) {
-            last_refresh = Some(path.len() - 1);
+        if name.eq_ignore_ascii_case("http-equiv") && reads(value) {
+            last_match = Some(path.len() - 1);
         }
     };
     for (idx, &pos) in path.iter().enumerate() {
         memo.attrs.insert(
             pos,
-            (end, tail_refresh || last_refresh.is_some_and(|r| r >= idx)),
+            (end, tail_match || last_match.is_some_and(|r| r >= idx)),
         );
     }
-    (end, tail_refresh || last_refresh.is_some())
+    (end, tail_match || last_match.is_some())
 }
 
 /// Whether an `http-equiv` value is the keyword `refresh` as a browser reads
@@ -827,6 +868,12 @@ fn scan_meta_attrs(html: &str, mut i: usize, memo: &mut MetaScanMemo) -> (usize,
 /// same place, so decoding each of them whole costs the square of the size.
 fn is_refresh(value: &str) -> bool {
     is_keyword(value, "refresh")
+}
+
+/// Whether an `http-equiv` value is the keyword `Content-Security-Policy` as
+/// a browser reads it, the way [`is_refresh`] reads its keyword.
+fn is_csp(value: &str) -> bool {
+    is_keyword(value, "content-security-policy")
 }
 
 /// Whether an attribute value is `keyword` as a browser reads it, the way
@@ -5679,7 +5726,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     /// on the passes, takes 3.3 s for 100 kB in a debug build (PERSO-354).
     #[test]
     fn test_inject_csp_meta_stays_linear_on_nested_meta_tags() {
-        let shapes: [MetaShape; 6] = [
+        let shapes: [MetaShape; 5] = [
             ("refresh in refresh", |n| nested_meta_tags(n, 3, |_| false)),
             ("CSP in CSP", |n| nested_meta_tags(n, 3, |_| true)),
             ("refresh split around CSP", |n| {
@@ -5691,10 +5738,6 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
             ("name whole before the nested tag", |n| {
                 nested_meta_tags(n, 5, |level| level % 2 == 0)
             }),
-            (
-                "CSP cut inside an attribute name",
-                csp_tags_nested_in_an_attribute_name,
-            ),
         ];
         // Past the pass limit: the policy, the declaration, and no other
         // `<meta`.
@@ -5705,6 +5748,26 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
                 .expect("the policy and the declaration");
             assert!(!mail.to_lowercase().contains("<meta"));
         });
+        // CSP tags cut inside an attribute name never reach the limit: the
+        // outermost tag holds a CSP `http-equiv`, as a browser reads it, and
+        // goes whole in one pass, the inner tags with it (PERSO-412). The
+        // policy comes first, no `<meta` is left, and no declaration is
+        // added; the tails after the outer tag stay as text with no `<`.
+        assert_inject_csp_meta_is_linear(
+            &[(
+                "CSP cut inside an attribute name",
+                csp_tags_nested_in_an_attribute_name,
+            )],
+            1_000,
+            |_, result| {
+                let mail = result
+                    .strip_prefix(CSP_META)
+                    .expect("the policy comes first");
+                assert!(!mail.starts_with(UTF8_DECLARATION));
+                assert!(!mail.to_lowercase().contains("<meta"));
+                assert!(!mail.contains('<'), "a tail can form no tag");
+            },
+        );
     }
 
     /// One pass costs time in proportion to the size too, in each way found
@@ -5758,7 +5821,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
         loop {
             let stripped = match strip_meta_refresh(&html) {
                 Cow::Owned(stripped) => stripped,
-                Cow::Borrowed(_) => match csp_meta_regex().replace_all(&html, "") {
+                Cow::Borrowed(_) => match strip_csp_meta(&html) {
                     Cow::Owned(stripped) => stripped,
                     Cow::Borrowed(_) => return (html, passes),
                 },
@@ -6141,6 +6204,12 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     /// the stripping compare this code with itself or with what its author
     /// expected; this one compares it with code that does not change.
     ///
+    /// The 15 rows the table marks PERSO-412 are the exception: that commit
+    /// kept a sender's CSP tag written in another order or quoting, the bug
+    /// that issue reports, and read a tag cut by a nested one otherwise than
+    /// a browser does. Their `out ` lines hold the fixed rendition, and no
+    /// other line changed.
+    ///
     /// To produce the outputs again, never from a later commit, which would
     /// compare its code with itself: in a copy of that commit
     /// (`git archive 307d2565 | tar -x -C <dir>`), put the table at the same
@@ -6148,7 +6217,8 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
     /// into the tests module of `crates/mp-core/src/parse.rs`, and run the
     /// test with `MP_INJECT_CSP_META_TABLE=<file>` set. It then writes the
     /// table to `<file>`, each `in  ` line followed by the `out ` line it
-    /// computes, where it compares otherwise.
+    /// computes, where it compares otherwise. The 15 PERSO-412 rows then
+    /// take this table's `out ` lines back.
     #[test]
     fn test_inject_csp_meta_gives_what_main_gave_below_the_pass_limit() {
         let write_to = std::env::var_os("MP_INJECT_CSP_META_TABLE");
@@ -6223,6 +6293,123 @@ Content-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--B--\r\n"
                 .count(),
             1
         );
+    }
+
+    /// A sender's CSP meta tag is dropped whatever the order, quoting, case
+    /// and spacing of its attributes, as a browser reads them (PERSO-412).
+    /// One inside a comment goes too, as a refresh tag there does, and the
+    /// comment's delimiters stay: it is inert either way, and the stripping
+    /// examines every `<meta` whatever its context.
+    #[test]
+    fn test_inject_csp_meta_strips_a_csp_tag_in_any_attribute_order_and_quoting() {
+        let cases = [
+            (
+                "content before http-equiv",
+                r#"<p>a</p><meta content="default-src *" http-equiv="Content-Security-Policy"><p>b</p>"#,
+                "<p>a</p><p>b</p>",
+            ),
+            (
+                "unquoted http-equiv value",
+                r#"<p>a</p><meta http-equiv=Content-Security-Policy content="default-src *"><p>b</p>"#,
+                "<p>a</p><p>b</p>",
+            ),
+            (
+                "unquoted values only",
+                "<p>a</p><meta http-equiv=content-security-policy content=default-src><p>b</p>",
+                "<p>a</p><p>b</p>",
+            ),
+            (
+                "mixed case, content first",
+                r#"<p>a</p><MeTa CoNtEnT='default-src *' HtTp-EqUiV="cOnTeNt-SeCuRiTy-PoLiCy"><p>b</p>"#,
+                "<p>a</p><p>b</p>",
+            ),
+            (
+                "single quotes, unquoted content",
+                "<p>a</p><meta http-equiv='Content-Security-Policy' content=default-src><p>b</p>",
+                "<p>a</p><p>b</p>",
+            ),
+            (
+                "extra attributes, whitespace and newlines between them",
+                "<p>a</p><meta\n  name=\"x\"\n\thttp-equiv = \"Content-Security-Policy\"\r\n  data-a=1\n  content=\"default-src *\"  \n><p>b</p>",
+                "<p>a</p><p>b</p>",
+            ),
+            (
+                "self-closing with a space before the slash's `>`",
+                r#"<p>a</p><meta http-equiv="Content-Security-Policy" content="default-src *" / ><p>b</p>"#,
+                "<p>a</p><p>b</p>",
+            ),
+            (
+                "slashes between the attributes",
+                r#"<p>a</p><meta/http-equiv="Content-Security-Policy"/content="default-src *"/><p>b</p>"#,
+                "<p>a</p><p>b</p>",
+            ),
+            (
+                "character references in the value",
+                r#"<p>a</p><meta http-equiv="Content-Security-&#80;olicy" content="default-src *"><p>b</p>"#,
+                "<p>a</p><p>b</p>",
+            ),
+            (
+                "inside a comment",
+                r#"<!-- <meta content="default-src *" http-equiv=Content-Security-Policy> --><p>a</p>"#,
+                "<!--  --><p>a</p>",
+            ),
+            (
+                "two tags, both dropped",
+                r#"<p>a</p><meta content="default-src *" http-equiv="Content-Security-Policy"><p>b</p><meta http-equiv=Content-Security-Policy content='img-src *'><p>c</p>"#,
+                "<p>a</p><p>b</p><p>c</p>",
+            ),
+            (
+                "a `>` inside a quoted content value",
+                r#"<p>a</p><meta content="default-src 'self'; x>y" http-equiv="Content-Security-Policy"><p>b</p>"#,
+                "<p>a</p><p>b</p>",
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, mail, body) in cases {
+            for (remote_images, tag) in [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)] {
+                let result = inject_csp_meta(mail, remote_images);
+                if result != format!("{tag}{body}") {
+                    failures.push(format!("{name}: {result}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A meta tag that is not a CSP one stays byte for byte as the mail has
+    /// it, a near-miss name or value included, and so does every byte
+    /// around a dropped one (PERSO-412).
+    #[test]
+    fn test_inject_csp_meta_keeps_every_other_meta_tag_byte_for_byte() {
+        let before = concat!(
+            r#"<META charset='utf-8' >"#,
+            r#"<meta name=viewport content="width=device-width">"#,
+            "<meta\n http-equiv=\"Content-Type\"\n content=\"text/html; charset=utf-8\" />",
+            r#"<meta http-equiv="Content-Security-Policy-Report-Only" content="default-src *">"#,
+            r#"<meta http-equiv="Content-Security-Policy x" content="default-src *">"#,
+        );
+        let after = concat!(
+            r#"<meta name="Content-Security-Policy" content="default-src *">"#,
+            r#"<meta content="Content-Security-Policy">"#,
+            r#"<meta data-http-equiv="Content-Security-Policy" content="default-src *">"#,
+            r#"<meta http-equivx=Content-Security-Policy content="default-src *">"#,
+            r#"<metax http-equiv="Content-Security-Policy" content="default-src *">"#,
+            // Unclosed: the document ends inside it, so a browser reads no tag.
+            r#"<meta http-equiv="Content-Security-Policy" content="default-src *""#,
+        );
+        for (remote_images, tag) in [(false, CSP_META), (true, CSP_META_REMOTE_IMAGES)] {
+            let others = format!("{before}{after}");
+            assert_eq!(
+                inject_csp_meta(&others, remote_images),
+                format!("{tag}{others}")
+            );
+            let with_a_policy =
+                format!("{before} \n<meta content=x http-equiv=Content-Security-Policy>\n {after}");
+            assert_eq!(
+                inject_csp_meta(&with_a_policy, remote_images),
+                format!("{tag}{before} \n\n {after}")
+            );
+        }
     }
 
     #[test]
