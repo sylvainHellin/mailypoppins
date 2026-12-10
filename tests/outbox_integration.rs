@@ -2737,6 +2737,59 @@ async fn a_rebuild_before_the_append_files_the_discarded_version_again() {
     assert_eq!(local_sent_copies(&store, mid), [100]);
 }
 
+/// An invitation version sent to nobody on an account that keeps no copy
+/// in the server's Sent folder (`save_to_sent = "never"`) keeps a row that
+/// only records it (PERSO-389): no outbox view lists or counts it, no drain
+/// ends it or files it anywhere, it cannot be discarded, and a store
+/// rebuild files its local copy again, so the agenda keeps it.
+#[tokio::test]
+async fn a_version_sent_to_nobody_with_no_server_copy_outlives_drains_and_a_rebuild() {
+    let account = Account::new();
+    let mid = "<update-11@example.com>";
+    let (store, blobs) = account.open();
+    let id = outbox::file_unsent(
+        &store,
+        &blobs,
+        ACCOUNT,
+        None,
+        mid,
+        &invitation(mid),
+        "alice@example.com",
+    )
+    .unwrap();
+    assert!(outbox_looks_empty(&store));
+    let counts = outbox::counts(&store, ACCOUNT).unwrap();
+    assert_eq!((counts.open, counts.filing), (0, 0), "nothing for a drain");
+
+    let mut sent = FakeSent::new();
+    let later = outbox::unix_now() + 30 * 24 * 3600;
+    outbox::drain(&store, &blobs, ACCOUNT, &mut sent, later)
+        .await
+        .unwrap();
+    assert_eq!(*sent.appends.borrow(), 0, "nothing is filed on the server");
+    let row = outbox::load(&store, id)
+        .unwrap()
+        .expect("the drain keeps the row");
+    assert_eq!(row.state, OutboxState::SentPendingAppend);
+    let refusal = outbox::discarded_refusal(&row).expect("a record is not discarded");
+    assert!(!refusal.contains("filed in"), "{refusal}");
+    drop((store, blobs));
+
+    force_a_rebuild(&account);
+    let (store, blobs) = account.open();
+    assert!(
+        outbox::load(&store, id).unwrap().is_some(),
+        "the rebuild carries the row"
+    );
+    assert_eq!(
+        local_sent_copies(&store, mid),
+        [mailypoppins::ingest::graph_uid(mid)],
+        "the local copy is filed again"
+    );
+    assert_eq!(agenda_rows(&store, &blobs), 1);
+    assert!(outbox_looks_empty(&store));
+}
+
 /// A discarded row whose state a store rebuild could not read is parked in
 /// `failed`, where the user sees it and can drop it: listed and counted,
 /// never sent again by a retry, and removed for good by a discard, the

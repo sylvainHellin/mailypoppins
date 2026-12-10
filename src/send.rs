@@ -3008,35 +3008,54 @@ impl SendReport {
     }
 }
 
-/// The server folder `account`'s sent copies are APPENDed to: the Sent
-/// folder the config names, else the one the server marks `\Sent` (#0141),
-/// else the literal `Sent`; `None` when the server files its own copy
-/// (Gmail, Graph, Proton) or the user said `save_to_sent = "never"`.
+/// The server folder `account`'s sent copies are APPENDed to
+/// ([`sent_folder`]); `None` when the server files its own copy (Gmail,
+/// Graph, Proton) or the user said `save_to_sent = "never"`.
 fn sent_target(
     store: &crate::store::Store,
     account: &crate::config::AccountConfig,
 ) -> Option<String> {
-    crate::config::appends_to_sent(account).then(|| {
-        crate::catalogue::Catalogue::from_store(store, account)
-            .role(crate::catalogue::FolderRole::Sent)
-            .map(|folder| folder.server.clone())
-            .unwrap_or_else(|| crate::config::resolve_sent_mailbox(account))
-    })
+    crate::config::appends_to_sent(account).then(|| sent_folder(store, account))
+}
+
+/// The Sent folder the config names, else the one the server marks `\Sent`
+/// (#0141), else the literal `Sent`.
+fn sent_folder(store: &crate::store::Store, account: &crate::config::AccountConfig) -> String {
+    crate::catalogue::Catalogue::from_store(store, account)
+        .role(crate::catalogue::FolderRole::Sent)
+        .map(|folder| folder.server.clone())
+        .unwrap_or_else(|| crate::config::resolve_sent_mailbox(account))
+}
+
+/// The server folder a message `account` sends nobody is APPENDed to: its
+/// Sent folder ([`sent_folder`]) on every IMAP account, a server that files
+/// its own copies of what it submits (Gmail, Proton) included, since
+/// nothing is submitted for it to file; `None` on a Graph account, which
+/// has no IMAP, and when the user said `save_to_sent = "never"` (PERSO-389).
+fn unsent_target(
+    store: &crate::store::Store,
+    account: &crate::config::AccountConfig,
+) -> Option<String> {
+    let filed = account.auth_method != crate::config::AuthMethod::Graph
+        && account.save_to_sent != crate::config::SaveToSent::Never;
+    filed.then(|| sent_folder(store, account))
 }
 
 /// File `built` in `account`'s Sent folder without submitting it to
 /// anyone: the cancellation of an invitation that names nobody but its
-/// organizer (PERSO-389). The local copy is filed before this returns
-/// ([`crate::outbox::file_unsent`]); the server's copy is APPENDed by the
-/// drain this runs, or by a later one when the server cannot take it now.
+/// organizer (PERSO-389). The local copy is filed before this returns,
+/// and its outbox row keeps it through a store rebuild
+/// ([`crate::outbox::file_unsent`]); the server's copy, when the account
+/// keeps one ([`unsent_target`]), is APPENDed by the drain this runs, or
+/// by a later one when the server cannot take it now.
 pub async fn file_without_sending(
     account: &crate::config::AccountConfig,
     built: &BuiltMessage,
 ) -> Result<()> {
     let store = crate::store::Store::open_account(&account.name)?;
     let blobs = crate::store::BlobStore::for_account(&account.name);
-    let target = sent_target(&store, account);
-    let row = crate::outbox::file_unsent(
+    let target = unsent_target(&store, account);
+    crate::outbox::file_unsent(
         &store,
         &blobs,
         &account.name,
@@ -3045,7 +3064,7 @@ pub async fn file_without_sending(
         &built.raw,
         &built.from,
     )?;
-    if row.is_some() {
+    if target.is_some() {
         drain_account(&store, &blobs, account).await;
     }
     Ok(())

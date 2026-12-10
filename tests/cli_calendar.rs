@@ -1607,6 +1607,32 @@ fn an_invitation_to_nobody_else_is_cancelled_without_mail_through_the_cli() {
     assert_eq!(shown["event"]["cancelled"], true, "{shown}");
 }
 
+/// A Graph account cancels no invitation by mail, one to nobody else
+/// included: the refusal comes before anything is filed, so no local Sent
+/// copy exists for the Graph Sent Items sync to prune as vanished and
+/// leave the event live again (PERSO-389).
+#[test]
+fn a_graph_account_cancels_no_invitation_by_mail() {
+    let slice = Slice::start_organised();
+    let invitation = format!("imip:{}", row_of(slice.root(), OUTLOOK));
+    let refused = slice.err(&["event", "cancel", &invitation, "-A", OUTLOOK]);
+    assert!(
+        refused.contains(
+            "Changing or cancelling an invitation by mail is not supported for Graph accounts"
+        ),
+        "{refused}"
+    );
+    let sent: i64 = read_fixture::store(slice.root(), OUTLOOK)
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE mailbox <> 'inbox'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(sent, 0, "nothing was filed for {OUTLOOK}");
+}
+
 /// `mp event update` on an invitation mail prints the attendees the server
 /// refused it for, as `mp send` prints a refused recipient.
 #[test]

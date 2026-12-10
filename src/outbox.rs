@@ -360,6 +360,15 @@ impl OutboxRow {
     pub fn is_filing(&self) -> bool {
         self.is_discarded() && self.state == OutboxState::SentPendingAppend
     }
+
+    /// Whether the row only records a message sent to nobody that no
+    /// server's Sent folder keeps ([`file_unsent`] with no target): a
+    /// filing row with nowhere to file, which no drain ends or counts and
+    /// which stays so [`refile_discarded`] files its local copy again
+    /// after a store rebuild (PERSO-389).
+    pub fn is_record(&self) -> bool {
+        self.is_filing() && self.target_mailbox.is_none()
+    }
 }
 
 /// How long a discarded row keeps trying to file its copy in the server's
@@ -1968,6 +1977,12 @@ pub fn discarded_refusal(row: &OutboxRow) -> Option<String> {
         return None;
     }
     let id = row.id;
+    if row.is_record() {
+        return Some(format!(
+            "outbox row {id} records a message sent to nobody; there is nothing to send or \
+             discard"
+        ));
+    }
     Some(match row.state {
         OutboxState::SentPendingAppend => format!(
             "outbox row {id} was discarded already; its copy is filed in {} on its own",
@@ -2052,13 +2067,14 @@ fn keep_for_filing(store: &Store, row: &OutboxRow) -> Result<bool> {
 ///
 /// The local copy goes in at once, under a synthetic UID
 /// ([`ingest_sent_copy`]), so the agenda reads the change before this
-/// returns. When the account files its own copies (`target_mailbox` is
-/// `Some`), a row goes in too, as the one [`keep_for_filing`] leaves of a
+/// returns. A row goes in too, as the one [`keep_for_filing`] leaves of a
 /// discard: `sent_pending_append`, marked [`Envelope::discarded`], so no
-/// outbox view lists it, no submission is ever made of it, a drain APPENDs
-/// it to the server's Sent folder, and [`refile_discarded`] files the
-/// local copy again after a store rebuild until it is there. Answers the
-/// row's id, `None` when the server keeps no copy mp files.
+/// outbox view lists it, no submission is ever made of it, and
+/// [`refile_discarded`] files the local copy again after a store rebuild
+/// while it lasts. With a `target_mailbox`, a drain APPENDs it to that
+/// server Sent folder and ends it there; with none (the user wants no
+/// server copy), it stays for good as the version's only durable record
+/// ([`OutboxRow::is_record`]). Answers the row's id.
 pub fn file_unsent(
     store: &Store,
     blobs: &BlobStore,
@@ -2067,12 +2083,9 @@ pub fn file_unsent(
     message_id: &str,
     raw: &[u8],
     from: &str,
-) -> Result<Option<i64>> {
+) -> Result<i64> {
     ingest_sent_copy(store, blobs, account, SENT_ROLE, raw, message_id, None)
         .with_context(|| format!("filing {message_id} in the local Sent mailbox"))?;
-    let Some(target) = target_mailbox else {
-        return Ok(None);
-    };
     let hash = blobs.write(raw)?;
     let now = unix_now();
     let envelope = Envelope {
@@ -2090,7 +2103,7 @@ pub fn file_unsent(
          ) VALUES (?1, ?2, ?3, ?4, 'sent_pending_append', 0, NULL, NULL, ?5, ?5, NULL, ?6)",
         rusqlite::params![
             account,
-            target,
+            target_mailbox,
             message_id,
             hash.as_str(),
             now,
@@ -2101,8 +2114,16 @@ pub fn file_unsent(
     let id = tx.last_insert_rowid();
     blobs.acquire(&tx, &hash, raw.len() as u64)?;
     tx.commit().context("committing the outbox filing row")?;
-    info!("[outbox] filing {message_id}, sent to nobody, in {target} as row {id} for {account}");
-    Ok(Some(id))
+    match target_mailbox {
+        Some(target) => info!(
+            "[outbox] filing {message_id}, sent to nobody, in {target} as row {id} for {account}"
+        ),
+        None => info!(
+            "[outbox] keeping {message_id}, sent to nobody, as row {id} for {account}, with no \
+             server copy"
+        ),
+    }
+    Ok(id)
 }
 
 /// End a discarded row whose copy the server's Sent folder refused again a
@@ -2514,6 +2535,8 @@ pub fn counts(store: &Store, account: &str) -> Result<OutboxCounts> {
     )?;
     for row in rows {
         match row.state {
+            // Nothing to file and nothing to show ([`OutboxRow::is_record`]).
+            _ if row.is_record() => {}
             _ if row.is_filing() => counts.filing += 1,
             OutboxState::Failed => counts.failed += 1,
             // A discarded row given up on is the user's to read and drop.
@@ -2696,6 +2719,10 @@ pub async fn drain<M: SentMailbox>(
     for row in open_rows(store, account)? {
         if row.state == OutboxState::PendingSend {
             result.awaiting_submission += 1;
+            continue;
+        }
+        if row.is_record() {
+            // Kept for a store rebuild to file again, never filed itself.
             continue;
         }
         if row.updated + backoff_secs(row.attempts) > now {

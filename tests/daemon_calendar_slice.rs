@@ -3323,6 +3323,134 @@ async fn event_cancel_of_an_invitation_only_to_its_organizer_sends_nothing() {
     );
 }
 
+/// [`organised_slice_with`] holding [`solo_invitation`] in the server's
+/// Sent folder, with what `tweak` makes of [`IMIP`]'s configuration once it
+/// is wired to the fake servers and before the daemon reads it.
+fn solo_slice(tweak: impl FnOnce(&mut toml::Table)) -> Slice {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(tmp.path());
+    support::calendar_fixture::seed_organised(tmp.path());
+    let wire = WireServers::start();
+    wire.wire(tmp.path(), IMIP);
+    let path = tmp.path().join("config.toml");
+    let mut config: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+    let account = config["accounts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter_map(toml::Value::as_table_mut)
+        .find(|table| table["name"].as_str() == Some(IMIP))
+        .unwrap();
+    tweak(account);
+    std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
+    let spec = fake_spec_with(&tmp.path().join("calendar.jsonl"), false, Vec::new());
+    let daemon = DaemonFixture::start_with(tmp.path(), None, &[(FAKE_CALENDAR_ENV, &spec)]);
+    wire.await_startup_drain(tmp.path(), IMIP);
+    // Above the UIDs the fixture seeded the store's Sent copies under, as in
+    // `event_cancel_of_an_invitation_only_to_its_organizer_sends_nothing`.
+    wire.imap.set_mail(
+        support::wire_fixture::SENT,
+        12,
+        vec![(3, solo_invitation())],
+    );
+    Slice {
+        tmp,
+        daemon: Some(daemon),
+        wire: Some(wire),
+    }
+}
+
+/// Cancel [`SOLO_UID`] on `slice`, then check that it reads cancelled after
+/// a sync pass, after a restart of the daemon and after a store rebuild,
+/// that nothing was submitted, and that the server's Sent folder holds
+/// `server_copies` copies of the cancellation (PERSO-389).
+async fn solo_cancel_holds(mut slice: Slice, server_copies: usize) {
+    let mut conn = slice.connect().await;
+    sync_imip(&mut conn).await;
+    let solo = imip_event(&mut conn, IMIP, SOLO_UID).await;
+    assert_eq!(solo["cancelled"], false, "{solo}");
+    let status = run_operation(
+        &mut conn,
+        "event.cancel",
+        json!({"account": IMIP, "event": solo["id"]}),
+    )
+    .await;
+    assert_eq!(succeeded(&status)["nobody_invited"], true, "{status}");
+    sync_imip(&mut conn).await;
+    let synced = imip_event(&mut conn, IMIP, SOLO_UID).await;
+    assert_eq!(synced["cancelled"], true, "after a sync pass: {synced}");
+
+    drop(conn);
+    slice.daemon.take().expect("the daemon runs").stop();
+    slice.daemon = Some(DaemonFixture::start_with(slice.root(), None, &[]));
+    let mut conn = slice.connect().await;
+    sync_imip(&mut conn).await;
+    let restarted = imip_event(&mut conn, IMIP, SOLO_UID).await;
+    assert_eq!(restarted["cancelled"], true, "after a restart: {restarted}");
+
+    drop(conn);
+    slice.daemon.take().expect("the daemon runs").stop();
+    {
+        let store = read_fixture::store(slice.root(), IMIP);
+        mailypoppins::store::schema::set_meta(
+            store.conn(),
+            mailypoppins::store::schema::META_SCHEMA_VERSION,
+            "99",
+        )
+        .unwrap();
+    }
+    slice.daemon = Some(DaemonFixture::start_with(slice.root(), None, &[]));
+    let mut conn = slice.connect().await;
+    sync_imip(&mut conn).await;
+    let rebuilt = imip_event(&mut conn, IMIP, SOLO_UID).await;
+    assert_eq!(
+        rebuilt["cancelled"], true,
+        "after a store rebuild: {rebuilt}"
+    );
+    sync_imip(&mut conn).await;
+    let resynced = imip_event(&mut conn, IMIP, SOLO_UID).await;
+    assert_eq!(resynced["cancelled"], true, "after a sync pass: {resynced}");
+
+    assert!(asked(slice.wire()).is_empty(), "{:?}", asked(slice.wire()));
+    assert!(slice.wire().submissions().is_empty());
+    let cancels = slice
+        .wire()
+        .imap
+        .contents(support::wire_fixture::SENT)
+        .into_iter()
+        .filter(|held| held.message_id != "<focus-time@example.com>")
+        .count();
+    assert_eq!(cancels, server_copies, "copies of the cancellation in Sent");
+}
+
+/// On an account whose server files its own copy of what it submits
+/// (Gmail, here told by its SMTP host), the cancellation of an invitation
+/// nobody else was invited to is APPENDed to the server's Sent folder all
+/// the same, since nothing was submitted: it stays cancelled through a sync
+/// pass, a restart and a store rebuild (PERSO-389).
+#[tokio::test]
+async fn a_solo_cancel_on_a_server_that_files_its_own_sent_copy_survives_a_rebuild() {
+    let slice = solo_slice(|account| {
+        account["smtp"]
+            .as_table_mut()
+            .unwrap()
+            .insert("host".into(), "smtp.gmail.com".into());
+    });
+    solo_cancel_holds(slice, 1).await;
+}
+
+/// On an account set to `save_to_sent = "never"`, the cancellation of an
+/// invitation nobody else was invited to never reaches the server's Sent
+/// folder, yet it stays cancelled through a sync pass, a restart and a
+/// store rebuild (PERSO-389).
+#[tokio::test]
+async fn a_solo_cancel_on_an_account_that_never_files_in_sent_survives_a_rebuild() {
+    let slice = solo_slice(|account| {
+        account.insert("save_to_sent".into(), "never".into());
+    });
+    solo_cancel_holds(slice, 0).await;
+}
+
 /// An update that leaves the account as the invitation's only attendee
 /// makes it one to cancel without mail, as one sent to nobody else is
 /// (PERSO-389).

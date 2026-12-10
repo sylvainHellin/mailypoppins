@@ -2689,12 +2689,15 @@ struct ImipFiling {
 
 /// The cancellation of an invitation that names nobody but its organizer
 /// (PERSO-389): nobody to tell, so nothing is submitted and no SMTP
-/// password is needed. Its copy is filed in Sent instead, locally at once
-/// and on the server by the outbox's drain
-/// ([`crate::send::file_without_sending`]), and that copy is what marks the
-/// event cancelled on the organizer's agenda, as a sent cancellation's copy
-/// does, through a sync pass and a restart. Taken under the account's
-/// calendar lock and past the commit point, as [`imip_change`] sends.
+/// password is needed. Its copy is filed in Sent instead, locally at once,
+/// in the server's Sent folder by the outbox's drain unless the account
+/// says `save_to_sent = "never"`, and kept by an outbox row until then or,
+/// with `never`, for good ([`crate::send::file_without_sending`]); that
+/// copy is what marks the event cancelled on the organizer's agenda, as a
+/// sent cancellation's copy does, through a sync pass, a restart and a
+/// store rebuild. A Graph account is refused before this ([`organised`]).
+/// Taken under the account's calendar lock and past the commit point, as
+/// [`imip_change`] sends.
 async fn imip_file_unsent(filing: ImipFiling, handle: OperationHandle) {
     let ImipFiling {
         account,
