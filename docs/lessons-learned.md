@@ -4277,3 +4277,8 @@ The suite stayed green throughout; only a listing of the home directory showed i
 - Resolve `~` and the home folder through `config::home_dir()` and `config::expand_tilde`, never `dirs::home_dir` or `shellexpand::tilde`: those read the real `$HOME` and escape the test sandbox. The only exception is the parity oracle's build cache, which must outlive a run.
 - A sandbox keyed by pid alone inherits a dead run's files when the pid comes back; key it by pid and start time, and prune other runs only after a day without a change.
 - A test that depends on today reads the clock through the app's seam (`app::calendar_now()` pinned with `test_clock::PinnedNow`), pinned just before midnight, or it fails once a day.
+
+## A CSP meta tag read as a browser reads it (2026-12-10, PERSO-412)
+
+- Strip CSP metas with the same memoized tag walk as refresh tags; a regex that expects http-equiv first and quoted lets a sender's policy through.
+- A fixture that pinned the old output is regenerated, and each changed row says why, so a security fix never reads as a weakened check.
