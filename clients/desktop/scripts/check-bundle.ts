@@ -34,7 +34,7 @@ type Size = { raw: number; gzip: number };
 /** Bytes, set just above the build they were measured on: raise one only for weight the first screen needs. */
 export const BUDGET: { entry: Size; prePaint: Size } = {
   entry: { raw: 500_000, gzip: 151_000 },
-  prePaint: { raw: 860_000, gzip: 266_000 },
+  prePaint: { raw: 750_000, gzip: 228_000 },
 };
 
 /** The JS chunks of a build, paths relative to dist/, and the ones loaded before the first paint. */
