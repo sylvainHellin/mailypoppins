@@ -2447,10 +2447,28 @@ mod counts {
             )?;
         }
         let mut metrics = Vec::new();
+        // The connections the daemon holds once both accounts answer: what
+        // every later descriptor count is measured against.
+        let started = counters::snapshot();
+        report_sites("startup", &started.since(&counters::Counts::default()));
+        let (all, main) = store_fds(std::process::id(), &paths)?;
+        metrics.push(value(
+            "counts.startup.store_opens",
+            "",
+            "opens",
+            started.opens as f64,
+        ));
+        metrics.push(value("counts.startup.store_fds", "", "fds", all));
+        metrics.push(value("counts.startup.store_db_fds", "", "fds", main));
         for mut case in method_cases().into_iter().chain(counted_only()) {
             // Two warm calls: the first of a kind may fill a cache.
+            let cold = counters::snapshot();
             case.hit(&mut wire)?;
             case.hit(&mut wire)?;
+            report_sites(
+                &format!("{} warm-up", case.label),
+                &counters::snapshot().since(&cold),
+            );
             let before = counters::snapshot();
             for _ in 0..CALLS {
                 case.hit(&mut wire)?;
@@ -2460,6 +2478,8 @@ mod counts {
             metrics.push(per_call(case.label, "store_opens", "opens", delta.opens));
             metrics.push(per_call(case.label, "prepares", "stmts", delta.prepares));
         }
+        let (all, main) = store_fds(std::process::id(), &paths)?;
+        eprintln!("[perfbench counts] store descriptors before the parallel rounds: {all} ({main} on the databases)");
         let before = counters::snapshot();
         parallel_rounds(&paths)?;
         let delta = counters::snapshot().since(&before);
