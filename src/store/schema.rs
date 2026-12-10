@@ -891,7 +891,7 @@ pub fn clear_meta(conn: &Connection, key: &str) -> Result<()> {
 /// Read a `meta` row. `Ok(None)` when the key is absent; an error when the
 /// table itself is missing or unreadable.
 pub fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
-    let mut stmt = conn.prepare("SELECT value FROM meta WHERE key = ?1")?;
+    let mut stmt = conn.prepare_cached("SELECT value FROM meta WHERE key = ?1")?;
     let mut rows = stmt.query([key])?;
     match rows.next()? {
         Some(row) => Ok(Some(row.get(0)?)),

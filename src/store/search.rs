@@ -323,7 +323,7 @@ pub fn search_ast(
     );
     let mut stmt = store
         .conn()
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .context("preparing the full-text search")?;
     let map = |row: &rusqlite::Row<'_>| {
         Ok(SearchHit {

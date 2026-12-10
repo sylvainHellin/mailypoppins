@@ -59,8 +59,8 @@ use crate::ops::Backend;
 use crate::parse::resolve_date;
 use crate::pending_ops::{self, OpExecutor};
 use crate::selector::{Namespace, Selector, Twins, DRAFTS_MAILBOX};
-use crate::store::read::{self, MessageRow};
 use crate::store::pool::read_store;
+use crate::store::read::{self, MessageRow};
 use crate::store::{BlobStore, Store};
 
 use super::super::dispatch::{
@@ -4405,11 +4405,15 @@ mod tests {
                 ("message.thread", |accounts| thread(&at(), accounts)),
                 // The seeded message is plain text: the refusal comes after
                 // the store lookups the read makes, which are what is counted.
-                ("message.html", |accounts| match html(&at(), accounts, false) {
-                    Err(e) if e.message.contains("carries no HTML") => Ok(Value::Null),
-                    other => other,
+                ("message.html", |accounts| {
+                    match html(&at(), accounts, false) {
+                        Err(e) if e.message.contains("carries no HTML") => Ok(Value::Null),
+                        other => other,
+                    }
                 }),
-                ("message.attachments", |accounts| attachments(&at(), accounts)),
+                ("message.attachments", |accounts| {
+                    attachments(&at(), accounts)
+                }),
                 ("message.search", |accounts| {
                     search(&json!({"account": "alice", "query": "Receipt"}), accounts)
                 }),
@@ -4451,6 +4455,20 @@ mod tests {
                 .map(|(method, opens, _)| format!("{method} opened {opens}"))
                 .collect();
             assert!(opened.is_empty(), "{opened:?}");
+        }
+
+        /// A pooled connection keeps the statements it prepared: a read run
+        /// again prepares nothing.
+        #[test]
+        fn a_read_run_again_prepares_no_statement() {
+            crate::store::counters::arm();
+            let daemon = seeded();
+            let prepared: Vec<_> = second_runs(&daemon)
+                .into_iter()
+                .filter(|(_, _, prepares)| *prepares > 0)
+                .map(|(method, _, prepares)| format!("{method} prepared {prepares}"))
+                .collect();
+            assert!(prepared.is_empty(), "{prepared:?}");
         }
 
         /// PERSO-241 through the daemon: the TUI stars a message

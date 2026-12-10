@@ -332,9 +332,9 @@ fn counts_by_mailbox(account: &str) -> Result<HashMap<String, read::MailboxReadC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Store;
     use crate::catalogue::{listing, ListedFolder};
     use crate::config::{MailboxMapping, MailboxesConfig};
+    use crate::store::Store;
 
     /// The received list both clients render never holds the server Drafts
     /// folder (#0143): its drafts reach the Drafts view through the mirror,

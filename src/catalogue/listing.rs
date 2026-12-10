@@ -106,7 +106,7 @@ pub fn load(store: &Store, account: &str) -> Result<Vec<ListedFolder>> {
 /// [`load`] over `conn`, which inside a transaction sees what it wrote.
 pub fn load_from(conn: &rusqlite::Connection, account: &str) -> Result<Vec<ListedFolder>> {
     let mut stmt = conn
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT name, delimiter, attributes, missing, total, unread, folder_id FROM {TABLE}
              WHERE account = ?1 ORDER BY missing, position"
         ))

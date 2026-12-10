@@ -246,7 +246,7 @@ fn listing<T>(
     map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<(Vec<T>, usize)> {
     let Some(limit) = limit else {
-        let mut stmt = store.conn().prepare(&list_mailbox_sql())?;
+        let mut stmt = store.conn().prepare_cached(&list_mailbox_sql())?;
         let rows = stmt.query_map((account, mailbox), map)?;
         let mut out = Vec::new();
         for row in rows {
@@ -255,20 +255,48 @@ fn listing<T>(
         let total = out.len();
         return Ok((out, total));
     };
-    let tx = store.conn().unchecked_transaction()?;
-    let total: i64 = tx.query_row(MAILBOX_TOTAL_SQL, (account, mailbox), |row| row.get(0))?;
+    let snapshot = Snapshot::begin(store.conn())?;
+    let total: i64 = store.cached_row(MAILBOX_TOTAL_SQL, (account, mailbox), |row| row.get(0))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let sql = format!("{} LIMIT ?3", list_mailbox_sql());
     let mut out = Vec::new();
     {
-        let mut stmt = tx.prepare(&sql)?;
+        let mut stmt = store.conn().prepare_cached(&sql)?;
         let rows = stmt.query_map((account, mailbox, limit), map)?;
         for row in rows {
             out.push(row.context("reading a message row")?);
         }
     }
-    tx.finish()?;
+    drop(snapshot);
     Ok((out, usize::try_from(total).unwrap_or(0)))
+}
+
+/// One read snapshot over several statements, begun and ended through the
+/// connection's statement cache.
+///
+/// `unchecked_transaction` compiles `BEGIN DEFERRED` and `ROLLBACK` afresh on
+/// every call, which a listing the daemon serves per request would pay each
+/// time. Reads only: it always ends with `ROLLBACK`, as the dropped
+/// transaction it replaces did.
+struct Snapshot<'c>(&'c rusqlite::Connection);
+
+impl<'c> Snapshot<'c> {
+    fn begin(conn: &'c rusqlite::Connection) -> rusqlite::Result<Self> {
+        conn.prepare_cached("BEGIN DEFERRED")?.execute([])?;
+        Ok(Self(conn))
+    }
+}
+
+impl Drop for Snapshot<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self
+            .0
+            .prepare_cached("ROLLBACK")
+            .and_then(|mut end| end.execute([]))
+        {
+            warn!("[store] ending a read snapshot: {e:#}");
+        }
+    }
 }
 
 /// How many rows one mailbox holds, as [`list_mailbox_page`] counts them.
@@ -429,11 +457,11 @@ pub fn list_conversations(
     account: &str,
     mailbox: &str,
 ) -> Result<Vec<Conversation>> {
-    let tx = store.conn().unchecked_transaction()?;
+    let snapshot = Snapshot::begin(store.conn())?;
     let mut out: Vec<Conversation> = Vec::new();
     let mut shared: Vec<String> = Vec::new();
     {
-        let mut stmt = tx.prepare(&conversation_rows_sql())?;
+        let mut stmt = store.conn().prepare_cached(&conversation_rows_sql())?;
         // A flagged row is decoded no further than its `thread_id`, since
         // statement two reads it again with the other members.
         let rows = stmt.query_map((account, mailbox), |row| {
@@ -459,7 +487,7 @@ pub fn list_conversations(
     shared.dedup();
     if !shared.is_empty() {
         let threads = serde_json::to_string(&shared).context("listing the shared threads")?;
-        let mut stmt = tx.prepare(&conversation_members_sql())?;
+        let mut stmt = store.conn().prepare_cached(&conversation_members_sql())?;
         let rows = stmt.query_map((account, threads), |row| {
             Ok((row_from_sql(row)?, row.get::<_, Option<i64>>(16)?))
         })?;
@@ -476,7 +504,7 @@ pub fn list_conversations(
         }
         out.extend(fold_conversation(&mut group, mailbox));
     }
-    tx.finish()?;
+    drop(snapshot);
     out.sort_by_key(|c| std::cmp::Reverse((c.date_sort, c.latest.0.id)));
     Ok(out)
 }
@@ -655,7 +683,7 @@ pub fn list_account(store: &Store, account: &str) -> Result<Vec<MessageRow>> {
          WHERE account = ?1
          ORDER BY mailbox ASC, date_sort DESC, id DESC"
     );
-    let mut stmt = store.conn().prepare(&sql)?;
+    let mut stmt = store.conn().prepare_cached(&sql)?;
     let rows = stmt.query_map([account], row_from_sql)?;
     let mut out = Vec::new();
     for row in rows {
@@ -690,7 +718,7 @@ pub fn list_sightings(store: &Store, account: &str) -> Result<Vec<Sighting>> {
          UNION ALL
          SELECT mailbox, from_, to_, cc, bcc, date_display FROM {deleted} WHERE account = ?1"
     );
-    let mut stmt = store.conn().prepare(&sql)?;
+    let mut stmt = store.conn().prepare_cached(&sql)?;
     let rows = stmt.query_map([account], |row| {
         Ok(Sighting {
             mailbox: row.get(0)?,
@@ -715,9 +743,9 @@ pub fn list_sightings(store: &Store, account: &str) -> Result<Vec<Sighting>> {
 /// callers index by name and treat a miss as zero, which keeps the result
 /// aligned with a mailbox list that includes never-synced mailboxes.
 pub fn mailbox_counts(store: &Store, account: &str) -> Result<HashMap<String, usize>> {
-    let mut stmt = store
-        .conn()
-        .prepare("SELECT mailbox, COUNT(*) FROM messages WHERE account = ?1 GROUP BY mailbox")?;
+    let mut stmt = store.conn().prepare_cached(
+        "SELECT mailbox, COUNT(*) FROM messages WHERE account = ?1 GROUP BY mailbox",
+    )?;
     let rows = stmt.query_map([account], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
     })?;
@@ -755,7 +783,7 @@ pub fn mailbox_read_counts(
     store: &Store,
     account: &str,
 ) -> Result<HashMap<String, MailboxReadCounts>> {
-    let mut stmt = store.conn().prepare(
+    let mut stmt = store.conn().prepare_cached(
         "SELECT mailbox, COUNT(*), \
                 SUM(CASE WHEN ' ' || IFNULL(flags, '') || ' ' LIKE '% \\Seen %' THEN 0 ELSE 1 END) \
          FROM messages WHERE account = ?1 GROUP BY mailbox",
@@ -792,9 +820,9 @@ pub fn message_ids_with_attachments(
     store: &Store,
     account: &str,
 ) -> Result<std::collections::HashSet<String>> {
-    let mut stmt = store
-        .conn()
-        .prepare("SELECT message_id FROM messages WHERE account = ?1 AND has_attachments = 1")?;
+    let mut stmt = store.conn().prepare_cached(
+        "SELECT message_id FROM messages WHERE account = ?1 AND has_attachments = 1",
+    )?;
     let rows = stmt.query_map([account], |row| row.get::<_, String>(0))?;
     let mut out = std::collections::HashSet::new();
     for row in rows {
@@ -844,7 +872,7 @@ pub fn find_by_message_id(
     account: &str,
     message_id: &str,
 ) -> Result<Vec<MessageRow>> {
-    let mut stmt = store.conn().prepare(&find_by_message_id_sql())?;
+    let mut stmt = store.conn().prepare_cached(&find_by_message_id_sql())?;
     let key = crate::selector::message_key(message_id);
     let rows = stmt.query_map((account, key), row_from_sql)?;
     let mut out = Vec::new();
@@ -917,8 +945,7 @@ pub fn threading_headers_of(
     message_id: &str,
 ) -> Result<Option<(Option<String>, Option<String>)>> {
     store
-        .conn()
-        .query_row(
+        .cached_row(
             "SELECT in_reply_to, references_ FROM messages
              WHERE +account = ?1 AND message_id IN (?2, '<' || ?2 || '>')
              ORDER BY (in_reply_to IS NULL AND references_ IS NULL), id
@@ -980,7 +1007,7 @@ pub fn thread_messages_preferring(
     thread_id: &str,
     prefer: Option<&str>,
 ) -> Result<Vec<DatedRow>> {
-    let mut stmt = store.conn().prepare(&thread_messages_sql())?;
+    let mut stmt = store.conn().prepare_cached(&thread_messages_sql())?;
     let rows = stmt.query_map((account, thread_id), |row| {
         Ok((row_from_sql(row)?, row.get::<_, Option<i64>>(16)?))
     })?;
@@ -1009,8 +1036,7 @@ pub fn find_by_id(store: &Store, id: i64) -> Result<Option<MessageRow>> {
     let columns = row_columns();
     let sql = format!("SELECT {columns} FROM messages WHERE id = ?1");
     let row = store
-        .conn()
-        .query_row(&sql, [id], row_from_sql)
+        .cached_row(&sql, [id], row_from_sql)
         .optional()
         .context("reading a message row by id")?;
     Ok(row)
@@ -1020,8 +1046,7 @@ pub fn find_by_id(store: &Store, id: i64) -> Result<Option<MessageRow>> {
 /// row and on one no listing has bound since it was synced or moved.
 pub fn graph_id(store: &Store, id: i64) -> Result<Option<String>> {
     let graph_id = store
-        .conn()
-        .query_row("SELECT graph_id FROM messages WHERE id = ?1", [id], |row| {
+        .cached_row("SELECT graph_id FROM messages WHERE id = ?1", [id], |row| {
             row.get::<_, Option<String>>(0)
         })
         .optional()
@@ -1032,8 +1057,7 @@ pub fn graph_id(store: &Store, id: i64) -> Result<Option<String>> {
 /// The `Message-ID` of row `id`, `None` for a row without one.
 pub fn message_id(store: &Store, id: i64) -> Result<Option<String>> {
     let message_id = store
-        .conn()
-        .query_row(
+        .cached_row(
             "SELECT message_id FROM messages WHERE id = ?1",
             [id],
             |row| row.get::<_, Option<String>>(0),
@@ -1060,8 +1084,7 @@ pub fn find_row_by_uid(
     uid: i64,
 ) -> Result<Option<i64>> {
     let row = store
-        .conn()
-        .query_row(
+        .cached_row(
             "SELECT id FROM messages WHERE account = ?1 AND mailbox = ?2 AND uid = ?3",
             rusqlite::params![account, mailbox, uid],
             |row| row.get(0),
@@ -1111,7 +1134,7 @@ pub fn attachments_for(store: &Store, message_row: i64) -> Result<Vec<Attachment
 /// Every attachment reference of one message but the iMIP sidecar, in ingest
 /// order, with its `is_inline` column.
 fn attachment_rows(store: &Store, message_row: i64) -> Result<Vec<(AttachmentRow, Option<bool>)>> {
-    let mut stmt = store.conn().prepare(
+    let mut stmt = store.conn().prepare_cached(
         "SELECT filename, size, hash, is_inline FROM message_blobs
          WHERE message_row = ?1 AND kind = 'attachment'
          ORDER BY ordinal ASC",
@@ -1160,7 +1183,7 @@ pub fn stored_inline_images(
     blobs: &BlobStore,
     message_row: i64,
 ) -> Result<Option<(Vec<crate::parse::InlineImage>, Vec<String>)>> {
-    let unclassified: bool = store.conn().query_row(
+    let unclassified: bool = store.cached_row(
         "SELECT EXISTS (SELECT 1 FROM message_blobs
                         WHERE message_row = ?1 AND kind = 'attachment' AND is_inline IS NULL
                           AND filename IS NOT ?2)",
@@ -1170,7 +1193,7 @@ pub fn stored_inline_images(
     if unclassified {
         return Ok(None);
     }
-    let mut stmt = store.conn().prepare(
+    let mut stmt = store.conn().prepare_cached(
         "SELECT filename, hash, content_id, size FROM message_blobs
          WHERE message_row = ?1 AND kind = 'attachment' AND is_inline = 1
            AND content_id IS NOT NULL
@@ -1228,7 +1251,7 @@ pub fn list_invites(store: &Store, account: &str) -> Result<Vec<(MessageRow, Str
          WHERE account = ?1 AND b.kind = 'attachment' AND b.filename = ?2
          ORDER BY mailbox ASC, uid ASC"
     );
-    let mut stmt = store.conn().prepare(&sql)?;
+    let mut stmt = store.conn().prepare_cached(&sql)?;
     let rows = stmt.query_map((account, CALENDAR_SIDECAR_NAME), |row| {
         Ok((row_from_sql(row)?, row.get::<_, String>(16)?))
     })?;
@@ -1247,8 +1270,7 @@ pub fn list_invites(store: &Store, account: &str) -> Result<Vec<(MessageRow, Str
 /// and not by the mailbox behind it.
 pub fn load_invite_ics(store: &Store, blobs: &BlobStore, message_row: i64) -> Option<Vec<u8>> {
     let hash: String = store
-        .conn()
-        .query_row(
+        .cached_row(
             "SELECT hash FROM message_blobs
              WHERE message_row = ?1 AND kind = 'attachment' AND filename = ?2",
             rusqlite::params![message_row, CALENDAR_SIDECAR_NAME],
@@ -1271,8 +1293,7 @@ pub fn load_invite_ics(store: &Store, blobs: &BlobStore, message_row: i64) -> Op
 /// sweep, and cannot pin what it cannot name.
 pub fn blob_hash_of_kind(store: &Store, message_row: i64, kind: &str) -> Option<String> {
     store
-        .conn()
-        .query_row(
+        .cached_row(
             "SELECT hash FROM message_blobs
              WHERE message_row = ?1 AND kind = ?2 ORDER BY ordinal LIMIT 1",
             rusqlite::params![message_row, kind],
@@ -1429,8 +1450,7 @@ fn write_attachments(
 /// than a storage state.
 pub fn load_body(store: &Store, blobs: &BlobStore, id: i64) -> Option<String> {
     let hash: Option<String> = store
-        .conn()
-        .query_row(
+        .cached_row(
             "SELECT body_blob FROM messages WHERE id = ?1",
             [id],
             |row| row.get(0),
@@ -1457,8 +1477,7 @@ pub fn load_body(store: &Store, blobs: &BlobStore, id: i64) -> Option<String> {
 /// no blob, and only for the one message being replied to.
 pub fn load_html(store: &Store, blobs: &BlobStore, message_row: i64) -> Option<String> {
     let hash: Option<String> = store
-        .conn()
-        .query_row(
+        .cached_row(
             "SELECT hash FROM message_blobs
              WHERE message_row = ?1 AND kind = 'html' ORDER BY ordinal LIMIT 1",
             [message_row],
@@ -1475,8 +1494,7 @@ pub fn load_html(store: &Store, blobs: &BlobStore, message_row: i64) -> Option<S
         }
     }
     let raw_hash: Option<String> = store
-        .conn()
-        .query_row(
+        .cached_row(
             "SELECT hash FROM message_blobs
              WHERE message_row = ?1 AND kind = 'raw' ORDER BY ordinal LIMIT 1",
             [message_row],
@@ -1499,8 +1517,7 @@ pub fn load_html(store: &Store, blobs: &BlobStore, message_row: i64) -> Option<S
 /// than guess.
 pub fn load_raw(store: &Store, blobs: &BlobStore, message_row: i64) -> Option<Vec<u8>> {
     let hash: Option<String> = store
-        .conn()
-        .query_row(
+        .cached_row(
             "SELECT hash FROM message_blobs
              WHERE message_row = ?1 AND kind = 'raw' ORDER BY ordinal LIMIT 1",
             [message_row],

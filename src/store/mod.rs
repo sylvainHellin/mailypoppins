@@ -234,6 +234,19 @@ impl Store {
         &self.conn
     }
 
+    /// [`Connection::query_row`] through the connection's statement cache.
+    ///
+    /// For a lookup a daemon request runs on every call: on a pooled
+    /// connection the statement is prepared once and reused, where
+    /// `query_row` would compile it again each time.
+    pub fn cached_row<T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<T>
+    where
+        P: rusqlite::Params,
+        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    {
+        self.conn.prepare_cached(sql)?.query_row(params, f)
+    }
+
     /// Path of the open database file.
     pub fn path(&self) -> &Path {
         &self.path

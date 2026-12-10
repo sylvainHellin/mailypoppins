@@ -566,8 +566,8 @@ async fn fetch_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Store;
     use crate::catalogue::{listing, ListedFolder};
+    use crate::store::Store;
 
     /// A message with a PDF and an inline logo the HTML body shows by
     /// `cid:`, as a server hands it over.
