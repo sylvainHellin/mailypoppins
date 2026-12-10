@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BURST_MS, Pacer, whenIdle } from "@/app/readerPace";
+import { BURST_MS, inNextFrame, Pacer, whenIdle } from "@/app/readerPace";
 
 describe("the reader's pace", () => {
   beforeEach(() => {
@@ -28,6 +28,39 @@ describe("the reader's pace", () => {
     expect(q.delay("a", 1000)).toBe(0);
     expect(q.delay("b", 1080)).toBe(0);
     expect(q.delay("c", 1160)).toBe(0);
+  });
+
+  it("starts frame-paced work once, inside the next frame, and in a window that paints none after the fallback", () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    try {
+      const painted = vi.fn();
+      inNextFrame(painted, 100);
+      vi.advanceTimersByTime(50);
+      expect(painted).not.toHaveBeenCalled();
+      for (const cb of frames.splice(0)) cb(performance.now());
+      expect(painted).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(200);
+      expect(painted).toHaveBeenCalledTimes(1);
+
+      const hidden = vi.fn();
+      inNextFrame(hidden, 100);
+      vi.advanceTimersByTime(99);
+      expect(hidden).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(hidden).toHaveBeenCalledTimes(1);
+      for (const cb of frames.splice(0)) cb(performance.now());
+      vi.advanceTimersByTime(10);
+      expect(hidden).toHaveBeenCalledTimes(1);
+
+      const cancelled = vi.fn();
+      inNextFrame(cancelled, 100)();
+      for (const cb of frames.splice(0)) cb(performance.now());
+      vi.advanceTimersByTime(200);
+      expect(cancelled).not.toHaveBeenCalled();
+    } finally {
+      raf.mockRestore();
+    }
   });
 
   it("reads ahead as soon as the app is idle after a move that came after a pause", () => {

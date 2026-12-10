@@ -23,6 +23,7 @@
 // scroll container, so the reader's scroll keys move it.
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { FileText } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cachedText, isQuoted, readText } from "@/app/readerMode";
@@ -165,14 +166,17 @@ export function ReaderBody({ htmlUrl, bodyRev = 0, subject, label = "Message bod
       const reuse = cur !== null && cur.loaded && cur.target.src !== next.src;
       return { target: next, epoch: cur === null ? 0 : reuse ? cur.epoch : cur.epoch + 1, loaded: false };
     });
-  // A move after a pause loads the next document in the same commit as its
-  // headers; one in a held key or burst waits until the moves stop (below).
-  if (want !== null && wantKey !== shownKey && bodyPace.delay(wantKey!) === 0) swap(want);
+  // A frame with no message loaded takes the next document in this commit.
+  // One showing a message keeps it, hidden from this render on, until the
+  // animation frame that paints the cursor's move (`bodyPace` waits for it),
+  // which renders the swap at once, so the navigation is requested before
+  // that paint and its document lands after it, never holding up the
+  // cursor's frame. In a held key or burst either waits until the moves stopped.
+  if (want !== null && wantKey !== shownKey && !shown?.loaded && bodyPace.delay(wantKey!) === 0) swap(want);
 
   useEffect(() => {
     if (wantKey === null || wantKey === shownKey) return;
-    // The last document is hidden from this render on; the next one loads once the moves stop.
-    return bodyPace.paced(wantKey, () => swap(wantRef.current!));
+    return bodyPace.paced(wantKey, () => flushSync(() => swap(wantRef.current!)));
   }, [wantKey, shownKey]);
 
   if (!shown) return <div data-slot="reader-body" className="relative min-h-80 flex-1">{bodyLoading}</div>;

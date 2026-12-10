@@ -2,10 +2,11 @@
 // message into the next: its sandbox and attributes as they were, the last
 // message hidden until the next one loaded, and the reader back at the top.
 
-import { fireEvent, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { FRAME_FALLBACK_MS } from "@/app/readerPace";
 import { renderApp, shellReady } from "@/test/render";
-import { frame, press, reader, scroller } from "@/test/reader";
+import { frame, press, reader, scroller, selectedRow } from "@/test/reader";
 
 describe("the reader frame across messages", () => {
   it("is the same frame for the next message, hidden until that message loaded, its sandbox unchanged", async () => {
@@ -42,6 +43,46 @@ describe("the reader frame across messages", () => {
     const next = frame()!;
     fireEvent.load(first);
     expect(next.classList.contains("invisible")).toBe(true);
+  });
+
+  it("loads the next message in the frame that paints the cursor's move, not in the commit that moved it", async () => {
+    const { user } = renderApp();
+    await shellReady();
+    await press(user, "j");
+    fireEvent.load(frame()!);
+    const before = frame()!.getAttribute("src");
+    const row = selectedRow();
+    // The pause press() leaves read the next row ahead, so the move needs no read.
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    // Hold the fallback for a window that paints nothing, so only the frame
+    // releases the load however long the keystroke takes on a busy machine.
+    const later = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      fn: () => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => (ms === FRAME_FALLBACK_MS ? later(() => {}, 0) : later(fn, ms, ...args))) as typeof setTimeout);
+    try {
+      await user.keyboard("j");
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(selectedRow()).not.toBe(row);
+      expect(frame()!.getAttribute("src")).toBe(before);
+      // Read inside the frame's callbacks, before anything else runs: the
+      // navigation must be requested before that frame paints.
+      let inFrame: string | null = null;
+      act(() => {
+        for (const cb of frames.splice(0)) cb(performance.now());
+        inFrame = frame()!.getAttribute("src");
+      });
+      expect(inFrame).not.toBe(before);
+      expect(frame()!.getAttribute("src")).toBe(inFrame);
+    } finally {
+      timers.mockRestore();
+      raf.mockRestore();
+    }
   });
 
   it("starts the next message at the top of the reader", async () => {
