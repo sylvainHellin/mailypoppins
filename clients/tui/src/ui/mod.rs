@@ -14,6 +14,7 @@ mod headers;
 mod list;
 #[cfg(test)]
 mod list_window_tests;
+mod mini_month;
 #[cfg(test)]
 mod overlay_tests;
 mod overlays;

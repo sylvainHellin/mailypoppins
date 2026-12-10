@@ -5,7 +5,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭  week 32  3 to 9 aug ──────────────────────────────────────────────────────────────────────────────────────────────╮
+02 |╭  week 32  3 to 9 aug · 6 events ───────────────────────────────────────────────────────────────────────────────────╮
 03 |│                                                                                                                      │
 04 |│      │ Mon 3       │ Tue 4 today              │ Wed 5       │ Thu 6       │ Fri 7       │ Sat 8       │ Sun 9        │
 05 |│ all  │             │                          │▎Sommerfest  │▎Sommerfest  │             │             │              │

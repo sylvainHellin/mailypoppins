@@ -12,7 +12,9 @@
 //!   grid of the day under the cursor instead.
 //!
 //! The pane holding the cursor is the focused card. Beside the agenda and the
-//! day grid sits the event card, which the `Enter` overlay shows too.
+//! day grid sits the event card, which the `Enter` overlay shows too. On the
+//! wide tier a left column opens with the mini-month of the anchor's month
+//! (`mini_month`), and the week card counts the week's events in its title.
 //! Everything here reads `App::calendar_view` and draws; the model, the days
 //! and the cursor are `app::calendar`'s.
 
@@ -29,10 +31,11 @@ use mp_client::format::{
 };
 
 use super::super::app::{
-    day_part, App, CalendarEvent, CalendarEventTime, CalendarLayout, CalendarsOverlay, DayPart,
-    Overlay, Tz,
+    day_part, width_tier, App, CalendarEvent, CalendarEventTime, CalendarLayout, CalendarsOverlay,
+    DayPart, Overlay, Tier, Tz,
 };
 use super::super::{glyphs, theme};
+use super::mini_month::{self, MINI_MONTH_HEIGHT};
 use super::util::{display_width, truncate};
 use super::widgets::{card, card_titled, focus_style, modal_stack_areas, render_modal_shell};
 
@@ -76,21 +79,50 @@ pub(super) fn render_calendar(app: &App, frame: &mut Frame, area: Rect) {
 /// Rows of the strip under a grid on the wide tier: one line in a border.
 const SELECTED_STRIP_HEIGHT: u16 = 3;
 
-/// Wide-tier entry point: the agenda owns the left column and the event
-/// card the right one, the way the Mail list and preview do; a grid spans
-/// both, with the event under the cursor in a strip below it.
+/// Width of the wide tier's left column, the mini-month's.
+const LEFT_COLUMN_WIDTH: u16 = 24;
+
+/// Medium- and wide-tier entry point: the agenda owns the left column and
+/// the event card the right one, the way the Mail list and preview do; a
+/// grid spans both, with the event under the cursor in a strip below it.
+/// On the wide tier a 24-cell column with the mini-month comes first, in
+/// every layout, and the rest of the view splits as on the medium tier.
 pub(super) fn render_calendar_split(
     app: &App,
     frame: &mut Frame,
     list_area: Rect,
     detail_area: Rect,
 ) {
+    let (list_area, detail_area) = if width_tier(app.terminal_width) == Tier::Wide {
+        let columns = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(LEFT_COLUMN_WIDTH), Constraint::Min(0)])
+            .spacing(1)
+            .split(list_area.union(detail_area));
+        render_left_column(app, frame, columns[0]);
+        let rest = split(columns[1], 35);
+        (rest[0], rest[1])
+    } else {
+        (list_area, detail_area)
+    };
     if app.calendar_view.layout == CalendarLayout::Agenda {
         render_agenda(app, frame, list_area);
         render_detail(app, frame, detail_area);
         return;
     }
     render_grid_and_strip(app, frame, list_area.union(detail_area));
+}
+
+/// The wide tier's left column: the mini-month of the anchor's month on
+/// top, the canvas under it.
+fn render_left_column(app: &App, frame: &mut Frame, area: Rect) {
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(MINI_MONTH_HEIGHT), Constraint::Min(0)])
+        .spacing(1)
+        .split(area);
+    let cv = &app.calendar_view;
+    mini_month::render_mini_month(frame, rows[0], cv.anchor, cv.today);
 }
 
 /// The day or week grid over `area`, with the event under the cursor in a
@@ -1062,6 +1094,30 @@ fn band_rows(count: usize) -> usize {
     count.min(BAND_ROWS)
 }
 
+/// The week's count after its days in the week card's title.
+fn event_count(count: usize) -> String {
+    match count {
+        0 => "no events".to_string(),
+        1 => "1 event".to_string(),
+        n => format!("{n} events"),
+    }
+}
+
+/// How many events the shown week holds: each event the grid draws counted
+/// once however many days it covers, the cancelled and declined ones too,
+/// as the grid shows them.
+fn week_events(app: &App) -> usize {
+    let mut events: Vec<usize> = app
+        .calendar_view
+        .entries
+        .iter()
+        .map(|entry| entry.event)
+        .collect();
+    events.sort_unstable();
+    events.dedup();
+    events.len()
+}
+
 // ---------------------------------------------------------------------------
 // The day grid
 // ---------------------------------------------------------------------------
@@ -1102,7 +1158,15 @@ fn render_week(app: &App, frame: &mut Frame, area: Rect) {
             .unwrap_or(cv.anchor);
         return render_day(app, frame, area, Some((day, format!("week {week}"))));
     }
-    let days = title_days(monday, sunday, cv.today);
+    let mut days = title_days(monday, sunday, cv.today);
+    if cv.error.is_none() {
+        // A week the daemon did not answer has no count to give.
+        days.push_str(&format!(
+            " {} {}",
+            glyphs::SEPARATOR.rich,
+            event_count(week_events(app))
+        ));
+    }
     let inner = pane(app, frame, area, &format!("week {week}"), &days);
     if inner.height == 0 {
         return;
@@ -1494,7 +1558,9 @@ mod tests {
     use super::super::super::app::test_clock::PinnedNow;
     use super::super::super::app::{App, CalendarLayout};
     use super::super::super::{glyphs, theme};
-    use super::super::golden_frames::{calendar_event, calendar_fixture, render_buffer, timed};
+    use super::super::golden_frames::{
+        calendar_event, calendar_fixture, calendar_week_app, render_buffer, timed,
+    };
 
     /// The frozen week with one event in each state the grid draws apart:
     /// a tentative one on the Wednesday and a declined one on the Thursday
@@ -1556,12 +1622,14 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
 
-        // Today's column is the wide one: 36 cells at 160, the others 18.
+        // Today's column is the wide one: the week card is 135 cells at 160
+        // beside the 24-cell left column, which leaves 119 to the columns,
+        // 29 of them today's and 15 each of the others'.
         let mon = find(&buf, "Mon 3").unwrap_or_else(|| panic!("no Mon 3:\n{dump}"));
         let tue = find(&buf, "Tue 4").unwrap_or_else(|| panic!("no Tue 4:\n{dump}"));
         let wed = find(&buf, "Wed 5").unwrap_or_else(|| panic!("no Wed 5:\n{dump}"));
-        assert_eq!(tue.0 - mon.0 - 1, 18, "Monday's width\n{dump}");
-        assert_eq!(wed.0 - tue.0 - 1, 36, "today's width\n{dump}");
+        assert_eq!(tue.0 - mon.0 - 1, 15, "Monday's width\n{dump}");
+        assert_eq!(wed.0 - tue.0 - 1, 29, "today's width\n{dump}");
         assert!(find(&buf, "Tue 4 today").is_some(), "today marked\n{dump}");
         assert_eq!(buf[tue].fg, t.signal, "today's label in orange");
 
@@ -1585,10 +1653,20 @@ mod tests {
         assert!(buf[maybe].modifier.contains(Modifier::ITALIC));
         assert!(find(&buf, "maybe").is_some(), "tentative note\n{dump}");
 
-        // Cancelled: struck through, with its note.
+        // Cancelled: struck through, with its note where the column has room
+        // for it beside the time: not in the 15-cell Friday beside the wide
+        // tier's left column, but on the medium tier's 16 cells at 149.
         let gone = find(&buf, "Abgesagter").unwrap_or_else(|| panic!("no cancelled:\n{dump}"));
         assert!(buf[gone].modifier.contains(Modifier::CROSSED_OUT));
-        assert!(find(&buf, "cancelled").is_some(), "cancelled note\n{dump}");
+        let medium = render_buffer(&mut app, 149, 44);
+        let gone = find(&medium, "Abgesagter")
+            .unwrap_or_else(|| panic!("no cancelled:\n{}", self::dump(&medium)));
+        assert!(medium[gone].modifier.contains(Modifier::CROSSED_OUT));
+        assert!(
+            find(&medium, "cancelled").is_some(),
+            "cancelled note\n{}",
+            self::dump(&medium)
+        );
 
         // Declined: muted, with the word.
         let no = find(&buf, "Abgelehnt").unwrap_or_else(|| panic!("no declined:\n{dump}"));
@@ -1607,6 +1685,22 @@ mod tests {
             .join("\n")
     }
 
+    /// The top-left corner of the focused card: the grid's or the agenda's,
+    /// right of the wide tier's left column.
+    fn focused_corner(buf: &Buffer) -> (u16, u16) {
+        let t = theme::active();
+        (0..buf.area.height)
+            .find_map(|y| {
+                (0..buf.area.width)
+                    .find(|&x| {
+                        let cell = &buf[(x, y)];
+                        cell.symbol() == "\u{256d}" && cell.fg == t.border_focused
+                    })
+                    .map(|x| (x, y))
+            })
+            .unwrap_or_else(|| panic!("no focused card:\n{}", dump(buf)))
+    }
+
     /// The card title of the calendar in `layout` at `anchor`, 160x44: the
     /// text in the focus pill and the muted text after it, on the card's
     /// top border.
@@ -1617,10 +1711,8 @@ mod tests {
         app.recompute_calendar_entries(None);
         let buf = render_buffer(&mut app, 160, 44);
         let t = theme::active();
-        let y = (0..buf.area.height)
-            .find(|&y| buf[(0, y)].symbol() == "\u{256d}")
-            .unwrap_or_else(|| panic!("no card:\n{}", dump(&buf)));
-        let cells: Vec<_> = (1..buf.area.width - 1).map(|x| &buf[(x, y)]).collect();
+        let (x0, y) = focused_corner(&buf);
+        let cells: Vec<_> = (x0 + 1..buf.area.width - 1).map(|x| &buf[(x, y)]).collect();
         let pill: String = cells
             .iter()
             .filter(|c| c.bg == t.border_focused)
@@ -1646,26 +1738,86 @@ mod tests {
 
     /// The week card names the week in its pill and the days beside it in
     /// muted text, lower case, the month once unless the week crosses one,
-    /// the year only when it is not the current one.
+    /// the year only when it is not the current one, then how many events
+    /// the week holds.
     #[test]
     fn the_week_card_title_is_a_week_pill_then_its_days() {
         let week = CalendarLayout::Week;
+        // The fixture's six events: the two-day Sommerfest counts once, the
+        // cancelled meeting counts.
         assert_eq!(
             card_title(week, "2026-08-04"),
-            ("week 32".into(), "3 to 9 aug".into())
+            ("week 32".into(), "3 to 9 aug \u{b7} 6 events".into())
         );
         assert_eq!(
             card_title(week, "2026-09-01"),
-            ("week 36".into(), "31 aug to 6 sep".into())
+            ("week 36".into(), "31 aug to 6 sep \u{b7} no events".into())
         );
         assert_eq!(
             card_title(week, "2025-08-05"),
-            ("week 32".into(), "4 to 10 aug 2025".into())
+            ("week 32".into(), "4 to 10 aug 2025 \u{b7} no events".into())
         );
         assert_eq!(
             card_title(week, "2027-01-01"),
-            ("week 53".into(), "28 dec to 3 jan 2027".into())
+            (
+                "week 53".into(),
+                "28 dec to 3 jan 2027 \u{b7} no events".into()
+            )
         );
+    }
+
+    /// The week's count reads `no events`, `1 event`, then `N events`.
+    #[test]
+    fn the_week_count_is_singular_for_one_event() {
+        assert_eq!(super::event_count(0), "no events");
+        assert_eq!(super::event_count(1), "1 event");
+        assert_eq!(super::event_count(14), "14 events");
+    }
+
+    /// A week the daemon did not answer gives no count.
+    #[test]
+    fn a_failed_week_has_no_count() {
+        let mut app = calendar_week_app();
+        app.calendar_view.error = Some("timeout".into());
+        let buf = render_buffer(&mut app, 160, 44);
+        let (_, y) = focused_corner(&buf);
+        let title = row(&buf, y).concat();
+        assert!(title.contains("3 to 9 aug \u{2500}"), "{title}");
+        assert!(!title.contains("events"), "{title}");
+    }
+
+    /// The left column with the mini-month comes with the wide tier, from
+    /// 150 columns, in every layout; the week card starts after it and a
+    /// one-cell gap.
+    #[test]
+    fn the_left_column_comes_with_the_wide_tier() {
+        let header = super::super::mini_month::WEEKDAYS;
+        for layout in [
+            CalendarLayout::Week,
+            CalendarLayout::Day,
+            CalendarLayout::Agenda,
+        ] {
+            let mut app = calendar_week_app();
+            app.calendar_view.layout = layout;
+            app.recompute_calendar_entries(None);
+            let narrow = render_buffer(&mut app, 149, 44);
+            assert!(find(&narrow, header).is_none(), "{}", dump(&narrow));
+            assert!(find(&narrow, "august 2026").is_none(), "{}", dump(&narrow));
+            assert_eq!(focused_corner(&narrow).0, 0, "{layout:?} at 149");
+
+            let wide = render_buffer(&mut app, 150, 44);
+            let (x, y) = find(&wide, header).unwrap_or_else(|| panic!("{}", dump(&wide)));
+            assert_eq!(x, 2, "{layout:?}\n{}", dump(&wide));
+            let corner = focused_corner(&wide);
+            assert_eq!(corner.0, 25, "{layout:?}\n{}", dump(&wide));
+            assert_eq!(
+                y,
+                corner.1 + 2,
+                "{layout:?}: the column's top is the card's"
+            );
+            let title = row(&wide, corner.1).concat();
+            assert!(title.starts_with("\u{256d} august 2026 "), "{title}");
+        }
     }
 
     /// The week card's title row is the one `card_titled` draws for the
@@ -1683,33 +1835,31 @@ mod tests {
         app.calendar_view.anchor = "2026-08-04".parse().unwrap();
         app.recompute_calendar_entries(None);
         let buf = render_buffer(&mut app, 160, 44);
-        let y = (0..buf.area.height)
-            .find(|&y| buf[(0, y)].symbol() == "\u{256d}")
-            .unwrap_or_else(|| panic!("no card:\n{}", dump(&buf)));
-        let right = (1..buf.area.width)
+        let (left, y) = focused_corner(&buf);
+        let right = (left + 1..buf.area.width)
             .find(|&x| buf[(x, y)].symbol() == "\u{256e}")
             .unwrap_or_else(|| panic!("no card corner:\n{}", dump(&buf)));
 
-        let line = row(&buf, y).concat();
+        let line: String = row(&buf, y).into_iter().skip(left as usize).collect();
         let want = format!(
-            "\u{256d} {} week 32 {} 3 to 9 aug \u{2500}",
+            "\u{256d} {} week 32 {} 3 to 9 aug \u{b7} 6 events \u{2500}",
             glyphs::PILL_LEFT.rich,
             glyphs::PILL_RIGHT.rich
         );
         assert!(line.starts_with(&want), "{line}");
 
-        let area = Rect::new(0, 0, right + 1, 3);
+        let area = Rect::new(0, 0, right - left + 1, 3);
         let mut expected = Buffer::empty(area);
         let muted = Style::default().fg(theme::active().text_muted);
         super::card_titled(
             "week 32",
-            vec![Span::styled("3 to 9 aug", muted)],
+            vec![Span::styled("3 to 9 aug \u{b7} 6 events", muted)],
             true,
             None,
         )
         .render(area, &mut expected);
-        for x in 0..=right {
-            let (got, want) = (&buf[(x, y)], &expected[(x, 0)]);
+        for x in left..=right {
+            let (got, want) = (&buf[(x, y)], &expected[(x - left, 0)]);
             assert_eq!(got.symbol(), want.symbol(), "cell {x}\n{line}");
             assert_eq!(got.fg, want.fg, "fg of cell {x}\n{line}");
             assert_eq!(got.modifier, want.modifier, "modifier of cell {x}\n{line}");
