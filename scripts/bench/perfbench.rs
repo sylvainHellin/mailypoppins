@@ -121,6 +121,10 @@ enum Cmd {
 }
 
 fn main() -> Result<()> {
+    // An example builds with `test-support`, whose resolvers would answer with
+    // a per-process sandbox; the harness gives every process its own `HOME`
+    // and directories under the fixture root instead (PERSO-410).
+    mailypoppins::config::use_real_directories();
     match Cli::parse().cmd {
         Cmd::Run {
             mp,
