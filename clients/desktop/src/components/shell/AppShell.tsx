@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, type ComponentType, type RefObject } from "react";
 import { Shell } from "@/components/shell/Shell";
 import { ConnectingScreen } from "@/components/screens/ConnectingScreen";
-import { DaemonUnavailableScreen } from "@/components/screens/DaemonUnavailableScreen";
-import { VersionMismatchScreen } from "@/components/screens/VersionMismatchScreen";
 import { PrefixPopup } from "@/components/palette/PrefixPopup";
 import { lazyComponent, lazyOverlay, lazyView, usePreloadWhenIdle } from "@/components/shell/lazy";
 import { TerminalHost, TerminalSlotProvider } from "@/components/compose/TerminalHost";
@@ -54,6 +52,16 @@ const DeviceCodeDialog = lazyOverlay(() => import("@/components/settings/DeviceC
 // connecting screen stays up while it loads.
 const SetupScreen = lazyView(
   () => import("@/components/screens/SetupScreen").then((m) => m.SetupScreen),
+  <ConnectingScreen reason={null} />,
+);
+// The failure screens show only when the daemon cannot be reached or runs
+// another version; the connecting screen stays up while one loads.
+const DaemonUnavailableScreen = lazyView(
+  () => import("@/components/screens/DaemonUnavailableScreen").then((m) => m.DaemonUnavailableScreen),
+  <ConnectingScreen reason={null} />,
+);
+const VersionMismatchScreen = lazyView(
+  () => import("@/components/screens/VersionMismatchScreen").then((m) => m.VersionMismatchScreen),
   <ConnectingScreen reason={null} />,
 );
 // It reads its overlay from the store; `open` only tells the wrapper when to load it.
