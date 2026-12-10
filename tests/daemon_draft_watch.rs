@@ -2694,6 +2694,39 @@ async fn the_id_line_of_an_unparseable_file_addresses_it_with_its_line() {
     }
 }
 
+/// `draft.discard` finds a file that does not parse by its `id:` line as
+/// every other draft method does, retires it, and answers with the stem the
+/// listing names it by (PERSO-298).
+#[tokio::test]
+async fn discarding_an_unparseable_file_by_its_id_line_retires_it_under_its_stem() {
+    let sandbox = Sandbox::with_accounts(&["alpha"]);
+    let _daemon = sandbox.start_daemon().await;
+    let mut conn = subscribed(&sandbox).await;
+
+    let path = sandbox.write_draft("alpha", "kaputt", &unparseable_document("d-broken"));
+    next_event_of_kind(&mut conn, KIND_DRAFT_INVALID).await;
+
+    let result = call_ok(
+        &mut conn,
+        "draft.discard",
+        json!({"account": "alpha", "id": "d-broken"}),
+    )
+    .await;
+    assert_eq!(result["id"], json!("kaputt"), "{result}");
+    assert_eq!(
+        result["selector"],
+        json!("mp://alpha/drafts/kaputt"),
+        "{result}"
+    );
+    assert!(!path.exists(), "the file left the drafts directory");
+    let retired = path
+        .parent()
+        .expect("a drafts directory")
+        .join(mailypoppins::draft::RETIRED_DIR)
+        .join("kaputt.md");
+    assert!(retired.is_file(), "{} is retired", retired.display());
+}
+
 #[tokio::test]
 async fn approving_a_draft_rewrites_only_its_status_line_and_publishes_the_change() {
     let sandbox = Sandbox::with_accounts(&["alpha"]);

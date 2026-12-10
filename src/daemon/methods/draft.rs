@@ -68,7 +68,7 @@ use mp_protocol::{ErrorCode, RpcError};
 use crate::config::{AccountConfig, EmailSettings};
 use crate::draft::{DraftRecipientEdit, SourceMessage};
 use crate::selector::{Namespace, Selector};
-use crate::store::drafts::DraftRow;
+use crate::store::drafts::{DraftRow, SkippedDraft};
 use crate::store::read::MessageRow;
 use crate::store::{BlobStore, Store};
 use crate::types::{EmailDraft, EmailFrontmatter, EmailStatus};
@@ -504,7 +504,7 @@ fn validate(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
 
 /// The files a scan skipped, as the wire names them: by path, with the
 /// scan's one-line parse error.
-fn wire_skips(skipped: &[crate::store::drafts::SkippedDraft]) -> Vec<DraftSkip> {
+fn wire_skips(skipped: &[SkippedDraft]) -> Vec<DraftSkip> {
     skipped
         .iter()
         .map(|skip| DraftSkip {
@@ -1266,8 +1266,10 @@ fn created(
 /// [`crate::draft::delete_indexed_draft`]'s own sentences, verbatim.
 ///
 /// An id that names no draft that parses may be the stem of a file that does
-/// not, which `draft.list` reports as a skip under that stem: that file is
-/// retired the same way, with no status to guard ([`discard_unparseable`]).
+/// not, which `draft.list` reports as a skip under that stem, or the `id:`
+/// line such a file still carries, as [`resolve`] finds it: that file is
+/// retired the same way, with no status to guard, and answered under its stem
+/// ([`discard_unparseable`]).
 fn discard(
     params: &Value,
     accounts: &[AccountConfig],
@@ -1295,8 +1297,15 @@ fn discard(
     let key = addressed_one(params, &name)?;
     let (rows, _, skipped) = crate::store::drafts::index_dir(&crate::config::drafts_dir(&name));
     let Some(row) = rows.into_iter().find(|row| row.id == key) else {
-        return match skipped.iter().find(|skip| is_stem_of(&skip.path, &key)) {
-            Some(skip) => discard_unparseable(&name, &key, &skip.path),
+        return match unparseable_named(&skipped, &key) {
+            Some(skip) => {
+                let stem = skip
+                    .path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or(key);
+                discard_unparseable(&name, &stem, &skip.path)
+            }
             None => Err(not_found(&name, &key)),
         };
     };
@@ -1738,11 +1747,19 @@ pub(super) fn resolve(account: &str, key: &str) -> Result<DraftRow, RpcError> {
     if let Some(row) = rows.into_iter().find(|row| row.id == key) {
         return Ok(row);
     }
-    let by_stem = skipped.iter().find(|skip| is_stem_of(&skip.path, key));
-    match by_stem.or_else(|| skipped.iter().find(|skip| has_id_line(&skip.path, key))) {
+    match unparseable_named(&skipped, key) {
         Some(skip) => Err(refuse_unparseable(account, key, &skip.path)),
         None => Err(not_found(account, key)),
     }
+}
+
+/// The skipped file `key` names: the one whose stem it is, else the one whose
+/// `id:` line carries it ([`has_id_line`]).
+fn unparseable_named<'a>(skipped: &'a [SkippedDraft], key: &str) -> Option<&'a SkippedDraft> {
+    skipped
+        .iter()
+        .find(|skip| is_stem_of(&skip.path, key))
+        .or_else(|| skipped.iter().find(|skip| has_id_line(&skip.path, key)))
 }
 
 /// Whether the file at `path` carries `id` on its frontmatter's `id:` line,

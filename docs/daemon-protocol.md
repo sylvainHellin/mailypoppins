@@ -953,7 +953,7 @@ On an account that mirrors its drafts, a draft that was pushed also has the dele
 `force` is required for an `approved` draft and for nothing else, because an approved draft is a queued send and deleting it drops that send; a `sent` draft needs none, since retiring one is the whole point of the sweep.
 The refusal is `delete_indexed_draft`'s own sentence, verbatim, and so is the refusal of a draft an outbox row still holds mid-send.
 The answer's `status` is the status the draft was in, which is what was discarded.
-An id that names no draft that parses may be the stem of a file that does not, which `draft.list` reports as a skip: that file is retired the same way, with no status to guard, and answered with `status: "invalid"`; a stem that names no file either is `-32602`.
+An id that names no draft that parses may be the stem of a file that does not, which `draft.list` reports as a skip, or the `id:` line such a file still carries: that file is retired the same way, with no status to guard, and answered under its stem with `status: "invalid"`; a key that names no file either is `-32602`.
 
 The `--sent` sweep is a parameter of the same method rather than a method of its own, because one verb over a set is the same verb: `{account, sent: true}` clears every `sent` draft of one account and takes no selector, answering `{account, cleared, kept}` where `kept` is `[{id, selector, error}]`.
 The sweep keeps going past a file it cannot remove, so a client prints one line per survivor before its own summary.
