@@ -764,7 +764,8 @@ server = "sentitems"          # Not "Sent Items"`} />
         <code>calendar_backend</code> chooses where an account's calendar comes
         from, independently of its mail: <code>"graph"</code> is the default of a
         Graph account and <code>"none"</code> the default of every other account,
-        whose invitations are answered by iMIP reply mails. <code>"ews"</code> reads
+        whose invitations are answered by iMIP reply mails and whose
+        <code>mp event create</code> mails an iMIP invitation. <code>"ews"</code> reads
         an on-premises Exchange calendar, and <code>"caldav"</code> the calendar of
         any CalDAV server (Zimbra, Nextcloud, Fastmail, iCloud and the like). Setting
         <code>calendar_backend = "none"</code> on a Graph account keeps its sign-in to

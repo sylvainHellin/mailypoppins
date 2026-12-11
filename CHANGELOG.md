@@ -14,6 +14,7 @@ All notable changes to this project are documented in this file.
   - `mp list-mailboxes`: `mp mailbox list`
   - `mp block`, `unblock`, `blocked`: `mp block add`, `block remove`, `block list`
   - `mp invite accept|tentative|decline <selector>`: `mp event respond <selector> accept|tentative|decline`, which takes a received invitation mail (`mp://<account>/<mailbox>/<message-id>`, or its key with `--mailbox`) beside an event id
+  - `mp send --invite`, and `mp draft send --invite`: `mp event create`, which on an account without a server calendar previews and mails the iMIP invitation as `--invite` did. `--subject` is `--summary`, `--description` is `--body` (or `--body-file`); `--to`, `--cc`, `--start`, `--end`, `--duration`, `--location`, `--uid`, `--sequence`, `-s`, `--no-signature` and `-y` keep their names, `--zone` and `--all-day` are new there, and the server-calendar flags (`--calendar`, `--optional`, `--room`, `--teams`, `--reminder`, `--no-reminder`, `--show-as`, `--repeat`, `--transaction-id`, `--json`) are refused on such an account, as the invitation-by-mail ones are on an account with a server calendar (PERSO-437)
   - `mp store gc`, `cutover`, `dump-mailbox`, `dump-keys`: `mp util gc`, `util cutover`, `util dump-mailbox`, `util dump-keys`
   - unchanged: `mp <selector>` (draft preview), `sync`, `watch`, `outbox`, `notes`, `calendar`, `event`, `account`, `config`, `signature`, `contacts`, `hooks`, `daemon`, `completions`
 
