@@ -177,6 +177,9 @@ pub struct Publishers {
     /// The daemon's listener of the listed changes written outside a sync
     /// pass ([`listen`]), held here so it lives as long as the state.
     listener: std::sync::OnceLock<Arc<crate::sync::listeners::Listener>>,
+    /// Whether a test has the next publisher fail to start.
+    #[cfg(test)]
+    refuse_start: std::sync::atomic::AtomicBool,
 }
 
 /// How many changes of one account were begun ([`begin`]) and how many of
@@ -306,11 +309,23 @@ impl Publishers {
             .map_or_else(Arc::default, |worker| worker.gate);
         let (tasks, queue) = mpsc::channel();
         let worker_gate = Arc::clone(&gate);
-        let spawned = std::thread::Builder::new()
-            .name(format!("list-patch-{account}"))
-            .spawn(move || run(&state, &queue, &worker_gate));
+        let fallback = Weak::clone(&state);
+        let start = || {
+            std::thread::Builder::new()
+                .name(format!("list-patch-{account}"))
+                .spawn(move || run(&state, &queue, &worker_gate))
+        };
+        #[cfg(test)]
+        let spawned = if self.refuse_start.load(Ordering::SeqCst) {
+            Err(std::io::Error::other("refused by the test"))
+        } else {
+            start()
+        };
+        #[cfg(not(test))]
+        let spawned = start();
         if let Err(e) = spawned {
             log::warn!("[list.patch] could not start the publisher of {account}: {e}");
+            unstarted(&fallback, task);
             return;
         }
         // A fresh channel whose receiver lives in the thread just started.
@@ -678,6 +693,25 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
             Task::Flush(done) => {
                 let _ = done.send(());
             }
+        }
+    }
+}
+
+/// A task whose publisher could not start, done on the thread that handed
+/// it over (D3i): a batch publishes the [`unread_resets`] of its jobs, with
+/// no store read, and its change ends once they are out.
+fn unstarted(state: &Weak<CanonicalState>, task: Task) {
+    match task {
+        Task::Jobs(jobs, _change) => {
+            if let Some(canonical) = state.upgrade() {
+                for patch in &unread_resets(&canonical, &jobs) {
+                    publish(&canonical, patch);
+                }
+            }
+        }
+        #[cfg(test)]
+        Task::Flush(done) => {
+            let _ = done.send(());
         }
     }
 }
@@ -1789,6 +1823,75 @@ pub(crate) mod tests {
             !Mark::before(&state, "a").unsettled(),
             "the changes are done once their resets are out"
         );
+    }
+
+    /// D3i: a batch whose publisher fails to start still publishes, on the
+    /// thread that handed it over, a `reset` of each mailbox its jobs name,
+    /// and its change ends; the next batch starts a publisher again.
+    #[test]
+    fn list_patch_a_batch_whose_publisher_fails_to_start_resets_its_mailboxes() {
+        use super::super::state::{AccountSeed, ConnectionId, InstanceId, MailboxSeed};
+        let dir = tempfile::TempDir::new().unwrap();
+        // A store under a regular file, so the publisher once started reads
+        // nothing either and publishes the same resets.
+        let blocker = dir.path().join("accounts");
+        std::fs::write(&blocker, b"a file where the account directory goes").unwrap();
+        let unreadable = blocker.join("store.sqlite3");
+        let seed = |slug: &str| MailboxSeed {
+            role: slug.to_string(),
+            slug: slug.to_string(),
+            label: slug.to_string(),
+            server: Some(slug.to_string()),
+            policy: Default::default(),
+        };
+        let state = Arc::new(CanonicalState::new(
+            InstanceId::new("list-patch"),
+            vec![AccountSeed {
+                name: "a".to_string(),
+                mailboxes: vec![seed("inbox"), seed("archive")],
+            }],
+        ));
+        let conn = ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        let moved = Job {
+            store: unreadable,
+            account: "a".to_string(),
+            kind: JobKind::Move {
+                destination: "archive".to_string(),
+            },
+            rows: vec![Touched {
+                id: 7,
+                message_id: "<m7@x>".to_string(),
+                mailbox: "inbox".to_string(),
+                ord: None,
+                thread: None,
+            }],
+            notes: dir.path().join("notes.md"),
+        };
+        let resets = vec![
+            ("inbox", 0, vec![("reset", 0)]),
+            ("archive", 0, vec![("reset", 0)]),
+        ];
+
+        state
+            .list_patches()
+            .refuse_start
+            .store(true, Ordering::SeqCst);
+        enqueue(&state, moved.clone(), begin(&state, "a"));
+        assert_eq!(summary(&patches_in(&mut queue)), resets);
+        assert!(
+            !Mark::before(&state, "a").unsettled(),
+            "the change is done once its resets are out"
+        );
+
+        state
+            .list_patches()
+            .refuse_start
+            .store(false, Ordering::SeqCst);
+        enqueue(&state, moved, begin(&state, "a"));
+        flush(&state, "a");
+        assert_eq!(summary(&patches_in(&mut queue)), resets);
     }
 
     /// D3e: the record of a pass that lands more rows in one mailbox than a
