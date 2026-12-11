@@ -13,12 +13,12 @@
 //! The set is filled before the daemon serves, one name per configured
 //! account whose runtime it is about to start, so no call can reach a store in
 //! the window before its start has begun. A swap fills it the same way for the
-//! accounts it adds or changes, before it installs the configuration that
-//! names them and before it stops a changed one's runtime
-//! ([`crate::daemon::config::reconcile`]). [`end`] is called by the start just
-//! before it commits the account's state, whatever that state is. Process-wide
-//! because the integrity check it guards is per process, and keyed by account
-//! name because one daemon serves one data directory.
+//! accounts it adds, before it installs the configuration that names them,
+//! and for each account it changes, just before it stops that account's
+//! runtime ([`crate::daemon::config::reconcile`]). [`end`] is called by the
+//! start just before it commits the account's state, whatever that state is.
+//! Process-wide because the integrity check it guards is per process, and
+//! keyed by account name because one daemon serves one data directory.
 //!
 //! A `sender.block` cannot move an opening account's Inbox mail to Junk
 //! without its store, and the blocked-senders runner only judges mail that

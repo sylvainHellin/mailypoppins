@@ -177,11 +177,16 @@ impl Sandbox {
 
 /// `config.toml` with `small` alone.
 fn small_account() -> String {
+    small_sending_as("small@example.com")
+}
+
+/// `config.toml` with `small` alone, sending as `from`.
+fn small_sending_as(from: &str) -> String {
     format!(
         r#"
 [[accounts]]
 name = "{SMALL}"
-default_from = "small@example.com"
+default_from = "{from}"
 "#
     )
 }
@@ -189,6 +194,12 @@ default_from = "small@example.com"
 /// `config.toml` with `small` and `large`, `large` sending as
 /// `large_from`.
 fn both_accounts(large_from: &str) -> String {
+    both_sending_as("small@example.com", large_from)
+}
+
+/// `config.toml` with `small` sending as `small_from` and `large` as
+/// `large_from`.
+fn both_sending_as(small_from: &str, large_from: &str) -> String {
     format!(
         r#"{}
 [[accounts]]
@@ -201,7 +212,7 @@ port = 9
 username = "large@example.com"
 sync_interval_secs = 0
 "#,
-        small_account()
+        small_sending_as(small_from)
     )
 }
 
@@ -970,4 +981,66 @@ async fn a_reload_that_changes_an_account_refuses_its_store_until_the_start_comm
     call(&mut conn, "mailbox.list", json!({"account": LARGE}))
         .await
         .expect("mailbox.list answers once the reload's start committed");
+}
+
+/// A reload that changes two accounts refuses each only for its own restart:
+/// while the first one's start is held, the second is still served by its
+/// old runtime and reads `ready`, as before the reload marked anything,
+/// rather than waiting refused behind the first one's retirement and start.
+/// The swap restarts its changed accounts in name order, `large` before
+/// `small`.
+#[tokio::test]
+async fn a_reload_that_changes_two_accounts_serves_the_second_while_the_first_restarts() {
+    let sandbox = Sandbox::new();
+    let _daemon = sandbox.spawn_daemon();
+    status_until(
+        &sandbox.socket(),
+        "daemon.status answered with both accounts ready",
+        |answer| {
+            [SMALL, LARGE]
+                .iter()
+                .all(|name| state_of(&answer["accounts"], name, "state") == Some("ready"))
+        },
+    )
+    .await;
+
+    let gate = sandbox.hold_dir().join(format!("{LARGE}.commit.hold"));
+    fs::write(&gate, b"").expect("arm the commit hold");
+    sandbox.write_config(&both_sending_as(
+        "small-renamed@example.com",
+        "large-renamed@example.com",
+    ));
+    let reload = reload_in_background(&sandbox).await;
+    until_exists(
+        &sandbox.hold_dir().join(format!("{LARGE}.commit.held")),
+        "the reload's start of large reached the commit hold",
+    )
+    .await;
+
+    let mut conn = connected(&sandbox).await;
+    let listed = call(&mut conn, "account.list", json!({}))
+        .await
+        .expect("account.list");
+    assert_eq!(
+        state_of(&listed["accounts"], SMALL, "state"),
+        Some("ready"),
+        "account.list while large restarts: {listed}"
+    );
+    let answer = status(&sandbox.socket(), DEADLINE)
+        .await
+        .expect("daemon.status");
+    assert_eq!(
+        state_of(&answer["accounts"], SMALL, "state"),
+        Some("ready"),
+        "daemon.status while large restarts: {answer}"
+    );
+    call(&mut conn, "mailbox.list", json!({"account": SMALL}))
+        .await
+        .expect("mailbox.list on small answers while large restarts");
+
+    fs::remove_file(&gate).expect("release the commit hold");
+    let result = within("config.reload", reload)
+        .await
+        .expect("the reload task");
+    assert_eq!(result["updated"], json!([LARGE, SMALL]), "{result}");
 }

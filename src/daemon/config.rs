@@ -614,9 +614,10 @@ fn runtime_keys(account: &AccountConfig) -> Value {
 /// commits its own revision, so everything the swap did is in front of the
 /// `config.changed` the caller publishes afterwards. It returns only once every
 /// runtime it touched has settled: a stopped one is dropped and its engine lock
-/// is free, a started one is `ready` or `blocked`. An account it starts, added
-/// or changed, is `opening` until its start commits, as at the daemon's start
-/// ([`super::opening`]).
+/// is free, a started one is `ready` or `blocked`. An account it starts is
+/// `opening` until its start commits, as at the daemon's start
+/// ([`super::opening`]): an added one from before the configuration that
+/// names it is installed, a changed one from just before its runtime stops.
 pub async fn reconcile(
     store: &ConfigStore,
     runtimes: &Arc<RuntimeTable>,
@@ -642,16 +643,21 @@ pub async fn reconcile(
     }
 
     // Each account this swap starts is marked opening as the daemon's start
-    // marks its accounts (PERSO-109), before the configuration that names an
-    // added one is installed and before a changed one's runtime stops: a
-    // request in between would otherwise find no mark, open the store on the
-    // request path and run a second integrity check of the file beside the
-    // runtime's. Each start lifts its mark before it commits; the marks
-    // dropped at the end cover a start that never ran.
-    let _marks: Vec<super::opening::Mark> = plan
-        .updated
+    // marks its accounts (PERSO-109), each for its own start alone. An added
+    // account is marked before the configuration that names it is installed:
+    // a request in between would otherwise find no mark, open the store on
+    // the request path and run a second integrity check of the file beside
+    // its runtime's. A changed account is marked just before its runtime
+    // stops, so it is served by its old runtime until then rather than
+    // refused while the accounts before it restart: a request after the stop
+    // would otherwise be served before its start has reseeded it and moved
+    // the mail owed to a block. The reseed below reads a changed account's
+    // catalogue from the store its old runtime has open, as it does an
+    // untouched account's. Each start lifts its mark before it commits; a
+    // mark dropped unlifted covers a start that never ran.
+    let _added: Vec<super::opening::Mark> = plan
+        .added
         .iter()
-        .chain(&plan.added)
         .map(|account| super::opening::begin(account))
         .collect();
 
@@ -674,6 +680,7 @@ pub async fn reconcile(
     let accounts = store.accounts();
     let of = |name: &String| accounts.iter().find(|a| &a.name == name).cloned();
     for name in &plan.updated {
+        let _mark = super::opening::begin(name);
         stop_account(runtimes, name).await;
         if let Some(cfg) = of(name) {
             start_account(runtimes, canonical, store, cfg).await;
