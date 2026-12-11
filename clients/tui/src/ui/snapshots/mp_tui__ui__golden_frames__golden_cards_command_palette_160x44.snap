@@ -9,7 +9,7 @@ expression: "cards_frame_snapshot(&mut command_palette_app(), w, h)"
 03 |│                      │ │                                                    │ │                                                                              │
 04 |│ 󰚇 Inbox            2 │ │ this week ──────────────────────────────────────── │ │ Einladung: Baustellenübergabe — 会 議  ✓                                       │
 05 |│ 󰏫 Drafts           2 │ │▎ Planung Muller     Einladung: Bau… 󰃭        Tue │ │                                                                              │
-06 |│ 󰑫 Sent               │ │   Anna Weber         Re: Statusbericht …       Mon │ │ Planung Muller  planung@example.org                               2026-07-28 │
+06 |│ 󰑫 Sent               │ │   Anna Weber         Re: Statusbericht …       Mon │ │ Planung Muller  planung@example.org                                Tue 11:00 │
 07 |│ 󰄼 Archive            │ │ last week ──────────────────────────────────────── │ │ to sylvain@example.org                                                       │
 08 |│                      │ │  scanner@example.n… Scan 2026-07-26 …        Sun │ │                                                                              │
 09 |│                      │ │   TUM Newsletter     Wochenrückblick: s…    24 Jul │ │  Einladung.ics 2.1 KB                                                     │

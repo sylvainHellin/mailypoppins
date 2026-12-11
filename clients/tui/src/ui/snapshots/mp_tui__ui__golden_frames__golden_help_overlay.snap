@@ -9,7 +9,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 03 |│                                                                                                                      │
 04 |│ 󰚇 I    global ───────────────────────────────────────────────────────────────────────────────────────────────        │
 05 |│ 󰏫 D    Quit                                                                                                 q        │
-06 |│ 󰑫 S    Jump to mailbox                                                                                    1-9    -28 │
+06 |│ 󰑫 S    Jump to mailbox                                                                                    1-9    :00 │
 07 |│ 󰄼 A    Cycle focus forward                                                                                Tab        │
 08 |│        Cycle focus backward                                                                         Shift+Tab        │
 09 |│        Toggle this help                                                                                     ?        │

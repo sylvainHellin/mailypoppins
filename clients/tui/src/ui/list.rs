@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -161,20 +161,48 @@ impl Columns {
 /// after them before it, each in `zone` against `now`. `date_sort` is the
 /// sort key, UTC `%Y-%m-%dT%H:%M:%S`; `None` when it does not parse. A date
 /// after today takes the dated form.
-fn relative_date(date_sort: &str, now: DateTime<Utc>, zone: Tz) -> Option<String> {
+pub(super) fn relative_date(date_sort: &str, now: DateTime<Utc>, zone: Tz) -> Option<String> {
+    let (at, today) = local_date(date_sort, now, zone)?;
+    Some(day_name(
+        at,
+        today,
+        &at.format("%H:%M").to_string(),
+        "%b %y",
+    ))
+}
+
+/// The reader header's date (cards-01): the day as [`relative_date`] names
+/// it with the time of day after it, `Today 09:12`, `Yesterday 17:30`,
+/// `Tue 08:05`, `30 Nov 17:30`, and another year's with its full year,
+/// `3 Dec 2025 17:30`, which the header has the room for.
+pub(super) fn relative_date_time(date_sort: &str, now: DateTime<Utc>, zone: Tz) -> Option<String> {
+    let (at, today) = local_date(date_sort, now, zone)?;
+    let day = day_name(at, today, "Today", "%b %Y");
+    Some(format!("{day} {}", at.format("%H:%M")))
+}
+
+/// `date_sort` (UTC `%Y-%m-%dT%H:%M:%S`) in `zone`, with today's date
+/// there; `None` when it does not parse.
+fn local_date(date_sort: &str, now: DateTime<Utc>, zone: Tz) -> Option<(DateTime<Tz>, NaiveDate)> {
     let at = NaiveDateTime::parse_from_str(date_sort.get(..19)?, "%Y-%m-%dT%H:%M:%S")
         .ok()?
         .and_utc()
         .with_timezone(&zone);
+    Some((at, now.with_timezone(&zone).date_naive()))
+}
+
+/// The day of `at` as the list names it against `today`: `today_name`,
+/// `Yesterday`, the weekday within the week, the day and month within the
+/// year, else the day with the month and year in `other_year`'s format.
+fn day_name(at: DateTime<Tz>, today: NaiveDate, today_name: &str, other_year: &str) -> String {
     let day = at.date_naive();
-    let today = now.with_timezone(&zone).date_naive();
-    Some(match (today - day).num_days() {
-        0 => at.format("%H:%M").to_string(),
+    match (today - day).num_days() {
+        0 => today_name.to_string(),
         1 => "Yesterday".to_string(),
         2..=6 => at.format("%a").to_string(),
         _ if day.year() == today.year() => format!("{} {}", day.day(), at.format("%b")),
-        _ => format!("{} {}", day.day(), at.format("%b %y")),
-    })
+        _ => format!("{} {}", day.day(), at.format(other_year)),
+    }
 }
 
 /// The state glyphs of a row, in the order they stand before its date:
@@ -1520,6 +1548,28 @@ mod row_tests {
         assert_eq!(date, "3 Dec 25");
         assert!(display_width(&date) <= usize::from(DATE_W));
         assert_eq!(relative_date("", now(), zone()), None, "no date");
+    }
+
+    /// The reader's header form: the list's day with the time of day after
+    /// it, `Today` for today's, the full year for another year's.
+    #[test]
+    fn the_header_form_adds_the_time_of_day() {
+        for (date_sort, want) in [
+            ("2026-12-10T08:12:00", "Today 09:12"),
+            ("2026-12-09T23:30:00", "Today 00:30"),
+            ("2026-12-09T16:30:00", "Yesterday 17:30"),
+            ("2026-12-08T07:05:00", "Tue 08:05"),
+            ("2026-11-30T16:30:00", "30 Nov 17:30"),
+            ("2026-12-24T10:00:00", "24 Dec 11:00"),
+            ("2025-12-03T16:30:00", "3 Dec 2025 17:30"),
+        ] {
+            assert_eq!(
+                relative_date_time(date_sort, now(), zone()).as_deref(),
+                Some(want),
+                "{date_sort}"
+            );
+        }
+        assert_eq!(relative_date_time("", now(), zone()), None, "no date");
     }
 
     /// The marker shows unread alone; answered and forwarded join the state

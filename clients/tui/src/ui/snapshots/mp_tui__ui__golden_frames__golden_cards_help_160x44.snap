@@ -9,7 +9,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 03 |│                      │                                                                                                                                       │
 04 |│ 󰚇 Inbox            2 │     global ───────────────────────────────────────────────────────────────────────────────────────────────                            │
 05 |│ 󰏫 Drafts           2 │     Quit                                                                                                 q                            │
-06 |│ 󰑫 Sent               │     Jump to mailbox                                                                                    1-9                 2026-07-28 │
+06 |│ 󰑫 Sent               │     Jump to mailbox                                                                                    1-9                  Tue 11:00 │
 07 |│ 󰄼 Archive            │     Cycle focus forward                                                                                Tab                            │
 08 |│                      │     Cycle focus backward                                                                         Shift+Tab                            │
 09 |│                      │     Toggle this help                                                                                     ?                            │

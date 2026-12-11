@@ -10,10 +10,10 @@ expression: "cards_frame_snapshot(&mut conversation_app(), w, h)"
 04 |│ 󰚇 Inbox            2 │ │ this week ──────────────────────────────────────── │ │ Re: Statusbericht KW31                                                       │
 05 |│ 󰏫 Drafts           2 │ │  Planung Muller     Einladung: Bau… 󰃭        Tue │ │ Anna Weber and me  ·  2 Inbox · 1 Sent                                       │
 06 |│ 󰑫 Sent               │ │   Anna Weber, Syl… 3 Re: Statusbericht …       Mon │ │                                                                              │
-07 |│ 󰄼 Archive            │ │▎    ├ Anna Weber     Inbox                     Mon │ │   Anna Weber          󰚇 Inbox                                     2026-07-25 │
-08 |│                      │ │     ├ Me             Sent                      Sun │ │   Me                  󰑫 Sent                                      2026-07-26 │
+07 |│ 󰄼 Archive            │ │▎    ├ Anna Weber     Inbox                     Mon │ │   Anna Weber          󰚇 Inbox                                            Sat │
+08 |│                      │ │     ├ Me             Sent                      Sun │ │   Me                  󰑫 Sent                                             Sun │
 09 |│                      │ │     └ Anna Weber     Inbox                     Sat │ │                                                                              │
-10 |│                      │ │ last week ──────────────────────────────────────── │ │ ▎ Anna Weber  anna.weber@example.com                    inbox  ·  2026-07-27 │
+10 |│                      │ │ last week ──────────────────────────────────────── │ │ ▎ Anna Weber  anna.weber@example.com                     inbox  ·  Mon 11:00 │
 11 |│                      │ │  scanner@example.n… Scan 2026-07-26 …        Sun │ │   to sylvain@example.org                                                     │
 12 |│                      │ │   Anna Weber, Syl… 2 Wochenrückblick: s…    24 Jul │ │                                                                              │
 13 |│                      │ │   buchhaltung@examp… Rechnung 2026-07…     21 Jul │ ├──────────────────────────────────────────────────────────────────────────────┤

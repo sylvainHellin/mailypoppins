@@ -1695,6 +1695,54 @@ mod tests {
             .join("\n")
     }
 
+    /// The mini-month is the month of the day under the cursor, not the
+    /// view's anchor: in the week of Mon 31 Aug to Sun 6 Sep with today on
+    /// Thu 3 Sep it shows August on the Monday and September on the
+    /// Thursday, the week's row on the `soft` fill and today in `signal`
+    /// either way.
+    #[test]
+    fn the_mini_month_follows_the_cursor_across_a_month_boundary() {
+        let _now = PinnedNow::set("2026-09-03T07:00:00Z".parse().unwrap());
+        let mut app = calendar_fixture();
+        let cv = &mut app.calendar_view;
+        cv.today = "2026-09-03".parse().unwrap();
+        cv.anchor = "2026-08-31".parse().unwrap();
+        cv.layout = CalendarLayout::Week;
+        cv.events = vec![
+            calendar_event(
+                "evoqs",
+                "cal-main",
+                "ev-monday",
+                "Montag",
+                timed("2026-08-31T08:00:00Z", "2026-08-31T09:00:00Z"),
+            ),
+            calendar_event(
+                "evoqs",
+                "cal-main",
+                "ev-thursday",
+                "Donnerstag",
+                timed("2026-09-03T08:00:00Z", "2026-09-03T09:00:00Z"),
+            ),
+        ];
+        app.recompute_calendar_entries(None);
+        let t = theme::active();
+        for (index, month, other) in [
+            (0, "august 2026", "september 2026"),
+            (1, "september 2026", "august 2026"),
+        ] {
+            app.calendar_view.list_index = index;
+            let buf = render_buffer(&mut app, 160, 44);
+            let title = find(&buf, month).unwrap_or_else(|| panic!("no {month}:\n{}", dump(&buf)));
+            assert!(title.0 < 24, "{month} in the left column\n{}", dump(&buf));
+            assert!(find(&buf, other).is_none(), "{other}\n{}", dump(&buf));
+            let week = find(&buf, "31  1  2  3  4  5  6")
+                .unwrap_or_else(|| panic!("no week row:\n{}", dump(&buf)));
+            assert!(week.0 < 24, "{month}: the week in the mini-month");
+            assert_eq!(buf[week].bg, t.soft, "{month}: the week's row");
+            assert_eq!(buf[(week.0 + 10, week.1)].fg, t.signal, "{month}: today");
+        }
+    }
+
     /// The top-left corner of the focused card: the grid's or the agenda's,
     /// right of the wide tier's left column.
     fn focused_corner(buf: &Buffer) -> (u16, u16) {

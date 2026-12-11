@@ -37,15 +37,20 @@ pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
     } else {
         theme.border
     };
-    let count = app.open_conversation().map(|(header, ..)| header.count);
-    let name = match (headers_focused, count) {
+    // The title counts what the place pill counts: the letters, the drafts
+    // apart (`conversation_position` leaves them out).
+    let count = app.open_conversation().map(|(_, members, _)| {
+        let letters = members.iter().filter(|e| e.msg.is_some()).count();
+        conversation_count(letters, members.len() - letters)
+    });
+    let name = match (headers_focused, &count) {
         (true, _) => "headers",
         (false, Some(_)) => "conversation",
         (false, None) => "message",
     };
     let muted = |text: String| vec![Span::styled(text, Style::default().fg(theme.text_muted))];
     let after = match (count, app.conversation_position()) {
-        (Some(count), _) => muted(format!("{count} messages")),
+        (Some(count), _) => muted(count),
         // A message of a flat list names its place in its conversation
         // (PERSO-429), shortened to what fits between the corners: first
         // without ` in conversation`, then without the place at all.
@@ -198,6 +203,18 @@ pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
         .preview_lines
         .visible_slice(app.preview_scroll as usize, rest.height as usize);
     frame.render_widget(Paragraph::new(visible), rest);
+}
+
+/// The conversation card's count: `3 messages`, and the drafts apart when
+/// there are any, `3 messages · 2 drafts`; singular for one.
+fn conversation_count(letters: usize, drafts: usize) -> String {
+    let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let mut count = plural(letters, "message");
+    if drafts > 0 {
+        count.push_str(" \u{b7} ");
+        count.push_str(&plural(drafts, "draft"));
+    }
+    count
 }
 
 /// The fewest inner rows a reader card needs to give the conversation's
@@ -1530,6 +1547,7 @@ mod quote_fold_tests {
 mod reader_tests {
     use super::super::golden_frames::{mail_fixture, render_buffer, row_text};
     use super::*;
+    use crate::app::test_clock::PinnedNow;
     use crate::app::{EmailEntry, MessageRef};
     use crossterm::event::{KeyCode, KeyEvent};
     use ratatui::backend::TestBackend;
@@ -1651,7 +1669,13 @@ mod reader_tests {
     #[test]
     fn an_open_conversation_lists_its_members_oldest_first() {
         let bar = glyphs::CURSOR_BAR.rich;
-        for (list_index, open) in [(2, "2026-07-27"), (3, "2026-07-26")] {
+        // Friday 31 July: the letters of Saturday to Monday 09:00 UTC read
+        // as the list's weekdays, the open one's with its time of day.
+        let _now = PinnedNow::set(super::super::golden_frames::FRAME_NOW.parse().unwrap());
+        for (list_index, dates) in [
+            (2, ["Sat", "Sun", "Mon 11:00"]),
+            (3, ["Sat", "Sun 11:00", "Mon"]),
+        ] {
             let mut app = super::super::golden_frames::conversation_app();
             app.list_index = list_index;
             app.prime_preview_body("Danke, sieht gut aus.");
@@ -1662,21 +1686,19 @@ mod reader_tests {
                 "{:?}",
                 rows[0]
             );
-            let members: Vec<&String> = rows.iter().filter(|r| r.contains("2026-07-2")).collect();
-            let dates: Vec<&str> = members
-                .iter()
-                .map(|r| &r[r.find("2026-07-2").unwrap()..][..10])
-                .collect();
-            assert_eq!(
-                dates,
-                ["2026-07-25", "2026-07-26", "2026-07-27"],
-                "cursor {list_index}:\n{}",
-                rows.join("\n")
-            );
+            let date_of = |row: &String| {
+                let row = row.trim_end_matches(['\u{2502}', ' ']);
+                dates
+                    .into_iter()
+                    .find(|date| row.ends_with(&format!("  {date}")))
+            };
+            let members: Vec<&String> = rows.iter().filter(|r| date_of(r).is_some()).collect();
+            let found: Vec<&str> = members.iter().filter_map(|r| date_of(r)).collect();
+            assert_eq!(found, dates, "cursor {list_index}:\n{}", rows.join("\n"));
             for row in &members {
                 assert_eq!(
                     row.contains(bar),
-                    row.contains(open),
+                    date_of(row).is_some_and(|date| date.ends_with("11:00")),
                     "only the open member is marked: {row:?}"
                 );
             }
@@ -1685,6 +1707,92 @@ mod reader_tests {
             let own = if list_index == 3 { "Sylvain" } else { "Me" };
             assert!(members[1].contains(own), "the own reply: {:?}", members[1]);
         }
+    }
+
+    /// The Statusbericht conversation with `drafts` of the user's drafts on
+    /// top of its three letters, the header counting `header_count` as the
+    /// screenshot sample does (drafts and all), the cursor on the own reply
+    /// from Sent, the second letter.
+    fn conversation_with_drafts(drafts: usize, header_count: u64) -> App {
+        use crate::app::ConvRole;
+        let mut app = super::super::golden_frames::conversation_app();
+        let mut emails = (*app.emails).clone();
+        if let Some(ConvRole::Header(header)) = emails[1].conv.as_mut() {
+            header.count = header_count;
+        }
+        for i in 0..drafts {
+            let mut draft = emails[3].clone();
+            draft.msg = None;
+            draft.draft_id = Some(format!("draft-{i}"));
+            draft.status = "draft".into();
+            if let Some(ConvRole::Member { mailbox, .. }) = draft.conv.as_mut() {
+                *mailbox = mp_core::selector::DRAFTS_MAILBOX.to_string();
+            }
+            emails.insert(2, draft);
+        }
+        app.emails = Arc::new(emails);
+        app.email_cache = vec![Some(Arc::clone(&app.emails)), None, None, None];
+        app.rebuild_visible();
+        app.list_index = app
+            .visible
+            .iter()
+            .position(|&i| app.emails[i].msg == Some(MessageRef::new(22)))
+            .expect("the own reply is visible");
+        app.prime_preview_body("Danke, sieht gut aus.");
+        app
+    }
+
+    /// The conversation card's title counts what the place pill counts:
+    /// the letters, then the drafts apart, whatever the header's own count
+    /// says; without drafts it reads as before.
+    #[test]
+    fn the_conversation_title_counts_letters_and_drafts_apart() {
+        for (drafts, header_count, want) in [
+            (0, 3, "conversation \u{b7} 3 messages \u{2500}"),
+            (
+                1,
+                4,
+                "conversation \u{b7} 3 messages \u{b7} 1 draft \u{2500}",
+            ),
+            (
+                2,
+                5,
+                "conversation \u{b7} 3 messages \u{b7} 2 drafts \u{2500}",
+            ),
+        ] {
+            let mut app = conversation_with_drafts(drafts, header_count);
+            let buffer = draw_reader(&mut app, 70, 40);
+            let title = rows(&buffer)[0].clone();
+            assert!(title.contains(want), "{drafts} drafts: {title:?}");
+            assert_eq!(app.conversation_position(), Some((2, 3)), "{drafts} drafts");
+        }
+    }
+
+    /// The counts are singular for one.
+    #[test]
+    fn a_conversation_count_is_singular_for_one() {
+        assert_eq!(conversation_count(1, 0), "1 message");
+        assert_eq!(conversation_count(1, 1), "1 message \u{b7} 1 draft");
+        assert_eq!(conversation_count(4, 3), "4 messages \u{b7} 3 drafts");
+    }
+
+    /// The place in an open conversation leaves the drafts out, as the
+    /// flat list's does: on a draft there is no place at all.
+    #[test]
+    fn the_place_in_an_open_conversation_leaves_the_drafts_out() {
+        let mut app = conversation_with_drafts(2, 5);
+        let order: Vec<Option<MessageRef>> =
+            app.visible.iter().map(|&i| app.emails[i].msg).collect();
+        let at = |row: Option<i64>| {
+            let row = row.map(MessageRef::new);
+            order.iter().position(|&r| r == row).unwrap()
+        };
+        app.list_index = at(Some(23));
+        assert_eq!(app.conversation_position(), Some((1, 3)), "the oldest");
+        app.list_index = at(Some(21));
+        assert_eq!(app.conversation_position(), Some((3, 3)), "the newest");
+        app.list_index = at(None);
+        assert_eq!(app.conversation_position(), None, "a draft");
     }
 
     /// The invitation sits inside the reader as a soft-tone block, not a

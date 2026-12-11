@@ -295,6 +295,25 @@ mod tests {
         assert_eq!(cache.position((0, 2), 9), None, "another generation");
     }
 
+    /// A flat list's place counts the letters only: the two drafts the
+    /// listing interleaves, row id 0 as the daemon sends them, take no place.
+    #[test]
+    fn a_flat_list_place_leaves_the_drafts_out() {
+        let draft = |id: &str| ThreadMessage {
+            id: 0,
+            draft_id: Some(id.to_string()),
+            ..Default::default()
+        };
+        let mut answer = listing(&[12, 9, 30], 9);
+        answer.messages.insert(1, draft("d1"));
+        answer.messages.push(draft("d2"));
+        let mut cache = ThreadPositions::default();
+        cache.rescope((0, 1));
+        cache.land(9, &answer);
+        assert_eq!(cache.position((0, 1), 9), Some((2, 3)));
+        assert_eq!(cache.position((0, 1), 30), Some((3, 3)));
+    }
+
     /// A message alone in its conversation is cached, so it is not asked
     /// for again, and reads no position.
     #[test]

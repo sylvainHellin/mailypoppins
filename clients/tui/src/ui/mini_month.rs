@@ -1,8 +1,9 @@
-//! The calendar's mini-month (PERSO-429): the month of the view's anchor in
-//! a small card at the top of the wide tier's left column. Monday comes
-//! first; the week the view shows sits on the `soft` fill with its days in
-//! `text`, the month's other days are `text_muted`, the days of the months
-//! around it `text_faint`, and today is in `signal`, bold and underlined.
+//! The calendar's mini-month (PERSO-429): the month of the day under the
+//! cursor in a small card at the top of the wide tier's left column. Monday
+//! comes first; the week the view shows sits on the `soft` fill with its
+//! days in `text`, the month's other days are `text_muted`, the days of the
+//! months around it `text_faint`, and today is in `signal`, bold and
+//! underlined.
 //!
 //! [`month_weeks`] is the pure part, the weeks of the month as dates and
 //! flags; [`render_mini_month`] draws them.
@@ -27,7 +28,7 @@ pub(super) const WEEKDAYS: &str = "Mo Tu We Th Fr Sa Su";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct MonthDay {
     pub date: NaiveDate,
-    /// The day is in the anchor's month, not in one around it.
+    /// The day is in the cursor day's month, not in one around it.
     pub in_month: bool,
     pub today: bool,
 }
@@ -36,13 +37,13 @@ pub(super) struct MonthDay {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct MonthWeek {
     pub days: [MonthDay; 7],
-    /// The week holds the anchor: the week the view shows.
+    /// The week holds the cursor's day: the week the view shows.
     pub shown: bool,
 }
 
-/// The card's title: the anchor's month and year, lower case.
-pub(super) fn month_title(anchor: NaiveDate) -> String {
-    anchor.format("%B %Y").to_string().to_lowercase()
+/// The card's title: `day`'s month and year, lower case.
+pub(super) fn month_title(day: NaiveDate) -> String {
+    day.format("%B %Y").to_string().to_lowercase()
 }
 
 /// The Monday that opens `day`'s week.
@@ -50,16 +51,16 @@ fn monday_of(day: NaiveDate) -> NaiveDate {
     day - Days::new(u64::from(day.weekday().num_days_from_monday()))
 }
 
-/// The weeks of the anchor's month, from the one holding its first day to
+/// The weeks of `day`'s month, from the one holding its first day to
 /// the one holding its last: four to six of them.
-pub(super) fn month_weeks(anchor: NaiveDate, today: NaiveDate) -> Vec<MonthWeek> {
-    let first = anchor.with_day(1).unwrap_or(anchor);
+pub(super) fn month_weeks(day: NaiveDate, today: NaiveDate) -> Vec<MonthWeek> {
+    let first = day.with_day(1).unwrap_or(day);
     let last = first
         .checked_add_months(Months::new(1))
         .and_then(|next| next.pred_opt())
         .unwrap_or(first);
-    let shown = monday_of(anchor);
-    let month = (anchor.year(), anchor.month());
+    let shown = monday_of(day);
+    let month = (day.year(), day.month());
     let mut weeks = Vec::new();
     let mut monday = monday_of(first);
     while monday <= last {
@@ -98,16 +99,11 @@ fn day_style(day: MonthDay, shown: bool) -> Style {
     Style::default().fg(fg)
 }
 
-/// Draw the mini-month card of `anchor`'s month into `area`: the weekday
+/// Draw the mini-month card of `day`'s month into `area`: the weekday
 /// header on the first row inside the padding, a week a row under it, each
 /// day number two cells wide and one cell apart.
-pub(super) fn render_mini_month(
-    frame: &mut Frame,
-    area: Rect,
-    anchor: NaiveDate,
-    today: NaiveDate,
-) {
-    let block = card(&month_title(anchor), false, None);
+pub(super) fn render_mini_month(frame: &mut Frame, area: Rect, day: NaiveDate, today: NaiveDate) {
+    let block = card(&month_title(day), false, None);
     let text = block.inner(area);
     frame.render_widget(block, area);
     // Inside the frame: the shown week's fill spans the padding too, and a
@@ -126,7 +122,7 @@ pub(super) fn render_mini_month(
         width,
         Style::default().fg(t.text_faint),
     );
-    for (row, week) in month_weeks(anchor, today).iter().enumerate() {
+    for (row, week) in month_weeks(day, today).iter().enumerate() {
         let y = text.y + 1 + row as u16;
         if y >= framed.bottom() {
             break;

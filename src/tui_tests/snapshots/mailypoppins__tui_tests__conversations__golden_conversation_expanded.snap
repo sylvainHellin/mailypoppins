@@ -5,17 +5,17 @@ expression: frame
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                     󰀒 alice  alice@example.com
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ conversation · 4 messages ────────────────────────────────────────────────╮
+02 |╭ Mail ──────────────────────────────────╮ ╭ conversation · 4 messages · 1 draft ──────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
 04 |│ 󰚇 Inbox                                │ │ Re: Frage zum Bericht                                                     │
 05 |│ 󰏫 Drafts                               │ │ Ivana Petrova and me  ·  2 Inbox · 2 Sent · 1 Drafts                      │
 06 |│ 󰑫 Sent                                 │ │                                                                           │
-07 |│ 󰄼 Archive                              │ │   Ivana Petrova       󰚇 Inbox                                  2024-01-01 │
-08 |│                                        │ │   Me                  󰑫 Sent                                   2024-01-02 │
-09 |│                                        │ │   Ivana Petrova       󰚇 Inbox                                  2024-01-03 │
-10 |╰────────────────────────────────────────╯ │   Me                  󰑫 Sent                                   2024-01-04 │
+07 |│ 󰄼 Archive                              │ │   Ivana Petrova       󰚇 Inbox                                    1 Jan 24 │
+08 |│                                        │ │   Me                  󰑫 Sent                                     2 Jan 24 │
+09 |│                                        │ │   Ivana Petrova       󰚇 Inbox                                    3 Jan 24 │
+10 |╰────────────────────────────────────────╯ │   Me                  󰑫 Sent                                     4 Jan 24 │
 11 |                                           │                                                                           │
-12 |╭  Inbox  ─────────────────────────────╮ │ ▎ alice@example.com                                  draft  ·  2024-01-05 │
+12 |╭  Inbox  ─────────────────────────────╮ │ ▎ alice@example.com                            draft  ·  5 Jan 2024 10:30 │
 13 |│                                        │ │   to ivana@example.com                                                    │
 14 |│ older ──────────────────────────────── │ │                                                                           │
 15 |│  Alice Martin… 4 Re: Fra… 󰏫  4 Jan 24 │ ├───────────────────────────────────────────────────────────────────────────┤

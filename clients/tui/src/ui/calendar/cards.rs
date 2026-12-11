@@ -40,7 +40,20 @@ pub(super) fn render_left_column(app: &App, frame: &mut Frame, area: Rect) {
         height: area.height.min(MINI_MONTH_HEIGHT),
         ..area
     };
-    mini_month::render_mini_month(frame, month, cv.anchor, cv.today);
+    // The month of the day under the cursor; with no row under it, today's
+    // when the view holds today, else the anchor's.
+    let (first, last) = cv.layout.days(cv.anchor);
+    let day = app.selected_calendar_entry().map_or_else(
+        || {
+            if (first..=last).contains(&cv.today) {
+                cv.today
+            } else {
+                cv.anchor
+            }
+        },
+        |entry| entry.day,
+    );
+    mini_month::render_mini_month(frame, month, day, cv.today);
     let below = area.height.saturating_sub(MINI_MONTH_HEIGHT + 1);
     if below == 0 {
         return;

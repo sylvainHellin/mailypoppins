@@ -9,7 +9,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 03 |│                                        │ │                                                                           │
 04 |│ 󰚇 Inbox                              2 │ │ 2026-07-30-reply-to-anna.md                                               │
 05 |│ 󰏫 Drafts                             2 │ │                                                                           │
-06 |│ 󰑫 Sent                                 │ │                                                                2026-07-30 │
+06 |│ 󰑫 Sent                                 │ │                                                           Yesterday 02:00 │
 07 |│ 󰄼 Archive                              │ │ to                                                                        │
 08 |│                                        │ │                                                                           │
 09 |│                                        │ ├───────────────────────────────────────────────────────────────────────────┤

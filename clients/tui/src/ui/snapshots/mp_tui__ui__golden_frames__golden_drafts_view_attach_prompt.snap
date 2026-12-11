@@ -9,7 +9,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 03 |│                                        │ │                                                                           │
 04 |│ 󰚇 Inbox                              2 │ │ Re: Statusbericht KW31                                                    │
 05 |│ 󰏫 Drafts                             2 │ │                                                                           │
-06 |│ 󰑫 Sent                                 │ │                                                      draft  ·  2026-07-29 │
+06 |│ 󰑫 Sent                                 │ │                                                       draft  ·  Wed 11:00 │
 07 |│ 󰄼 Archive                              │ │ to anna.weber@example.com                                                 │
 08 |│                                        │ │                                                                           │
 09 |│                                        │ ├───────────────────────────────────────────────────────────────────────────┤

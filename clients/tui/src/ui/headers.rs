@@ -1,7 +1,8 @@
+use chrono::{DateTime, Utc};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::super::app::{App, EmailEntry, Focus, MemberRecipients};
+use super::super::app::{App, EmailEntry, Focus, MemberRecipients, Tz};
 use super::super::glyphs;
 use super::super::theme;
 use super::util::{display_width, take_width, truncate};
@@ -37,7 +38,8 @@ pub(super) fn header_line<'a>(label: &'a str, value: &'a str) -> Line<'a> {
 pub(super) fn header_section(app: &App, width: u16) -> Option<Vec<Line<'static>>> {
     let width = width.max(1) as usize;
     let email = app.selected_email()?;
-    let fields = HeaderFields::from_entry(email)
+    let now = crate::app::calendar_now();
+    let fields = HeaderFields::from_entry(email, now, app.calendar_view.zone)
         .with_member_recipients(email, app.member_recipients().cloned());
     let theme = theme::active();
     let unfolded = app.focus == Focus::Headers;
@@ -205,7 +207,14 @@ fn member_row(app: &App, member: &EmailEntry, width: usize) -> Line<'static> {
     if let Some(sync) = member.draft_sync.and_then(crate::app::draft_sync_word) {
         place = format!("{place}  {sync}");
     }
-    let date = &member.date_display;
+    // The day as the list names it (cards-02), the daemon's date when the
+    // sort key does not parse.
+    let date = &super::list::relative_date(
+        &member.date_sort,
+        crate::app::calendar_now(),
+        app.calendar_view.zone,
+    )
+    .unwrap_or_else(|| member.date_display.clone());
     let room = width.saturating_sub(MEMBER_INDENT + display_width(date) + 1);
     let sender_w = MEMBER_SENDER_W.min(room);
     let sender = truncate(&super::list::member_sender(member), sender_w);
@@ -466,7 +475,12 @@ struct HeaderFields {
 }
 
 impl HeaderFields {
-    fn from_entry(email: &EmailEntry) -> Self {
+    fn from_entry(email: &EmailEntry, now: DateTime<Utc>, zone: Tz) -> Self {
+        // The date as the list names the day, with the time of day after it
+        // (cards-01), in the list's zone; the daemon's date when the sort
+        // key does not parse.
+        let date = super::list::relative_date_time(&email.date_sort, now, zone)
+            .unwrap_or_else(|| email.date_display.clone());
         // The date alone for a message of the mailbox in view; a draft and a
         // conversation member from another mailbox name where they are, and
         // a mirrored draft its server state (#0143).
@@ -485,12 +499,8 @@ impl HeaderFields {
             bcc: email.bcc.clone(),
             subject: email.subject.clone(),
             date_status: match status {
-                Some(status) => format!(
-                    "{status}  {}  {}",
-                    glyphs::SEPARATOR.get(),
-                    email.date_display
-                ),
-                None => email.date_display.clone(),
+                Some(status) => format!("{status}  {}  {date}", glyphs::SEPARATOR.get()),
+                None => date,
             },
         }
     }
@@ -517,6 +527,7 @@ impl HeaderFields {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_clock::PinnedNow;
     use crate::app::MessageRef;
     use mp_protocol::attachment::MessageAttachment;
     use ratatui::backend::TestBackend;
@@ -589,15 +600,51 @@ mod tests {
         line.spans.iter().map(|s| s.content.as_ref()).collect()
     }
 
+    /// `app` reading its dates in Europe/Berlin, as the list does.
+    fn berlin(mut app: App) -> App {
+        app.calendar_view.zone = "Europe/Berlin".parse().unwrap();
+        app
+    }
+
+    /// The header's date is the list's relative day with the time of day
+    /// after it, in the list's zone against now (cards-01): `Today 11:00`
+    /// for a letter of 09:00 UTC today, the day and month with the year for
+    /// another year's; the daemon's ISO `date_display` when the sort key
+    /// does not parse.
+    #[test]
+    fn the_header_date_reads_relative_with_the_time_of_day() {
+        let _now = PinnedNow::set("2026-08-14T12:00:00Z".parse().unwrap());
+        let sender_row_end = |mail: EmailEntry| {
+            let text = render_text(&mut berlin(app_showing(mail)), 70, 20);
+            text.lines()
+                .find(|row| row.contains("Alice"))
+                .unwrap_or_else(|| panic!("no sender row:\n{text}"))
+                .trim_end_matches(['│', ' '])
+                .to_string()
+        };
+        let today = sender_row_end(entry(None, None, false));
+        assert!(today.ends_with("  Today 11:00"), "{today:?}");
+        let mut old = entry(None, None, false);
+        old.date_sort = "2025-03-02T16:30:00".to_string();
+        old.date_display = "2025-03-02".to_string();
+        let old = sender_row_end(old);
+        assert!(old.ends_with("  2 Mar 2025 17:30"), "{old:?}");
+        let mut bare = entry(None, None, false);
+        bare.date_sort = String::new();
+        let bare = sender_row_end(bare);
+        assert!(bare.ends_with("  2026-08-14"), "{bare:?}");
+    }
+
     /// The collapsed header (PERSO-429): the subject, then the sender with
     /// the date at the right edge, then `to ... · cc ...`, with no
     /// `From:`/`To:`/`Subj:` labels; a long Cc folds to two names and a
     /// count.
     #[test]
     fn the_collapsed_header_names_sender_date_and_recipients() {
+        let _now = PinnedNow::set("2026-08-14T12:00:00Z".parse().unwrap());
         let mut mail = entry(None, None, false);
         mail.cc = Some("Eve <e@x.com>, Fay <f@x.com>, Gus <g@x.com>".to_string());
-        let text = render_text(&mut app_showing(mail), 70, 20);
+        let text = render_text(&mut berlin(app_showing(mail)), 70, 20);
         for label in ["From:", "To:", "Subj:", "Cc:", "Date:"] {
             assert!(!text.contains(label), "old label {label}:\n{text}");
         }
@@ -607,7 +654,7 @@ mod tests {
             .find(|row| row.contains("Alice"))
             .unwrap_or_else(|| panic!("no sender row:\n{text}"));
         assert!(
-            sender.trim_end_matches(['│', ' ']).ends_with("2026-08-14"),
+            sender.trim_end_matches(['│', ' ']).ends_with("Today 11:00"),
             "the date sits at the right edge of the sender row: {sender:?}"
         );
         let to_row = text

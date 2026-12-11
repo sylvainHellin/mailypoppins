@@ -9,7 +9,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 03 |│       Server Search (All)                                                                                          │
 04 |│ 󰚇     Search In: Current Mailbox                                                                                     │
 05 |│ 󰏫          From: boss@corp.com                                                                                       │
-06 |│ 󰑫            To:                                                                                                   8 │
+06 |│ 󰑫            To:                                                                                                   0 │
 07 |│ 󰄼       Subject: budget                                                                                              │
 08 |│        Keywords: invoice OR receipt█                                                                                 │
 09 |│           After: 2026-01-01                                                                                          │
