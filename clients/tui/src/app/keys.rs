@@ -4329,6 +4329,133 @@ mod tests {
         assert_eq!(emails[visible[1]].subject, "Invoice April");
     }
 
+    /// The TUI's filter on an entry built from a wire row keeps exactly the
+    /// rows the daemon's [`mp_core::list_filter::row_matches`] keeps on that
+    /// row's stored fields: the shown forms `entry_from_row` builds and the
+    /// ones the daemon builds are one rule (D3c).
+    #[test]
+    fn window_filter_tui_entry_and_daemon_row_agree() {
+        let rows = [
+            // A quoted name holding a comma, several recipients, a sender
+            // offset that keeps the local day before the UTC one.
+            (
+                "",
+                "\"Doe, Jane\" <jane@x.example>",
+                "Bob <bob@y.example>, Carol <carol@z.example>",
+                "Tue, 31 Dec 2024 23:30:00 -0500",
+            ),
+            // Non-ASCII names, an escaped quote, a local day after UTC's.
+            (
+                "Rückfrage",
+                "Élodie Müller <elodie@x.fr>",
+                "\"Smith, \\\"JJ\\\" John\" <jj@y.example>, d@z.example",
+                "Mon, 1 Jan 2024 00:30:00 +0200",
+            ),
+            (
+                "Θέμα ΘΕΟΣ",
+                "Μαρία <maria@x.gr>",
+                "undisclosed-recipients:;",
+                "",
+            ),
+            ("Plain", "bare@x.example", "", "not a date"),
+            (
+                "Group",
+                "(comment) Alice (Team) <a@x.example>",
+                "Team: a@x.example, b@y.example;",
+                "1 Jan 70 00:00 GMT",
+            ),
+            (
+                "Re: x",
+                "<only@x.example>",
+                "\"a@x.example\" <a@x.example>",
+                "Sat, 29 Feb 2025 10:00:00 +0000",
+            ),
+            (
+                "İstanbul",
+                "\"İ\" <i@x.example>",
+                "\"Bob <bob@x.example>\" <alice@y.example>",
+                "2024-03-05T10:00:00Z",
+            ),
+            (
+                "Unclosed",
+                "\"Unclosed <u@x.example>",
+                "x@y.example (c",
+                "Fri, 13 Mar 2026 25:00:00 +0000",
+            ),
+        ];
+        let needles = [
+            "",
+            "jane",
+            "doe, jane",
+            "\"",
+            ",",
+            "bob",
+            "carol",
+            "élodie",
+            "ÉLODIE",
+            "müller",
+            "smith",
+            "\"jj\"",
+            "μαρία",
+            "ΘΕΟΣ",
+            "θεος",
+            "undisclosed",
+            "no subject",
+            "bare@x",
+            "x.example",
+            "alice",
+            "team",
+            "a@x",
+            "only@x",
+            "2024-12-31",
+            "2025-01-01",
+            "2024-01-01",
+            "2023-12-31",
+            "2024-03-05",
+            "2025-02-29",
+            "2025-03-01",
+            "1970",
+            "2026-03-1",
+            "-",
+            "i̇",
+            "istanbul",
+            "@",
+            "<",
+            "unclosed",
+            "u@x",
+        ];
+        let (mut hits, mut misses) = (0, 0);
+        for (subject, from, to, date_display) in rows {
+            let row = mp_protocol::listing::MessageListRow {
+                subject: subject.to_string(),
+                from: from.to_string(),
+                to: to.to_string(),
+                date_display: date_display.to_string(),
+                ..mp_protocol::listing::MessageListRow::default()
+            };
+            let entry = crate::app::entry_from_row(row, "inbox");
+            for text in needles {
+                let needle = mp_core::list_filter::needle(text);
+                let tui = email_matches(&entry, &needle);
+                let daemon =
+                    mp_core::list_filter::row_matches(subject, from, to, date_display, &needle);
+                assert_eq!(
+                    tui, daemon,
+                    "{from:?} / {to:?} / {date_display:?} on {text:?}"
+                );
+                if tui {
+                    hits += 1;
+                } else {
+                    misses += 1;
+                }
+            }
+        }
+        assert!(
+            hits > rows.len() && misses > rows.len(),
+            "{hits} / {misses}"
+        );
+    }
+
     // -----------------------------------------------------------------------
     // narrow_visible (P3: incremental search narrowing)
     // -----------------------------------------------------------------------
