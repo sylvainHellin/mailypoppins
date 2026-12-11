@@ -71,24 +71,7 @@ impl Sandbox {
             fs::create_dir_all(root.path().join(sub)).expect("sandbox subdir");
         }
         let sandbox = Self { root };
-        let config = format!(
-            r#"
-[[accounts]]
-name = "{SMALL}"
-default_from = "small@example.com"
-
-[[accounts]]
-name = "{LARGE}"
-default_from = "large@example.com"
-
-[accounts.imap]
-host = "127.0.0.1"
-port = 9
-username = "large@example.com"
-sync_interval_secs = 0
-"#
-        );
-        fs::write(sandbox.config_dir().join("config.toml"), config).expect("write config.toml");
+        sandbox.write_config(&both_accounts("large@example.com"));
         for account in [SMALL, LARGE] {
             sandbox.ingest(account);
         }
@@ -146,6 +129,10 @@ sync_interval_secs = 0
         self.root.path().join("config")
     }
 
+    fn write_config(&self, text: &str) {
+        fs::write(self.config_dir().join("config.toml"), text).expect("write config.toml");
+    }
+
     fn data_dir(&self) -> PathBuf {
         self.root.path().join("data")
     }
@@ -186,6 +173,36 @@ sync_interval_secs = 0
             .expect("spawn mp daemon run");
         Proc(Some(child))
     }
+}
+
+/// `config.toml` with `small` alone.
+fn small_account() -> String {
+    format!(
+        r#"
+[[accounts]]
+name = "{SMALL}"
+default_from = "small@example.com"
+"#
+    )
+}
+
+/// `config.toml` with `small` and `large`, `large` sending as
+/// `large_from`.
+fn both_accounts(large_from: &str) -> String {
+    format!(
+        r#"{}
+[[accounts]]
+name = "{LARGE}"
+default_from = "{large_from}"
+
+[accounts.imap]
+host = "127.0.0.1"
+port = 9
+username = "large@example.com"
+sync_interval_secs = 0
+"#,
+        small_account()
+    )
 }
 
 /// A spawned `mp daemon run`, killed and reaped on drop.
@@ -824,4 +841,133 @@ async fn mp_calendar_waits_for_an_opening_account() {
             "mp calendar {name} says what it waits for: {stderr}"
         );
     }
+}
+
+/// Wait until `path` exists, failing with `what` after [`DEADLINE`].
+async fn until_exists(path: &Path, what: &str) {
+    let start = Instant::now();
+    while !path.exists() {
+        assert!(start.elapsed() < DEADLINE, "{what} within {DEADLINE:?}");
+        tokio::time::sleep(TICK).await;
+    }
+}
+
+/// Run `config.reload` on a connection of its own, so the test can ask the
+/// daemon what it answers while the reload is starting `large`.
+async fn reload_in_background(sandbox: &Sandbox) -> tokio::task::JoinHandle<Value> {
+    let mut driver = connected(sandbox).await;
+    tokio::spawn(async move {
+        call(&mut driver, "config.reload", json!({}))
+            .await
+            .expect("config.reload")
+    })
+}
+
+/// What a reload's start of `large` must answer while it is held, as the
+/// daemon's own start does: `account.list` and `daemon.status` report the
+/// account `opening`, and a store method is refused with `-32006` instead of
+/// opening the store on the request path.
+async fn assert_reload_start_is_opening(sandbox: &Sandbox, window: &str) {
+    let mut conn = connected(sandbox).await;
+    let listed = call(&mut conn, "account.list", json!({}))
+        .await
+        .expect("account.list");
+    assert_eq!(
+        state_of(&listed["accounts"], LARGE, "state"),
+        Some("opening"),
+        "account.list {window}: {listed}"
+    );
+    let answer = status(&sandbox.socket(), DEADLINE)
+        .await
+        .expect("daemon.status");
+    assert_eq!(
+        state_of(&answer["accounts"], LARGE, "state"),
+        Some("opening"),
+        "daemon.status {window}: {answer}"
+    );
+    let answer = call(&mut conn, "mailbox.list", json!({"account": LARGE})).await;
+    assert_opening("mailbox.list", answer);
+}
+
+/// A reload that adds an account whose store exists starts it as the
+/// daemon's start does: until the account's runtime has opened the store, a
+/// store method is refused with `-32006` `opening` and the account reads
+/// `opening`, rather than the request opening the store itself and running
+/// a second integrity check of the file, or rebuilding it, beside the
+/// runtime's open (PERSO-109).
+#[tokio::test]
+async fn a_reload_that_adds_an_account_refuses_its_store_until_it_is_open() {
+    let sandbox = Sandbox::new();
+    sandbox.write_config(&small_account());
+    let _daemon = sandbox.spawn_daemon();
+    status_until(
+        &sandbox.socket(),
+        "daemon.status answered with small ready",
+        |answer| state_of(&answer["accounts"], SMALL, "state") == Some("ready"),
+    )
+    .await;
+
+    let gate = sandbox.hold_dir().join(format!("{LARGE}.hold"));
+    fs::write(&gate, b"").expect("arm the hold");
+    sandbox.write_config(&both_accounts("large@example.com"));
+    let reload = reload_in_background(&sandbox).await;
+    until_exists(
+        &sandbox.hold_dir().join(format!("{LARGE}.held")),
+        "the reload's start of large reached the open hold",
+    )
+    .await;
+    assert_reload_start_is_opening(&sandbox, "while the reload opens the store").await;
+
+    fs::remove_file(&gate).expect("release the hold");
+    let result = within("config.reload", reload)
+        .await
+        .expect("the reload task");
+    assert_eq!(result["added"], json!([LARGE]), "{result}");
+    let mut conn = connected(&sandbox).await;
+    call(&mut conn, "mailbox.list", json!({"account": LARGE}))
+        .await
+        .expect("mailbox.list answers once the reload opened the store");
+}
+
+/// A reload that changes an account restarts it as the daemon's start does:
+/// until the new start has committed the account's state, `daemon.status`
+/// reports it `opening` and a store method is refused with `-32006`, so a
+/// client that waited for no account to be opening finds the account served
+/// with its seed whole (PERSO-109). The start is held after its runtime is
+/// filed and before it commits.
+#[tokio::test]
+async fn a_reload_that_changes_an_account_refuses_its_store_until_the_start_commits() {
+    let sandbox = Sandbox::new();
+    let _daemon = sandbox.spawn_daemon();
+    status_until(
+        &sandbox.socket(),
+        "daemon.status answered with both accounts ready",
+        |answer| {
+            [SMALL, LARGE]
+                .iter()
+                .all(|name| state_of(&answer["accounts"], name, "state") == Some("ready"))
+        },
+    )
+    .await;
+
+    let gate = sandbox.hold_dir().join(format!("{LARGE}.commit.hold"));
+    fs::write(&gate, b"").expect("arm the commit hold");
+    sandbox.write_config(&both_accounts("large-renamed@example.com"));
+    let reload = reload_in_background(&sandbox).await;
+    until_exists(
+        &sandbox.hold_dir().join(format!("{LARGE}.commit.held")),
+        "the reload's start of large reached the commit hold",
+    )
+    .await;
+    assert_reload_start_is_opening(&sandbox, "while the reload's start has not committed").await;
+
+    fs::remove_file(&gate).expect("release the commit hold");
+    let result = within("config.reload", reload)
+        .await
+        .expect("the reload task");
+    assert_eq!(result["updated"], json!([LARGE]), "{result}");
+    let mut conn = connected(&sandbox).await;
+    call(&mut conn, "mailbox.list", json!({"account": LARGE}))
+        .await
+        .expect("mailbox.list answers once the reload's start committed");
 }
