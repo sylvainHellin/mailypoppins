@@ -537,6 +537,18 @@ impl CanonicalState {
             .map(|view| (view.total, view.unread))
     }
 
+    /// The store keys of the mailboxes the state lists for one account, in
+    /// sidebar order; empty for an account it does not list. What the
+    /// `list.patch` publisher resets when it cannot read the store that
+    /// would name them (D3i).
+    pub fn mailbox_slugs(&self, account: &str) -> Vec<String> {
+        lock(&self.inner)
+            .mailboxes
+            .get(account)
+            .map(|views| views.iter().map(|view| view.seed.slug.clone()).collect())
+            .unwrap_or_default()
+    }
+
     /// The `(queued, failed)` outbox counts the state holds for one account,
     /// `None` for an account it does not list: what a publisher compares the
     /// store's counts against, as [`CanonicalState::mailbox_counts`] is for

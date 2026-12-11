@@ -643,22 +643,24 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
                             "[list.patch] could not open the store of {}: {e:#}",
                             job.account
                         );
+                        for patch in &unread_resets(&canonical, &jobs) {
+                            publish(&canonical, patch);
+                        }
                         continue;
                     }
                 };
                 // The action has committed, and a client that misses a patch
                 // still hears the old events; the flat patches do not wait on
                 // the conversations, nor fail with them.
-                match read_jobs(&store, &jobs) {
-                    Ok(patches) => {
-                        for patch in &patches {
-                            publish(&canonical, patch);
-                        }
-                    }
-                    Err(e) => log::warn!(
+                let patches = read_jobs(&store, &jobs).unwrap_or_else(|e| {
+                    log::warn!(
                         "[list.patch] could not read the patches of {}: {e:#}",
                         job.account
-                    ),
+                    );
+                    unread_resets(&canonical, &jobs)
+                });
+                for patch in &patches {
+                    publish(&canonical, patch);
                 }
                 match read_conversations(&store, &jobs) {
                     Ok(patches) => {
@@ -678,6 +680,58 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
             }
         }
     }
+}
+
+/// The patches of a batch whose store the publisher could not open or read
+/// (D3i): a `reset` of each mailbox its jobs name, in the order they first
+/// name it as [`read_jobs`] orders them (the rows' mailboxes, a move's
+/// destination, the mailboxes a job resets), and of every mailbox the state
+/// lists for the account for a rollback that names none
+/// ([`JobKind::ResetAll`]). A re-thread changes no flat row. Each carries the
+/// total the state last told the clients, since the store that counts it is
+/// out of reach; a client reads its windows of a mailbox again on a `reset`
+/// before it compares a total.
+fn unread_resets(canonical: &CanonicalState, jobs: &[Job]) -> Vec<ListPatch> {
+    fn name(mailboxes: &mut Vec<String>, mailbox: &str) {
+        if !mailboxes.iter().any(|held| held == mailbox) {
+            mailboxes.push(mailbox.to_string());
+        }
+    }
+    let Some(first) = jobs.first() else {
+        return Vec::new();
+    };
+    let account = first.account.as_str();
+    let mut mailboxes: Vec<String> = Vec::new();
+    for job in jobs.iter().filter(|job| job.kind != JobKind::Rethread) {
+        for row in &job.rows {
+            name(&mut mailboxes, &row.mailbox);
+        }
+        match &job.kind {
+            JobKind::Move { destination } => name(&mut mailboxes, destination),
+            JobKind::Reset { mailboxes: reset } => {
+                for mailbox in reset {
+                    name(&mut mailboxes, mailbox);
+                }
+            }
+            JobKind::ResetAll => {
+                for mailbox in canonical.mailbox_slugs(account) {
+                    name(&mut mailboxes, &mailbox);
+                }
+            }
+            _ => {}
+        }
+    }
+    mailboxes
+        .into_iter()
+        .map(|mailbox| ListPatch {
+            account: account.to_string(),
+            total: canonical
+                .mailbox_counts(account, &mailbox)
+                .map_or(0, |(total, _)| total),
+            mailbox,
+            ops: vec![ListPatchOp::Reset],
+        })
+        .collect()
 }
 
 /// The listed row of `dated`, whose mailbox holds another copy when `twin`.
@@ -1645,6 +1699,95 @@ pub(crate) mod tests {
                 ("sent", 1, vec![("reset", 0)]),
                 ("inbox", 1, vec![("insert", new_inbox)]),
             ]
+        );
+    }
+
+    /// D3i: a batch whose store the publisher cannot open still publishes,
+    /// a `reset` of each mailbox its jobs name (a move's destination among
+    /// them, a re-thread's mailbox not, since it changes no flat row), and
+    /// for a rollback that names none, of every mailbox the account lists:
+    /// a client trusting `list.patch.complete` reads again instead of
+    /// keeping the list the batch changed. Each carries the total the state
+    /// last told the clients, and the change still ends.
+    #[test]
+    fn list_patch_a_batch_on_a_store_it_cannot_open_resets_its_mailboxes() {
+        use super::super::state::{AccountSeed, ConnectionId, InstanceId, MailboxSeed};
+        let dir = tempfile::TempDir::new().unwrap();
+        // A store under a regular file: no open, nor a rebuild, can reach it.
+        let blocker = dir.path().join("accounts");
+        std::fs::write(&blocker, b"a file where the account directory goes").unwrap();
+        let unreadable = blocker.join("store.sqlite3");
+        assert!(crate::store::pool::read_store(&unreadable).is_err());
+        let seed = |slug: &str| MailboxSeed {
+            role: slug.to_string(),
+            slug: slug.to_string(),
+            label: slug.to_string(),
+            server: Some(slug.to_string()),
+            policy: Default::default(),
+        };
+        let state = Arc::new(CanonicalState::new(
+            InstanceId::new("list-patch"),
+            vec![AccountSeed {
+                name: "a".to_string(),
+                mailboxes: vec![seed("inbox"), seed("archive"), seed("sent")],
+            }],
+        ));
+        let conn = ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        let job = |kind: JobKind, mailbox: &str| Job {
+            store: unreadable.clone(),
+            account: "a".to_string(),
+            kind,
+            rows: vec![Touched {
+                id: 7,
+                message_id: "<m7@x>".to_string(),
+                mailbox: mailbox.to_string(),
+                ord: None,
+                thread: None,
+            }],
+            notes: dir.path().join("notes.md"),
+        };
+
+        let batch = vec![
+            job(JobKind::Update, "sent"),
+            job(JobKind::Rethread, "junk"),
+            job(
+                JobKind::Move {
+                    destination: "archive".to_string(),
+                },
+                "inbox",
+            ),
+        ];
+        enqueue_batch(&state, batch, begin(&state, "a"));
+        flush(&state, "a");
+        assert_eq!(
+            summary(&patches_in(&mut queue)),
+            vec![
+                ("sent", 0, vec![("reset", 0)]),
+                ("inbox", 0, vec![("reset", 0)]),
+                ("archive", 0, vec![("reset", 0)]),
+            ]
+        );
+
+        let rollback = Job {
+            kind: JobKind::ResetAll,
+            rows: Vec::new(),
+            ..job(JobKind::Update, "inbox")
+        };
+        enqueue(&state, rollback, begin(&state, "a"));
+        flush(&state, "a");
+        assert_eq!(
+            summary(&patches_in(&mut queue)),
+            vec![
+                ("inbox", 0, vec![("reset", 0)]),
+                ("archive", 0, vec![("reset", 0)]),
+                ("sent", 0, vec![("reset", 0)]),
+            ]
+        );
+        assert!(
+            !Mark::before(&state, "a").unsettled(),
+            "the changes are done once their resets are out"
         );
     }
 
