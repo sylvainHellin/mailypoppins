@@ -150,19 +150,6 @@ pub struct Touched {
     pub thread: Option<String>,
 }
 
-impl Touched {
-    /// A row an ingest moved into another conversation.
-    pub fn rethreaded(row: &crate::ingest::Rethreaded) -> Touched {
-        Touched {
-            id: row.id,
-            message_id: row.message_id.clone(),
-            mailbox: row.mailbox.clone(),
-            ord: None,
-            thread: Some(row.from.clone()),
-        }
-    }
-}
-
 /// The rows one user action changed, handed to the account's publisher once
 /// the change committed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +174,9 @@ pub struct Publishers {
     workers: Mutex<HashMap<String, Worker>>,
     /// Each account's count of changes begun and of changes published.
     changes: Mutex<HashMap<String, Arc<Changes>>>,
+    /// The daemon's listener of the listed changes written outside a sync
+    /// pass ([`listen`]), held here so it lives as long as the state.
+    listener: std::sync::OnceLock<Arc<crate::sync::listeners::Listener>>,
 }
 
 /// How many changes of one account were begun ([`begin`]) and how many of
@@ -421,6 +411,47 @@ pub fn enqueue_listed(
     enqueue_batch(canonical, jobs, change);
 }
 
+/// Publish the listed changes committed by a write outside a sync pass in
+/// any account store under the data directory `root`
+/// (`<root>/accounts/<account>/store.sqlite3`): the Sent copy a send files and
+/// the answered or forwarded flag it sets on the source, which the send path
+/// records through [`crate::sync::listeners::record`] on the store it opened
+/// itself (D3i). Installed once, when the daemon state is built; the listener
+/// lives as long as `canonical` and holds it weakly.
+pub fn listen(canonical: &Arc<CanonicalState>, root: &std::path::Path) {
+    let state = Arc::downgrade(canonical);
+    let notes = root.join(super::notes::NOTES_FILE);
+    let listener: Arc<crate::sync::listeners::Listener> =
+        Arc::new(move |store: &std::path::Path, changes| {
+            let Some(canonical) = state.upgrade() else {
+                return;
+            };
+            let Some(account) = account_of_store(store) else {
+                return;
+            };
+            let change = begin(&canonical, &account);
+            let jobs = listed_jobs(store.to_path_buf(), notes.clone(), &account, changes);
+            enqueue_batch(&canonical, jobs, change);
+        });
+    if canonical
+        .list_patches()
+        .listener
+        .set(Arc::clone(&listener))
+        .is_ok()
+    {
+        crate::sync::listeners::listen(root, &listener);
+    }
+}
+
+/// The account whose store lies at `store`: the name of the account
+/// directory `<root>/accounts/<account>/` that holds it.
+fn account_of_store(store: &std::path::Path) -> Option<String> {
+    let dir = store.parent()?;
+    (dir.parent()?.file_name()? == "accounts")
+        .then(|| dir.file_name()?.to_str().map(str::to_string))
+        .flatten()
+}
+
 /// Hand `account`'s publisher a `reset` of every mailbox of the account, once
 /// a drain or a settle rolled back ops the server refused: the undo restores
 /// rows the optimistic write had already patched away, in mailboxes the
@@ -533,50 +564,15 @@ impl Job {
         mailbox: &str,
         outcome: &crate::ingest::IngestOutcome,
     ) -> Vec<Job> {
-        let job = |kind: JobKind, rows: Vec<Touched>| Job {
-            store: store.clone(),
-            account: account.to_string(),
-            kind,
-            rows,
-            notes: super::notes::path(),
-        };
-        let own = Touched {
-            id: outcome.row_id,
-            message_id: outcome.message_id.clone(),
-            mailbox: mailbox.to_string(),
-            ord: None,
-            thread: None,
-        };
-        let unbound = outcome
-            .unbound
-            .iter()
-            .map(|(id, message_id)| Touched {
-                id: *id,
-                message_id: message_id.clone(),
-                mailbox: mailbox.to_string(),
-                ord: None,
-                thread: None,
-            })
-            .collect();
-        vec![
-            job(JobKind::Update, unbound),
-            job(
-                if outcome.inserted {
-                    JobKind::Insert
-                } else {
-                    JobKind::Update
-                },
-                if outcome.listed_changed {
-                    vec![own]
-                } else {
-                    Vec::new()
-                },
-            ),
-            job(
-                JobKind::Rethread,
-                outcome.rethreaded.iter().map(Touched::rethreaded).collect(),
-            ),
-        ]
+        listed_jobs(
+            store,
+            super::notes::path(),
+            account,
+            crate::sync::ListedChanges {
+                rows: outcome.listed(mailbox),
+                resets: Vec::new(),
+            },
+        )
     }
 
     /// Whether the job names no row and no mailbox to reset.

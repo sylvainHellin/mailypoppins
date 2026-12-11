@@ -740,27 +740,24 @@ pub fn apply_post_send_flag(
     let tx = store
         .immediate_transaction()
         .context("opening the post-send flag transaction")?;
-    let ids: Vec<i64> = {
+    // Each copy with what its flat row is keyed by and its flags.
+    let copies: Vec<(i64, String, String, Option<String>)> = {
         let mut stmt = tx.prepare(
-            "SELECT id FROM messages
+            "SELECT id, mailbox, message_id, flags FROM messages
                  WHERE +account = ?1 AND message_id IN (?2, '<' || ?2 || '>')",
         )?;
         let key = crate::selector::message_key(message_id);
-        let rows = stmt.query_map(rusqlite::params![account, key], |row| row.get(0))?;
-        rows.collect::<rusqlite::Result<Vec<i64>>>()
+        let rows = stmt.query_map(rusqlite::params![account, key], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("listing the local copies of a sent message's source")?
     };
-    if ids.is_empty() {
+    if copies.is_empty() {
         return Ok(PostSendFlag::default());
     }
-    for id in &ids {
-        let current: Option<String> = tx
-            .query_row("SELECT flags FROM messages WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
-            .optional()
-            .context("reading a message's flags")?
-            .flatten();
+    let mut listed = crate::sync::ListedChanges::default();
+    for (id, mailbox, stored_id, current) in &copies {
         let old = crate::types::MessageFlags::parse(current.as_deref().unwrap_or_default());
         let new = if answered {
             crate::types::MessageFlags {
@@ -778,6 +775,15 @@ pub fn apply_post_send_flag(
             rusqlite::params![id, new.to_flag_string()],
         )
         .context("writing the post-send flag")?;
+        if new != old {
+            listed.rows.push(crate::sync::Listed {
+                id: *id,
+                message_id: stored_id.clone(),
+                mailbox: mailbox.clone(),
+                change: crate::sync::ListedChange::Updated,
+                thread: None,
+            });
+        }
     }
     let op_id = if server_mailboxes.is_empty() {
         None
@@ -785,7 +791,7 @@ pub fn apply_post_send_flag(
         Some(enqueue(
             &tx,
             account,
-            ids.first().copied(),
+            copies.first().map(|(id, ..)| *id),
             &ServerOp::SetAnswered {
                 message_id: message_id.to_string(),
                 mailboxes: server_mailboxes.to_vec(),
@@ -797,11 +803,13 @@ pub fn apply_post_send_flag(
     };
     tx.commit()
         .context("committing the post-send flag and its op")?;
+    // The source's flat rows show the flag: the daemon publishes them (D3i).
+    crate::sync::listeners::record(store.path(), listed);
     if let Some(op_id) = op_id {
         info!("[pending_ops] queued a set_answered for {message_id} as op {op_id}");
     }
     Ok(PostSendFlag {
-        rows: ids.len(),
+        rows: copies.len(),
         op_id,
     })
 }

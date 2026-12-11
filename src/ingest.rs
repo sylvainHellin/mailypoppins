@@ -166,6 +166,41 @@ pub struct IngestOutcome {
     pub unbound: Option<(i64, String)>,
 }
 
+impl IngestOutcome {
+    /// The listed changes of this ingest into `mailbox`, in commit order: the
+    /// row a squatting UID left, the message's own row when it is new or a
+    /// listed column changed, and the stored rows it moved into its thread.
+    pub fn listed(&self, mailbox: &str) -> Vec<crate::sync::Listed> {
+        use crate::sync::{Listed, ListedChange};
+        let unbound = self.unbound.iter().map(|(id, message_id)| Listed {
+            id: *id,
+            message_id: message_id.clone(),
+            mailbox: mailbox.to_string(),
+            change: ListedChange::Updated,
+            thread: None,
+        });
+        let own = self.listed_changed.then(|| Listed {
+            id: self.row_id,
+            message_id: self.message_id.clone(),
+            mailbox: mailbox.to_string(),
+            change: if self.inserted {
+                ListedChange::Inserted
+            } else {
+                ListedChange::Updated
+            },
+            thread: None,
+        });
+        let rethreaded = self.rethreaded.iter().map(|moved| Listed {
+            id: moved.id,
+            message_id: moved.message_id.clone(),
+            mailbox: moved.mailbox.clone(),
+            change: ListedChange::Rethreaded,
+            thread: Some(moved.from.clone()),
+        });
+        unbound.chain(own).chain(rethreaded).collect()
+    }
+}
+
 /// A stored row an ingest moved into another conversation, as the
 /// `conversation.patch` of the change names it.
 #[derive(Debug, Clone, PartialEq, Eq)]

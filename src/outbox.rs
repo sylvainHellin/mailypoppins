@@ -2874,9 +2874,23 @@ pub fn ingest_sent_copy(
             raw: Some(raw),
         },
     )?;
+    record_listed(store, mailbox_role, &outcome);
     Ok(outcome.inserted.then(|| {
         crate::sync::FreshObservation::of(&crate::types::MailboxRole::from(mailbox_role), &email)
     }))
+}
+
+/// Record the listed changes the committed ingest of a Sent copy into
+/// `mailbox` made, for the daemon's `list.patch`, as a sync pass records its
+/// own ingests (D3i).
+fn record_listed(store: &Store, mailbox: &str, outcome: &crate::ingest::IngestOutcome) {
+    crate::sync::listeners::record(
+        store.path(),
+        crate::sync::ListedChanges {
+            rows: outcome.listed(mailbox),
+            resets: Vec::new(),
+        },
+    );
 }
 
 #[cfg(test)]

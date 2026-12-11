@@ -2441,29 +2441,36 @@ mod tests {
 
     /// D3e: `message.fetch` publishes the row it lands to its mailbox as an
     /// `insert`, with the mailbox's total, and a fetch that rewrites the row
-    /// the store held publishes an `update`.
+    /// the store held publishes an `update`; one that rewrites it unchanged
+    /// publishes nothing (D3i).
     #[test]
     fn a_fetch_publishes_the_row_it_lands() {
         let _data = crate::config::test_env::TestDataDir::new();
         let state = patch_state("acct");
         let mut queue = state.subscribe(ConnectionId(1));
         state.bootstrap(ConnectionId(1));
-        let fetch = || {
-            ingest("acct", "inbox", 7, &email("<f@x>"), None, None, &state)
+        let fetch = |seen: bool| {
+            let fetched = FetchedEmail {
+                flags: crate::types::MessageFlags::default().with_seen(seen),
+                ..email("<f@x>")
+            };
+            ingest("acct", "inbox", 7, &fetched, None, None, &state)
                 .unwrap()
                 .0
         };
 
-        let row = fetch();
+        let row = fetch(false);
         assert_eq!(
             patches_of(&state, "acct", &mut queue),
             vec![("inbox".to_string(), 1, vec![("insert", row)])]
         );
-        assert_eq!(fetch(), row, "the same row");
+        assert_eq!(fetch(true), row, "the same row");
         assert_eq!(
             patches_of(&state, "acct", &mut queue),
             vec![("inbox".to_string(), 1, vec![("update", row)])]
         );
+        assert_eq!(fetch(true), row, "the same row");
+        assert_eq!(patches_of(&state, "acct", &mut queue), Vec::new());
     }
 
     /// D3e: a refused delete's restore publishes the row it puts back as an
@@ -2554,15 +2561,17 @@ mod tests {
         state.bootstrap(ConnectionId(1));
         let mut held = fresh_conversations();
 
-        let steps: [(&str, i64, &str, Option<&str>); 4] = [
-            ("archive", 1, "<a@x>", None),
-            ("inbox", 2, "<c@x>", Some("<p@x>")),
+        // Each fetch, and whether it alters a conversation.
+        let steps: [(&str, i64, &str, Option<&str>, bool); 4] = [
+            ("archive", 1, "<a@x>", None, true),
+            ("inbox", 2, "<c@x>", Some("<p@x>"), true),
             // The parent of the orphan, itself a reply into the first thread:
             // the orphan's thread merges into it.
-            ("Later", 3, "<p@x>", Some("<a@x>")),
-            ("inbox", 2, "<c@x>", Some("<p@x>")),
+            ("Later", 3, "<p@x>", Some("<a@x>"), true),
+            // The orphan again, unchanged: nothing to publish (D3i).
+            ("inbox", 2, "<c@x>", Some("<p@x>"), false),
         ];
-        for (step, (mailbox, uid, mid, references)) in steps.into_iter().enumerate() {
+        for (step, (mailbox, uid, mid, references, alters)) in steps.into_iter().enumerate() {
             let threading = references.map(hints);
             ingest(
                 "acct",
@@ -2575,8 +2584,9 @@ mod tests {
             )
             .unwrap();
             let published = apply_conversation_patches(&state, &mut queue, &mut held);
-            assert!(
+            assert_eq!(
                 published.iter().any(|m| m == mailbox),
+                alters,
                 "step {step}: {published:?}"
             );
             assert_eq!(held, fresh_conversations(), "step {step}");

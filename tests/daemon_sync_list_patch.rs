@@ -331,6 +331,71 @@ async fn a_guarded_pass_publishes_its_rows_and_its_rolled_back_mutations() {
     );
 }
 
+/// D3i: a reply the daemon sends files its copy in Sent and marks the message
+/// it answers: a watcher hears the copy as an `insert` into `sent` and the
+/// source as an `update` of its row in `inbox`, now answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sent_reply_publishes_its_sent_copy_and_the_answered_source() {
+    let wire = synced().await;
+    let mut watcher = watcher(wire.root()).await;
+    let selector = wire.draft("a11ce00000000001", "ada@example.org", "Re: one", "thanks");
+    let path = wire.drafts_dir().join("a11ce00000000001.md");
+    let text = std::fs::read_to_string(&path).unwrap().replacen(
+        "id: a11ce00000000001\n",
+        "id: a11ce00000000001\nin_reply_to: \"<one@example.org>\"\n",
+        1,
+    );
+    std::fs::write(&path, text).unwrap();
+    let sender = Arc::clone(&wire);
+    let out = tokio::task::spawn_blocking(move || sender.mp(&["send", selector.as_str(), "-y"]))
+        .await
+        .unwrap();
+    assert_ok(&out, "mp send");
+
+    let start = Instant::now();
+    let mut events = Vec::new();
+    let (copy, source) = loop {
+        events.extend(heard(&mut watcher, QUIET).await);
+        let copy: Vec<Value> = patches(&events, "sent")
+            .into_iter()
+            .flat_map(|(_, patch)| patch["ops"].as_array().unwrap().clone())
+            .filter(|op| op["op"] == "insert" && op["row"]["subject"] == "Re: one")
+            .collect();
+        let source: Vec<Value> = patches(&events, "inbox")
+            .into_iter()
+            .flat_map(|(_, patch)| patch["ops"].as_array().unwrap().clone())
+            .filter(|op| op["op"] == "update" && op["row"]["subject"] == "one")
+            .collect();
+        if (!copy.is_empty() && !source.is_empty()) || start.elapsed() > DEADLINE {
+            break (copy, source);
+        }
+    };
+    assert_eq!(copy.len(), 1, "the Sent copy: {:?}", shown(&events));
+    assert_eq!(
+        copy[0]["row"],
+        read_whole(&mut watcher, "sent").await.rows[0],
+        "the copy as a read answers it"
+    );
+    assert!(
+        source
+            .iter()
+            .any(|op| op["row"]["flags"]["answered"] == true),
+        "the answered source: {:?}",
+        shown(&events)
+    );
+    let inbox = read_whole(&mut watcher, "inbox").await;
+    let one = inbox
+        .rows
+        .iter()
+        .find(|row| row["subject"] == "one")
+        .unwrap();
+    assert_eq!(
+        &source.last().unwrap()["row"],
+        one,
+        "the source as a read answers it"
+    );
+}
+
 /// The daemon's own first sync of an account that has no store: its rows
 /// reach a watcher bootstrapped while the pass waited on its login, as
 /// `insert`s at the inbox's total.

@@ -1064,36 +1064,8 @@ async fn run_pass<B: SyncBackend>(
                             if outcome.uid_rebound {
                                 result.uid_rebound += 1;
                             }
-                            if let Some((id, message_id)) = &outcome.unbound {
-                                result.fresh_observations.push_listed(super::Listed {
-                                    id: *id,
-                                    message_id: message_id.clone(),
-                                    mailbox: target.role.as_str().to_string(),
-                                    change: super::ListedChange::Updated,
-                                    thread: None,
-                                });
-                            }
-                            if outcome.listed_changed {
-                                result.fresh_observations.push_listed(super::Listed {
-                                    id: outcome.row_id,
-                                    message_id: outcome.message_id.clone(),
-                                    mailbox: target.role.as_str().to_string(),
-                                    change: if outcome.inserted {
-                                        super::ListedChange::Inserted
-                                    } else {
-                                        super::ListedChange::Updated
-                                    },
-                                    thread: None,
-                                });
-                            }
-                            for moved in &outcome.rethreaded {
-                                result.fresh_observations.push_listed(super::Listed {
-                                    id: moved.id,
-                                    message_id: moved.message_id.clone(),
-                                    mailbox: moved.mailbox.clone(),
-                                    change: super::ListedChange::Rethreaded,
-                                    thread: Some(moved.from.clone()),
-                                });
+                            for listed in outcome.listed(target.role.as_str()) {
+                                result.fresh_observations.push_listed(listed);
                             }
                             let announced = was_arrival
                                 || is_new_mail(message.uid, Some(&email.date)) == Some(true);

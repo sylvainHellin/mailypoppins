@@ -395,6 +395,10 @@ impl DaemonState {
             InstanceId::new(meta.instance_id.clone()),
             config_seeds(&configured),
         ));
+        // The Sent copy of a send and the flag it sets on the source are
+        // written by the send path on a store it opened itself; their
+        // `list.patch` comes through this listener (D3i).
+        super::list_patch::listen(&canonical, &crate::config::mailypoppins_data_dir());
         let runtimes = Arc::new(RuntimeTable::default());
         // Rooted at the configured accounts and unconditional: the watcher
         // opens no store and takes no engine lock, so it runs whether or not
