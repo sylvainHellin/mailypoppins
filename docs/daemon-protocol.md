@@ -332,7 +332,7 @@ Drafts are listed here and refused by `message.list`, exactly as the sidebar lis
 `mailbox.list` opens the account's store once and reads every mailbox's `total` and `unread` in one grouped query; the Drafts row's total comes from the draft index instead.
 An unknown account is `account_unknown` and a configured account with no readable store is `account_not_ready`, the same two refusals `message.list` makes.
 
-`mailbox.list` also takes `"messages"?: {"limit": u32|null}` and, read only beside it, `"mailbox"?: str|null`: the request `mp list-messages` makes, answering in one round trip what took a `mailbox.list` and then a `message.list` per mailbox.
+`mailbox.list` also takes `"messages"?: {"limit": u32|null}` and, read only beside it, `"mailbox"?: str|null`: the request `mp mail list` makes, answering in one round trip what took a `mailbox.list` and then a `message.list` per mailbox.
 With `messages` the answer is the listings rather than the hierarchy, and the store is not counted:
 
 ```json
@@ -349,7 +349,7 @@ Each listing is `message.list`'s answer for its mailbox under `limit`, without `
 A daemon older than the member ignores it and answers the hierarchy, which a client tells apart by the missing `listings` and completes with a `message.list` per mailbox, so a new client costs an old daemon the requests it always did.
 The combined answer is one frame under the 16 MiB response cap (`mp_protocol::MAX_RESPONSE_BYTES`), and the daemon serialises every listing before it checks the cap.
 An account whose listings together pass the cap therefore fails as a whole: the answer is `frame_too_large` (`-32004`) with `{limit, seen}` on the request's id, and carries no listing.
-`mp list-messages` then asks again the older way, a plain `mailbox.list` and one `message.list` per mailbox, each of which has only its own mailbox to fit.
+`mp mail list` then asks again the older way, a plain `mailbox.list` and one `message.list` per mailbox, each of which has only its own mailbox to fit.
 
 `message.list` takes `{"account": str, "mailbox": str, "limit": u32|null}` and returns:
 
@@ -381,8 +381,8 @@ An account whose listings together pass the cap therefore fails as a whole: the 
 
 The row is `mp_protocol::listing::MessageListRow`, so a client decodes a listing into a typed value instead of indexing a map with string literals; `message.search`'s hits are the same row plus the `mailbox` they were found in.
 
-`mailbox` accepts a role, a slug or a sidebar label, exactly as `mp list-messages --mailbox` does, and the answer echoes the resolved id rather than the spelling that was sent.
-The order is the store's, `date_sort DESC, id DESC`, the same rows `mp list-messages` and the TUI list show.
+`mailbox` accepts a role, a slug or a sidebar label, exactly as `mp mail list --mailbox` does, and the answer echoes the resolved id rather than the spelling that was sent.
+The order is the store's, `date_sort DESC, id DESC`, the same rows `mp mail list` and the TUI list show.
 `message_id` is verbatim as ingest stored it, angle brackets included; `from`, `to`, `subject` and `date_display` travel as `""` when the header was absent, because the shape says `str`.
 `cc`, `reply_to` and `bcc` are `str|null` instead: a client renders each of them only when the message carried one, and a flattened `""` would make an absent Cc indistinguishable from an empty one.
 The two dates are both carried because neither can be derived from the other: `date_sort` is `mp_core::parse::resolve_date`'s UTC sort key, so every stack orders the same way, and `date_display` is the `Date:` header as the store holds it, which is the column a listing prints.
@@ -401,7 +401,7 @@ A note is held by the message's account and `Message-ID`, whatever mailbox holds
 The streamed rows, a conversation's `latest`, `message.search` hits and `draft.list` rows carry it too, a `draft.list` row by its draft id; a conversation row carries the most pressing among its members' notes and a `message.thread` member its own.
 The daemon reads `<data_dir>/notes.json` once per listing for it, and a file that does not read marks no row and logs why rather than refusing the listing.
 
-`total` is how many messages the mailbox holds and ignores `limit`: it is the "In the store: N" of `mp list-messages`.
+`total` is how many messages the mailbox holds and ignores `limit`: it is the "In the store: N" of `mp mail list`.
 An absent `limit` and `limit: null` both mean every message; `limit: 0` means none, since `null` already spells "all" and a number may not mean the opposite of itself.
 An empty mailbox of a ready account is an empty listing, not an error.
 
@@ -410,13 +410,13 @@ The whole answer is one frame, so a mailbox past about 34 000 rows of about 488 
 The daemon serialises the answer before it checks the cap, and answers `frame_too_large` (`-32004`) with `{limit, seen}` on the request's id instead of a listing.
 A client that lists a whole mailbox for a list view calls `message.list_stream` ([The streamed listing](#the-streamed-listing)), which carries the same rows in 1 MiB chunks; `limit: null` stays accepted, with its cap, so an older client keeps working on every mailbox it could already open.
 A client that draws a part of a mailbox at a time calls `message.list_window` ([The windowed listing](#the-windowed-listing)), whose answer holds at most 1 000 rows.
-`mp list-messages`, whose `-n` caps each mailbox, and the `envelope` projection of `mp dump-mailbox` stay on `message.list`.
+`mp mail list`, whose `-n` caps each mailbox, and the `envelope` projection of `mp util dump-mailbox` stay on `message.list`.
 
-`mp list-messages` renders from the wire alone: it opens no store of its own, and a client that never had one prints the same listing.
+`mp mail list` renders from the wire alone: it opens no store of its own, and a client that never had one prints the same listing.
 
 `projection` selects what a listing carries. It is `"list"` by default, which is the shape above; anything other than `"list"` or `"envelope"` is `-32602`.
 
-`projection: "envelope"` takes `{"account": str, "mailbox": str|[str]|null}` and returns the envelope records `mp dump-mailbox --json` prints:
+`projection: "envelope"` takes `{"account": str, "mailbox": str|[str]|null}` and returns the envelope records `mp util dump-mailbox --json` prints:
 
 ```json
 {
@@ -444,7 +444,7 @@ The projection is per account and covers every selected mailbox in one answer, b
 A name that is not one of the account's mailboxes selects nothing rather than failing, exactly as `dump::collect_records` treats an unmatched filter: a filter narrows a dump, it does not assert anything about it.
 A storeless account is `account_not_ready` here as everywhere else, and the *client* turns that into "no records" for the dump, because `collect_records` skips an account it cannot open rather than refusing the run.
 
-`message.get` takes `{"account": str, "id": str}`, `{"account": str, "row_id": i64}` or `{"account": str, "selector": str, "mailbox": str|null}`, plus `body: bool`, and returns the record `mp show --json` prints (`read_cmd::ShownMessage`):
+`message.get` takes `{"account": str, "id": str}`, `{"account": str, "row_id": i64}` or `{"account": str, "selector": str, "mailbox": str|null}`, plus `body: bool`, and returns the record `mp mail show --json` prints (`read_cmd::ShownMessage`):
 
 ```json
 {
@@ -475,10 +475,10 @@ A server-search hit with no row is a fourth address, `hit: {message_id, mailbox}
 A hit the store has caught up with is that row's record; any other is read from the server's copy, downloaded as `message.materialise_eml` downloads it and parsed as a sync parses it, and answers the record a stored row of that mailbox would print, under the selector a fetch would land it as, with the parsed parts in the order `message.materialise_attachment` takes them.
 Nothing is ingested, so the hit stays a hit; its failure is `-32603` with `{account}`.
 The daemon keeps the last few server copies it downloaded for two minutes, by account, mailbox and `Message-ID` (`src/daemon/server_copies.rs`), so a hit's record, each of its parts, its view, its `.eml` and its forward share one download; a configuration swap that removes or changes the account drops its copies.
-`selector` is the grammar `mp show` takes from a user (`<message-id>`, `<mailbox>/<message-id>`, `mp://<account>/<mailbox>/<message-id>`, and either form that names its mailbox followed by `/<uid>` for one of two copies sharing a `Message-ID` there, PERSO-239), resolved daemon-side the way `resolve_received_arg` resolves it, with the optional `mailbox` narrowing it exactly as `mp show --mailbox` does: the resolution needs the store the client no longer has.
+`selector` is the grammar `mp mail show` takes from a user (`<message-id>`, `<mailbox>/<message-id>`, `mp://<account>/<mailbox>/<message-id>`, and either form that names its mailbox followed by `/<uid>` for one of two copies sharing a `Message-ID` there, PERSO-239), resolved daemon-side the way `resolve_received_arg` resolves it, with the optional `mailbox` narrowing it exactly as `mp mail show --mailbox` does: the resolution needs the store the client no longer has.
 Which *account* a selector names stays a client-side decision, because `Selector::parse` needs no store.
-An unknown uid, a malformed id, a mailbox the account does not have and a selector that resolves to nothing are all `-32602`, in the resolution's own words, so a routed `mp show` reports what the pre-daemon one reported.
-A selector whose mailbox is the drafts, by its own mailbox segment or, when it has none, by `mailbox: "drafts"`, is `-32602` with the refusal every received method gives a draft, followed by the commands that read a draft: `mp <selector>` previews it, `mp path <selector>` prints its file and `mp list` lists the drafts (PERSO-316).
+An unknown uid, a malformed id, a mailbox the account does not have and a selector that resolves to nothing are all `-32602`, in the resolution's own words, so a routed `mp mail show` reports what the pre-daemon one reported.
+A selector whose mailbox is the drafts, by its own mailbox segment or, when it has none, by `mailbox: "drafts"`, is `-32602` with the refusal every received method gives a draft, followed by the commands that read a draft: `mp <selector>` previews it, `mp draft path <selector>` prints its file and `mp draft list` lists the drafts (PERSO-316).
 That refusal comes after the account check and before the store check, so an unknown account is still `-32005`, while an account with no store, or one whose store the daemon is still opening, gets the refusal rather than `-32006`: no sync makes a draft readable through `message.get`.
 
 `body` defaults to `true` and its absence is not its nullity: with `body: false` the key is gone from the result, and with the default it is present and `null` when the row has no text body.
@@ -486,9 +486,9 @@ A row whose body blob the retention sweep evicted gets it back first (PERSO-205)
 The server leg does not hold the answer, since the daemon answers a connection's requests one at a time and a reader's other calls would wait behind it: `body` is `null` and `body_pending` carries the sentence a reader shows meanwhile, while a task of the daemon's own asks the server.
 When that fetch is over, stored or failed, the daemon publishes `message.body_fetched` `{account, row_id}`, a lifecycle event, and a client showing the row reads `message.get` again.
 The outcome is remembered for a minute, so that re-read, and any selection of the row in that time, is answered at once without asking the server again.
-`wait_for_body: true` (default `false`) makes the answer wait for the fetch instead, which `mp show` sends because a one-shot command has nothing else to show.
+`wait_for_body: true` (default `false`) makes the answer wait for the fetch instead, which `mp mail show` sends because a one-shot command has nothing else to show.
 When neither source answers, `body` is `null` and `body_unavailable` carries the sentence a reader shows in its place; both keys are absent from every other record.
-`mp show` prints that sentence, or its "no text body" line for a `null` without one, so collapsing the two would make a message with no text indistinguishable from a body that could not be had.
+`mp mail show` prints that sentence, or its "no text body" line for a `null` without one, so collapsing the two would make a message with no text indistinguishable from a body that could not be had.
 `body_limit` (optional, a non-negative integer or `null`, else `-32602`; `null` means no limit) caps the body at that many bytes, for a preview pane that shows a head of it: the TUI's preview asks for 64 KiB, so a cursor move onto a 10 MiB message moves a pane's worth of text.
 The cut is made on the text a reader sees and never splits a character; it ends after the last whole line inside the cap unless that line ends in the first half of it (`mp_core::body::cut_for_preview`).
 A cut body comes with `body_truncated: true`, a key absent from every other record; without `body_limit`, which is every older client and every reader of the whole message, the body is whole.
@@ -517,8 +517,8 @@ Both keys are absent without the flag, for a server-search hit the store does no
 }
 ```
 
-The params mirror `mp search --local`'s flags and the daemon builds the query with `search::from_cli`, so one parser serves every backend and the client sends what the user typed.
-`body_query` is the wire name of the `--body` flag, because `body` is already the "send me the bodies" switch (`--full`) and one key may not mean two things; `body` defaults to `false` here and to `true` in `message.get`, deliberately, since `mp show` always prints a body and `mp search` prints one only under `--full`.
+The params mirror `mp mail search --local`'s flags and the daemon builds the query with `search::from_cli`, so one parser serves every backend and the client sends what the user typed.
+`body_query` is the wire name of the `--body` flag, because `body` is already the "send me the bodies" switch (`--full`) and one key may not mean two things; `body` defaults to `false` here and to `true` in `message.get`, deliberately, since `mp mail show` always prints a body and `mp mail search` prints one only under `--full`.
 Hits come back in `order` (PERSO-273), `mp_protocol::listing::SearchOrder`: `newest` (the default, absent or `null`) and `oldest` by `date_sort`, a row whose `Date:` did not parse last in both, or `relevance`, the bm25 rank and then newest first; the answer echoes the order it applied, and an unknown one is `-32602`.
 The order is the SQL's, so `limit` keeps the first rows of it, and each hit is a `message.list` row, `selector` included, plus the `mailbox` it was found in.
 `mailbox` is resolved as `message.list` resolves it and falls back to the query's own `in:` directive; an unknown one is `-32602`.
@@ -609,7 +609,7 @@ With `settle: true` the order of the four steps is the pre-daemon command's, and
 A settled `message.delete` of a message its server folder no longer holds at all, because another client moved or deleted it since the last sync, succeeds and the row stays deleted; a settled `message.archive` or `message.move` of one fails with `-32603` `Email with Message-ID <id> is no longer in <folder> on server: already moved or deleted elsewhere; the next sync will show where` and the row returns to its mailbox (PERSO-245).
 A folder that still holds copies the op cannot take for the row's is not that case, and the delete fails as before.
 When a refused settled move also undid later ops on the message, its error ends with `; also undid <n> later change(s) on this message, which did not run: op <id> (<kind>), ...` (PERSO-243).
-An account with no credentials therefore refuses with the secret store's own sentence (`-32603` with `{account}`) and leaves the row exactly where it was, which is what preserves the blocking UX `mp archive` and `mp delete` have always had.
+An account with no credentials therefore refuses with the secret store's own sentence (`-32603` with `{account}`) and leaves the row exactly where it was, which is what preserves the blocking UX `mp mail archive` and `mp mail delete` have always had.
 With `settle: false` the daemon commits the row change and the owed server op in one transaction and answers (#0039), and resolves no credential at all: an interactive client has never waited for a server on a keystroke, and one that had to resolve credentials could not mutate an account whose password is not in the keyring yet.
 The answer does not wait for the op, but the daemon does not leave it for a tick either: the account's runtime drains the outbox and the mutation queue once the account's `settle: false` calls have been quiet for 1.5 s, one drain for a whole burst, and a tick that comes first drains it instead (#0133).
 An op that drain rolls back is announced as `mutations.rolled_back`, below.
@@ -623,7 +623,7 @@ That refusal is `-32603` with `{account}`: the account is configured and its sto
 Protocol 1 has no credentials code, and adding one would take a changelog entry without moving a user-visible byte.
 The daemon opens the secrets backend at startup once a configuration loaded; a daemon that started with none opens it on first use, as `config.set_password` does.
 
-`moved_to.selector` names the Message-ID as the store holds it, which is the "now" line `mp archive` and `mp move` print.
+`moved_to.selector` names the Message-ID as the store holds it, which is the "now" line `mp mail archive` and `mp mail move` print.
 
 ### The attachment listing
 
@@ -636,7 +636,7 @@ It is how a client learns what to materialise: it lists the parts, shows them, a
 The types are `mp_protocol::attachment::{MessageAttachments, MessageAttachment}`, and the fixtures `message.attachments.{request,response}.json`.
 
 **The list is in reading order**: the real attachments, then the images the HTML body shows by `cid:` URL (`inline: true`, PERSO-165), each group in the message's stored order.
-That is the order `mp show`, the TUI picker and the desktop list show, so a client renders the answer as it comes rather than sorting it again.
+That is the order `mp mail show`, the TUI picker and the desktop list show, so a client renders the answer as it comes rather than sorting it again.
 `part` is the index in stored order, which is why it travels on every entry instead of being the entry's position: an inline logo stored first is the last entry and still `part: 0`.
 `size` is the part's length in bytes, which is the `bytes` its handle reports, and `name` the file name the sender gave it, sanitised only when the handle turns it into a path.
 
@@ -646,7 +646,7 @@ A hit the store holds is that row's listing; any other is read from the server's
 A message with no attachment is an empty list rather than a refusal, because saying "no attachments" is the client's.
 
 A *query*: it writes nothing, mints no handle and moves no revision, and it is `durable`, as every read is.
-It is a method of its own rather than a reason to keep reading `message.get`'s `attachments`, which are part of the record `mp show` prints and stay there in stored order, for a reader displaying the message.
+It is a method of its own rather than a reason to keep reading `message.get`'s `attachments`, which are part of the record `mp mail show` prints and stay there in stored order, for a reader displaying the message.
 
 ### Materialised handles
 
@@ -671,7 +671,7 @@ The store's row id was the other candidate and is a rebuild away from meaning a 
 A client holding a selector cannot build `"<mailbox>/<uid>"` out of a `message.get` record, which carries the mailbox and the `Message-ID` rather than the uid, and re-listing the mailbox to find that uid would be a second query to answer a question the daemon already answers.
 
 **`name` is the sanitised file name**, so a client builds its own destination without parsing the daemon's path.
-The daemon never renames a part: two parts sent under one name come back as two handles carrying that one name, in two directories, and the `_1` rule that turns them into two files belongs where the names become paths, which is the client (`mp save` applies it within one call, so saving the same message twice writes the same two names rather than growing a copy per run).
+The daemon never renames a part: two parts sent under one name come back as two handles carrying that one name, in two directories, and the `_1` rule that turns them into two files belongs where the names become paths, which is the client (`mp attachment save` applies it within one call, so saving the same message twice writes the same two names rather than growing a copy per run).
 There is no `mime` on the wire: the store keeps no content type for a part, and deriving one from the extension is a guess a client can make for itself.
 
 **`part` is a dense zero-based index into the message's user-facing attachment list in stored order**, with the iMIP sidecar excluded, and `message.attachments` hands it out on every entry ([above](#the-attachment-listing)).
@@ -693,7 +693,7 @@ That is #0075's rule, and it moves to the daemon with the bytes.
 `name` is the message's subject slugified, or `message-<row_id>.md` for a message with no subject, so a user reading three open buffers can tell them apart.
 The rendition pins the row's body blob for the life of the handle, exactly as the html rendition pins the `html` blob (`ANO-6`).
 
-**`message.materialise_eml` writes the message's raw RFC 822 bytes**, the file `mp export` copies out and a forward attaches (PERSO-174).
+**`message.materialise_eml` writes the message's raw RFC 822 bytes**, the file `mp mail export` copies out and a forward attaches (PERSO-174).
 The bytes are the row's stored `raw` blob when it has one, which every IMAP ingest writes and the retention sweep never evicts, and the handle pins it.
 A row without one (every Graph row) is answered from the server: Graph's `/me/messages/{id}/$value` export, the id found by the row's `Message-ID`, or an IMAP `BODY.PEEK[]` by `Message-ID` in the row's mailbox; nothing is written back to the store.
 That server leg is why it is a method of its own in the code (`methods::message_eml`) and the one materialiser with an await in it; a failure there is `-32603` with `{account}`, as the other server legs answer.
@@ -704,11 +704,11 @@ All four address a message as `message.get` does: exactly one of `row_id`, `id` 
 `message.materialise_attachment` and `message.materialise_markdown` take `message.get`'s `hit` address too (PERSO-155): a held hit is its row's file, and any other is cut from the server's copy, a part by the `part` `message.attachments` lists for that hit and the view rendered as a stored row's is, read-only, named `message.md` when the subject slugs to nothing; nothing is pinned, since no blob was read.
 `row_id` is documented here because this is the method whose call site holds one, and the other two accept it because the whole family resolves an address through one helper; widening them was additive and free (P5-U10c).
 The TUI holds a `MessageRef`, which is the synthetic row key and nothing else (#0050), and making it spell `"<mailbox>/<uid>"` would make it carry a second identity for every listed row.
-A message with no stored body renders with an empty body rather than refusing, because `render_markdown` degrades the way `mp show` does.
+A message with no stored body renders with an empty body rather than refusing, because `render_markdown` degrades the way `mp mail show` does.
 
 **The file lands at `<data_dir>/runtime/handles/<handle>/<name>`**, one directory per handle at mode 0700, where `<name>` is the sanitised attachment filename or `message.html`.
 One directory per handle is what lets the file keep the sender's own name (`vertrag.pdf`, not a hash) without two handles colliding, and what makes a release a directory removal derivable from the id alone.
-The name is sanitised with the rule `mp save` applies, so a hostile `Content-Disposition` cannot escape the directory.
+The name is sanitised with the rule `mp attachment save` applies, so a hostile `Content-Disposition` cannot escape the directory.
 `bytes` is the length of the file at `path` and not the size of the backing blob: for an attachment the two agree, for a rendition they do not, because the CSP tag is added after the blob is read.
 `handle` is opaque, non-empty and drawn from `[A-Za-z0-9_-]`, because it is also a directory name; a client echoes it and never parses it.
 
@@ -749,7 +749,7 @@ The refresh stripping is a defence in depth, not a guarantee: CSP has no directi
 The daemon builds both answers with one function, and `tests/daemon_html_inline.rs` compares them on a message with a `cid:` image.
 `bytes` is the UTF-8 length of `html`, which is the `bytes` the file path reports for the same row; `row_id` is the row the address resolved to, so a caller that sent a selector learns which row it rendered.
 
-A separate method rather than `message.get { html: true }`, because `message.get` answers the `mp show --json` record and its `body` is the stored plain text a terminal prints; the rendition is another artefact of the message, with its own refusal (no markup is `-32602`) and its own size limit, and folding both into one record would give `message.get` two refusals for one flag.
+A separate method rather than `message.get { html: true }`, because `message.get` answers the `mp mail show --json` record and its `body` is the stored plain text a terminal prints; the rendition is another artefact of the message, with its own refusal (no markup is `-32602`) and its own size limit, and folding both into one record would give `message.get` two refusals for one flag.
 A *query* rather than *client_integration*, because nothing is written, no handle is minted and nothing outlives the call; it is `durable`, like every read, and the blobs it reads are not pinned, since the retention sweep has nothing to pull out from under once the answer is sent.
 The types are `mp_protocol::rendition::{MessageHtmlParams, MessageHtml, InlineHtmlRefusal}`, and `mp_client::queries::message_html` is the typed read.
 
@@ -886,17 +886,17 @@ The result types are `mp_protocol::draft`, beside `mp_protocol::events`: they ar
 `DraftCreated` is `{account, id, selector, path, source, subject}`, whose `source` is `{id, selector}` for a reply or a forward and absent for a draft made from nothing, and whose `subject` is the one the file was written with, read back from it: the builder's `Re:` or `FW:`, a `headers` override, or `""` for a skeleton.
 `DraftListing` is `{account, drafts, skipped, collisions}`, whose rows are `{id, selector, path, status, to, cc, bcc, subject, date, valid, ready, server?}` in the index's order, newest created first and ties by id, where the creation time is the `date:` field, else the file name's `YYYY-MM-DD-HHMM` prefix, else the mtime, so an edit or a status change never moves a draft; `to`, `cc`, `bcc`, `subject` and `date` stay nullable, which is where the row differs from the snapshot's, and `skipped` names a file that will not parse by path because such a file has no id to be named by (#0080).
 `cc` and `date` are the index's own columns and joined the row in P5-U4, for a client that lists drafts beside received mail: such a list prints the Cc line and sorts a draft by its `date:` field, falling back to the `YYYY-MM-DD-…` stem of `path` when the file has none.
-`mp list` reads neither.
+`mp draft list` reads neither.
 `bcc` is the file's `bcc:` field and joined the row in #0131, for a recipients dialog that edits all three recipient fields from the row it lists.
 `DraftValidation` is `{account, reports, skipped?}`, whose reports are `{id, selector, valid, error, warnings}` and whose `skipped` is `draft.list`'s, `[{path, error}]`: a validation of the whole account names each file that will not parse there, since such a file is an invalid draft with no id to report it under, and the CLI prints it as an invalid line and counts it in its exit code (PERSO-298).
 `skipped` is absent when there is none, from a validation of one draft, and from an older daemon, so a client reads a missing member as empty.
 `DraftLocation` is `{account, id, selector, path, status}` and `DraftPreview` is the dry run's record, whose body is cut at 500 characters while `body_truncated` is decided on 500 bytes, unless `full: true` asks for the whole body (the desktop's preview, PERSO-101), and whose `signature` is `null` for the CLI, because the body already carries it (#0099).
 
 **A reply or a forward addresses its source three ways and may override its headers.**
-`source` is `{id}`, `{row_id}` or `{selector, mailbox?}`, exactly one of the three: `id` is the store's `"<mailbox>/<uid>"` key, `row_id` is the `messages.id` a `message.list` row carries, and `selector` is the grammar `mp reply` takes from a user.
+`source` is `{id}`, `{row_id}` or `{selector, mailbox?}`, exactly one of the three: `id` is the store's `"<mailbox>/<uid>"` key, `row_id` is the `messages.id` a `message.list` row carries, and `selector` is the grammar `mp draft reply` takes from a user.
 `row_id` joined them in P5-U6 for the reason P5-U4 added it to `message.get`: a client holding a listed row has that id and nothing else, and re-deriving a `"<mailbox>/<uid>"` for it would make it carry a second identity per row.
 
-**`as_attachment: true` forwards the source as one `.eml` part** (`mp forward --as-attachment`, PERSO-174).
+**`as_attachment: true` forwards the source as one `.eml` part** (`mp draft forward --as-attachment`, PERSO-174).
 The bytes are `message.materialise_eml`'s, so a Graph row is fetched from the server first, and they are written to `<account>/attachments/<message-id>/<date>_<subject>.eml`, where a forward's carried parts already go; the draft lists that one file instead of the original's parts, which are inside it, and the `.eml` extension is what makes the send label the part `message/rfc822`.
 The body is Outlook's, the signature alone, with no quote marker, header block or companion HTML (`mp_core::draft::ATTACHED_FORWARD_BODY`).
 A source whose bytes cannot be had is `-32603` with `{account}` and writes no draft.
@@ -924,9 +924,9 @@ That is not a choice this method makes: a client holding a server-only hit has n
 There is no `headers` override: the compose wizard writes its recipients over a draft built from a *row*, and no flow collects them for a server-only hit.
 
 `headers` is `{to, cc, bcc, subject}`, all four required once it is present and an empty string clearing the field, and it rewrites the built draft's frontmatter in place.
-`draft.create` takes the same `headers` and a `body`, the compose wizard's inline body (#0131): the trimmed text goes above the signature block with one blank line between, and an absent or blank `body` writes the skeleton `mp new` always wrote, so the wizard's draft is written whole in one call instead of rewritten by the client.
+`draft.create` takes the same `headers` and a `body`, the compose wizard's inline body (#0131): the trimmed text goes above the signature block with one blank line between, and an absent or blank `body` writes the skeleton `mp draft new` always wrote, so the wizard's draft is written whole in one call instead of rewritten by the client.
 A `signature` it names, unless `no_signature` drops it, is recorded in the draft's `signature:` frontmatter as well as spliced into the body, so a later header edit preselects it.
-`draft.reply` and `draft.forward` take a `body` too (`mp reply --body-file`, `mp forward --body-file`): the trimmed text goes first in the reply area, where a person types it, one blank line above the signature block, or above the quote marker when there is no signature, and the rest of the draft is byte for byte the one written without it (`mp_core::draft::prepend_body_text`); it goes in before the id is minted and the index refreshed, so the draft a voice snapshot records holds it, and an absent or blank `body` writes the draft as before.
+`draft.reply` and `draft.forward` take a `body` too (`mp draft reply --body-file`, `mp draft forward --body-file`): the trimmed text goes first in the reply area, where a person types it, one blank line above the signature block, or above the quote marker when there is no signature, and the rest of the draft is byte for byte the one written without it (`mp_core::draft::prepend_body_text`); it goes in before the id is minted and the index refreshed, so the draft a voice snapshot records holds it, and an absent or blank `body` writes the draft as before.
 A `body` that is not a string is `-32602` on all three methods.
 It exists for a compose wizard that collects the recipients and the subject *before* the draft is written and keeps them over the ones the builder derived; without it such a client would have to build the draft through the daemon and then rewrite the file behind its back.
 A partial object is `-32602`: which fields the override covers is not a thing to leave ambiguous.
@@ -955,7 +955,7 @@ It is declared in `DRAFT_HTML_METHOD_SPECS`, an array of its own for the reason 
 
 **`draft.path` is the family's resolver.**
 It takes what the user typed (`<id>`, `drafts/<id>`, `mp://<account>/drafts/<id>`) and answers the canonical selector, the canonical path and the current status; which *account* a selector names stays a client-side decision, because `Selector::parse` needs no store.
-The status is there because `mp mark-approved` needs the *previous* one to choose its line, and the approval's own four keys are frozen.
+The status is there because `mp draft approve` needs the *previous* one to choose its line, and the approval's own four keys are frozen.
 
 Every query answers from a fresh scan of the account's drafts directory rather than from the watcher's settled inventory, which is what makes a draft written a millisecond ago addressable: the pre-daemon binary rebuilt the index at the start of every command, and a resolution that waited for a poll plus a debounce would answer "no such draft" for up to a second.
 The scan takes no engine lock and opens no store, exactly as the watcher's lookup did.
@@ -990,7 +990,7 @@ A sent draft is retired into `drafts/.retired/`, out of the scan, so its id reso
 `sent_copy` is the selector of the sent copy the account's store holds, `null` when the store is not ready or holds no copy, and the message then names the `Message-ID` instead when the record has one.
 A draft the draft mirror retired as `drafts/.retired/<stem>.copy-gone.md` (or `.copy-gone-<n>.md`), because its copy left the server's Drafts folder, was sent or discarded from another machine or mail client, which the mirror cannot tell apart.
 With no `status: sent` record of the id, which wins when both exist, every method that resolves a draft id answers it as `-32602` with `{account, id, copy_gone: true}` (PERSO-317).
-Its message says the copy left the Drafts folder and that the draft was sent or discarded elsewhere, and names `mp search -A <account> --mailbox sent --subject=<subject>`, the server search of the account's sent mail, which drops `--subject` when the record has none.
+Its message says the copy left the Drafts folder and that the draft was sent or discarded elsewhere, and names `mp mail search -A <account> --mailbox sent --subject=<subject>`, the server search of the account's sent mail, which drops `--subject` when the record has none.
 The subject shares one word with its flag, so a subject starting with `-` is not read as a flag.
 A copy that comes back is revived into `drafts/` by the mirror and resolves as a live draft again.
 A retired draft that was discarded here rather than sent keeps the plain `{account, id}` miss.
@@ -998,7 +998,7 @@ An invalid draft is not a refusal: `draft.validate` reports it and the exit code
 
 ### The `sync.*` family
 
-Four methods carry the three commands that need a mail server and no search: `sync.quick`, `sync.full` and `sync.watch` here, and `mailbox.list_server` beside `mailbox.list`. A fifth, `message.list_server`, carried `mp fetch` until both were retired on 2026-10-22 as a duplicate of `mp search --mailbox`, which runs on `message.search_server` ([The server search leg](#the-server-search-leg)).
+Four methods carry the three commands that need a mail server and no search: `sync.quick`, `sync.full` and `sync.watch` here, and `mailbox.list_server` beside `mailbox.list`. A fifth, `message.list_server`, carried `mp fetch` until both were retired on 2026-10-22 as a duplicate of `mp mail search --mailbox`, which runs on `message.search_server` ([The server search leg](#the-server-search-leg)).
 
 ```text
 sync.quick          {account, limit?, mailbox?: [str], dry_run?}  -> {operation_id}
@@ -1133,7 +1133,7 @@ A client matches a note against its rows by `account` with `message_id` (against
 An account whose store cannot be read now orphans nothing, since its next sync may bring the message back, and its notes keep the selector of the mailbox they were set in.
 An orphaned note stays until it is cleared, never deleted silently.
 
-A selector is read in the grammar `mp show` takes, its account from its own `mp://<account>/` segment or else from `account`, and one whose mailbox is `drafts` names a draft.
+A selector is read in the grammar `mp mail show` takes, its account from its own `mp://<account>/` segment or else from `account`, and one whose mailbox is `drafts` names a draft.
 `note.set` resolves it against the account's store, or the drafts directory for a draft, so a note is only set on mail the daemon holds, and keeps the mailbox it found the message in as the hint for the selector its answers print.
 At most one note is on a message or a draft, and setting another, through a selector of any of its copies, replaces its preset and text, takes the snapshot again and opens it, keeping its id and its place.
 `note.set` with `id` edits the note with that id, a new-email note included, and opens it again: a field the request leaves out keeps its stored value, so `{id, text}` changes the text and keeps the preset, while a set through a selector replaces both.
@@ -1148,7 +1148,7 @@ A note needs a preset, a text, or both, after an edit by id as after any other s
 `note.done` closes a note in any state with a `result` that is not blank; `note.clear` answers `{removed: 0}` for a note that is not there, and `note.clear_done` removes every done note.
 `note.presets` answers `[notes] presets` of the live configuration, in its order, the seven built-in presets when it names none; a client renders its preset prompt from this answer and keeps no list of its own, and reads it again on `config.changed`.
 
-The batch prompt opens with how to read, carry out and close a note (`mp show`, `mp path` for a draft, `mp notes done`), names `mp reply <selector> --body-file -` for answering an email and `mp forward <selector> --body-file -` for passing one on, so a Reply or Forward preset leaves a draft threaded to the mail, and says never to send or approve.
+The batch prompt opens with how to read, carry out and close a note (`mp mail show`, `mp draft path` for a draft, `mp notes done`), names `mp draft reply <selector> --body-file -` for answering an email and `mp draft forward <selector> --body-file -` for passing one on, so a Reply or Forward preset leaves a draft threaded to the mail, and says never to send or approve.
 It then numbers the notes: a selector, the line `From <sender>, subject "<subject>"` or `Draft to <to>, subject "<subject>"`, a line telling the agent the selector names nothing any more for an orphaned note, `<label>: <instruction>` for a preset, and the user's text.
 A new-email note reads `New email from account <account> (note <id>)` instead of the selector and the headline, followed by the command that writes it, `mp -A <account> new <name> --to <address> --subject "..." --body-file -`.
 The daemon alone renders it (`src/daemon/notes.rs`, pinned by a snapshot test), so every client hands an agent the same text.
@@ -1164,13 +1164,13 @@ After every sync body, and after the drafts reconcile, the account's runtime rea
 No message of a note goes unless the copy the folder keeps of it was read as its version in the same pass or appended by it, a single copy at the file's own version as much as one of several; when no copy of the file's version reads, the file's version is appended again before anything older goes. A note with one message and nothing under it is not read.
 The merge goes note by note on a hybrid logical clock each version carries, `(ms, n)`: a write takes the later of its own time in milliseconds and the clock of the version it changed, and counts `n` up from the version's when that leaves `ms` where it was, else starts it at 0. The later write wins, so two writes in one second follow each other and a machine whose clock runs behind still writes after the version it changed, while two machines' edits made unaware of each other go by their times rather than by how many each made; a tie goes to a tombstone, then to the content's fingerprint. `updated` is the time a client shows. Clearing a note leaves a tombstone in `notes.json` so the clear crosses too, and the tombstone stays in the file and in the folder for good, so a machine away for however long still meets the clear and an edit older than it still loses. Only a tombstone clears a note: a note or tombstone missing from the folder (a message deleted by hand, an append whose answer was lost, a folder deleted and created again) is appended again from the file, never dropped from it.
 A note crosses under its account's name, which must therefore be the same in both machines' `config.toml`, and a note on a draft under the draft's server `Message-ID`, which lands it on the draft carrying that `Message-ID` on the other machine; a draft with no server copy keeps its note on its machine.
-The folder is no mailbox: the catalogue ignores it, `mailbox.list` leaves it out even with `ignored`, `mailbox.list_server` (`mp list-mailboxes`) leaves it out of the server's listing, a search across every folder leaves its messages out, and `message.search_server` refuses it as a named mailbox (`-32602`).
+The folder is no mailbox: the catalogue ignores it, `mailbox.list` leaves it out even with `ignored`, `mailbox.list_server` (`mp mailbox list`) leaves it out of the server's listing, a search across every folder leaves its messages out, and `message.search_server` refuses it as a named mailbox (`-32602`).
 `[accounts.notes] sync = false` turns the sync off for one account.
 Every writer names the one resource `note:list` in its `affected`.
 
 ### The server search leg
 
-Two operations carry every client's server search: the merged search behind the TUI's `ff`, the desktop search bar's server leg and `mp search` without `--local` (`LST-08`, `LST-06`), and the `f` that ingests a server-only hit (`LST-09`).
+Two operations carry every client's server search: the merged search behind the TUI's `ff`, the desktop search bar's server leg and `mp mail search` without `--local` (`LST-08`, `LST-06`), and the `f` that ingests a server-only hit (`LST-09`).
 
 ```text
 message.search_server {account, query, mailboxes?: [str], limit?, order?, exclude_message_ids?: [str],
@@ -1187,7 +1187,7 @@ message.fetch {account, mailbox, message_id} -> {operation_id}
    settles  {account, mailbox, uid, row_id, selector, already_present}
 ```
 
-**The search leg is `message.search_server` and not `message.list_server`**, which was taken when it was named: P4-U10 had registered that name for `mp fetch`'s one-mailbox query over `criteria`. Both were retired on 2026-10-22, since `mp search --mailbox` asks the same question here.
+**The search leg is `message.search_server` and not `message.list_server`**, which was taken when it was named: P4-U10 had registered that name for `mp fetch`'s one-mailbox query over `criteria`. Both were retired on 2026-10-22, since `mp mail search --mailbox` asks the same question here.
 
 **It is an operation with streamed hits**, because the overlay fills in as the mailboxes answer.
 One `state.event` of kind `message.server_hit` per hit, payload `mp_protocol::listing::ServerSearchHitEvent` `{operation_id, seq, hit}`, where the id is on the payload because a fast retype leaves two searches in flight and a client has to tell their hits apart, and `seq` numbers the hit in its search's stream from 0.
@@ -1195,7 +1195,7 @@ A hit is `mp_protocol::listing::ServerSearchHit`: the envelope the overlay rende
 A server-only hit carries no row and says so with `null` rather than with an empty string, because "not in the store" is the fact every row-dependent key of the overlay branches on.
 
 **`query` is the grammar a user types**, not an engine enum: the overlay holds a parsed `search::Query` and renders it back with `search::to_query_string`, so one parser serves every backend, which is `LST-06`'s whole point.
-The field filters are `message.search`'s, under the same names (`body_query` for `--body`), so `mp search`'s flags travel as they do for `--local` and build the same query with `search::from_cli`.
+The field filters are `message.search`'s, under the same names (`body_query` for `--body`), so `mp mail search`'s flags travel as they do for `--local` and build the same query with `search::from_cli`.
 `mailboxes` is the mailboxes the caller asked for; absent, the query's own `in:` names the one mailbox, and without that an IMAP search runs in every folder the account syncs (#0141), leaving the counts-only trash, junk and label folders to a search that names them; every client asks for a whole-account search this way.
 A Graph search that names neither runs across every folder in one `/me/messages` query, so mail in a folder the account does not configure (an Archive subfolder) matches too, and each hit is listed under the label of the configured mailbox its `parentFolderId` is, else under that folder's display name, both resolved in one `/$batch` per search.
 A configured mailbox is named by its sidebar label **or** by its server name, which is one spelling more than `message.list` accepts: the overlay holds a target of `(label, server_name)` and the search grammar's own `in:` directive is matched against both, so the wire takes whichever the caller has in hand rather than making it re-derive the other.
@@ -1213,7 +1213,7 @@ A mail server gives no relevance score, so `relevance` runs newest first, and th
 The hits stream as each mailbox's survivors land, in no useful order; the settle's `hit_order` lists every streamed `seq` in `order` by `date_sort`, an unparsable date last and equal dates in stream order, and every client lays its hits out by it (`ServerSearchSettled::arrange`) rather than sorting them itself.
 A client that shows a local pass's hits above the server's merges the two runs by `date_sort` under `newest` and `oldest` when both passes echoed that order, with the same comparator (`SearchOrder::by_date_sort`) and a tie to the local hit (`ServerSearchSettled::arrange_after`), since a server-only hit is usually mail the account has not synced yet and so the newest; under relevance the server's hits follow the local pass's.
 `truncated` is true when a mailbox matched more than `limit` or the merge dropped stubs, and `capped` when Graph's 1000-result `$search` cap stopped a mailbox short of `limit`, which no larger limit gets past.
-A client says so under its hits: `mp search` prints "More results than the N shown: raise -n to see them." (or the cap sentence), and the TUI footer and the desktop status bar end with the same sentence and a narrower search as the remedy, since neither takes a limit.
+A client says so under its hits: `mp mail search` prints "More results than the N shown: raise -n to see them." (or the cap sentence), and the TUI footer and the desktop status bar end with the same sentence and a narrower search as the remedy, since neither takes a limit.
 
 **Deduplication is by `Message-ID` and it is the daemon's.**
 The local pass has already run when the server leg starts, so the client sends the Message-IDs it is showing as `exclude_message_ids` and the daemon drops a hit that matches one, counting it in `deduplicated`.
@@ -1221,23 +1221,23 @@ The exclusions, the dedup across mailboxes and the attachment post-filter below 
 A hit that resolves to a local row is not dropped: it arrives with its `row_id` and `selector` filled in, because it is a row the overlay can act on.
 
 **A mailbox that fails does not fail the search.**
-Four folders of answers are worth having when the fifth is refused, so `unreachable` lists the refused ones and the operation still `succeeded`; `mp search` prints one `Search in <mailbox> failed: <error>` line per entry on stderr after its results.
+Four folders of answers are worth having when the fifth is refused, so `unreachable` lists the refused ones and the operation still `succeeded`; `mp mail search` prints one `Search in <mailbox> failed: <error>` line per entry on stderr after its results.
 A mailbox whose second pass fell short is an entry too, `N of M hits could not be downloaded (<count> <why>, ...)`, beside the hits that did land: a hit expunged or moved between the passes, or one Graph still throttled after three requests paced by its `Retry-After`, is reported rather than dropped.
 What does fail the operation is a credential that cannot be resolved, which happens once, before any mailbox is selected.
 It also fails when every mailbox refused, its search or its download, no hit landed and the store stood in for none (PERSO-214): there is no answer to give, and settling with zero hits read as "No results found".
-The error names the mailboxes and the reason once when they share it (`The server search failed in every mailbox (Inbox, Sent): <error>`), else each mailbox with its own; `mp search` exits 1 with it, and the TUI and the desktop show it as a failed search.
+The error names the mailboxes and the reason once when they share it (`The server search failed in every mailbox (Inbox, Sent): <error>`), else each mailbox with its own; `mp mail search` exits 1 with it, and the TUI and the desktop show it as a failed search.
 An account that configures no server at all is `-32006` with `{account, state: "local_only"}` at the call, the same refusal a sync of it makes.
 
 **The settle says which terms the store answered.**
 A plain IMAP server has no search key for `has:attachment`, so the daemon searches without it and keeps the hits the local store marks as carrying an attachment; a message the account has not synced, or one without a `Message-ID`, cannot be among them.
-The settle then carries `coverage: "local"` and `local_terms: ["has:attachment"]`, and `coverage: "server"` with `local_terms: []` when the server answered every term, as on Gmail and Graph; the two fields mean what `mp search --json`'s do.
-A client puts the caveat `mp search` prints, `local store only: has:attachment`, after its count, so an empty or short answer does not read as "no such mail"; `mp search` also keeps its stderr warning and its `--json` `coverage` and `local_terms`, all read off this settle.
+The settle then carries `coverage: "local"` and `local_terms: ["has:attachment"]`, and `coverage: "server"` with `local_terms: []` when the server answered every term, as on Gmail and Graph; the two fields mean what `mp mail search --json`'s do.
+A client puts the caveat `mp mail search` prints, `local store only: has:attachment`, after its count, so an empty or short answer does not read as "no such mail"; `mp mail search` also keeps its stderr warning and its `--json` `coverage` and `local_terms`, all read off this settle.
 
 **A mailbox the server cannot search for its charset is searched in the store** (PERSO-214).
 A non-ASCII value goes out as a UTF-8 literal under `CHARSET UTF-8`, and a server that cannot search UTF-8 answers `NO [BADCHARSET]`, as TUM's Exchange does in every folder.
 The daemon then runs the query against that mailbox's stored rows, once and without trying the server again in another charset, and those rows compete in the merge under `limit` like the server's stubs (`server_search::StoreFallback`).
 The settle names the mailbox in `local_mailboxes`, `{mailbox, reason}` with the refusal's sentence ("the server cannot search for non-ASCII text, only in US-ASCII (BADCHARSET)"), sets `coverage: "local"`, and leaves it out of `unreachable`; with no store to stand in, the refusal stays an `unreachable` entry.
-The caveat after a client's count names each reason once, after any term the store answered (`local store only: the server cannot search for non-ASCII text, only in US-ASCII (BADCHARSET)`, `ServerSearchSettled::local_store_note`), and `mp search` adds a stderr sentence naming the mailboxes and its `--json` carries `local_mailboxes`.
+The caveat after a client's count names each reason once, after any term the store answered (`local store only: the server cannot search for non-ASCII text, only in US-ASCII (BADCHARSET)`, `ServerSearchSettled::local_store_note`), and `mp mail search` adds a stderr sentence naming the mailboxes and its `--json` carries `local_mailboxes`.
 Proton Mail Bridge takes a search under `CHARSET UTF-8` and answers it, but misses a non-ASCII word in an RFC 2047-encoded header, so `subject:für` found nothing while the mail sat in the store (PERSO-324): on a server whose greeting names Proton Mail Bridge, a query with non-ASCII text in a term matched against the headers (`from:`, `to:`, `cc:`, `subject:` and free text) is answered from each mailbox's stored rows without asking the server, and the settle names the mailbox in `local_mailboxes` with the reason "Proton Mail Bridge misses non-ASCII words in encoded headers"; a mailbox the store cannot answer is asked on the server.
 The settle is `mp_protocol::listing::ServerSearchSettled`.
 
@@ -1544,7 +1544,7 @@ A proposal is refused before the operation starts, `-32602`: with `accept`, with
 The organizer sees a proposal as the attendee's `proposed_time` on the event and takes it with `event.update` of the event's `start` and `end`, which sends every attendee the update; no method of its own does it.
 It settles `EventRespondResult` `{account, event, response, comment, send_response, via, delivered, proposed_time?, refused?, queued?, parked?}`, `via` `server` or `imip`, `delivered` whether the organizer was told (`send_response` through the server, the reply's delivery through iMIP), `proposed_time` the proposed slot as RFC 3339 UTC instants, and `refused`, `queued` and `parked` the organizer an iMIP reply did not reach yet, with the reason, as `event.update` names an attendee; every settled answer publishes `calendar.changed`.
 An answer failed (`EventRespondResult::failed`, which every client reads) only when its reply was to reach the organizer, did not and does not wait in the outbox to, on an invitation mail's event, which only the reply records: a reply that waits (`queued`) goes out with a later sync, and on a CalDAV server that does not schedule the answer is on the server whatever became of its reply, so a client names the organizer under the answer instead of failing it (PERSO-348).
-`calendar.rsvp` stays as the iMIP path's own address, unchanged, and no client answers through it any more: `mp invite`, `mp event respond`, the TUI's respond overlay and the desktop app's event card answer through `event.respond` (PERSO-200), and the desktop app asks `calendar.rsvp` with `{account}` alone only to read the refusal its new invitation form shows on a Graph account.
+`calendar.rsvp` stays as the iMIP path's own address, unchanged, and no client answers through it any more: `mp event respond`, the TUI's respond overlay and the desktop app's event card answer through `event.respond` (PERSO-200), and the desktop app asks `calendar.rsvp` with `{account}` alone only to read the refusal its new invitation form shows on a Graph account.
 
 `event.create` `{account, calendar?, transaction_id?, event}` (`EventCreateParams`) is an operation that creates an event in the account's server calendar, `calendar` its default calendar when absent; it answers `{operation_id, transaction_id}` (`EventCreateStarted`) at once.
 `event` (`EventInputParams`) is `{summary, start, end?, duration?, zone?, all_day?, location?, body?, attendees?, online_meeting?, reminder?, show_as?, sensitivity?, allow_new_time_proposals?, recurrence?}`.
@@ -1758,7 +1758,7 @@ Every report is its own event and none coalesce, so `done` never skips a step.
 
 `send.approved` reports each draft of its batch twice: phase `draft`, `done` the draft's index and `message` its selector, before the draft is sent, and phase `draft_done`, `done` one more, `message` null and `outcome` the draft's `SendOutcome`, the element the batch's `ApprovedOutcome.results` will hold for it, once it settled, a failure included (PERSO-223).
 `outcome` is a member of `mp_protocol::operation::Progress` that is absent from every other report, so no other operation's progress moved a byte.
-The daemon sends the data and no wording: a client renders the line from `outcome` with the formatter it renders the settled answer with (`mp_client::format::send_approved_line` for `mp send-approved`), so a daemon and a client of two versions cannot print one batch in two wordings, and keeps the settled `ApprovedOutcome` for the counts.
+The daemon sends the data and no wording: a client renders the line from `outcome` with the formatter it renders the settled answer with (`mp_client::format::send_approved_line` for `mp draft send-approved`), so a daemon and a client of two versions cannot print one batch in two wordings, and keeps the settled `ApprovedOutcome` for the counts.
 A daemon that predates `draft_done` sends only the first report, and a client then renders every line from the settled answer.
 The fixtures are `send.approved.{request,response}.json` and `notification.operation_progress_draft_done.json`.
 
@@ -2036,7 +2036,7 @@ All four are lifecycle events: a countdown is a run of facts about moments, and 
 The remainder travels rather than being derived, because a countdown computed from a local clock drifts against the daemon that owns the timer and two windows would then disagree about one send.
 
 The window is the daemon's: `hold` is a boolean, and `email.send_hold_secs` is read daemon-side from the configuration `config.get` already serves.
-A caller that passes no `hold` bypasses the hold entirely, which is how `mp send` and `mp send-approved` keep `ANO-7` true without a line of client code, and `send_hold_secs = 0` fires at once, publishes no `send.hold_*` event and leaves `send.hold_status` empty.
+A caller that passes no `hold` bypasses the hold entirely, which is how `mp draft send` and `mp draft send-approved` keep `ANO-7` true without a line of client code, and `send_hold_secs = 0` fires at once, publishes no `send.hold_*` event and leaves `send.hold_status` empty.
 
 When the last client disconnects the daemon cancels every live hold and leaves the drafts approved, which is what killing the TUI did before the hold moved.
 A client that merely closed *its* window while another is connected cancels nothing: `send.*` is durable, and a send the user confirmed is not undone by a socket closing.
@@ -2140,7 +2140,7 @@ The error table above, codes `-32000` to `-32010`.
 
 **Methods.**
 The read-only `account.list`, `mailbox.list`, `message.get`, `message.list` and `message.search`, all behind the handshake and none taking an engine lock.
-`message.get` addresses one message by `"<mailbox>/<uid>"` or by the `mp show` selector grammar, exactly one of the two, and returns the `mp show --json` record with `body` omitted when it was not asked for and `null` when the store cannot produce one; `message.search` mirrors the `mp search --local` flags, names `--body` `body_query` on the wire, and answers in the store's ranking order; `message.list` gained `projection`, whose `envelope` value returns the `mp dump-mailbox --json` records of one account across every selected mailbox, `mailbox` accepting a name, an array or `null`.
+`message.get` addresses one message by `"<mailbox>/<uid>"` or by the `mp mail show` selector grammar, exactly one of the two, and returns the `mp mail show --json` record with `body` omitted when it was not asked for and `null` when the store cannot produce one; `message.search` mirrors the `mp mail search --local` flags, names `--body` `body_query` on the wire, and answers in the store's ranking order; `message.list` gained `projection`, whose `envelope` value returns the `mp util dump-mailbox --json` records of one account across every selected mailbox, `mailbox` accepting a name, an array or `null`.
 `account.list` reports the account states `ready` and `blocked` from a read-only store probe; `mailbox.list` returns the sidebar hierarchy of one account with the three counts `total`, `unread` and `badge` per mailbox; `message.list` spells an unlimited listing as `null`, refuses a mailbox the account does not have with `-32602`, and carries both dates per row, the derived `date_sort` and the stored `date_display`, so a listing renders from the wire alone.
 The `state.bootstrap` method, whose result carries the negotiated `capabilities` of the calling connection, a `revision` that is never `0`, and a snapshot of `accounts`, `mailboxes`, `drafts`, `outbox`, `holds`, `operations` and `diagnostics`, with one key per account in the three maps.
 Its `operations` array lists the daemon's unsettled operations in start order, each rendered as an `operation.status` result.
@@ -2293,7 +2293,7 @@ The capability list a handshake advertises grew by the three names, which is the
 #0131's daemon gaps closed what the desktop client had worked around on its own side, all additive; no field was renamed, none was dropped, and no command's output moved.
 `draft.reply` and `draft.forward` already took `signature` and `no_signature`; `tests/daemon_gui_gaps.rs` pins them now.
 `draft.create` gained `body?` and `headers?`, the second with `draft.forward`'s contract, so a draft made in a compose wizard is written in one call.
-A `draft.list` row gained `bcc`, the file's `bcc:` field, `null` when it is empty; the row is pinned at eleven keys in `tests/daemon_draft_slice.rs`, and `mp list` reads it not.
+A `draft.list` row gained `bcc`, the file's `bcc:` field, `null` when it is empty; the row is pinned at eleven keys in `tests/daemon_draft_slice.rs`, and `mp draft list` reads it not.
 `DraftCreated` gained `subject`, the one the file was written with, so a client names the new draft without reading it; `crates/mp-protocol/fixtures/draft.create_from_message.response.json` carries it.
 On the client side, `mp_client::session` stopped flattening a refusal into its text: the error a blocking call answers wraps `mp_client::session::Refused`, read with `mp_client::session::refusal`, so a `-32010`'s `draft.invalid` payload reaches the caller; the text is the one it always was.
 `SendOutcome.message_id` is filled for `send.draft` and `send.approved`, where it was `""`: the `Message-ID` the build minted, the one the outbox row carries; it stays `""` only for a batch entry that failed before a message was built.
@@ -2307,13 +2307,13 @@ The types are `mp_protocol::listing::MessageListStreamStarted` and `MessageRowsC
 It is declared in `MESSAGE_STREAM_METHOD_SPECS`, an array of its own for the reason `MESSAGE_HTML_METHOD_SPECS` is one, and the capability list grew by its name.
 
 PERSO-131 added two members to `message.search_server`'s settle, additively; no field was renamed, none was dropped, and no command's output moved.
-`coverage` is `"server"` or `"local"` and `local_terms` names the terms the store answered, today `has:attachment` on a plain IMAP server, with the semantics of `mp search --json`'s two fields (PERSO-122); both are `default` on the way in, so a settle from a daemon that predates them reads as a search the server answered whole.
+`coverage` is `"server"` or `"local"` and `local_terms` names the terms the store answered, today `has:attachment` on a plain IMAP server, with the semantics of `mp mail search --json`'s two fields (PERSO-122); both are `default` on the way in, so a settle from a daemon that predates them reads as a search the server answered whole.
 The settle is typed for the first time, as `mp_protocol::listing::ServerSearchSettled` with `SearchCoverage` and `UnreachableMailbox`, whose TypeScript bindings the desktop reads; the shape it carried before is unchanged.
 No fixture pinned the settle and none was added, since the success path needs a server; the key list in `tests/daemon_server_leg_slice.rs` is seven names.
 
 PERSO-214 added `local_mailboxes` to `message.search_server`'s settle, additively: `[{mailbox, reason}]`, the mailboxes the store searched because the server refused the search for its charset (`NO [BADCHARSET]`), typed as `mp_protocol::listing::LocalMailbox`.
 It is `default` on the way in, so a settle from a daemon that predates it reads as one where the server searched every mailbox; such a mailbox now counts toward `coverage: "local"` and is no longer listed in `unreachable`.
-`mp search --json` gained the same `local_mailboxes` member.
+`mp mail search --json` gained the same `local_mailboxes` member.
 
 PERSO-136 added `draft.html`, one query, additively; no field was renamed, none was dropped, and no command's output moved.
 `draft.html` `{account, id|selector}` -> `{account, id, selector, html, bytes}` answers the `text/html` part `send.draft` would send for a draft, hardened for a browser, so a client previews a draft before sending it; its shape is in [the family's section](#the-draft-family).
@@ -2332,7 +2332,7 @@ PERSO-175 changed what `message.search_server`'s `limit` means and added two mem
 `limit` is the number of hits the whole search answers with rather than a budget split per mailbox with a floor of five: every mailbox is asked for its newest `limit` matches as stubs, the stubs are merged newest first and cut to `limit`, and only the survivors are downloaded.
 `truncated` says more matched than the hits hold and `capped` says Microsoft Graph's 1000-result `$search` cap (`mp_protocol::listing::GRAPH_SEARCH_CAP`) stopped a mailbox; both are `default` on the way in, so a settle from an older daemon reads as an answer nobody cut.
 The method took `message.search`'s field filters, `from`, `to`, `cc`, `subject`, `body_query`, `filename`, `has_attachment`, `after` and `before`, reads the query's `in:` when `mailboxes` is absent, and searches a mailbox name the account does not configure as a server folder instead of refusing it with `-32602`.
-`mp search` without `--local` moved onto the method, so its output is now read off the settle: the per-mailbox failure lines print after the results from `unreachable`, and a Graph search that names no mailbox runs across every folder in one query, as `mp search` always did there, its hits carrying the configured mailbox they sit in or the folder's display name.
+`mp mail search` without `--local` moved onto the method, so its output is now read off the settle: the per-mailbox failure lines print after the results from `unreachable`, and a Graph search that names no mailbox runs across every folder in one query, as `mp mail search` always did there, its hits carrying the configured mailbox they sit in or the folder's display name.
 The key list in `tests/daemon_server_leg_slice.rs` is nine names.
 
 The daemon leftovers (2026-10-22) added nine methods, three optional parameters, one answer member and two event kinds, and retired one method; no field of a shape that stayed was renamed or dropped.
@@ -2340,14 +2340,14 @@ The daemon leftovers (2026-10-22) added nine methods, three optional parameters,
 `config.probe` `{account, check, password?}` -> `{ok, mailboxes?}` or `{ok: false, error}` is a query that dials a candidate account for the setup wizards; `config.init` gained `replace`, and `config.oauth2_login` gained `candidate`.
 `signature.read`, `signature.create`, `signature.rename`, `signature.delete` and `signature.set_default` complete the `signature.*` family, with `mp_protocol::signature::SignatureFile`; the watcher publishes `signature.removed` `{name}` (`mp_protocol::events::SignatureRemoved`) for a signature file deleted or renamed away.
 `contact.vcard_draft` `{account, name, address, display_name}` -> `{draft, vcf}` (`mp_protocol::contact::VcardDraft`) is a command; `contact.search` gained `rebuild`, `null` or the `mp_protocol::contact::RefusedRebuild` of a build the cache guard refused; and every write of a contact index publishes `contact.changed` `{account, contacts}` (`mp_protocol::events::ContactChanged`).
-`message.list_server`, `mp fetch`'s one-mailbox query, was retired with the command as a duplicate of `mp search --mailbox` on `message.search_server`; a client that still calls it gets `-32601`, and the capability list lost its name.
+`message.list_server`, `mp fetch`'s one-mailbox query, was retired with the command as a duplicate of `mp mail search --mailbox` on `message.search_server`; a client that still calls it gets `-32601`, and the capability list lost its name.
 The capability list grew by the new names, which is the derivation working rather than a change to it.
 
 #0141 (PERSO-119) added two members to a mailbox row, five to a `mailbox.list_server` row, two roles, `mailbox.list`'s optional `ignored` and the `drafts`, `trash`, `junk` and `overrides` keys of a `config.init` or `config.add_account` account's `mailboxes`, all additively; no field was renamed, none was dropped, and no method was added.
 `MailboxRow` gained `server`, the folder's server name, and `policy`, `mp_protocol::state::FolderPolicy` (`sync`, `status-only` or `ignore`), both `default` on the way in, so a row from an older daemon reads as a synced mailbox with no server name; the bootstrap snapshot's `mailboxes` rows carry the same two members.
 `role` may now be `trash` or `junk`, which a client that does not know them reads as `other`.
 `mailbox.list_server` rows gained `label`, `role`, `policy`, `key` and `reason`, and its Graph answer lists the whole folder tree with `Parent/Child` names rather than the top level.
-`sync.quick`, `sync.full`, a hook's `mailbox`, `message.list`, `message.search`, the move destination and `message.fetch` accept any folder the server lists, not only a configured one; `mp list-mailboxes` prints each folder's policy and role.
+`sync.quick`, `sync.full`, a hook's `mailbox`, `message.list`, `message.search`, the move destination and `message.fetch` accept any folder the server lists, not only a configured one; `mp mailbox list` prints each folder's policy and role.
 
 The daemon leftovers' TUI follow-up (2026-10-22) added two members and one write, additively; no field was renamed or dropped and no method was added.
 A `contact.search` and `contact.stats` row carries `first_seen` and `last_seen`, the RFC 3339 timestamps of the first and the latest message the address appeared in, which the TUI's detail pane shows and its local ranking of a typed query reads.
@@ -2396,7 +2396,7 @@ PERSO-204 added `occurrence` to `EventCancelParams` and `refused`, `queued` and 
 PERSO-272 added `version`, the hex SHA-256 of the draft file's bytes, to the `draft.changed` payload (`mp_protocol::events::DraftChanged`), optional and additively; a snapshot draft row and a `draft.list` row do not carry it, no field was renamed or dropped, and no method was added.
 
 PERSO-273 (search order) added an optional `order` parameter to `message.search` and `message.search_server`, `mp_protocol::listing::SearchOrder` (`newest`, `oldest`, `relevance`), a `seq` member to the `message.server_hit` payload (`ServerSearchHitEvent`), `order` to `message.search`'s answer and `order` and `hit_order` to `ServerSearchSettled`, all additively; no field was renamed or dropped.
-One behaviour moved: a `message.search` that names no order answers newest first, where it answered best match first, so `mp search --local`, the TUI's local pass and the desktop's local search list the newest hits first and the limit keeps the newest; `--sort relevance` is the old order.
+One behaviour moved: a `message.search` that names no order answers newest first, where it answered best match first, so `mp mail search --local`, the TUI's local pass and the desktop's local search list the newest hits first and the limit keeps the newest; `--sort relevance` is the old order.
 
 PERSO-261 added the `sender.*` family, three methods, and one lifecycle kind, all additively; no field was renamed, none was dropped, and no command's output moved.
 `sender.block` and `sender.unblock` are commands and `sender.list` a query, with the shapes of [the family's section](#the-sender-family) and the types of `mp_protocol::sender`; `sender.blocklist_changed` `{entries}` is the lifecycle kind.
@@ -2412,7 +2412,7 @@ PERSO-221 added `connections` to the `daemon.status` result, one member, optiona
 The fixtures are `crates/mp-protocol/fixtures/daemon.status.{request,response}.json`; no field was renamed, none was dropped, `mp daemon status --json` gained the key (`[]` when nothing answers), and the human-readable block gains a `backlog:` line only for a connection whose queue holds events or has overflowed.
 
 PERSO-223 added a second `operation.progress` report per draft to `send.approved`, phase `draft_done`, after the phase `draft` report it already sent, and one optional member to `Progress`, `outcome`, which that report fills with the draft's `SendOutcome` and every other report leaves absent; no field was renamed or dropped, `message` is null on the new report, and the settled `ApprovedOutcome` is the one it was.
-`mp send-approved` prints each draft's line as it settles instead of all of them at the end, with the same bytes, the same summary and the same exit code.
+`mp draft send-approved` prints each draft's line as it settles instead of all of them at the end, with the same bytes, the same summary and the same exit code.
 
 PERSO-306 dropped `new_inbox_mail` from the `sync.completed` payload (`mp_protocol::events::SyncCompleted`) and from the `sync.quick` and `sync.full` answers, which are `{blocked, outcome}` now; no client read either since PERSO-186 moved the new-mail notification onto `mail.arrived`.
 A client that predates PERSO-186 decoded the field as `default` and read the answer's list as `[]` when absent, so against this daemon it decodes every tick and every answer and raises no new-mail notification; a client of this build ignores the list an older daemon still sends.
@@ -2440,7 +2440,7 @@ It added `partial` beside it, additively and defaulting to `false`: whether the 
 `completed` keeps its count and its doc says what it always counted, the rows the drain finished, every row of the account and not the retried one alone; `mp outbox retry` prints `✓ N sent copy/copies already on the server, none filed again` for them instead of counting them as filed, the desktop says `N Sent copies filed, M already on the server` as counts and reads a `done` row as partly delivered only when `partial` says so, and the binding `OutboxRetryOutcome.ts` moved with it.
 
 PERSO-210 also changed the spelling of one value: `moved_to.selector` in the `message.archive` and `message.move` results is the canonical selector, its Message-ID without angle brackets (`mp://work/archive/x@example.org`), as `message.delete`'s `selector`, a listed row's and every command's output spell it; it was the stored Message-ID with its brackets percent-encoded (`mp://work/archive/%3Cx@example.org%3E`).
-`mp archive` and `mp move` print the new one.
+`mp mail archive` and `mp mail move` print the new one.
 
 PERSO-330 added `may_be_delivered` to a `send.outbox_list` row (`mp_protocol::send::OutboxRow`), one member, additively: whether `send.outbox_retry` of the `failed` row may deliver the message a second time, because a recipient a retry re-sends to got no verdict (a submission deadline, a connection lost mid-conversation, a send the daemon died inside) and no search runs before the SMTP re-send.
 It is `false` for a row every recipient refused, for one whose outstanding recipients the transport never reached (the lookup, the connect or the TLS handshake failed, recorded in the stored envelope as `unsent:` lines an older build skips), and for every row not `failed`; a row parked by an older build reads `true`.
@@ -2453,7 +2453,7 @@ The member is sent only when `true`, so every other recipient keeps its shape; a
 
 PERSO-330 then made the outbox send such a message again on its own: a pass that reached no server for any recipient it still owes leaves its row `pending_send`, and the drains retry it under the outbox's backoff until 24 hours (`mp_protocol::send::UNREACHED_RETRY_HOURS`) after it was queued, then park it as `failed` (`docs/daemon-operations.md`, "Sends the outbox retries on its own").
 It added three members to a `send.outbox_list` row (`mp_protocol::send::OutboxRow`), additively: `retry_at` and `retry_until`, unix timestamps present together on a row the drains retry, when its backoff ends and when the retries stop, and `retry_stopped`, sent only when `true`, on a `failed` row the drains parked once its day was over; `send.outbox_retry` sends that row with `may_be_delivered` false.
-It added `retry_until` to `SendOutcome`, additively and only on a send the outbox retries, which `mp send`, `mp send-approved`, the TUI's status line after a send and the desktop's notice (a batch's row included) word as not sent yet, with until when, rather than as a failure; `mp send` still exits non-zero for it, `Not sent yet to any of the N recipient(s); it waits in the outbox`, and its row counts as `failed` in `ApprovedOutcome`, since nobody has it yet.
+It added `retry_until` to `SendOutcome`, additively and only on a send the outbox retries, which `mp draft send`, `mp draft send-approved`, the TUI's status line after a send and the desktop's notice (a batch's row included) word as not sent yet, with until when, rather than as a failure; `mp draft send` still exits non-zero for it, `Not sent yet to any of the N recipient(s); it waits in the outbox`, and its row counts as `failed` in `ApprovedOutcome`, since nobody has it yet.
 `mp outbox list` shows a retrying row as `retrying` with `retrying on its own, next try after <minute>, until <minute>, 24 hours after it was queued`, and a stopped one as `failed` with `stopped retrying 24 hours after it was queued without reaching the server, so nothing was sent: mp outbox retry <id> sends it`; the desktop's outbox shows the first as Retrying and the second as Failed with the same notes, and the TUI and the desktop each say a stopped row once, reading the listing on an `outbox:<account>` invalidation, which the daemon now publishes whenever a pass moved the account's outbox counts, and on a bootstrap whose snapshot counts a failed row in the account's outbox, for a row parked while no client ran.
 An older daemon sends none of the four, so a client reads its rows and sends as before; the bindings `OutboxRow.ts` and `SendOutcome.ts` moved with them, and no field was renamed or dropped.
 
@@ -2478,4 +2478,4 @@ PERSO-386 added `remote_images` to two answers, one member each, additively: `me
 An answer from an older daemon decodes as `false`, the strict policy, and no field was renamed or dropped; the TypeScript bindings `MessageHtml.ts` and `DraftHtml.ts` moved with it.
 
 The CLI performance pass added two parameters to `mailbox.list`, additively: `messages` (`{limit}`) asks for the listings of the account's mailboxes in the same answer, under a new member `listings`, and `mailbox`, read only beside it, narrows them to one mailbox ([`mailbox.list`](#read-only-methods) above).
-A request without `messages` is answered as before; an older daemon ignores both and answers the hierarchy, which `mp list-messages` completes with a `message.list` per mailbox as it always did; no field was renamed or dropped, and no method was added.
+A request without `messages` is answered as before; an older daemon ignores both and answers the hierarchy, which `mp mail list` completes with a `message.list` per mailbox as it always did; no field was renamed or dropped, and no method was added.

@@ -153,6 +153,7 @@ The sync and send slices (`tests/daemon_sync_slice.rs`, `tests/daemon_send_slice
 - `-s, --signature` and `--no-signature` are no longer global: only `mp new`, `mp reply`, `mp forward` and `mp send --invite` take them, so the two flag-set tests of the send and sync slices leave them out of the subset check (decided 2026-10-22).
   `-A, --account` stays global and is refused, and hidden, on the commands that act on no account: `mp daemon`, `mp completions`, `mp dump-keys`, `mp account list` and `mp config init|show|add-account|reset-secrets|path`.
 - `mp --help` groups its commands under `<Topic> commands:` headings instead of one `Commands:` block (2026-12-11), so the help walkers recurse from either kind of heading.
+- The flat commands moved under nouns in 0.14 (PERSO-436): `mp list-messages` is `mp mail list`, `mp mark-approved` is `mp draft approve`, `mp invite accept <selector>` is `mp event respond <selector> accept`, `mp store gc` is `mp util gc`, and so on. The capture keeps the old names; `todays_command` in `tests/support/parity.rs` reads its screen headers under today's, and `oracle_argv` hands the oracle a parity row's argv under its old ones, with `todays_command_names` spelling the command names in the oracle's output as today's.
 - A forward's subject opens with Outlook's `FW: ` where the oracle writes `Fwd: ` (decided 2026-10-23), so the forward check of `tests/daemon_draft_slice.rs` expects the prefix by route.
 
 ## What is deliberately absent

@@ -92,24 +92,24 @@
               loading="lazy"
             />
           {:else if c.id === 'cli'}
-<pre class="term" aria-label="A command-line session"><span class="p">$</span> mp search --local 'from:ada invoice'
+<pre class="term" aria-label="A command-line session"><span class="p">$</span> mp mail search --local 'from:ada invoice'
 <span class="dim">"from:ada invoice" in work (1 hit):</span>
 <span class="dim">────────────────────────────────────────────────────────</span>
 [<span class="b">unread</span>] mp://work/inbox/8c41f0e2@example.com → you@example.com
       <span class="dim">Tue, 13 Oct 2026 09:12  Invoice 2026-114, site survey</span>
 
-<span class="p">$</span> mp reply mp://work/inbox/8c41f0e2@example.com
+<span class="p">$</span> mp draft reply mp://work/inbox/8c41f0e2@example.com
 mp://work/drafts/3f9c27a1d4e8b605
 
-<span class="p">$</span> mp edit mp://work/drafts/3f9c27a1d4e8b605  <span class="c"># opens in Neovim</span>
-<span class="p">$</span> mp list
+<span class="p">$</span> mp draft edit mp://work/drafts/3f9c27a1d4e8b605  <span class="c"># opens in Neovim</span>
+<span class="p">$</span> mp draft list
 <span class="dim">Drafts:</span>
 <span class="dim">────────────────────────────────────────────────────────</span>
 [<span class="y">draft</span>] mp://work/drafts/3f9c27a1d4e8b605 → ada@example.com
       <span class="dim">Re: Invoice 2026-114, site survey</span>
 
-<span class="p">$</span> mp mark-approved mp://work/drafts/3f9c27a1d4e8b605
-<span class="p">$</span> mp send mp://work/drafts/3f9c27a1d4e8b605</pre>
+<span class="p">$</span> mp draft approve mp://work/drafts/3f9c27a1d4e8b605
+<span class="p">$</span> mp draft send mp://work/drafts/3f9c27a1d4e8b605</pre>
           {:else}
             <img
               src="/desktop-screenshot.png"

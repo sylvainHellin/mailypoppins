@@ -9,7 +9,7 @@ Read this before non-trivial changes.
 Received mail lives in a per-account SQLite file plus a content-addressed blob store, and both are disposable: a schema mismatch, a failed integrity check or an unreadable file is answered by deleting the store and letting the next sync refill it.
 Nothing in the store may be the only copy of anything the user typed.
 - Drafts are the only local truth.
-They are Markdown files with YAML frontmatter under `<account_dir>/drafts/`, written by `mp new` and by `$EDITOR`, and the `drafts` table is a derived index over them.
+They are Markdown files with YAML frontmatter under `<account_dir>/drafts/`, written by `mp draft new` and by `$EDITOR`, and the `drafts` table is a derived index over them.
 Each draft is mirrored to the account's server Drafts folder (PERSO-139, `src/draft_mirror/`): the copy there is a rendering of the file, and a change made on the server reaches mp only by rewriting the file.
 - What the user typed outside a draft lives in the data directory beside the stores, never in them: the blocked senders in `<data_dir>/blocked-senders.json` (PERSO-261) and the notes on mail in `<data_dir>/notes.json` (PERSO-315), each replaced atomically, private to the user, and read and written by the daemon alone.
 A note is held by the account and `Message-ID` of the message it is on, or by the id of its draft, never by a mailbox, so it follows its message when it is archived and every copy carries it; a sent draft's note moves onto the `Message-ID` it went out with.
@@ -139,7 +139,7 @@ Phase 6 (#0125) is the phase that makes the daemon something which can be left r
 
 **The undo-send hold is a scheduler** (`src/daemon/hold.rs`).
 A held send is an operation with a deadline: `send.draft` and `send.approved` answer `{operation_id, held: true}` at once, a task publishes one `send.hold_tick` a second, and at the deadline it awaits the very future the unheld path would have spawned, so there is one send path and not two.
-The window is `email.send_hold_secs`, resolved by the daemon from the configuration it already owns, which is why `hold` is a boolean on the wire and why `mp send` bypasses the hold by passing nothing.
+The window is `email.send_hold_secs`, resolved by the daemon from the configuration it already owns, which is why `hold` is a boolean on the wire and why `mp draft send` bypasses the hold by passing nothing.
 One hold ends exactly once because the table is the authority: `fire` and `cancel` both remove the row under one mutex, so the timer task needs no cancellation token.
 The TUI only renders it; `u` is a round trip (`Action::CancelHeldSend`) and the countdown stays on screen until the daemon says it is cancelled.
 
@@ -187,7 +187,7 @@ Neither is feature-gated and both pass on the pre-daemon tree, and `engine_impor
 
 The third (P4-U15) walks the client-side sources - `src/main.rs`, the `src/*_cmd.rs` handlers, `src/cutover.rs`, `src/config_cmd/` - for the 23 symbols that open a store, a secret backend, a network backend or an engine lock, and compares the result against `CLI_ENGINE_RESIDUE`, an inline table whose third column is why each survivor is still there.
 Three rows in one group, the startup preamble, which runs before any socket and on the no-daemon list too.
-The server leg of `mp search` (`docs/parity-matrix.md` LST-06) left with PERSO-175, when `mp search` became a client of `message.search_server`; `mp config show`'s secret and token probes when it became a client of `account.credentials`, and the two setup wizards when they became clients of `config.probe`, `config.oauth2_login`, `config.init`, `config.add_account` and `config.set_password` (the daemon leftovers, 2026-10-22).
+The server leg of `mp mail search` (`docs/parity-matrix.md` LST-06) left with PERSO-175, when `mp mail search` became a client of `message.search_server`; `mp config show`'s secret and token probes when it became a client of `account.credentials`, and the two setup wizards when they became clients of `config.probe`, `config.oauth2_login`, `config.init`, `config.add_account` and `config.set_password` (the daemon leftovers, 2026-10-22).
 The TUI is outside this list because it is outside this crate: `clients/tui` cannot reach any of the 23 symbols, which is what the first two halves record.
 There is no `UPDATE_` switch for it: an entry is added by hand, with its reason, or it is not added.
 
@@ -236,7 +236,7 @@ Only `rowid`-returning `MATCH` queries work; there is nothing to rebuild from, a
 Both are written inside the same transaction as the `messages` row they describe and removed by every delete path (`fts::index`, `fts::unindex`), so they need no reconcile pass; `store::search::index_drift` is the check that says so rather than the comment claiming it.
 `messages_fts_tri` is an additive table, so a store an older build wrote gains it empty with no version bump and no resync; the daemon's `runtime::fts_backfill` task fills it from `messages` and the body blobs, one short write transaction of at most 200 rows or 512 KB of text at a time with a pause between, resuming from a `meta` cursor after a restart, until the batch that stamps `meta.fts_trigram_complete` (a fresh store is stamped at creation).
 A body the retention sweep evicted before its row was backfilled leaves that row in the trigram index by its subject and sender only; the word index keeps its entry, so its body stays findable by whole word, not by substring.
-`store::search` is the query side (#0043), behind `mp search --local` and `message.search`.
+`store::search` is the query side (#0043), behind `mp mail search --local` and `message.search`.
 Since #0086a it no longer parses: it lowers the shared query AST (`crate::search`) with `to_fts`, so `--local` and server search read one grammar and the #0043 two-grammar debt is closed.
 Once `fts_trigram_complete` is stamped it lowers with `to_fts_substring` instead: a single word of three characters or more goes to both indexes as an either-clause (`FtsEither`), the trigram substring or the word index's rendering of the term as `to_fts` gave it, a shorter one matches word beginnings in the word index (a trigram index cannot match it), and a phrase of several words stays a word-index phrase; until then the search answers whole words from the word index, as it did before the trigram index existed.
 The word side is a floor: the substring search never finds less than the word search did, so `don't` still finds "don’t" with a typographic apostrophe and `follow-up` still finds "follow up" through the word-index phrase the literal substring misses, and a row whose body was evicted before the backfill is still found by a whole body word.
@@ -265,19 +265,19 @@ Blob files are written before the transaction that references them, never inside
 ### Retention sweep
 
 `src/store/sweep.rs` is the one code path that deletes user data (#0060), and it deletes only from the cache: blob *files* and their `blobs` refcount rows, never a `messages` row, so the listing stays complete and an evicted body comes back when its message is opened.
-It runs after every `mp sync` and on demand via `mp store gc`, honouring the resolved `RetentionPolicy` (`max_disk_bytes`, default 10 GB, and the body/attachment age horizons).
+It runs after every `mp sync` and on demand via `mp util gc`, honouring the resolved `RetentionPolicy` (`max_disk_bytes`, default 10 GB, and the body/attachment age horizons).
 A two-strike rule protects a store that briefly spikes: the first over-cap sweep only warns and persists a store-level marker in `meta`, the next over-cap sweep evicts, and dropping back under the cap clears the marker.
 When it does evict, victims are taken age-horizon-first (attachments then bodies past their horizon), then attachment blobs oldest-first, then body blobs oldest-first, stopping the moment the store is back under the cap; a blob's age is its freshest referencing message, so a shared blob survives while any message still inside its horizon references it.
-The sweep and a concurrent ingest cannot interleave mid-statement: both go through the store's single-writer WAL connection discipline, so a `mp store gc` run during a sync only ever sees committed blobs.
+The sweep and a concurrent ingest cannot interleave mid-statement: both go through the store's single-writer WAL connection discipline, so a `mp util gc` run during a sync only ever sees committed blobs.
 `message.get` brings an evicted body back on open (PERSO-205, `src/daemon/methods/message_body.rs`): from the raw message an IMAP row keeps or the HTML a Graph row keeps, neither of which the sweep evicts, else from the server for that one message, and stores it again when it hashes to the row's own `body_blob`.
-The server leg runs on a task of its own and never holds the answer: `message.get` says `body_pending` at once, `message.body_fetched` tells the clients when the fetch is over, and the outcome is remembered for a minute, so a cursor moving offline asks the server once per message; only `mp show` waits for the body (`wait_for_body`).
+The server leg runs on a task of its own and never holds the answer: `message.get` says `body_pending` at once, `message.body_fetched` tells the clients when the fetch is over, and the outcome is remembered for a minute, so a cursor moving offline asks the server once per message; only `mp mail show` waits for the body (`wait_for_body`).
 At most two of one account's body downloads run at once, since Graph throttles a mailbox above about four concurrent requests and a throttled fetch would be remembered as unavailable; the others wait their turn and their rows answer `body_pending` meanwhile.
 A plain `mp sync` still skips a UID it already has a row for, so only the messages a user opens come back and a store held at its cap does not download again what it evicted.
-`mp store gc` still refuses to reclaim more than half a store at once without `--force`.
+`mp util gc` still refuses to reclaim more than half a store at once without `--force`.
 
 `sweep_pinned` is the same sweep with a set of blob hashes held back from the eviction plan, and the daemon fills it from the handles a client has materialised and not yet released (`ANO-6`, [daemon-protocol.md](daemon-protocol.md#materialised-handles)).
 A pin changes who may be a victim and nothing else: the store's size, the two-strike marker and the half-store guard are all computed as before, over the plan the pin left, so `--force` still overrules the guard and never the pin.
-`sweep` is `sweep_pinned` with an empty set, which is what `mp store gc` and the post-sync sweep call.
+`sweep` is `sweep_pinned` with an empty set, which is what `mp util gc` and the post-sync sweep call.
 
 ## Data flow
 
@@ -346,7 +346,7 @@ Ingest marks every `attachment` reference with the part's normalised `content_id
 The id alone is not enough, because Exchange gives every attachment one, a PDF included, and a `cid:` link to a document stays a listed attachment.
 The readers read the mark, and an inline image stays reachable: `read::attachments_for` lists every reference with an `inline` flag (`AttachmentRow::inline`, `inline` in `message.get`'s attachment list and in the hook payload), and the position in that full list, in stored order, is the `part` `message.materialise_attachment` takes, so it does not move when the backfill classifies a row.
 `message.attachments` answers that list in reading order, the real attachments and then the inline images, with the `part` on every entry (PERSO-222), so a client shows the daemon's order and never derives an index.
-`mp show` prints the real attachments, then an `Inline images:` group; the TUI picker and the desktop list put the inline ones after the real ones with an `inline` tag; `mp save` writes both groups, and `mp open` opens the inline ones only when the message has nothing else (a phone photo).
+`mp mail show` prints the real attachments, then an `Inline images:` group; the TUI picker and the desktop list put the inline ones after the real ones with an `inline` tag; `mp attachment save` writes both groups, and `mp attachment open` opens the inline ones only when the message has nothing else (a phone photo).
 The forward leaves inline references out, and `messages.has_attachments` counts real attachments only, so a message whose parts are all inline images shows no paperclip.
 On Graph the paperclip also keeps the server's own `hasAttachments` (`FetchedEmail::server_has_attachments`): it is false for an inline-only message, so a true one names a real attachment even when that is an attached Outlook item or a cloud link the store never holds, beside a stored logo; the metadata backfill reads the same fact from a non-file entry in the listing.
 The browser rendition (`message.html` and `message.materialise_html`, `html_rendition` in the daemon) inlines `cid:` images as `data:` URIs from the stored blobs by `content_id` (`read::inline_references` and `read::inline_images_of`), which is what makes them show on a Graph row, which has no raw message; the desktop reader loads that rendition and needs nothing of its own.
@@ -357,9 +357,9 @@ Graph inline-only messages stored before 88342da1 have no attachment reference a
 
 ### Read
 
-Everything the TUI, `mp dump-mailbox` and the contact index show comes from `src/store/read.rs` and `src/store/drafts.rs`.
+Everything the TUI, `mp util dump-mailbox` and the contact index show comes from `src/store/read.rs` and `src/store/drafts.rs`.
 There is no directory-walk fallback: nothing writes `.md` for received mail, so a missing row is a bug in ingest and a walk that quietly produced the message anyway would hide it.
-Attachments are blobs, so anything that needs a file materialises them: `mp open` and the TUI's `o` into a handle directory under `<data_dir>/runtime/handles/`, one per handle, minted by the daemon and pinning the blob against the retention sweep for its lifetime (P5-U6, #0122), a forward draft into `<account_dir>/attachments/<message-id>/` so the draft keeps resolving them after the source row is archived or evicted.
+Attachments are blobs, so anything that needs a file materialises them: `mp attachment open` and the TUI's `o` into a handle directory under `<data_dir>/runtime/handles/`, one per handle, minted by the daemon and pinning the blob against the retention sweep for its lifetime (P5-U6, #0122), a forward draft into `<account_dir>/attachments/<message-id>/` so the draft keeps resolving them after the source row is archived or evicted.
 
 ### Mutate
 
@@ -372,7 +372,7 @@ The drain and a tick hold the same runtime turn, so a drain requested during a t
 A drainer drains once when it starts, which catches rows queued while no runtime was there to ask, and a mutation drain refused the engine gate by a pass outside the turn (the post-send outbox drain, a guarded `mp sync --mailbox`) reports `Resume::Busy` and is retried with a doubling backoff, six times at most.
 A drain that rolled ops back publishes `mutations.rolled_back` rather than a `sync.completed`, and every drain that ran publishes the mailbox counts that moved.
 Replay is exactly-once for the local half because the drain runs only the server op and never re-applies the local change, and it converges a crash-replayed not-found rather than failing it.
-The CLI (`mp archive`, `mp move`, `mp delete`) enqueues through the same `apply_*` and then runs the op synchronously with `pending_ops::run_and_settle`, keeping its blocking UX: a success retires the row, a refusal rolls the local half back and returns the error.
+The CLI (`mp mail archive`, `mp mail move`, `mp mail delete`) enqueues through the same `apply_*` and then runs the op synchronously with `pending_ops::run_and_settle`, keeping its blocking UX: a success retires the row, a refusal rolls the local half back and returns the error.
 That op is committed `settling` rather than `queued` (`Runner::Caller`), under a `SettleScope` the daemon opens before the commit and drops after the settle, so a sync tick draining the account while the op is on the server never runs it a second time (PERSO-236); the settle takes no engine turn, which would refuse the very tick its own change wakes.
 A `queued` row on a message that has an older `settling` row (same `target_message_id`, the `messages` row id a move keeps) waits for it, counted as still open with no attempt spent, so the ops on one message still run in the order they were committed; once the settle ends, the daemon asks the account's drainer for a drain when anything is queued.
 An older `queued` row the drain leaves owed holds the later ones on its message back the same way (PERSO-243): one whose backoff has not elapsed, one the server just refused short of `MAX_ATTEMPTS`, or one that waits itself; the drain works oldest first, so an older op that runs releases the ops behind it in the same pass, and a held op starts its own backoff and budget only once it is first in line.
@@ -437,7 +437,7 @@ The Graph listing leaves out a draft a staged send created (an outbox row's or a
 
 ### Send
 
-`send::send_draft(&EmailDraft, &SendContext) -> SentDraft` is the one orchestration behind `mp send`, `mp send-approved` and both TUI send keys: it builds the bytes, commits the outbox row, submits over SMTP or Graph depending on which the context names, and retires the draft file.
+`send::send_draft(&EmailDraft, &SendContext) -> SentDraft` is the one orchestration behind `mp draft send`, `mp draft send-approved` and both TUI send keys: it builds the bytes, commits the outbox row, submits over SMTP or Graph depending on which the context names, and retires the draft file.
 Callers keep only what differs between them, the confirmation prompt, the wording of the result and the exit code.
 Every caller reaches it through the daemon since P6-U2: the TUI's two send keys are `send.draft` and `send.approved` like the CLI's two commands, and the undo-send window in front of them is the daemon's scheduler rather than a timer in whichever client was open.
 
@@ -478,7 +478,7 @@ The marker is committed immediately before the one request that delivers (`sendM
 A JSON draft gets an Exchange `Message-ID`, so it carries ours in a `singleValueExtendedProperty` (`graph::MESSAGE_ID_PROPERTY`), and every lookup reads it as well as `internetMessageId`.
 The resume (`graph_submit::resume_rows`) settles every Graph `pending_send` row instead of sweeping it: with no marker it discards whatever an interrupted attempt left in Drafts under our `Message-ID` or the recorded id and submits afresh; with a marker it asks the mailbox, records a copy in Sent Items as sent, reads the recorded draft by its id 600 s after its send and sends that same draft again if it is still in Drafts, waits while it sits in the Outbox, and parks the row in `failed` when nothing is there.
 Only a 4xx, or Graph's throttling (429, a 503 with `Retry-After`), proves a delivering request sent nothing: `sendMail` and `/send` answer 202 and finish later, so any other 5xx, a lost answer and a 404 on a draft's `/send` all leave the row `pending_send` with its marker for that same reconciliation, the draft kept.
-A resume leaves alone any row whose draft a send in this process still holds, on both transports, and a resume that records a row as sent retires the draft file it was built from (`send::retire_draft_of_row`), so `mp send-approved` cannot send it again; `send_draft` also refuses a draft whose newest row is `done` unless the file names that send's `Message-ID`.
+A resume leaves alone any row whose draft a send in this process still holds, on both transports, and a resume that records a row as sent retires the draft file it was built from (`send::retire_draft_of_row`), so `mp draft send-approved` cannot send it again; `send_draft` also refuses a draft whose newest row is `done` unless the file names that send's `Message-ID`.
 A row with no marker whose recorded draft is no longer a plain draft in Drafts is given a marker and settled the same way, never resent, and a send whose marker does not commit does not go out.
 Every request of the staged send carries `Prefer: IdType="ImmutableId"`, so the recorded draft id follows the item into the Outbox and Sent Items.
 `mp outbox discard` on a Graph row deletes it at once, offline too, and commits a server cleanup (the `graph_cleanups` table, carried across a store rebuild like the outbox) that the next Graph resume carries out; it never deletes an item that has left Drafts.
@@ -712,7 +712,7 @@ A server event is answered through the account's backend, Graph's `accept`, `ten
 A comment with `send_response: false` is refused before the backend is reached, since Graph answers that pair with HTTP 400 and an answer nobody is told of has no reader for it.
 An invitation mail's event (`imip:<row_id>`) is answered with the iMIP reply `calendar.rsvp` sends, over SMTP through the durable outbox, the comment following the reply's body; `send_response: false` is refused there, because the iMIP path reads the user's answer back from the reply mail it sent.
 `message.invite` names an invitation mail's server event (`event_id`) on an account with a backend, so the reader's invitation card answers the server event in its place.
-The CLI's `mp event respond` and `mp invite`, the TUI's respond overlay and the desktop app's event card all answer through `event.respond`; `calendar.rsvp` stays as the iMIP path's own address.
+The CLI's `mp event respond`, on an event or on its invitation mail, the TUI's respond overlay and the desktop app's event card all answer through `event.respond`; `calendar.rsvp` stays as the iMIP path's own address.
 
 ### Creating events
 
@@ -799,10 +799,10 @@ No new method carries the prompt: `mp config show` prints the line, the desktop 
 | `src/ingest.rs` | The receive-path writer: fetched message to one `messages` row plus blobs, FTS maintenance, cursors, `prune_vanished`, `apply_seen_flags`, `graph_uid` |
 | `mp-core/search.rs` | The unified search grammar (#0086a): one parser (`parse`) to one AST (`Query`/`Clause`/`Term`, plus the `in:`/`message-id:` directives), the CLI-flag builder (`from_cli`), and four renderers (`to_imap` with a `has:attachment` post-filter split, `to_gmail`/`to_gmail_search_command` for `X-GM-RAW`, both sending a non-ASCII value as a UTF-8 literal under `CHARSET UTF-8`, `to_graph` for one Graph request, a KQL `$search` or the Message-ID `$filter`, never both, `to_fts` for the local word index and `to_fts_substring` for both local indexes, PERSO-276). Malformed queries return a caret-pointed `ParseError`. `fts_expression` survives as a thin renderer wrapper. `mp-core/imap_query.rs` beside it holds the three pure IMAP string helpers it shares with `imap_client::search` (`normalize_message_id`, `bracketed_message_id`, `parse_date_to_imap`). |
 | `mp-core/selector.rs` + `src/selector.rs` | The `mp://account/mailbox/key` grammar: parse, resolve, format. Namespace fixed by the command, never sniffed. Split at the resolvers: the grammar is in `mp-core`, the two indexed lookups stay beside the store. |
-| `src/dump.rs` | `mp dump-mailbox`: path-free NDJSON envelope dump of the store, the parity harness for the data-layer rewrite |
-| `src/read_cmd.rs` | `mp show`, `mp list-messages` (#0062) and the `mp search --local` listing (#0043): the human read surface over `store::read` and `store::search`, offline, rendering to a `String` so the layout is testable. Not the dump: that is an oracle with a pinned record shape. It also holds what `mp search`'s server leg prints around the daemon's hits (`server_search_lines`, the `--json` record of a hit), decided from the `message.search_server` settle. |
-| `src/draft_cmd.rs` | Rendering for the draft slice (P4-U6): the bytes `mp list`, `mp validate` and the bare-selector dry run print, built from the daemon's `mp_protocol::draft` answers, listings to stdout and skip/collision warnings to stderr |
-| `src/cutover.rs` | `mp cutover` (#0040): the end of the file-era transition. Mints an `id:` into any draft that has none (the one-time draft "import"; the drafts directory never moved) and reports the dead file-era mailbox directories. Deletes nothing, by design. |
+| `src/dump.rs` | `mp util dump-mailbox`: path-free NDJSON envelope dump of the store, the parity harness for the data-layer rewrite |
+| `src/read_cmd.rs` | `mp mail show`, `mp mail list` (#0062) and the `mp mail search --local` listing (#0043): the human read surface over `store::read` and `store::search`, offline, rendering to a `String` so the layout is testable. Not the dump: that is an oracle with a pinned record shape. It also holds what `mp mail search`'s server leg prints around the daemon's hits (`server_search_lines`, the `--json` record of a hit), decided from the `message.search_server` settle. |
+| `src/draft_cmd.rs` | Rendering for the draft slice (P4-U6): the bytes `mp draft list`, `mp draft validate` and the bare-selector dry run print, built from the daemon's `mp_protocol::draft` answers, listings to stdout and skip/collision warnings to stderr |
+| `src/cutover.rs` | `mp util cutover` (#0040): the end of the file-era transition. Mints an `id:` into any draft that has none (the one-time draft "import"; the drafts directory never moved) and reports the dead file-era mailbox directories. Deletes nothing, by design. |
 | `mp-core/reconcile.rs` + `src/reconcile.rs` | iMIP invite reconciliation, folded over the rows at display time and never persisted: attendee `PARTSTAT`s (#0030) and, since #0031, the `(UID, RECURRENCE-ID)` cancellation/version fold (`fold_status`) that marks an event cancelled, superseded, or missing individual occurrences. Split at the readers: the fold is in `mp-core`, the three functions that open a store and read blobs stay. |
 | `src/agenda.rs` | The local agenda (#0034): one row per `(UID, RECURRENCE-ID)` over the account's invite rows, deduped by `(sequence, dtstamp, is_organizer, mailbox, uid)`, sorted by start with undated last, answered as `mp_protocol::calendar::AgendaEvent`. It is what `calendar.view` turns into the invitation mails' events, which the TUI's Calendar view reads since PERSO-200; it was `tui::app::calendar_view` until #0126 (P5-U10c-I2). |
 | `mp-core/parse.rs` | RFC822 parsing, attachment extraction and sanitisation, `inline_images` and `embed_inline_images` (the `cid:`-referenced image parts, inlined as `data:` URIs for the browser view and the `.html` companion; the in-pane rendering they were written for was retired by #0109), `open_file_with_system()`, `materialisation_dir()`, `stable_attachments_dir()`, `ensure_utf8_charset()` |
@@ -849,7 +849,7 @@ No new method carries the prompt: `mp config show` prints the line, the desktop 
 | `write.rs` | The optimistic local half of a flag, move or delete |
 | `drafts.rs` | The derived index over `<account_dir>/drafts/` |
 | `blobs.rs` | The content-addressed blob store and its refcount discipline |
-| `sweep.rs` | The retention sweep (#0060): the over-cap two-strike marker, the eviction order, `mp store gc` |
+| `sweep.rs` | The retention sweep (#0060): the over-cap two-strike marker, the eviction order, `mp util gc` |
 | **`src/imap_client/`** | |
 | `mod.rs` | `ImapStream` wrapper, `open_imap_session()`, re-exports |
 | `pool.rs` | The persistent session pool (`checkout`, `PooledSession`) and `ServerCaps`, the strict post-LOGIN capability gate (#0041) |
@@ -862,7 +862,7 @@ No new method carries the prompt: `mp config show` prints the line, the desktop 
 | `sent.rs` | `ImapSentMailbox`: the APPEND seam the outbox drives, faked in tests |
 | **`src/daemon/`** (the files the daemon section above does not name) | |
 | `sync_outcome.rs` | `from_sync_result`: an engine `SyncResult` to the wire's `SyncCompleted` (P3b-U6), plus the `MAILYPOPPINS_DAEMON_FAKE_SYNC_OUTCOME` fake the sync-slice tests arm |
-| `methods/message_server.rs` | `message.search_server` and `message.fetch` (P5-U10c): the server search every client runs (the TUI overlay, the desktop search bar, `mp search`), with its dedup, attachment post-filter and hit stream, and the overlay's `f` ingest |
+| `methods/message_server.rs` | `message.search_server` and `message.fetch` (P5-U10c): the server search every client runs (the TUI overlay, the desktop search bar, `mp mail search`), with its dedup, attachment post-filter and hit stream, and the overlay's `f` ingest |
 | `state/revision.rs` | The newtypes the canonical state is addressed by: `Revision` (dense, monotonic per instance), `InstanceId`, `ConnectionId` |
 | **`clients/tui/src/`** | |
 | `lib.rs` | Event loop (`run_loop`), the session and event-stream drain, background result drain. One iteration drains the queued terminal events and the queued daemon events into the model and then paints once (#0108), both bounded by `MAX_COALESCED_EVENTS` and `COALESCE_BUDGET`, stopping early on an action that `Action::suspends_terminal()` flags. |
@@ -883,7 +883,7 @@ No new method carries the prompt: `mp config show` prints the line, the desktop 
 | `bootstrap.rs` | `App::shell`, `App::from_bootstrap` and the two `apply_bootstrap` entries (startup, which skips an account that already opened, and resync, which does not) |
 | `types.rs` | `EmailEntry`, `AccountState`, `BgResult`, `Action`, `Focus`, `MailboxKind`, mailbox builders, and the three wire-row mappers (`entry_from_row`, `entry_from_draft`, `entry_from_skip`) |
 | `keys.rs` | `handle_key()` dispatch and all `handle_*_key()` methods |
-| `keymap.rs` | The single `KEYMAP` table behind the help overlay, the hint bar and `mp dump-keys` |
+| `keymap.rs` | The single `KEYMAP` table behind the help overlay, the hint bar and `mp util dump-keys` |
 | `jump_date.rs` | The closed date grammar behind jump-to-date (`g t`, #0017): pure, clock-free, `parse_jump_date(input, today)` |
 | **`clients/tui/src/ui/`** | |
 | `mod.rs` | `view()`, the top-level layout dispatch, including the #TKT-0044 pane zoom (one pane over the whole content area, hint bar kept) and the shared overlay dispatch. The hint bar is the last row, one line without a box, and every row above it is a pane's. It ends on `Space Views`, the leader that changes the view, whose own list names the three views when it is pressed: the context's hints are cut before it, and a line too short for it shows none of it. While a text input holds the keyboard (`App::text_input`: the mail filter, the jump-to-date, attach-file and note prompts, the contacts search), `handle_key` sends it every key and the bar names none, the line empty but for the profile; the jump-to-date and attach-file prompts name their Enter and Esc on the list pane's bottom border instead (PERSO-403). A theme that paints its own background (every theme but `terminal`) first gets a rounded outer frame in its `border` colour, the edge between its ground and the terminal's; panes, hint bar, overlays and popups all lay out inside it, while the width tiers stay keyed on the terminal's own width so an 80-column terminal keeps the full split |
@@ -934,7 +934,7 @@ A closed socket refuses every in-flight call at once rather than waiting out the
 `Queries` is an object-safe trait with one method, `call`, implemented for `Session` and for `QueryHandle`, so a query layer is testable against an in-process `Dispatcher` without a socket.
 The typed reads are `mp-client`'s and answer protocol types; the TUI's own `list_emails`, `mailbox_counts`, `message_body`, `draft_body`, `thread`, `calendar_view`, `message_invite` and `message_ics` map those onto `EmailEntry`, `MailboxInfo`, `CalendarEvent` and `MessageRef`, and turn a refusal into an empty pane and a line in the log, which is presentation and therefore the client's.
 
-A wire row is a `MessageListRow` and goes through `entry_from_row`, the same mapper the store-backed oracle in `src/tui_tests/oracle.rs` feeds, so the two are equal by construction rather than by inspection; `mp list-messages` and `mp search` decode through the same `mp_client::queries::row_from_wire`.
+A wire row is a `MessageListRow` and goes through `entry_from_row`, the same mapper the store-backed oracle in `src/tui_tests/oracle.rs` feeds, so the two are equal by construction rather than by inspection; `mp mail list` and `mp mail search` decode through the same `mp_client::queries::row_from_wire`.
 `MessageRowDelta` is `mp-client`'s and carries the protocol row; the TUI's `apply_row_delta` folds it into a `Vec<EmailEntry>`.
 A held `EmailEntry` list is keyed by `messages.id`, carries no uid, and the daemon removes a row by `(mailbox, uid)`, so the TUI keeps a process-wide `(account, mailbox) -> (uid -> id)` table; a uid it does not know owes a refetch rather than a guess.
 `mp-client`'s own `apply_row_delta` over `Vec<MessageListRow>` needs no such table, because the protocol row carries the uid.
@@ -1099,7 +1099,7 @@ Layout under the data dir:
 ```
 
 `voice-snapshots/` holds the drafts of the accounts `[voice_snapshots] accounts` lists (default `["tum"]`, `[]` turns it off), for the voice lane of the nightly reflection loop (`src/voice_snapshot.rs`).
-The daemon writes `<draft-id>.json` when one of its draft-creating methods (`draft.create`, `draft.reply`, `draft.forward`, `draft.create_from_message`, `contact.vcard_draft`) has written the file, before the answer goes out: `draft_id`, `account`, `created` (RFC 3339, UTC), `subject`, `to_domain` (the first `to:` recipient's domain, never an address) and `body`, the Markdown body as created; both `body` and `sent_body` are cut above a reply's or forward's quote marker (`mp_core::draft::reply_area`), keeping the writer's text and signature and leaving out the attribution line, the forwarded header block and the quoted original, which name the original's people and are their writing; text written into the file later is only in the send's `sent_body`, so a writer that has its text first hands it over at creation (`mp new --to --cc --subject --body-file`, `mp reply --body-file`, `mp forward --body-file`, the `body` of the three methods).
+The daemon writes `<draft-id>.json` when one of its draft-creating methods (`draft.create`, `draft.reply`, `draft.forward`, `draft.create_from_message`, `contact.vcard_draft`) has written the file, before the answer goes out: `draft_id`, `account`, `created` (RFC 3339, UTC), `subject`, `to_domain` (the first `to:` recipient's domain, never an address) and `body`, the Markdown body as created; both `body` and `sent_body` are cut above a reply's or forward's quote marker (`mp_core::draft::reply_area`), keeping the writer's text and signature and leaving out the attribution line, the forwarded header block and the quoted original, which name the original's people and are their writing; text written into the file later is only in the send's `sent_body`, so a writer that has its text first hands it over at creation (`mp draft new --to --cc --subject --body-file`, `mp draft reply --body-file`, `mp draft forward --body-file`, the `body` of the three methods).
 The send that delivers the draft, live (`send::send_draft`) or completed by a resume (`send::retire_draft_of_row`), adds `sent_message_id`, `sent_at` and `sent_body` before the draft file is settled, and only to a snapshot that exists, so the send side reads no setting.
 Every write prunes the account's snapshots created more than 90 days ago, and a snapshot that cannot be written is a logged warning that blocks neither the draft nor the send.
 

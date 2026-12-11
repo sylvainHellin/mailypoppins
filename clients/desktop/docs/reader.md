@@ -160,7 +160,7 @@ Where no picker opens, such as a browser under `pnpm dev`, the alert says "The f
 A save that went through closes the dialog and says "Saved 2 files to ~/Downloads" in the activity area, with the directory as typed; parts that failed turn it into an alert naming why.
 
 The Export dialog ("Export message", `te` or the palette's "Export message as .eml") has the Save dialog's Directory field and Browse, and shares its last directory both ways.
-Export calls `message_export`, which copies the daemon's `message.materialise_eml` file, the raw RFC 822 message `mp export` writes as `<date>_<subject>.eml`, into the directory with the `_1` rule and releases the handle ([rust-layer.md](rust-layer.md), "Attachments").
+Export calls `message_export`, which copies the daemon's `message.materialise_eml` file, the raw RFC 822 message `mp mail export` writes as `<date>_<subject>.eml`, into the directory with the `_1` rule and releases the handle ([rust-layer.md](rust-layer.md), "Attachments").
 It says "Exported <file> to <directory>" in the activity area; a draft says it is a file already.
 On a server-only hit Export calls `message_export` with the hit as its source, which hands the daemon the hit's `{message_id, mailbox}`: the daemon downloads the server's raw copy without ingesting it, so the hit stays a hit, and names the file off its own `Subject:` and `Date:`.
 

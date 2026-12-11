@@ -285,8 +285,8 @@
 //!
 //! # The legacy suites, twinned
 //!
-//! `rg -l 'contacts|calendar rebuild|store gc|cutover|set-password|config init|
-//! add-account|invite accept' tests/*.rs` finds the daemon suites, plus
+//! `rg -l 'contacts|calendar rebuild|util gc|cutover|set-password|config init|
+//! add-account|event respond' tests/*.rs` finds the daemon suites, plus
 //! `tests/draft_integration.rs`, whose mentions are of drafts and not of these
 //! commands. The behaviour under these names lives in unit tests inside
 //! `src/contacts/`, `src/cutover.rs`, `src/store/sweep.rs`, `src/config_cmd/`

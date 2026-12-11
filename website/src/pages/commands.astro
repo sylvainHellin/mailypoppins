@@ -15,61 +15,70 @@ import tuiKeys from '../data/tui-keys.json';
 
 const draftCommands = [
   { command: 'mp <selector>', description: 'Preview a draft (dry-run)' },
-  { command: 'mp new <name> [--to <addr>]... [--cc <addr>]... [--subject <text>] [--body-file <path>] [-s <name>|--no-signature]', description: 'Create a new draft from template and print its selector; --to and --cc (each repeatable) and --subject fill in its headers, and --body-file writes the text of a file (- for stdin) above the signature, so the draft is complete when it is created' },
-  { command: 'mp list [--status draft|approved|sent] [--json]', description: "List the account's drafts (--json prints them as JSON on stdout)" },
-  { command: 'mp validate [<selector>]', description: 'Validate one draft, or every draft of the account' },
-  { command: 'mp path <selector>', description: 'Print the filesystem path of a draft' },
-  { command: 'mp edit <selector>', description: 'Open a draft in the first of $VISUAL and $EDITOR naming a terminal editor, else the first one set' },
-  { command: 'mp mark-approved <selector>', description: 'Mark draft as approved' },
-  { command: 'mp mark-draft <selector>', description: 'Demote approved draft back to draft' },
-  { command: 'mp delete <drafts-selector>... [--force]', description: 'Delete one or more drafts (file + index row); --force is required for an approved draft' },
+  { command: 'mp draft new <name> [--to <addr>]... [--cc <addr>]... [--subject <text>] [--body-file <path>] [-s <name>|--no-signature]', description: 'Create a new draft from template and print its selector; --to and --cc (each repeatable) and --subject fill in its headers, and --body-file writes the text of a file (- for stdin) above the signature, so the draft is complete when it is created' },
+  { command: 'mp draft reply <selector> [--all] [--mailbox <name>] [--body-file <path>] [-s <name>|--no-signature]', description: 'Create a reply draft and print its selector; --body-file writes the text of a file (- for stdin) where you would type it, above the signature and the quoted original' },
+  { command: 'mp draft forward <selector> [--mailbox <name>] [--as-attachment] [--body-file <path>] [-s <name>|--no-signature]', description: 'Create a forward draft and print its selector; --as-attachment attaches the original as an .eml (message/rfc822, quoted thread and attachments inside) instead of carrying its attachments, under a body holding only the signature; --body-file writes the text of a file (- for stdin) above the signature and the forwarded message' },
+  { command: 'mp draft list [--status draft|approved|sent] [--json]', description: "List the account's drafts (--json prints them as JSON on stdout)" },
+  { command: 'mp draft validate [<selector>]', description: 'Validate one draft, or every draft of the account' },
+  { command: 'mp draft path <selector>', description: 'Print the filesystem path of a draft' },
+  { command: 'mp draft edit <selector>', description: 'Open a draft in the first of $VISUAL and $EDITOR naming a terminal editor, else the first one set' },
+  { command: 'mp draft approve <selector>', description: 'Mark draft as approved' },
+  { command: 'mp draft unapprove <selector>', description: 'Demote approved draft back to draft' },
   { command: 'mp draft resolve <drafts-selector> --keep local|server', description: 'Settle a drafts-mirror conflict: --keep local keeps the conflict copy, the text written here, which takes the draft\'s place and goes to the server at the next sync; --keep server keeps the draft, the server\'s text, and drops the copy; the other text goes to drafts/.retired/. Name the conflict copy, or a draft with exactly one; a draft with none is refused as not in conflict' },
-  { command: 'mp delete --sent', description: "Clear every sent draft of the account" },
-  { command: 'mp send <selector> [-y]', description: 'Send a single approved email; one that never reached the server says it is not sent yet and waits in the outbox, which sends it on its own for up to 24 hours after you queued it' },
-  { command: 'mp send --invite ...', description: 'Send a calendar invitation (iMIP REQUEST)' },
-  { command: 'mp send-approved [--all-accounts] [-y]', description: 'Send every approved draft of the account' },
+  { command: 'mp draft send <selector> [-y]', description: 'Send a single approved email; one that never reached the server says it is not sent yet and waits in the outbox, which sends it on its own for up to 24 hours after you queued it' },
+  { command: 'mp draft send --invite ...', description: 'Send a calendar invitation (iMIP REQUEST)' },
+  { command: 'mp draft send-approved [--all-accounts] [-y]', description: 'Send every approved draft of the account' },
+  { command: 'mp draft delete <selector>... [--force]', description: 'Delete one or more local drafts (file + index row); --force is required for an approved draft, and a received selector is refused with a pointer to mp mail delete' },
+  { command: 'mp draft delete --sent', description: "Clear every sent draft of the account" },
+];
+
+const outboxCommands = [
   { command: 'mp outbox list [--json]', description: 'Show queued, retrying, failed and partly delivered submissions (--json prints them as JSON on stdout). A send that never reached the server (no connection, a host that does not resolve, an untrusted certificate) is sent again on its own with a later sync, for up to 24 hours after you queued it: it lists as retrying, with its next try and when the retries stop, and after that as failed, saying it stopped retrying without reaching the server, so nothing was sent' },
   { command: 'mp outbox retry <id>', description: 'Send a failed submission again, a send whose retries stopped after 24 hours included; one you discarded already, listed again after a store rebuild or a copy given up, is never sent again, and mp outbox discard removes it' },
   { command: 'mp outbox discard <id>', description: 'Drop a submission and release its bytes; an invitation update or cancellation some attendee may already hold (delivered to one, or sent with no verdict) is first filed in your local Sent mailbox, so the agenda keeps that version and your next change of the meeting builds on it, and is then filed in the Sent folder on your server by the next sync, out of the outbox list meanwhile, so a fresh store still has it' },
-  { command: 'mp reply <selector> [--all] [--mailbox <name>] [--body-file <path>] [-s <name>|--no-signature]', description: 'Create a reply draft and print its selector; --body-file writes the text of a file (- for stdin) where you would type it, above the signature and the quoted original' },
-  { command: 'mp forward <selector> [--mailbox <name>] [--as-attachment] [--body-file <path>] [-s <name>|--no-signature]', description: 'Create a forward draft and print its selector; --as-attachment attaches the original as an .eml (message/rfc822, quoted thread and attachments inside) instead of carrying its attachments, under a body holding only the signature; --body-file writes the text of a file (- for stdin) above the signature and the forwarded message' },
 ];
 
-const imapCommands = [
+const mailCommands = [
+  { command: 'mp mail list [--mailbox <name>] [-n N] [--json]', description: 'List received messages from the local store (offline; --json prints them as JSON on stdout)' },
+  { command: 'mp mail show <selector> [--mailbox <name>] [--json]', description: 'Print one received message (headers, attachments, inline images and body) from the local store, fetching it from the server first when the store lacks it and the selector names its mailbox' },
+  { command: 'mp mail search --local <query> [--mailbox <name>] [-n N] [--sort <order>] [--full] [--json]', description: 'Full-text search over the local store (offline, every synced mailbox at once), newest first or in --sort order' },
+  { command: 'mp mail search <query> [--json]', description: 'Search emails on the server with one grammar (fields, has:attachment, dates, OR groups); --local searches the store offline; --json prints the hits as JSON on stdout' },
+  { command: 'mp mail export <selector> [--output <dir>] [--mailbox <name>]', description: 'Write the raw message (RFC 822, quoted thread included) to <date>_<subject>.eml in a directory, ready to attach to another mail; a message stored without its raw form (every Graph message) is downloaded from the server' },
+  { command: 'mp mail archive <selector>... [--mailbox <name>]', description: 'Archive one or more received emails (server + local); a refusal is reported per selector and the rest still run' },
+  { command: 'mp mail move <selector>... <mailbox> [--mailbox <name>]', description: 'Move one or more received emails to another mailbox (server + local), named by role, slug or label (inbox, Junk, archive); an unknown name lists the account\'s mailboxes, and the mailbox the message is already in is refused' },
+  { command: 'mp mail delete <selector>... [--mailbox <name>]', description: 'Delete one or more received emails (server + local); a refusal is reported per selector and the rest still run, and a draft selector is refused with a pointer to mp draft delete' },
+];
+
+const attachmentCommands = [
+  { command: 'mp attachment open <selector> [--mailbox <name>]', description: 'Open the attachments in the default app; a message whose only parts are inline images opens those' },
+  { command: 'mp attachment save <selector> [--output <dir>] [--mailbox <name>]', description: 'Save the attachments and the inline images to a directory, fetching the message from the server first when the store lacks it and the selector names its mailbox' },
+];
+
+const mailboxCommands = [
   { command: 'mp sync [options]', description: 'Sync local folders with server; an account with only a server calendar syncs that calendar. A sync cut short by mp daemon stop or restart says so and exits 1; ^C cancels it and exits 130' },
   { command: 'mp watch [options]', description: 'Watch mailbox for changes (IMAP IDLE)' },
-  { command: 'mp list-mailboxes [--json]', description: 'List every folder on the server with its sync policy (sync, status-only, ignore) and its role, or why it is ignored (--json prints them as JSON on stdout)' },
-  { command: 'mp archive <selector>... [--mailbox <name>]', description: 'Archive one or more received emails (server + local); a refusal is reported per selector and the rest still run' },
-  { command: 'mp move <selector>... <mailbox> [--mailbox <name>]', description: 'Move one or more received emails to another mailbox (server + local), named by role, slug or label (inbox, Junk, archive); an unknown name lists the account\'s mailboxes, and the mailbox the message is already in is refused' },
-  { command: 'mp block <address|@domain> [--keep-existing] [--json]', description: "Block a sender for every account: its mail in each Inbox moves to that account's Junk folder (server + local), and after every sync the daemon moves what arrived from it since; a message moved back to the Inbox stays there, an account with no Junk folder keeps the mail and is named, an account's own address and its domain are refused, and --keep-existing moves only new mail" },
-  { command: 'mp unblock <address|@domain> [--json]', description: 'Remove a sender from the block list; nothing moves back from Junk' },
-  { command: 'mp blocked [--json]', description: 'List the blocked senders, one address or @domain per line' },
-  { command: 'mp delete <selector>... [--mailbox <name>]', description: 'Delete one or more received emails (server + local), or local drafts with drafts selectors; a refusal is reported per selector and the rest still run' },
-  { command: 'mp search <query> [--json]', description: 'Search emails on the server with one grammar (fields, has:attachment, dates, OR groups); --local searches the store offline; --json prints the hits as JSON on stdout' },
-  { command: 'mp open <selector> [--mailbox <name>]', description: 'Open the attachments in the default app; a message whose only parts are inline images opens those' },
-  { command: 'mp save <selector> [--output <dir>] [--mailbox <name>]', description: 'Save the attachments and the inline images to a directory, fetching the message from the server first when the store lacks it and the selector names its mailbox' },
-  { command: 'mp export <selector> [--output <dir>] [--mailbox <name>]', description: 'Write the raw message (RFC 822, quoted thread included) to <date>_<subject>.eml in a directory, ready to attach to another mail; a message stored without its raw form (every Graph message) is downloaded from the server' },
+  { command: 'mp mailbox list [--json]', description: 'List every folder on the server with its sync policy (sync, status-only, ignore) and its role, or why it is ignored (--json prints them as JSON on stdout)' },
 ];
 
-const storeCommands = [
-  { command: 'mp list-messages [--mailbox <name>] [-n N] [--json]', description: 'List received messages from the local store (offline; --json prints them as JSON on stdout)' },
-  { command: 'mp show <selector> [--mailbox <name>] [--json]', description: 'Print one received message (headers, attachments, inline images and body) from the local store, fetching it from the server first when the store lacks it and the selector names its mailbox' },
-  { command: 'mp search --local <query> [--mailbox <name>] [-n N] [--sort <order>] [--full] [--json]', description: 'Full-text search over the local store (offline, every synced mailbox at once), newest first or in --sort order' },
-];
 
 const storeOptions = [
   { command: '--mailbox <name>', description: 'Mailbox to list (role, slug or sidebar label). Default: every mailbox of the account, grouped' },
   { command: '-n, --limit <N>', description: 'Max messages per mailbox listed (default: 20)' },
   { command: '-A, --account <name>', description: 'Account to read (default: first in config)' },
-  { command: '--json', description: 'Emit one JSON object instead of the human layout (mp show: the message; mp list-messages and mp search: the listing, with selectors and ISO 8601 dates)' },
+  { command: '--json', description: 'Emit one JSON object instead of the human layout (mp mail show: the message; mp mail list and mp mail search: the listing, with selectors and ISO 8601 dates)' },
 ];
 
-const maintenanceCommands = [
+const hooksCommands = [
   { command: 'mp hooks list [--json]', description: 'List the mail hooks of [[accounts.hooks]] with their cursor and last run (every account unless -A names one)' },
   { command: 'mp hooks test <hook> <selector> [--json]', description: "Check a hook against a stored message: each match criterion's verdict, the authenticated sender among them; runs nothing" },
   { command: 'mp hooks replay <hook> <selector>', description: 'Run a hook for a stored message now, in the daemon, behind the same match table; the cursor does not move' },
-  { command: 'mp store gc [--dry-run] [--force] [--all-accounts]', description: 'Run the retention sweep now: evict cached blobs over the disk cap. The first over-cap run only warns and records a marker; run it again to evict. --dry-run prints what would go without touching anything; a plan reclaiming more than half the store is refused without --force. The sweep also runs automatically after every sync.' },
-  { command: 'mp cutover [-A NAME] [--dry-run]', description: 'End the pre-1.0 file-era layout: give any draft that has none an id: field, and report the old .md mailbox directories nothing reads any more' },
+];
+
+const utilCommands = [
+  { command: 'mp util gc [--dry-run] [--force] [--all-accounts]', description: 'Run the retention sweep now: evict cached blobs over the disk cap. The first over-cap run only warns and records a marker; run it again to evict. --dry-run prints what would go without touching anything; a plan reclaiming more than half the store is refused without --force. The sweep also runs automatically after every sync.' },
+  { command: 'mp util cutover [-A NAME] [--dry-run]', description: 'End the pre-1.0 file-era layout: give any draft that has none an id: field, and report the old .md mailbox directories nothing reads any more' },
+  { command: 'mp util dump-mailbox [--json]', description: 'Dump the message envelopes of the local store as NDJSON, every account: the parity oracle, its record shape pinned' },
+  { command: 'mp util dump-keys [--json]', description: 'Dump the TUI key bindings as Markdown, or as JSON for the desktop keymap' },
 ];
 
 const configCommands = [
@@ -114,9 +123,9 @@ const signatureCommands = [
 ];
 
 const blockCommands = [
-  { command: 'mp block <address|@domain> [--keep-existing] [--json]', description: "Block a sender for every account and move its mail from each Inbox to Junk; --keep-existing leaves what is already there" },
-  { command: 'mp unblock <address|@domain> [--json]', description: 'Remove a sender from the block list; its mail already in Junk stays there' },
-  { command: 'mp blocked [--json]', description: 'List the blocked senders' },
+  { command: 'mp block add <address|@domain> [--keep-existing] [--json]', description: "Block a sender for every account and move its mail from each Inbox to Junk; --keep-existing leaves what is already there" },
+  { command: 'mp block remove <address|@domain> [--json]', description: 'Remove a sender from the block list; its mail already in Junk stays there' },
+  { command: 'mp block list [--json]', description: 'List the blocked senders' },
 ];
 
 const notesCommands = [
@@ -140,12 +149,12 @@ const syncOptions = [
 ];
 
 const globalOptions = [
-  { command: '-A, --account <name>', description: 'Account to use, before or after the command (default: first in config; mp calendar rebuild, mp calendar list, mp calendar view, mp calendar reminders, mp cutover and mp contacts rebuild cover every account unless it names one, and mp calendar view takes it more than once; mp -A <name> with no command opens the TUI on that account). Refused by the commands that act on no account: mp daemon, mp completions, mp dump-keys, mp account list, and mp config init, show, add-account, reset-secrets, path and open' },
+  { command: '-A, --account <name>', description: 'Account to use, before or after the command (default: first in config; mp calendar rebuild, mp calendar list, mp calendar view, mp calendar reminders, mp util cutover and mp contacts rebuild cover every account unless it names one, and mp calendar view takes it more than once; mp -A <name> with no command opens the TUI on that account). Refused by the commands that act on no account: mp daemon, mp completions, mp util dump-keys, mp account list, and mp config init, show, add-account, reset-secrets, path and open' },
   { command: '--profile <name>', description: 'Profile to run on, before or after the command, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile; --profile default is the default profile). A name is 1 to 12 letters, digits, - or _, and a profile beside MAILYPOPPINS_CONFIG_DIR or MAILYPOPPINS_DATA_DIR is refused. mp --profile <name> with no command opens the TUI on that profile' },
 ];
 
 const signatureOptions = [
-  { command: '-s, --signature <name>', description: 'Use a specific signature (mp new, mp reply, mp forward, and mp send --invite)' },
+  { command: '-s, --signature <name>', description: 'Use a specific signature (mp draft new, mp draft reply, mp draft forward, and mp draft send --invite)' },
   { command: '--no-signature', description: 'Skip signature entirely (the same four)' },
 ];
 
@@ -159,8 +168,7 @@ const calendarCommands = [
   { command: 'mp event cancel <event-id> [-A NAME] [--scope occurrence|series] [--comment TEXT] [--occurrence WHEN]', description: 'Cancel a meeting you organize: the server sends every attendee the cancellation, with the comment, or on a CalDAV server that does not schedule mp mails it, the attendees it reached listed and each one it did not reach yet printed as on mp event update; on an occurrence of a series --scope names it alone or the whole series. An invitation you sent by mail (imip:<row-id>) is cancelled by mail, every attendee getting a METHOD:CANCEL, and stays on the agenda, cancelled, or, when it invites nobody but you, is cancelled without any mail and says so; --occurrence names one occurrence of such a series by its start, read in the series\' own zone (a bare date for an all-day series); the attendees told are listed, and each one the mail did not reach yet is printed as on mp event update. As on mp event update, it is refused while an earlier change of the invitation still waits in the outbox. A meeting someone else organizes is declined with mp event respond instead, and one that invites nobody is deleted; --json prints the result' },
   { command: 'mp event delete <event-id> [-A NAME] [--scope occurrence|series]', description: 'Delete an event that tells nobody: one without attendees, or your copy of a meeting its organizer cancelled; on an occurrence of a series --scope names it alone or the whole series; a live meeting is cancelled (organizer) or declined (attendee) instead; --json prints the result' },
   { command: 'mp event show <event-id> [-A NAME] [--json]', description: 'Print one event: when, where, organizer, attendees with their answers and proposed times, your own answer, whether new times are accepted, the series rule (and whether this occurrence was changed), the occurrences of an invitation mail\'s series its organizer cancelled on their own, the online meeting and its service, link and description; --json adds the series of an occurrence' },
-  { command: 'mp event respond <event-id> accept|tentative|decline [-A NAME]', description: 'Answer an invitation through the server for a server event, or by iMIP reply for an invitation mail (imip:<row_id>); --comment TEXT adds a note, --no-send-response records the answer without telling the organizer (server events only, and without --comment), --propose WHEN with tentative or decline proposes a new time to the organizer (keeping the event\'s length unless --propose-end or --propose-duration names another, read in the event\'s zone, the local one for an all-day event, unless --zone names another; not on an invitation mail); on a CalDAV server that does not schedule mp mails the reply itself. A reply the organizer\'s mail server defers waits in the outbox and goes out with a later sync, printed under the answer with exit status 0; one parked in the outbox or refused for good is printed with its reason, which fails an invitation mail\'s answer (exit status 1), since nothing else records it, while a server calendar keeps the answer; --json prints the result' },
-  { command: 'mp invite accept|tentative|decline <selector> [--comment TEXT] [--no-send-response]', description: 'Answer a received invitation mail: through the server when the account has a server calendar holding its event, else by iMIP REPLY' },
+  { command: 'mp event respond <event-id>|<selector> accept|tentative|decline [-A NAME] [--mailbox <name>]', description: 'Answer an invitation through the server for a server event, or by iMIP reply for an invitation mail (imip:<row_id>); a received invitation mail (mp://<account>/<mailbox>/<message-id>, or a key with --mailbox) is answered for its event, through the server when the account\'s server calendar holds it, else by iMIP REPLY; --comment TEXT adds a note, --no-send-response records the answer without telling the organizer (server events only, and without --comment), --propose WHEN with tentative or decline proposes a new time to the organizer (keeping the event\'s length unless --propose-end or --propose-duration names another, read in the event\'s zone, the local one for an all-day event, unless --zone names another; not on an invitation mail); on a CalDAV server that does not schedule mp mails the reply itself. A reply the organizer\'s mail server defers waits in the outbox and goes out with a later sync, printed under the answer with exit status 0; one parked in the outbox or refused for good is printed with its reason, which fails an invitation mail\'s answer (exit status 1), since nothing else records it, while a server calendar keeps the answer; --json prints the result' },
   { command: 'mp calendar reminders [-A NAME] [--json]', description: 'List the reminders that fired and wait for you: the summary, when the event starts, where, and the account and event id a dismissal names (every account unless -A names one); --json prints the calendar.reminders answer' },
   { command: 'mp calendar reminder dismiss <event-id> [-A NAME]', description: 'Dismiss an event\'s reminder in every client, and in Outlook on a Microsoft 365 account; a reminder dismissed before it fires does not fire' },
   { command: 'mp calendar reminder snooze <event-id> [--minutes N] [-A NAME]', description: 'Snooze an event\'s reminder for N minutes (default 5) in every client, and in Outlook on a Microsoft 365 account' },
@@ -258,19 +266,19 @@ const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
       <p>
         The leading segments can be left off: the account falls back to <code>-A/--account</code>
         or the first account in your config, and the mailbox to <code>--mailbox</code> or the
-        command's own scope. <code>mp send 9f2c1ab30d5e4471</code> and
-        <code>mp send mp://work/drafts/9f2c1ab30d5e4471</code> are the same command. A key that
+        command's own scope. <code>mp draft send 9f2c1ab30d5e4471</code> and
+        <code>mp draft send mp://work/drafts/9f2c1ab30d5e4471</code> are the same command. A key that
         matches messages in two mailboxes is reported with both full selectors rather than
         resolved by guesswork; <code>--mailbox</code> picks one. When one mailbox holds two
         copies of a message, the refusal lists each with its UID appended,
         <code>mp://&lt;account&gt;/&lt;mailbox&gt;/&lt;key&gt;/&lt;uid&gt;</code>, and that
         selector names the one copy. Every command that creates or
         lists something prints the fully qualified form, which pastes straight into the next
-        command, and <code>mp path &lt;selector&gt;</code> is the one way back to a filesystem path.
+        command, and <code>mp draft path &lt;selector&gt;</code> is the one way back to a filesystem path.
       </p>
       <p>
         A received selector that names its mailbox works even when no sync stored the message,
-        as for a server hit of <code>mp search</code>: <code>show</code>, <code>save</code>,
+        as for a server hit of <code>mp mail search</code>: <code>show</code>, <code>save</code>,
         <code>open</code>, <code>export</code>, <code>reply</code>, <code>forward</code>,
         <code>archive</code>, <code>move</code>, <code>delete</code> and <code>invite</code> fetch it
         from the server first and say so on stderr. When the store holds the message in another
@@ -279,54 +287,65 @@ const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
         name its selector, since the Inbox and Sent copies of a message are two messages on the server.
       </p>
       <p>
-        On a terminal, <code>mp new</code>, <code>mp edit</code>, <code>mp reply</code>,
-        <code>mp forward</code>, <code>mp mark-approved</code> and <code>mp mark-draft</code> print
-        <code>&#10003; &lt;selector&gt;</code>, <code>mp archive</code> and <code>mp move</code> print
+        On a terminal, <code>mp draft new</code>, <code>mp draft edit</code>, <code>mp draft reply</code>,
+        <code>mp draft forward</code>, <code>mp draft approve</code> and <code>mp draft unapprove</code> print
+        <code>&#10003; &lt;selector&gt;</code>, <code>mp mail archive</code> and <code>mp mail move</code> print
         the selector they moved the message to under <code>&#10003; archived</code> or
-        <code>&#10003; moved</code>, and <code>mp save</code> prints
+        <code>&#10003; moved</code>, and <code>mp attachment save</code> prints
         <code>&#10003; &lt;path&gt;</code> per file. When stdout is a pipe or a file, each prints
         only the bare selector or path, one per line, so
-        <code>sel=$(mp new note) &amp;&amp; mp path "$sel"</code> works as written.
+        <code>sel=$(mp draft new note) &amp;&amp; mp draft path "$sel"</code> works as written.
       </p>
     </section>
 
     <section>
-      <h2 id="draft-commands">Draft Commands</h2>
-      <CommandTable commands={draftCommands} />
-    </section>
-
-    <section>
-      <h2 id="imap-commands">IMAP Commands</h2>
-      <CommandTable commands={imapCommands} />
-    </section>
-
-    <section>
-      <h2 id="store-commands">Local Store Commands</h2>
+      <h2 id="renamed-commands">Renamed in 0.14</h2>
       <p>
-        Offline reads over what <code>mp sync</code> already brought down. They open no
+        0.14 grouped the commands under nouns: <code>mp draft</code>, <code>mp mail</code>,
+        <code>mp attachment</code>, <code>mp mailbox</code>, <code>mp block</code>,
+        <code>mp event</code> and <code>mp util</code>. An old name such as <code>mp archive</code>
+        or <code>mp list-messages</code> fails with a usage error naming its replacement
+        (<code>mp mail archive</code>, <code>mp mail list</code>) until 0.16;
+        <code>mp invite accept &lt;selector&gt;</code> became
+        <code>mp event respond &lt;selector&gt; accept</code>.
+      </p>
+    </section>
+
+    <section>
+      <h2 id="draft-commands">Drafts (<code>mp draft</code>)</h2>
+      <CommandTable commands={draftCommands} />
+      <h3 id="outbox-commands">Outbox (<code>mp outbox</code>)</h3>
+      <CommandTable commands={outboxCommands} />
+    </section>
+
+    <section>
+      <h2 id="mail-commands">Received Mail (<code>mp mail</code>, <code>mp attachment</code>)</h2>
+      <CommandTable commands={mailCommands} />
+      <CommandTable commands={attachmentCommands} />
+      <p>
+        <code>mp mail list</code>, <code>mp mail show</code> and <code>mp mail search --local</code> are offline reads over what <code>mp sync</code> already brought down. They open no
         connection: they answer from the per-account store, so they work on a plane and cost
-        nothing. The one exception is <code>mp show</code> of a message the store does not hold,
+        nothing. The one exception is <code>mp mail show</code> of a message the store does not hold,
         below.
       </p>
-      <CommandTable commands={storeCommands} />
       <CommandTable commands={storeOptions} />
       <p>
-        <code>mp list-messages</code> prints one line per message with its full selector, which
-        pastes straight into <code>mp show</code>, <code>mp reply</code> or <code>mp archive</code>.
+        <code>mp mail list</code> prints one line per message with its full selector, which
+        pastes straight into <code>mp mail show</code>, <code>mp draft reply</code> or <code>mp mail archive</code>.
         A mailbox that holds two copies of one message lists each with its UID appended
         (<code>mp://&lt;account&gt;/&lt;mailbox&gt;/&lt;key&gt;/&lt;uid&gt;</code>), so every line
-        names its own copy; <code>mp search</code> does the same. With no <code>--mailbox</code> it lists every mailbox of the account, grouped, and the
+        names its own copy; <code>mp mail search</code> does the same. With no <code>--mailbox</code> it lists every mailbox of the account, grouped, and the
         limit applies per mailbox so a busy inbox cannot hide the others. The order is the one the
         TUI's flat list shows (<code>tc</code> switches an account to it).
       </p>
       <p>
-        <code>mp show</code> takes the same selector grammar as every other message command, so
+        <code>mp mail show</code> takes the same selector grammar as every other message command, so
         the bare Message-ID is enough when it is unambiguous, and an
         <code>mp://&lt;account&gt;/...</code> selector reads that account's store rather than the
         default one. A selector that names its mailbox but no message the store holds, such as a
-        sent message <code>mp search</code> found on the server that no sync stored, is
-        fetched from the server into the store first, with a note on stderr; <code>mp save</code>
-        and <code>mp open</code> do the same. A body the store no longer holds (evicted, or never
+        sent message <code>mp mail search</code> found on the server that no sync stored, is
+        fetched from the server into the store first, with a note on stderr; <code>mp attachment save</code>
+        and <code>mp attachment open</code> do the same. A body the store no longer holds (evicted, or never
         ingested) prints as a note under the headers instead of failing. <code>--json</code> is the parseable form:
         one object with the envelope, the attachment list and the body as a JSON string.
         The body's inline images (a signature logo, a pasted screenshot, a phone photo) print
@@ -334,99 +353,30 @@ const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
         <code>"inline": true</code> in the JSON list.
       </p>
       <p>
-        <code>mp dump-mailbox --json</code> is a different tool with a similar shape: it is the
+        <code>mp util dump-mailbox --json</code> is a different tool with a similar shape: it is the
         parity oracle, emits newline-delimited envelopes without bodies for every account, and its
         record shape is pinned. Read mail with these two; diff stores with that one.
       </p>
     </section>
 
     <section>
-      <h2 id="maintenance-commands">Maintenance Commands</h2>
-      <CommandTable commands={maintenanceCommands} />
-      <p>
-        Mailypoppins used to keep received mail as one Markdown file per message under
-        <code>~/.local/share/mailypoppins/accounts/&lt;account&gt;/</code>. It now keeps it in a
-        SQLite store beside a content-addressed blob store, and those old
-        <code>inbox/</code>, <code>archive/</code> and <code>sent/</code> directories are dead
-        weight. <code>mp cutover</code> is the one-time tidy-up: it lists each dead directory with
-        its size and prints the <code>rm</code> line that removes it.
-      </p>
-      <p>
-        It never deletes anything itself, and there is no migration on startup: it runs only
-        when you run it. Its one write is the <code>id:</code> frontmatter field, which is how a
-        draft written by the old build becomes addressable by selector; running it again writes
-        nothing, and <code>--dry-run</code> writes nothing at all. Drafts are the one thing
-        whose truth is a local file (the server's Drafts folder holds a mirror of each, not the
-        original), and they were never in the old directories to begin with.
-      </p>
+      <h2 id="mailbox-commands">Mailboxes and Sync (<code>mp sync</code>, <code>mp watch</code>, <code>mp mailbox</code>)</h2>
+      <CommandTable commands={mailboxCommands} />
     </section>
 
     <section>
-      <h2 id="config-commands">Config Commands</h2>
-      <CommandTable commands={configCommands} />
-    </section>
-
-    <section>
-      <h2 id="daemon-commands">Daemon Commands</h2>
-      <CommandTable commands={daemonCommands} />
+      <h2 id="sync-options">Sync Options</h2>
+      <CommandTable commands={syncOptions} />
       <p>
-        Every command that touches your mail asks a background daemon over a Unix socket, and
-        starts one if none is running. These manage it directly; <code>mp daemon *</code> never
-        starts a daemon it was only asked to report on.
+        Sync is additive by default: it fetches new emails only, deduplicated by Message-ID.
+        A two-pass strategy first downloads headers (~50 bytes per message) to identify new emails,
+        then fetches full RFC822 bodies only for messages not already stored locally.
       </p>
-    </section>
-
-    <section>
-      <h2 id="shell-completions">Shell Completions</h2>
       <p>
-        <code>mp completions &lt;bash|zsh|fish|elvish|powershell&gt;</code> prints a completion
-        script for every command and flag on stdout. It reads no config and needs no daemon.
-      </p>
-      <Code code={`# zsh: save it on your fpath, then restart the shell
-mp completions zsh > "\${fpath[1]}/_mp"
-
-# bash: load it in ~/.bashrc
-eval "$(mp completions bash)"`} lang="sh" theme={codeTheme} />
-    </section>
-
-    <section>
-      <h2 id="contacts-commands">Contacts Commands</h2>
-      <CommandTable commands={contactsCommands} />
-      <p>
-        The contact index is a cache per account, <code>contacts-cache.json</code> in the
-        account's data directory, ranked from the From, To, Cc and Bcc headers of the stored mail.
-        Every sync and every send folds the mail it saw into it.
-        A contact's counts are the mail ever seen: deleting a message lowers none of them, and a
-        rebuild still counts the deleted mail.
-        The first search or stats of an account, from the CLI, the TUI or the desktop app, builds it
-        before answering, and rebuilds it first when another version of mailypoppins built it, so a
-        reinstall never keeps an index the current rules would not produce.
-        <code>mp contacts rebuild</code> rebuilds it on demand.
-      </p>
-    </section>
-
-    <section>
-      <h2 id="signature-commands">Signature Commands</h2>
-      <CommandTable commands={signatureCommands} />
-      <p>
-        A signature is one Markdown file under the configuration directory, and each account
-        has its own default; <code>-A</code> names the account. The TUI's <code>cs</code> overlay
-        and the Mac app's Signatures dialog manage the same files through the same daemon calls.
-      </p>
-    </section>
-
-    <section>
-      <h2 id="blocked-senders">Blocked Senders</h2>
-      <CommandTable commands={blockCommands} />
-      <p>
-        The daemon keeps one block list for every account. A blocked address or domain has its mail
-        in each account's Inbox moved to that account's Junk folder at once, and what arrives from it
-        later after each sync, while the daemon runs. Your own addresses and their domains are refused,
-        so a block never sends your own mail or a colleague's to Junk. In the TUI, <code>B</code> on a
-        message, or on a server-search result already in the local store, offers its sender's address
-        or its <code>@domain</code>, leaving out your own, and
-        <code>s b</code> lists the blocked senders to unblock one; the Mac app has the same keys, a Block
-        sender button in the reader and two rows in the command palette.
+        Deletes are handled by the same pass. The download is capped by <code>--limit</code>,
+        the enumeration never is, so a message the server no longer lists is pruned from the
+        local store however far it sits below the newest ones, and a mailbox emptied elsewhere
+        does not linger.
       </p>
     </section>
 
@@ -439,7 +389,7 @@ eval "$(mp completions bash)"`} lang="sh" theme={codeTheme} />
         under <code>[notes] presets</code>), a text, or both. The daemon keeps every note in one file
         beside the stores, so a note survives a rebuilt store, and a note whose mail is gone stays,
         marked orphaned, until you clear it. <code>mp notes export</code> prints the batch prompt the
-        daemon renders: it tells an agent to read each mail with <code>mp show</code>, carry the note
+        daemon renders: it tells an agent to read each mail with <code>mp mail show</code>, carry the note
         out, and close it with <code>mp notes done</code>, and never to send or approve anything.
         Pipe it to the agent of your choice, for example
         <code>mp notes export --handoff &gt; notes.md</code>.
@@ -490,25 +440,24 @@ eval "$(mp completions bash)"`} lang="sh" theme={codeTheme} />
     </section>
 
     <section>
-      <h2 id="sync-options">Sync Options</h2>
-      <CommandTable commands={syncOptions} />
+      <h2 id="blocked-senders">Blocked Senders</h2>
+      <CommandTable commands={blockCommands} />
       <p>
-        Sync is additive by default: it fetches new emails only, deduplicated by Message-ID.
-        A two-pass strategy first downloads headers (~50 bytes per message) to identify new emails,
-        then fetches full RFC822 bodies only for messages not already stored locally.
-      </p>
-      <p>
-        Deletes are handled by the same pass. The download is capped by <code>--limit</code>,
-        the enumeration never is, so a message the server no longer lists is pruned from the
-        local store however far it sits below the newest ones, and a mailbox emptied elsewhere
-        does not linger.
+        The daemon keeps one block list for every account. A blocked address or domain has its mail
+        in each account's Inbox moved to that account's Junk folder at once, and what arrives from it
+        later after each sync, while the daemon runs. Your own addresses and their domains are refused,
+        so a block never sends your own mail or a colleague's to Junk. In the TUI, <code>B</code> on a
+        message, or on a server-search result already in the local store, offers its sender's address
+        or its <code>@domain</code>, leaving out your own, and
+        <code>s b</code> lists the blocked senders to unblock one; the Mac app has the same keys, a Block
+        sender button in the reader and two rows in the command palette.
       </p>
     </section>
 
     <section>
-      <h2 id="invite-options">Invite Options (<code>mp send --invite</code>)</h2>
+      <h2 id="invite-options">Invite Options (<code>mp draft send --invite</code>)</h2>
       <p>
-        <code>mp send --invite</code> sends an iMIP calendar invitation
+        <code>mp draft send --invite</code> sends an iMIP calendar invitation
         (<code>METHOD:REQUEST</code>) over SMTP that renders as an actionable
         Accept / Tentative / Decline event in Outlook, Gmail, and Apple Mail.
         Attendees come from <code>--to</code>/<code>--cc</code> and the subject
@@ -539,9 +488,9 @@ eval "$(mp completions bash)"`} lang="sh" theme={codeTheme} />
       </p>
       <CodeBlock
         lang="bash"
-        code={`mp send --invite --to me@example.com --subject "Kita closed" --start 2026-12-24
-mp send --invite --to me@example.com --subject "Christmas holidays" --start 2026-12-24 --end 2027-01-08
-mp send --invite --to me@example.com --subject "Kita closed" --start 2026-12-24 \\
+        code={`mp draft send --invite --to me@example.com --subject "Kita closed" --start 2026-12-24
+mp draft send --invite --to me@example.com --subject "Christmas holidays" --start 2026-12-24 --end 2027-01-08
+mp draft send --invite --to me@example.com --subject "Kita closed" --start 2026-12-24 \\
   --uid 3f2a...@example.com --sequence 1`}
       />
       <CommandTable commands={inviteOptions} />
@@ -663,10 +612,12 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
     </section>
 
     <section>
-      <h2 id="rsvp">RSVP to Invitations (<code>mp invite</code>)</h2>
+      <h2 id="rsvp">RSVP to Invitations (<code>mp event respond</code>)</h2>
       <p>
-        <code>mp invite accept|tentative|decline &lt;selector&gt;</code> answers
-        a received calendar invitation mail. On an account whose server calendar
+        <code>mp event respond &lt;selector&gt; accept|tentative|decline</code> answers
+        a received calendar invitation mail, named by its selector
+        (<code>mp://&lt;account&gt;/&lt;mailbox&gt;/&lt;message-id&gt;</code>, or its key with
+        <code>--mailbox</code>). On an account whose server calendar
         holds the invitation's event, the answer goes through the server, as
         Outlook would send it, and <code>--no-send-response</code> records it
         without telling the organizer, and so takes no <code>--comment</code>. Otherwise it reads the invite email's sidecar
@@ -680,7 +631,7 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
         series alone is answered for that occurrence, and one that holds the
         series for the whole series. A reply the organizer's mail server
         defers waits in the outbox and goes out with a later sync, which
-        <code>mp invite</code> prints under the answer with exit status 0; one
+        <code>mp event respond</code> prints under the answer with exit status 0; one
         parked in the outbox or refused for good is printed with its reason and
         fails the answer, since nothing else records it.
       </p>
@@ -689,7 +640,7 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
         summary card at the top of the preview pane; press <code>tv</code> to open
         the respond overlay: Accept / Tentative / Decline, an optional comment,
         and, when the account's server calendar holds the event, whether to send
-        the response. It answers the way <code>mp invite</code> does.
+        the response. It answers the way <code>mp event respond</code> does.
         <strong>An iMIP reply is emailed to the organizer only: it does not
         reach a server calendar.</strong> A Graph account answers only through
         its server calendar, so it needs <code>calendar_backend = "graph"</code>.
@@ -706,7 +657,7 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
       <h2 id="calendar-rebuild">Organizer RSVP Tracking (<code>mp calendar rebuild</code>)</h2>
       <p>
         When someone accepts or declines an invitation you sent with
-        <code>mp send --invite</code>, their reply arrives as a
+        <code>mp draft send --invite</code>, their reply arrives as a
         <code>METHOD:REPLY</code> email during normal sync. mailypoppins matches
         it by event <code>UID</code> to your sent invitation and shows that
         attendee's <code>status</code> on the invite, so you can see who
@@ -730,11 +681,91 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
     </section>
 
     <section>
+      <h2 id="config-commands">Config Commands</h2>
+      <CommandTable commands={configCommands} />
+    </section>
+
+    <section>
+      <h2 id="daemon-commands">Daemon Commands</h2>
+      <CommandTable commands={daemonCommands} />
+      <p>
+        Every command that touches your mail asks a background daemon over a Unix socket, and
+        starts one if none is running. These manage it directly; <code>mp daemon *</code> never
+        starts a daemon it was only asked to report on.
+      </p>
+    </section>
+
+    <section>
+      <h2 id="signature-commands">Signature Commands</h2>
+      <CommandTable commands={signatureCommands} />
+      <p>
+        A signature is one Markdown file under the configuration directory, and each account
+        has its own default; <code>-A</code> names the account. The TUI's <code>cs</code> overlay
+        and the Mac app's Signatures dialog manage the same files through the same daemon calls.
+      </p>
+    </section>
+
+    <section>
+      <h2 id="contacts-commands">Contacts Commands</h2>
+      <CommandTable commands={contactsCommands} />
+      <p>
+        The contact index is a cache per account, <code>contacts-cache.json</code> in the
+        account's data directory, ranked from the From, To, Cc and Bcc headers of the stored mail.
+        Every sync and every send folds the mail it saw into it.
+        A contact's counts are the mail ever seen: deleting a message lowers none of them, and a
+        rebuild still counts the deleted mail.
+        The first search or stats of an account, from the CLI, the TUI or the desktop app, builds it
+        before answering, and rebuilds it first when another version of mailypoppins built it, so a
+        reinstall never keeps an index the current rules would not produce.
+        <code>mp contacts rebuild</code> rebuilds it on demand.
+      </p>
+    </section>
+
+    <section>
+      <h2 id="hooks-commands">Mail Hooks (<code>mp hooks</code>)</h2>
+      <CommandTable commands={hooksCommands} />
+    </section>
+
+    <section>
+      <h2 id="shell-completions">Shell Completions</h2>
+      <p>
+        <code>mp completions &lt;bash|zsh|fish|elvish|powershell&gt;</code> prints a completion
+        script for every command and flag on stdout. It reads no config and needs no daemon.
+      </p>
+      <Code code={`# zsh: save it on your fpath, then restart the shell
+mp completions zsh > "\${fpath[1]}/_mp"
+
+# bash: load it in ~/.bashrc
+eval "$(mp completions bash)"`} lang="sh" theme={codeTheme} />
+    </section>
+
+    <section>
+      <h2 id="util-commands">Maintenance (<code>mp util</code>)</h2>
+      <CommandTable commands={utilCommands} />
+      <p>
+        Mailypoppins used to keep received mail as one Markdown file per message under
+        <code>~/.local/share/mailypoppins/accounts/&lt;account&gt;/</code>. It now keeps it in a
+        SQLite store beside a content-addressed blob store, and those old
+        <code>inbox/</code>, <code>archive/</code> and <code>sent/</code> directories are dead
+        weight. <code>mp util cutover</code> is the one-time tidy-up: it lists each dead directory with
+        its size and prints the <code>rm</code> line that removes it.
+      </p>
+      <p>
+        It never deletes anything itself, and there is no migration on startup: it runs only
+        when you run it. Its one write is the <code>id:</code> frontmatter field, which is how a
+        draft written by the old build becomes addressable by selector; running it again writes
+        nothing, and <code>--dry-run</code> writes nothing at all. Drafts are the one thing
+        whose truth is a local file (the server's Drafts folder holds a mirror of each, not the
+        original), and they were never in the old directories to begin with.
+      </p>
+    </section>
+
+    <section>
       <h2 id="global-options">Global Options</h2>
       <CommandTable commands={globalOptions} />
       <h3 id="signature-options">Signature Options</h3>
       <p>
-        The commands that write a signature into a draft, and <code>mp send --invite</code>,
+        The commands that write a signature into a draft, and <code>mp draft send --invite</code>,
         whose invitation carries one, take these two after the command name.
       </p>
       <CommandTable commands={signatureOptions} />
@@ -743,7 +774,7 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
     <section>
       <h2 id="search-syntax">Search Query Syntax</h2>
       <p>
-        The <code>mp search</code> command, its <code>--local</code> mode and the TUI
+        The <code>mp mail search</code> command, its <code>--local</code> mode and the TUI
         server search overlay (<code>ff</code>) all speak <strong>one grammar</strong>.
         Fields AND together, <code>(a OR b)</code> groups an alternation, and quoted
         values are supported (e.g., <code>from:"John Doe"</code>). Sylvain's example
@@ -754,21 +785,21 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
         caret pointing at the problem, never a silent search for less.
       </p>
       <p>
-        The daemon runs every server search, and <code>mp search</code>, the TUI
+        The daemon runs every server search, and <code>mp mail search</code>, the TUI
         overlay and the desktop app's search bar make the same call. A mailbox the
-        server refuses does not stop the others: <code>mp search</code> prints
+        server refuses does not stop the others: <code>mp mail search</code> prints
         <code>Search in &lt;mailbox&gt; failed</code> on stderr after the results,
         and the same line names any hit the server matched but did not hand over.
         When every mailbox refuses, there is no answer to give, so the search fails
-        with the mailboxes and the reason, and <code>mp search</code> exits 1 rather
+        with the mailboxes and the reason, and <code>mp mail search</code> exits 1 rather
         than printing <code>No results found</code>.
-        When more matched than are shown, <code>mp search</code> ends with
+        When more matched than are shown, <code>mp mail search</code> ends with
         <code>More results than the 20 shown: raise -n to see them.</code>, and the
         TUI and the desktop app end their count with the same sentence and a
         narrower search as the remedy.
       </p>
       <p>
-        Hits come newest first everywhere. <code>mp search --sort</code> picks oldest
+        Hits come newest first everywhere. <code>mp mail search --sort</code> picks oldest
         first or best match first instead; in the TUI overlay's results and in the
         desktop app's search results, <code>S</code> cycles newest, oldest and best
         match first and runs the search again, and the desktop's results header has a
@@ -782,8 +813,8 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
       <p>
         Every field has a matching flag; a flag invocation builds the identical
         query as its positional twin, so
-        <code>mp search --from boss@corp.com --has-attachment 'invoice OR receipt'</code>
-        equals <code>mp search 'from:boss@corp.com (invoice OR receipt) has:attachment'</code>.
+        <code>mp mail search --from boss@corp.com --has-attachment 'invoice OR receipt'</code>
+        equals <code>mp mail search 'from:boss@corp.com (invoice OR receipt) has:attachment'</code>.
       </p>
       <CommandTable commands={searchFlags} />
 
@@ -821,7 +852,7 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
 
       <h3 id="local-search-syntax">Local full-text search (<code>--local</code>)</h3>
       <p>
-        <code>mp search --local &lt;query&gt;</code> answers from the local store's
+        <code>mp mail search --local &lt;query&gt;</code> answers from the local store's
         FTS5 index instead of the server: offline, newest first, and covering
         every synced mailbox of the account at once. With
         <code>--sort relevance</code> it ranks best match first, and a subject hit
@@ -840,7 +871,7 @@ mp calendar reminder dismiss AAMkADev2 -A evoqs`}
       <h2 id="tui-keys">TUI Key Bindings</h2>
       <p>
         Generated from the single <code>KEYMAP</code> source of truth
-        (<code>clients/tui/src/app/keymap.rs</code>) via <code>mp dump-keys --json</code>;
+        (<code>clients/tui/src/app/keymap.rs</code>) via <code>mp util dump-keys --json</code>;
         see <code>scripts/regen-website-keys.sh</code>. These match the in-TUI
         help overlay (<kbd>?</kbd>) exactly.
       </p>

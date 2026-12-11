@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Breaking
+- The commands are grouped under nouns (PERSO-436). An old name now fails with a usage error (exit 2) that names its replacement, until 0.16:
+  - `mp new`, `reply`, `forward`, `edit`, `list`, `path`, `validate`, `send`, `send-approved`: `mp draft new`, `draft reply`, `draft forward`, `draft edit`, `draft list`, `draft path`, `draft validate`, `draft send`, `draft send-approved`
+  - `mp mark-approved`, `mark-draft`: `mp draft approve`, `draft unapprove`
+  - `mp delete`: `mp draft delete` for drafts (and `--sent`), `mp mail delete` for received mail; each refuses the other kind of selector with a hint naming the right command
+  - `mp list-messages`, `show`, `search`, `export`, `archive`, `move`: `mp mail list`, `mail show`, `mail search`, `mail export`, `mail archive`, `mail move`
+  - `mp open`, `save`: `mp attachment open`, `attachment save`
+  - `mp list-mailboxes`: `mp mailbox list`
+  - `mp block`, `unblock`, `blocked`: `mp block add`, `block remove`, `block list`
+  - `mp invite accept|tentative|decline <selector>`: `mp event respond <selector> accept|tentative|decline`, which takes a received invitation mail (`mp://<account>/<mailbox>/<message-id>`, or its key with `--mailbox`) beside an event id
+  - `mp store gc`, `cutover`, `dump-mailbox`, `dump-keys`: `mp util gc`, `util cutover`, `util dump-mailbox`, `util dump-keys`
+  - unchanged: `mp <selector>` (draft preview), `sync`, `watch`, `outbox`, `notes`, `calendar`, `event`, `account`, `config`, `signature`, `contacts`, `hooks`, `daemon`, `completions`
+
 ### Added
 - Daemon: `message.get` takes `note: true` and then answers the row's `note` (or `null`) and its preset's `note_label`, and `message.html` takes `text_fallback: true` with an optional `body_limit` and answers a message without markup with its text instead of a `-32602` refusal. Both keys are optional and an older daemon ignores them: a client that finds no `note` in the answer reads the note with `note.get`, and one that gets the `-32602` refusal reads the text with `message.get`, as before.
 - Daemon: a read, flag, move, archive, delete or block call publishes a `list.patch` event naming the rows it changed in each mailbox, as window rows, with the mailbox's total, so a star now reaches another open client, which heard nothing of it before. The call answers first and one publisher per account sends the patches after it, one after the other, each with the rows as the store holds them when it is sent, so a later patch never carries an older state; the total comes from a per-mailbox count the store keeps (`mailbox_totals`), so a write answers as fast as before at any mailbox size, and a count that drifted from the store (missing for a mailbox that holds rows, or negative) is logged as a warning. A move, delete or block that adds or removes a second copy of a message also updates the other copy's row, a flag write that changes nothing sends no patch, and a client applies an op it does not know as a `reset`; on the 5k bench a flag change sends 468 B of events. `ListRow` no longer carries `uid`.
@@ -20,7 +33,7 @@ All notable changes to this project are documented in this file.
 - Daemon: a write outside a sync pass counts as unsettled for `message.list_window` from before its commit, and a `list.patch` batch the publisher cannot open or read the store for, or cannot start its thread for, publishes a `reset` of its mailboxes instead of being dropped with a log line.
 
 ### Changed
-- `mp --help` lists its commands under six topic headings (Draft, Mail, Filing, Calendar, Setup, Maintenance) instead of one flat list, and the one-line descriptions of `mp edit`, `mp path`, `mp invite` and `mp dump-keys` are shorter: the editor rule of `mp edit` and the answer route of `mp invite` moved to the foot of their own help, and `mp path` dropped its internal note.
+- `mp --help` lists its commands under four topic headings (Mail, Calendar, Setup, Maintenance) instead of one flat list, and the one-line descriptions of `mp draft edit`, `mp draft path` and `mp util dump-keys` are shorter: the editor rule of `mp draft edit` moved to the foot of its own help, and `mp draft path` dropped its internal note.
 - Opening a noted row in the TUI preview sends one request instead of three: the note and its label come with `message.get`. A plain message in the desktop reader's HTML mode opens with two requests instead of three.
 - The desktop reader's text mode reads at most 64 KiB of a message's text, as the TUI preview does, and a longer text ends on a "Load the rest" button that reads the whole of it.
 - `message.get` with `body: false` reads no body file: on the 5k bench fixture a headers-only read of the 10 MiB message takes 0.05 ms and reads 0 B, where it took 33 ms and read 10 MiB.

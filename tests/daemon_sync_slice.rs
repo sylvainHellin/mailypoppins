@@ -1343,8 +1343,8 @@ async fn mailbox_list_server_refuses_what_it_cannot_reach() {
     assert_eq!(data_of(&unknown)["account"], fixture::UNKNOWN_ACCOUNT);
 
     // Both a configured server with no credentials and an account with no
-    // server at all refuse with the same sentence, which is what `mp
-    // list-mailboxes` prints for either.
+    // server at all refuse with the same sentence, which is what `mp mailbox
+    // list` prints for either.
     for account in [fixture::ACCOUNT, fixture::SERVER_ACCOUNT] {
         let refused = call_err(
             &mut conn,

@@ -73,7 +73,7 @@ pnpm test                               # vitest under jsdom, the Tauri API mock
 pnpm exec tsc -b                        # type-check the frontend and the Node side (vite.config.ts, scripts/), writing only under node_modules/.tmp
 pnpm build                              # the same type-check, bundle the frontend, then check that no fixture or WebDriver code is in it
 pnpm test:e2e                           # the end-to-end specs in the app's own window, on the fixtures (below)
-pnpm gen:keymap                         # regenerate src/keymap/keymap.json from `mp dump-keys --json` (MP_BIN or `mp` on PATH)
+pnpm gen:keymap                         # regenerate src/keymap/keymap.json from `mp util dump-keys --json` (MP_BIN or `mp` on PATH)
 pnpm gen:types                          # regenerate src/protocol/generated/ from the Rust types with ts-rs (runs cargo)
 pnpm contrast                           # rewrite the contrast table in docs/design-tokens.md
 

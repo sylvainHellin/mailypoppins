@@ -17,8 +17,8 @@ const frontmatterFields = [
   { command: 'from', description: 'Sender address. Optional; overrides default_from from config.' },
   { command: 'reply_to', description: 'Reply-to address. Optional.' },
   { command: 'attachments', description: 'List of file paths to attach; a folder path attaches every file inside it. Optional.' },
-  { command: 'in_reply_to', description: 'Message-ID of the message this draft answers. Written by mp reply; on send, the source is marked answered.' },
-  { command: 'forwarded_from', description: 'Message-ID of the message this draft forwards. Written by mp forward; on send, the source is marked forwarded.' },
+  { command: 'in_reply_to', description: 'Message-ID of the message this draft answers. Written by mp draft reply; on send, the source is marked answered.' },
+  { command: 'forwarded_from', description: 'Message-ID of the message this draft forwards. Written by mp draft forward; on send, the source is marked forwarded.' },
   { command: 'server_message_id', description: 'Message-ID of the draft\'s copies in the server Drafts folder. Written by the daemon when it creates the draft, or at the first push of a file written by hand; leave it alone.' },
   { command: 'conflict_of', description: 'Id of the draft this file is a conflict copy of. Written by the daemon; such a file is never pushed, and removing the line keeps it as a draft of its own. The daemon removes it itself once that draft is deleted, sent or retired.' },
   { command: 'replaces', description: 'Id of the draft this file took the place of when the daemon made this conflict copy a draft of its own. Written by the daemon; if that draft comes back from the server, it returns as a conflict copy of this one.' },
@@ -164,13 +164,13 @@ Email body here.`;
         draft file into <code>drafts/.retired/</code>, where it is kept for 30 days, and removes
         the draft's copy from the server Drafts folder: the copy that matters lives on the
         server, where the outbox appends it to Sent and sync reads it back into the local store.
-        Discarding a draft (<code>d</code>, <code>mp delete</code>) retires it the same way.
+        Discarding a draft (<code>d</code>, <code>mp draft delete</code>) retires it the same way.
       </p>
       <p>
         A partial send, or one the outbox store could not record, keeps the file with
         <code>status: sent</code>, because it is the only local copy left. Sending it again means
         editing <code>status:</code> back to <code>approved</code> by hand, because
-        <code>mp send</code> refuses anything that is not approved and <code>mp mark-approved</code>
+        <code>mp draft send</code> refuses anything that is not approved and <code>mp draft approve</code>
         refuses anything already sent. Trim the recipient lines first: a re-send delivers to
         everyone the file still lists, including the ones who already received it.
       </p>
@@ -244,7 +244,7 @@ Email body here.`;
     <section>
       <h2 id="editing-drafts">Editing Drafts</h2>
       <p>
-        A draft is edited as the file it is. The TUI and <code>mp edit</code> open the file in
+        A draft is edited as the file it is. The TUI and <code>mp draft edit</code> open the file in
         the first of <code>$VISUAL</code> and <code>$EDITOR</code> that names a terminal editor,
         else the first that is set (a GUI editor such as <code>code -w</code>, which needs its
         wait flag), else <code>hx</code>, the TUI suspending itself until the editor exits. A
@@ -274,11 +274,11 @@ Email body here.`;
     <section>
       <h2 id="reply-drafts">Reply Drafts</h2>
       <p>
-        Reply drafts are created with <code>mp reply</code> (or <code>r</code> to reply,
+        Reply drafts are created with <code>mp draft reply</code> (or <code>r</code> to reply,
         <code>ca</code> to reply-all, in the TUI). They record the source message in <code>in_reply_to</code>. The account signature
         (if configured) is appended to the reply area, above a <code>&lt;!-- mp:quote --&gt;</code>
         comment that marks the boundary with the quoted original message.
-        <code>mp reply --body-file &lt;path&gt;</code> (<code>-</code> for stdin) writes the text of
+        <code>mp draft reply --body-file &lt;path&gt;</code> (<code>-</code> for stdin) writes the text of
         a file first in the reply area, above the signature, where you would type it.
       </p>
       <p>
@@ -308,7 +308,7 @@ Email body here.`;
     <section>
       <h2 id="forward-drafts">Forward Drafts</h2>
       <p>
-        Forward drafts are created with <code>mp forward</code> (or <code>cf</code> in the TUI).
+        Forward drafts are created with <code>mp draft forward</code> (or <code>cf</code> in the TUI).
         The <code>to:</code> field is left empty for you to fill in. The subject gets
         Outlook's "FW:" prefix, unless it already starts with FW:, Fwd: or WG:, and any
         attachments from the original email are listed in the <code>attachments:</code>
@@ -325,7 +325,7 @@ Email body here.`;
       </p>
       <Code code={forwardExample} lang="markdown" theme={codeTheme} />
       <p>
-        <code>mp forward --as-attachment</code> (<code>cF</code> in the TUI and its server
+        <code>mp draft forward --as-attachment</code> (<code>cF</code> in the TUI and its server
         search, Forward as attachment in the desktop app) attaches the original as one
         <code>&lt;date&gt;_&lt;subject&gt;.eml</code> file instead of its attachments, which
         travel inside it with the quoted thread. As in Outlook, the body holds only your
@@ -396,10 +396,10 @@ Email body here.`;
         To read an attachment of a received message rather than forward it: in the TUI press
         <code>to</code> to open one in the default app (it is written to a private temp directory
         first) or <code>ts</code> to save it to a directory you choose, and from the CLI use
-        <code>mp save &lt;selector&gt; --output &lt;dir&gt;</code>.
+        <code>mp attachment save &lt;selector&gt; --output &lt;dir&gt;</code>.
         To keep the whole message as a file, press <code>te</code> in the TUI (also on a
         server search result), Export .eml in the desktop app, or use
-        <code>mp export &lt;selector&gt; --output &lt;dir&gt;</code>: either writes its raw
+        <code>mp mail export &lt;selector&gt; --output &lt;dir&gt;</code>: either writes its raw
         RFC 822 source as <code>&lt;date&gt;_&lt;subject&gt;.eml</code>, which any mail client opens.
       </p>
     </section>

@@ -3807,7 +3807,7 @@ pub(crate) fn attachment_anchor(draft: &EmailDraft) -> &Path {
 /// Expand a draft's `attachments:` frontmatter entries into concrete files.
 ///
 /// Each entry is expanded by [`crate::draft::attachment_entry_files`] over
-/// [`crate::draft::resolve_attachment_entry`], the one resolver `mp
+/// [`crate::draft::resolve_attachment_entry`], the one resolver `mp draft
 /// validate`, the send preview, the daemon's `draft.attachments` and the
 /// TUI's `o` use too (PERSO-215): trimmed, `~` against the home directory, an
 /// absolute path as it is, a relative one against `anchor`. A directory entry

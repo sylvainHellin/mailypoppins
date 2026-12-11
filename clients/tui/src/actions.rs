@@ -246,7 +246,7 @@ fn attach_file_to_draft(app: &mut App, path: &str) {
 /// Daemon-routed since P5-U6: `message.get` for the part list and
 /// `message.materialise_attachment` per part, so the bytes are written by the
 /// process that owns the blobs. The files land in the daemon's handle
-/// directory rather than in `parse::materialisation_dir`, which is where `mp
+/// directory rather than in `parse::materialisation_dir`, which is where `mp attachment
 /// open` still puts its own; the picker and the save pipeline address files
 /// either way.
 pub(super) fn row_attachment_files(

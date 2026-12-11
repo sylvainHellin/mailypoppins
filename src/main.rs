@@ -6221,8 +6221,9 @@ async fn routed_event_respond(
         proposed.as_ref(),
     )
     .await?;
-    // A failed answer ([`EventRespondResult::failed`]) is a failure, as `mp
-    // invite` reports it: no tick line before the error, and with `--json`
+    // A failed answer ([`EventRespondResult::failed`]) is a failure, as
+    // `mp event respond` reports an invitation mail's answer: no tick line
+    // before the error, and with `--json`
     // the object still printed, so a script reads `"delivered": false` and
     // exit status 1. A reply that waits in the outbox, or one a server's
     // answer did not get past, is named under the answer, exit 0.

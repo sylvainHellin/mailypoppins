@@ -1,6 +1,6 @@
 # Envelope dump allow-list
 
-`mp dump-mailbox --json` is the parity oracle for the data-access-layer redesign (#0049 unit 0c).
+`mp util dump-mailbox --json` is the parity oracle for the data-access-layer redesign (#0049 unit 0c).
 It recorded one normalised record per message from the file-based stack, and #0038 flipped its source to the SQLite store.
 The record shape, the field order and the sort contract are unchanged, so the flip is invisible for anything the two stacks can agree on.
 

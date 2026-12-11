@@ -233,19 +233,19 @@ cargo install --path .`}
         lang="bash"
         code={`# Create a new draft. It prints the draft's selector:
 # mp://work/drafts/9f2c1ab30d5e4471
-mp new meeting-followup
+mp draft new meeting-followup
 
 # Open it in your editor and fill in recipients, subject, body
-mp edit mp://work/drafts/9f2c1ab30d5e4471
+mp draft edit mp://work/drafts/9f2c1ab30d5e4471
 
 # Or give them at creation, the body read from a file (- for stdin)
-mp new meeting-notes --to alice@example.com --subject "Follow-up" --body-file notes.md
+mp draft new meeting-notes --to alice@example.com --subject "Follow-up" --body-file notes.md
 
 # Mark it as reviewed and ready to send
-mp mark-approved mp://work/drafts/9f2c1ab30d5e4471
+mp draft approve mp://work/drafts/9f2c1ab30d5e4471
 
 # Send it (the id alone works too, the rest is filled in from your config)
-mp send 9f2c1ab30d5e4471`}
+mp draft send 9f2c1ab30d5e4471`}
       />
       <p>Or from the TUI:</p>
       <ol class="steps">

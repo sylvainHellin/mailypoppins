@@ -419,7 +419,7 @@ The daemon refuses `send.invite` on a Graph account (`ANO-4`) before it looks at
 That call is refused before an operation id exists, and `refusal` is the daemon's sentence, taken off the refusal text by `error::refusal_sentence` (the session keeps a refusal's `data` too, behind `mp_client::session::refusal`, and this one carries none a client needs).
 An `imap` account answers `refusal: null` without that call, and an unknown one is `not_found`.
 
-`send_invite` is `mp send --invite`: `send.invite` builds the `VEVENT` and the iMIP message and submits it through the durable outbox, awaited as `kind: "send_invite"` with a `SendOutcome`.
+`send_invite` is `mp draft send --invite`: `send.invite` builds the `VEVENT` and the iMIP message and submits it through the durable outbox, awaited as `kind: "send_invite"` with a `SendOutcome`.
 The layer sends only the fields that are not empty, and never `uid`, `signature` or a hold: the daemon mints the UID, and `send.invite` takes no hold.
 The daemon's refusals are the CLI's (`--invite requires --subject (used as the event summary)`), so the three a form can check are checked before the call, in the form's words and in the daemon's order: "An invitation needs a subject", "An invitation needs a start", "An invitation needs at least one recipient in To or Cc".
 Any other refusal, the Graph one first of all, comes back as a `protocol` error whose message is the daemon's sentence alone, with its code.
@@ -813,7 +813,7 @@ A fixture with no terminal editor installed journals a bare `nvim`, and a GUI ed
 ## Attachments
 
 A received message's part and its browser rendition are files the daemon writes, one call each: `message.materialise_attachment {account, row_id, part}` and `message.materialise_html {account, row_id}` answer `{handle, path, name, bytes, expires_at}`, with the file at `<data_dir>/runtime/handles/<handle>/<name>` for ten minutes.
-`part` is the zero-based index the daemon hands out on every entry of `message.attachments` (PERSO-222), which `message_attachments` answers in reading order, the real attachments and then the inline images, as `mp open`, `mp save` and the TUI read it; it is also the position in `MessageMeta.attachments`, `message.get`'s list in stored order, which the reader's header shows.
+`part` is the zero-based index the daemon hands out on every entry of `message.attachments` (PERSO-222), which `message_attachments` answers in reading order, the real attachments and then the inline images, as `mp attachment open`, `mp attachment save` and the TUI read it; it is also the position in `MessageMeta.attachments`, `message.get`'s list in stored order, which the reader's header shows.
 The layer checks that `name` is one file in one directory (not empty, `.` or `..`, and without `/`, `\` or NUL) and that `path` is absolute and ends in `name`, before it opens or copies anything.
 
 `attachment_open` and `html_open` hand the daemon's file to the system opener and leave the handle unreleased, since the viewer just launched holds the file (`ATT-01`, `ATT-05`).
@@ -827,7 +827,7 @@ A message whose sender wrote no markup is the daemon's `-32602`, which `html_ope
 The copy is `mp_core::parse::save_attachment`, so a name the directory already has becomes `name_1.ext`, then `name_2.ext`.
 A part that fails lands in `failed` with its `GuiError`, and the others still go.
 
-`message_export` is the same copy for the message itself (PERSO-174): `message.materialise_eml` writes its raw RFC 822 bytes as `<date>_<subject>.eml`, `mp export`'s file, and the copy into `dest_dir` takes the `_1` rule before the handle is released.
+`message_export` is the same copy for the message itself (PERSO-174): `message.materialise_eml` writes its raw RFC 822 bytes as `<date>_<subject>.eml`, `mp mail export`'s file, and the copy into `dest_dir` takes the `_1` rule before the handle is released.
 A row stored without its raw message (every Graph row) is answered from the server, so the call waits up to 90 seconds, as `draft_forward` with `as_attachment` does, which attaches the same bytes.
 Every command of this section takes a `MessageSource`, and a server-only search hit is `{kind: "hit", mailbox, message_id}`, which goes to the daemon as `hit: {message_id, mailbox}`: `message_attachments` (`message.attachments`), `attachment_open`, `attachment_save` and `message_export` are then answered from the server's copy, without ingesting anything (PERSO-174, PERSO-155), and wait as long as an export.
 
@@ -1120,7 +1120,7 @@ The reader and the browser renditions keep the strict policy in fixture mode, wh
 
 The five mutations change the fixture rows in memory: archive moves the row to `archive`, delete removes it, move puts it in the destination, and the flag and read commands set the row's flag.
 Each answers like the daemon and publishes nothing; 1.5 s after the account's last mutation the fixture drains, one `state.invalidate` per mailbox whose counts moved.
-A call without `settle: false` drains before it answers, as `mp archive` does.
+A call without `settle: false` drains before it answers, as `mp mail archive` does.
 `draft.discard` removes the draft file and publishes `state.remove`.
 `sync.quick` and `sync.full` run for 0.8 s, drain, publish `sync.completed` and settle; `home` fails its login, as its sync health says.
 

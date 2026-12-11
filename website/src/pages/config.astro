@@ -324,9 +324,9 @@ sync_interval_secs = 900    # Seconds without a sync before the daemon runs one 
         are downloaded, so a message another client moved there keeps a row. Exchange's
         calendar, contact and task folders, Proton's <code>All Mail</code> and
         <code>Starred</code>, and folders that only hold other folders are ignored.
-        <code>mp list-mailboxes</code> prints each folder's policy, and the reason when it is
+        <code>mp mailbox list</code> prints each folder's policy, and the reason when it is
         ignored. A folder found this way needs no entry here: <code>mp sync --mailbox</code>,
-        <code>mp search --mailbox</code>, the sidebar and the <code>gf</code> picker reach it by
+        <code>mp mail search --mailbox</code>, the sidebar and the <code>gf</code> picker reach it by
         name.
       </p>
       <p>
@@ -454,7 +454,7 @@ mirror = false`} />
       <h2 id="voice-snapshots">Draft Snapshots</h2>
       <p>
         For the accounts <code>[voice_snapshots] accounts</code> lists, mp keeps a copy of every
-        draft it creates (<code>mp new</code>, <code>mp reply</code>, <code>mp forward</code>, the
+        draft it creates (<code>mp draft new</code>, <code>mp draft reply</code>, <code>mp draft forward</code>, the
         TUI and the desktop app alike) as it was created, and adds the text that was actually sent
         when mp sends it, so the two can be compared. Each draft is one JSON file,
         <code>voice-snapshots/&lt;account&gt;/&lt;draft-id&gt;.json</code> under the data directory,
@@ -468,8 +468,8 @@ mirror = false`} />
       <p>
         The copy is taken the moment the draft is created, so text written into the file
         afterwards is only in <code>sent_body</code>. A script or an agent that writes the draft
-        hands its text over at creation instead: <code>mp new --to --cc --subject --body-file</code>,
-        <code>mp reply --body-file</code> and <code>mp forward --body-file</code> put it in the
+        hands its text over at creation instead: <code>mp draft new --to --cc --subject --body-file</code>,
+        <code>mp draft reply --body-file</code> and <code>mp draft forward --body-file</code> put it in the
         draft, above the signature, before the copy is taken.
       </p>
       <p>

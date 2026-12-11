@@ -1141,8 +1141,8 @@ async fn the_routed_cli_prints_what_the_direct_cli_prints() {
     );
 }
 
-/// `mp account list --daemon` means the daemon, and so does `mp
-/// list-messages`: with none listening, the run fails with the "daemon
+/// `mp account list --daemon` means the daemon, and so does `mp mail
+/// list`: with none listening, the run fails with the "daemon
 /// unavailable" exit code instead of silently taking the in-process path.
 #[tokio::test]
 async fn the_daemon_flag_does_not_fall_back_to_the_direct_path() {
@@ -1259,7 +1259,7 @@ fn the_help_surface_still_offers_every_pre_daemon_command() {
     );
     // The flag is `mp account list`'s alone: a command that reaches the daemon
     // anyway refuses it rather than accepting a flag it would ignore.
-    let elsewhere = sandbox.run(&["--daemon", "list-messages"]);
+    let elsewhere = sandbox.run(&["--daemon", "mail", "list"]);
     assert_eq!(
         elsewhere.status.code(),
         Some(2),

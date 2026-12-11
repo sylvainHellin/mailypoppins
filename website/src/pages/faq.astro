@@ -39,10 +39,10 @@ import AccordionItem from '../components/AccordionItem.astro';
         <AccordionItem question="Email not approved for sending">
           <p>
             The draft workflow requires explicit approval before sending. Run
-            <code>mp mark-approved &lt;selector&gt;</code> to change a draft's status from
+            <code>mp draft approve &lt;selector&gt;</code> to change a draft's status from
             <code>draft</code> to <code>approved</code>; only approved emails can be sent. In the
             TUI, <code>x</code> approves and sends the current draft in one step. To reverse an
-            accidental approval, run <code>mp mark-draft &lt;selector&gt;</code> and the draft is
+            accidental approval, run <code>mp draft unapprove &lt;selector&gt;</code> and the draft is
             editable again.
           </p>
         </AccordionItem>
@@ -115,7 +115,7 @@ import AccordionItem from '../components/AccordionItem.astro';
             conversation view and attachments, <code>f</code> find, <code>s</code> sync and settings, <code>g</code>
             go-to), so pressing a leader alone pops up a which-key list of its continuations;
             the list waits for the second key, and <code>Esc</code> cancels it.
-            <code>?</code> shows the full catalogue, and <code>mp dump-keys</code> prints the same
+            <code>?</code> shows the full catalogue, and <code>mp util dump-keys</code> prints the same
             table outside the TUI.
           </p>
         </AccordionItem>
@@ -238,7 +238,7 @@ import AccordionItem from '../components/AccordionItem.astro';
             Incoming attachments are stored as blobs beside the message row, not as files you
             browse. Use <code>to</code> in the TUI to open one (it is written to a private temp
             directory first), <code>ts</code> to save it to a directory you choose, or
-            <code>mp save</code> from the CLI. For outgoing drafts, list file paths in the
+            <code>mp attachment save</code> from the CLI. For outgoing drafts, list file paths in the
             <code>attachments:</code> frontmatter field, or point one entry at a folder to attach
             every file inside it; forwarding a message
             materialises its attachments under the account's
@@ -253,7 +253,7 @@ import AccordionItem from '../components/AccordionItem.astro';
             <code>u</code> cancels it: nothing is transmitted and the approved draft stays in
             place to edit or send again. Set <code>send_hold_secs = 0</code> under
             <code>[email]</code> to hand off immediately. The hold covers both SMTP and Graph
-            accounts; <code>mp send</code> and the batch send-approved run are never held.
+            accounts; <code>mp draft send</code> and the batch send-approved run are never held.
           </p>
         </AccordionItem>
 

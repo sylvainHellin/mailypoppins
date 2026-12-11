@@ -96,8 +96,8 @@
 //! **`draft.approve` and `draft.demote` take an `id`, and their result is the
 //! four keys `draft.approve` already has** (`{account, id, path, status}`,
 //! pinned by `tests/daemon_draft_watch.rs`, which asserts that key set
-//! exactly). That is why the "already approved" line is not a field: `mp
-//! mark-approved` resolves through `draft.path` first, which is the call that
+//! exactly). That is why the "already approved" line is not a field: `mp draft
+//! approve` resolves through `draft.path` first, which is the call that
 //! tells it the *previous* status, and then approves by id. Two calls, one
 //! frozen shape, and the `ℹ … is already approved` line still comes out
 //! byte-identically.

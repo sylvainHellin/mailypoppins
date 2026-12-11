@@ -73,7 +73,7 @@ The bound on the whole sequence is 5 s: the readiness wait first, then a connect
 One budget rather than two, so the worst case a user waits for a daemon that never binds is that number and not some multiple of it.
 The readiness wait is `mp daemon start`'s with the budget as its answer window, so a daemon that has bound its socket and is not answering yet is waited for up to the 120 s ceiling rather than killed at 5 s, and the wait prints nothing into the command's output.
 When it expires, or when the spawn dies, the run exits 4 naming the socket, the daemon log and the literal `mp daemon run` to type by hand.
-A daemon that served the command and went away before it finished, killed or restarted, also ends it with exit 4, under its own diagnostic: `✗ the mailypoppins daemon went away while this command ran: <what was cut off>`, the daemon log, and `next: run the command again`, or, for a command a second run would repeat the effect of, how to check what the first did: the `--transaction-id` rerun that creates an event at most once for `mp event create`, `mp sync` then `mp event show` (`mp outbox list` for an `imip:` event) for `mp event respond`, `mp invite`, `mp event update` and `mp event cancel`, and `mp hooks list` for `mp hooks replay`; it names no `mp daemon run`, since after a restart a daemon is up again and the next command reaches it or starts one.
+A daemon that served the command and went away before it finished, killed or restarted, also ends it with exit 4, under its own diagnostic: `✗ the mailypoppins daemon went away while this command ran: <what was cut off>`, the daemon log, and `next: run the command again`, or, for a command a second run would repeat the effect of, how to check what the first did: the `--transaction-id` rerun that creates an event at most once for `mp event create`, `mp sync` then `mp event show` (`mp outbox list` for an `imip:` event) for `mp event respond`, `mp event update` and `mp event cancel`, and `mp hooks list` for `mp hooks replay`; it names no `mp daemon run`, since after a restart a daemon is up again and the next command reaches it or starts one.
 A daemon that refuses the handshake as shutting down (`-32009`) still holds the socket, so the client first waits for nothing to listen on it, up to the same budget, and then runs the on-demand start, which under a login service is the manager's restart (PERSO-176, see [Starting under the login service](#starting-under-the-login-service)); the window opens on its own on a profile, whose daemon stops a minute after its last client, and on the default profile after `mp daemon stop`, and the desktop app's connect does the same.
 There is no fallback to answering in process: a command that quietly did the work locally would let the user believe the daemon did it.
 
@@ -82,7 +82,7 @@ Six commands never reach any of that, because each of them either *is* the lifec
 | command | why |
 |---|---|
 | `mp daemon *` | `mp daemon run` is the daemon; a `status` that auto-started one would always report one running |
-| `mp dump-keys` | the TUI key table is compiled in |
+| `mp util dump-keys` | the TUI key table is compiled in |
 | `mp completions` | the script is generated from the compiled-in clap definition |
 | `mp --help` | clap answers it and exits |
 | `mp --version` | the same |
@@ -101,32 +101,33 @@ The table is what routes and through what:
 
 | command | methods | slice |
 |---|---|---|
-| `mp show [--json] [--mailbox]` | `message.get` | P4-U4 |
-| `mp list-messages [--mailbox] [-n]` | `message.list` | P4-U4 |
-| `mp dump-mailbox --json [--mailbox ...]` | `message.list` with `projection: "envelope"` | P4-U4 |
-| `mp search --local` | `message.search` | P4-U4 |
-| `mp search [--mailbox] [filters]` | `message.search_server` | PERSO-175 |
-| `mp new <name> [--to]... [--cc]... [--subject] [--body-file]` | `draft.create` | P4-U6 |
-| `mp list [--status]` | `draft.list` | P4-U6 |
-| `mp validate [selector]` | `draft.validate` | P4-U6 |
-| `mp mark-approved`, `mp mark-draft` | `draft.path`, then `draft.approve` / `draft.demote` | P4-U6 |
-| `mp path <selector>` | `draft.path` | P4-U6 |
-| `mp edit <selector>` | `draft.path`, then `$EDITOR` in the client | P4-U6 |
-| `mp reply [--all] [--mailbox] [--body-file]` | `draft.reply` | P4-U6 |
-| `mp forward [--mailbox] [--body-file]` | `draft.forward` | P4-U6 |
+| `mp mail show [--json] [--mailbox]` | `message.get` | P4-U4 |
+| `mp mail list [--mailbox] [-n]` | `message.list` | P4-U4 |
+| `mp util dump-mailbox --json [--mailbox ...]` | `message.list` with `projection: "envelope"` | P4-U4 |
+| `mp mail search --local` | `message.search` | P4-U4 |
+| `mp mail search [--mailbox] [filters]` | `message.search_server` | PERSO-175 |
+| `mp draft new <name> [--to]... [--cc]... [--subject] [--body-file]` | `draft.create` | P4-U6 |
+| `mp draft list [--status]` | `draft.list` | P4-U6 |
+| `mp draft validate [selector]` | `draft.validate` | P4-U6 |
+| `mp draft approve`, `mp draft unapprove` | `draft.path`, then `draft.approve` / `draft.demote` | P4-U6 |
+| `mp draft path <selector>` | `draft.path` | P4-U6 |
+| `mp draft edit <selector>` | `draft.path`, then `$EDITOR` in the client | P4-U6 |
+| `mp draft reply [--all] [--mailbox] [--body-file]` | `draft.reply` | P4-U6 |
+| `mp draft forward [--mailbox] [--body-file]` | `draft.forward` | P4-U6 |
 | `mp <selector>` (the dry run) | `draft.preview` | P4-U6 |
-| `mp archive <selector>... [--mailbox]` | `message.archive` | P4-U8 |
-| `mp move <selector>... <mailbox> [--mailbox]` | `message.move` with `destination` | PERSO-235 |
-| `mp delete <selector>... [--mailbox] [--force]` | `message.delete`, or `draft.discard` for a drafts selector | P4-U8 |
-| `mp delete --sent` | `draft.discard` with `sent: true` | P4-U8 |
-| `mp open <selector> [--mailbox]` | `message.attachments`, then `message.materialise_attachment` per part, opened in the client | P4-U8, PERSO-222 |
-| `mp save <selector> [-o dir] [--mailbox]` | `message.attachments`, then `message.materialise_attachment` and `message.release_handle` per part, written in the client | P4-U8, PERSO-222 |
+| `mp mail archive <selector>... [--mailbox]` | `message.archive` | P4-U8 |
+| `mp mail move <selector>... <mailbox> [--mailbox]` | `message.move` with `destination` | PERSO-235 |
+| `mp mail delete <selector>... [--mailbox]` | `message.delete` | P4-U8 |
+| `mp draft delete <selector>... [--force]` | `draft.discard` | P4-U8 |
+| `mp draft delete --sent` | `draft.discard` with `sent: true` | P4-U8 |
+| `mp attachment open <selector> [--mailbox]` | `message.attachments`, then `message.materialise_attachment` per part, opened in the client | P4-U8, PERSO-222 |
+| `mp attachment save <selector> [-o dir] [--mailbox]` | `message.attachments`, then `message.materialise_attachment` and `message.release_handle` per part, written in the client | P4-U8, PERSO-222 |
 | `mp sync [-n \| --full] [--mailbox ...] [--dry-run] [--all-accounts]` | one `sync.quick` per account, in configuration order, or one `sync.full` with `--full` | P4-U10 |
-| `mp list-mailboxes` | `mailbox.list_server` | P4-U10 |
+| `mp mailbox list` | `mailbox.list_server` | P4-U10 |
 | `mp watch [--mailbox] [--timeout N]` | `sync.watch`, with the wait and the timeout in the client | P4-U10 |
-| `mp send <selector> [-y]` | `draft.preview` for the echo and the preview, then `send.draft` | P4-U12 |
-| `mp send --invite …` | `send.invite`, with the preview, the `UID` and the prompt in the client | P4-U12 |
-| `mp send-approved [-y] [--all-accounts]` | `draft.list` for the batch listing, then one `send.approved` per account, in configuration order, each draft's line rendered from the `SendOutcome` its `draft_done` progress carries, as it settles (PERSO-223) | P4-U12 |
+| `mp draft send <selector> [-y]` | `draft.preview` for the echo and the preview, then `send.draft` | P4-U12 |
+| `mp draft send --invite …` | `send.invite`, with the preview, the `UID` and the prompt in the client | P4-U12 |
+| `mp draft send-approved [-y] [--all-accounts]` | `draft.list` for the batch listing, then one `send.approved` per account, in configuration order, each draft's line rendered from the `SendOutcome` its `draft_done` progress carries, as it settles (PERSO-223) | P4-U12 |
 | `mp outbox list` | `send.outbox_list` | P4-U12 |
 | `mp outbox retry <id>` | `send.outbox_list`, then `send.outbox_retry` | P4-U12 |
 | `mp outbox discard <id>` | `send.outbox_list`, then `send.outbox_discard` | P4-U12 |
@@ -144,9 +145,9 @@ The table is what routes and through what:
 | `mp event update <event> [--account] [--summary] [--start] [--end\|--duration] [--all-day] [--zone] [--location\|--clear-location] [--body\|--body-file\|--clear-body] [--to]... [--optional]... [--room]... [--clear-attendees] [--teams] [--reminder\|--no-reminder] [--show-as] [--json]` | `event.update` | PERSO-255 |
 | `mp event cancel <event> [--account] [--comment] [--json]` | `event.cancel` | PERSO-255 |
 | `mp event delete <event> [--account] [--json]` | `event.delete` | PERSO-255 |
-| `mp invite accept\|tentative\|decline <selector> [--mailbox] [--comment] [--no-send-response]` | `message.invite`, then `event.get` and `event.respond` on its `event_id`, else on `imip:<row_id>` | P4-U14, PERSO-200 |
-| `mp store gc [--dry-run] [--force] [--all-accounts]` | one `diagnostic.store_gc` per account | P4-U14 |
-| `mp cutover [--account] [--dry-run]` | one `config.cutover` per account | P4-U14 |
+| `mp event respond <selector> accept\|tentative\|decline [--mailbox] [--comment] [--no-send-response]` | `message.invite`, then `event.get` and `event.respond` on its `event_id`, else on `imip:<row_id>` | P4-U14, PERSO-200 |
+| `mp util gc [--dry-run] [--force] [--all-accounts]` | one `diagnostic.store_gc` per account | P4-U14 |
+| `mp util cutover [--account] [--dry-run]` | one `config.cutover` per account | P4-U14 |
 | `mp config show` | `config.get`, `account.credentials` | P4-U14, 2026-10-22 |
 | `mp config init`, `mp config add-account` | `config.get` before the first prompt, `config.probe` for each connection test and mailbox list, `config.oauth2_login` with a `candidate`, then `config.init` or `config.add_account` and `config.set_password` | P4-U14, 2026-10-22 |
 | `mp config set-password [smtp\|imap] [--account] [--stdin]` | `config.set_password`, with the `dialoguer` prompt in the client; without a kind one call with no `kind` stores the password as both (PERSO-297) | P4-U14 |
@@ -200,19 +201,19 @@ Weak, the worker's next session call fails with the closed-session error every o
 
 `mp config path` is the one domain command that never contacts a daemon: it computes a path and reads nothing, so it is on `needs_daemon`'s no-daemon list for good and is the `UNMIGRATED` control row of `tests/daemon_parity_harness.rs`.
 
-What still answers in process, and why, is one group, three rows of `CLI_ENGINE_RESIDUE` in `tests/architecture_boundaries.rs`; Phase 4 left four, and the server leg of `mp search` (PERSO-175), `mp config show`'s secret column and token line (`account.credentials`) and the two setup wizards (`config.probe` and the `config.*` writers, both 2026-10-22) have moved onto the daemon since:
+What still answers in process, and why, is one group, three rows of `CLI_ENGINE_RESIDUE` in `tests/architecture_boundaries.rs`; Phase 4 left four, and the server leg of `mp mail search` (PERSO-175), `mp config show`'s secret column and token line (`account.credentials`) and the two setup wizards (`config.probe` and the `config.*` writers, both 2026-10-22) have moved onto the daemon since:
 
-- **The startup preamble.** `init_secrets_backend` and the `SmtpConfig::load` under it print the `⚠ Could not load SMTP config: …` pair and the undecryptable-store exit that every `mp` invocation has printed since long before the daemon. They run before any socket and on the no-daemon list too, so routing them would move bytes on a command that must never need a daemon. `mp send-approved` prints the same line per account for the same reason.
+- **The startup preamble.** `init_secrets_backend` and the `SmtpConfig::load` under it print the `⚠ Could not load SMTP config: …` pair and the undecryptable-store exit that every `mp` invocation has printed since long before the daemon. They run before any socket and on the no-daemon list too, so routing them would move bytes on a command that must never need a daemon. `mp draft send-approved` prints the same line per account for the same reason.
 
 A routed command produces the pre-daemon binary's bytes, refusals included: `tests/daemon_read_slice.rs` compares stdout, stderr and the exit code against `~/.cache/mp-oracle/pre-daemon/mp` over one seeded root, for every flag combination and every error case.
-One sanctioned deviation since #0141: `mp show --mailbox <a folder the server never listed>` hands the miss to `message.fetch`, so its error line carries the daemon's refusal after the pre-daemon "no match"; `config show` gains its `[folders]` block, which the admin slice cuts before comparing.
+One sanctioned deviation since #0141: `mp mail show --mailbox <a folder the server never listed>` hands the miss to `message.fetch`, so its error line carries the daemon's refusal after the pre-daemon "no match"; `config show` gains its `[folders]` block, which the admin slice cuts before comparing.
 That is why a refusal the daemon spelled out comes back typed rather than printed at the call site: `account_not_ready` becomes the sentence a store-less read has always produced, and the rest leaves through `main`'s ordinary error path, which is where the pre-daemon binary reported it.
 The one `account_not_ready` that is not a failure is `state: "opening"`, an account whose store a daemon that has just started is still opening (PERSO-109): every routed call asks again every 200 ms for up to 120 s, saying `<account> is still opening its store, waiting` once on stderr when the wait has lasted a second.
 `mp calendar list`, `view` and `reminders` without `-A` read every account at once, which the daemon answers without an account still opening rather than refusing, so they poll `account.list` the same way until no account is `opening` before they read.
 `tests/daemon_draft_slice.rs` is the same gate for the draft slice, over a fixture whose drafts directories are stashed and restored between the two binaries, because half of those commands write.
 `tests/daemon_admin_slice.rs` is the gate for the admin slice, and it masks nothing: the two values that would have forced a mask are removed at the fixture instead, the contact index's `built_at` by building the cache once before either binary runs, and an RSVP's `Message-ID` by keeping every row that actually sends one on the routed side.
-`tests/daemon_mutation_slice.rs` is the gate for `mp archive`, `mp delete`, `mp open` and `mp save`, with one row deliberately not byte-identical: `mp open` prints the path it handed the opener, and a daemon-materialised file lives under `<data_dir>/runtime/handles/<handle>/` rather than in the client's own temp directory, so that row is compared with the two directories masked.
-`mp save` is the mirror image of it: the absolute destination is what crosses the socket, and the spelling the user typed is what the `✓` lines print.
+`tests/daemon_mutation_slice.rs` is the gate for `mp mail archive`, `mp mail delete`, `mp draft delete`, `mp attachment open` and `mp attachment save`, with one row deliberately not byte-identical: `mp attachment open` prints the path it handed the opener, and a daemon-materialised file lives under `<data_dir>/runtime/handles/<handle>/` rather than in the client's own temp directory, so that row is compared with the two directories masked.
+`mp attachment save` is the mirror image of it: the absolute destination is what crosses the socket, and the spelling the user typed is what the `✓` lines print.
 The direct engine paths those commands used are gone (P4-U15).
 `tests/daemon_send_slice.rs` is the gate for the send slice, over a fixture that adds a Graph account, an SMTP account with no credentials and a seeded outbox in every state the listing renders.
 Its successful sends are routed-side assertions rather than parity rows, because they move an account onto the fake SMTP and IMAP servers of `tests/support/` (PERSO-331), which the pre-daemon oracle has no account on.
@@ -394,7 +395,7 @@ The pin is already false the instant a handle expires - the table answers "is th
 What that costs is a daemon nobody calls keeping expired scratch on disk until the next call; it sits inside the 0700 runtime directory, and the next materialisation clears it.
 A daemon that exits, cleanly with handles live or by a crash, leaves `handles/` behind, and the next daemon removes the whole directory as it starts, once the start lock is held and the socket probe has found no live daemon; it is scratch under `runtime/`, and removing the whole tree is safe with no daemon running.
 
-Since P5-U6 the TUI's attachment key and browser key mint handles too, and neither releases: what the key just launched is a file opener or a browser, and releasing under it would unlink the file it is reading (the rule `ATT-01` already stated for `mp open`).
+Since P5-U6 the TUI's attachment key and browser key mint handles too, and neither releases: what the key just launched is a file opener or a browser, and releasing under it would unlink the file it is reading (the rule `ATT-01` already stated for `mp attachment open`).
 That changes one thing the TUI never had: a lifetime. A materialised attachment used to sit in `parse::materialisation_dir(<row id>)` until the temp directory was swept; it now vanishes ten minutes after the key was pressed.
 Ten minutes is longer than the gap between opening a picker and saving from it, and `MAILYPOPPINS_DAEMON_HANDLE_TTL_MS` moves it, but a client that wants a permanent artifact copies the file, which is what `ATT-02`'s save already does.
 
@@ -498,10 +499,10 @@ What it runs, and why only once, is [Mail hooks](#mail-hooks) below.
 ### The blocked-senders runner
 
 Every ready runtime of an account with a server, IMAP or Graph, also runs a blocked-senders runner (`src/daemon/runtime/sender_runner.rs`, PERSO-261), bound to the runtime the same way and woken by the same ticks as the hook runner.
-Each scan judges the Inbox rows that arrived since the last one against the block list in `<data_dir>/blocked-senders.json` (`mp block`, `mp unblock`, `mp blocked`) and moves a match to the account's Junk folder through the mutation queue, then asks for a drain and publishes the counts that moved.
-The first scan after the Inbox has synced arms on the store and judges nothing, so mail already there never moves on its own; `mp block` moves that mail itself unless given `--keep-existing`.
-For an account whose store the daemon is still opening, that move is owed in `<data_dir>/blocked-senders-owed.json` and runs at the account's start, the next daemon's when this one stops first; a failed move stays in the file for the start after, and `mp unblock` drops the sender's (PERSO-109).
-An account whose catalogue resolves no Junk folder (the server marks none `\Junk`, none carries a junk name, and `[accounts.mailboxes] junk` names none) keeps the mail, with a warning in the log, and `mp block` names it.
+Each scan judges the Inbox rows that arrived since the last one against the block list in `<data_dir>/blocked-senders.json` (`mp block add`, `mp block remove`, `mp block list`) and moves a match to the account's Junk folder through the mutation queue, then asks for a drain and publishes the counts that moved.
+The first scan after the Inbox has synced arms on the store and judges nothing, so mail already there never moves on its own; `mp block add` moves that mail itself unless given `--keep-existing`.
+For an account whose store the daemon is still opening, that move is owed in `<data_dir>/blocked-senders-owed.json` and runs at the account's start, the next daemon's when this one stops first; a failed move stays in the file for the start after, and `mp block remove` drops the sender's (PERSO-109).
+An account whose catalogue resolves no Junk folder (the server marks none `\Junk`, none carries a junk name, and `[accounts.mailboxes] junk` names none) keeps the mail, with a warning in the log, and `mp block add` names it.
 
 ### The engine lock
 
@@ -648,7 +649,7 @@ The claim is written before the command starts: a daemon that dies mid-run loses
 **What the command gets.**
 Its working directory is the home directory, and it inherits the daemon's environment plus `MP_HOOK_NAME`, `MP_HOOK_ACCOUNT`, `MP_HOOK_MAILBOX`, `MP_HOOK_MESSAGE_ID`, `MP_HOOK_SELECTOR`, `MP_HOOK_DIR` and `MP_HOOK_REPLAY` (`1` or `0`).
 A daemon started on demand inherits the environment of whatever command started it, so a hook should set its own `PATH` rather than rely on one.
-`MP_HOOK_DIR` is a private temporary directory holding `message.eml` (the raw message), `message.md` (the Markdown rendition `mp show` prints), `attachments/` and `message.json`; the daemon deletes it when the command exits, so the command copies what it wants to keep.
+`MP_HOOK_DIR` is a private temporary directory holding `message.eml` (the raw message), `message.md` (the Markdown rendition `mp mail show` prints), `attachments/` and `message.json`; the daemon deletes it when the command exits, so the command copies what it wants to keep.
 Stdin carries the same JSON as `message.json`:
 
 ```json
@@ -659,7 +660,7 @@ Stdin carries the same JSON as `message.json`:
  "attachments": [{"name", "size", "inline", "path"}], "replay"}
 ```
 
-`selector` and `MP_HOOK_SELECTOR` name this copy of the message: when its mailbox holds a second copy of the Message-ID, they end in the copy's UID, `mp://<account>/<mailbox>/<key>/<uid>`, as `mp list-messages` prints it, so a command the hook runs on the selector acts on this copy.
+`selector` and `MP_HOOK_SELECTOR` name this copy of the message: when its mailbox holds a second copy of the Message-ID, they end in the copy's UID, `mp://<account>/<mailbox>/<key>/<uid>`, as `mp mail list` prints it, so a command the hook runs on the selector acts on this copy.
 `attachments` lists the body's inline images too, `inline: true`, so a hook that wants only the files the sender attached skips those.
 
 The command's stdout and stderr are captured, so it must not leave a background child holding them open, or the daemon waits for that child until the timeout: redirect a detached child's output, or use a launcher that closes it.
@@ -675,7 +676,7 @@ The `hook.*` methods behind them are in [daemon-protocol.md](daemon-protocol.md#
 The hold (`SND-04`) is the daemon's since P6-U2, in `src/daemon/hold.rs`.
 A held send is an operation with a deadline: `send.draft` and `send.approved` answer their `{operation_id, held: true}` at once, a tokio task publishes one `send.hold_tick` a second, and the work the operation would have started immediately runs when the window elapses.
 
-The window is `email.send_hold_secs` (default 20), read by the daemon rather than passed by a client: `hold` is a boolean on the wire, so a caller that passes nothing bypasses the hold and `mp send` / `mp send-approved` keep sending immediately with no client code (`ANO-7`).
+The window is `email.send_hold_secs` (default 20), read by the daemon rather than passed by a client: `hold` is a boolean on the wire, so a caller that passes nothing bypasses the hold and `mp draft send` / `mp draft send-approved` keep sending immediately with no client code (`ANO-7`).
 A zero window arms nothing, publishes nothing and sends at once, which is #0090's own opt-out.
 
 One hold ends exactly once, whichever way it ends: the scheduler's table is the authority and both the fire and the cancel *remove* the row under one mutex, so a cancel that arrives while the timer is waking wins or loses cleanly and the loser does nothing.
@@ -929,7 +930,7 @@ Nothing is canonicalised: a destination that does not exist yet is the normal ca
 
 Two places carry user paths today and both apply the rule from P4-U2 on, before either command routes:
 
-- `mp save -o`, whose default is the current directory. `mp save` with no `-o` therefore prints absolute paths where it used to print `./name`; the files land exactly where they always did.
+- `mp attachment save -o`, whose default is the current directory. `mp attachment save` with no `-o` therefore prints absolute paths where it used to print `./name`; the files land exactly where they always did.
 - A draft's `attachments:` entries are the exception, resolved by `send::resolve_attachment_paths` **inside the daemon** against the draft file's own directory. No attachment path crosses the wire - `send.draft` carries a selector and the daemon reads the draft itself - so there is nothing for the client to absolutise, and the daemon's own cwd is whichever directory happened to start it. A relative entry is therefore anchored to the draft rather than to the sender, which is an accepted divergence from the pre-daemon binary (`docs/parity-matrix.md` ATT-03); the anchor is a parameter of the function, so no library code reads `current_dir()`. The other visible change is that a missing attachment is reported by its full path.
 
 ## Login mode
