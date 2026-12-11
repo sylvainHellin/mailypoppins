@@ -1002,6 +1002,37 @@ pub(super) fn render_note_presets(prompt: &NotePrompt, frame: &mut Frame, area: 
     frame.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
+/// The note prompt over a card other than the list (PERSO-429): `n` opens
+/// it from the reader too, and where the list is not drawn (one card below
+/// 100 columns, a zoom) the prompt line takes the card's first content row
+/// and its presets the box at the bottom, as over the list.
+pub(super) fn render_note_prompt_over(app: &App, frame: &mut Frame, card: Rect) {
+    let Some(prompt) = app.note_prompt.as_ref() else {
+        return;
+    };
+    let inner = Block::bordered()
+        .padding(ratatui::widgets::Padding::uniform(1))
+        .inner(card);
+    if inner.height == 0 || inner.width == 0 {
+        return;
+    }
+    let line = Rect { height: 1, ..inner };
+    let buf = frame.buffer_mut();
+    for x in line.x..line.x + line.width {
+        buf[(x, line.y)].set_symbol(" ");
+    }
+    frame.render_widget(
+        Paragraph::new(note_prompt_line(prompt, line.width as usize, false)),
+        line,
+    );
+    let below = Rect {
+        y: inner.y + 1,
+        height: inner.height - 1,
+        ..inner
+    };
+    render_note_presets(prompt, frame, below);
+}
+
 /// The list card of the cards design (PERSO-429, unit 4), drawn whole on the
 /// golden mail fixture: its cursor row, its title and its bottom border.
 #[cfg(test)]

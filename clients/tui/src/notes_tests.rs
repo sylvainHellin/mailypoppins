@@ -248,6 +248,27 @@ fn n_then_reply_takes_a_line_and_esc_writes_nothing() {
     assert_eq!(sets, 1, "Esc set nothing");
 }
 
+/// At 80x24 the reader alone is drawn once `Tab` gives it the keyboard,
+/// and `n` there still draws the prompt (PERSO-429): its presets while it
+/// chooses, then the typed text, whichever card has the focus.
+#[test]
+fn the_note_prompt_is_drawn_over_the_reader_on_one_card() {
+    use crate::ui::golden_frames::{render_buffer, text_rows};
+    let (mut app, _daemon) = app(vec![received(1, "a@x")], vec![]);
+    render_buffer(&mut app, 80, 24);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.focus, crate::app::Focus::Headers);
+    press(&mut app, 'n');
+    assert!(app.note_prompt.is_some());
+    let text = text_rows(&render_buffer(&mut app, 80, 24));
+    assert!(text.contains("note: pick a preset"), "{text}");
+    assert!(text.contains("free text"), "{text}");
+    press(&mut app, 'r');
+    typed(&mut app, "yes, Tuesday");
+    let text = text_rows(&render_buffer(&mut app, 80, 24));
+    assert!(text.contains("yes, Tuesday"), "{text}");
+}
+
 /// On a `v` selection the note goes to every selected row in one call.
 #[test]
 fn n_on_a_selection_sets_the_note_on_each_row() {

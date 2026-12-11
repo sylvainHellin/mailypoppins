@@ -315,8 +315,14 @@ fn render_zoomed_pane(
 ) {
     use super::app::Focus;
     match pane {
-        Focus::Sidebar => sidebar::render_sidebar(app, frame, area),
-        Focus::Headers | Focus::Preview => preview::render_reader(app, frame, area),
+        Focus::Sidebar => {
+            sidebar::render_sidebar(app, frame, area);
+            list::render_note_prompt_over(app, frame, area);
+        }
+        Focus::Headers | Focus::Preview => {
+            preview::render_reader(app, frame, area);
+            list::render_note_prompt_over(app, frame, area);
+        }
         // `Focus::Search` is folded into `List` by `App::zoom_target`, and
         // `ComposeWizard` never zooms; both are unreachable here.
         Focus::List | Focus::Search | Focus::ComposeWizard => {
