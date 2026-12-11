@@ -8,10 +8,10 @@
 //! conversation. A patch carries the change itself, so the list is edited in
 //! place and nothing is read.
 //!
-//! Some daemon changes still publish no patch, so a client may lean on them
-//! only when the daemon says every change of the list does: the optional
+//! A daemon may still publish no patch for some changes, so a client leans on
+//! them only when the daemon says every change of the list does: the optional
 //! capabilities [`LIST_PATCH_COMPLETE`] (the flat list, the desktop's name)
-//! and [`CONVERSATION_PATCH_COMPLETE`] (the conversation list, proposed here),
+//! and [`CONVERSATION_PATCH_COMPLETE`] (the conversation list),
 //! asked for at the handshake and read back from the bootstrap. A daemon that
 //! names neither leaves every event on the path it took before: the patches
 //! are ignored and the list is read again as it was.
@@ -45,8 +45,8 @@ use crate::app::{
 pub use mp_protocol::listing::LIST_PATCH_COMPLETE;
 
 /// The optional capability a daemon names when every change of a conversation
-/// list publishes a `conversation.patch` (proposed by T3).
-pub const CONVERSATION_PATCH_COMPLETE: &str = "conversation.patch.complete";
+/// list publishes a `conversation.patch` (proposed by T3, named since D3j).
+pub use mp_protocol::listing::CONVERSATION_PATCH_COMPLETE;
 
 /// What the TUI asks for as optional at its handshake.
 pub const OPTIONAL_CAPABILITIES: &[&str] = &[LIST_PATCH_COMPLETE, CONVERSATION_PATCH_COMPLETE];

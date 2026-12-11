@@ -29,7 +29,10 @@ pub const LIFECYCLE_METHODS: &[&str] = &["daemon.status", "daemon.stop"];
 
 /// The promises this build keeps, which name no method: what a client may
 /// ask for to skip a read the promise makes needless.
-pub const PROMISES: &[&str] = &[mp_protocol::listing::LIST_PATCH_COMPLETE];
+pub const PROMISES: &[&str] = &[
+    mp_protocol::listing::LIST_PATCH_COMPLETE,
+    mp_protocol::listing::CONVERSATION_PATCH_COMPLETE,
+];
 
 /// The capabilities this build advertises, in the order clients see them:
 /// lifecycle first, then every method registered on the dispatcher, then the

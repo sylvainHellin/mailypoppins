@@ -681,6 +681,35 @@ fn without_the_promise_the_requests_are_unchanged() {
     assert_eq!(run(false, &[CONVERSATION_PATCH_COMPLETE]), flat);
 }
 
+/// The daemon keeps every promise the TUI asks for (D3j), and a TUI holding
+/// either list against the capabilities this build's daemon names makes the
+/// requests it makes under that list's own promise.
+#[test]
+fn the_daemon_names_every_promise_the_tui_asks_for() {
+    use crate::daemon::session::PROMISES;
+    use crate::tui::patch::OPTIONAL_CAPABILITIES;
+    for asked in OPTIONAL_CAPABILITIES {
+        assert!(
+            PROMISES.contains(asked),
+            "the daemon names {asked}: {PROMISES:?}"
+        );
+    }
+    let run = |conversations: bool, capabilities: &[&str]| {
+        let mut fx = Fixture::new("inbox", conversations, capabilities);
+        replay(&mut fx)
+            .iter()
+            .map(|c| (c.step.clone(), c.list_reads, c.stale, c.lost.clone()))
+            .collect::<Vec<_>>()
+    };
+    for conversations in [false, true] {
+        assert_eq!(
+            run(conversations, PROMISES),
+            run(conversations, promise(conversations)),
+            "conversations: {conversations}"
+        );
+    }
+}
+
 /// The capabilities that promise the patches of a list held flat or as
 /// conversations.
 fn promise(conversations: bool) -> &'static [&'static str] {

@@ -274,6 +274,14 @@ pub struct ListRow {
 /// patches instead of reading the list again on a `state.invalidate`.
 pub const LIST_PATCH_COMPLETE: &str = "list.patch.complete";
 
+/// The optional capability a daemon names at the handshake when every change
+/// it makes to a conversation list publishes a [`ConversationPatch`], drafts
+/// and notes included, with the exceptions the protocol document names: a
+/// client holding conversations whole may then fold the patches instead of
+/// reading them again on a `state.invalidate`, a `draft.changed` or a
+/// `note.changed`.
+pub const CONVERSATION_PATCH_COMPLETE: &str = "conversation.patch.complete";
+
 /// The most ops one [`ListPatch`] carries: past it the patch is one
 /// [`ListPatchOp::Reset`].
 pub const LIST_PATCH_MAX_OPS: usize = 200;

@@ -614,6 +614,45 @@ async fn the_daemon_names_list_patch_complete_to_a_client_that_asks() {
     );
 }
 
+/// The daemon names `conversation.patch.complete` (D3j), the promise that
+/// every change of a conversation list publishes a `conversation.patch`,
+/// beside `list.patch.complete`, and a client that asks for both, as the
+/// TUI does, reads both back from its bootstrap.
+#[tokio::test]
+async fn the_daemon_names_conversation_patch_complete_to_a_client_that_asks() {
+    let sandbox = Sandbox::new();
+    let _daemon = sandbox.start_daemon().await;
+
+    let mut conn = connect(&sandbox).await;
+    let asked = ["list.patch.complete", "conversation.patch.complete"];
+    let result = within(
+        "initialize asking for both patch promises",
+        conn.initialize(client_info(), sandbox.identity(), &[], &asked),
+    )
+    .await
+    .expect("the handshake succeeds");
+    for promise in asked {
+        assert!(
+            result.capabilities.iter().any(|c| c == promise),
+            "the daemon offers {promise}: {:?}",
+            result.capabilities
+        );
+    }
+
+    let bootstrap = within("state.bootstrap", conn.call("state.bootstrap", json!({})))
+        .await
+        .expect("the bootstrap answers");
+    let agreed = bootstrap["capabilities"]
+        .as_array()
+        .expect("capabilities is a list");
+    for promise in asked {
+        assert!(
+            agreed.iter().any(|c| c == promise),
+            "the connection agreed on {promise}: {bootstrap}"
+        );
+    }
+}
+
 /// A domain method before `initialize` is refused with `-32000`, and the
 /// connection stays usable for the handshake that should have come first.
 #[tokio::test]
