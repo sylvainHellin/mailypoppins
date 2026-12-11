@@ -361,12 +361,34 @@ fn shared_probe() -> String {
 /// than reading them twice, because the fold then walks rows long out of the
 /// cache.
 fn conversation_members_sql() -> String {
+    members_from(&listing_select())
+}
+
+/// [`conversation_members_sql`] for [`list_conversations_of`]: the same
+/// members with the invite of each probed ([`picked_select_with`]).
+fn conversation_members_of_sql() -> String {
+    members_from(&picked_select_with(""))
+}
+
+/// Statement two on the `SELECT ... FROM messages` of `select`.
+fn members_from(select: &str) -> String {
     format!(
-        "{} \
+        "{select} \
          WHERE messages.account = ?1 AND messages.mailbox <> '{DRAFTS_KEY}' \
            AND messages.thread_id IN (SELECT value FROM json_each(?2)) \
-         ORDER BY messages.thread_id, messages.date_sort, messages.id",
-        listing_select()
+         ORDER BY messages.thread_id, messages.date_sort, messages.id"
+    )
+}
+
+/// [`listing_select_with`] for a read of a few rows picked by key: the same
+/// columns at the same indexes, with the invite predicate of [`row_columns`],
+/// one probe of the `message_blobs_invite` partial index per row. The
+/// listing's `LEFT JOIN` materialises every invite of the store, which a
+/// whole mailbox repays and a handful of rows does not.
+fn picked_select_with(extra: &str) -> String {
+    format!(
+        "SELECT {}, messages.date_sort{extra} FROM messages",
+        row_columns()
     )
 }
 
@@ -468,7 +490,8 @@ pub fn list_conversations_of(
 /// `WHERE` with an `OR` of the two, the planner walks the whole mailbox off
 /// `messages_list` instead (26 ms a change at 50,000 messages); the unary `+`
 /// keeps the second arm off `messages_thread_mailbox`, whose `thread_id IS
-/// NULL` range is every unthreaded row of the mailbox
+/// NULL` range is every unthreaded row of the mailbox, and the invite of
+/// each row is a probe rather than a walk of every invite
 /// (`a_conversation_patch_read_probes_its_keys`).
 fn conversation_rows_of_sql() -> String {
     format!(
@@ -481,7 +504,7 @@ fn conversation_rows_of_sql() -> String {
              SELECT id FROM messages \
               WHERE message_id IN (SELECT value FROM json_each(?3)) \
                 AND +thread_id IS NULL AND +account = ?1 AND +mailbox = ?2)",
-        listing_select_with(&shared_probe())
+        picked_select_with(&shared_probe())
     )
 }
 
@@ -537,7 +560,11 @@ fn fold_listed(
     shared.dedup();
     if !shared.is_empty() {
         let threads = serde_json::to_string(&shared).context("listing the shared threads")?;
-        let mut stmt = store.conn().prepare_cached(&conversation_members_sql())?;
+        let sql = match keys {
+            None => conversation_members_sql(),
+            Some(_) => conversation_members_of_sql(),
+        };
+        let mut stmt = store.conn().prepare_cached(&sql)?;
         let rows = stmt.query_map((account, threads), |row| {
             Ok((row_from_sql(row)?, row.get::<_, Option<i64>>(16)?))
         })?;
@@ -2645,6 +2672,81 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>html inside the raw</p>\r\n";
                 .any(|l| l.contains("messages_list") || l.starts_with("SCAN messages")),
             "no walk of the mailbox, got:\n{plan:#?}"
         );
+        assert!(
+            !plan.iter().any(|l| l.starts_with("SCAN message_blobs")),
+            "the invite of each row is a probe, not a walk of every invite, got:\n{plan:#?}"
+        );
+
+        let mut stmt = fx
+            .store
+            .conn()
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                super::conversation_members_of_sql()
+            ))
+            .unwrap();
+        let members: Vec<String> = stmt
+            .query_map(
+                rusqlite::params!["alice", r#"["<a@example.com>"]"#],
+                |row| row.get::<_, String>(3),
+            )
+            .unwrap()
+            .map(|r| r.unwrap().trim().to_string())
+            .collect();
+        assert!(
+            members.iter().any(|l| l
+                == &format!(
+                    "SEARCH messages USING INDEX {} (account=? AND thread_id=?)",
+                    crate::store::schema::THREAD_INDEX
+                )),
+            "the members are probed off their thread, got:\n{members:#?}"
+        );
+        assert!(
+            !members
+                .iter()
+                .any(|l| l.starts_with("SCAN message") || l.to_uppercase().contains("TEMP B-TREE")),
+            "no walk of the messages or the invites and no sort, got:\n{members:#?}"
+        );
+        for plan in [&plan, &members] {
+            assert!(
+                plan.iter()
+                    .any(|l| l
+                        == "SEARCH b USING COVERING INDEX message_blobs_invite (message_row=?)"),
+                "the invite of each row is probed, got:\n{plan:#?}"
+            );
+        }
+    }
+
+    /// The keyed read answers `is_invite` as the listing does, for a
+    /// conversation of one and for the members of a shared one.
+    #[test]
+    fn a_conversation_patch_read_flags_invites_as_the_listing_does() {
+        let fx = fixture();
+        let mut invite = email("inv", "Mon, 01 Jan 2024 09:00:00 +0000");
+        invite.calendar_ics = Some("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".into());
+        ingest(&fx, "inbox", 1, &invite);
+        let root = email("root", "Mon, 01 Jan 2024 10:00:00 +0000");
+        ingest(&fx, "inbox", 2, &root);
+        let mut answer = email("answer", "Tue, 02 Jan 2024 10:00:00 +0000");
+        answer.calendar_ics = invite.calendar_ics.clone();
+        ingest_reply(&fx, "archive", 1, &answer, "<root@example.com>");
+        ingest(
+            &fx,
+            "inbox",
+            3,
+            &email("plain", "Wed, 03 Jan 2024 10:00:00 +0000"),
+        );
+        for mailbox in ["inbox", "archive"] {
+            let full = list_conversations(&fx.store, "alice", mailbox).unwrap();
+            let keys: Vec<String> = full.iter().map(|c| c.thread_id.clone()).collect();
+            let keyed = list_conversations_of(&fx.store, "alice", mailbox, &keys).unwrap();
+            assert_eq!(keyed, full, "{mailbox}");
+        }
+        let inbox = list_conversations(&fx.store, "alice", "inbox").unwrap();
+        let invites: Vec<bool> = inbox.iter().map(|c| c.latest.0.is_invite).collect();
+        assert_eq!(invites, vec![false, false, true], "{inbox:#?}");
+        let archive = list_conversations(&fx.store, "alice", "archive").unwrap();
+        assert!(archive[0].latest.0.is_invite, "{archive:#?}");
     }
 
     /// One message ingested as a reply to `parent`, which is what threads it.
