@@ -226,8 +226,7 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
     // zoom for free.
     if let Some(pane) = app.zoomed_pane() {
         render_zoomed_pane(app, frame, main_area, pane);
-        render_status_line(app, frame, hint_area);
-        render_overlays(app, frame, area);
+        render_status_line_and_overlays(app, frame, hint_area, area);
         return;
     }
 
@@ -298,17 +297,36 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
         calendar::render_calendar(app, frame, main_area);
     }
 
-    render_status_line(app, frame, hint_area);
-
-    render_overlays(app, frame, area);
+    render_status_line_and_overlays(app, frame, hint_area, area);
 }
 
-/// The status line, and the activity log's entry it said as its message
-/// counts as seen from this frame on (PERSO-429).
-fn render_status_line(app: &mut App, frame: &mut Frame, area: ratatui::layout::Rect) {
-    if let Some(at) = status::render_hint_bar(app, frame, area) {
-        app.mark_status_seen(at);
+/// The status line, then the overlays over the frame. The activity log's
+/// entry the line said as its message counts as seen from this frame on
+/// (PERSO-429), unless an overlay drew over the line: a panel's cleared
+/// margin takes the bottom row of a short terminal.
+fn render_status_line_and_overlays(
+    app: &mut App,
+    frame: &mut Frame,
+    hint_area: ratatui::layout::Rect,
+    area: ratatui::layout::Rect,
+) {
+    let said = status::render_hint_bar(app, frame, hint_area)
+        .map(|at| (at, row_symbols(frame, hint_area)));
+    render_overlays(app, frame, area);
+    if let Some((at, line)) = said {
+        if row_symbols(frame, hint_area) == line {
+            app.mark_status_seen(at);
+        }
     }
+}
+
+/// The characters drawn in the first row of `area`, styles left out: a
+/// dimmed backdrop still shows them.
+fn row_symbols(frame: &mut Frame, area: ratatui::layout::Rect) -> String {
+    let buffer = frame.buffer_mut();
+    (area.x..area.right())
+        .map(|x| buffer[(x, area.y)].symbol())
+        .collect()
 }
 
 /// Draw one pane over the whole content area (#TKT-0044).

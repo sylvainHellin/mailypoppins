@@ -1968,6 +1968,30 @@ mod tests {
         assert_eq!(fill, None, "seen on the line: {row}");
     }
 
+    /// An overlay drawn over the status line hides the message it said: on
+    /// a terminal of 16 rows the server-search panel's cleared margin takes
+    /// the bottom row, so an error that lands then counts as unseen and
+    /// raises the pill once the overlay closes and the message has faded.
+    #[test]
+    fn an_error_an_overlay_covered_on_the_line_raises_the_pill_when_it_fades() {
+        use crate::app::{Overlay, StatusLevel};
+        let t = crate::theme::active();
+        let mut app = synced(gf::mail_fixture());
+        app.overlay = Overlay::Search;
+        app.set_status_level(
+            "Could not archive: daemon unreachable".to_string(),
+            StatusLevel::Error,
+        );
+        let buffer = render_buffer(&mut app, 80, 16);
+        let bottom = gf::row_text(&buffer, 15);
+        assert!(!bottom.contains("Could not archive"), "covered: {bottom}");
+        app.overlay = Overlay::None;
+        app.status_ticks = 0;
+        let (row, fill) = alert_pill(&mut app);
+        assert!(row.contains("1 (!)"), "{row}");
+        assert_eq!(fill, Some(t.error), "{row}");
+    }
+
     /// The pill stands in every view below 100 columns: a health check
     /// warning raises it in Contacts and Calendar as in Mail.
     #[test]
