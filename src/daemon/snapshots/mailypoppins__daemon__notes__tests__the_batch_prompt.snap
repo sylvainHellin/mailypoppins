@@ -9,7 +9,7 @@ A note without a selector asks for a new email: write it as its item says, then 
 Never send or approve anything.
 
 1. New email from account tum (note e5a7712c)
-   Write it with `mp -A tum new <name> --to <address> --subject "..." --body-file -`.
+   Write it with `mp -A tum draft new <name> --to <address> --subject "..." --body-file -`.
    Ask Ada whether the review moves to Friday.
    Copy Bo.
 2. mp://tum/inbox/thesis-42@tum.de

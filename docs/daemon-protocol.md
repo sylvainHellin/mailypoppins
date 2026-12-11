@@ -1150,7 +1150,7 @@ A note needs a preset, a text, or both, after an edit by id as after any other s
 
 The batch prompt opens with how to read, carry out and close a note (`mp mail show`, `mp draft path` for a draft, `mp notes done`), names `mp draft reply <selector> --body-file -` for answering an email and `mp draft forward <selector> --body-file -` for passing one on, so a Reply or Forward preset leaves a draft threaded to the mail, and says never to send or approve.
 It then numbers the notes: a selector, the line `From <sender>, subject "<subject>"` or `Draft to <to>, subject "<subject>"`, a line telling the agent the selector names nothing any more for an orphaned note, `<label>: <instruction>` for a preset, and the user's text.
-A new-email note reads `New email from account <account> (note <id>)` instead of the selector and the headline, followed by the command that writes it, `mp -A <account> new <name> --to <address> --subject "..." --body-file -`.
+A new-email note reads `New email from account <account> (note <id>)` instead of the selector and the headline, followed by the command that writes it, `mp -A <account> draft new <name> --to <address> --subject "..." --body-file -`.
 The daemon alone renders it (`src/daemon/notes.rs`, pinned by a snapshot test), so every client hands an agent the same text.
 
 A refusal is `-32602` with a sentence: no preset and no text, a preset the configuration lacks (naming the ones it has), a selector that resolves to no message or draft (the resolver's own sentence), a new-email note with no `account`, an id no note has, a note addressed by both `selector` and `id` or by neither, a blank `result`, and a parameter the method does not take; an account the configuration does not name is `-32005`.

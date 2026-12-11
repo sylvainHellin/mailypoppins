@@ -1130,7 +1130,7 @@ pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
                     note.account, note.id
                 ));
                 lines.push(format!(
-                    "Write it with `mp -A {} new <name> --to <address> --subject \"...\" \
+                    "Write it with `mp -A {} draft new <name> --to <address> --subject \"...\" \
                      --body-file -`.",
                     note.account
                 ));
