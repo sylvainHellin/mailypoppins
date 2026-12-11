@@ -38,6 +38,12 @@ ratatui = { version = "0.29", features = ["unstable-rendered-line-info"] }
 serde = "1.0"
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
+# `theme_key::with_theme` splices the `theme` value into config.toml by the
+# spans of an `ImDocument`, so every other byte of the user's file stays
+# (PERSO-440). The version `toml` 0.8 already pulls in, so the lock file gains
+# no package; here rather than in `mp-core`, which the desktop crate links
+# against its own lock file, where this version does not resolve.
+toml_edit = "0.22.27"
 unicode-width = "0.2"
 # The three crates a client may link, and the whole of what this one links
 # besides its UI stack: the shared engine-free modules, the wire types and the

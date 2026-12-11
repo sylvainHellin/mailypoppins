@@ -779,9 +779,9 @@ fn the_path_scanner_reads_calls_and_ignores_imports_comments_and_tests() {
 ///
 /// The crate boundary above keeps the engine modules out of `mp-tui`; it
 /// cannot keep out the parts of `mp-core` that read a secret or write a file
-/// the daemon owns, because a client links `mp-core` for its types. Five
-/// groups, the first four of which the TUI did until the daemon leftovers'
-/// review named them:
+/// the daemon owns, because a client links `mp-core` for its types. Four
+/// groups, each of which the TUI did until the daemon leftovers' review
+/// named them:
 ///
 /// - **a secret, loaded**: the three transport configurations carry a
 ///   password or an OAuth2 token, and whether an account has one is
@@ -791,10 +791,8 @@ fn the_path_scanner_reads_calls_and_ignores_imports_comments_and_tests() {
 /// - **a draft file, written**: `draft.create`, `draft.approve`,
 ///   `draft.attach` and the rest of the family. `fs::write(` is in this group
 ///   because a draft is a file like any other, and the rows that write one
-///   that is not a draft say so in [`TUI_DIRECT_RESIDUE`];
-/// - **config.toml, written**: `save_theme`, the one key a client writes
-///   (PERSO-440); the daemon writes the rest through `config.*`.
-const TUI_DIRECT_REACHES: [&str; 23] = [
+///   that is not a draft say so in [`TUI_DIRECT_RESIDUE`].
+const TUI_DIRECT_REACHES: [&str; 22] = [
     // a secret
     "ImapConfig::load",
     "SmtpConfig::load",
@@ -821,8 +819,6 @@ const TUI_DIRECT_REACHES: [&str; 23] = [
     "new_draft_with_body(",
     "write_atomic(",
     "fs::write(",
-    // config.toml
-    "save_theme(",
 ];
 
 /// Every direct reach left in the TUI's production code, with the reason it
@@ -846,16 +842,17 @@ const TUI_DIRECT_RESIDUE: [(&str, &str, &str); 3] = [
          temp area for a browser or a calendar app to open; neither is a draft",
     ),
     (
-        "app/mod.rs",
-        "save_theme(",
-        "config.toml's `theme` key only, the TUI's presentation, which the daemon never reads \
-         (OBS-07); serialised with the daemon's writes by `ConfigFileLock`",
-    ),
-    (
         "prefs.rs",
         "write_atomic(",
         "tui.json, the TUI's own per-account list-mode preferences, which no other process \
          reads or owns",
+    ),
+    (
+        "theme_key.rs",
+        "write_atomic(",
+        "config.toml's `theme` key only, the TUI's presentation, which the daemon never reads \
+         (OBS-07; PERSO-440); every other byte kept, and serialised with the daemon's writes \
+         by `ConfigFileLock`",
     ),
 ];
 

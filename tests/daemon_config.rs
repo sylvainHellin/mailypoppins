@@ -2473,8 +2473,8 @@ async fn config_add_account_waits_for_the_config_lock_and_keeps_a_write_made_mea
             .is_err(),
         "config.add_account wrote config.toml while another process held its lock"
     );
-    let themed =
-        mp_core::config::with_theme(&sandbox.read_config(), "tokyo-night").expect("a theme to set");
+    // What the TUI's save writes under the lock: the same file with a theme.
+    let themed = format!("theme = \"tokyo-night\"\n{}", sandbox.read_config());
     mp_core::draft::write_atomic(&sandbox.config_path(), themed.as_bytes()).expect("a write");
     drop(lock);
 

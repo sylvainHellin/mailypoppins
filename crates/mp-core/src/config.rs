@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use crate::types::MailboxRole;
 
-mod theme_key;
-pub use theme_key::{save_theme, with_theme, ConfigFileLock};
+mod file_lock;
+pub use file_lock::{ConfigFileLock, CONFIG_LOCK_FILE};
 
 // ---------------------------------------------------------------------------
 // Global config (loaded from ~/.config/mailypoppins/config.toml)
@@ -24,7 +24,8 @@ pub struct GlobalConfig {
     /// "terminal" (adapts to the terminal's own ANSI palette).
     /// Unknown names warn and fall back to the default. Read at TUI startup;
     /// a theme picked from the TUI's command palette is written back here by
-    /// [`save_theme`] (PERSO-440). The daemon never reads it.
+    /// the TUI, under [`ConfigFileLock`] (PERSO-440). The daemon never reads
+    /// it.
     #[serde(default)]
     pub theme: String,
     /// The TUI's icon set: "nerd" (the default) draws Nerd Font icons,

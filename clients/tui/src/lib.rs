@@ -33,6 +33,7 @@ pub mod session;
 #[cfg(test)]
 mod sync_cancel_tests;
 pub mod theme;
+pub mod theme_key;
 #[cfg(test)]
 mod today_tests;
 pub mod ui;

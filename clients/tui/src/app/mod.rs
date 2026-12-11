@@ -1655,7 +1655,7 @@ impl App {
             self.set_status(format!("Theme {canonical}"));
             return;
         };
-        match mp_core::config::save_theme(&file, canonical) {
+        match crate::theme_key::save_theme(&file, canonical) {
             Ok(()) => self.set_status(format!("Theme {canonical}, saved to config.toml")),
             Err(e) => self.set_status_level(
                 format!("Theme {canonical} for this session, not saved: {e:#}"),
