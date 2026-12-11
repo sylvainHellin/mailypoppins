@@ -632,7 +632,11 @@ const RETIRED_BINDINGS: &[(&str, &str, &str)] = &[
     // PERSO-440: the palette also switches the colour theme, so its label
     // says so; `:` and `Ctrl+p` survive under the new label.
     ("GLOBAL", ":", "Command palette (run an action by name)"),
-    ("GLOBAL", "Ctrl+p", "Command palette (run an action by name)"),
+    (
+        "GLOBAL",
+        "Ctrl+p",
+        "Command palette (run an action by name)",
+    ),
 ];
 
 fn is_retired(title: &serde_json::Value, binding: &serde_json::Value) -> bool {
