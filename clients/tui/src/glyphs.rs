@@ -201,6 +201,10 @@ pub const SYNC_PENDING: Glyph = Glyph::nerd("\u{f0ee}", "\u{2026}");
 pub const SYNC_CONFLICT: Glyph = Glyph::nerd("\u{f126}", "\u{2260}");
 pub const SYNC_FAILED: Glyph = Glyph::nerd("\u{f0e7}", "!");
 
+/// The narrow status line's pill of activity-log warnings and errors not
+/// yet seen (PERSO-429); the plain form is the sidebar's alert sign.
+pub const ACTIVITY_ALERT: Glyph = Glyph::nerd("\u{f071}", "\u{26A0}");
+
 // Check boxes: the list's selection column and the calendars card, and the
 // save picker's rows.
 
@@ -374,6 +378,7 @@ pub const ALL: &[(&str, Glyph)] = &[
     ("SYNC_PENDING", SYNC_PENDING),
     ("SYNC_CONFLICT", SYNC_CONFLICT),
     ("SYNC_FAILED", SYNC_FAILED),
+    ("ACTIVITY_ALERT", ACTIVITY_ALERT),
     ("CHECKBOX_CHECKED_OUTLINE", CHECKBOX_CHECKED_OUTLINE),
     ("CHECKBOX_CHECKED", CHECKBOX_CHECKED),
     ("CHECKBOX_BLANK", CHECKBOX_BLANK),

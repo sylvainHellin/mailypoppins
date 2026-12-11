@@ -275,6 +275,12 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     // On the narrow tier the list card's own title and foot show the
     // mailbox and the position (figure cards-05), so the line leaves them out.
     let mut pills = vec![StatusPill::new(format!(" {badge} "), t.accent, t.ink, 0)];
+    // On one card the activity log is off screen, so its unseen warnings
+    // and errors stand in a pill beside the mode, with the key that reads
+    // them (PERSO-429); a running message is cut before it gives way.
+    let alert = alert_pill(app);
+    let alert_width = alert.as_ref().map_or(0, |pill| 1 + pill.width());
+    pills.extend(alert);
     pills.extend(profile);
     if app.view == View::Mail && width_tier(app.terminal_width) != Tier::Narrow {
         if let Some(mailbox) = app.mailboxes.get(app.active_mailbox) {
@@ -340,8 +346,9 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     // room the view keys leave; the other pills and the hints give way to
     // it in their usual order. `reserved` is its cells and the space before.
     let notice = narrow_notice(app).map(|(message, colour)| {
-        let room =
-            total.saturating_sub(pills[0].width() + 1 + view_width.saturating_sub(2) + PILL_GAP);
+        let room = total.saturating_sub(
+            pills[0].width() + alert_width + 1 + view_width.saturating_sub(2) + PILL_GAP,
+        );
         (truncate(&message, room), colour)
     });
     let reserved = notice
@@ -450,6 +457,24 @@ fn narrow_notice(app: &App) -> Option<(String, Color)> {
         .filter(|entry| entry.message == message)
         .map_or(theme::active().info, |entry| level_color(&entry.level));
     Some((message.to_string(), colour))
+}
+
+/// The Mail view's one card (below 100 columns) draws no activity card, so
+/// the warnings and errors of the log not yet seen stand in a pill: their
+/// count and `(!)`, the key that opens the log, in the warning colour, the
+/// error colour while an error is among them. Rank 1, beside the mode pill.
+fn alert_pill(app: &App) -> Option<StatusPill> {
+    if app.view != View::Mail || width_tier(app.terminal_width) != Tier::Narrow {
+        return None;
+    }
+    let (count, error) = app.unseen_alerts();
+    if count == 0 {
+        return None;
+    }
+    let t = theme::active();
+    let fill = if error { t.error } else { t.warning };
+    let text = format!(" {} {count} (!) ", glyphs::ACTIVITY_ALERT.get());
+    Some(StatusPill::new(text, fill, t.ink, 1))
 }
 
 /// The cells of one `keys` + label pair.
@@ -1682,6 +1707,144 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('!')));
         assert!(matches!(app.overlay, Overlay::None));
         assert!(!app.show_activity_log);
+    }
+
+    /// A daemon health check landed as the drain lands it: in the activity
+    /// log only, never on the status line.
+    fn land(app: &mut App, status: mp_protocol::diagnostic::CheckStatus, detail: &str) {
+        let check = mp_protocol::diagnostic::HealthCheck {
+            name: "calendar:work".to_string(),
+            status,
+            detail: detail.to_string(),
+        };
+        crate::events::land_check(app, &check);
+    }
+
+    /// The narrow status line of `app` at 80 by 24, and the fill of its
+    /// warning pill when one stands, read from its `(!)`.
+    fn alert_pill(app: &mut App) -> (String, Option<ratatui::style::Color>) {
+        let buffer = render_buffer(app, 80, 24);
+        let row = gf::row_text(&buffer, 23);
+        let fill = row.find("(!)").map(|at| {
+            let x = row[..at].chars().count() as u16;
+            buffer[(x, 23)].bg
+        });
+        (row, fill)
+    }
+
+    /// On one card no activity card is drawn, so a warning that went only
+    /// to the log raises a pill in the theme's warning colour that names
+    /// the key to read it, and its sentence stays off the line: a check the
+    /// user did not ask for never takes the status line (PERSO-429).
+    #[test]
+    fn a_health_warning_on_one_card_raises_the_pill_and_says_nothing() {
+        use mp_protocol::diagnostic::CheckStatus;
+        let t = crate::theme::active();
+        let mut app = synced(gf::mail_fixture());
+        land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+        assert_eq!(app.status_message, None);
+        let (row, fill) = alert_pill(&mut app);
+        let glyph = glyphs::ACTIVITY_ALERT.get();
+        assert!(row.contains(&format!("[ {glyph} 1 (!) ]")), "{row}");
+        assert_eq!(fill, Some(t.warning), "{row}");
+        assert!(!row.contains("re-login"), "no message: {row}");
+        assert!(row.contains(VIEW_KEYS), "{row}");
+    }
+
+    /// The pill stands at 80 columns beside the mode pill, the sync pill
+    /// and a running status message, and a message too long for the line
+    /// is cut before the pill gives way.
+    #[test]
+    fn the_alert_pill_stands_beside_the_sync_pill_and_a_message() {
+        use mp_protocol::diagnostic::CheckStatus;
+        let mut app = synced(gf::mail_fixture());
+        land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+        app.set_status("Archived 1 message".to_string());
+        let (row, _) = alert_pill(&mut app);
+        assert!(row.starts_with(" [ MAIL ]"), "{row}");
+        assert!(row.contains("1 (!) ]"), "{row}");
+        assert!(row.contains("synced 09:40"), "{row}");
+        assert!(row.contains("Archived 1 message"), "{row}");
+        assert!(row.contains(VIEW_KEYS), "{row}");
+        app.set_status("Moved 12 messages to Archive and marked them read".repeat(2));
+        let (row, _) = alert_pill(&mut app);
+        assert!(row.contains("1 (!) ]"), "a long message is cut: {row}");
+        assert!(row.contains("Moved 12"), "{row}");
+    }
+
+    /// `!` opens the activity log, which shows the warning, and the pill is
+    /// gone once the log closes.
+    #[test]
+    fn bang_reads_the_log_and_clears_the_pill() {
+        use mp_protocol::diagnostic::CheckStatus;
+        let mut app = synced(gf::mail_fixture());
+        land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+        let (row, _) = alert_pill(&mut app);
+        assert!(row.contains("1 (!)"), "{row}");
+        app.handle_key(KeyEvent::from(KeyCode::Char('!')));
+        assert!(matches!(app.overlay, Overlay::Activity));
+        let text = gf::text_rows(&render_buffer(&mut app, 80, 24));
+        assert!(text.contains("re-login"), "{text}");
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(matches!(app.overlay, Overlay::None));
+        let (row, fill) = alert_pill(&mut app);
+        assert_eq!(fill, None, "seen: {row}");
+    }
+
+    /// Information, success and progress lines raise no pill: only a
+    /// warning or an error asks to be read.
+    #[test]
+    fn an_info_line_raises_no_pill() {
+        use crate::app::StatusLevel;
+        let mut app = synced(gf::mail_fixture());
+        for level in [
+            StatusLevel::Info,
+            StatusLevel::Success,
+            StatusLevel::Progress,
+        ] {
+            app.push_status("Synced 3 messages".to_string(), level);
+        }
+        let (row, fill) = alert_pill(&mut app);
+        assert_eq!(fill, None, "{row}");
+    }
+
+    /// From 100 columns up the activity card shows the log, so no pill is
+    /// drawn there, even with the card toggled off; a warning the card
+    /// showed raises none once the terminal narrows.
+    #[test]
+    fn the_activity_card_shows_the_warning_so_no_pill_follows() {
+        use mp_protocol::diagnostic::CheckStatus;
+        let mut app = synced(gf::mail_fixture());
+        app.show_activity_log = false;
+        land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+        for width in [100, 120, 160] {
+            let row = hint_row_at(&mut app, width);
+            assert!(!row.contains("(!)"), "{width}: {row}");
+        }
+        let (row, _) = alert_pill(&mut app);
+        assert!(
+            row.contains("1 (!)"),
+            "the hidden card showed nothing: {row}"
+        );
+        app.show_activity_log = true;
+        let text = gf::text_rows(&render_buffer(&mut app, 120, 40));
+        assert!(text.contains("re-login"), "the card shows it: {text}");
+        let (row, fill) = alert_pill(&mut app);
+        assert_eq!(fill, None, "seen in the card: {row}");
+    }
+
+    /// An unseen error turns the pill to the theme's error colour, and it
+    /// counts the warnings beside it.
+    #[test]
+    fn an_unseen_error_takes_the_error_colour() {
+        use mp_protocol::diagnostic::CheckStatus;
+        let t = crate::theme::active();
+        let mut app = synced(gf::mail_fixture());
+        land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+        land(&mut app, CheckStatus::Fail, "calendar unreachable");
+        let (row, fill) = alert_pill(&mut app);
+        assert!(row.contains("2 (!)"), "{row}");
+        assert_eq!(fill, Some(t.error), "{row}");
     }
 
     /// A body whose reply quotes the letter it answers, past the fold.

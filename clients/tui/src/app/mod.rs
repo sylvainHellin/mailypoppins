@@ -1336,7 +1336,39 @@ impl App {
             timestamp: chrono::Local::now(),
             message,
             level,
+            seen: false,
         });
+    }
+
+    /// Log `message` as a line the screen says as it lands, so it counts as
+    /// seen and raises no pill.
+    fn push_shown_status(&mut self, message: String, level: StatusLevel) {
+        self.push_status(message, level);
+        if let Some(entry) = self.status_log.back_mut() {
+            entry.seen = true;
+        }
+    }
+
+    /// How many warnings and errors of the activity log have not been on
+    /// screen, and whether an error is among them (PERSO-429): the narrow
+    /// status line's pill, since one card draws no activity card.
+    pub fn unseen_alerts(&self) -> (usize, bool) {
+        self.status_log.iter().filter(|entry| !entry.seen).fold(
+            (0, false),
+            |(count, error), entry| match entry.level {
+                StatusLevel::Error => (count + 1, true),
+                StatusLevel::Warning => (count + 1, error),
+                _ => (count, error),
+            },
+        )
+    }
+
+    /// The activity log is on screen, the card or the overlay: every entry
+    /// in it counts as seen.
+    pub fn mark_activity_seen(&mut self) {
+        for entry in &mut self.status_log {
+            entry.seen = true;
+        }
     }
 
     // ---------------------------------------------------------------
@@ -1387,13 +1419,13 @@ impl App {
     }
 
     pub fn set_status(&mut self, msg: String) {
-        self.push_status(msg.clone(), StatusLevel::Info);
+        self.push_shown_status(msg.clone(), StatusLevel::Info);
         self.status_message = Some(msg);
         self.status_ticks = 12;
     }
 
     pub fn set_status_level(&mut self, msg: String, level: StatusLevel) {
-        self.push_status(msg.clone(), level);
+        self.push_shown_status(msg.clone(), level);
         self.status_message = Some(msg);
         self.status_ticks = 12;
     }
@@ -1406,7 +1438,7 @@ impl App {
     /// the status line.
     pub fn set_visible_status(&mut self, msg: String, level: StatusLevel) {
         if matches!(self.overlay, Overlay::Search) {
-            self.push_status(msg.clone(), level);
+            self.push_shown_status(msg.clone(), level);
             self.server_search_status = Some(msg);
         } else {
             self.set_status_level(msg, level);

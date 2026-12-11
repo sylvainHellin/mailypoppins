@@ -3472,6 +3472,11 @@ pub struct StatusEntry {
     pub timestamp: chrono::DateTime<chrono::Local>,
     pub message: String,
     pub level: StatusLevel,
+    /// Whether the entry has been on screen: said on the status line when it
+    /// landed, or shown since in the activity card or the activity log
+    /// (PERSO-429). An unseen warning or error raises the narrow status
+    /// line's pill.
+    pub seen: bool,
 }
 
 // ---------------------------------------------------------------------------

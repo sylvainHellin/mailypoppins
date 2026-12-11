@@ -237,6 +237,7 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
         sidebar::render_sidebar(app, frame, wide.sidebar);
         if let Some(activity) = wide.activity {
             sidebar::render_activity_log(app, frame, activity);
+            app.mark_activity_seen();
         }
         list::render_email_list(app, frame, wide.list);
         preview::render_reader(app, frame, wide.reader);
@@ -268,6 +269,7 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
             list::render_email_list(app, frame, left.middle);
             if let Some(activity) = left.activity {
                 sidebar::render_activity_log(app, frame, activity);
+                app.mark_activity_seen();
             }
 
             // One reader card fills the right column (PERSO-429): the
@@ -396,6 +398,7 @@ fn render_overlays(app: &mut App, frame: &mut Frame, area: ratatui::layout::Rect
         overlays::render_help_overlay(app, frame, body);
     } else if matches!(app.overlay, Overlay::Activity) {
         activity::render_activity_overlay(app, frame, area);
+        app.mark_activity_seen();
     } else if matches!(app.overlay, Overlay::Search) {
         search::render_search_overlay(app, frame, area);
     } else if matches!(app.overlay, Overlay::Compose(_)) {

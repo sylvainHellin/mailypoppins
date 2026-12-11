@@ -940,6 +940,24 @@ fn sample_frame(frame: &str) -> App {
             app.handle_key(crossterm::event::KeyCode::Char('g').into());
             app
         }
+        // The mail view after two health checks warned, their lines in the
+        // activity log only, so the narrow status line raises its warning
+        // pill (PERSO-429).
+        "alert" => {
+            let mut app = demo_app();
+            for (name, detail) in [
+                ("calendar:work", "token expires in 2 days"),
+                ("account:poppins", "last sync 3 hours ago"),
+            ] {
+                let check = mp_protocol::diagnostic::HealthCheck {
+                    name: name.to_string(),
+                    status: mp_protocol::diagnostic::CheckStatus::Warn,
+                    detail: detail.to_string(),
+                };
+                crate::events::land_check(&mut app, &check);
+            }
+            app
+        }
         // The contacts view with the `g` leader pending.
         "contacts-leader" => {
             let mut app = poppins_contacts();
