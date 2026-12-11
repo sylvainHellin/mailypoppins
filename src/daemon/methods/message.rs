@@ -183,9 +183,10 @@ impl Method for MessageReadMethod {
             };
             let result = match self.spec.name {
                 "message.get" if super::message_eml::addresses_hit(&params) => {
-                    super::message_eml::get_hit(&params, &accounts, server, body).await
+                    let presets = &config.notes.presets;
+                    super::message_eml::get_hit(&params, &accounts, presets, server, body).await
                 }
-                "message.get" => get(&params, &accounts, body).await,
+                "message.get" => get(&params, &accounts, &config.notes.presets, body).await,
                 mp_protocol::attachment::METHOD_MESSAGE_ATTACHMENTS
                     if super::message_eml::addresses_hit(&params) =>
                 {
@@ -1200,9 +1201,14 @@ fn envelopes(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErr
 /// the answer to wait for it. When neither source answers, `body` stays
 /// `null` and `body_unavailable` says why, so a reader can tell a lost body
 /// from a message with no text.
+///
+/// `note: true` adds the note on the message and its preset's label, which
+/// a reader shows in a band over the body: the open is one request rather
+/// than a `message.get` and a `note.get` (D4).
 pub(super) async fn get(
     params: &Value,
     accounts: &[AccountConfig],
+    presets: &[mp_protocol::note::NotePreset],
     leg: super::message_body::BodyLeg<'_>,
 ) -> Result<Value, RpcError> {
     let name = string_param(params, "account")?;
@@ -1215,6 +1221,7 @@ pub(super) async fn get(
     let wants_body = flag_param(params, "body", true)?;
     let wait = flag_param(params, "wait_for_body", false)?;
     let body_limit = body_limit_param(params)?;
+    let wants_note = flag_param(params, "note", false)?;
 
     // The store is read and closed before any await: the server leg is
     // seconds of network, and the connection is not `Sync`.
@@ -1272,8 +1279,49 @@ pub(super) async fn get(
         } else if truncated {
             object.insert("body_truncated".to_string(), Value::Bool(true));
         }
+        if wants_note {
+            note_of(object, &name, &row, accounts, presets);
+        }
     }
     Ok(result)
+}
+
+/// Add the note on `row` to a `message.get` answer as `note.get` answers it,
+/// with `note_label` when a configured preset names its preset (D4).
+///
+/// The notes file is read after the body, outside the store's scope. A file
+/// that cannot be read leaves both keys out rather than failing the read of
+/// the message: the reader still shows the body and asks `note.get`, which
+/// reports the failure, as a reader of an older daemon does.
+fn note_of(
+    object: &mut serde_json::Map<String, Value>,
+    account: &str,
+    row: &MessageRow,
+    accounts: &[AccountConfig],
+    presets: &[mp_protocol::note::NotePreset],
+) {
+    let on = super::super::notes::NoteKey::message(account, &row.message_id);
+    let note = match super::note::note_on(&super::super::notes::path(), &on, accounts) {
+        Ok(note) => note,
+        Err(e) => {
+            log::warn!(
+                "[daemon] reading the note on message {}: {}",
+                row.id,
+                e.message
+            );
+            return;
+        }
+    };
+    if let Some(label) = note
+        .as_ref()
+        .and_then(|note| super::note::preset_label(note, presets))
+    {
+        object.insert("note_label".to_string(), Value::String(label));
+    }
+    object.insert(
+        "note".to_string(),
+        serde_json::to_value(note).unwrap_or(Value::Null),
+    );
 }
 
 /// `body_limit` of `message.get`: the most bytes of the body to answer, for a
@@ -5207,7 +5255,8 @@ Only the text of {id}.\r\n"
                     params[key] = value.clone();
                 }
                 let before = reads::on_this_thread();
-                let answer = super::super::get(&params, &self.accounts, leg)
+                let presets = crate::config::default_note_presets();
+                let answer = super::super::get(&params, &self.accounts, &presets, leg)
                     .await
                     .expect("message.get answers");
                 (answer, reads::on_this_thread() - before)
@@ -5237,6 +5286,69 @@ Only the text of {id}.\r\n"
             ] {
                 assert_eq!(headers[key], whole[key], "{key}");
             }
+        }
+
+        /// Set the note `preset` on `message_id` of `tum`, in the notes file
+        /// of the data root in force; the note as the file keeps it.
+        fn set_note(message_id: &str, preset: &str) -> mp_protocol::note::Note {
+            use super::super::super::super::notes::{self, Content, NoteKey, Target};
+            let target = Target::Mail {
+                on: NoteKey::message("tum", message_id),
+                mailbox: Some("inbox".to_string()),
+                from: "Alice <alice@example.com>".to_string(),
+                to: "me@example.com".to_string(),
+                subject: "Bericht".to_string(),
+            };
+            let content = Content {
+                preset: Some(preset.to_string()),
+                text: Some("say yes".to_string()),
+            };
+            notes::set(
+                &notes::path(),
+                &[target],
+                &content,
+                "2026-12-11T10:00:00Z",
+                &mut |_| {},
+            )
+            .expect("the note is set")
+            .remove(0)
+        }
+
+        /// `note: true` answers the note on the message, as `note.get`
+        /// resolves it, and its preset's label, so a reader opening a noted
+        /// message sends one request (D4).
+        #[tokio::test]
+        async fn a_get_with_note_answers_the_note_and_its_label() {
+            let fx = stored();
+            let (headers, _) = fx.get(json!({"body": false})).await;
+            let message_id = headers["message_id"].as_str().expect("a Message-ID");
+            let set = set_note(message_id, "r");
+
+            let (answer, _) = fx.get(json!({"note": true, "body_limit": 4})).await;
+            let note: mp_protocol::note::Note =
+                serde_json::from_value(answer["note"].clone()).expect("a note");
+            assert_eq!(note.id, set.id, "{answer}");
+            assert_eq!(note.text, "say yes");
+            assert!(!note.orphaned, "the message is stored: {answer}");
+            assert_eq!(note.selector.as_deref(), headers["selector"].as_str());
+            assert_eq!(answer["note_label"], "Reply", "{answer}");
+            assert_eq!(answer["body_truncated"], true, "the body keeps its cap");
+        }
+
+        /// Without `note`, the answer has neither key, as every older
+        /// client reads it; with it, a message with no note answers `null`
+        /// and no label.
+        #[tokio::test]
+        async fn the_note_keys_answer_only_when_asked() {
+            let fx = stored();
+            let (plain, _) = fx.get(json!({})).await;
+            assert!(plain.get("note").is_none(), "{plain}");
+            assert!(plain.get("note_label").is_none(), "{plain}");
+
+            let (none, _) = fx.get(json!({"note": true})).await;
+            assert_eq!(none["note"], Value::Null, "{none}");
+            assert!(none.get("note_label").is_none(), "{none}");
+            assert_eq!(none["body"], plain["body"]);
         }
 
         /// Asking for the same message's HTML again reads no blob, so it

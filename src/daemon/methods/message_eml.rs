@@ -394,6 +394,7 @@ fn as_row_params(params: &Value, row: &MessageRow) -> Value {
 pub(super) async fn get_hit(
     params: &Value,
     accounts: &[AccountConfig],
+    presets: &[mp_protocol::note::NotePreset],
     server: ServerLeg<'_>,
     body: super::message_body::BodyLeg<'_>,
 ) -> Result<Value, RpcError> {
@@ -407,7 +408,7 @@ pub(super) async fn get_hit(
     let hit = hit_address(&account, params)?.ok_or_else(|| invalid_params("hit is required"))?;
     let (mailbox, email) = match hit_message(&account, &hit, server).await? {
         HitMessage::Held(row) => {
-            return super::message::get(&as_row_params(params, &row), accounts, body).await
+            return super::message::get(&as_row_params(params, &row), accounts, presets, body).await
         }
         HitMessage::Server { mailbox, email } => (mailbox, email),
     };
@@ -690,7 +691,7 @@ JVBERi0xLjQK\r\n\
             params
         };
 
-        let shown = get_hit(&params(serde_json::json!({})), &accounts, server, body)
+        let shown = get_hit(&params(serde_json::json!({})), &accounts, &[], server, body)
             .await
             .expect("the hit's record");
         let parts = shown["attachments"].as_array().expect("attachments").len();

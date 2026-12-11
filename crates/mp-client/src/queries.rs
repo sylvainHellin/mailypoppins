@@ -387,15 +387,27 @@ pub struct MessagePreview {
     /// Whether `body` is the head of a longer body, cut at the `body_limit`
     /// the read asked for.
     pub truncated: bool,
+    /// The note on the message, when the read asked for it (`note: true`)
+    /// and the daemon answered it: `Some(None)` for a message with no note,
+    /// `None` when the answer carries no `note` key, from a daemon older than
+    /// the key or one that could not read its notes, which a reader then
+    /// asks `note.get` for (D4).
+    pub note: Option<Option<mp_protocol::note::Note>>,
+    /// The label of the note's preset, when the live configuration names it.
+    pub note_label: Option<String>,
 }
 
 impl MessagePreview {
     /// The `message.get` params of one row's preview read: the whole body
-    /// when `body_limit` is `None`, else at most that many bytes of it.
-    pub fn params(account: &str, row_id: i64, body_limit: Option<usize>) -> Value {
+    /// when `body_limit` is `None`, else at most that many bytes of it, and
+    /// the note on the row with it when `note` is set.
+    pub fn params(account: &str, row_id: i64, body_limit: Option<usize>, note: bool) -> Value {
         let mut params = json!({"account": account, "row_id": row_id, "body": true});
         if let Some(limit) = body_limit {
             params["body_limit"] = json!(limit);
+        }
+        if note {
+            params["note"] = json!(true);
         }
         params
     }
@@ -410,6 +422,10 @@ impl MessagePreview {
             to: text("to"),
             cc: text("cc"),
             truncated: answer["body_truncated"].as_bool().unwrap_or(false),
+            note: answer
+                .get("note")
+                .and_then(|note| serde_json::from_value(note.clone()).ok()),
+            note_label: text("note_label"),
         }
     }
 
@@ -438,7 +454,10 @@ impl MessagePreview {
 /// One row's body and recipients through the one `message.get` that
 /// [`message_body`] sends.
 pub fn message_preview(q: &dyn Queries, account: &str, row_id: i64) -> Result<MessagePreview> {
-    let answer = q.call("message.get", MessagePreview::params(account, row_id, None))?;
+    let answer = q.call(
+        "message.get",
+        MessagePreview::params(account, row_id, None, false),
+    )?;
     Ok(MessagePreview::from_answer(&answer))
 }
 
@@ -1212,16 +1231,49 @@ mod tests {
     /// an uncapped one sends no limit and reads a whole body.
     #[test]
     fn a_capped_preview_read_asks_for_a_limit_and_reads_the_mark() {
-        let capped = MessagePreview::params("work", 7, Some(65_536));
+        let capped = MessagePreview::params("work", 7, Some(65_536), false);
         assert_eq!(capped["body_limit"], json!(65_536));
         assert_eq!(capped["row_id"], json!(7));
-        assert!(MessagePreview::params("work", 7, None)
+        assert!(MessagePreview::params("work", 7, None, false)
             .get("body_limit")
             .is_none());
+        assert!(capped.get("note").is_none());
         let cut = MessagePreview::from_answer(&json!({"body": "head\n", "body_truncated": true}));
         assert!(cut.truncated);
         assert_eq!(cut.reading_text().as_deref(), Some("head\n"));
         assert!(!MessagePreview::from_answer(&json!({"body": "whole\n"})).truncated);
+    }
+
+    /// A preview read asks for the note with `note: true` and reads it off
+    /// the answer; an answer with no `note` key is told apart from one with
+    /// a `null` note, so the reader knows to ask `note.get` (D4).
+    #[test]
+    fn a_preview_read_asks_for_the_note_and_tells_an_older_daemon_apart() {
+        assert_eq!(
+            MessagePreview::params("work", 7, Some(10), true)["note"],
+            json!(true)
+        );
+        let older = MessagePreview::from_answer(&json!({"body": "b"}));
+        assert_eq!(older.note, None);
+        let none = MessagePreview::from_answer(&json!({"body": "b", "note": null}));
+        assert_eq!(none.note, Some(None));
+        let noted = MessagePreview::from_answer(&json!({
+            "body": "b",
+            "note": {
+                "id": "anoteid1",
+                "account": "work",
+                "message_id": "k@x",
+                "preset": "r",
+                "text": "say yes",
+                "state": "open",
+                "created": "2026-12-11T10:00:00Z",
+                "updated": "2026-12-11T10:00:00Z",
+            },
+            "note_label": "Reply",
+        }));
+        let note = noted.note.flatten().expect("the note");
+        assert_eq!(note.id, "anoteid1");
+        assert_eq!(noted.note_label.as_deref(), Some("Reply"));
     }
 
     #[test]

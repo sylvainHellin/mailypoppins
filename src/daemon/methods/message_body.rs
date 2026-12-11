@@ -545,7 +545,7 @@ The body the retention sweep evicts.\r\n";
             for (key, value) in extra.as_object().expect("an object") {
                 params[key] = value.clone();
             }
-            super::super::message::get(&params, &self.accounts, leg)
+            super::super::message::get(&params, &self.accounts, &[], leg)
                 .await
                 .expect("message.get answers")
         }

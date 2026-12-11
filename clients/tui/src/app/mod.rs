@@ -1918,6 +1918,7 @@ impl App {
             &account,
             msg.row_id(),
             (!full).then_some(PREVIEW_BODY_LIMIT),
+            false,
         );
         let answers = self.preview_answers.0.clone();
         let answer_key = wanted.clone();

@@ -272,9 +272,7 @@ impl NoteMethod {
         let path = notes::path();
         let note = blocking(move || {
             let on = key_on(&request.selector, request.account.as_deref())?;
-            Ok(listed(&path, &accounts)?
-                .into_iter()
-                .find(|note| is_on(note, &on)))
+            Ok(note_on(&path, &on, &accounts)?)
         })
         .await?;
         Ok(Outcome::query(to_value(
@@ -556,6 +554,36 @@ fn listed(path: &std::path::Path, accounts: &[AccountConfig]) -> Result<Vec<Note
     let mut notes = notes::load(path).map_err(|e| DomainError::from(internal(format!("{e:#}"))))?;
     resolve(&mut notes, accounts);
     Ok(notes)
+}
+
+/// The note on the mail `on` names, newest first among any twins, with its
+/// `selector` and `orphaned` decided as [`listed`] decides them: `note.get`'s
+/// answer, and `message.get`'s with `note: true` (D4). Only that note is
+/// resolved, so a reader opening a message opens no other account's store.
+pub(super) fn note_on(
+    path: &std::path::Path,
+    on: &NoteKey,
+    accounts: &[AccountConfig],
+) -> Result<Option<Note>, RpcError> {
+    let notes = notes::load(path).map_err(|e| internal(format!("{e:#}")))?;
+    let Some(note) = notes.into_iter().find(|note| is_on(note, on)) else {
+        return Ok(None);
+    };
+    let mut one = [note];
+    resolve(&mut one, accounts);
+    let [note] = one;
+    Ok(Some(note))
+}
+
+/// The label of `note`'s preset among `presets`, the live configuration's;
+/// `None` for a note with no preset or one the configuration no longer has,
+/// which a client shows by its key.
+pub(super) fn preset_label(note: &Note, presets: &[NotePreset]) -> Option<String> {
+    let key = note.preset.as_deref()?;
+    presets
+        .iter()
+        .find(|preset| preset.key == key)
+        .map(|preset| preset.label.clone())
 }
 
 /// The notes of `listing` that `wanted` names, in `wanted`'s order, so an

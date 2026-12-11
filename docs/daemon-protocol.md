@@ -492,6 +492,9 @@ When neither source answers, `body` is `null` and `body_unavailable` carries the
 `body_limit` (optional, a non-negative integer or `null`, else `-32602`; `null` means no limit) caps the body at that many bytes, for a preview pane that shows a head of it: the TUI's preview asks for 64 KiB, so a cursor move onto a 10 MiB message moves a pane's worth of text.
 The cut is made on the text a reader sees and never splits a character; it ends after the last whole line inside the cap unless that line ends in the first half of it (`mp_core::body::cut_for_preview`).
 A cut body comes with `body_truncated: true`, a key absent from every other record; without `body_limit`, which is every older client and every reader of the whole message, the body is whole.
+`note` (optional, default `false`) adds the note on the message as `note.get` answers it, `note: Note|null`, and `note_label`, the label of its preset in the live `[notes] presets`, when it has one the configuration still names; a client that finds no `note_label` shows the preset by its key.
+It exists so a reader opening a noted message sends one request where it sent a `message.get` and a `note.get`, and a `note.presets` for the label (D4).
+Both keys are absent without the flag, for a server-search hit the store does not hold, and when the notes file cannot be read, which is logged and does not fail the read of the message: a client that finds no `note` key asks `note.get`, which is also what it does against a daemon older than the flag, since `message.get` ignores a key it does not know.
 
 `message.search` takes `{"account": str, "query": str}` plus `mailbox`, `limit`, `order`, `body`, and the field filters `from`, `to`, `cc`, `subject`, `body_query`, `filename`, `has_attachment`, `after`, `before`, and returns:
 
