@@ -462,13 +462,25 @@ pub fn list_conversations_of(
 
 /// [`conversation_rows_sql`] restricted to the conversations `?3`, a JSON
 /// array of keys, names ([`list_conversations_of`]).
+///
+/// The rows are picked by id from two index probes per key, one per arm of
+/// the `UNION ALL`, which are disjoint on `thread_id IS NULL`. Spelt as one
+/// `WHERE` with an `OR` of the two, the planner walks the whole mailbox off
+/// `messages_list` instead (26 ms a change at 50,000 messages); the unary `+`
+/// keeps the second arm off `messages_thread_mailbox`, whose `thread_id IS
+/// NULL` range is every unthreaded row of the mailbox
+/// (`a_conversation_patch_read_probes_its_keys`).
 fn conversation_rows_of_sql() -> String {
     format!(
         "{} \
-         WHERE messages.account = ?1 AND messages.mailbox = ?2 \
-           AND (messages.thread_id IN (SELECT value FROM json_each(?3)) \
-                OR (messages.thread_id IS NULL \
-                    AND messages.message_id IN (SELECT value FROM json_each(?3))))",
+         WHERE messages.id IN ( \
+             SELECT id FROM messages \
+              WHERE account = ?1 AND thread_id IN (SELECT value FROM json_each(?3)) \
+                AND mailbox = ?2 \
+             UNION ALL \
+             SELECT id FROM messages \
+              WHERE message_id IN (SELECT value FROM json_each(?3)) \
+                AND +thread_id IS NULL AND +account = ?1 AND +mailbox = ?2)",
         listing_select_with(&shared_probe())
     )
 }
@@ -2579,6 +2591,59 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>html inside the raw</p>\r\n";
                 .iter()
                 .any(|l| l.to_uppercase().contains("CORRELATED")),
             "no correlated subquery runs per member, got:\n{members:#?}"
+        );
+    }
+
+    /// The conversation rows a `conversation.patch` sends are read off index
+    /// probes of its keys, never a walk of the mailbox: the threaded keys off
+    /// `messages_thread_mailbox`, the unthreaded ones off `messages_message_id`,
+    /// and each row by id.
+    #[test]
+    fn a_conversation_patch_read_probes_its_keys() {
+        use crate::store::schema::THREAD_MAILBOX_INDEX;
+        let fx = fixture();
+        ingest(
+            &fx,
+            "inbox",
+            1,
+            &email("a", "Mon, 01 Jan 2024 09:00:00 +0000"),
+        );
+        let mut stmt = fx
+            .store
+            .conn()
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                super::conversation_rows_of_sql()
+            ))
+            .unwrap();
+        let plan: Vec<String> = stmt
+            .query_map(
+                rusqlite::params!["alice", "inbox", r#"["<a@example.com>"]"#],
+                |row| row.get::<_, String>(3),
+            )
+            .unwrap()
+            .map(|r| r.unwrap().trim().to_string())
+            .collect();
+        let has = |line: &str| plan.iter().any(|l| l.starts_with(line));
+        assert!(
+            has("SEARCH messages USING INTEGER PRIMARY KEY (rowid=?)"),
+            "each row by id, got:\n{plan:#?}"
+        );
+        assert!(
+            has(&format!(
+                "SEARCH messages USING COVERING INDEX {THREAD_MAILBOX_INDEX} (account=? AND thread_id=? AND mailbox=?)"
+            )),
+            "the threaded keys probe {THREAD_MAILBOX_INDEX}, got:\n{plan:#?}"
+        );
+        assert!(
+            has("SEARCH messages USING INDEX messages_message_id (message_id=?)"),
+            "the unthreaded keys probe messages_message_id, got:\n{plan:#?}"
+        );
+        assert!(
+            !plan
+                .iter()
+                .any(|l| l.contains("messages_list") || l.starts_with("SCAN messages")),
+            "no walk of the mailbox, got:\n{plan:#?}"
         );
     }
 
