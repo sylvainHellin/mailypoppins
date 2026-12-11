@@ -547,7 +547,19 @@ impl Job {
             ord: None,
             thread: None,
         };
+        let unbound = outcome
+            .unbound
+            .iter()
+            .map(|(id, message_id)| Touched {
+                id: *id,
+                message_id: message_id.clone(),
+                mailbox: mailbox.to_string(),
+                ord: None,
+                thread: None,
+            })
+            .collect();
         vec![
+            job(JobKind::Update, unbound),
             job(
                 if outcome.inserted {
                     JobKind::Insert

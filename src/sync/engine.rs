@@ -1064,6 +1064,15 @@ async fn run_pass<B: SyncBackend>(
                             if outcome.uid_rebound {
                                 result.uid_rebound += 1;
                             }
+                            if let Some((id, message_id)) = &outcome.unbound {
+                                result.fresh_observations.push_listed(super::Listed {
+                                    id: *id,
+                                    message_id: message_id.clone(),
+                                    mailbox: target.role.as_str().to_string(),
+                                    change: super::ListedChange::Updated,
+                                    thread: None,
+                                });
+                            }
                             if outcome.listed_changed {
                                 result.fresh_observations.push_listed(super::Listed {
                                     id: outcome.row_id,
@@ -3980,6 +3989,38 @@ mod tests {
         assert_eq!(
             listed_changes(&fx, &result),
             vec![("inbox".to_string(), 101, ListedChange::Updated)]
+        );
+    }
+
+    /// D3i: a UID that comes back holding another message unbinds the row
+    /// that held it (row 14b of the D3e table), whose list key changes with
+    /// its UID: the pass records that row as an update beside the insert of
+    /// the newcomer.
+    #[test]
+    fn a_pass_records_the_row_a_reused_uid_unbinds() {
+        let fx = Fixture::new();
+        let targets = vec![SyncTarget::new(MailboxRole::Inbox, "INBOX")];
+        let mut backend = FakeBackend::default();
+        backend.script("INBOX", vec![Ok(fetch(vec![(101, raw("one"))]))]);
+        fx.run(&mut backend, &targets);
+        let one: i64 = fx
+            .store
+            .conn()
+            .query_row(
+                "SELECT id FROM messages WHERE message_id = '<one@example.com>'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        backend.script("INBOX", vec![Ok(fetch(vec![(101, raw("two"))]))]);
+        let result = fx.run(&mut backend, &targets);
+        assert_eq!(
+            listed_changes(&fx, &result),
+            vec![
+                ("inbox".to_string(), -one, ListedChange::Updated),
+                ("inbox".to_string(), 101, ListedChange::Inserted),
+            ]
         );
     }
 

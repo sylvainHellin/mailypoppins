@@ -160,6 +160,10 @@ pub struct IngestOutcome {
     /// row another pass already wrote rewrites it unchanged, and publishes
     /// no `list.patch` for it (D3i).
     pub listed_changed: bool,
+    /// The row this ingest unbound from the UID because it held another
+    /// message, by `messages.id` and `Message-ID`: still in the mailbox, on
+    /// its `-id` sentinel, so its list key changed (D3i, row 14b of D3e).
+    pub unbound: Option<(i64, String)>,
 }
 
 /// A stored row an ingest moved into another conversation, as the
@@ -855,6 +859,7 @@ fn ingest_in_tx(
     // doc comment, and `a_reset_leaves_a_row_alone_when_the_new_listing_has_no_
     // uid_for_it` in `sync::engine`), taken here for the same reason: a row on
     // a UID that holds another message would otherwise be overwritten.
+    let mut unbound = None;
     let existing = match existing {
         Some((id, thread, stored)) if stored.is_empty() || stored == message_id => {
             Some((id, thread))
@@ -868,6 +873,7 @@ fn ingest_in_tx(
                  unbound that row so it follows its own message",
                 input.uid, input.account, input.mailbox, message_id, stored
             );
+            unbound = Some((squatter, stored));
             None
         }
         None => None,
@@ -1111,6 +1117,7 @@ fn ingest_in_tx(
             uid_rebound,
             rethreaded,
             listed_changed,
+            unbound,
         },
         unreferenced,
     ))
