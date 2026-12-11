@@ -1273,55 +1273,63 @@ pub(super) async fn get(
             row.mailbox, row.uid
         ))
     })?;
+    let note = if wants_note {
+        Some(note_of(&name, &row, accounts).await)
+    } else {
+        None
+    };
     if let Some(object) = result.as_object_mut() {
         if !wants_body {
             object.remove("body");
         } else if truncated {
             object.insert("body_truncated".to_string(), Value::Bool(true));
         }
-        if wants_note {
-            note_of(object, &name, &row, accounts, presets);
+        if let Some(Some(note)) = note {
+            if let Some(label) = note
+                .as_ref()
+                .and_then(|note| super::note::preset_label(note, presets))
+            {
+                object.insert("note_label".to_string(), Value::String(label));
+            }
+            object.insert(
+                "note".to_string(),
+                serde_json::to_value(note).unwrap_or(Value::Null),
+            );
         }
     }
     Ok(result)
 }
 
-/// Add the note on `row` to a `message.get` answer as `note.get` answers it,
-/// with `note_label` when a configured preset names its preset (D4).
+/// The note on `row` for a `message.get` answer, as `note.get` answers it and
+/// on a blocking thread as `note.get` reads it (D4); the caller adds
+/// `note_label` when a configured preset names its preset.
 ///
-/// The notes file is read after the body, outside the store's scope. A file
-/// that cannot be read leaves both keys out rather than failing the read of
-/// the message: the reader still shows the body and asks `note.get`, which
-/// reports the failure, as a reader of an older daemon does.
-fn note_of(
-    object: &mut serde_json::Map<String, Value>,
+/// The notes file is read after the body, outside the store's scope. `None`
+/// is a file that cannot be read, which leaves both keys out rather than
+/// failing the read of the message: the reader still shows the body and asks
+/// `note.get`, which reports the failure, as a reader of an older daemon does.
+async fn note_of(
     account: &str,
     row: &MessageRow,
     accounts: &[AccountConfig],
-    presets: &[mp_protocol::note::NotePreset],
-) {
+) -> Option<Option<mp_protocol::note::Note>> {
     let on = super::super::notes::NoteKey::message(account, &row.message_id);
-    let note = match super::note::note_on(&super::super::notes::path(), &on, accounts) {
-        Ok(note) => note,
+    let accounts = accounts.to_vec();
+    let read = super::note::blocking(move || {
+        Ok(super::note::note_on(
+            &super::super::notes::path(),
+            &on,
+            &accounts,
+        )?)
+    })
+    .await;
+    match read {
+        Ok(note) => Some(note),
         Err(e) => {
-            log::warn!(
-                "[daemon] reading the note on message {}: {}",
-                row.id,
-                e.message
-            );
-            return;
+            log::warn!("[daemon] reading the note on message {}: {e}", row.id);
+            None
         }
-    };
-    if let Some(label) = note
-        .as_ref()
-        .and_then(|note| super::note::preset_label(note, presets))
-    {
-        object.insert("note_label".to_string(), Value::String(label));
     }
-    object.insert(
-        "note".to_string(),
-        serde_json::to_value(note).unwrap_or(Value::Null),
-    );
 }
 
 /// `body_limit` of `message.get`: the most bytes of the body to answer, for a
@@ -5425,6 +5433,30 @@ Only the text of {id}.\r\n"
             assert_eq!(note.selector.as_deref(), headers["selector"].as_str());
             assert_eq!(answer["note_label"], "Reply", "{answer}");
             assert_eq!(answer["body_truncated"], true, "the body keeps its cap");
+        }
+
+        /// The note is read off the calling thread, as `note.get` reads it:
+        /// a `message.get` with `note: true` opens and prepares on the
+        /// runtime's thread what one without it does.
+        #[tokio::test]
+        async fn a_get_with_note_reads_the_note_off_the_calling_thread() {
+            crate::store::counters::arm();
+            let fx = stored();
+            let (headers, _) = fx.get(json!({"body": false})).await;
+            let message_id = headers["message_id"].as_str().expect("a Message-ID");
+            set_note(message_id, "r");
+            let on_thread = crate::store::counters::on_this_thread;
+
+            let before = on_thread();
+            let (plain, _) = fx.get(json!({})).await;
+            let after_plain = on_thread();
+            let (noted, _) = fx.get(json!({"note": true})).await;
+            let after_noted = on_thread();
+            assert!(plain.get("note").is_none(), "{plain}");
+            assert_eq!(noted["note_label"], "Reply", "{noted}");
+            let plain = (after_plain.0 - before.0, after_plain.1 - before.1);
+            let noted = (after_noted.0 - after_plain.0, after_noted.1 - after_plain.1);
+            assert_eq!(noted, plain, "opens and prepares on this thread");
         }
 
         /// Without `note`, the answer has neither key, as every older

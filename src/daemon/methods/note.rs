@@ -685,9 +685,20 @@ fn refusal(error: NotesError) -> DomainError {
 }
 
 /// Run a file or store operation off the dispatcher's thread.
-async fn blocking<T: Send + 'static>(
+///
+/// Under `cfg(test)` the work runs under the calling thread's data root, as
+/// [`super::read_off_thread`]'s does.
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, DomainError> + Send + 'static,
 ) -> Result<T, DomainError> {
+    #[cfg(test)]
+    let work = {
+        let root = crate::config::test_env::data_dir();
+        move || {
+            let _root = root.map(crate::config::test_env::DataDirOverride::set);
+            work()
+        }
+    };
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|e| DomainError::internal(format!("the notes task {e}")))?
