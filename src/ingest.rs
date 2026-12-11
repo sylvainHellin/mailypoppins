@@ -2935,6 +2935,9 @@ pub fn attach_missing_attachments(
     if refs.is_empty() {
         return Ok(0);
     }
+    // Begun before the commit, as every listed write is (D3g), though an
+    // update shifts no window: the rule then needs no case of its own.
+    let pending = crate::sync::listeners::begin(store.path());
     let tx = store
         .conn()
         .unchecked_transaction()
@@ -2973,7 +2976,7 @@ pub fn attach_missing_attachments(
     tx.commit()
         .context("committing the attachment repair transaction")?;
     if let Some(listed) = listed {
-        record_updated(store, row_id, listed);
+        record_updated(pending, row_id, listed);
     }
     Ok(refs.len())
 }
@@ -2991,22 +2994,24 @@ fn listed_row(tx: &Transaction<'_>, row_id: i64) -> Result<Option<(String, Strin
 }
 
 /// Record the committed in-place change of one listed row for the daemon's
-/// `list.patch`, as a sync pass records its own repairs (D3i): the Graph
-/// attachment repair and inline backfill run outside the pass's sink.
-fn record_updated(store: &Store, row_id: i64, (message_id, mailbox): (String, String)) {
-    crate::sync::listeners::record(
-        store.path(),
-        crate::sync::ListedChanges {
-            rows: vec![crate::sync::Listed {
-                id: row_id,
-                message_id,
-                mailbox,
-                change: crate::sync::ListedChange::Updated,
-                thread: None,
-            }],
-            resets: Vec::new(),
-        },
-    );
+/// `list.patch` on `pending`, begun before the commit, as a sync pass records
+/// its own repairs (D3i): the Graph attachment repair and inline backfill run
+/// outside the pass's sink.
+fn record_updated(
+    pending: crate::sync::listeners::Pending,
+    row_id: i64,
+    (message_id, mailbox): (String, String),
+) {
+    pending.record(crate::sync::ListedChanges {
+        rows: vec![crate::sync::Listed {
+            id: row_id,
+            message_id,
+            mailbox,
+            change: crate::sync::ListedChange::Updated,
+            thread: None,
+        }],
+        resets: Vec::new(),
+    });
 }
 
 /// Record that the server answered for `row_id` and has no attachment content
@@ -3469,6 +3474,8 @@ pub fn apply_inline_metadata(
         };
         marks.push((att.ordinal, mark));
     }
+    // Begun before the commit, as the attachment repair's is.
+    let pending = crate::sync::listeners::begin(store.path());
     let tx = store
         .conn()
         .unchecked_transaction()
@@ -3491,7 +3498,7 @@ pub fn apply_inline_metadata(
     };
     tx.commit().context("committing the inline metadata")?;
     if let Some(listed) = listed {
-        record_updated(store, row_id, listed);
+        record_updated(pending, row_id, listed);
     }
     Ok(())
 }

@@ -413,26 +413,18 @@ pub fn enqueue_listed(
 
 /// Publish the listed changes committed by a write outside a sync pass in
 /// any account store under the data directory `root`
-/// (`<root>/accounts/<account>/store.sqlite3`): the Sent copy a send files and
-/// the answered or forwarded flag it sets on the source, which the send path
-/// records through [`crate::sync::listeners::record`] on the store it opened
-/// itself (D3i). Installed once, when the daemon state is built; the listener
-/// lives as long as `canonical` and holds it weakly.
+/// (`<root>/accounts/<account>/store.sqlite3`): the Sent copy a send files,
+/// the answered or forwarded flag it sets on the source, the Graph attachment
+/// repair and inline backfill, which their writers begin through
+/// [`crate::sync::listeners::begin`] before they commit and record after, and
+/// the resets of a folder rename and a store rebuild (D3i). Installed once,
+/// when the daemon state is built; the listener lives as long as `canonical`
+/// and holds it weakly.
 pub fn listen(canonical: &Arc<CanonicalState>, root: &std::path::Path) {
-    let state = Arc::downgrade(canonical);
-    let notes = root.join(super::notes::NOTES_FILE);
-    let listener: Arc<crate::sync::listeners::Listener> =
-        Arc::new(move |store: &std::path::Path, changes| {
-            let Some(canonical) = state.upgrade() else {
-                return;
-            };
-            let Some(account) = account_of_store(store) else {
-                return;
-            };
-            let change = begin(&canonical, &account);
-            let jobs = listed_jobs(store.to_path_buf(), notes.clone(), &account, changes);
-            enqueue_batch(&canonical, jobs, change);
-        });
+    let listener: Arc<crate::sync::listeners::Listener> = Arc::new(WriteListener {
+        state: Arc::downgrade(canonical),
+        notes: root.join(super::notes::NOTES_FILE),
+    });
     if canonical
         .list_patches()
         .listener
@@ -440,6 +432,37 @@ pub fn listen(canonical: &Arc<CanonicalState>, root: &std::path::Path) {
         .is_ok()
     {
         crate::sync::listeners::listen(root, &listener);
+    }
+}
+
+/// The daemon's listener of the listed changes written outside a sync pass.
+struct WriteListener {
+    state: Weak<CanonicalState>,
+    /// The notes file whose marks a published row carries.
+    notes: PathBuf,
+}
+
+impl crate::sync::listeners::Listen for WriteListener {
+    /// Count the change begun (D3g) before its writer commits, so a window
+    /// read between the commit and the publish answers `unsettled`; the
+    /// recorder hands the committed changes to the account's publisher with
+    /// that count, and a recorder dropped unused counts it done.
+    fn begin(self: Arc<Self>, store: &std::path::Path) -> crate::sync::listeners::Recorder {
+        let started = self.state.upgrade().and_then(|canonical| {
+            let account = account_of_store(store)?;
+            let change = begin(&canonical, &account);
+            Some((account, change))
+        });
+        let Some((account, change)) = started else {
+            return Box::new(|_, _| {});
+        };
+        Box::new(move |store, changes| {
+            let Some(canonical) = self.state.upgrade() else {
+                return;
+            };
+            let jobs = listed_jobs(store.to_path_buf(), self.notes.clone(), &account, changes);
+            enqueue_batch(&canonical, jobs, change);
+        })
     }
 }
 
@@ -1535,6 +1558,60 @@ pub(crate) mod tests {
             _ => None,
         });
         assert_eq!(seen, Some(true), "the update carries the server's flags");
+    }
+
+    /// D3i on D3g: a window of Sent read between the commit of a send's Sent
+    /// copy and the publish of its insert holds the copy and answers
+    /// `unsettled`, so the client reads again at that insert instead of
+    /// shifting its window a second time. The read runs in a listener heard
+    /// before the daemon's, right after the commit, where the change must
+    /// already count as begun.
+    #[test]
+    fn list_patch_a_window_read_between_a_sent_copy_and_its_patch_is_unsettled() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().join("data");
+        let account_dir = root.join("accounts").join("a");
+        std::fs::create_dir_all(&account_dir).unwrap();
+        let store = Store::open(account_dir.join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(account_dir.join("blobs"));
+        let state = state();
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&reads);
+        let watched = Arc::downgrade(&state);
+        let probe: Arc<crate::sync::listeners::Listener> =
+            Arc::new(move |path: &std::path::Path, _| {
+                let state = watched.upgrade().expect("the state outlives the send");
+                let mark = Mark::before(&state, "a");
+                let reader = crate::store::pool::read_store(path).unwrap();
+                let window = crate::store::window::list_window(
+                    &reader,
+                    "a",
+                    "sent",
+                    crate::store::window::Anchor::Start,
+                    0,
+                    10,
+                )
+                .unwrap();
+                lock(&sink).push((window.rows.len(), mark.unsettled()));
+            });
+        crate::sync::listeners::listen(&root, &probe);
+        listen(&state, &root);
+
+        let raw = b"From: a@example.com\r\nTo: b@example.com\r\nSubject: Re: hi\r\n\
+                    Date: Wed, 21 Oct 2026 20:12:00 +0000\r\nMessage-ID: <sent@x>\r\n\r\nbody\r\n";
+        crate::outbox::ingest_sent_copy(&store, &blobs, "a", "sent", raw, "<sent@x>", None)
+            .unwrap();
+        flush(&state, "a");
+
+        assert_eq!(
+            *lock(&reads),
+            vec![(1, true)],
+            "the read holds the Sent copy and its patch is still to come"
+        );
+        assert!(
+            !Mark::before(&state, "a").unsettled(),
+            "the change is done once its patch is out"
+        );
     }
 
     /// D3e: a pass that changed rows it does not name (a UIDVALIDITY reset's

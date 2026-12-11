@@ -2863,6 +2863,9 @@ pub fn ingest_sent_copy(
         return Ok(None);
     };
     email.flags = email.flags.with_seen(true);
+    // Begun before the commit: the copy inserts a listed row, and a window
+    // read between the commit and its patch must know a patch is coming.
+    let pending = crate::sync::listeners::begin(store.path());
     let outcome = crate::ingest::ingest_message(
         store,
         blobs,
@@ -2874,23 +2877,24 @@ pub fn ingest_sent_copy(
             raw: Some(raw),
         },
     )?;
-    record_listed(store, mailbox_role, &outcome);
+    record_listed(pending, mailbox_role, &outcome);
     Ok(outcome.inserted.then(|| {
         crate::sync::FreshObservation::of(&crate::types::MailboxRole::from(mailbox_role), &email)
     }))
 }
 
 /// Record the listed changes the committed ingest of a Sent copy into
-/// `mailbox` made, for the daemon's `list.patch`, as a sync pass records its
-/// own ingests (D3i).
-fn record_listed(store: &Store, mailbox: &str, outcome: &crate::ingest::IngestOutcome) {
-    crate::sync::listeners::record(
-        store.path(),
-        crate::sync::ListedChanges {
-            rows: outcome.listed(mailbox),
-            resets: Vec::new(),
-        },
-    );
+/// `mailbox` made on `pending`, begun before it, for the daemon's
+/// `list.patch`, as a sync pass records its own ingests (D3i).
+fn record_listed(
+    pending: crate::sync::listeners::Pending,
+    mailbox: &str,
+    outcome: &crate::ingest::IngestOutcome,
+) {
+    pending.record(crate::sync::ListedChanges {
+        rows: outcome.listed(mailbox),
+        resets: Vec::new(),
+    });
 }
 
 #[cfg(test)]

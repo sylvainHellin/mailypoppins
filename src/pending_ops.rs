@@ -737,6 +737,9 @@ pub fn apply_post_send_flag(
     reply_all: bool,
     server_mailboxes: &[String],
 ) -> Result<PostSendFlag> {
+    // Begun before the commit, as every listed write is (D3g); dropped with
+    // nothing recorded when no copy is there or the write fails.
+    let pending = crate::sync::listeners::begin(store.path());
     let tx = store
         .immediate_transaction()
         .context("opening the post-send flag transaction")?;
@@ -804,7 +807,7 @@ pub fn apply_post_send_flag(
     tx.commit()
         .context("committing the post-send flag and its op")?;
     // The source's flat rows show the flag: the daemon publishes them (D3i).
-    crate::sync::listeners::record(store.path(), listed);
+    pending.record(listed);
     if let Some(op_id) = op_id {
         info!("[pending_ops] queued a set_answered for {message_id} as op {op_id}");
     }
