@@ -268,6 +268,12 @@ pub struct ListRow {
     pub to: String,
 }
 
+/// The optional capability a daemon names at the handshake when every change
+/// it makes to a flat list publishes a [`ListPatch`], with the exceptions the
+/// protocol document names: a client holding a list whole may then fold the
+/// patches instead of reading the list again on a `state.invalidate`.
+pub const LIST_PATCH_COMPLETE: &str = "list.patch.complete";
+
 /// The most ops one [`ListPatch`] carries: past it the patch is one
 /// [`ListPatchOp::Reset`].
 pub const LIST_PATCH_MAX_OPS: usize = 200;

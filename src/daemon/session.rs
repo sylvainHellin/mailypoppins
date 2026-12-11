@@ -27,13 +27,18 @@ use super::server::DaemonState;
 /// dispatcher, in the order clients see them.
 pub const LIFECYCLE_METHODS: &[&str] = &["daemon.status", "daemon.stop"];
 
+/// The promises this build keeps, which name no method: what a client may
+/// ask for to skip a read the promise makes needless.
+pub const PROMISES: &[&str] = &[mp_protocol::listing::LIST_PATCH_COMPLETE];
+
 /// The capabilities this build advertises, in the order clients see them:
-/// lifecycle first, then every method registered on the dispatcher.
+/// lifecycle first, then every method registered on the dispatcher, then the
+/// [`PROMISES`].
 ///
-/// Derived rather than listed, so a method cannot be served without being
-/// advertised or advertised without being served. A client requiring one this
-/// build does not have gets `capability_missing` at the handshake rather than a
-/// method that fails at the first call.
+/// The methods are derived rather than listed, so a method cannot be served
+/// without being advertised or advertised without being served. A client
+/// requiring one this build does not have gets `capability_missing` at the
+/// handshake rather than a method that fails at the first call.
 pub fn capabilities(state: &DaemonState) -> Vec<String> {
     LIFECYCLE_METHODS
         .iter()
@@ -45,6 +50,7 @@ pub fn capabilities(state: &DaemonState) -> Vec<String> {
                 .into_iter()
                 .map(|spec| spec.name.to_string()),
         )
+        .chain(PROMISES.iter().map(|name| name.to_string()))
         .collect()
 }
 
@@ -527,9 +533,10 @@ mod tests {
     }
 
     /// The capability list is the dispatcher's table with the lifecycle
-    /// methods in front of it, so nothing can be served unadvertised.
+    /// methods in front of it, so nothing can be served unadvertised, and
+    /// the promises after it.
     #[test]
-    fn the_advertised_capabilities_are_the_lifecycle_methods_and_the_table() {
+    fn the_advertised_capabilities_are_the_lifecycle_methods_the_table_and_the_promises() {
         assert_eq!(
             capabilities(&state()),
             vec![
@@ -650,6 +657,7 @@ mod tests {
                 "sync.full".to_string(),
                 "sync.quick".to_string(),
                 "sync.watch".to_string(),
+                "list.patch.complete".to_string(),
             ]
         );
     }

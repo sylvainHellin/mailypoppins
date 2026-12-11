@@ -42,7 +42,7 @@ use crate::app::{
 
 /// The optional capability a daemon names when every change of a flat list
 /// publishes a `list.patch` (the desktop's name, findings F5).
-pub const LIST_PATCH_COMPLETE: &str = "list.patch.complete";
+pub use mp_protocol::listing::LIST_PATCH_COMPLETE;
 
 /// The optional capability a daemon names when every change of a conversation
 /// list publishes a `conversation.patch` (proposed by T3).

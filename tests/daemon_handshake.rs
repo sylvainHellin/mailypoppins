@@ -572,6 +572,48 @@ async fn compatible_handshake_reports_version_instance_and_capabilities() {
     }
 }
 
+/// The daemon names `list.patch.complete`, the promise that every change of a
+/// flat list publishes a `list.patch`, and a client that asks for it as
+/// optional reads it back from its bootstrap, which is where the TUI looks.
+#[tokio::test]
+async fn the_daemon_names_list_patch_complete_to_a_client_that_asks() {
+    let sandbox = Sandbox::new();
+    let _daemon = sandbox.start_daemon().await;
+
+    let mut conn = connect(&sandbox).await;
+    let result = within(
+        "initialize asking for list.patch.complete",
+        conn.initialize(
+            client_info(),
+            sandbox.identity(),
+            &[],
+            &["list.patch.complete"],
+        ),
+    )
+    .await
+    .expect("the handshake succeeds");
+    assert!(
+        result
+            .capabilities
+            .iter()
+            .any(|c| c == "list.patch.complete"),
+        "the daemon offers list.patch.complete: {:?}",
+        result.capabilities
+    );
+
+    let bootstrap = within("state.bootstrap", conn.call("state.bootstrap", json!({})))
+        .await
+        .expect("the bootstrap answers");
+    assert!(
+        bootstrap["capabilities"]
+            .as_array()
+            .expect("capabilities is a list")
+            .iter()
+            .any(|c| c == "list.patch.complete"),
+        "the connection agreed on list.patch.complete: {bootstrap}"
+    );
+}
+
 /// A domain method before `initialize` is refused with `-32000`, and the
 /// connection stays usable for the handshake that should have come first.
 #[tokio::test]
