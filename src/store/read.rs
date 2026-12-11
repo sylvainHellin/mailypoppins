@@ -2749,6 +2749,134 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>html inside the raw</p>\r\n";
         assert!(archive[0].latest.0.is_invite, "{archive:#?}");
     }
 
+    /// The keyed read answers `is_invite` as the listing and the flat list do
+    /// for every shape of row: an invite alone, one with several blobs, a
+    /// plain row with an attachment and a body blob named as the sidecar, an
+    /// unthreaded invite keyed by its Message-ID, an invite as the older or
+    /// the newest member of a shared conversation, one held elsewhere only,
+    /// and the same invite held twice; read one key at a time and all at once.
+    #[test]
+    fn a_conversation_patch_read_flags_every_shape_of_invite_as_the_listing_does() {
+        let fx = fixture();
+        let ics: Option<Vec<u8>> = Some(b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".to_vec());
+        let conn = fx.store.conn();
+        // An invite alone.
+        let mut a = email("inv", "Mon, 01 Jan 2024 09:00:00 +0000");
+        a.calendar_ics = ics.clone();
+        ingest(&fx, "inbox", 1, &a);
+        // An invite with several blobs: a second sidecar row, a plain
+        // attachment, and a body blob named like the sidecar.
+        let mut b = email("multi", "Mon, 01 Jan 2024 09:30:00 +0000");
+        b.calendar_ics = ics.clone();
+        let multi = ingest(&fx, "inbox", 2, &b);
+        conn.execute(
+            "INSERT INTO message_blobs (message_row, kind, ordinal, hash, filename, size) \
+             SELECT message_row, kind, ordinal + 100, hash, filename, size FROM message_blobs \
+              WHERE message_row = ?1 AND kind = 'attachment'",
+            [multi],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message_blobs (message_row, kind, ordinal, hash, filename, size) \
+             VALUES (?1, 'attachment', 200, 'h', 'report.pdf', 1)",
+            [multi],
+        )
+        .unwrap();
+        // A plain row with an attachment that is no invite, and a body blob
+        // named as the sidecar.
+        let plain = ingest(
+            &fx,
+            "inbox",
+            3,
+            &email("plainatt", "Mon, 01 Jan 2024 10:00:00 +0000"),
+        );
+        conn.execute(
+            &format!(
+                "INSERT INTO message_blobs (message_row, kind, ordinal, hash, filename, size) \
+                 VALUES (?1, 'attachment', 300, 'h', 'x.pdf', 1), \
+                        (?1, 'html', 301, 'h', '{CALENDAR_SIDECAR_NAME}', 1)"
+            ),
+            [plain],
+        )
+        .unwrap();
+        // An unthreaded invite, keyed by its Message-ID.
+        let mut c = email("loose", "Mon, 01 Jan 2024 11:00:00 +0000");
+        c.calendar_ics = ics.clone();
+        let loose = ingest(&fx, "inbox", 4, &c);
+        conn.execute(
+            "UPDATE messages SET thread_id = NULL WHERE id = ?1",
+            [loose],
+        )
+        .unwrap();
+        // A shared conversation whose older member in the mailbox is the invite.
+        let mut r = email("root", "Tue, 02 Jan 2024 10:00:00 +0000");
+        r.calendar_ics = ics.clone();
+        ingest(&fx, "inbox", 5, &r);
+        ingest_reply(
+            &fx,
+            "inbox",
+            6,
+            &email("rep", "Tue, 02 Jan 2024 12:00:00 +0000"),
+            "<root@example.com>",
+        );
+        // A shared conversation whose newest member in the mailbox is the
+        // invite, with a plain member elsewhere, and one whose invite is
+        // elsewhere only.
+        ingest(
+            &fx,
+            "archive",
+            1,
+            &email("root2", "Wed, 03 Jan 2024 10:00:00 +0000"),
+        );
+        let mut d = email("rep2", "Wed, 03 Jan 2024 12:00:00 +0000");
+        d.calendar_ics = ics.clone();
+        ingest_reply(&fx, "inbox", 7, &d, "<root2@example.com>");
+        ingest(
+            &fx,
+            "inbox",
+            8,
+            &email("root3", "Thu, 04 Jan 2024 10:00:00 +0000"),
+        );
+        let mut e = email("rep3", "Thu, 04 Jan 2024 12:00:00 +0000");
+        e.calendar_ics = ics.clone();
+        ingest_reply(&fx, "archive", 2, &e, "<root3@example.com>");
+        // The same invite held twice: a copy of `inv` in archive.
+        ingest(&fx, "archive", 3, &a);
+
+        let mut flagged = 0;
+        for mailbox in ["inbox", "archive"] {
+            let flat: std::collections::HashMap<i64, bool> =
+                list_mailbox(&fx.store, "alice", mailbox)
+                    .unwrap()
+                    .into_iter()
+                    .map(|r| (r.id, r.is_invite))
+                    .collect();
+            let full = list_conversations(&fx.store, "alice", mailbox).unwrap();
+            for conv in &full {
+                assert_eq!(
+                    conv.latest.0.is_invite, flat[&conv.latest.0.id],
+                    "{conv:#?}"
+                );
+                flagged += usize::from(conv.latest.0.is_invite);
+                let one =
+                    list_conversations_of(&fx.store, "alice", mailbox, &[conv.thread_id.clone()])
+                        .unwrap();
+                assert_eq!(one, vec![conv.clone()], "{mailbox} {}", conv.thread_id);
+            }
+            let keys: Vec<String> = full.iter().map(|c| c.thread_id.clone()).collect();
+            let keyed = list_conversations_of(&fx.store, "alice", mailbox, &keys).unwrap();
+            assert_eq!(keyed, full, "{mailbox}");
+        }
+        assert!(flagged >= 5, "the fixture holds invites: {flagged}");
+        let inbox = list_conversations(&fx.store, "alice", "inbox").unwrap();
+        assert!(
+            inbox
+                .iter()
+                .any(|c| c.thread_id == "<loose@example.com>" && c.latest.0.is_invite),
+            "{inbox:#?}"
+        );
+    }
+
     /// One message ingested as a reply to `parent`, which is what threads it.
     fn ingest_reply(fx: &Fixture, mailbox: &str, uid: i64, email: &FetchedEmail, parent: &str) {
         let raw = format!("In-Reply-To: {parent}\r\nReferences: {parent}\r\n\r\n");
