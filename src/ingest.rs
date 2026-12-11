@@ -3714,6 +3714,11 @@ pub fn rethread_rows_by_id(
 
 /// The re-thread both entry points above share, `hint_of` answering the
 /// signals the server gave for one candidate.
+///
+/// Each row a merge moves is recorded, once the transaction committed, as a
+/// [`crate::sync::ListedChange::Rethreaded`] naming the key it left, so the daemon
+/// publishes the `conversation.patch` of both conversations (D3j); begun
+/// before the commit, as every listed write is.
 fn rethread_with<'h>(
     store: &Store,
     account: &str,
@@ -3722,6 +3727,8 @@ fn rethread_with<'h>(
     listing_complete: bool,
 ) -> Result<RethreadTally> {
     let mut tally = RethreadTally::default();
+    let pending = crate::sync::listeners::begin(store.path());
+    let mut moved: Vec<Rethreaded> = Vec::new();
     let tx = store
         .conn()
         .unchecked_transaction()
@@ -3775,6 +3782,13 @@ fn rethread_with<'h>(
         match old_thread {
             Some(old) if old == new_thread => {}
             Some(old) => {
+                let mut leaving = tx.prepare_cached(
+                    "SELECT id, message_id, mailbox, thread_id FROM messages
+                     WHERE account = ?1 AND thread_id = ?2 ORDER BY id",
+                )?;
+                for row in leaving.query_map((account, &old), rethreaded_from_sql)? {
+                    moved.push(row?);
+                }
                 tx.execute(
                     "UPDATE messages SET thread_id = ?3 WHERE account = ?1 AND thread_id = ?2",
                     rusqlite::params![account, old, new_thread],
@@ -3783,6 +3797,14 @@ fn rethread_with<'h>(
                 tally.merged += 1;
             }
             None => {
+                moved.push(
+                    tx.query_row(
+                        "SELECT id, message_id, mailbox, thread_id FROM messages WHERE id = ?1",
+                        [candidate.row_id],
+                        rethreaded_from_sql,
+                    )
+                    .context("reading a re-threaded row")?,
+                );
                 tx.execute(
                     "UPDATE messages SET thread_id = ?2 WHERE id = ?1",
                     rusqlite::params![candidate.row_id, new_thread],
@@ -3794,6 +3816,19 @@ fn rethread_with<'h>(
     }
     tx.commit()
         .context("committing the re-thread transaction")?;
+    pending.record(crate::sync::ListedChanges {
+        rows: moved
+            .into_iter()
+            .map(|row| crate::sync::Listed {
+                id: row.id,
+                message_id: row.message_id,
+                mailbox: row.mailbox,
+                change: crate::sync::ListedChange::Rethreaded,
+                thread: Some(row.from),
+            })
+            .collect(),
+        ..Default::default()
+    });
     Ok(tally)
 }
 
@@ -6194,6 +6229,59 @@ Content-Transfer-Encoding: base64\r\n\r\n{pdf}\r\n\
             assert!(rethread_candidates(&fx.store, "acct", "sent")
                 .unwrap()
                 .is_empty());
+        }
+
+        /// D3j: the merge a server's thread ids make records each row it
+        /// moves, with the key it left, as a re-thread once it committed, so
+        /// the publisher sends the conversation patch of both conversations;
+        /// a pass that moves nothing records nothing.
+        #[test]
+        fn a_merge_records_every_row_it_moves_with_the_key_it_left() {
+            let fx = fixture();
+            let (_listener, heard) = listen(fx._dir.path());
+            let root = imap_row(&fx, "sent", 1, "<root@x>", None);
+            let inbox = old_graph_row(&fx, "inbox", "<m@x>", "Mon, 21 Oct 2026 20:12:00 +0000");
+            let archive = old_graph_row(&fx, "archive", "<m@x>", "Mon, 21 Oct 2026 20:12:00 +0000");
+            let answer = imap_row(&fx, "sent", 2, "<s@x>", Some("<m@x>"));
+            let alone = old_graph_row(&fx, "inbox", "<n@x>", "Mon, 21 Oct 2026 20:13:00 +0000");
+            // A row with no thread at all, keyed by its own Message-ID.
+            fx.store
+                .conn()
+                .execute("UPDATE messages SET thread_id = NULL WHERE id = ?1", [alone])
+                .unwrap();
+            heard.lock().unwrap().clear();
+
+            let hints = HashMap::from([
+                ("<m@x>".to_string(), hint(Some("<root@x>"), "C")),
+                ("<n@x>".to_string(), hint(Some("<root@x>"), "C")),
+            ]);
+            let tally = rethread(&fx, "inbox", &hints);
+            assert_eq!(tally.merged, 2);
+            let moved = |id: i64, mid: &str, mailbox: &str, from: &str| crate::sync::Listed {
+                id,
+                message_id: mid.to_string(),
+                mailbox: mailbox.to_string(),
+                change: crate::sync::ListedChange::Rethreaded,
+                thread: Some(from.to_string()),
+            };
+            assert_eq!(
+                *heard.lock().unwrap(),
+                vec![crate::sync::ListedChanges {
+                    rows: vec![
+                        moved(inbox, "<m@x>", "inbox", "<m@x>"),
+                        moved(archive, "<m@x>", "archive", "<m@x>"),
+                        moved(answer, "<s@x>", "sent", "<m@x>"),
+                        moved(alone, "<n@x>", "inbox", "<n@x>"),
+                    ],
+                    ..Default::default()
+                }]
+            );
+            assert_eq!(thread_of(&fx, alone), thread_of(&fx, root));
+
+            heard.lock().unwrap().clear();
+            let tally = rethread(&fx, "archive", &hints);
+            assert_eq!(tally.merged, 0);
+            assert!(heard.lock().unwrap().is_empty(), "nothing moved");
         }
 
         /// Headers that name nothing stored fall back to the conversation; a
