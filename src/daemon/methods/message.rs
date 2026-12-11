@@ -2822,7 +2822,8 @@ fn html_file(
 ///
 /// `remote_images` is `[reader] remote_images` of the configuration live at
 /// the call (PERSO-352): on, the CSP tag lets `https:` images load, and a
-/// `config.reload` reaches the next rendition, since none is cached.
+/// `config.reload` reaches the next rendition, since the cache keeps the
+/// rendition before its CSP tag.
 ///
 /// The pinned hashes matter only to a caller that holds the rendition past the
 /// call, which is the file path's handle; the inline path drops them.
@@ -2833,55 +2834,12 @@ fn html_rendition(
     row: i64,
     remote_images: bool,
 ) -> Result<(String, Vec<String>), RpcError> {
-    // The markup comes out of the cache when the same blobs made it last
-    // time (D4); the CSP below follows the live configuration on every call.
-    let (markup, html_hash, raw_hash) =
-        super::markup_cache::markup_of_row(account, store, blobs, row);
+    // The rendition comes out of the cache when the same blobs and inline
+    // references made it last time (D4); the CSP below follows the live
+    // configuration on every call.
+    let (markup, pinned) = super::markup_cache::rendition_of_row(account, store, blobs, row);
     let markup = markup.ok_or_else(|| invalid_params(NO_MARKUP))?;
-    // The `html` blob when there is one; otherwise the markup came out of the
-    // raw message and it is the raw blob that must stay.
-    let mut pinned: Vec<String> = html_hash.or_else(|| raw_hash.clone()).into_iter().collect();
-    // The inline images come out of the stored attachment blobs, by the
-    // `Content-ID` ingest recorded (PERSO-165): a Graph row has no raw message
-    // to find them in. The raw is re-parsed only when the blobs gave nothing:
-    // a row an older build stored, whose references the backfill has not
-    // classified yet, or one whose references name no inline image.
-    let references_cid = markup.to_ascii_lowercase().contains("cid:");
-    let stored = if references_cid {
-        read::stored_inline_images(store, blobs, row)
-            .unwrap_or_else(|e| {
-                log::warn!("[daemon] reading the inline images of message {row}: {e:#}");
-                None
-            })
-            .filter(|(images, _)| !images.is_empty())
-    } else {
-        None
-    };
-    let markup = if let Some((images, hashes)) = stored {
-        for hash in hashes {
-            if !pinned.contains(&hash) {
-                pinned.push(hash);
-            }
-        }
-        crate::parse::embed_inline_images(&markup, &images)
-    } else if references_cid {
-        match read::load_raw(store, blobs, row) {
-            Some(raw) => {
-                // The inline-image scan parsed the raw message, so this handle
-                // holds two blobs rather than one.
-                if let Some(hash) = raw_hash.filter(|hash| !pinned.contains(hash)) {
-                    pinned.push(hash);
-                }
-                let images = crate::parse::inline_images(&raw, &markup);
-                crate::parse::embed_inline_images(&markup, &images)
-            }
-            None => markup,
-        }
-    } else {
-        markup
-    };
-    let rendition =
-        crate::parse::inject_csp_meta(&crate::parse::ensure_utf8_charset(&markup), remote_images);
+    let rendition = crate::parse::inject_csp_meta(&markup, remote_images);
     Ok((rendition, pinned))
 }
 
@@ -5488,6 +5446,67 @@ Only the text of {id}.\r\n"
             let (again, read) = html_of(&fx.accounts, "tum", fx.row_id);
             assert_eq!(again.expect("the rendition"), first);
             assert_eq!(read, 0, "blobs read by the repeat request");
+        }
+
+        /// A one-pixel PNG.
+        const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+        /// A `multipart/related` message under `id` whose markup shows an
+        /// image by `cid:`, as an Outlook signature arrives.
+        fn cid_raw(id: &str) -> Vec<u8> {
+            format!(
+                "From: Alice <alice@example.com>\r\n\
+Subject: Logo\r\n\
+Message-ID: <{id}@example.com>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/related; boundary=\"B\"\r\n\
+\r\n\
+--B\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<p>The logo of {id}.</p><p><img src=\"cid:logo@x\"></p>\r\n\
+--B\r\n\
+Content-Type: image/png; name=\"logo.png\"\r\n\
+Content-ID: <logo@x>\r\n\
+Content-Transfer-Encoding: base64\r\n\
+Content-Disposition: inline; filename=\"logo.png\"\r\n\
+\r\n\
+{PNG_B64}\r\n\
+--B--\r\n"
+            )
+            .into_bytes()
+        }
+
+        /// Asking again for a message whose markup shows images by `cid:`
+        /// reads no blob either: the rendition is kept with its images
+        /// embedded. A change of the inline references the store lists for
+        /// the row makes the next request build it again.
+        #[test]
+        fn a_repeat_html_request_with_inline_images_reads_no_blob() {
+            let fx = stored_raw(&cid_raw("inline-repeat"));
+            let (first, read) = html_of(&fx.accounts, "tum", fx.row_id);
+            let first = first.expect("the rendition");
+            assert!(first.contains("The logo of inline-repeat."), "{first}");
+            assert!(first.contains("data:image/png"), "{first}");
+            assert_eq!(read, 2, "the first request reads the raw and the image");
+
+            let (again, read) = html_of(&fx.accounts, "tum", fx.row_id);
+            assert_eq!(again.expect("the rendition"), first);
+            assert_eq!(read, 0, "blobs read by the repeat request");
+
+            let store = Store::open_account("tum").expect("the store");
+            store
+                .conn()
+                .execute(
+                    "UPDATE message_blobs SET content_id = 'other@x'
+                     WHERE message_row = ?1 AND kind = 'attachment'",
+                    [fx.row_id],
+                )
+                .expect("renames the image");
+            let (renamed, _) = html_of(&fx.accounts, "tum", fx.row_id);
+            let renamed = renamed.expect("the rendition");
+            assert!(renamed.contains("The logo of inline-repeat."), "{renamed}");
+            assert!(!renamed.contains("data:image/png"), "{renamed}");
         }
 
         /// A plain-text message asked for its HTML again is refused again,

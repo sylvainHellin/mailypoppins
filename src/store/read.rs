@@ -1141,21 +1141,28 @@ fn attachment_rows(store: &Store, message_row: i64) -> Result<Vec<(AttachmentRow
     Ok(out)
 }
 
-/// The inline images of one message out of its stored attachment blobs, with
-/// the hashes read, or `None` when a reference has not been classified yet
-/// and the caller must fall back on the raw message (PERSO-165).
+/// One inline reference of a message as the store lists it: the attachment
+/// blob the markup shows by `cid:` (PERSO-165).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineReference {
+    pub filename: Option<String>,
+    pub hash: String,
+    pub content_id: String,
+    pub size: Option<i64>,
+}
+
+/// The inline references of one message in their stored order, or `None` when
+/// a reference has not been classified yet and the caller must fall back on
+/// the raw message (PERSO-165).
 ///
 /// What lets the renderer show the inline images of a Graph row, which has no
 /// raw message to re-parse: every reference ingest marked `is_inline` carries
-/// its `Content-ID`, and its bytes are the part's. The media type is the
-/// blob's own ([`crate::parse::image_media_type`], the test ingest marked it
-/// by), and a blob above [`crate::parse::MAX_INLINE_IMAGE_BYTES`] or one that
-/// cannot be read is left out, as the raw path leaves it out.
-pub fn stored_inline_images(
-    store: &Store,
-    blobs: &BlobStore,
-    message_row: i64,
-) -> Result<Option<(Vec<crate::parse::InlineImage>, Vec<String>)>> {
+/// its `Content-ID`, and its bytes are the part's ([`inline_images_of`]).
+///
+/// Two queries and no blob: what [`inline_images_of`] reads is a function of
+/// this list, which is what lets the daemon keep a rendition with its images
+/// embedded and check it against the store on the next request.
+pub fn inline_references(store: &Store, message_row: i64) -> Result<Option<Vec<InlineReference>>> {
     let unclassified: bool = store.cached_row(
         "SELECT EXISTS (SELECT 1 FROM message_blobs
                         WHERE message_row = ?1 AND kind = 'attachment' AND is_inline IS NULL
@@ -1173,36 +1180,57 @@ pub fn stored_inline_images(
          ORDER BY ordinal ASC",
     )?;
     let rows = stmt.query_map([message_row], |row| {
-        Ok((
-            row.get::<_, Option<String>>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<i64>>(3)?,
-        ))
+        Ok(InlineReference {
+            filename: row.get(0)?,
+            hash: row.get(1)?,
+            content_id: row.get(2)?,
+            size: row.get(3)?,
+        })
     })?;
+    let mut references = Vec::new();
+    for row in rows {
+        references.push(row.context("reading an inline reference")?);
+    }
+    Ok(Some(references))
+}
+
+/// The inline images `references` name, out of their blobs, with the hashes
+/// read and whether every blob it went to could be read.
+///
+/// The media type is the blob's own ([`crate::parse::image_media_type`], the
+/// test ingest marked it by), and a blob above
+/// [`crate::parse::MAX_INLINE_IMAGE_BYTES`] or one that cannot be read is left
+/// out, as the raw path leaves it out. `false` means the answer stands for a
+/// file that is missing now, which a repair can write back under its hash.
+pub fn inline_images_of(
+    blobs: &BlobStore,
+    message_row: i64,
+    references: &[InlineReference],
+) -> (Vec<crate::parse::InlineImage>, Vec<String>, bool) {
     let mut images = Vec::new();
     let mut hashes = Vec::new();
-    for row in rows {
-        let (filename, hash, content_id, size) = row.context("reading an inline reference")?;
-        if size.unwrap_or(0) as u64 > crate::parse::MAX_INLINE_IMAGE_BYTES as u64 {
+    let mut readable = true;
+    for reference in references {
+        if reference.size.unwrap_or(0) as u64 > crate::parse::MAX_INLINE_IMAGE_BYTES as u64 {
             continue;
         }
-        let Some(content) = read_blob(blobs, message_row, &hash) else {
+        let Some(content) = read_blob(blobs, message_row, &reference.hash) else {
+            readable = false;
             continue;
         };
-        let filename = filename.unwrap_or_default();
+        let filename = reference.filename.clone().unwrap_or_default();
         let Some(media_type) = crate::parse::image_media_type(&filename, &content) else {
             continue;
         };
-        hashes.push(hash);
+        hashes.push(reference.hash.clone());
         images.push(crate::parse::InlineImage {
             filename,
-            content_id,
+            content_id: reference.content_id.clone(),
             media_type: media_type.to_string(),
             content,
         });
     }
-    Ok(Some((images, hashes)))
+    (images, hashes, readable)
 }
 
 /// Every invite of one account: the row plus the hash of its ics blob.

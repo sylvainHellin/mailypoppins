@@ -5208,9 +5208,11 @@ Content-Transfer-Encoding: base64\r\n\r\n{pdf}\r\n\
         fn a_graph_row_serves_its_inline_images_from_the_blobs() {
             let fx = fixture();
             let row = ingest_graph(&fx, &graph_email("render", outlook_graph_attachments()));
-            let (images, hashes) = read::stored_inline_images(&fx.store, &fx.blobs, row)
+            let references = read::inline_references(&fx.store, row)
                 .unwrap()
                 .expect("a marked row answers from its blobs");
+            let (images, hashes, readable) = read::inline_images_of(&fx.blobs, row, &references);
+            assert!(readable);
             assert_eq!(images.len(), 1);
             assert_eq!(images[0].content_id, "image001.png@01da.0000");
             assert_eq!(images[0].media_type, "image/png");
@@ -5224,9 +5226,7 @@ Content-Transfer-Encoding: base64\r\n\r\n{pdf}\r\n\
             );
 
             unmark(&fx, row);
-            assert!(read::stored_inline_images(&fx.store, &fx.blobs, row)
-                .unwrap()
-                .is_none());
+            assert!(read::inline_references(&fx.store, row).unwrap().is_none());
         }
 
         /// The raw backfill restores ingest's marks on a row an older build

@@ -1,15 +1,16 @@
-//! The markup of the messages a reader opened last, so that asking for the
-//! same message's HTML again reads no blob and parses nothing (D4).
+//! The renditions of the messages a reader opened last, so that asking for
+//! the same message's HTML again reads no blob and parses nothing (D4).
 //!
 //! A reader asks for one message's rendition more than once: the desktop
 //! reader reloads its frame when the remote-image policy changes or when it
 //! comes back to a message, and the TUI's `b` binding materialises it again.
 //! Each time, an IMAP row's markup came out of a parse of its raw message,
 //! which is a read of up to a 10 MiB blob, a hash check of it and a MIME
-//! parse, to answer the markup the last call answered.
+//! parse, and a markup that shows images by `cid:` read their blobs, or the
+//! raw message again, to answer the rendition the last call answered.
 //!
-//! What is kept is the markup [`read::html_of`] answers, before the inline
-//! images are embedded and before the CSP tag: the CSP follows the live
+//! What is kept is the rendition with its inline images embedded and its
+//! charset declared, before the CSP tag: the CSP follows the live
 //! `[reader] remote_images` (PERSO-352), so it is applied on every call.
 //!
 //! An entry is keyed by the account, the row, and the hashes of the row's
@@ -18,12 +19,17 @@
 //! the hash of its bytes, so an entry cannot answer for other bytes than the
 //! ones it was made from: a row deleted and its id given to another message,
 //! another account's row under the same id, or a store replaced by an account
-//! reload all name other hashes and miss. A body fetch (PERSO-205) writes the
-//! `body` blob, which the markup does not come from. A configuration reload
-//! that removes an account drops its entries ([`forget_account`]).
+//! reload all name other hashes and miss. A markup that names `cid:` depends
+//! as well on the row's inline references, the attachment blobs it embeds by
+//! hash and `Content-ID` ([`read::inline_references`]): the entry keeps the
+//! list it was made from, and a hit reads the list again, two queries and no
+//! blob, and is taken only when it is unchanged, so the inline backfill or a
+//! changed reference rebuilds the rendition. A body fetch (PERSO-205) writes
+//! the `body` blob, which the rendition does not come from. A configuration
+//! reload that removes an account drops its entries ([`forget_account`]).
 //!
-//! The cache is bounded in bytes ([`BUDGET`]) and in entries ([`MOST`]); a
-//! markup larger than [`LARGEST`] is never kept, so one large message cannot
+//! The cache is bounded in bytes ([`BUDGET`]) and in entries ([`MOST`]); an
+//! entry larger than [`LARGEST`] is never kept, so one large message cannot
 //! empty it of every other, and the least recently used entries leave first.
 //! A lookup is one hash-map probe and the recency order a linked list of
 //! slots, so a call costs the same with one entry kept as with [`MOST`].
@@ -31,12 +37,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use crate::store::{read, BlobStore, Store};
+use crate::store::read::{self, InlineReference};
+use crate::store::{BlobStore, Store};
 
-/// The bytes the cache holds at most, markup and keys.
+/// The bytes the cache holds at most, renditions and keys.
 pub(super) const BUDGET: usize = 16 << 20;
 
-/// The largest markup kept: half the budget, which is also the inline limit of
+/// The largest entry kept: half the budget, which is also the inline limit of
 /// `message.html` (`mp_protocol::rendition::MAX_INLINE_HTML_BYTES`).
 pub(super) const LARGEST: usize = BUDGET / 2;
 
@@ -65,6 +72,53 @@ impl Key {
     }
 }
 
+/// What a rendition depends on beside the blobs its key names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Inline {
+    /// The markup names no `cid:`, so no inline reference changes it.
+    Unused,
+    /// The inline references as they were listed when it was made; `None`
+    /// is a row whose references were not classified yet.
+    Listed(Option<Vec<InlineReference>>),
+}
+
+/// One rendition as it is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+    /// The rendition before its CSP tag, or `None` for a row with no markup,
+    /// which is kept as well: a plain-text message asked for its HTML again
+    /// is refused without a second parse.
+    markup: Option<String>,
+    /// The blobs the rendition was made from.
+    pinned: Vec<String>,
+    inline: Inline,
+}
+
+impl Entry {
+    /// The bytes of its strings and of the references it holds.
+    fn bytes(&self) -> usize {
+        let references = match &self.inline {
+            Inline::Listed(Some(references)) => references
+                .iter()
+                .map(|r| {
+                    std::mem::size_of::<InlineReference>()
+                        + r.filename.as_deref().map_or(0, str::len)
+                        + r.hash.len()
+                        + r.content_id.len()
+                })
+                .sum(),
+            _ => 0,
+        };
+        self.markup.as_deref().map_or(0, str::len)
+            + self
+                .pinned
+                .iter()
+                .map(|hash| std::mem::size_of::<String>() + hash.len())
+                .sum::<usize>()
+            + references
+    }
+}
+
 /// The end of the recency list.
 const NONE: usize = usize::MAX;
 
@@ -72,7 +126,7 @@ const NONE: usize = usize::MAX;
 /// after.
 struct Slot {
     key: Arc<Key>,
-    markup: Option<String>,
+    entry: Entry,
     older: usize,
     newer: usize,
 }
@@ -106,8 +160,8 @@ impl Cache {
         }
     }
 
-    fn cost(key: &Key, markup: &Option<String>) -> usize {
-        key.cost() + markup.as_deref().map_or(0, str::len)
+    fn cost(key: &Key, entry: &Entry) -> usize {
+        key.cost() + entry.bytes()
     }
 
     fn slot(&mut self, at: usize) -> &mut Slot {
@@ -151,29 +205,26 @@ impl Cache {
         let slot = self.slots[at].take().expect("a linked slot is filled");
         self.index.remove(&slot.key);
         self.free.push(at);
-        self.bytes -= Self::cost(&slot.key, &slot.markup);
+        self.bytes -= Self::cost(&slot.key, &slot.entry);
     }
 
-    /// The markup kept for `key`, which becomes the most recently used.
-    fn get(&mut self, key: &Key) -> Option<Option<String>> {
+    /// The entry kept for `key`, which becomes the most recently used.
+    fn get(&mut self, key: &Key) -> Option<Entry> {
         let at = *self.index.get(key)?;
         self.unlink(at);
         self.link_newest(at);
-        Some(self.slot(at).markup.clone())
+        Some(self.slot(at).entry.clone())
     }
 
-    /// Keep `markup` for `key`, dropping the least recently used entries
-    /// until it fits in the bytes and the count; a markup over the largest
+    /// Keep `entry` for `key`, dropping the least recently used entries
+    /// until it fits in the bytes and the count; an entry over the largest
     /// kept is not kept.
-    fn put(&mut self, key: Key, markup: Option<String>) {
+    fn put(&mut self, key: Key, entry: Entry) {
         if let Some(&at) = self.index.get(&key) {
             self.remove(at);
         }
-        let cost = Self::cost(&key, &markup);
-        if markup.as_deref().map_or(0, str::len) > self.largest
-            || cost > self.budget
-            || self.most == 0
-        {
+        let cost = Self::cost(&key, &entry);
+        if entry.bytes() > self.largest || cost > self.budget || self.most == 0 {
             return;
         }
         while self.oldest != NONE
@@ -184,7 +235,7 @@ impl Cache {
         let key = Arc::new(key);
         let slot = Slot {
             key: Arc::clone(&key),
-            markup,
+            entry,
             older: NONE,
             newer: NONE,
         };
@@ -230,59 +281,136 @@ impl Cache {
 static CACHE: LazyLock<Mutex<Cache>> =
     LazyLock::new(|| Mutex::new(Cache::new(BUDGET, LARGEST, MOST)));
 
-/// The markup of `row` of `account` as [`read::html_of`] answers it from the
-/// blobs named `html` and `raw`, kept for the next call that names the same.
-///
-/// `None` when the row has no markup, which is kept as well: a plain-text
-/// message asked for its HTML again is refused without a second parse.
-/// An answer read while a named blob was missing is not kept, since the file
-/// can come back under the same hash and the key would not change.
-pub(super) fn markup(
-    account: &str,
-    blobs: &BlobStore,
-    row: i64,
-    html: Option<&str>,
-    raw: Option<&str>,
-) -> Option<String> {
-    let key = Key {
-        account: account.to_string(),
-        row,
-        html: html.map(str::to_string),
-        raw: raw.map(str::to_string),
-    };
+fn cache() -> std::sync::MutexGuard<'static, Cache> {
     // A panic while the lock was held leaves entries that were each whole
     // when put: the cache stays usable.
-    if let Some(kept) = CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&key)
-    {
-        return kept;
-    }
-    // The read and the parse run outside the lock, so a 10 MiB parse holds
-    // up no other reader's hit.
-    let (markup, readable) = read::html_of_read(blobs, row, html, raw);
-    if readable {
-        CACHE
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .put(key, markup.clone());
-    }
-    markup
+    CACHE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The markup of `row` of `account` with the hashes of its `html` and `raw`
-/// blobs, read from `store` on this call.
-pub(super) fn markup_of_row(
+/// The rendition of `row` of `account` before its CSP tag, with the hashes of
+/// the blobs it was made from, kept for the next call that finds the same
+/// blobs and the same inline references in `store`.
+///
+/// The markup is the one [`read::html_of`] answers, its `cid:` images
+/// embedded out of the stored attachment blobs by the `Content-ID` ingest
+/// recorded (PERSO-165), since a Graph row has no raw message to find them
+/// in. The raw message is parsed for them only when the stored blobs gave no
+/// image: a row an older build stored, whose references the backfill has not
+/// classified yet, or one whose references name no inline image.
+///
+/// `None` when the row has no markup. The first hash is the `html` blob's
+/// when there is one, otherwise the raw message's. A rendition made while a
+/// blob it named could not be read, or while the store could not list the
+/// inline references, is not kept: the file can come back under the same
+/// hash and the key would not change.
+pub(super) fn rendition_of_row(
     account: &str,
     store: &Store,
     blobs: &BlobStore,
     row: i64,
-) -> (Option<String>, Option<String>, Option<String>) {
+) -> (Option<String>, Vec<String>) {
     let html = read::blob_hash_of_kind(store, row, "html");
     let raw = read::blob_hash_of_kind(store, row, "raw");
-    let markup = markup(account, blobs, row, html.as_deref(), raw.as_deref());
-    (markup, html, raw)
+    let key = Key {
+        account: account.to_string(),
+        row,
+        html: html.clone(),
+        raw: raw.clone(),
+    };
+    let kept = cache().get(&key);
+    if let Some(kept) = kept {
+        let current = match &kept.inline {
+            Inline::Unused => true,
+            Inline::Listed(listed) => {
+                read::inline_references(store, row).is_ok_and(|references| references == *listed)
+            }
+        };
+        if current {
+            return (kept.markup, kept.pinned);
+        }
+    }
+    // The reads and the parse run outside the lock, so a 10 MiB parse holds
+    // up no other reader's hit.
+    let (entry, whole) = render(store, blobs, row, html.as_deref(), raw.as_deref());
+    if whole {
+        cache().put(key, entry.clone());
+    }
+    (entry.markup, entry.pinned)
+}
+
+/// [`rendition_of_row`] without the cache, with whether every read it made
+/// was whole.
+fn render(
+    store: &Store,
+    blobs: &BlobStore,
+    row: i64,
+    html: Option<&str>,
+    raw: Option<&str>,
+) -> (Entry, bool) {
+    let (markup, mut whole) = read::html_of_read(blobs, row, html, raw);
+    let Some(markup) = markup else {
+        let entry = Entry {
+            markup: None,
+            pinned: Vec::new(),
+            inline: Inline::Unused,
+        };
+        return (entry, whole);
+    };
+    // The `html` blob when there is one; otherwise the markup came out of the
+    // raw message and it is the raw blob that must stay.
+    let mut pinned: Vec<String> = html.or(raw).map(str::to_string).into_iter().collect();
+    if !markup.to_ascii_lowercase().contains("cid:") {
+        let entry = Entry {
+            markup: Some(crate::parse::ensure_utf8_charset(&markup)),
+            pinned,
+            inline: Inline::Unused,
+        };
+        return (entry, whole);
+    }
+    let references = read::inline_references(store, row).unwrap_or_else(|e| {
+        log::warn!("[daemon] reading the inline images of message {row}: {e:#}");
+        whole = false;
+        None
+    });
+    let stored = references
+        .as_deref()
+        .map(|references| read::inline_images_of(blobs, row, references));
+    let markup = match stored {
+        Some((images, hashes, readable)) if !images.is_empty() => {
+            whole &= readable;
+            for hash in hashes {
+                if !pinned.contains(&hash) {
+                    pinned.push(hash);
+                }
+            }
+            crate::parse::embed_inline_images(&markup, &images)
+        }
+        stored => {
+            whole &= stored.is_none_or(|(_, _, readable)| readable);
+            match raw.map(|hash| (hash, read::read_blob(blobs, row, hash))) {
+                Some((hash, Some(bytes))) => {
+                    // The inline-image scan parsed the raw message, so the
+                    // rendition stands on two blobs rather than one.
+                    if !pinned.iter().any(|kept| kept == hash) {
+                        pinned.push(hash.to_string());
+                    }
+                    let images = crate::parse::inline_images(&bytes, &markup);
+                    crate::parse::embed_inline_images(&markup, &images)
+                }
+                Some((_, None)) => {
+                    whole = false;
+                    markup
+                }
+                None => markup,
+            }
+        }
+    };
+    let entry = Entry {
+        markup: Some(crate::parse::ensure_utf8_charset(&markup)),
+        pinned,
+        inline: Inline::Listed(references),
+    };
+    (entry, whole)
 }
 
 /// Drop every entry of `account`, which a configuration reload removed.
@@ -291,10 +419,7 @@ pub(super) fn markup_of_row(
 /// for an account added back under the name names other hashes, but it would
 /// hold its bytes until newer entries pushed it out.
 pub(crate) fn forget_account(account: &str) {
-    CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .forget_account(account);
+    cache().forget_account(account);
 }
 
 /// Keep `markup` for `row` of `account`, as a read of blobs named `raw`
@@ -307,18 +432,18 @@ pub(crate) fn keep(account: &str, row: i64, raw: &str, markup: &str) {
         html: None,
         raw: Some(raw.to_string()),
     };
-    CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .put(key, Some(markup.to_string()));
+    let entry = Entry {
+        markup: Some(markup.to_string()),
+        pinned: vec![raw.to_string()],
+        inline: Inline::Unused,
+    };
+    cache().put(key, entry);
 }
 
 /// The entries kept for `account`.
 #[cfg(test)]
 pub(crate) fn entries_of(account: &str) -> usize {
-    CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    cache()
         .index
         .keys()
         .filter(|key| key.account == account)
@@ -338,8 +463,12 @@ mod tests {
         }
     }
 
-    fn markup_of(bytes: usize) -> Option<String> {
-        Some("x".repeat(bytes))
+    fn markup_of(bytes: usize) -> Entry {
+        Entry {
+            markup: Some("x".repeat(bytes)),
+            pinned: Vec::new(),
+            inline: Inline::Unused,
+        }
     }
 
     /// The bytes held never pass the budget, the least recently used entry
@@ -389,9 +518,9 @@ mod tests {
         }
     }
 
-    /// A markup over the largest kept is not kept, and leaves the others.
+    /// An entry over the largest kept is not kept, and leaves the others.
     #[test]
-    fn a_markup_over_the_largest_is_not_kept() {
+    fn an_entry_over_the_largest_is_not_kept() {
         let mut cache = Cache::new(1 << 20, 4096, 100);
         cache.put(key(1, "a"), markup_of(100));
         cache.put(key(2, "b"), markup_of(4097));
@@ -405,7 +534,12 @@ mod tests {
     #[test]
     fn every_part_of_the_key_tells_entries_apart() {
         let mut cache = Cache::new(1 << 20, 1 << 19, 100);
-        cache.put(key(1, "a"), Some("<p>a</p>".to_string()));
+        let kept = Entry {
+            markup: Some("<p>a</p>".to_string()),
+            pinned: vec!["a".to_string()],
+            inline: Inline::Listed(Some(Vec::new())),
+        };
+        cache.put(key(1, "a"), kept.clone());
         let mut other_account = key(1, "a");
         other_account.account = "lmu".to_string();
         let mut with_html = key(1, "a");
@@ -413,7 +547,7 @@ mod tests {
         for miss in [key(2, "a"), key(1, "b"), other_account, with_html] {
             assert!(cache.get(&miss).is_none(), "{miss:?}");
         }
-        assert_eq!(cache.get(&key(1, "a")), Some(Some("<p>a</p>".to_string())));
+        assert_eq!(cache.get(&key(1, "a")), Some(kept));
     }
 
     /// Putting a key again replaces its entry and its bytes.
