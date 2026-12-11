@@ -623,4 +623,472 @@ mod tests {
             assert!(end_of_day(&Value::from(bad)).is_err(), "{bad}");
         }
     }
+
+    use std::collections::VecDeque;
+
+    use mp_protocol::listing::{ListPatch, ListPatchOp};
+
+    use super::super::super::list_patch::{Hold, Job, JobKind, Touched, Unpublished};
+    use super::super::super::state::events::Event;
+    use super::super::super::state::{AccountSeed, ConnectionId, EventQueue, InstanceId};
+    use crate::store::Store;
+
+    /// A xorshift generator: the model's interleavings, the same on each run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+    }
+
+    /// A row of the model's store, as the model last wrote it.
+    struct Row {
+        id: i64,
+        mailbox: &'static str,
+        ord: [i64; 2],
+        message_id: String,
+    }
+
+    /// One change from its `begin`: committed once it holds its job.
+    struct Change {
+        token: Unpublished,
+        job: Option<Job>,
+    }
+
+    /// The window of the Inbox a client holds.
+    struct Held {
+        /// `(ord, id)`, newest first; the first is the anchor, which no change
+        /// touches but a flag.
+        rows: Vec<([i64; 2], i64)>,
+        position: i64,
+        total: u64,
+        as_of: u64,
+        unsettled: bool,
+    }
+
+    /// A client that follows `docs/daemon-protocol.md` for one window of the
+    /// Inbox anchored on a row, with no rows before it and every row after
+    /// it (the model's Inbox stays under 200 rows).
+    #[derive(Default)]
+    struct Client {
+        held: Option<Held>,
+        /// A read the client asked for and the daemon has not begun.
+        wants: bool,
+        /// A read begun: its mark and its `as_of`.
+        reading: Option<(list_patch::Mark, u64)>,
+        /// The patches heard while no window was held, in order.
+        waiting: Vec<(u64, ListPatch)>,
+    }
+
+    impl Client {
+        /// One `list.patch` at `revision`, as the rule says.
+        fn hear(&mut self, revision: u64, patch: ListPatch) {
+            let Some(held) = self.held.as_mut() else {
+                self.waiting.push((revision, patch));
+                return;
+            };
+            if revision <= held.as_of || patch.mailbox != "inbox" {
+                return;
+            }
+            let reset = patch
+                .ops
+                .iter()
+                .any(|op| matches!(op, ListPatchOp::Reset | ListPatchOp::Unknown));
+            if held.unsettled || reset {
+                self.held = None;
+                self.wants = true;
+                return;
+            }
+            let first = held.rows[0].0;
+            for op in patch.ops {
+                let at = |id: i64, rows: &[([i64; 2], i64)]| rows.iter().position(|r| r.1 == id);
+                match op {
+                    ListPatchOp::Insert { row } => match at(row.id, &held.rows) {
+                        Some(i) => held.rows[i].0 = row.ord,
+                        None if row.ord > first => held.position += 1,
+                        None => {
+                            let i = held.rows.partition_point(|r| r.0 > row.ord);
+                            held.rows.insert(i, (row.ord, row.id));
+                        }
+                    },
+                    ListPatchOp::Update { row } => {
+                        if let Some(i) = at(row.id, &held.rows) {
+                            held.rows[i].0 = row.ord;
+                        }
+                    }
+                    ListPatchOp::Remove { id, ord } => match at(id, &held.rows) {
+                        Some(i) => {
+                            held.rows.remove(i);
+                        }
+                        None if ord > first => held.position -= 1,
+                        None => {}
+                    },
+                    ListPatchOp::Reset | ListPatchOp::Unknown => unreachable!(),
+                }
+            }
+            held.total = patch.total;
+        }
+
+        /// The answer of the read begun last, then the patches heard meanwhile.
+        fn answered(&mut self, answer: MessageListWindow) {
+            assert!(answer.at_end, "the model's window holds the Inbox's end");
+            self.held = Some(Held {
+                rows: answer.rows.iter().map(|row| (row.ord, row.id)).collect(),
+                position: answer.position as i64,
+                total: answer.total,
+                as_of: answer.as_of,
+                unsettled: answer.unsettled,
+            });
+            for (revision, patch) in std::mem::take(&mut self.waiting) {
+                self.hear(revision, patch);
+            }
+        }
+    }
+
+    /// The daemon side of the model: a store, the event state and its
+    /// publisher, held between the steps that publish.
+    struct World {
+        dir: tempfile::TempDir,
+        store: Store,
+        state: Arc<CanonicalState>,
+        queue: EventQueue,
+        /// The patches published and not yet heard, in order.
+        wire: VecDeque<(u64, ListPatch)>,
+        hold: Option<Hold>,
+        rows: Vec<Row>,
+        anchor: i64,
+        changes: Vec<Change>,
+        /// Rows of a committed change whose patch is not published yet: no
+        /// other change takes them, since two changes on one row are D3b's
+        /// races, not this model's.
+        busy: Vec<i64>,
+        next_uid: i64,
+    }
+
+    impl World {
+        fn new() -> World {
+            let dir = tempfile::TempDir::new().unwrap();
+            let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+            let state = Arc::new(CanonicalState::new(
+                InstanceId::new("window-model"),
+                vec![AccountSeed {
+                    name: "a".to_string(),
+                    mailboxes: Vec::new(),
+                }],
+            ));
+            let queue = state.subscribe(ConnectionId(1));
+            state.bootstrap(ConnectionId(1));
+            let hold = Some(state.list_patches().hold("a"));
+            let mut world = World {
+                dir,
+                store,
+                state,
+                queue,
+                wire: VecDeque::new(),
+                hold,
+                rows: Vec::new(),
+                anchor: 0,
+                changes: Vec::new(),
+                busy: Vec::new(),
+                next_uid: 1,
+            };
+            world.anchor = world.insert("inbox", 500);
+            for date in [100, 300, 700, 900, 650, 50] {
+                world.insert("inbox", date);
+            }
+            for date in [200, 800] {
+                world.insert("archive", date);
+            }
+            world
+        }
+
+        /// Store a new row in `mailbox`, dated `date` seconds into the range.
+        /// Its id is its uid, never one a deleted row had: SQLite gives the
+        /// newest row's id to the next insert once that row is deleted, and
+        /// an insert on the id of a delete still unpublished is two changes
+        /// on one row.
+        fn insert(&mut self, mailbox: &'static str, date: i64) -> i64 {
+            let uid = self.next_uid;
+            self.next_uid += 1;
+            let message_id = format!("<m{uid}@x>");
+            let date_sort = 1_700_000_000 + date;
+            self.store
+                .conn()
+                .execute(
+                    "INSERT INTO messages \
+                     (id, account, mailbox, uid, message_id, date_sort, subject) \
+                     VALUES (?2, 'a', ?1, ?2, ?3, ?4, 's')",
+                    rusqlite::params![mailbox, uid, message_id, date_sort],
+                )
+                .unwrap();
+            let id = uid;
+            self.rows.push(Row {
+                id,
+                mailbox,
+                ord: [date_sort, id],
+                message_id,
+            });
+            id
+        }
+
+        fn job(&self, kind: JobKind, row: &Row, ord: Option<[i64; 2]>) -> Job {
+            Job {
+                store: self.store.path().to_path_buf(),
+                account: "a".to_string(),
+                kind,
+                rows: vec![Touched {
+                    id: row.id,
+                    message_id: row.message_id.clone(),
+                    mailbox: row.mailbox.to_string(),
+                    ord,
+                    thread: None,
+                }],
+                notes: self.dir.path().join("notes.md"),
+            }
+        }
+
+        /// A free row of `mailbox` (not busy; the anchor only for a flag).
+        fn pick(&self, rng: &mut Rng, mailbox: &str, flag: bool) -> Option<usize> {
+            let free: Vec<usize> = (0..self.rows.len())
+                .filter(|&i| {
+                    let row = &self.rows[i];
+                    row.mailbox == mailbox
+                        && !self.busy.contains(&row.id)
+                        && (flag || row.id != self.anchor)
+                })
+                .collect();
+            (!free.is_empty()).then(|| free[rng.below(free.len())])
+        }
+
+        fn count(&self, mailbox: &str) -> usize {
+            self.rows
+                .iter()
+                .filter(|row| row.mailbox == mailbox)
+                .count()
+        }
+
+        /// Commit one random write, as an action, a sync or an ingest does:
+        /// its job, or `None` when no row could take it.
+        fn commit(&mut self, rng: &mut Rng) -> Option<(Job, &'static str)> {
+            let conn = self.store.conn();
+            let (job, what) = match rng.below(5) {
+                0 if self.count("inbox") < 60 => {
+                    let date = rng.below(1000) as i64;
+                    self.insert("inbox", date);
+                    let row = self.rows.last().unwrap();
+                    (self.job(JobKind::Insert, row, None), "insert")
+                }
+                1 => {
+                    let mailbox = if rng.below(4) == 0 {
+                        "archive"
+                    } else {
+                        "inbox"
+                    };
+                    let i = self.pick(rng, mailbox, false)?;
+                    let row = self.rows.remove(i);
+                    conn.execute("DELETE FROM messages WHERE id = ?1", [row.id])
+                        .unwrap();
+                    (self.job(JobKind::Delete, &row, Some(row.ord)), "delete")
+                }
+                2 | 3 => {
+                    let (from, to) = if rng.below(2) == 0 {
+                        ("inbox", "archive")
+                    } else {
+                        ("archive", "inbox")
+                    };
+                    let i = self.pick(rng, from, false)?;
+                    conn.execute(
+                        "UPDATE messages SET mailbox = ?1 WHERE id = ?2",
+                        rusqlite::params![to, self.rows[i].id],
+                    )
+                    .unwrap();
+                    let kind = JobKind::Move {
+                        destination: to.to_string(),
+                    };
+                    let job = self.job(kind, &self.rows[i], Some(self.rows[i].ord));
+                    self.rows[i].mailbox = to;
+                    (job, if to == "inbox" { "move in" } else { "move out" })
+                }
+                _ => {
+                    let i = self.pick(rng, "inbox", true)?;
+                    conn.execute(
+                        "UPDATE messages SET flags = CASE WHEN flags LIKE '%Flagged%' \
+                         THEN '' ELSE '\\Flagged' END WHERE id = ?1",
+                        [self.rows[i].id],
+                    )
+                    .unwrap();
+                    (self.job(JobKind::Update, &self.rows[i], None), "flag")
+                }
+            };
+            self.busy.push(job.rows[0].id);
+            Some((job, what))
+        }
+
+        /// Let the publisher publish every job handed over, then hold it again.
+        fn publish(&mut self) {
+            drop(self.hold.take());
+            list_patch::flush(&self.state, "a");
+            self.hold = Some(self.state.list_patches().hold("a"));
+            self.busy = self
+                .changes
+                .iter()
+                .filter_map(|change| change.job.as_ref().map(|job| job.rows[0].id))
+                .collect();
+        }
+
+        /// Move the published patches onto the wire.
+        fn pull(&mut self) {
+            for (revision, event) in self.queue.drain_all() {
+                if let Event::Patch { payload } = event {
+                    let patch = serde_json::from_value(payload).unwrap();
+                    self.wire.push_back((revision.get(), patch));
+                }
+            }
+        }
+
+        /// The window a client reads, at `as_of` and `mark`.
+        fn read(&self, as_of: u64, mark: &list_patch::Mark) -> MessageListWindow {
+            let read = WindowRead {
+                name: "a".to_string(),
+                mailbox: "inbox".to_string(),
+                anchor: Anchor::Row {
+                    id: self.anchor,
+                    fallback: None,
+                },
+                before: 0,
+                after: 200,
+                path: self.store.path().to_path_buf(),
+                notes: self.dir.path().join("notes.md"),
+                filter: None,
+            };
+            serde_json::from_value(read.run(as_of, mark).unwrap()).unwrap()
+        }
+    }
+
+    /// D3g: a client that follows the window rule (drop a patch at or below
+    /// `as_of`, apply a later one, read again at a `reset` and at the first
+    /// patch of the mailbox above an `unsettled` answer's `as_of`) ends equal
+    /// to a fresh read, through 1,000 rounds of random interleavings of
+    /// window reads with changes begun, committed, handed to the publisher,
+    /// abandoned and published, up to three in flight at once.
+    #[test]
+    fn list_window_a_client_following_the_rule_ends_on_a_fresh_read() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut world = World::new();
+        let mut unsettled_reads = 0;
+        for round in 0..1000 {
+            let mut client = Client {
+                wants: true,
+                ..Client::default()
+            };
+            let mut trace: Vec<String> = Vec::new();
+            for _ in 0..24 {
+                match rng.below(8) {
+                    0 if world.changes.len() < 3 => {
+                        let token = list_patch::begin(&world.state, "a");
+                        world.changes.push(Change { token, job: None });
+                        trace.push("begin".into());
+                    }
+                    1 => {
+                        let open: Vec<usize> = (0..world.changes.len())
+                            .filter(|&i| world.changes[i].job.is_none())
+                            .collect();
+                        if !open.is_empty() {
+                            let i = open[rng.below(open.len())];
+                            if let Some((job, what)) = world.commit(&mut rng) {
+                                trace.push(format!("commit {what} {}", job.rows[0].id));
+                                world.changes[i].job = Some(job);
+                            }
+                        }
+                    }
+                    2 => {
+                        let done: Vec<usize> = (0..world.changes.len())
+                            .filter(|&i| world.changes[i].job.is_some())
+                            .collect();
+                        if !done.is_empty() {
+                            let change = world.changes.remove(done[rng.below(done.len())]);
+                            list_patch::enqueue(&world.state, change.job.unwrap(), change.token);
+                            trace.push("enqueue".into());
+                        }
+                    }
+                    3 => {
+                        if let Some(i) = world.changes.iter().position(|c| c.job.is_none()) {
+                            world.changes.remove(i);
+                            trace.push("abandon".into());
+                        }
+                    }
+                    4 => {
+                        world.publish();
+                        trace.push("publish".into());
+                    }
+                    5 if client.wants && client.reading.is_none() => {
+                        client.reading = Some(marked(&world.state, "a"));
+                        client.wants = false;
+                        trace.push("mark".into());
+                    }
+                    6 => {
+                        if let Some((mark, as_of)) = client.reading.take() {
+                            let answer = world.read(as_of, &mark);
+                            unsettled_reads += usize::from(answer.unsettled);
+                            trace.push(format!(
+                                "read as_of {as_of} position {} total {}{}",
+                                answer.position,
+                                answer.total,
+                                if answer.unsettled { " unsettled" } else { "" }
+                            ));
+                            client.answered(answer);
+                        }
+                    }
+                    _ => {
+                        world.pull();
+                        if let Some((revision, patch)) = world.wire.pop_front() {
+                            trace.push(format!("hear {revision} {}", patch.mailbox));
+                            client.hear(revision, patch);
+                        }
+                    }
+                }
+            }
+            // Every change ends: the open ones are abandoned, the committed
+            // ones handed over, and all of them published and heard.
+            for change in std::mem::take(&mut world.changes) {
+                if let Some(job) = change.job {
+                    list_patch::enqueue(&world.state, job, change.token);
+                }
+            }
+            drop(world.hold.take());
+            list_patch::flush(&world.state, "a");
+            loop {
+                world.pull();
+                if let Some((revision, patch)) = world.wire.pop_front() {
+                    client.hear(revision, patch);
+                } else if client.wants {
+                    client.reading = Some(marked(&world.state, "a"));
+                    client.wants = false;
+                } else if let Some((mark, as_of)) = client.reading.take() {
+                    client.answered(world.read(as_of, &mark));
+                } else {
+                    break;
+                }
+            }
+            let (mark, as_of) = marked(&world.state, "a");
+            let fresh = world.read(as_of, &mark);
+            assert!(!fresh.unsettled, "round {round}: nothing is in flight");
+            let held = client.held.as_ref().expect("the client holds a window");
+            let ids: Vec<i64> = held.rows.iter().map(|row| row.1).collect();
+            let fresh_ids: Vec<i64> = fresh.rows.iter().map(|row| row.id).collect();
+            assert_eq!(
+                (ids, held.position, held.total),
+                (fresh_ids, fresh.position as i64, fresh.total),
+                "round {round}: the client against a fresh read after {trace:#?}"
+            );
+            world.busy.clear();
+            world.hold = Some(world.state.list_patches().hold("a"));
+        }
+        // The rounds reach the case the marker is for.
+        assert!(unsettled_reads > 50, "{unsettled_reads} unsettled reads");
+    }
 }
