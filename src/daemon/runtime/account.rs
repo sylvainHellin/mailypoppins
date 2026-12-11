@@ -2665,6 +2665,61 @@ mod tests {
         );
     }
 
+    /// D3e: the listed rows a tick's pass recorded travel in the runner's
+    /// outcome, for its commit to publish, and a tick that joined it carries
+    /// none, so the one pass is published once.
+    #[tokio::test]
+    async fn a_tick_carries_its_listed_rows_and_a_joiner_carries_none() {
+        use crate::sync::{Listed, ListedChange};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let report = TickReport::default();
+        let mut hooks = held_hooks(&seen, &entered, &release);
+        let held = Arc::clone(&hooks.body);
+        hooks.body = {
+            let report = report.clone();
+            Arc::new(move |ctx: TickContext| {
+                report.observations.push_listed(Listed {
+                    id: 7,
+                    message_id: "<seven@x>".to_string(),
+                    mailbox: "inbox".to_string(),
+                    change: ListedChange::Inserted,
+                });
+                held(ctx)
+            })
+        };
+        let runtime = Arc::new(
+            AccountRuntime::start_at_with_hooks(dir.path(), config("alpha", 0), 1, hooks)
+                .expect("a free lock")
+                .with_report(report),
+        );
+
+        let full = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.tick(TickKind::Full).await }
+        });
+        entered.notified().await;
+        let joiner = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.tick(TickKind::Quick).await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        release.notify_one();
+        let full = full.await.expect("the full tick");
+        assert!(!full.joined);
+        let ids: Vec<i64> = full.listed.rows.iter().map(|listed| listed.id).collect();
+        assert_eq!(ids, vec![7], "the runner carries its pass's rows");
+        let joined = joiner.await.expect("a joiner");
+        assert!(joined.joined, "{joined:?}");
+        assert!(
+            joined.listed.is_empty(),
+            "a joiner carries none: {:?}",
+            joined.listed
+        );
+    }
+
     /// A full request cancelled while it waits behind a quick tick ends
     /// stopped at once, having run nothing, and leaves the quick tick it only
     /// waited behind to run to its end: that tick is not the sync the cancel

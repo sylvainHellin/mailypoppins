@@ -232,7 +232,22 @@ mod tests {
         publish_moved(&canonical, "alice", "junk", &[gone]);
         flush(&canonical, "alice");
 
-        let patches: Vec<(String, u64, Vec<&'static str>)> = queue
+        assert_eq!(
+            moves_of(&mut queue, id),
+            vec![
+                ("inbox".to_string(), 0, vec!["remove"]),
+                ("junk".to_string(), 1, vec!["insert"]),
+            ]
+        );
+    }
+
+    /// Every `list.patch` the queue holds as `(mailbox, total, ops)`, each op
+    /// a `remove` or an `insert` of row `id`.
+    fn moves_of(
+        queue: &mut crate::daemon::state::EventQueue,
+        id: i64,
+    ) -> Vec<(String, u64, Vec<&'static str>)> {
+        queue
             .drain_all()
             .into_iter()
             .filter_map(|(_, event)| match event {
@@ -253,12 +268,164 @@ mod tests {
                     .collect();
                 (patch.mailbox, patch.total, ops)
             })
-            .collect();
+            .collect()
+    }
+
+    /// Account `alpha`, whose Inbox the runner judges.
+    fn alpha() -> AccountConfig {
+        AccountConfig {
+            name: "alpha".to_string(),
+            mailboxes: crate::config::MailboxesConfig {
+                inbox: Some(crate::config::MailboxMapping {
+                    server: "INBOX".to_string(),
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// `alpha`'s store in the test's data root, its last folder listing an
+    /// Inbox and a folder the server marks `\\Junk`.
+    fn alpha_store() -> crate::store::Store {
+        use crate::catalogue::ListedFolder;
+        std::fs::create_dir_all(crate::config::account_dir("alpha")).unwrap();
+        let store = crate::store::Store::open(crate::config::store_path("alpha")).unwrap();
+        let listed = [
+            ListedFolder::named("INBOX").with_attributes(&["\\Inbox"]),
+            ListedFolder::named("Junk").with_attributes(&["\\Junk"]),
+        ];
+        crate::catalogue::listing::replace(&store, "alpha", &listed).unwrap();
+        store
+    }
+
+    /// Ingest a message from `from` into `alpha`'s Inbox at `uid`: its row id.
+    fn ingest(store: &crate::store::Store, uid: i64, from: &str) -> i64 {
+        let message_id = format!("<m{uid}@x>");
+        let raw = format!(
+            "From: {from}\r\nTo: alpha@example.com\r\nSubject: s{uid}\r\nMessage-ID: {message_id}\r\nDate: Wed, 30 Sep 2026 10:00:00 +0200\r\n\r\nbody\r\n"
+        );
+        let email = crate::parse::parse_rfc822_to_fetched_email(raw.as_bytes()).unwrap();
+        crate::ingest::ingest_message(
+            store,
+            &crate::store::BlobStore::new(crate::config::blobs_dir("alpha")),
+            &crate::ingest::IngestInput {
+                account: "alpha",
+                mailbox: "inbox",
+                uid,
+                email: &email,
+                raw: Some(raw.as_bytes()),
+            },
+        )
+        .unwrap();
+        store
+            .conn()
+            .query_row(
+                "SELECT id FROM messages WHERE message_id = ?1",
+                [&message_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    /// A runtime whose every thread, the blocking ones the scan and the move
+    /// hop to included, reads the test's data root.
+    fn in_data_root() -> tokio::runtime::Runtime {
+        let root = crate::config::mailypoppins_data_dir();
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .on_thread_start(move || {
+                std::mem::forget(crate::config::test_env::DataDirOverride::set(&root));
+            })
+            .build()
+            .unwrap()
+    }
+
+    /// D3e: a scan that moved a blocked sender's new mail to Junk publishes
+    /// the move as a `list.patch` of each mailbox.
+    #[test]
+    fn a_scan_that_moved_mail_publishes_its_move_to_junk() {
+        use futures::FutureExt;
+        let _data = crate::config::test_env::TestDataDir::new();
+        let cfg = alpha();
+        let store = alpha_store();
+        crate::ingest::record_mailbox_cursor(
+            &store,
+            "alpha",
+            "inbox",
+            &crate::ingest::MailboxCursor {
+                uidvalidity: Some(7),
+                last_uid: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        senders::block(&senders::list_path(), "@spam.example", &mut |_| {}).unwrap();
+        let canonical = Arc::new(CanonicalState::new(InstanceId::new("test"), Vec::new()));
+        let conn = ConnectionId(1);
+        let mut queue = canonical.subscribe(conn);
+        canonical.bootstrap(conn);
+        let runtime_dir = tempfile::tempdir().unwrap();
+        let quiet: super::super::account::DrainHook =
+            Arc::new(|_ctx| async { String::new() }.boxed());
+        let hooks = super::super::account::TickHooks {
+            outbox: Arc::clone(&quiet),
+            mutations: quiet,
+            body: Arc::new(|_ctx| async { Ok(()) }.boxed()),
+        };
+
+        let id = in_data_root().block_on(async {
+            let runtime =
+                AccountRuntime::start_at_with_hooks(runtime_dir.path(), cfg.clone(), 1, hooks)
+                    .unwrap();
+            // The first scan of a synced Inbox arms the judge and moves none.
+            scan_once(&runtime, &canonical, &cfg).await;
+            let id = ingest(&store, 2, "x@spam.example");
+            scan_once(&runtime, &canonical, &cfg).await;
+            id
+        });
+        flush(&canonical, "alpha");
+
         assert_eq!(
-            patches,
+            moves_of(&mut queue, id),
             vec![
                 ("inbox".to_string(), 0, vec!["remove"]),
-                ("junk".to_string(), 1, vec!["insert"]),
+                ("Junk".to_string(), 1, vec!["insert"]),
+            ]
+        );
+    }
+
+    /// D3e: the move a `sender.block` owed an account while its store was
+    /// opening publishes its rows' move to Junk as a `list.patch` of each
+    /// mailbox, here with no runtime to ask for a drain.
+    #[test]
+    fn an_owed_move_publishes_its_move_to_junk() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let cfg = alpha();
+        let store = alpha_store();
+        let id = ingest(&store, 1, "x@spam.example");
+        let list = senders::list_path();
+        senders::block(&list, "x@spam.example", &mut |_| {}).unwrap();
+        senders::owe(&list, "alpha", "x@spam.example").unwrap();
+        let canonical = Arc::new(CanonicalState::new(InstanceId::new("test"), Vec::new()));
+        let conn = ConnectionId(1);
+        let mut queue = canonical.subscribe(conn);
+        canonical.bootstrap(conn);
+
+        in_data_root().block_on(move_owed(
+            None,
+            &canonical,
+            &cfg,
+            std::slice::from_ref(&cfg),
+        ));
+        flush(&canonical, "alpha");
+
+        assert_eq!(
+            moves_of(&mut queue, id),
+            vec![
+                ("inbox".to_string(), 0, vec!["remove"]),
+                ("Junk".to_string(), 1, vec!["insert"]),
             ]
         );
     }

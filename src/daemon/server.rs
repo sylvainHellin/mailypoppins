@@ -1497,6 +1497,105 @@ mod tests {
         assert_eq!(state.canonical.outbox_counts(account), Some((0, 1)));
     }
 
+    /// D3e: a committed tick publishes the rows its pass listed as a
+    /// `list.patch` and keeps none of them; a runner whose drains rolled back
+    /// ops publishes a `reset` of every mailbox with a total, and a joiner
+    /// carrying the same count publishes none.
+    #[test]
+    fn a_committed_tick_publishes_its_listed_rows_and_a_rolled_back_runner_a_reset() {
+        use super::super::state::events::Event;
+        use mp_protocol::listing::{ListPatch, ListPatchOp};
+        let _data = crate::config::test_env::TestDataDir::new();
+        let account = "alpha";
+        std::fs::create_dir_all(crate::config::account_dir(account)).unwrap();
+        let store = crate::store::Store::open(crate::config::store_path(account)).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO messages (account, mailbox, uid, message_id, date_sort) \
+                 VALUES ('alpha', 'inbox', 1, '<m1@x>', 1700000000)",
+                [],
+            )
+            .unwrap();
+        let id = store.conn().last_insert_rowid();
+        let state = state_with_one_account(account);
+        let conn = ConnectionId(7);
+        let mut queue = state.canonical.subscribe(conn);
+        let _ = state.canonical.bootstrap(conn);
+        let root = crate::config::mailypoppins_data_dir();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .on_thread_start(move || {
+                std::mem::forget(crate::config::test_env::DataDirOverride::set(&root));
+            })
+            .build()
+            .unwrap();
+        let outcome = |joined: bool, failed_mutations: u64, listed| TickOutcome {
+            kind: TickKind::Quick,
+            limit: crate::daemon::runtime::account::QUICK_TICK_LIMIT,
+            phases: Vec::new(),
+            joined,
+            blocked: false,
+            body_deadline: None,
+            status: String::new(),
+            error: None,
+            sync: Some(super::super::sync_outcome::from_sync_result(
+                account,
+                &crate::sync::SyncResult::default(),
+                failed_mutations,
+                None,
+            )),
+            contacts: None,
+            calendar_changed: false,
+            calendar: None,
+            stopped: false,
+            listed,
+        };
+        let mut commit = |mut outcome: TickOutcome| -> Vec<(String, u64, Vec<ListPatchOp>)> {
+            runtime.block_on(commit_outcome(&state.canonical, account, &mut outcome));
+            assert!(outcome.listed.is_empty(), "the outcome keeps no listed row");
+            super::super::list_patch::flush(&state.canonical, account);
+            queue
+                .drain_all()
+                .into_iter()
+                .filter_map(|(_, event)| match event {
+                    Event::Patch { payload } => {
+                        let patch: ListPatch = serde_json::from_value(payload).unwrap();
+                        Some((patch.mailbox, patch.total, patch.ops))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let listed = crate::sync::ListedChanges {
+            rows: vec![crate::sync::Listed {
+                id,
+                message_id: "<m1@x>".to_string(),
+                mailbox: "inbox".to_string(),
+                change: crate::sync::ListedChange::Inserted,
+            }],
+            resets: Vec::new(),
+        };
+        let inserted = commit(outcome(false, 0, listed));
+        assert_eq!(inserted.len(), 1, "one patch: {inserted:?}");
+        assert_eq!((inserted[0].0.as_str(), inserted[0].1), ("inbox", 1));
+        assert!(
+            matches!(&inserted[0].2[..], [ListPatchOp::Insert { row }] if row.id == id),
+            "{inserted:?}"
+        );
+
+        let rolled_back = commit(outcome(false, 1, Default::default()));
+        assert_eq!(
+            rolled_back,
+            vec![("inbox".to_string(), 1, vec![ListPatchOp::Reset])]
+        );
+
+        let joined = commit(outcome(true, 1, Default::default()));
+        assert!(joined.is_empty(), "a joiner publishes none: {joined:?}");
+    }
+
     /// Two refreshes either side of a status flip publish the two statuses in
     /// the order they were evaluated. Sequential rather than raced: the
     /// runtime table cannot be made to flip mid-evaluation from a test, so this
