@@ -1244,17 +1244,20 @@ organizer, so it is refused with --no-send-response, as a --comment is, and
 an invitation mail's event (imip:<row_id>) takes none: mp builds no
 iCalendar COUNTER.
 
-EVENT may also be the received invitation mail itself, by its selector
-(mp://<account>/<mailbox>/<message-id>, or its message-id with --mailbox):
-the answer then goes to the event the mail carries, through the server when
+EVENT may also be the received invitation mail itself, by any received
+selector: mp://<account>/<mailbox>/<message-id>, <mailbox>/<message-id>,
+or the bare <message-id> (with --mailbox to name its mailbox). A word with
+an @ is read as a message-id, since an event id never has one; the answer
+then goes to the event the mail carries, through the server when
 the account's server calendar holds it, else by iMIP reply.
 
 Examples:
   mp event respond AAMkADev1 tentative --propose 2026-11-18T15:00 -A evoqs
   mp event respond mp://perso/inbox/abc@example.com accept")]
     Respond {
-        /// The event id: a server id, imip:<row_id> for an invitation mail's
-        /// event, or the invitation mail's selector mp://<account>/<mailbox>/<message-id>
+        /// The event id (a server id, imip:<row_id> for an invitation mail's
+        /// event), or the invitation mail's selector: mp://<account>/<mailbox>/<message-id>,
+        /// <mailbox>/<message-id> or <message-id>
         #[arg(value_name = "EVENT")]
         event: String,
         /// Mailbox to resolve an invitation mail's selector in; EVENT is then
@@ -5599,6 +5602,21 @@ async fn routed_hooks_replay(
     Ok(())
 }
 
+/// Whether `mp event respond`'s EVENT names the received invitation mail
+/// rather than an event: any received selector form `mp invite` took
+/// (`mp://<account>/<mailbox>/<message-id>`, `<mailbox>/<message-id>`, the
+/// bare `<message-id>`), a key with `--mailbox`, or a path, which the
+/// selector parser then refuses by name. A Message-ID always carries an `@`
+/// and an event id never does (`imip:<row_id>`, a Graph or Google id), which
+/// is what tells the shorter forms apart; a `/` alone does not, since a
+/// Graph id may hold one.
+fn respond_names_mail(event: &str, mailbox: Option<&str>) -> bool {
+    mailbox.is_some()
+        || event.starts_with(mailypoppins::selector::SCHEME)
+        || event.contains('@')
+        || mailypoppins::selector::looks_like_path(event)
+}
+
 /// The invitation mail `mp event respond` answers when its EVENT is a
 /// received selector rather than an event id.
 struct InvitationMail<'a> {
@@ -7712,8 +7730,8 @@ fn invocation(matches: &clap::ArgMatches) -> (Option<&str>, Option<&str>) {
 /// when it follows the subcommand: clap checks a subcommand's conflicts against
 /// its own matches, and a global flag written before the subcommand is
 /// propagated into them after that check. This is the same refusal for the
-/// other spelling, so `mp -A work send-approved --all-accounts` cannot send
-/// every account's drafts.
+/// other spelling, so `mp -A work draft send-approved --all-accounts` cannot
+/// send every account's drafts.
 fn refuse_all_accounts_with_selector(cli: &Cli) -> std::result::Result<(), clap::Error> {
     let all_accounts = match &cli.command {
         Some(Commands::Draft {
@@ -7843,43 +7861,13 @@ where
     S: AsRef<std::ffi::OsStr>,
 {
     let cmd = <Cli as clap::CommandFactory>::command();
-    let takes_value = |arg: &clap::Arg| !arg.is_positional() && arg.get_action().takes_values();
-    let long_takes_value = |name: &str| {
-        cmd.get_arguments()
-            .any(|arg| takes_value(arg) && arg.get_long() == Some(name))
-    };
-    let short_takes_value = |short: char| {
-        cmd.get_arguments()
-            .any(|arg| takes_value(arg) && arg.get_short() == Some(short))
-    };
-    let mut words = args.into_iter().skip(1);
-    let command = loop {
-        let word = words.next()?;
-        let word = word.as_ref().to_string_lossy().into_owned();
-        if word == "--" {
-            return None;
-        }
-        if let Some(long) = word.strip_prefix("--") {
-            if !long.contains('=') && long_takes_value(long) {
-                words.next();
-            }
-            continue;
-        }
-        if let Some(shorts) = word.strip_prefix('-').filter(|s| !s.is_empty()) {
-            // `-A work` takes the next word; `-Awork` carries its value.
-            let mut chars = shorts.chars();
-            if let (Some(short), None) = (chars.next(), chars.next()) {
-                if short_takes_value(short) {
-                    words.next();
-                }
-            }
-            continue;
-        }
-        break word;
-    };
-    let rest: Vec<String> = words
-        .map(|word| word.as_ref().to_string_lossy().into_owned())
-        .collect();
+    let mut words = args
+        .into_iter()
+        .skip(1)
+        .map(|word| word.as_ref().to_string_lossy().into_owned());
+    // Nothing after `--` is a command.
+    let command = first_word(&mut words, &[&cmd]).filter(|word| word != "--")?;
+    let rest: Vec<String> = words.collect();
     // `--invite` on either spelling of the send was an invitation, which
     // `mp event create` sends now (PERSO-437).
     let invite = rest
@@ -7901,14 +7889,20 @@ where
         .iter()
         .find(|(old, _)| *old == command.as_str())?;
     // `block` is an old command and a new noun: `mp block add` is today's,
-    // `mp block add someone@example.com` yesterday's. The word after it decides,
-    // and an option or nothing at all is left to clap.
+    // `mp block someone@example.com` yesterday's. The first word after it
+    // that is not an option decides, the options of the noun's verbs (the old
+    // command's) and the global ones skipped; nothing at all is left to clap.
     if let Some(noun) = cmd.find_subcommand(old) {
-        let next = rest.first().map(String::as_str);
+        let mut options: Vec<&clap::Command> = vec![&cmd, noun];
+        options.extend(noun.get_subcommands());
+        let mut after = rest.iter().cloned();
+        let next = match first_word(&mut after, &options) {
+            Some(word) if word == "--" => after.next(),
+            next => next,
+        };
         match next {
             None => return None,
-            Some(word) if word.starts_with('-') => return None,
-            Some(word) if noun.find_subcommand(word).is_some() || word == "help" => return None,
+            Some(word) if noun.find_subcommand(&word).is_some() || word == "help" => return None,
             Some(_) => {}
         }
     }
@@ -7916,6 +7910,52 @@ where
         clap::error::ErrorKind::InvalidSubcommand,
         format!("`mp {old}` was renamed in 0.14: use {new}. `mp --help` lists the commands."),
     ))
+}
+
+/// The first word of `words` that is neither an option nor the value of one,
+/// or `--` itself, for [`renamed_command`]. An option takes the next word as
+/// its value when one of `commands` defines it as taking one (`-A work`); its
+/// `--opt=value` and `-Avalue` forms carry theirs.
+fn first_word(
+    words: &mut impl Iterator<Item = String>,
+    commands: &[&clap::Command],
+) -> Option<String> {
+    let takes_value = |arg: &clap::Arg| !arg.is_positional() && arg.get_action().takes_values();
+    let long_takes_value = |name: &str| {
+        commands
+            .iter()
+            .flat_map(|cmd| cmd.get_arguments())
+            .any(|arg| takes_value(arg) && arg.get_long() == Some(name))
+    };
+    let short_takes_value = |short: char| {
+        commands
+            .iter()
+            .flat_map(|cmd| cmd.get_arguments())
+            .any(|arg| takes_value(arg) && arg.get_short() == Some(short))
+    };
+    loop {
+        let word = words.next()?;
+        if word == "--" {
+            return Some(word);
+        }
+        if let Some(long) = word.strip_prefix("--") {
+            if !long.contains('=') && long_takes_value(long) {
+                words.next();
+            }
+            continue;
+        }
+        if let Some(shorts) = word.strip_prefix('-').filter(|s| !s.is_empty()) {
+            // `-A work` takes the next word; `-Awork` carries its value.
+            let mut chars = shorts.chars();
+            if let (Some(short), None) = (chars.next(), chars.next()) {
+                if short_takes_value(short) {
+                    words.next();
+                }
+            }
+            continue;
+        }
+        return Some(word);
+    }
 }
 
 /// The clap command of `mp`, its top-level help grouped by [`COMMAND_GROUPS`].
@@ -9154,10 +9194,7 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
                     propose,
                     json,
                 },
-        }) if mailbox.is_some()
-            || event.starts_with(mailypoppins::selector::SCHEME)
-            || mailypoppins::selector::looks_like_path(&event) =>
-        {
+        }) if respond_names_mail(&event, mailbox.as_deref()) => {
             let account_config = account_for_selector(&event, &account_config, &global_config)?;
             let invite = InvitationMail {
                 selector: &event,
@@ -10949,8 +10986,29 @@ mod tests {
                 "{args:?} is no old command"
             );
         }
-        // The old `mp block <address>` is still caught past the noun.
-        assert!(super::renamed_command(["mp", "block", "spam@example.com"]).is_some());
+        // The old `mp block <address>` is still caught past the noun, also
+        // behind options, which are skipped as for the command word.
+        for args in [
+            &["mp", "block", "spam@example.com"][..],
+            &["mp", "block", "-A", "work", "spam@example.com"][..],
+            &["mp", "block", "--account=work", "spam@example.com"][..],
+            &["mp", "block", "--keep-existing", "spam@example.com"][..],
+            &["mp", "block", "--json", "-A", "work", "spam@example.com"][..],
+            &["mp", "block", "--", "spam@example.com"][..],
+        ] {
+            let text = super::renamed_command(args)
+                .unwrap_or_else(|| panic!("{args:?} must be refused"))
+                .to_string();
+            assert!(text.contains("use `mp block add`"), "{text}");
+        }
+        // Today's verbs behind the same options run as typed.
+        for args in [
+            &["mp", "block", "-A", "work", "list"][..],
+            &["mp", "block", "--profile", "dev", "add", "spam@example.com"][..],
+            &["mp", "block", "-A", "work"][..],
+        ] {
+            assert!(super::renamed_command(args).is_none(), "{args:?} runs");
+        }
         // No old name is a command of today but `block`, which the word after
         // it tells apart.
         let cmd = super::cli_command();
@@ -10959,6 +11017,45 @@ mod tests {
                 *old == "block" || cmd.find_subcommand(old).is_none(),
                 "`mp {old}` is both refused and a command"
             );
+        }
+    }
+
+    /// Every `mp ...` command the notes hand-off prompt tells the agent to
+    /// run is one of today's: none is an old name, and each parses, a
+    /// selector left out where the prompt names the command alone aside. The
+    /// prompt is read from its snapshot, which `the_batch_prompt` in
+    /// `src/daemon/notes.rs` pins to what the daemon renders.
+    #[test]
+    fn the_notes_prompt_names_only_commands_that_run() {
+        let prompt = include_str!(
+            "daemon/snapshots/mailypoppins__daemon__notes__tests__the_batch_prompt.snap"
+        );
+        let commands: Vec<&str> = prompt
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|quoted| quoted.starts_with("mp "))
+            .collect();
+        assert!(commands.len() >= 6, "{commands:?}");
+        for command in commands {
+            let line = command
+                .replace("<selector>", "mp://tum/inbox/question@example.com")
+                .replace("<id>", "e5a7712c")
+                .replace("<name>", "follow-up")
+                .replace("<address>", "ada@example.com")
+                .replace("\"...\"", "text");
+            let args: Vec<&str> = line.split_whitespace().collect();
+            assert!(
+                super::renamed_command(&args).is_none(),
+                "`{command}` is an old name"
+            );
+            if let Err(error) = super::cli_command().try_get_matches_from(&args) {
+                assert_eq!(
+                    error.kind(),
+                    clap::error::ErrorKind::MissingRequiredArgument,
+                    "`{command}` does not parse: {error}"
+                );
+            }
         }
     }
 
@@ -11004,6 +11101,33 @@ mod tests {
             ]),
             ("inv@example.com".to_string(), Some("INBOX".to_string()))
         );
+        // Every received selector form `mp invite` took answers the mail;
+        // an event id, Graph's with a `/` included, answers the event.
+        for (event, mailbox) in [
+            ("mp://tum/inbox/inv@example.com", None),
+            ("inbox/inv@example.com", None),
+            ("inbox/inv@example.com/42", None),
+            ("inv@example.com", None),
+            ("<inv@example.com>", None),
+            ("inv", Some("inbox")),
+            ("./invite.eml", None),
+        ] {
+            assert!(
+                super::respond_names_mail(event, mailbox),
+                "{event} {mailbox:?} names the invitation mail"
+            );
+        }
+        for event in [
+            "imip:42",
+            "AAMkAGI2TG93AAA=",
+            "AAMkAGI2/TG93+AAA=",
+            "7h2kq0ffbs1p0cdq9r8m4e3o5k",
+        ] {
+            assert!(
+                !super::respond_names_mail(event, None),
+                "{event} names an event"
+            );
+        }
     }
 
     /// `mp calendar view` takes `-A` more than once, before or after the

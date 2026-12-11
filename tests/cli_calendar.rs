@@ -956,6 +956,44 @@ fn mp_invite_still_answers_an_imip_invitation() {
     );
 }
 
+/// `mp event respond` takes the invitation mail by every received selector
+/// form `mp invite` took, not only the full one: `<mailbox>/<message-id>`
+/// and the bare `<message-id>` answer the same mail (PERSO-436).
+#[test]
+fn event_respond_takes_the_short_selector_forms_of_an_invitation_mail() {
+    let slice = Slice::start();
+    for (selector, answer, said) in [
+        ("inbox/loc-day@example.com", "accept", "Accepted"),
+        ("loc-day@example.com", "decline", "Declined"),
+    ] {
+        let replied = slice.ok(&["-A", IMIP, "event", "respond", selector, answer]);
+        assert_eq!(
+            replied.trim(),
+            format!("\u{2713} {said}: LOC Day planning \u{2014} replied to chair@tum.de"),
+            "{selector}"
+        );
+    }
+    let submitted = slice
+        .wire
+        .submissions()
+        .into_iter()
+        .filter(|(_, address, acknowledged)| address == "chair@tum.de" && *acknowledged)
+        .count();
+    assert_eq!(submitted, 2, "each form reached the organizer");
+
+    // A message-id the store does not hold is a mail selector all the same,
+    // and fails as one rather than as an unknown event.
+    let missing = slice.err(&[
+        "-A",
+        IMIP,
+        "event",
+        "respond",
+        "nobody@example.com",
+        "accept",
+    ]);
+    assert!(missing.contains("no match for"), "{missing}");
+}
+
 /// An iMIP reply the organizer's server refused is a failure on both paths:
 /// `--json` still prints the object, `"delivered": false`, and exits 1 with
 /// the same error on stderr (PERSO-200).

@@ -400,10 +400,12 @@ fn todays_names_in(
 }
 
 /// Whether `mp event respond`'s arguments name an invitation mail (a
-/// selector, or a key beside `--mailbox`) rather than an event.
+/// selector, a Message-ID with its `@`, or a key beside `--mailbox`) rather
+/// than an event, as `respond_names_mail` in `src/main.rs` decides.
 fn respond_names_mail(tail: &[String]) -> bool {
     tail.len() >= 2
         && (tail[0].starts_with("mp://")
+            || tail[0].contains('@')
             || tail
                 .iter()
                 .any(|arg| arg == "--mailbox" || arg.starts_with("--mailbox=")))
