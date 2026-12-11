@@ -817,12 +817,8 @@ pub(crate) fn conversation_rows_of(
     conversations
         .iter()
         .map(|conversation| {
-            let wire = serde_json::to_value(WireConversation::new(
-                account,
-                conversation,
-                &twins,
-                marks,
-            ))?;
+            let wire =
+                serde_json::to_value(WireConversation::new(account, conversation, &twins, marks))?;
             Ok(serde_json::from_value(wire)?)
         })
         .collect()
@@ -998,8 +994,7 @@ impl<'a> WireConversation<'a> {
             note: marks
                 .of_conversation(account, conversation.message_ids.iter().map(String::as_str)),
             ord: {
-                let (date, id) =
-                    crate::store::window::key_of(conversation.date_sort, latest.id);
+                let (date, id) = crate::store::window::key_of(conversation.date_sort, latest.id);
                 [date, id]
             },
             participants: &conversation.participants,
@@ -4716,7 +4711,8 @@ mod tests {
 
         /// A settled archive announces the row's removal from the Inbox and
         /// the archive listing's invalidate once the server took it, then the
-        /// `list.patch` pair that moves the row (D3b), and a refused one,
+        /// `list.patch` pair that moves the row (D3b) and the
+        /// `conversation.patch` pair that moves its conversation, and a refused one,
         /// whose rollback put the row back, announces nothing (PERSO-286).
         #[tokio::test]
         async fn a_settled_move_announces_the_row_only_once_it_landed() {
@@ -4744,11 +4740,35 @@ mod tests {
                 .unwrap();
             // The patches come from the account's publisher, after the call.
             crate::daemon::list_patch::flush(&daemon.canonical, "alice");
-            let published: Vec<Event> = events
+            let (conversations, published): (Vec<Event>, Vec<Event>) = events
                 .drain_lifecycle()
                 .into_iter()
                 .map(|(_, event)| event)
+                .partition(|event| matches!(event, Event::ConversationPatch { .. }));
+            let conversations: Vec<Value> = conversations
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::ConversationPatch { payload } => Some(payload),
+                    _ => None,
+                })
                 .collect();
+            let [inbox, archive] = conversations.as_slice() else {
+                panic!("one conversation patch per mailbox: {conversations:?}");
+            };
+            assert_eq!(
+                *inbox,
+                json!({"account": "alice", "mailbox": "inbox",
+                       "ops": [{"op": "remove", "thread_id": "<inbox-1@example.com>"}]})
+            );
+            assert_eq!(
+                (&archive["mailbox"], &archive["ops"][0]["op"]),
+                (&json!("archive"), &json!("set"))
+            );
+            let row = &archive["ops"][0]["rows"][0];
+            assert_eq!(
+                (&row["member_ids"], &row["mailboxes"], &row["unread"]),
+                (&json!([1]), &json!(["archive"]), &json!(1))
+            );
             assert_eq!(
                 published,
                 [

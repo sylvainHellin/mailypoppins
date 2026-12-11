@@ -1044,7 +1044,7 @@ fn ingest_in_tx(
                 from: message_id.to_string(),
             });
         }
-        gather_into_thread(
+        rethreaded.extend(gather_into_thread(
             tx,
             input.account,
             row_id,
@@ -1052,8 +1052,7 @@ fn ingest_in_tx(
             in_reply_to.as_deref(),
             &thread_id,
             source,
-            &mut rethreaded,
-        )?;
+        )?);
     }
 
     // 4. Remove the previous FTS entry. A contentless-delete index undoes an
@@ -1250,6 +1249,8 @@ enum ThreadSource {
 /// the planner prefers `messages_in_reply_to (account, …)` to
 /// `messages_message_id` and walks every row of the account, once per
 /// message (see [`REBINDABLE_ROW_SQL`]).
+///
+/// Returns the rows it moved, each with the conversation it left.
 fn gather_into_thread(
     tx: &Connection,
     account: &str,
@@ -1258,8 +1259,8 @@ fn gather_into_thread(
     in_reply_to: Option<&str>,
     thread: &str,
     source: ThreadSource,
-    rethreaded: &mut Vec<Rethreaded>,
-) -> Result<()> {
+) -> Result<Vec<Rethreaded>> {
+    let mut rethreaded = Vec::new();
     let (copies, reused): (i64, bool) = tx
         .prepare_cached(COPIES_SQL)?
         .query_row(
@@ -1294,7 +1295,7 @@ fn gather_into_thread(
             .context("moving a message's earlier copies into its thread")?;
     }
     if reused || !(follows_headers || copies == 0) {
-        return Ok(());
+        return Ok(rethreaded);
     }
     let mut parents = vec![message_id.to_string()];
     while let Some(parent) = parents.pop() {
@@ -1320,7 +1321,7 @@ fn gather_into_thread(
             rethreaded.push(reply);
         }
     }
-    Ok(())
+    Ok(rethreaded)
 }
 
 /// A row of `SELECT id, message_id, mailbox, thread_id`, about to leave its

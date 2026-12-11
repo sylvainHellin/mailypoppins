@@ -1696,10 +1696,8 @@ mod tests {
                 .clone(),
         )
         .unwrap();
-        let [
-            ConversationPatchOp::Set { thread_id, rows },
-            ConversationPatchOp::Remove { thread_id: removed },
-        ] = patch.ops.as_slice()
+        let [ConversationPatchOp::Set { thread_id, rows }, ConversationPatchOp::Remove { thread_id: removed }] =
+            patch.ops.as_slice()
         else {
             panic!("a set then a remove, got {:?}", patch.ops);
         };

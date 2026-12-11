@@ -69,7 +69,15 @@ fn store_of(root: &Path) -> Store {
 }
 
 /// Ingest `<id>` into `mailbox`, a reply to `<parent>` when one is named.
-fn ingest(root: &Path, mailbox: &str, uid: i64, id: &str, parent: Option<&str>, from: &str, day: u32) {
+fn ingest(
+    root: &Path,
+    mailbox: &str,
+    uid: i64,
+    id: &str,
+    parent: Option<&str>,
+    from: &str,
+    day: u32,
+) {
     let dir = root.join("accounts").join(A);
     let store = store_of(root);
     let blobs = BlobStore::new(dir.join("blobs"));
@@ -130,7 +138,15 @@ fn seed(root: &Path) {
     ingest(root, "inbox", 17, "t2s@x", Some("t2a@x"), spam, 24);
     // Conversations of one.
     for i in 0..4 {
-        ingest(root, "inbox", 20 + i, &format!("s{i}@x"), None, ok, 30 + i as u32);
+        ingest(
+            root,
+            "inbox",
+            20 + i,
+            &format!("s{i}@x"),
+            None,
+            ok,
+            30 + i as u32,
+        );
     }
     ingest(root, "inbox", 30, "sp0@x", None, spam, 5);
     ingest(root, "Later", 31, "l0@x", None, ok, 8);
@@ -296,9 +312,9 @@ impl Client {
         assert_eq!(patch.account, A);
         let barrier = patch.mailbox == "archive"
             && patch.ops.iter().any(|op| match op {
-                ConversationPatchOp::Set { rows, .. } => rows
-                    .iter()
-                    .any(|r| r.latest.id == self.sentinel && r.latest.flags.seen == self.sentinel_read),
+                ConversationPatchOp::Set { rows, .. } => rows.iter().any(|r| {
+                    r.latest.id == self.sentinel && r.latest.flags.seen == self.sentinel_read
+                }),
                 _ => false,
             });
         let held = self
@@ -345,9 +361,7 @@ impl Client {
             let fresh = conversations(conn, mb).await;
             let held = &self.held[mb];
             let keys = |rows: &[ConversationRow]| {
-                rows.iter()
-                    .map(|r| r.thread_id.clone())
-                    .collect::<Vec<_>>()
+                rows.iter().map(|r| r.thread_id.clone()).collect::<Vec<_>>()
             };
             if keys(held) != keys(&fresh) {
                 out.push(format!(
@@ -383,17 +397,42 @@ async fn conversation_patch_replay_equals_a_fresh_listing() {
     // (method, Message-ID, its mailbox, extra params)
     let steps: Vec<(&str, &str, &str, Value)> = vec![
         ("message.set_read", "t1c@x", "inbox", json!({"read": true})),
-        ("message.set_flag", "t1a@x", "Later", json!({"flagged": true})),
+        (
+            "message.set_flag",
+            "t1a@x",
+            "Later",
+            json!({"flagged": true}),
+        ),
         ("message.set_read", "t1r@x", "inbox", json!({"read": true})),
         // A write that changes nothing.
         ("message.set_read", "t1r@x", "inbox", json!({"read": true})),
-        ("message.move", "t1c@x", "inbox", json!({"destination": "later"})),
+        (
+            "message.move",
+            "t1c@x",
+            "inbox",
+            json!({"destination": "later"}),
+        ),
         ("message.archive", "t1r@x", "inbox", json!({})),
         ("message.delete", "t1b@x", "archive", json!({})),
         ("message.delete", "s0@x", "inbox", json!({})),
-        ("message.move", "l0@x", "Later", json!({"destination": "inbox"})),
-        ("message.set_flag", "s1@x", "inbox", json!({"flagged": true})),
-        ("message.move", "t1a@x", "Later", json!({"destination": "inbox"})),
+        (
+            "message.move",
+            "l0@x",
+            "Later",
+            json!({"destination": "inbox"}),
+        ),
+        (
+            "message.set_flag",
+            "s1@x",
+            "inbox",
+            json!({"flagged": true}),
+        ),
+        (
+            "message.move",
+            "t1a@x",
+            "Later",
+            json!({"destination": "inbox"}),
+        ),
     ];
     let mut mismatches = Vec::new();
     for (method, mid, mb, extra) in steps {
@@ -411,7 +450,13 @@ async fn conversation_patch_replay_equals_a_fresh_listing() {
     mismatches.extend(client.diff(&mut conn, "block spam@x.com").await);
     // The thread member moved back out of Junk, then its parent deleted.
     let back = s.id_in("t2s@x", "Junk");
-    act(&mut conn, "message.move", back, json!({"destination": "inbox"})).await;
+    act(
+        &mut conn,
+        "message.move",
+        back,
+        json!({"destination": "inbox"}),
+    )
+    .await;
     client.barrier(&mut watcher, &mut conn).await;
     mismatches.extend(client.diff(&mut conn, "move t2s back").await);
     let parent = s.id_in("t2a@x", "inbox");
@@ -419,7 +464,10 @@ async fn conversation_patch_replay_equals_a_fresh_listing() {
     client.barrier(&mut watcher, &mut conn).await;
     mismatches.extend(client.diff(&mut conn, "delete t2a").await);
 
-    assert!(client.patches > 0, "the daemon published conversation patches");
+    assert!(
+        client.patches > 0,
+        "the daemon published conversation patches"
+    );
     assert_eq!(client.resets, 0, "no step here is past the limits");
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }

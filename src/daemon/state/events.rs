@@ -212,9 +212,7 @@ impl Event {
             Event::Invalidate { resource, .. } | Event::Remove { resource } => {
                 Some(resource.clone())
             }
-            Event::Lifecycle { .. } | Event::Patch { .. } | Event::ConversationPatch { .. } => {
-                None
-            }
+            Event::Lifecycle { .. } | Event::Patch { .. } | Event::ConversationPatch { .. } => None,
         }
     }
 

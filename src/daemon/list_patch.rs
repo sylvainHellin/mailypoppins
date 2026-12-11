@@ -840,8 +840,9 @@ pub fn read_conversations(store: &Store, jobs: &[Job]) -> Result<Vec<Conversatio
             vec![ConversationPatchOp::Reset]
         } else {
             let marks = marks.get_or_insert_with(|| NoteMarks::load(&first.notes));
-            let mut rows =
-                super::methods::message::conversation_rows_of(store, account, &mailbox, &keys, marks)?;
+            let mut rows = super::methods::message::conversation_rows_of(
+                store, account, &mailbox, &keys, marks,
+            )?;
             let ops = keys
                 .into_iter()
                 .map(|key| {
@@ -1761,7 +1762,7 @@ mod tests {
     /// the lists held before, end on a fresh listing of every mailbox.
     #[test]
     fn conversation_patch_a_sync_sequence_equals_a_fresh_listing() {
-        use crate::sync::{ListedChanges, Listed};
+        use crate::sync::{Listed, ListedChanges};
         let dir = tempfile::TempDir::new().unwrap();
         let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
         let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
@@ -1782,16 +1783,26 @@ mod tests {
             held["Later"]
         );
 
-        let mut seen = crate::types::MessageFlags::default();
-        seen.seen = true;
+        /// A named change of the sequence, answering the rows it listed.
+        type Step<'a> = (&'static str, Box<dyn Fn() -> Vec<Listed> + 'a>);
+        let seen = crate::types::MessageFlags {
+            seen: true,
+            ..Default::default()
+        };
         let mut rethreads = 0;
-        let mut steps: Vec<(&str, Box<dyn Fn() -> Vec<Listed>>)> = Vec::new();
+        let mut steps: Vec<Step<'_>> = Vec::new();
         steps.push((
             "new mail and a reply joining the thread from another mailbox",
             Box::new(|| {
                 let mut rows = ingest_listed(&store, &blobs, "inbox", 4, "s1@x", None, 20);
                 rows.extend(ingest_listed(
-                    &store, &blobs, "Later", 3, "t1c@x", Some("t1b@x"), 21,
+                    &store,
+                    &blobs,
+                    "Later",
+                    3,
+                    "t1c@x",
+                    Some("t1b@x"),
+                    21,
                 ));
                 rows
             }),
