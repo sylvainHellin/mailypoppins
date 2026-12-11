@@ -32,8 +32,9 @@ import { codeTheme } from '../styles/code-theme';
         and <code>mp</code> prints the outcome: the accounts the reload changed, or the line it
         refused while the configuration in use stays, and each key the load ignored. An
         unchanged file is not reloaded. <code>sc</code> in the TUI does the same, with the outcome
-        on its status line and each ignored key in its activity log (<code>sl</code>); a changed
-        <code>theme</code> shows when the TUI restarts. In the desktop app, Open config.toml does not
+        on its status line and each ignored key in its activity log (<code>sl</code>); a
+        <code>theme</code> changed by hand shows when the TUI restarts, one picked from its command
+        palette at once (see <a href="#theme-section">theme</a>). In the desktop app, Open config.toml does not
         wait for the editor: coming back to the app window reloads a changed file and shows the same
         outcome. The daemon does not watch the file, so an edit made any other way waits for
         <code>mp daemon restart</code>, or Reload in the desktop app's Settings.
@@ -124,6 +125,16 @@ policy = "ignore"           # sync | status-only | ignore`} />
       <p>
         Names are case-insensitive. An unknown name does not fail: the TUI starts
         with the default theme and logs a warning to the activity log.
+      </p>
+      <p>
+        To switch without leaving the TUI, open the command palette (<code>:</code> or
+        <code>Ctrl+p</code>), type <code>theme</code> and pick one of the
+        <code>Theme: &lt;name&gt;</code> rows; the one in use is marked <code>current</code>.
+        Every view redraws in it at once, and the TUI writes the name to this key, keeping
+        every other line and comment of the file, so the next start uses it. When the file
+        cannot be written, the status line and the activity log say why, and the theme still
+        applies until the TUI quits. <code>mp config show</code> reports the theme the daemon
+        loaded until its next reload.
       </p>
       <p>
         Every theme draws the same cards: each pane sits in a rounded frame on the theme's
