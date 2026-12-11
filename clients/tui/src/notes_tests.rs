@@ -403,6 +403,49 @@ fn opening_a_noted_row_reads_its_note_in_the_body_read() {
     assert_eq!(app.preview_note.note, None);
 }
 
+/// A note answer that comes back after the cursor left its row does not land
+/// on the row the cursor is on now: the band shows nothing of the first
+/// row's note on the second, whose own read then brings its note (D4).
+#[test]
+fn a_late_note_answer_does_not_land_on_the_row_the_cursor_moved_to() {
+    let mut first = readable(1, "a@x");
+    first.note = Some(NoteState::Open);
+    let mut second = readable(2, "b@x");
+    second.note = Some(NoteState::Open);
+    let (mut app, daemon) = app(
+        vec![first, second],
+        vec![
+            note("n1", "a@x", NoteState::Open),
+            note("n2", "b@x", NoteState::Open),
+        ],
+    );
+    app.refresh_preview_body();
+    assert!(app.preview_pending(), "the first row's read is out");
+    press(&mut app, 'j');
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.preview_pending() {
+        app.take_preview_answers();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the read never came back"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(
+        app.preview_note.note.as_ref().map(|n| n.id.as_str()),
+        None,
+        "the first row's note landed under the second"
+    );
+
+    open_the_cursor_row(&mut app);
+    assert_eq!(methods(&daemon), ["message.get", "message.get"]);
+    assert_eq!(message_gets(&daemon)[1]["row_id"], json!(2));
+    assert_eq!(
+        app.preview_note.note.as_ref().map(|n| n.id.as_str()),
+        Some("n2")
+    );
+}
+
 /// A daemon older than D4 answers `message.get` without the note: the band
 /// falls back to its own `note.get` and `note.presets`, as before.
 #[test]
