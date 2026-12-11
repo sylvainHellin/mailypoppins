@@ -364,6 +364,8 @@ mod tests {
                 "\"<odd>; x\"",
                 "Al\\ice",
                 "Zoë)",
+                "ADA",
+                "\"a\\\" <b@x>\"",
             ];
             const ADDRESSES: &[&str] = &[
                 "ada@x.example",
@@ -375,16 +377,20 @@ mod tests {
                 "bad",
                 "a@b@c",
                 "élodie@exemple.fr",
+                "Ada",
+                "\"x>y\"@z.example",
             ];
             let name = self.pick(NAMES);
             let address = self.pick(ADDRESSES);
-            match self.next() % 8 {
+            match self.next() % 10 {
                 0 => address.to_string(),
                 1 => format!("<{address}>"),
                 2 => name.to_string(),
                 3 => format!("{name} <{address}"),
                 4 => format!("{address} (comment, \"x)"),
                 5 => format!("(c) {name} <{address}>"),
+                6 => format!("{name} <{address}> <{}>", self.pick(ADDRESSES)),
+                7 => format!("{} <{address}>", address.to_uppercase()),
                 _ => format!("{name} <{address}>"),
             }
         }
@@ -429,6 +435,7 @@ mod tests {
             "1 Jan 2024 10:00 GMT",
             "Wed, 02 Oct 2002 08:00:00 EST",
             "Fri, 13 Mar 2026 25:00:00 +0000",
+            "1 Jan 99999 00:00:00 GMT",
         ];
         const NEEDLES: &[&str] = &[
             "",
@@ -479,6 +486,8 @@ mod tests {
             "undisclosed",
             "billing\"",
             "john doe",
+            "+9",
+            "x>y",
         ];
         let mut draw = Draw(0x0D3C);
         let (mut hits, mut tests) = (0, 0);
@@ -523,5 +532,72 @@ mod tests {
             hits > tests / 10 && hits < tests * 9 / 10,
             "{hits} of {tests}"
         );
+    }
+
+    /// One fixed row for each branch of the fast rule that a slip could
+    /// break unseen: a `+` in a date past year 9999, two `<...>` in one
+    /// mailbox, a name repeating its address in another case, an escaped
+    /// quote inside the quoted name (the second such row holds an even
+    /// number of `"`, so it reaches the byte scan), and a `>` inside a
+    /// quoted local part (the second such row has no name, so its address
+    /// is shown).
+    /// Each field is asserted as sender and as recipient, against the given
+    /// needle and every piece of up to four chars of its shown forms.
+    #[test]
+    fn window_filter_fast_rule_agrees_on_the_branch_edges() {
+        const DATE: &str = "Tue, 31 Dec 2024 23:30:00 -0500";
+        const ROWS: &[(&str, &str, &str)] = &[
+            ("Ada <ada@x.example>", "1 Jan 99999 00:00:00 GMT", "+9"),
+            ("A <a@x> <b@y>", DATE, "b@y"),
+            ("ADA <Ada>", DATE, "ada"),
+            ("\"a\\\" <b@x>\" <c@y>", DATE, "c@y"),
+            ("\"x\\\" <b@y> \\\"z\"", DATE, "z"),
+            ("N <\"x>y\"@z>", DATE, "x>y"),
+            ("<\"x>y\"@z>", DATE, "x>y"),
+        ];
+        let pieces = |text: &str| -> Vec<String> {
+            let chars: Vec<char> = text.chars().collect();
+            let mut out = Vec::new();
+            for start in 0..chars.len() {
+                for end in start + 1..=(start + 4).min(chars.len()) {
+                    let piece: String = chars[start..end].iter().collect();
+                    out.push(piece.to_uppercase());
+                    out.push(piece);
+                }
+            }
+            out
+        };
+        for &(field, date, given) in ROWS {
+            assert_eq!(
+                crate::parse::sender_display_name_borrowed(field),
+                shown_sender(field),
+                "{field:?}"
+            );
+            assert_eq!(
+                crate::addresses::first_address(field),
+                crate::addresses::split_addresses(field)
+                    .first()
+                    .map(String::as_str),
+                "{field:?}"
+            );
+            let mut texts = vec![given.to_string()];
+            for shown in [
+                shown_sender(field),
+                shown_recipient(field),
+                shown_date(date),
+            ] {
+                texts.extend(pieces(&shown));
+            }
+            for (from, to) in [(field, ""), ("", field)] {
+                for text in &texts {
+                    let needle = needle(text);
+                    assert_eq!(
+                        row_matches("", from, to, date, &needle),
+                        reference_row_matches("", from, to, date, &needle),
+                        "{from:?} / {to:?} / {date:?} on {text:?}"
+                    );
+                }
+            }
+        }
     }
 }
