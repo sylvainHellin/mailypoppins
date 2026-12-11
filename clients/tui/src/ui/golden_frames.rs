@@ -1650,6 +1650,24 @@ pub fn help_overlay_names_the_send_to_agent_keys() {
     }
 }
 
+/// The note chooser's send line names the Shift of a preset's capital with
+/// the glyph table's mark, as the line above it takes the clear key's
+/// (PERSO-429).
+#[test]
+fn the_note_chooser_takes_its_shift_mark_from_the_glyph_table() {
+    let text = text_rows(&render_buffer(
+        &mut mail_view_note_prompt_app(),
+        WIDTH,
+        HEIGHT,
+    ));
+    let row = text
+        .lines()
+        .find(|row| row.contains("save, then send to agent"))
+        .unwrap_or_else(|| panic!("no send line in the note chooser:\n{text}"));
+    let mark = format!("{}key", crate::glyphs::SHIFT.get());
+    assert!(row.contains(&mark), "{mark:?} missing: {row}");
+}
+
 /// The command palette (`:` / `Ctrl+p`, #0100) floating over the dimmed mail
 /// view, freshly opened with an empty query so the full runnable catalogue
 /// shows from the top, its first entry highlighted. Pins the palette chrome

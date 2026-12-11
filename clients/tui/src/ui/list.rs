@@ -977,7 +977,7 @@ pub(super) fn render_note_presets(prompt: &NotePrompt, frame: &mut Frame, area: 
     ]));
     if !prompt.presets.is_empty() {
         lines.push(Line::from(vec![
-            Span::styled("\u{21e7}key  ", key),
+            Span::styled(format!("{}key  ", glyphs::SHIFT.get()), key),
             Span::styled(
                 truncate("save, then send to agent", width.saturating_sub(6)),
                 muted,
