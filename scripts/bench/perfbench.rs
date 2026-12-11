@@ -1182,7 +1182,7 @@ impl Case {
             }
             (self.req_bytes, self.resp_bytes) = (answer.req_bytes, answer.resp_bytes);
             if let Ok(result) = &answer.result {
-                self.rows = ["messages", "hits", "rows"]
+                self.rows = ["messages", "hits", "rows", "ids"]
                     .iter()
                     .find_map(|key| result.get(key)?.as_array())
                     .map(|rows| rows.len() as u64);
@@ -1290,6 +1290,30 @@ fn method_cases() -> Vec<Case> {
             json!({"account": a, "mailbox": "Bulk", "anchor": {"edge": "start"}, "after": 200}),
         )
         .expecting(200),
+        // The filter walks the whole mailbox; `invoice` is one of the
+        // fixture's 24 subject words, so it keeps more than 200 rows.
+        Case::new(
+            "message.list_window.filtered",
+            "message.list_window",
+            None,
+            json!({"account": a, "mailbox": "Bulk", "anchor": {"edge": "start"}, "after": 200,
+                   "filter": {"text": "invoice"}}),
+        )
+        .expecting(200),
+        Case::new(
+            "message.window_ids",
+            "message.window_ids",
+            None,
+            json!({"account": a, "mailbox": "Bulk", "filter": {"text": "invoice"}}),
+        ),
+        // Select all with no filter: every id of the mailbox, the largest
+        // answer the method gives.
+        Case::new(
+            "message.window_ids.all",
+            "message.window_ids",
+            None,
+            json!({"account": a, "mailbox": "Bulk"}),
+        ),
         Case::new(
             "message.get.nobody",
             "message.get",

@@ -122,7 +122,7 @@ The families, all of them reserved here and served over the phases of the migrat
 Every method registered on the dispatcher declares a kind, and the kind fixes what its answer carries beyond `result`: a `revision`, which is the daemon state revision the call moved to, and `affected`, the resources whose cached copies the call invalidated (`account:work`, `mailbox:work/inbox`, `message:work/inbox/41`).
 Both are daemon-side facts and do not appear in the JSON-RPC `result`; they are what the daemon fans out as `state.event` notifications, so a client that applied an event never has to guess which of its caches went stale.
 
-- **Query** reads and changes nothing, so its answer carries no revision and no affected resource. `account.list`, `account.credentials`, `mailbox.list`, `mailbox.list_server`, `message.attachments`, `message.get`, `message.html`, `message.list`, `message.list_window`, `message.ics`, `message.invite`, `message.list_server`, `message.search`, `message.thread`, `message.release_handle`, `calendar.list`, `calendar.view`, `event.get`, `operation.status`, `state.bootstrap`, `draft.list`, `draft.path`, `draft.preview`, `draft.validate`, `send.outbox_list`, `send.hold_status`, `contact.search`, `contact.stats`, `config.get`, `config.probe`, `config.validate`, `diagnostic.health`, `diagnostic.log_path`, `diagnostic.logs`, `hook.list`, `hook.test`, `sender.list`, `note.export`, `note.get`, `note.list`, `note.presets`, `signature.list`, `signature.read`, `draft.attachments` and `draft.html` are the queries this build serves. The two `*.list_server` queries open a session on the account's mail server rather than reading the store, and are queries all the same: they write nothing, here or there.
+- **Query** reads and changes nothing, so its answer carries no revision and no affected resource. `account.list`, `account.credentials`, `mailbox.list`, `mailbox.list_server`, `message.attachments`, `message.get`, `message.html`, `message.list`, `message.list_window`, `message.window_ids`, `message.ics`, `message.invite`, `message.list_server`, `message.search`, `message.thread`, `message.release_handle`, `calendar.list`, `calendar.view`, `event.get`, `operation.status`, `state.bootstrap`, `draft.list`, `draft.path`, `draft.preview`, `draft.validate`, `send.outbox_list`, `send.hold_status`, `contact.search`, `contact.stats`, `config.get`, `config.probe`, `config.validate`, `diagnostic.health`, `diagnostic.log_path`, `diagnostic.logs`, `hook.list`, `hook.test`, `sender.list`, `note.export`, `note.get`, `note.list`, `note.presets`, `signature.list`, `signature.read`, `draft.attachments` and `draft.html` are the queries this build serves. The two `*.list_server` queries open a session on the account's mail server rather than reading the store, and are queries all the same: they write nothing, here or there.
 - **Command** changes state at once, so its answer carries the revision the change moved the daemon to and at least one affected resource. A command that changed nothing observable is a query, and a command with an empty `affected` would leave every client stale with no event to fix it. `operation.cancel`, `config.reload`, `config.set_password`, `config.add_account`, `config.init`, `config.reset_secrets`, the five `message.*` mutations (`message.archive`, `message.delete`, `message.move`, `message.set_flag`, `message.set_read`), `send.outbox_discard`, `send.cancel_hold`, `sender.block`, `sender.unblock`, the six `note.*` writers (`note.clear`, `note.clear_done`, `note.done`, `note.handoff`, `note.set`, `note.set_many`), the four `signature.*` writers (`signature.create`, `signature.delete`, `signature.rename`, `signature.set_default`), `contact.vcard_draft`, `calendar.set_visibility`, `calendar.dismiss_reminder`, `calendar.snooze_reminder` and the nine `draft.*` writers are the commands this build serves; a reload that reconciled nothing is the one case with an empty `affected`, and it still announces itself with a `config.changed` event.
 - **Operation** runs long enough to be worth cancelling and observes a cancellation token. `sync.quick`, `sync.full`, `sync.watch`, `message.fetch`, `message.list_conversations`, `message.list_stream`, `message.search_server`, `send.approved`, `send.draft`, `send.invite`, `send.outbox_retry`, `contact.rebuild`, `calendar.freebusy`, `calendar.rebuild`, `calendar.rsvp`, `event.cancel`, `event.create`, `event.delete`, `event.respond`, `event.update`, `diagnostic.store_gc`, `diagnostic.support_bundle`, `config.cutover`, `config.oauth2_login` and `hook.replay` are the operations this build serves, and the `test.operation` hook registers one more. Cancelling is the method's own answer, `operation_cancelled` (`-32008`) with `{operation_id}`, never a cancellation imposed on it from outside: a method that has already committed a write reports the write rather than being reported as cancelled behind its own back.
 - **ClientIntegration** is work only the client's process can do, such as opening a browser or revealing a file. The daemon answers with the instruction and the client carries it out.
@@ -1263,8 +1263,8 @@ Both operations are `durable`: a search a user started must not be torn down bec
 It is a *query*, `durable` and `since: 1`; a client calls it only when the handshake lists it, and lists through `message.list_stream` otherwise.
 
 ```text
-message.list_window {account, mailbox, view?, anchor, before?, after?}
-        -> {account, mailbox, selector_prefix, total, position, rows,
+message.list_window {account, mailbox, view?, anchor, before?, after?, filter?}
+        -> {account, mailbox, selector_prefix, total, filtered_total?, position, rows,
             anchor_index, before_cursor, after_cursor, at_start, at_end, as_of}
 ```
 
@@ -1329,7 +1329,7 @@ A cursor of another account or mailbox, one that does not decode, an empty one o
 `as_of` is the daemon's state revision, the one `state.event` carries, read before the rows: a change whose event is at or below it is in the rows.
 A change whose event is above it may be in them as well, since the store is read after the revision.
 A client holding a window therefore drops every event at or below `as_of` and applies every later one as a repeat-safe edit: an insert of a row it holds is an update, a removal of a row it lacks is nothing.
-There is no `filtered_total` yet: the answer windows the whole mailbox, and `total` is the count of the rows the cursors walk.
+Without `filter` the answer has no `filtered_total`, and `total` is the count of the rows the cursors walk.
 
 Every number of the answer is an integer a double holds exactly (at most `2^53` in magnitude), so a JavaScript client reads it and sends it back unchanged: `id` is a store rowid, `total`, `position` and `anchor_index` are counts, `as_of` a revision counter, and `ord` is bounded as below.
 Only a store edited by hand to hold a rowid above `2^53` breaks this.
@@ -1351,9 +1351,47 @@ A `Date:` header with a leap second (`23:59:60`) is stamped on the second before
 `has_attachments` and `is_invite` are sent only when `true`, and `note` only when the message has one, as `message.list`'s `note`; an absent member reads as `false` or no note.
 The `list.patch` events ([Event kinds](#event-kinds)) carry their rows in this same `ListRow` shape, so a window client edits the rows it holds instead of reading the window again.
 
-`filter` is `-32602`, naming the member: this build windows a whole mailbox.
+`filter` narrows the window to the rows the in-list filter keeps ([The filtered window](#the-filtered-window)).
 `view` is `"messages"` when absent, and `view: "conversations"` is `-32602` naming the view; a window of conversations is a method of its own, not a view of this one.
 Every other member is refused as an unknown parameter.
+
+#### The filtered window
+
+`filter` is the in-list filter, `mp_protocol::listing::ListFilter`: an object of `text` (a string), `flagged` and `noted` (booleans), each optional, nothing else.
+It keeps the rows the TUI's filter keeps, by the one rule `mp_core::list_filter::row_matches`.
+A row matches `text` when its subject, its sender's display name, its first recipient's display name or its date as the list shows it (the sender's local day, `YYYY-MM-DD`), each lowercased with Rust's Unicode rules, contains the text lowercased the same way; an empty subject is matched as `(no subject)`.
+Lowercasing folds nothing else, so `STRASSE` does not match `Straße`.
+`flagged: true` keeps the rows whose `flags.flagged` is set and `noted: true` the rows with a note; the members combine as an and.
+A member that is `null` or absent is no condition, and `filter: null` is no filter.
+`text` is at most 1 024 characters (`mp_protocol::listing::LIST_FILTER_MAX_CHARS`); a longer one, a member of another type or an unknown member is `-32602`, the last naming the member.
+
+A filtered answer windows the kept rows as an unfiltered one windows the mailbox.
+`position`, `anchor_index`, `at_start`, `at_end`, the cursors and the `{"position": n}` anchor count the kept rows, in `message.list`'s order; walking `after_cursor` from the top lists every kept row once.
+`filtered_total` is how many rows the filter keeps, and `total` stays the mailbox's count.
+An `{"id"}` anchor on a row the filter drops is the gap where that row would sit, as an anchor on a removed row with its `ord` is, so a view keeps its place when a filter is typed.
+A cursor names a gap of the whole order, so a cursor issued with one filter is valid with another or with none.
+A filter that keeps every row, such as `{}`, answers as no filter does and adds `filtered_total`, equal to `total`.
+
+The text rule needs the shown forms (display names out of address headers, the date out of the `Date:` header) and Rust's case folding, which SQL does not have, so a filtered read walks the mailbox's rows once in the daemon, on a blocking thread, with none of the filter in the SQL.
+It reads the subject, sender, recipient, date and flags of every row and tests each in Rust, then reads the window's rows by id in the same snapshot; its cost grows with the mailbox, not with the window.
+
+#### The ids of a filtered listing
+
+`message.window_ids` answers the id of every message of one mailbox that a filter keeps, in `message.list`'s order, so select all acts on what the user listed without holding the rows.
+
+```text
+message.window_ids {account, mailbox, filter?} -> {account, mailbox, total, ids, as_of}
+```
+
+It is a *query*, `durable` and `since: 1`.
+`account`, `mailbox` and `filter` are taken and refused as `message.list_window` takes them; without `filter` the ids are every message of the mailbox.
+`total` is the mailbox's count, `ids` the kept rows' `ListRow.id`s, and `as_of` the revision read before the ids, as a window's.
+The answer is `mp_protocol::listing::MessageWindowIds` and the request `MessageWindowIdsParams`; the fixtures `message.window_ids.{request,response}.json` hold both.
+The ids are one frame: at about 8 bytes an id, a mailbox past about two million messages breaches the 16 MiB response cap and is `frame_too_large` (`-32004`).
+
+A daemon serves `filter` and `message.window_ids` together, so a client that finds `message.window_ids` in the handshake's capabilities may send `filter` to `message.list_window`.
+An older daemon refuses `filter` as an unknown parameter (`-32602`) and lacks `message.window_ids`; a client that does not see the method filters the rows it holds itself.
+An older client sends neither, and its answers are unchanged.
 
 ### The streamed listing
 
