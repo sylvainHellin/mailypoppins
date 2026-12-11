@@ -853,7 +853,8 @@ fn list_window_clamps_and_refuses_hostile_params() {
             json!({"anchor": {"after": other_account}}),
             json!({"anchor": {"after": format!("{good}{}", "A".repeat(10_000))}}),
             json!({"anchor": {"after": good, "before": good}}),
-            json!({"anchor": {"edge": "start"}, "filter": {"text": "x"}}),
+            json!({"anchor": {"edge": "start"}, "filter": "x"}),
+            json!({"anchor": {"edge": "start"}, "filter": {"text": 3}}),
             json!({"anchor": {"edge": "start"}, "view": "conversations"}),
             json!({"anchor": {"edge": "start"}, "view": "threads"}),
             json!({"anchor": {"edge": "start"}, "limit": 3}),
@@ -874,10 +875,10 @@ fn list_window_clamps_and_refuses_hostile_params() {
         let error = refused(
             &mut conn,
             json!({"account": fixture::ACCOUNT, "mailbox": "inbox",
-            "anchor": {"edge": "start"}, "filter": {}}),
+            "anchor": {"edge": "start"}, "filter": {"subject": "x"}}),
         )
         .await;
-        assert!(error.message.contains("filter"), "{}", error.message);
+        assert!(error.message.contains("subject"), "{}", error.message);
         let error = refused(
             &mut conn,
             json!({"account": fixture::ACCOUNT, "mailbox": "inbox",
