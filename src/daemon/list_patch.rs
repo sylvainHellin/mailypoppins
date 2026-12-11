@@ -1825,6 +1825,81 @@ pub(crate) mod tests {
         );
     }
 
+    /// D3i: a batch whose store opens but whose rows do not read (the pooled
+    /// connection finds no `messages` table, renamed under it by a raw
+    /// connection) publishes the same `reset`s as a store that does not
+    /// open, and the change still ends. The batch's `conversation.patch`
+    /// fails on the same read and is today only logged, so a conversation
+    /// client hears nothing of it (unit D3j changes that).
+    #[test]
+    fn list_patch_a_batch_whose_read_fails_on_an_open_store_resets_its_mailboxes() {
+        use super::super::state::{AccountSeed, ConnectionId, InstanceId, MailboxSeed};
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("store.sqlite3");
+        let pool = crate::store::pool::ReadPool::open(&path, 1).unwrap();
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("ALTER TABLE messages RENAME TO messages_gone")
+            .unwrap();
+        assert!(crate::store::pool::read_store(&path).is_ok());
+        let seed = |slug: &str| MailboxSeed {
+            role: slug.to_string(),
+            slug: slug.to_string(),
+            label: slug.to_string(),
+            server: Some(slug.to_string()),
+            policy: Default::default(),
+        };
+        let state = Arc::new(CanonicalState::new(
+            InstanceId::new("list-patch"),
+            vec![AccountSeed {
+                name: "a".to_string(),
+                mailboxes: vec![seed("inbox"), seed("archive"), seed("sent")],
+            }],
+        ));
+        let conn = ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        let job = |kind: JobKind, mailbox: &str| Job {
+            store: path.clone(),
+            account: "a".to_string(),
+            kind,
+            rows: vec![Touched {
+                id: 7,
+                message_id: "<m7@x>".to_string(),
+                mailbox: mailbox.to_string(),
+                ord: None,
+                thread: None,
+            }],
+            notes: dir.path().join("notes.md"),
+        };
+
+        let batch = vec![
+            job(JobKind::Update, "sent"),
+            job(JobKind::Rethread, "junk"),
+            job(
+                JobKind::Move {
+                    destination: "archive".to_string(),
+                },
+                "inbox",
+            ),
+        ];
+        enqueue_batch(&state, batch, begin(&state, "a"));
+        flush(&state, "a");
+        assert_eq!(
+            summary(&patches_in(&mut queue)),
+            vec![
+                ("sent", 0, vec![("reset", 0)]),
+                ("inbox", 0, vec![("reset", 0)]),
+                ("archive", 0, vec![("reset", 0)]),
+            ]
+        );
+        assert!(
+            !Mark::before(&state, "a").unsettled(),
+            "the change is done once its resets are out"
+        );
+        drop(pool);
+    }
+
     /// D3i: a batch whose publisher fails to start still publishes, on the
     /// thread that handed it over, a `reset` of each mailbox its jobs name,
     /// and its change ends; the next batch starts a publisher again.
