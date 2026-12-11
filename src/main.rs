@@ -268,13 +268,18 @@ enum Commands {
         #[command(flatten)]
         signature: SignatureFlags,
     },
-    /// Print the filesystem path of a draft (the only selector-to-path edge)
+    /// Print the filesystem path of a draft
+    //
+    // The only selector-to-path edge, the handle external editors and agents use.
     Path {
         /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
         #[arg(value_name = "SELECTOR")]
         selector: String,
     },
-    /// Open a draft in the first of $VISUAL and $EDITOR naming a terminal editor, else the first one set
+    /// Open a draft in your editor
+    #[command(
+        after_help = "The editor is the first of $VISUAL and $EDITOR naming a terminal editor, else the first one set."
+    )]
     Edit {
         /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
         #[arg(value_name = "SELECTOR")]
@@ -314,8 +319,10 @@ enum Commands {
         #[command(flatten)]
         signature: SignatureFlags,
     },
-    /// Answer a received calendar invitation: through the server when the
-    /// account's server calendar holds its event, else by iMIP reply
+    /// Answer a received calendar invitation
+    #[command(
+        after_help = "The answer goes through the server when the account's server calendar holds the event, else by iMIP reply."
+    )]
     Invite {
         #[command(subcommand)]
         action: InviteAction,
@@ -709,9 +716,9 @@ Examples:
         #[arg(long)]
         dry_run: bool,
     },
-    /// Dump the TUI key bindings from the single KEYMAP source of truth.
+    /// Dump the TUI key bindings, as Markdown or JSON
     ///
-    /// Markdown by default; `--json` emits the section-grouped shape the
+    /// Read from the single KEYMAP source of truth. Markdown by default; `--json` emits the section-grouped shape the
     /// website consumes. Regenerate the site data with:
     /// `mp dump-keys --json > website/src/data/tui-keys.json`
     /// (see scripts/regen-website-keys.sh).
@@ -7561,10 +7568,127 @@ fn refuse_all_accounts_with_selector(cli: &Cli) -> std::result::Result<(), clap:
     Ok(())
 }
 
+/// The topic groups of `mp --help`, in the order printed, each command under
+/// one heading. clap has no headings for subcommands (its `Commands:` block
+/// is one list), so [`cli_command`] renders this table into the top-level
+/// help template. A command missing here still prints, under "Other
+/// commands:", and fails `every_command_sits_in_one_help_group`.
+const COMMAND_GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Draft",
+        &[
+            "new",
+            "reply",
+            "forward",
+            "edit",
+            "list",
+            "path",
+            "validate",
+            "mark-approved",
+            "mark-draft",
+            "draft",
+            "send",
+            "send-approved",
+            "outbox",
+        ],
+    ),
+    (
+        "Mail",
+        &[
+            "sync",
+            "watch",
+            "list-mailboxes",
+            "list-messages",
+            "show",
+            "search",
+            "open",
+            "save",
+            "export",
+            "notes",
+        ],
+    ),
+    (
+        "Filing",
+        &["archive", "move", "delete", "block", "unblock", "blocked"],
+    ),
+    ("Calendar", &["calendar", "event", "invite"]),
+    (
+        "Setup",
+        &[
+            "account",
+            "config",
+            "signature",
+            "contacts",
+            "hooks",
+            "daemon",
+            "completions",
+        ],
+    ),
+    (
+        "Maintenance",
+        &["store", "cutover", "dump-mailbox", "dump-keys", "help"],
+    ),
+];
+
+/// The clap command of `mp`, its top-level help grouped by [`COMMAND_GROUPS`].
+fn cli_command() -> clap::Command {
+    let cmd = <Cli as clap::CommandFactory>::command();
+    // Read off a built copy, the only one that lists clap's own `help`
+    // subcommand; `cmd` itself stays unbuilt, for `get_matches` to name the
+    // binary from argv as it builds it.
+    let mut built = cmd.clone();
+    built.build();
+    let template = grouped_help_template(&built);
+    cmd.help_template(template)
+}
+
+/// clap's default help template with its one `Commands:` block replaced by
+/// a block per topic group, laid out and styled the way clap lays out its
+/// own: names in the literal style, descriptions in one column.
+fn grouped_help_template(cmd: &clap::Command) -> String {
+    let styles = cmd.get_styles();
+    let (header, literal) = (styles.get_header(), styles.get_literal());
+    let visible: Vec<&clap::Command> = cmd.get_subcommands().filter(|s| !s.is_hide_set()).collect();
+    let width = visible
+        .iter()
+        .map(|s| s.get_name().len())
+        .max()
+        .unwrap_or(0);
+    let ungrouped: Vec<&str> = visible
+        .iter()
+        .map(|s| s.get_name())
+        .filter(|name| !COMMAND_GROUPS.iter().any(|(_, names)| names.contains(name)))
+        .collect();
+    let groups = COMMAND_GROUPS
+        .iter()
+        .copied()
+        .chain((!ungrouped.is_empty()).then_some(("Other", ungrouped.as_slice())));
+    let mut blocks = String::new();
+    for (topic, names) in groups {
+        blocks.push_str(&format!("{header}{topic} commands:{header:#}\n"));
+        for name in names {
+            let Some(sub) = visible.iter().find(|s| s.get_name() == *name) else {
+                continue;
+            };
+            let about = sub.get_about().map(|a| a.to_string()).unwrap_or_default();
+            let pad = " ".repeat(width - name.len());
+            blocks.push_str(&format!("  {literal}{name}{literal:#}{pad}  {about}\n"));
+        }
+        blocks.push('\n');
+    }
+    format!(
+        "{{before-help}}{{about-with-newline}}\n\
+         {{usage-heading}} {{usage}}\n\n\
+         {blocks}\
+         {header}Arguments:{header:#}\n{{positionals}}\n\n\
+         {header}Options:{header:#}\n{{options}}{{after-help}}"
+    )
+}
+
 /// A usage conflict clap's own checks cannot see, reported the way clap
 /// reports one, under the binary's name rather than the crate's.
 fn conflict(message: impl std::fmt::Display) -> clap::Error {
-    <Cli as clap::CommandFactory>::command()
+    cli_command()
         .bin_name("mp")
         .error(clap::error::ErrorKind::ArgumentConflict, message)
 }
@@ -7611,7 +7735,7 @@ fn refuse_account_where_meaningless(
 
 /// Write the `shell` completion script for `mp` to `out`.
 fn write_completions(shell: clap_complete::Shell, out: &mut dyn Write) -> Result<()> {
-    let mut cmd = <Cli as clap::CommandFactory>::command();
+    let mut cmd = cli_command();
     clap_complete::generate(shell, &mut cmd, "mp", out);
     Ok(())
 }
@@ -7624,7 +7748,7 @@ fn main() -> Result<()> {
     // carry the typed command name that the daemon policy is written in.
     // `get_matches` answers `--help` and `--version` and exits, exactly as
     // `parse` does, so the help surface does not move.
-    let matches = <Cli as clap::CommandFactory>::command().get_matches();
+    let matches = cli_command().get_matches();
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // A closed stdout ends every command but the daemon itself, whose stdout
@@ -8951,6 +9075,27 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use mp_core::agent_send::{Hc, HcOutput, Outcome};
+
+    /// Each visible command of `mp` sits in exactly one help group, and no
+    /// group names a command that does not exist: a new command cannot drop
+    /// into "Other commands:" and a renamed one cannot linger in the table.
+    #[test]
+    fn every_command_sits_in_one_help_group() {
+        let mut cmd = <super::Cli as clap::CommandFactory>::command();
+        cmd.build();
+        let mut visible: Vec<&str> = cmd
+            .get_subcommands()
+            .filter(|s| !s.is_hide_set())
+            .map(|s| s.get_name())
+            .collect();
+        let mut grouped: Vec<&str> = super::COMMAND_GROUPS
+            .iter()
+            .flat_map(|(_, names)| names.iter().copied())
+            .collect();
+        visible.sort_unstable();
+        grouped.sort_unstable();
+        assert_eq!(grouped, visible);
+    }
 
     /// An `hc` that answers each call with the next scripted output and
     /// records it; `None` answers as a missing program.

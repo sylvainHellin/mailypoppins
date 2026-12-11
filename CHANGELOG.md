@@ -20,6 +20,7 @@ All notable changes to this project are documented in this file.
 - Daemon: a write outside a sync pass counts as unsettled for `message.list_window` from before its commit, and a `list.patch` batch the publisher cannot open or read the store for, or cannot start its thread for, publishes a `reset` of its mailboxes instead of being dropped with a log line.
 
 ### Changed
+- `mp --help` lists its commands under six topic headings (Draft, Mail, Filing, Calendar, Setup, Maintenance) instead of one flat list, and the one-line descriptions of `mp edit`, `mp path`, `mp invite` and `mp dump-keys` are shorter: the editor rule of `mp edit` and the answer route of `mp invite` moved to the foot of their own help, and `mp path` dropped its internal note.
 - Opening a noted row in the TUI preview sends one request instead of three: the note and its label come with `message.get`. A plain message in the desktop reader's HTML mode opens with two requests instead of three.
 - The desktop reader's text mode reads at most 64 KiB of a message's text, as the TUI preview does, and a longer text ends on a "Load the rest" button that reads the whole of it.
 - `message.get` with `body: false` reads no body file: on the 5k bench fixture a headers-only read of the 10 MiB message takes 0.05 ms and reads 0 B, where it took 33 ms and read 10 MiB.

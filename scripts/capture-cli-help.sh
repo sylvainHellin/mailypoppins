@@ -2,7 +2,7 @@
 # Capture the whole `mp --help` surface as one document, by the same algorithm
 # as tests/cli_help_snapshot.rs: run the real binary, print a `$ mp … --help`
 # header before each screen, then recurse into every name listed under
-# `Commands:` (clap's auto-generated `help` excluded).
+# a command heading (clap's auto-generated `help` excluded).
 #
 # The test snapshots this walk through insta; this script writes it to stdout so
 # a baseline artifact can be captured from an installed binary without going
@@ -40,14 +40,15 @@ help_for() {
   printf '%s\n' "$out"
 }
 
-# Subcommand names listed in the `Commands:` block, in the order clap prints
-# them. Continuation lines of a wrapped description are indented past the name
+# Subcommand names listed in the command blocks (clap's `Commands:`, or the
+# top level's `<Topic> commands:` groups), in the order they are printed.
+# Continuation lines of a wrapped description are indented past the name
 # column, so a two-space indent (and no more) identifies a name.
 subcommand_names() {
   awk '
-    $0 == "Commands:" { in_cmds = 1; next }
+    $0 == "Commands:" || /^[^ ].* commands:$/ { in_cmds = 1; next }
     !in_cmds { next }
-    /^[[:space:]]*$/ { exit }
+    /^[[:space:]]*$/ { in_cmds = 0; next }
     /^   / { next }
     /^  / { if ($1 != "help") print $1 }
   '

@@ -1280,13 +1280,14 @@ fn collect_help(sandbox: &Sandbox, path: &[&str], out: &mut String) {
     }
 }
 
-/// Subcommand names listed in the `Commands:` block of a help text, in the
-/// order clap prints them, skipping clap's auto-generated `help`.
+/// Subcommand names listed in the command blocks of a help text (clap's
+/// `Commands:`, or the top level's `<Topic> commands:` groups), in the order
+/// they are printed, skipping clap's auto-generated `help`.
 fn subcommand_names(help: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut in_commands = false;
     for line in help.lines() {
-        if line == "Commands:" {
+        if !line.starts_with(' ') && (line == "Commands:" || line.ends_with(" commands:")) {
             in_commands = true;
             continue;
         }
@@ -1294,7 +1295,8 @@ fn subcommand_names(help: &str) -> Vec<String> {
             continue;
         }
         if line.trim().is_empty() {
-            break;
+            in_commands = false;
+            continue;
         }
         if !line.starts_with("  ") || line.starts_with("   ") {
             continue;
