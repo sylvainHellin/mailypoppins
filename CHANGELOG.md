@@ -4,7 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Daemon: `message.get` takes `note: true` and then answers the row's `note` (or `null`) and its preset's `note_label`, and `message.html` takes `text_fallback: true` with an optional `body_limit` and answers a message without markup with its text instead of a `-32602` refusal. Both keys are optional and an older daemon ignores them: a client that finds no `note` in the answer reads the note with `note.get`, and one that gets the `-32602` refusal reads the text with `message.get`, as before.
+
 ### Changed
+- Opening a noted row in the TUI preview sends one request instead of three: the note and its label come with `message.get`. A plain message in the desktop reader's HTML mode opens with two requests instead of three.
+- The desktop reader's text mode reads at most 64 KiB of a message's text, as the TUI preview does, and a longer text ends on a "Load the rest" button that reads the whole of it.
+- `message.get` with `body: false` reads no body file: on the 5k bench fixture a headers-only read of the 10 MiB message takes 0.05 ms and reads 0 B, where it took 33 ms and read 10 MiB.
+- A repeat `message.html` of the same message reads no file and parses nothing: the daemon keeps the markup of the last messages read, up to 16 MiB, keyed by account, row and the hashes of the files the markup comes from. A plain message asked again is answered without a parse too.
 - `calendar.list`, `calendar.view`, `event.get`, `note.list`, `note.get`, `note.export` and `send.outbox_list` read from the account's pooled connections too: on the 5k fixture a warm call of each opens no store and prepares no statement, where it opened one (`calendar.view` two) and prepared 51 to 52 (`calendar.view` 106). A warm `calendar.reminders` prepared one statement per call and now prepares none. The draft, contact, signature, diagnostic, `hook.list` and other `send.*` reads already opened none; `hook.test` still opens the store on each call.
 - A daemon request that finds its account's pooled connections all busy waits for one without holding a thread of the daemon's async runtime, so other connections' requests go on being served during the wait; a request that finds a free connection takes it at once, at the cost it had before. Message lists, searches, `mailbox.list` and the streams run their reads on a blocking thread, so their milliseconds of SQLite do not hold a runtime thread either.
 - A sync ingests each message without compiling any SQL statement once the store's writer connection has written its first messages, where it compiled 20.5 per new message and 28 per message written again: the transaction, the row, its threading lookups, both full-text indexes and the blob rows now run from the connection's statement cache, which holds 64 statements on every store connection instead of rusqlite's 16 on the writer.
