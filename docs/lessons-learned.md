@@ -4592,6 +4592,10 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - `PRAGMA data_version` cannot tell the daemon of another process's writes while it holds pooled connections, so `list.patch.complete` excludes such writes in the protocol text instead of detecting them.
 - A model client that folds patches must fold the pending ones before it picks the row of its next step; picking first made the model test act on rows an earlier step had removed.
 - `Store::open` rebuilds a garbage file, so a test that needs a store that cannot be opened puts its path under a regular file, and one that needs a read to fail on an open store renames the `messages` table through a raw connection.
+- A test that asserts no event arrives within a window must first wait for every patch the earlier change still has queued: the publisher sends after the call answers, so a clear's trailing `conversation.patch` landed in the next step's silent window (`tests/daemon_notes.rs`).
+- `note.set` on a message that already has a note returns that note by the same id, so a model client that files ids by the call must file each one once, by the state the call returns.
+- Never let a build of the tree run while a planted fault sits in it: a proof run or another agent's build then tests the broken code as the branch's.
+- A temp file name of `<target>.mp-tmp.<pid>` is shared by every thread of one process; `write_atomic` adds a process-wide counter, since two threads saving one draft removed each other's temp file.
 
 ## clap has no headings for subcommands, so `mp --help` groups them in its template (2026-12-11)
 
