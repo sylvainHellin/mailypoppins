@@ -1943,7 +1943,7 @@ tokio::runtime::Builder::new_current_thread()
 
 `on_thread_start` runs for the blocking pool too, and the guard is forgotten rather than held because the thread it belongs to dies with the runtime, which dies with the fixture. `src/tui_tests/actions.rs` is the first fixture that needed it; any future one that drives a command rather than a query needs it too.
 
-The long queries hop too: a list, a search, `mailbox.list` and a stream's pages run through `methods::read_off_thread`, so their milliseconds of SQLite do not hold a runtime worker. In a unit test build that helper carries the calling thread's data root onto the worker for the read's run, so a `#[tokio::test]` that sets `TestDataDir` on its own thread still finds its store; a bare `spawn_blocking` added beside it does not, and resolves the sandbox's empty data directory instead.
+The long queries hop too: a list, a search, `mailbox.list`, a stream's pages and a `message.html` the markup cache does not hold run through `methods::read_off_thread`, so their milliseconds of SQLite do not hold a runtime worker. In a unit test build that helper carries the calling thread's data root onto the worker for the read's run, so a `#[tokio::test]` that sets `TestDataDir` on its own thread still finds its store; a bare `spawn_blocking` added beside it does not, and resolves the sandbox's empty data directory instead.
 
 ## A YAML value with a colon in it is a draft file that does not parse
 

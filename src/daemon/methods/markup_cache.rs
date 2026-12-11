@@ -309,33 +309,51 @@ pub(super) fn rendition_of_row(
     blobs: &BlobStore,
     row: i64,
 ) -> (Option<String>, Vec<String>) {
-    let html = read::blob_hash_of_kind(store, row, "html");
-    let raw = read::blob_hash_of_kind(store, row, "raw");
-    let key = Key {
-        account: account.to_string(),
-        row,
-        html: html.clone(),
-        raw: raw.clone(),
-    };
-    let kept = cache().get(&key);
-    if let Some(kept) = kept {
-        let current = match &kept.inline {
-            Inline::Unused => true,
-            Inline::Listed(listed) => {
-                read::inline_references(store, row).is_ok_and(|references| references == *listed)
-            }
-        };
-        if current {
-            return (kept.markup, kept.pinned);
-        }
+    let key = key_of(account, store, row);
+    if let Some(kept) = kept(&key, store) {
+        return kept;
     }
     // The reads and the parse run outside the lock, so a 10 MiB parse holds
     // up no other reader's hit.
-    let (entry, whole) = render(store, blobs, row, html.as_deref(), raw.as_deref());
+    let (entry, whole) = render(store, blobs, row, key.html.as_deref(), key.raw.as_deref());
     if whole {
         cache().put(key, entry.clone());
     }
     (entry.markup, entry.pinned)
+}
+
+/// [`rendition_of_row`] out of the cache alone, which reads the store and no
+/// blob: `None` when no current rendition of `row` is kept, and the caller
+/// then reads and parses the row where a long read may run.
+pub(super) fn kept_of_row(
+    account: &str,
+    store: &Store,
+    row: i64,
+) -> Option<(Option<String>, Vec<String>)> {
+    kept(&key_of(account, store, row), store)
+}
+
+/// The key `row` of `account` has in `store` now, as the blobs it names.
+fn key_of(account: &str, store: &Store, row: i64) -> Key {
+    Key {
+        account: account.to_string(),
+        row,
+        html: read::blob_hash_of_kind(store, row, "html"),
+        raw: read::blob_hash_of_kind(store, row, "raw"),
+    }
+}
+
+/// The rendition kept under `key`, when the inline references it embedded
+/// are still the ones `store` lists.
+fn kept(key: &Key, store: &Store) -> Option<(Option<String>, Vec<String>)> {
+    let kept = cache().get(key)?;
+    let current = match &kept.inline {
+        Inline::Unused => true,
+        Inline::Listed(listed) => {
+            read::inline_references(store, key.row).is_ok_and(|references| references == *listed)
+        }
+    };
+    current.then_some((kept.markup, kept.pinned))
 }
 
 /// [`rendition_of_row`] without the cache, with whether every read it made

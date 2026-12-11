@@ -160,9 +160,10 @@ impl Method for MessageReadMethod {
         // busy pool. A read of one message is a fraction of a millisecond and
         // runs on the task that called it, where the hop to the blocking pool
         // would cost a third of it. A whole-mailbox `message.list` is over a
-        // hundred milliseconds of SQLite at tens of thousands of rows and a
-        // search tens of milliseconds, which would hold a runtime worker every
-        // other connection shares, so [`list_off_thread`] and
+        // hundred milliseconds of SQLite at tens of thousands of rows, a
+        // search tens of milliseconds and the first rendition of a large
+        // message the parse of megabytes, which would hold a runtime worker
+        // every other connection shares, so [`list_off_thread`] and
         // [`super::read_off_thread`] move them to the blocking pool.
         Box::pin(async move {
             let accounts = self.config.accounts();
@@ -2846,6 +2847,17 @@ fn html_rendition(
     // references made it last time (D4); the CSP below follows the live
     // configuration on every call.
     let (markup, pinned) = super::markup_cache::rendition_of_row(account, store, blobs, row);
+    with_csp(markup, pinned, remote_images)
+}
+
+/// The rendition of `markup` under the CSP tag of `remote_images`, with the
+/// hashes it was made from; the refusal [`html_rendition`] answers for a row
+/// with no markup.
+fn with_csp(
+    markup: Option<String>,
+    pinned: Vec<String>,
+    remote_images: bool,
+) -> Result<(String, Vec<String>), RpcError> {
     let markup = markup.ok_or_else(|| invalid_params(NO_MARKUP))?;
     let rendition = crate::parse::inject_csp_meta(&markup, remote_images);
     Ok((rendition, pinned))
@@ -2881,16 +2893,58 @@ fn rendition_or_row(
     accounts: &[AccountConfig],
     remote_images: bool,
 ) -> Result<Result<Value, i64>, RpcError> {
+    let (name, store, row) = html_row(params, accounts)?;
+    let blobs = BlobStore::new(crate::config::blobs_dir(&name));
+    let rendition = html_rendition(&name, &store, &blobs, row, remote_images);
+    html_answer(&name, row, rendition, remote_images)
+}
+
+/// [`rendition_or_row`] out of the markup cache alone, with no blob read and
+/// no parse: `None` when the cache holds no current rendition of the row.
+fn kept_rendition_or_row(
+    params: &Value,
+    accounts: &[AccountConfig],
+    remote_images: bool,
+) -> Result<Option<Result<Value, i64>>, RpcError> {
+    let (name, store, row) = html_row(params, accounts)?;
+    let Some((markup, pinned)) = super::markup_cache::kept_of_row(&name, &store, row) else {
+        return Ok(None);
+    };
+    html_answer(
+        &name,
+        row,
+        with_csp(markup, pinned, remote_images),
+        remote_images,
+    )
+    .map(Some)
+}
+
+/// The account `message.html` names, its store and the id of the row it
+/// addresses.
+fn html_row(
+    params: &Value,
+    accounts: &[AccountConfig],
+) -> Result<(String, crate::store::pool::Reader, i64), RpcError> {
     let name = string_param(params, "account")?;
     super::account::ready_account(accounts, &name)?;
 
     let store = read_store(&crate::config::store_path(&name))
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
-    let blobs = BlobStore::new(crate::config::blobs_dir(&name));
-    let row = address(params, &store, &name)?;
-    match html_rendition(&name, &store, &blobs, row.id, remote_images) {
-        Ok((rendition, _pinned)) => inline_html(&name, row.id, rendition, remote_images).map(Ok),
-        Err(refusal) if refusal.message == NO_MARKUP => Ok(Err(row.id)),
+    let row = address(params, &store, &name)?.id;
+    Ok((name, store, row))
+}
+
+/// `message.html`'s answer for `row` out of its `rendition`, or the row id
+/// when the row has no markup.
+fn html_answer(
+    name: &str,
+    row: i64,
+    rendition: Result<(String, Vec<String>), RpcError>,
+    remote_images: bool,
+) -> Result<Result<Value, i64>, RpcError> {
+    match rendition {
+        Ok((rendition, _pinned)) => inline_html(name, row, rendition, remote_images).map(Ok),
+        Err(refusal) if refusal.message == NO_MARKUP => Ok(Err(row)),
         Err(refusal) => Err(refusal),
     }
 }
@@ -2900,6 +2954,11 @@ fn rendition_or_row(
 /// [`get`] reads it under the request's `body_limit`, rather than the
 /// `-32602` refusal, so a reader opens a plain message in one request rather
 /// than a refused one and a `message.get` (D4).
+///
+/// A rendition the markup cache keeps is answered on the calling task, as
+/// a read of one row is. A row the cache does not hold is read and parsed on
+/// the blocking pool, as the other long reads are: its raw message can be
+/// megabytes, which would hold a runtime worker every connection shares.
 async fn html_or_text(
     params: &Value,
     accounts: &[AccountConfig],
@@ -2909,7 +2968,17 @@ async fn html_or_text(
     use mp_protocol::rendition::{MessageHtml, MessageHtmlText};
 
     let text_fallback = flag_param(params, "text_fallback", false)?;
-    let row_id = match rendition_or_row(params, accounts, remote_images)? {
+    let answer = match kept_rendition_or_row(params, accounts, remote_images)? {
+        Some(answer) => answer,
+        None => {
+            let (params, accounts) = (params.clone(), accounts.to_vec());
+            super::read_off_thread(mp_protocol::rendition::METHOD_MESSAGE_HTML, move || {
+                rendition_or_row(&params, &accounts, remote_images)
+            })
+            .await?
+        }
+    };
+    let row_id = match answer {
         Ok(answer) => return Ok(answer),
         Err(row_id) if text_fallback => row_id,
         Err(_) => return Err(invalid_params(NO_MARKUP)),
@@ -5361,6 +5430,23 @@ Only the text of {id}.\r\n"
                 .expect("markup")
                 .contains("The markup of"));
             assert!(answer.get("text").is_none(), "{answer}");
+        }
+
+        /// The first `message.html` of a row, which reads its blobs and
+        /// parses its markup, runs off the calling thread as the other large
+        /// reads do; the repeat, which the markup cache answers, reads no
+        /// blob at all (D4).
+        #[tokio::test]
+        async fn a_first_html_request_reads_its_blobs_off_the_calling_thread() {
+            let fx = stored_raw(&html_raw("off-thread"));
+            for call in ["first", "repeat"] {
+                let before = reads::on_this_thread();
+                let answer = fx.html(json!({})).await.expect("the rendition");
+                let read = reads::on_this_thread() - before;
+                assert_eq!(read, 0, "blobs read on this thread by the {call} call");
+                let markup = answer["html"].as_str().expect("the markup");
+                assert!(markup.contains("The markup of off-thread."), "{answer}");
+            }
         }
 
         /// A request for the headers alone reads no blob: the body it would
