@@ -454,9 +454,21 @@ impl MessagePreview {
 /// One row's body and recipients through the one `message.get` that
 /// [`message_body`] sends.
 pub fn message_preview(q: &dyn Queries, account: &str, row_id: i64) -> Result<MessagePreview> {
+    message_preview_within(q, account, row_id, None)
+}
+
+/// [`message_preview`] with the body cut at `body_limit` bytes when one is
+/// given, [`MessagePreview::truncated`] saying whether it was: what a
+/// reader shows before it asks for the rest.
+pub fn message_preview_within(
+    q: &dyn Queries,
+    account: &str,
+    row_id: i64,
+    body_limit: Option<usize>,
+) -> Result<MessagePreview> {
     let answer = q.call(
         "message.get",
-        MessagePreview::params(account, row_id, None, false),
+        MessagePreview::params(account, row_id, body_limit, false),
     )?;
     Ok(MessagePreview::from_answer(&answer))
 }
@@ -855,6 +867,22 @@ mod tests {
             rows[1].selector,
             "mp://work/inbox/Invoice-2025-114@example.com"
         );
+    }
+
+    /// A capped preview read sends its `body_limit` and reads the cut back
+    /// (D4); the uncapped one sends none.
+    #[test]
+    fn a_capped_preview_read_sends_its_body_limit() {
+        let door = Canned::new(serde_json::json!({
+            "body": "head", "body_truncated": true,
+        }));
+        let preview = message_preview_within(&door, "work", 7, Some(4)).expect("a preview");
+        assert!(preview.truncated);
+        message_preview(&door, "work", 7).expect("a preview");
+        let seen = door.seen.borrow();
+        assert_eq!(seen[0].0, "message.get");
+        assert_eq!(seen[0].1["body_limit"], 4);
+        assert!(seen[1].1.get("body_limit").is_none_or(Value::is_null));
     }
 
     /// The window call asks with the committed request and decodes the
