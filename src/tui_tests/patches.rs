@@ -198,6 +198,8 @@ struct Fixture {
     queue: crate::daemon::state::EventQueue,
     canonical: std::sync::Arc<crate::daemon::state::CanonicalState>,
     mailbox: String,
+    /// The last revision handed to the `App`.
+    revision: u64,
     _data: crate::config::test_env::TestDataDir,
     /// Held for the fixture's life, dropped last: the TUI keeps the uid of
     /// each listed row in a process-wide table keyed by account and mailbox
@@ -258,6 +260,7 @@ impl Fixture {
             queue,
             canonical,
             mailbox: mailbox.to_string(),
+            revision,
             _data: data,
             _serial: serial,
         };
@@ -294,6 +297,7 @@ impl Fixture {
         crate::daemon::list_patch::flush(&self.canonical, A);
         let mut patches = 0;
         for (revision, event) in self.queue.drain_all() {
+            self.revision = self.revision.max(revision.get());
             if event.kind().ends_with(".patch") {
                 patches += 1;
             }
@@ -357,11 +361,51 @@ impl Fixture {
             .unwrap_or_else(|| panic!("a row {mid}"));
         self.app.list_index = at;
     }
+
+    /// Hand the `App` one event of `kind` the daemon did not send, after every
+    /// one it did, and run the reads it queued, answering how many list reads
+    /// it cost.
+    fn deliver(&mut self, kind: &str, payload: Value) -> usize {
+        self.pump();
+        while run_load(&mut self.app).is_some() {}
+        self.forget();
+        self.send(kind, payload);
+        while run_load(&mut self.app).is_some() {}
+        let reads = self.list_reads();
+        self.forget();
+        reads
+    }
+
+    /// Hand the `App` one event of `kind` the daemon did not send, at the
+    /// next revision, and nothing else.
+    fn send(&mut self, kind: &str, payload: Value) {
+        self.revision += 1;
+        self.app.apply_event(&EventEnvelope {
+            instance_id: INSTANCE.to_string(),
+            revision: self.revision,
+            kind: kind.to_string(),
+            payload,
+        });
+    }
 }
 
 /// Run the oldest queued mailbox load the way `Action::LoadMailbox` does,
 /// answering whether it was current, or `None` when none was queued.
 fn run_load(app: &mut App) -> Option<bool> {
+    let read = read_load(app)?;
+    Some(land_load(app, read))
+}
+
+/// A queued mailbox load, read and not landed yet.
+struct Read {
+    mailbox_idx: usize,
+    generation: u64,
+    entries: Vec<crate::tui::app::EmailEntry>,
+}
+
+/// Take the oldest queued mailbox load and read it, as the background worker
+/// does, or `None` when none was queued.
+fn read_load(app: &mut App) -> Option<Read> {
     let at = app
         .pending_actions
         .iter()
@@ -381,6 +425,20 @@ fn run_load(app: &mut App) -> Option<bool> {
         let door: &dyn Queries = app.session.as_ref().expect("a session");
         list_mailbox(door, A, &mailbox, expanded.as_deref()).expect("the mailbox lists")
     };
+    Some(Read {
+        mailbox_idx,
+        generation,
+        entries,
+    })
+}
+
+/// Hand a read's answer to the `App`, answering whether it was current.
+fn land_load(app: &mut App, read: Read) -> bool {
+    let Read {
+        mailbox_idx,
+        generation,
+        entries,
+    } = read;
     let current = generation == app.mailbox_load_generation;
     app.bg_count += 1;
     handle_bg_result(
@@ -392,7 +450,7 @@ fn run_load(app: &mut App) -> Option<bool> {
             entries,
         },
     );
-    Some(current)
+    current
 }
 
 /// Fail with the lines where `held` and `fresh` part, which a whole-list
@@ -441,12 +499,15 @@ struct Cost {
     lost: Vec<&'static str>,
 }
 
-/// Replay [`steps`] over the list `fx` holds, with the cursor on `s3@x`, a
-/// mark on `s2@x` and, as conversations, the inbox's second thread expanded.
+/// Replay [`steps`] over the list `fx` holds, with the cursor on `s3@x`, marks
+/// on `s2@x` and on `s0@x`, which a step deletes, and, as conversations, the
+/// inbox's second thread expanded (Later: the cursor on `l0@x`, a mark on
+/// `t1a@x`).
 ///
 /// After each step the events are handed over and any read they queued is
-/// run, and then the held list must equal a fresh read, and the cursor, the
-/// mark and the expansion must be where they were.
+/// run, and then the held list must equal a fresh read, the cursor, the mark
+/// and the expansion must be where they were, and no mark may name a row no
+/// longer listed.
 fn replay(fx: &mut Fixture) -> Vec<Cost> {
     let expanded = if fx.app.conversation_mode() && fx.mailbox == "inbox" {
         fx.cursor_on("t2s@x");
@@ -469,6 +530,12 @@ fn replay(fx: &mut Fixture) -> Vec<Cost> {
     let cursor_key = fx.key_of(cursor);
     let mark_key = fx.key_of(mark);
     fx.app.selection.insert(mark_key.clone());
+    // A mark on a message a step removes, which must leave with it (Later's
+    // `t1a@x` does that already).
+    if fx.mailbox == "inbox" {
+        let gone = fx.key_of("s0@x");
+        fx.app.selection.insert(gone);
+    }
     assert_same(&fx.held(), &fx.fresh(), "the first read");
     fx.forget();
     let promised = if fx.app.conversation_mode() {
@@ -500,6 +567,24 @@ fn replay(fx: &mut Fixture) -> Vec<Cost> {
         }
         if held_keys.contains(&mark_key) && !fx.app.selection.contains(&mark_key) {
             lost.push("mark");
+        }
+        // A conversation lists its members too, as `scrub_selection` counts
+        // them: a mark on a member stays when another message becomes the
+        // conversation's newest.
+        let members: Vec<EntryKey> = fx
+            .app
+            .emails
+            .iter()
+            .filter_map(|e| e.header())
+            .flat_map(|h| h.member_ids.iter().copied().map(EntryKey::Msg))
+            .collect();
+        if fx
+            .app
+            .selection
+            .iter()
+            .any(|key| !held_keys.contains(key) && !members.contains(key))
+        {
+            lost.push("a mark on a row no longer listed");
         }
         if let Some(thread) = &expanded {
             let listed = fx
@@ -594,4 +679,233 @@ fn without_the_promise_the_requests_are_unchanged() {
     // Each promise is its own list's.
     assert_eq!(run(true, &[LIST_PATCH_COMPLETE]), threads);
     assert_eq!(run(false, &[CONVERSATION_PATCH_COMPLETE]), flat);
+}
+
+/// The capabilities that promise the patches of a list held flat or as
+/// conversations.
+fn promise(conversations: bool) -> &'static [&'static str] {
+    if conversations {
+        &[CONVERSATION_PATCH_COMPLETE]
+    } else {
+        &[LIST_PATCH_COMPLETE]
+    }
+}
+
+/// An event the patches say nothing of still reads the list again under the
+/// promise: an invalidate of a scope no patch covers, a `reset`, an op from a
+/// later daemon. One a patch covers (an invalidate of the listing) does not.
+#[test]
+fn what_no_patch_covers_still_reads_the_list_again() {
+    use mp_protocol::events::{KIND_CONVERSATION_PATCH, KIND_INVALIDATE, KIND_LIST_PATCH};
+    for conversations in [false, true] {
+        let mut fx = Fixture::new("inbox", conversations, promise(conversations));
+        let invalidate =
+            |scope: Value| json!({"resource": format!("mailbox:{A}/inbox"), "scope": scope});
+        let patch = |op: Value| {
+            if conversations {
+                (
+                    KIND_CONVERSATION_PATCH,
+                    json!({"account": A, "mailbox": "inbox", "ops": [op]}),
+                )
+            } else {
+                (
+                    KIND_LIST_PATCH,
+                    json!({"account": A, "mailbox": "inbox", "total": 11, "ops": [op]}),
+                )
+            }
+        };
+        let mode = if conversations {
+            "conversations"
+        } else {
+            "flat"
+        };
+        let listing = fx.deliver(KIND_INVALIDATE, invalidate(Value::Null));
+        assert_eq!(listing, 0, "{mode}: the listing's invalidate");
+        let listing = fx.deliver(KIND_INVALIDATE, invalidate(json!({"query": "list"})));
+        assert_eq!(listing, 0, "{mode}: the list scope's invalidate");
+        let search = fx.deliver(KIND_INVALIDATE, invalidate(json!({"query": "search"})));
+        assert_eq!(search, 1, "{mode}: a scope no patch covers");
+        let (kind, reset) = patch(json!({"op": "reset"}));
+        assert_eq!(fx.deliver(kind, reset), 1, "{mode}: a reset");
+        let (kind, unknown) = patch(json!({"op": "regroup", "thread_id": "t9"}));
+        assert_eq!(
+            fx.deliver(kind, unknown),
+            1,
+            "{mode}: an op this build does not know"
+        );
+        assert_same(&fx.held(), &fx.fresh(), mode);
+    }
+}
+
+/// A counts invalidate re-streams a conversation list only when its patches
+/// were not promised; a flat list never re-read on one.
+#[test]
+fn a_counts_invalidate_restreams_conversations_only_without_the_promise() {
+    use mp_protocol::events::KIND_INVALIDATE;
+    let counts = json!({"resource": format!("mailbox:{A}/inbox"), "scope": {"query": "counts"}});
+    for (conversations, capabilities, reads) in [
+        (true, &[][..], 1),
+        (true, promise(true), 0),
+        (false, &[][..], 0),
+        (false, promise(false), 0),
+    ] {
+        let mut fx = Fixture::new("inbox", conversations, capabilities);
+        let got = fx.deliver(KIND_INVALIDATE, counts.clone());
+        assert_eq!(
+            got, reads,
+            "conversations {conversations}, {capabilities:?}"
+        );
+    }
+}
+
+/// A fetch or a sync that rolled nothing back reads no list under the
+/// promise, the patches it published having moved the list already, and drops
+/// the other mailboxes' cached lists; a rollback, which no patch names row by
+/// row, and a daemon that promised nothing read the open list again.
+#[test]
+fn a_settled_sync_reads_the_list_again_only_without_the_promise_or_after_a_rollback() {
+    for conversations in [false, true] {
+        for full in [false, true] {
+            for (capabilities, rolled_back, reads) in [
+                (promise(conversations), 0, 0),
+                (promise(conversations), 1, 1),
+                (&[][..], 0, 1),
+            ] {
+                let mut fx = Fixture::new("inbox", conversations, capabilities);
+                let later = fx
+                    .app
+                    .mailboxes
+                    .iter()
+                    .position(|mb| mailbox_key(mb) == "Later")
+                    .expect("Later");
+                fx.app.email_cache[later] = Some(std::sync::Arc::new(Vec::new()));
+                let account_index = fx.app.active_account;
+                let result = Ok(String::new());
+                handle_bg_result(
+                    &mut fx.app,
+                    if full {
+                        BgResult::Sync {
+                            account_index,
+                            result,
+                            rolled_back,
+                        }
+                    } else {
+                        BgResult::Fetch {
+                            account_index,
+                            result,
+                            rolled_back,
+                        }
+                    },
+                );
+                while run_load(&mut fx.app).is_some() {}
+                let case = format!(
+                    "conversations {conversations}, full {full}, {capabilities:?}, rolled back {rolled_back}"
+                );
+                assert_eq!(fx.list_reads(), reads, "{case}");
+                assert!(
+                    fx.app.email_cache[later].is_none(),
+                    "{case}: Later's cached list"
+                );
+            }
+        }
+    }
+}
+
+/// The patches that arrive while a read is in flight are logged and folded
+/// over its answer once it lands, which predates them.
+#[test]
+fn patches_behind_a_read_in_flight_go_over_its_answer() {
+    for conversations in [false, true] {
+        let mut fx = Fixture::new("inbox", conversations, promise(conversations));
+        fx.app.reload_current_mailbox();
+        let read = read_load(&mut fx.app).expect("a queued read");
+        fx.act(
+            "message.set_flag",
+            "s1@x",
+            "inbox",
+            &json!({"flagged": true}),
+        );
+        fx.act(
+            "message.move",
+            "s2@x",
+            "inbox",
+            &json!({"destination": "later"}),
+        );
+        assert!(fx.pump() > 0, "patches came");
+        assert!(land_load(&mut fx.app, read), "the read was current");
+        fx.forget();
+        while run_load(&mut fx.app).is_some() {}
+        assert_eq!(
+            fx.list_reads(),
+            0,
+            "conversations {conversations}: no second read"
+        );
+        assert_same(
+            &fx.held(),
+            &fx.fresh(),
+            &format!("conversations {conversations}"),
+        );
+    }
+}
+
+/// More than 64 patches behind one read give up the log and read the list
+/// again.
+#[test]
+fn a_full_log_reads_the_list_again() {
+    use mp_protocol::events::KIND_LIST_PATCH;
+    let mut fx = Fixture::new("inbox", false, promise(false));
+    fx.app.reload_current_mailbox();
+    let empty = json!({"account": A, "mailbox": "inbox", "total": 11, "ops": []});
+    for _ in 0..64 {
+        fx.send(KIND_LIST_PATCH, empty.clone());
+    }
+    let generation = fx.app.mailbox_load_generation;
+    assert_eq!(queued_loads(&fx.app), 1, "the 64th patch is logged");
+    fx.send(KIND_LIST_PATCH, empty);
+    assert!(
+        fx.app.mailbox_load_generation > generation,
+        "the 65th patch reads the list again"
+    );
+    while run_load(&mut fx.app).is_some() {}
+    assert_eq!(fx.app.patches.reading(), None, "the reads landed");
+    assert_same(&fx.held(), &fx.fresh(), "after the log");
+}
+
+/// A patch keeps the search filter, and the visible rows are the ones the
+/// filter keeps of the list held after it, with the cursor on its message.
+#[test]
+fn a_patch_keeps_the_filter_and_its_visible_rows() {
+    for conversations in [false, true] {
+        let mut fx = Fixture::new("inbox", conversations, promise(conversations));
+        fx.app.search_query = "s".to_string();
+        fx.app.rebuild_visible();
+        fx.cursor_on("s3@x");
+        let cursor = fx.key_of("s3@x");
+        let mode = if conversations {
+            "conversations"
+        } else {
+            "flat"
+        };
+        for (method, mid, extra) in [
+            ("message.set_flag", "s1@x", json!({"flagged": true})),
+            ("message.move", "s2@x", json!({"destination": "later"})),
+            ("message.delete", "s0@x", json!({})),
+        ] {
+            fx.act(method, mid, "inbox", &extra);
+            fx.pump();
+            while run_load(&mut fx.app).is_some() {}
+            assert_eq!(fx.list_reads(), 0, "{mode} {method}");
+            fx.forget();
+            assert_eq!(fx.app.search_query, "s", "{mode} {method}: the filter");
+            let visible = fx.app.visible.clone();
+            assert!(
+                visible.len() < fx.app.emails.len(),
+                "{mode} {method}: the filter hides rows"
+            );
+            fx.app.rebuild_visible();
+            assert_eq!(visible, fx.app.visible, "{mode} {method}: the visible rows");
+            let at = fx.app.selected_email().and_then(|e| e.key());
+            assert_eq!(at.as_ref(), Some(&cursor), "{mode} {method}: the cursor");
+        }
+    }
 }
