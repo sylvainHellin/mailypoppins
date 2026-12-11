@@ -173,7 +173,7 @@ pub(super) fn render_activity_overlay(app: &mut App, frame: &mut Frame, area: Re
     frame.render_widget(content, content_area);
 }
 
-fn level_color(level: &StatusLevel) -> ratatui::style::Color {
+pub(super) fn level_color(level: &StatusLevel) -> ratatui::style::Color {
     match level {
         StatusLevel::Success => theme::active().success,
         StatusLevel::Error => theme::active().error,

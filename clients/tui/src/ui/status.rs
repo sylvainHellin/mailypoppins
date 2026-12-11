@@ -13,8 +13,9 @@ use super::super::app::{
     KEYMAP,
 };
 use super::super::{glyphs, theme};
+use super::activity::level_color;
 use super::preview::has_quote_runs;
-use super::util::display_width;
+use super::util::{display_width, truncate};
 use super::widgets;
 
 /// Rows the status line occupies: one line without a box.
@@ -334,9 +335,23 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         .filter(|(_, _, width)| pills[0].width() + PILL_GAP + width <= total);
     let view_width = view.as_ref().map_or(0, |(_, _, width)| width + 2);
 
+    // On one card no activity card is drawn (PERSO-429), so the latest
+    // status message stands after the mode pill while it lasts, cut to the
+    // room the view keys leave; the other pills and the hints give way to
+    // it in their usual order. `reserved` is its cells and the space before.
+    let notice = narrow_notice(app).map(|(message, colour)| {
+        let room =
+            total.saturating_sub(pills[0].width() + 1 + view_width.saturating_sub(2) + PILL_GAP);
+        (truncate(&message, room), colour)
+    });
+    let reserved = notice
+        .as_ref()
+        .filter(|(text, _)| !text.is_empty())
+        .map_or(0, |(text, _)| 1 + display_width(text));
+
     // The pills that fit beside the view keys, taken by rank until one
     // does not: the mode pill always.
-    let budget = total.saturating_sub(view_width.saturating_sub(2) + PILL_GAP);
+    let budget = total.saturating_sub(view_width.saturating_sub(2) + PILL_GAP + reserved);
     let mut ranked: Vec<usize> = (0..pills.len()).collect();
     ranked.sort_by_key(|&i| pills[i].rank);
     let mut kept = vec![false; pills.len()];
@@ -356,7 +371,7 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     // the palette (`:`) still list every binding, so nothing left out here
     // is unreachable. Before any hint goes, the pills that repeat a card
     // give way: one shows only beside every hint.
-    let room = |used: usize| total.saturating_sub(used + PILL_GAP + view_width);
+    let room = |used: usize| total.saturating_sub(used + reserved + PILL_GAP + view_width);
     let priority = hint_priority(ctx);
     let mut kept_hints = hints_that_fit(&hints, room(used), priority, first_to_go);
     if kept_hints.contains(&false) && kept.iter().zip(&pills).any(|(k, p)| *k && p.yields) {
@@ -373,6 +388,10 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
             spans.push(Span::raw(" "));
         }
         spans.extend(widgets::pill(pill.text, pill.fill, pill.fg, pill.bold));
+    }
+    if let Some((text, colour)) = notice.filter(|_| reserved > 0) {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(text, Style::default().fg(colour)));
     }
 
     let mut right: Vec<Span> = Vec::with_capacity(hints.len() * 4 + 4);
@@ -402,7 +421,9 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         right.push(Span::styled(label, label_style));
     }
     // The hints stand right-aligned, at least the gap away from the pills.
-    let pad = total.saturating_sub(used + right_width).max(PILL_GAP);
+    let pad = total
+        .saturating_sub(used + reserved + right_width)
+        .max(PILL_GAP);
     if right_width > 0 {
         spans.push(Span::raw(" ".repeat(pad)));
         spans.extend(right);
@@ -410,6 +431,25 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
 
     let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
     frame.render_widget(bar, inner);
+}
+
+/// The status message the Mail view's one card (below 100 columns) says on
+/// the status line, with its level's colour, while its ticks run: the
+/// wider tiers draw it in the activity card.
+fn narrow_notice(app: &App) -> Option<(String, Color)> {
+    if app.view != View::Mail
+        || width_tier(app.terminal_width) != Tier::Narrow
+        || app.status_ticks == 0
+    {
+        return None;
+    }
+    let message = app.status_message.as_deref()?;
+    let colour = app
+        .status_log
+        .back()
+        .filter(|entry| entry.message == message)
+        .map_or(theme::active().info, |entry| level_color(&entry.level));
+    Some((message.to_string(), colour))
 }
 
 /// The cells of one `keys` + label pair.
@@ -1593,6 +1633,55 @@ mod tests {
             row.contains(&format!("[ {} Inbox ]", glyphs::MAILBOX_INBOX.rich)),
             "{row}"
         );
+    }
+
+    /// On one card (below 100 columns) no activity card is drawn, so the
+    /// latest status message stands on the status line while it lasts, in
+    /// its level's colour, and leaves with it (PERSO-429).
+    #[test]
+    fn the_narrow_status_line_says_the_latest_message_while_it_lasts() {
+        use crate::app::StatusLevel;
+        let t = crate::theme::active();
+        let mut app = synced(gf::mail_fixture());
+        app.set_status_level("Archive failed: boom".to_string(), StatusLevel::Error);
+        let buffer = render_buffer(&mut app, 80, 24);
+        let row = gf::row_text(&buffer, 23);
+        assert!(row.starts_with(" [ MAIL ]"), "{row}");
+        let at = row.find("Archive failed: boom").expect(&row);
+        let x = row[..at].chars().count() as u16;
+        assert_eq!(buffer[(x, 23)].fg, t.error, "{row}");
+        assert!(row.contains(VIEW_KEYS), "the view keys stay: {row}");
+        // At 160 columns the activity card says it; the line keeps its keys.
+        let row = hint_row_at(&mut app, 160);
+        assert!(!row.contains("Archive failed"), "{row}");
+        while app.status_ticks > 0 {
+            app.tick_status();
+        }
+        let row = gf::row_text(&render_buffer(&mut app, 80, 24), 23);
+        assert!(
+            !row.contains("Archive failed"),
+            "gone once it expires: {row}"
+        );
+    }
+
+    /// `!` on one card, where no activity card is drawn, opens the activity
+    /// log instead (PERSO-429); from 100 columns up it still toggles the
+    /// card.
+    #[test]
+    fn bang_on_one_card_opens_the_activity_log() {
+        let mut app = gf::mail_fixture();
+        app.push_status("Synced".to_string(), crate::app::StatusLevel::Success);
+        render_buffer(&mut app, 80, 24);
+        app.handle_key(KeyEvent::from(KeyCode::Char('!')));
+        assert!(matches!(app.overlay, Overlay::Activity));
+        assert!(app.show_activity_log, "the card's flag is left alone");
+        let text = gf::text_rows(&render_buffer(&mut app, 80, 24));
+        assert!(text.contains("Activity Log (1)"), "{text}");
+        let mut app = gf::mail_fixture();
+        render_buffer(&mut app, 120, 40);
+        app.handle_key(KeyEvent::from(KeyCode::Char('!')));
+        assert!(matches!(app.overlay, Overlay::None));
+        assert!(!app.show_activity_log);
     }
 
     /// A body whose reply quotes the letter it answers, past the fold.
