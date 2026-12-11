@@ -4548,7 +4548,7 @@ The `list.patch` block test reads the uids before the block for that reason, and
 `log::set_logger` succeeds once per process, and every unit test of the library runs in one binary, so a second test that installs its own capture logger panics, or finds the first one's logger and sees nothing.
 `crate::test_log::warnings(target)` installs one capture for the whole binary and filters it by target; a test calls it once before the code it checks, since a warning logged before the first call is lost, and tells its own lines apart by a name of its own (an account, a draft id).
 
-## A sync pass's listing changes travel with its observations, and a reset reads the account's own mailboxes (2026-12-10)
+## A sync pass's listing changes travel with its observations, and a reset reads the account's own mailboxes (2026-12-11)
 
 - A sync pass reports the rows it lists through the `ObservationSink` it already carries for arrivals (`push_listed`), and the daemon hands the whole pass to the account's `list.patch` publisher as one batch (`list_patch::enqueue_listed`): one event per message would mean thousands of events for a first sync, while the ingest still commits one transaction per message.
 - A store write that a sync or a repair runs on many rows returns the rows it changed (`MutatedRow`, read with the same `SELECT` or a `RETURNING`), so the pass can name them without a second read; a write that only returns a count can only be published as a `reset`.
