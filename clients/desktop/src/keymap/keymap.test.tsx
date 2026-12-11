@@ -80,7 +80,8 @@ describe("keyboard routing", () => {
     expect(selectedSubject()).toMatch(/Quarterly ledger review/);
     const reader = screen.getByRole("complementary", { name: "Reader" });
     expect(await within(reader).findByRole("heading", { name: "Quarterly ledger review" })).toBeInTheDocument();
-    expect(within(reader).getByTitle("Message body: Quarterly ledger review")).toHaveAttribute(
+    // The body follows on its own pace after a burst (bodyPace), not with the headers.
+    expect(await within(reader).findByTitle("Message body: Quarterly ledger review")).toHaveAttribute(
       "src",
       "mpmsg://localhost/work/1001",
     );
