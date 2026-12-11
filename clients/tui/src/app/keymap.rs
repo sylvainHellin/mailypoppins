@@ -1701,13 +1701,16 @@ pub static KEYMAP: &[KeyBinding] = &[
     // Read-only list + fuzzy search + detail. Live only in the Contacts view;
     // dispatched via the pane context like the Mail list. The `/` search input
     // itself is hand-dispatched (free-text) once armed by ContactsSearch.
-    b(
-        "j/k",
-        Chord::CharOrCode('j', SpecialCode::Down),
-        KeyCtx::Contacts,
-        KeyAction::ContactsDown,
-        "Navigate contacts",
-        true,
+    short(
+        b(
+            "j/k",
+            Chord::CharOrCode('j', SpecialCode::Down),
+            KeyCtx::Contacts,
+            KeyAction::ContactsDown,
+            "Navigate contacts",
+            true,
+        ),
+        "Navigate",
     ),
     b(
         "",
@@ -1727,14 +1730,16 @@ pub static KEYMAP: &[KeyBinding] = &[
         "",
         false,
     ),
+    // Named, so the `g` leader's hints list it as the mail view's list its
+    // continuations; the help shows it in the `gg / G` row below.
     row(
-        "",
+        "gg",
         Chord::Char('g'),
         Some('g'),
         KeyCtx::Contacts,
         Guard::None,
         KeyAction::ContactsTop,
-        "",
+        "Jump to top",
         false,
     ),
     b(
@@ -1745,13 +1750,16 @@ pub static KEYMAP: &[KeyBinding] = &[
         "Jump to top / bottom",
         false,
     ),
-    b(
-        "/",
-        Chord::Char('/'),
-        KeyCtx::Contacts,
-        KeyAction::ContactsSearch,
-        "Fuzzy search",
-        true,
+    short(
+        b(
+            "/",
+            Chord::Char('/'),
+            KeyCtx::Contacts,
+            KeyAction::ContactsSearch,
+            "Fuzzy search",
+            true,
+        ),
+        "Search",
     ),
     short(
         b(
@@ -1781,7 +1789,7 @@ pub static KEYMAP: &[KeyBinding] = &[
             "Send contact as vCard",
             true,
         ),
-        "Send vCard",
+        "vCard",
     ),
     // `c` is free in this context: the Global `c` is a leader continuation
     // (`Space c`), and the mail-list `c` (edit recipients) is KeyCtx::List.
@@ -1794,7 +1802,7 @@ pub static KEYMAP: &[KeyBinding] = &[
             "Copy email address",
             true,
         ),
-        "Copy email",
+        "Copy",
     ),
     short(
         b(
@@ -2186,6 +2194,7 @@ pub fn help_sections() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)>
                 if kb.keys.is_empty()
                     || matches!(kb.chord, Chord::PrefixLeader(_))
                     || entries.iter().any(|(k, _)| *k == kb.keys)
+                    || part_of_a_combined_row(kb)
                 {
                     continue;
                 }
@@ -2195,6 +2204,17 @@ pub fn help_sections() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)>
         })
         .filter(|(_, entries)| !entries.is_empty())
         .collect()
+}
+
+/// Whether another row of `kb`'s context names `kb`'s keys as one part of
+/// its combined keys, as `gg / G` names `gg`: the help and the palette show
+/// `kb` there, while a pending leader's hints name it on its own.
+fn part_of_a_combined_row(kb: &KeyBinding) -> bool {
+    KEYMAP.iter().any(|other| {
+        other.ctx == kb.ctx
+            && other.keys != kb.keys
+            && other.keys.split(" / ").any(|part| part == kb.keys)
+    })
 }
 
 /// Bindings live in `ctx` that opt into the hint bar, in table order. Skips
@@ -2239,7 +2259,7 @@ pub fn prefix_continuations(
 pub fn palette_actions() -> Vec<(KeyAction, &'static str)> {
     let mut out: Vec<(KeyAction, &'static str)> = Vec::new();
     for kb in KEYMAP {
-        if kb.desc.is_empty() || !kb.action.palette_runnable() {
+        if kb.desc.is_empty() || !kb.action.palette_runnable() || part_of_a_combined_row(kb) {
             continue;
         }
         if out.iter().any(|(a, _)| *a == kb.action) {

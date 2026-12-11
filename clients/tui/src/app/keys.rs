@@ -6453,9 +6453,9 @@ mod tests {
                 &["ss", "sS", "sx", "sl", "sc", "sf", "sb"],
             ),
             ("mail", gf::mail_fixture, ' ', &views),
-            // `gg`, the one `g` key of Contacts, has no row of its own to
-            // show: `gg / G` stands in the help under `G`.
-            ("contacts", gf::contacts_fixture, 'g', &[]),
+            // `gg`, the one `g` key of Contacts, names itself as the mail
+            // view's continuations do; the help keeps it in `gg / G`.
+            ("contacts", gf::contacts_fixture, 'g', &["gg"]),
             ("contacts", gf::contacts_fixture, 's', &system),
             ("contacts", gf::contacts_fixture, ' ', &views),
             ("calendar", gf::calendar_fixture, 'g', &["gt"]),

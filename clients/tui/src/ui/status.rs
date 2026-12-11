@@ -558,9 +558,9 @@ mod tests {
     }
 
     /// A pending leader's hints are the continuations the which-key popup
-    /// lists, in its order: a `KEYMAP` row with no keys to show (the second
-    /// `g` of `gg`) is no hint, and `ga` is left out with one account, where
-    /// it runs nothing. A leader with nothing to list shows its badge alone.
+    /// lists, in its order: a `KEYMAP` row with no keys to show is no hint,
+    /// and `ga` is left out with one account, where it runs nothing. A
+    /// leader with nothing to list shows its badge alone.
     #[test]
     fn a_pending_leader_hints_the_continuations_the_popup_lists() {
         type Fixture = fn() -> App;

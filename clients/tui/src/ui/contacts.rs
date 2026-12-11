@@ -13,9 +13,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use super::super::app::App;
+use chrono::{DateTime, Utc};
+
+use super::super::app::{width_tier, App, Tier, Tz};
 use super::super::{glyphs, theme};
-use super::list::{paint_row_cursor, RowCursor};
+use super::list::{
+    input_line, paint_row_cursor, position_counter, relative_day, NameColumns, RowCursor,
+};
 use super::util::truncate;
 use super::widgets::{card, card_titled};
 
@@ -54,8 +58,10 @@ pub(super) fn render_contacts_split(
 }
 
 /// The list column: a card titled `contacts` with the number of contacts
-/// shown after its name, a fuzzy-search input line, then the ranked contact
-/// list with the mail list's cursor row on the selected one. The list has
+/// shown after its name and the cursor's place on its bottom border, the
+/// search line while a search is on, then the ranked contact list in the
+/// mail list's forms: the name in the sender column, the address muted
+/// after it, the mail list's cursor row on the selected one. The list has
 /// the focus whenever the view is up: every key of the view acts on it.
 fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let cv = &app.contacts_view;
@@ -63,59 +69,30 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         cv.matches.len().to_string(),
         Style::default().fg(theme::active().text_muted),
     )];
-    let block = card_titled("contacts", count, true, None);
+    let bottom = position_counter(cv.list_index, cv.matches.len());
+    let block = card_titled("contacts", count, true, bottom);
     // The cursor fills the card's padding columns too.
     let framed = Block::bordered().inner(area);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Min(0)])
-        .split(inner);
-    let search_area = rows[0];
-    let list_area = rows[1];
-
-    // Search input line.
-    let cursor = if cv.searching {
-        glyphs::INPUT_CARET.get()
+    // The search line, as the mail list's: there while the search has the
+    // keyboard or narrows the list, the list starting on the first line
+    // otherwise.
+    let list_area = if cv.searching || !cv.query.is_empty() {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Min(0)])
+            .split(inner);
+        let caret = cv.searching.then(|| glyphs::INPUT_CARET.get());
+        frame.render_widget(
+            Paragraph::new(input_line("/", &cv.query, rows[0].width, caret)),
+            rows[0],
+        );
+        rows[1]
     } else {
-        ""
+        inner
     };
-    let (prompt_style, query_style) = if cv.searching {
-        (
-            Style::default()
-                .fg(theme::active().accent)
-                .add_modifier(Modifier::BOLD),
-            Style::default().fg(theme::active().text),
-        )
-    } else {
-        (
-            Style::default().fg(theme::active().text_faint),
-            Style::default().fg(theme::active().text_muted),
-        )
-    };
-    let cursor_reserve = super::util::display_width(cursor);
-    let avail = (search_area.width as usize)
-        .saturating_sub(2) // "/ " prompt
-        .saturating_sub(cursor_reserve);
-    let query_text = if cv.query.is_empty() && !cv.searching {
-        "type / to search".to_string()
-    } else {
-        format!(
-            "{}{}",
-            super::util::scrolled_input_value(&cv.query, avail),
-            cursor
-        )
-    };
-    let search_line = Line::from(vec![
-        Span::styled("/ ", prompt_style),
-        Span::styled(query_text, query_style),
-    ]);
-    frame.render_widget(
-        Paragraph::new(search_line).style(Style::default().bg(theme::active().bg)),
-        search_area,
-    );
 
     // The list body.
     if cv.index.is_none() && cv.loading {
@@ -162,11 +139,16 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     }
 
     let index = cv.index.as_ref().unwrap();
-    let name_w = list_area.width.saturating_sub(2) as usize;
+    let cols = NameColumns::new(
+        list_area.width,
+        width_tier(app.terminal_width) == Tier::Narrow,
+    );
+    let rest_w = usize::from(list_area.width.saturating_sub(cols.rest_x));
     let height = usize::from(list_area.height);
     // The window scrolls just far enough to keep the cursor on its last row.
     let first = (cv.list_index + 1).saturating_sub(height);
     let text = Style::default().fg(theme::active().text);
+    let muted = Style::default().fg(theme::active().text_muted);
     let buf = frame.buffer_mut();
     for (i, addr) in cv.matches.iter().enumerate().skip(first).take(height) {
         let y = list_area.y + (i - first) as u16;
@@ -174,19 +156,24 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
             let fill = Rect::new(framed.x, y, framed.width, 1);
             paint_row_cursor(buf, fill, RowCursor::Focused);
         }
-        let label = match index.contacts.get(addr) {
+        // A contact with no name shows its address in the name column.
+        let (name, address) = match index.contacts.get(addr) {
             Some(c) if !c.display_name.trim().is_empty() => {
-                format!("{} <{}>", c.display_name, c.address)
+                (c.display_name.as_str(), addr.as_str())
             }
-            _ => addr.clone(),
+            _ => (addr.as_str(), ""),
         };
-        buf.set_stringn(
-            list_area.x,
-            y,
-            truncate(&label, name_w),
-            usize::from(list_area.width),
-            text,
-        );
+        let name_w = usize::from(cols.name_w);
+        buf.set_stringn(list_area.x, y, truncate(name, name_w), name_w, text);
+        if !address.is_empty() && rest_w > 0 {
+            buf.set_stringn(
+                list_area.x + cols.rest_x,
+                y,
+                truncate(address, rest_w),
+                rest_w,
+                muted,
+            );
+        }
     }
 }
 
@@ -215,17 +202,19 @@ fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
     } else {
         contact.display_name.clone()
     };
+    let now = crate::app::calendar_now();
+    let zone = app.calendar_view.zone;
     let fields = [
-        ("Email", contact.address.clone()),
+        ("email", contact.address.clone()),
         (
-            "Interactions",
+            "interactions",
             format!(
                 "sent-to {}, cc {}, received {}",
                 contact.sent_to, contact.sent_cc, contact.received
             ),
         ),
-        ("First seen", short_date(&contact.first_seen)),
-        ("Last seen", short_date(&contact.last_seen)),
+        ("first seen", seen_day(&contact.first_seen, now, zone)),
+        ("last seen", seen_day(&contact.last_seen, now, zone)),
     ];
     // The values start in one column, a cell past the longest label, so no
     // label runs into its value.
@@ -236,11 +225,12 @@ fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
         .unwrap_or(0)
         + 1;
 
+    // The name in the reader subject's style; the status line names the keys.
     let mut lines: Vec<Line> = vec![
         Line::from(Span::styled(
-            name.clone(),
+            name,
             Style::default()
-                .fg(theme::active().heading)
+                .fg(theme::active().text)
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
@@ -251,11 +241,6 @@ fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
             Span::styled(value, value_style),
         ])
     }));
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "Enter compose · v vCard · r refresh",
-        Style::default().fg(theme::active().text_muted),
-    )));
     // Clamp to the pane height.
     lines.truncate(inner.height as usize);
     frame.render_widget(
@@ -264,10 +249,18 @@ fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
     );
 }
 
-/// Trim an RFC-3339 timestamp down to its `YYYY-MM-DD` date, or pass through
-/// if it does not look like one.
-fn short_date(ts: &str) -> String {
-    ts.split('T').next().unwrap_or(ts).to_string()
+/// An RFC-3339 timestamp of the contact index as the list names a day
+/// ([`relative_day`]): `Today`, `Yesterday`, `Tue`, `3 Dec`, `4 Jan 2025`,
+/// in `zone` against `now`; its `YYYY-MM-DD` date, or the text itself, when
+/// it does not parse.
+fn seen_day(ts: &str, now: DateTime<Utc>, zone: Tz) -> String {
+    DateTime::parse_from_rfc3339(ts)
+        .ok()
+        .and_then(|at| {
+            let sort = at.with_timezone(&Utc).format("%Y-%m-%dT%H:%M:%S");
+            relative_day(&sort.to_string(), now, zone)
+        })
+        .unwrap_or_else(|| ts.split('T').next().unwrap_or(ts).to_string())
 }
 
 #[cfg(test)]
@@ -381,7 +374,7 @@ mod tests {
         let rows = text_rows(&buffer);
         let y = rows
             .lines()
-            .position(|row| row.contains("Planung M\u{fc}ller <planung@"))
+            .position(|row| row.contains("Planung M\u{fc}ller"))
             .unwrap_or_else(|| panic!("no selected row in\n{rows}")) as u16;
         let list = corners_on(&buffer, card_top(&buffer))[0];
         let bar = &buffer[(list + 1, y)];
@@ -401,30 +394,279 @@ mod tests {
         assert_ne!(buffer[(list + 2, y + 1)].bg, mail_fill, "the next row");
     }
 
-    /// While the search line has the keyboard, its caret is the input
-    /// caret every other prompt draws, not an underscore.
+    /// The `n` cells of row `y` from column `x`, untrimmed.
+    fn text_at(buffer: &Buffer, x: u16, y: u16, n: u16) -> String {
+        (x..x + n).map(|x| buffer[(x, y)].symbol()).collect()
+    }
+
+    /// The first row holding `needle`.
+    fn row_of(buffer: &Buffer, needle: &str) -> u16 {
+        let rows = text_rows(buffer);
+        rows.lines()
+            .position(|row| row.contains(needle))
+            .unwrap_or_else(|| panic!("no {needle:?} in\n{rows}")) as u16
+    }
+
+    /// The mail list's sender column on a wide terminal, which the name
+    /// column of a contact row takes.
+    const NAME_W: u16 = 18;
+
+    /// A row sets the name in default text in a column as wide as the mail
+    /// list's sender column, then the address in muted text after a one-cell
+    /// gap, with no angle brackets; both are cut by the list's ellipsis. A
+    /// contact with no name shows its address in the name column.
     #[test]
-    fn the_search_caret_is_the_input_caret() {
+    fn a_row_sets_the_name_and_the_address_in_two_columns() {
+        let t = theme::active();
+        let mut app = gf::contacts_fixture();
+        let index = app.contacts_view.index.as_mut().unwrap();
+        let unnamed = index.contacts.get_mut("buchhaltung@example.org").unwrap();
+        unnamed.display_name = String::new();
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let rows = text_rows(&buffer);
+        let list = corners_on(&buffer, card_top(&buffer))[0];
+        let (name_x, address_x) = (list + 2, list + 2 + NAME_W + 1);
+        let y = row_of(&buffer, "Anna Weber");
+        assert_eq!(
+            text_at(&buffer, name_x, y, NAME_W + 1),
+            "Anna Weber         "
+        );
+        assert_eq!(buffer[(name_x, y)].fg, t.text, "the name in default text");
+        assert_eq!(
+            text_at(&buffer, address_x, y, 20),
+            "anna.weber@example\u{2026} ",
+            "the address cut by the list's ellipsis: {rows}"
+        );
+        assert_eq!(buffer[(address_x, y)].fg, t.text_muted, "the address muted");
+        assert!(!rows.contains('<') && !rows.contains('>'), "{rows}");
+
+        let y = row_of(&buffer, "buchhaltung@");
+        assert_eq!(
+            text_at(&buffer, name_x, y, NAME_W),
+            "buchhaltung@examp\u{2026}",
+            "the address in the name column, cut: {rows}"
+        );
+        assert_eq!(buffer[(name_x, y)].fg, t.text);
+        assert_eq!(text_at(&buffer, address_x, y, 4), "    ", "{rows}");
+    }
+
+    /// The counter on a bottom border: the last token before the corner
+    /// `╯` of the first card on `buffer` whose bottom border holds a `/`,
+    /// the cell it starts at, and how many `─` stand between it and the
+    /// corner.
+    fn bottom_counter(buffer: &Buffer) -> (String, (u16, u16), usize) {
+        for y in 0..buffer.area().height {
+            for x in 0..buffer.area().width {
+                if buffer[(x, y)].symbol() != "\u{2570}" {
+                    continue;
+                }
+                let border = border_until(buffer, x + 1, y, "\u{256F}");
+                if !border.contains('/') {
+                    continue;
+                }
+                let dashes = border
+                    .chars()
+                    .rev()
+                    .take_while(|c| *c == '\u{2500}')
+                    .count();
+                let body = border.trim_end_matches('\u{2500}').trim_end();
+                let token = body.rsplit(' ').next().unwrap().to_string();
+                let at = x + 1 + (body.chars().count() - token.chars().count()) as u16;
+                return (token, (at, y), dashes);
+            }
+        }
+        panic!("no counter on a bottom border in\n{}", text_rows(buffer));
+    }
+
+    /// The text of row `y` from column `from` up to the next `end`.
+    fn border_until(buffer: &Buffer, from: u16, y: u16, end: &str) -> String {
+        (from..buffer.area().width)
+            .map(|x| buffer[(x, y)].symbol())
+            .take_while(|symbol| *symbol != end)
+            .collect()
+    }
+
+    /// The list card's bottom border names the cursor's place, ` 2/3 `, in
+    /// the mail list's colour and at its distance from the corner.
+    #[test]
+    fn the_bottom_border_names_the_cursors_place_as_the_mail_list_does() {
+        let mut mail = gf::mail_fixture();
+        mail.focus = Focus::List;
+        let mail = render_buffer(&mut mail, gf::WIDTH, gf::HEIGHT);
+        let (_, mail_at, mail_dashes) = bottom_counter(&mail);
+
+        let mut app = gf::contacts_fixture();
+        app.contacts_view.list_index = 1;
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let (counter, at, dashes) = bottom_counter(&buffer);
+        assert_eq!(counter, "2/3", "{}", text_rows(&buffer));
+        assert_eq!(
+            dashes, mail_dashes,
+            "the mail list's distance to the corner"
+        );
+        assert_eq!(buffer[at].fg, mail[mail_at].fg, "its colour");
+    }
+
+    /// With no search the list has no search line: the first contact sits on
+    /// the line the mail list's first line sits on, under the one blank line
+    /// below the title.
+    #[test]
+    fn with_no_search_the_first_contact_sits_where_the_mail_lists_first_line_does() {
+        let mut mail = gf::mail_fixture();
+        mail.focus = Focus::List;
+        let mail = render_buffer(&mut mail, gf::WIDTH, gf::HEIGHT);
+        let mail_bar = (0..mail.area().height)
+            .find_map(|y| {
+                (0..mail.area().width).find(|&x| mail[(x, y)].symbol() == glyphs::CURSOR_BAR.rich)
+            })
+            .expect("the mail list's cursor bar");
+        let mail_top = (0..mail.area().height)
+            .find(|&y| mail[(mail_bar - 1, y)].symbol() == "\u{256D}")
+            .unwrap();
+        let mail_first = (mail_top + 1..mail.area().height)
+            .find(|&y| text_at(&mail, mail_bar + 1, y, 10).trim() != "")
+            .unwrap();
+
+        let mut app = gf::contacts_fixture();
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let rows = text_rows(&buffer);
+        assert!(!rows.contains("to search"), "{rows}");
+        let top = card_top(&buffer);
+        assert_eq!(
+            row_of(&buffer, "Planung M\u{fc}ller") - top,
+            mail_first - mail_top,
+            "{rows}"
+        );
+    }
+
+    /// While searching, the query line reads as the mail list's search line,
+    /// `/` in the accent, the query in text, then the input caret; the list
+    /// starts on the line below it.
+    #[test]
+    fn the_search_line_reads_as_the_mail_lists_with_the_input_caret() {
+        let t = theme::active();
         let mut app = gf::contacts_fixture();
         app.contacts_view.searching = true;
         app.contacts_view.query = "an".to_string();
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let rows = text_rows(&buffer);
+        let top = card_top(&buffer);
+        let list = corners_on(&buffer, top)[0];
+        let (x, y) = (list + 2, top + 2);
+        let caret = glyphs::INPUT_CARET.get();
+        assert_eq!(text_at(&buffer, x, y, 4), format!("/an{caret}"), "{rows}");
+        assert_eq!(buffer[(x, y)].fg, t.accent, "the slash");
+        assert_eq!(buffer[(x + 1, y)].fg, t.text, "the query");
+        assert_eq!(buffer[(x + 3, y)].fg, t.accent, "the caret");
+        assert_ne!(text_at(&buffer, x, y + 1, 4).trim(), "", "{rows}");
+    }
+
+    /// The details card names the contact in the reader subject's style,
+    /// bold default text, and holds no key line: the status line names the
+    /// keys.
+    #[test]
+    fn the_details_card_names_the_contact_in_the_reader_subjects_style() {
+        let t = theme::active();
+        let mut app = gf::contacts_fixture();
+        let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
+        let rows = text_rows(&buffer);
+        let top = card_top(&buffer);
+        let detail = corners_on(&buffer, top)[1];
+        let name = &buffer[(detail + 2, top + 2)];
+        assert_eq!(name.symbol(), "P", "{rows}");
+        assert_eq!(name.fg, t.text, "default text, not the heading pink");
+        assert!(name.modifier.contains(Modifier::BOLD));
+        assert!(!rows.contains("Enter compose"), "{rows}");
+    }
+
+    /// First and last seen read in the list's day names: `Today`,
+    /// `Yesterday`, the weekday within the week (`Tue` for the fixture's
+    /// 28 July, three days back), the day and month within the year, the
+    /// full year before.
+    #[test]
+    fn the_seen_dates_take_the_lists_day_names() {
+        let mut app = gf::contacts_fixture();
+        let index = app.contacts_view.index.as_mut().unwrap();
+        let contact = index.contacts.get_mut("planung@example.org").unwrap();
+        contact.first_seen = "2025-01-04T08:00:00+00:00".into();
+        contact.last_seen = "2026-07-30T09:00:00+00:00".into();
         let rows = text_rows(&render_buffer(&mut app, gf::WIDTH, gf::HEIGHT));
-        let caret = format!("/ an{}", glyphs::INPUT_CARET.get());
-        assert!(rows.contains(&caret), "{rows}");
+        let field = |label: &str| {
+            let row = rows
+                .lines()
+                .find(|row| row.contains(&format!("│ {label} ")))
+                .unwrap_or_else(|| panic!("no {label} in\n{rows}"));
+            let value = row.split_once(label).unwrap().1;
+            value.trim_matches(['│', ' ']).to_string()
+        };
+        assert_eq!(field("first seen"), "4 Jan 2025");
+        assert_eq!(field("last seen"), "Yesterday");
+
+        let mut app = gf::contacts_fixture();
+        let index = app.contacts_view.index.as_mut().unwrap();
+        let contact = index.contacts.get_mut("planung@example.org").unwrap();
+        contact.last_seen = "2026-07-31T08:00:00+00:00".into();
+        let rows = text_rows(&render_buffer(&mut app, gf::WIDTH, gf::HEIGHT));
+        assert!(rows.contains("last seen    Today"), "{rows}");
+    }
+
+    /// The status line names the view's keys in the mail view's short words.
+    #[test]
+    fn the_status_line_hints_in_the_mail_views_short_words() {
+        let mut app = gf::contacts_fixture();
+        let buffer = render_buffer(&mut app, 300, gf::HEIGHT);
+        let row = gf::row_text(&buffer, gf::HEIGHT - 1);
+        for hint in [
+            "j/k Navigate",
+            "/ Search",
+            "Enter / n Compose",
+            "v vCard",
+            "c Copy",
+            "r Refresh",
+            "Space Views",
+        ] {
+            assert!(
+                row.contains(&format!("  {hint}  ")) || row.trim_end().ends_with(hint),
+                "{hint:?} in {row}"
+            );
+        }
+    }
+
+    /// The `g` leader names its continuation, as the mail view's names its
+    /// own, and the help keeps the one `gg / G` row.
+    #[test]
+    fn the_g_leader_hints_its_jump_as_the_mail_views_does() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = gf::contacts_fixture();
+        app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+        let buffer = render_buffer(&mut app, 300, gf::HEIGHT);
+        let row = gf::row_text(&buffer, gf::HEIGHT - 1);
+        assert!(row.contains("  gg Jump to top"), "{row}");
+        let sections = crate::app::help_sections();
+        let (_, contacts) = sections
+            .iter()
+            .find(|(title, _)| *title == "CONTACTS")
+            .expect("a CONTACTS section");
+        let keys: Vec<&str> = contacts.iter().map(|(keys, _)| *keys).collect();
+        assert!(
+            keys.contains(&"gg / G") && !keys.contains(&"gg"),
+            "{keys:?}"
+        );
     }
 
     /// Each field of the detail pane sets its value apart from its label,
-    /// and the values start in one column: the longest label, `Interactions`,
-    /// ran into its value when the column was narrower than it.
+    /// and the values start in one column: the longest label, `interactions`,
+    /// ran into its value when the column was narrower than it. The labels
+    /// are lower case, as the reader's and the event card's are.
     #[test]
     fn the_detail_fields_set_their_values_apart_in_one_column() {
         let mut app = gf::contacts_fixture();
         let rows = text_rows(&render_buffer(&mut app, gf::WIDTH, gf::HEIGHT));
         let fields = [
-            ("Email", "planung@example.org"),
-            ("Interactions", "sent-to 12, cc 3, received 20"),
-            ("First seen", "2026-01-04"),
-            ("Last seen", "2026-07-28"),
+            ("email", "planung@example.org"),
+            ("interactions", "sent-to 12, cc 3, received 20"),
+            ("first seen", "4 Jan"),
+            ("last seen", "Tue"),
         ];
         let mut columns = Vec::new();
         for (label, value) in fields {

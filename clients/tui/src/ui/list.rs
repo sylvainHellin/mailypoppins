@@ -145,8 +145,10 @@ impl Columns {
     /// [`SENDER_W_NARROW`] on a narrow terminal and never so wide that the
     /// subject keeps less than [`SUBJECT_MIN`].
     fn new(width: u16, narrow: bool) -> Self {
-        let base = if narrow { SENDER_W_NARROW } else { SENDER_W };
-        let sender_w = base.min(width.saturating_sub(MARKER_W + 1 + SUBJECT_MIN + 1 + DATE_W));
+        let sender_w = sender_width(
+            narrow,
+            width.saturating_sub(MARKER_W + 1 + SUBJECT_MIN + 1 + DATE_W),
+        );
         Self {
             sender_x: MARKER_W,
             sender_w,
@@ -154,6 +156,77 @@ impl Columns {
             date_x: width.saturating_sub(DATE_W),
         }
     }
+}
+
+/// The sender column's width: [`SENDER_W`], [`SENDER_W_NARROW`] on a narrow
+/// terminal, at most `room`.
+fn sender_width(narrow: bool, room: u16) -> u16 {
+    let base = if narrow { SENDER_W_NARROW } else { SENDER_W };
+    base.min(room)
+}
+
+/// The two columns of a list with neither marker nor date, the contacts
+/// list's: a name as wide as the mail list's sender column, then the rest
+/// after a one-cell gap, which keeps at least [`SUBJECT_MIN`] as the
+/// subject does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct NameColumns {
+    /// The name column's width, from the content's left edge.
+    pub(super) name_w: u16,
+    /// Where the rest starts.
+    pub(super) rest_x: u16,
+}
+
+impl NameColumns {
+    /// The columns of a content `width` cells wide.
+    pub(super) fn new(width: u16, narrow: bool) -> Self {
+        let name_w = sender_width(narrow, width.saturating_sub(1 + SUBJECT_MIN));
+        Self {
+            name_w,
+            rest_x: name_w + 1,
+        }
+    }
+}
+
+/// The cursor's place in a list of `len` rows, ` 7/13 ` in `text_faint` at
+/// the right of a card's bottom border; `None` for an empty list.
+pub(super) fn position_counter(cursor: usize, len: usize) -> Option<Line<'static>> {
+    let last = len.checked_sub(1)?;
+    Some(
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled(
+                format!("{}/{len}", cursor.min(last) + 1),
+                Style::default().fg(theme::active().text_faint),
+            ),
+            Span::raw(" "),
+        ])
+        .alignment(Alignment::Right),
+    )
+}
+
+/// A list's one-line input over its rows, the search line: `prefix` in the
+/// accent, the typed text, scrolled to keep its end within `width`, then
+/// `caret` in the accent while the input has the keyboard.
+pub(super) fn input_line(
+    prefix: &'static str,
+    typed: &str,
+    width: u16,
+    caret: Option<&'static str>,
+) -> Line<'static> {
+    let accent = Style::default().fg(theme::active().accent);
+    let avail = usize::from(width)
+        .saturating_sub(display_width(prefix))
+        .saturating_sub(caret.map_or(0, display_width));
+    let mut spans = vec![
+        Span::styled(prefix, accent),
+        Span::styled(
+            super::util::scrolled_input_value(typed, avail),
+            Style::default().fg(theme::active().text),
+        ),
+    ];
+    spans.extend(caret.map(|caret| Span::styled(caret, accent)));
+    Line::from(spans)
 }
 
 /// The date column of a row (PERSO-429): the time for today, `Yesterday`,
@@ -179,6 +252,13 @@ pub(super) fn relative_date_time(date_sort: &str, now: DateTime<Utc>, zone: Tz) 
     let (at, today) = local_date(date_sort, now, zone)?;
     let day = day_name(at, today, "Today", "%b %Y");
     Some(format!("{day} {}", at.format("%H:%M")))
+}
+
+/// The day alone of [`relative_date_time`]: `Today`, `Yesterday`, `Tue`,
+/// `30 Nov`, `3 Dec 2025`.
+pub(super) fn relative_day(date_sort: &str, now: DateTime<Utc>, zone: Tz) -> Option<String> {
+    let (at, today) = local_date(date_sort, now, zone)?;
+    Some(day_name(at, today, "Today", "%b %Y"))
 }
 
 /// `date_sort` (UTC `%Y-%m-%dT%H:%M:%S`) in `zone`, with today's date
@@ -689,22 +769,7 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
     };
     let bottom = match prompt_keys {
         Some(keys) => Some(Line::from(keys).alignment(Alignment::Center)),
-        None if !app.visible.is_empty() => Some(
-            Line::from(vec![
-                Span::raw(" "),
-                Span::styled(
-                    format!(
-                        "{}/{}",
-                        app.list_index.min(app.visible.len() - 1) + 1,
-                        app.visible.len()
-                    ),
-                    Style::default().fg(theme::active().text_faint),
-                ),
-                Span::raw(" "),
-            ])
-            .alignment(Alignment::Right),
-        ),
-        None => None,
+        None => position_counter(app.list_index, app.visible.len()),
     };
     let block = card_titled(&title, unread_title(app), focused, bottom);
     // The cursor fills the card's padding columns too.
@@ -756,26 +821,11 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
             "/"
         };
         let typed = inline.unwrap_or(app.search_query.as_str());
-        let cursor_reserve = if app.focus == Focus::Search || inline.is_some() {
-            1
-        } else {
-            0
-        };
-        let avail = (search_rect.width as usize)
-            .saturating_sub(super::util::display_width(prefix))
-            .saturating_sub(cursor_reserve);
-        let value = super::util::scrolled_input_value(typed, avail);
-        let mut spans = vec![
-            Span::styled(prefix, Style::default().fg(theme::active().accent)),
-            Span::styled(value, Style::default().fg(theme::active().text)),
-        ];
-        if app.focus == Focus::Search || inline.is_some() {
-            spans.push(Span::styled(
-                "\u{2588}",
-                Style::default().fg(theme::active().accent),
-            ));
-        }
-        frame.render_widget(Paragraph::new(Line::from(spans)), search_rect);
+        let caret = (app.focus == Focus::Search || inline.is_some()).then_some("\u{2588}");
+        frame.render_widget(
+            Paragraph::new(input_line(prefix, typed, search_rect.width, caret)),
+            search_rect,
+        );
     }
 
     if app.visible.is_empty() {
