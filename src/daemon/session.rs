@@ -661,6 +661,7 @@ mod tests {
                 "sync.quick".to_string(),
                 "sync.watch".to_string(),
                 "list.patch.complete".to_string(),
+                "conversation.patch.complete".to_string(),
             ]
         );
     }

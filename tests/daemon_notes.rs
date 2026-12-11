@@ -20,7 +20,9 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use mp_client::{ClientError, ClientInfo, ClientKind, Connection, Identity};
-use mp_protocol::events::{KIND_DRAFT_CHANGED, KIND_INVALIDATE, KIND_NOTE_CHANGED};
+use mp_protocol::events::{
+    KIND_CONVERSATION_PATCH, KIND_DRAFT_CHANGED, KIND_INVALIDATE, KIND_NOTE_CHANGED,
+};
 use mp_protocol::note::{Note, NoteExport, NoteListing, NoteState};
 
 use mailypoppins::ingest::{ingest_message, record_mailbox_cursor, IngestInput, MailboxCursor};
@@ -575,7 +577,8 @@ async fn a_conversation_and_its_members_carry_their_notes() {
 }
 
 /// Setting a note again replaces it and opens it again; `note.done` closes it
-/// with its result, which the row shows as `done`; `note.clear` removes it and
+/// with its result, which the row shows as `done`; `note.clear` removes it,
+/// with a `note.changed` and a `conversation.patch` of its conversation, and
 /// a second clear removes nothing, which publishes nothing.
 #[tokio::test]
 async fn a_note_is_replaced_closed_and_cleared() {
@@ -624,6 +627,16 @@ async fn a_note_is_replaced_closed_and_cleared() {
     let cleared = ok(&mut conn, "note.clear", json!({"selector": THESIS})).await;
     assert_eq!(cleared, json!({"removed": 1}));
     assert!(next_notes_event(&mut watcher).await.notes.is_empty());
+    // The conversation that held the note follows as a patch without it.
+    let patched = loop {
+        let event = next_event(&mut watcher, DEADLINE, "the clear's conversation.patch").await;
+        if event.kind == KIND_CONVERSATION_PATCH {
+            break event.payload;
+        }
+    };
+    let set = &patched["ops"][0];
+    assert_eq!(set["thread_id"], json!("<thesis@tum.de>"));
+    assert_eq!(set["rows"][0]["note"], Value::Null);
     let cleared = ok(&mut conn, "note.clear", json!({"selector": THESIS})).await;
     assert_eq!(cleared, json!({"removed": 0}));
     assert_eq!(row_note(&mut conn, THESIS).await, Value::Null);
