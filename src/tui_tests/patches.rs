@@ -948,3 +948,44 @@ fn a_patch_keeps_the_filter_and_its_visible_rows() {
         }
     }
 }
+
+/// A patch redraws what the cards derive from the held list (PERSO-429): the
+/// date heading of a group it emptied goes, the list position pill counts the
+/// rows left, and the reader title's place in the conversation is read again
+/// rather than kept from before the patch.
+#[test]
+fn a_patch_moves_the_cards_headings_counters_and_conversation_place() {
+    use crate::tui::app::test_clock::PinnedNow;
+    use crate::tui::ui::golden_frames::{render_buffer, text_rows, HEIGHT, WIDTH};
+    // A Sunday: `t2s@x` (25 Oct) is the one row of today, `t2a@x` (23 Oct)
+    // and `t2r@x` (21 Oct) of this week.
+    let _now = PinnedNow::set("2026-10-25T12:00:00Z".parse().unwrap());
+    let mut fx = Fixture::new("inbox", false, promise(false));
+    fx.cursor_on("t2a@x");
+    let before = text_rows(&render_buffer(&mut fx.app, WIDTH, HEIGHT));
+    assert!(before.contains(" today"), "{before}");
+    assert!(
+        before.contains(" 2/10 "),
+        "the second of ten rows: {before}"
+    );
+    assert!(
+        before.contains("2 of 3 in conversation"),
+        "t2r@x, t2a@x, t2s@x: {before}"
+    );
+
+    fx.act("message.delete", "t2s@x", "inbox", &json!({}));
+    assert!(fx.pump() > 0, "the delete arrives as a patch");
+    while run_load(&mut fx.app).is_some() {}
+    assert_eq!(fx.list_reads(), 0, "the patch is folded, not read again");
+    let after = text_rows(&render_buffer(&mut fx.app, WIDTH, HEIGHT));
+    assert!(!after.contains(" today"), "today's one row left: {after}");
+    assert!(after.contains(" this week"), "{after}");
+    assert!(
+        after.contains(" 1/9 "),
+        "the cursor on t2a@x, now first: {after}"
+    );
+    assert!(
+        after.contains("2 of 2 in conversation"),
+        "t2s@x left the conversation: {after}"
+    );
+}
