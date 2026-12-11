@@ -4577,3 +4577,11 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - The TUI turns on no crossterm keyboard enhancement flags, so Ctrl+Enter arrives as a plain Enter, and the Herdr app remaps Alt besides.
   Ctrl+S gets through, because raw mode turns XON/XOFF flow control off, which is why the note prompt sends with Ctrl+S.
 - A new help row or golden frame has to land in the `phase5_parity_gate` rows and their count (44 manual rows now), both baseline docs (`docs/baselines/pre-daemon/manual-keys.md`, `docs/baselines/phase5-manual-keys.md`), both key JSONs (`website/src/data/tui-keys.json`, `clients/desktop/src/keymap/keymap.json`) and the daemon golden twin `src/tui_tests/golden_frames_daemon.rs`, or `cargo test --workspace` fails on the one that was missed.
+
+## The TUI folds patches only under the daemon's promise, and its tests wait for the publisher (2026-12-11)
+
+- The daemon publishes `list.patch` and `conversation.patch` from one publisher thread per account after the call answers, so a test that hands a connection's events to `App::apply_event` right after `door.call` sees the `state.invalidate` without its patch and reads the list again; `src/tui_tests/patches.rs` calls `crate::daemon::list_patch::flush` before it drains the queue.
+- `clients/tui/src/queries.rs` keeps the uid to `messages.id` index (`ROW_IDS`) in one process-wide map keyed by account and mailbox, so two tests in one binary that seed the same account and mailbox overwrite each other's ids and fail at random; the patch tests run under a `SERIAL` mutex and seed an account no other TUI test uses (`t3`).
+- `Ok(patch) if self.apply_list_patch(patch) => ...` does not compile: a match guard cannot move a bound value (E0507), so the fold functions take `&ListPatch` and `&ConversationPatch`.
+- A patch can arrive while a read of the list is in flight, and the answer may predate it; the TUI logs each patch of that mailbox and replays the log over the answer, as the desktop does, and drops the log past 64 entries for a full read.
+- A settled sync reached the open mailbox's reload by two paths, `land_sync` and the `BgResult::Sync` arm; gating only one left every full sync reading the list again, so both go through `refresh_after_settled_sync`.

@@ -1905,7 +1905,9 @@ A sync pass publishes what it committed as one batch, one patch per mailbox: an 
 Still without a patch: the copy a send files in Sent and the answered or forwarded flag it sets on the message it answers, the attachment flag a Graph pass repairs from the server's attachments, the rows a folder rename moves to the new name's mailbox or drops, and the stored row an ingest unbinds from a UID another copy of its message now holds, whose `key` changes when a twin shares its mailbox; they travel only as `state.invalidate`, so a client holding windows still reads them again on a `state.invalidate` of the mailbox's listing, and the daemon advertises no capability that would let it skip that read.
 A window client applies a patch whose `revision` is above its window's `as_of` and drops one at or below it, as for every event ([The windowed listing](#the-windowed-listing)).
 It is a domain event: an overflow discards it and the re-bootstrap the client is asked for reads its windows again. Two patches are never merged, since each is an edit applied in order.
-A client with no window ignores the kind: the TUI and the desktop app do today.
+A client with no window ignores the kind, and so does a client that cannot skip the read it would replace.
+The TUI and the desktop app ask at the handshake for the optional capability `list.patch.complete`, which a daemon names only once every change of a flat list publishes a `list.patch`; no daemon names it yet, so both still read the list again on every `state.invalidate` of it.
+With it, the TUI folds each patch of its open mailbox into the flat list it read whole and reads it again only on a `reset`, an unknown op, a patch whose result disagrees with `total` or holds a row it cannot place, an overflow re-bootstrap and a rolled back mutation.
 
 `conversation.patch` says which conversations of one mailbox a change altered, with a payload of `{account, mailbox, ops}` (`mp_protocol::listing::ConversationPatch`), for a client holding the conversation list of `message.list_conversations`.
 It is its own kind beside `list.patch`, published after the `list.patch`es of the same change, so a client holding flat rows skips it by kind and a client holding conversations needs no flat row to rebuild one.
@@ -1929,7 +1931,10 @@ The changes that publish it are those that publish a `list.patch` (a read or fla
 A flag write that leaves the flags as they were, and a call that is refused, publish none.
 Still without a conversation patch: a draft written, sent or deleted (`has_draft` travels only as `draft.changed`), a note (`note` travels only as `note.changed`), the copy a send files in Sent and the answered or forwarded flag it sets, the attachment flag a Graph pass repairs, the rows a folder rename moves, the merge of conversations that a Gmail or Graph pass makes from the server's thread ids, and the paths above that publish no `list.patch`; a client holding conversations still reads them again on a `state.invalidate` of the mailbox's listing, and the daemon advertises no capability that would let it skip that read.
 It is a domain event: an overflow discards it and the re-bootstrap reads the conversations again. Two patches are never merged.
-A client with no conversation list ignores the kind: the TUI and the desktop app do today.
+A client with no conversation list ignores the kind, and so does a client that cannot skip the read it would replace.
+The TUI asks at the handshake for the optional capability `conversation.patch.complete`, which a daemon may name only once every change listed above as still without a conversation patch publishes one; no daemon names it yet.
+With it, the TUI folds each patch of its open mailbox into the conversation list it read whole, reads the members of an expanded conversation that a `set` replaced, and reads the list again only on a `reset`, an unknown op, an overflow re-bootstrap and a rolled back mutation.
+The desktop app ignores the kind.
 
 `send.hold_started`, `send.hold_tick`, `send.hold_fired` and `send.hold_cancelled` are the four kinds of the undo-send hold, described below.
 
