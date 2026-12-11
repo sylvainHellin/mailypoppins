@@ -1064,17 +1064,19 @@ async fn run_pass<B: SyncBackend>(
                             if outcome.uid_rebound {
                                 result.uid_rebound += 1;
                             }
-                            result.fresh_observations.push_listed(super::Listed {
-                                id: outcome.row_id,
-                                message_id: outcome.message_id.clone(),
-                                mailbox: target.role.as_str().to_string(),
-                                change: if outcome.inserted {
-                                    super::ListedChange::Inserted
-                                } else {
-                                    super::ListedChange::Updated
-                                },
-                                thread: None,
-                            });
+                            if outcome.listed_changed {
+                                result.fresh_observations.push_listed(super::Listed {
+                                    id: outcome.row_id,
+                                    message_id: outcome.message_id.clone(),
+                                    mailbox: target.role.as_str().to_string(),
+                                    change: if outcome.inserted {
+                                        super::ListedChange::Inserted
+                                    } else {
+                                        super::ListedChange::Updated
+                                    },
+                                    thread: None,
+                                });
+                            }
                             for moved in &outcome.rethreaded {
                                 result.fresh_observations.push_listed(super::Listed {
                                     id: moved.id,
@@ -3939,6 +3941,46 @@ mod tests {
         backend.script("Archive", vec![Ok(fetch(vec![]))]);
         let result = fx.run(&mut backend, &targets);
         assert!(result.fresh_observations.take_listed().is_empty());
+    }
+
+    /// D3i: a pass whose listing predates a row another pass of the same
+    /// mailbox wrote (the push ingest of a message delivered to INBOX, then
+    /// the guarded pass) fetches that row again; rewritten unchanged, it is
+    /// not recorded, so the message is published once. A refetch that does
+    /// change what the list shows is recorded as an update.
+    #[test]
+    fn a_pass_that_fetches_a_stored_row_again_unchanged_records_nothing() {
+        let fx = Fixture::new();
+        let targets = vec![SyncTarget::new(MailboxRole::Inbox, "INBOX")];
+        let mut backend = FakeBackend::default();
+        backend.script("INBOX", vec![Ok(fetch(vec![(101, raw("one"))]))]);
+        let result = fx.run(&mut backend, &targets);
+        assert_eq!(
+            listed_changes(&fx, &result),
+            vec![("inbox".to_string(), 101, ListedChange::Inserted)]
+        );
+
+        backend.script("INBOX", vec![Ok(fetch(vec![(101, raw("one"))]))]);
+        let result = fx.run(&mut backend, &targets);
+        let changes = result.fresh_observations.take_listed();
+        assert!(changes.is_empty(), "{changes:?}");
+
+        let mut read = fetch(vec![]);
+        read.messages = vec![FetchedMessage::raw(
+            101,
+            raw("one"),
+            MessageFlags {
+                seen: true,
+                ..Default::default()
+            },
+        )];
+        read.listed = vec![101];
+        backend.script("INBOX", vec![Ok(read)]);
+        let result = fx.run(&mut backend, &targets);
+        assert_eq!(
+            listed_changes(&fx, &result),
+            vec![("inbox".to_string(), 101, ListedChange::Updated)]
+        );
     }
 
     /// D3e: a UIDVALIDITY reset that unbinds rows it does not name records a

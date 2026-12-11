@@ -540,6 +540,13 @@ impl Job {
             rows,
             notes: super::notes::path(),
         };
+        let own = Touched {
+            id: outcome.row_id,
+            message_id: outcome.message_id.clone(),
+            mailbox: mailbox.to_string(),
+            ord: None,
+            thread: None,
+        };
         vec![
             job(
                 if outcome.inserted {
@@ -547,13 +554,11 @@ impl Job {
                 } else {
                     JobKind::Update
                 },
-                vec![Touched {
-                    id: outcome.row_id,
-                    message_id: outcome.message_id.clone(),
-                    mailbox: mailbox.to_string(),
-                    ord: None,
-                    thread: None,
-                }],
+                if outcome.listed_changed {
+                    vec![own]
+                } else {
+                    Vec::new()
+                },
             ),
             job(
                 JobKind::Rethread,

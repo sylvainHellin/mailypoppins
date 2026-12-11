@@ -154,6 +154,12 @@ pub struct IngestOutcome {
     /// the message's own row when it had no thread before, its other copies
     /// and the stored replies gathered into its thread (D3h).
     pub rethreaded: Vec<Rethreaded>,
+    /// Whether what a flat list row shows of the message changed: always
+    /// for a new or rebound row, and for a row rewritten in place only when
+    /// a listed column did ([`listed_fingerprint`]). A pass that fetches a
+    /// row another pass already wrote rewrites it unchanged, and publishes
+    /// no `list.patch` for it (D3i).
+    pub listed_changed: bool,
 }
 
 /// A stored row an ingest moved into another conversation, as the
@@ -947,6 +953,13 @@ fn ingest_in_tx(
     let has_attachments =
         has_real_attachments(email.has_attachments, email.server_has_attachments, refs);
 
+    // What the list shows of a row rewritten in place, to tell an unchanged
+    // rewrite from one a client must hear about.
+    let listed_before = match existing.as_ref() {
+        Some((id, _)) if !uid_rebound => Some(listed_fingerprint(tx, *id)?),
+        _ => None,
+    };
+
     // 3. Write the row.
     let row_id = match existing.as_ref() {
         Some((id, _)) => {
@@ -1085,6 +1098,10 @@ fn ingest_in_tx(
     crate::store::fts::index(tx, row_id, &email.subject, &email.from, &email.body_text)
         .context("inserting the FTS row")?;
 
+    let listed_changed = match listed_before {
+        Some(before) => listed_fingerprint(tx, row_id)? != before,
+        None => true,
+    };
     Ok((
         IngestOutcome {
             row_id,
@@ -1093,9 +1110,30 @@ fn ingest_in_tx(
             inserted: existing.is_none(),
             uid_rebound,
             rethreaded,
+            listed_changed,
         },
         unreferenced,
     ))
+}
+
+/// Every column of `row_id` a flat list row is built from, in one string:
+/// its key (the UID, and the `Message-ID` its twins are found by), sender,
+/// recipients, subject, date and order, flags, attachment flag and invite
+/// badge. Two equal strings are two equal list rows.
+fn listed_fingerprint(tx: &Connection, row_id: i64) -> Result<String> {
+    tx.prepare_cached(
+        "SELECT quote(uid) || '|' || quote(message_id) || '|' || quote(from_) || '|'
+             || quote(to_) || '|' || quote(subject) || '|' || quote(date_sort) || '|'
+             || quote(date_display) || '|' || quote(flags) || '|' || quote(has_attachments)
+             || '|' || EXISTS (SELECT 1 FROM message_blobs b
+                               WHERE b.message_row = messages.id AND b.kind = 'attachment'
+                                 AND b.filename = ?2)
+         FROM messages WHERE id = ?1",
+    )?
+    .query_row((row_id, crate::parse::CALENDAR_SIDECAR_NAME), |row| {
+        row.get(0)
+    })
+    .context("reading what the list shows of the row")
 }
 
 /// The row the `message_id` index offers for this UID to rebind onto, or
