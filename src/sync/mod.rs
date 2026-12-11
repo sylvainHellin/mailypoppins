@@ -206,6 +206,9 @@ pub struct ObservationSink(std::sync::Arc<std::sync::Mutex<SinkState>>);
 struct SinkState {
     fresh: Vec<FreshObservation>,
     listed: ListedChanges,
+    /// How many rows [`ObservationSink::push_listed`] was handed per mailbox
+    /// since the last [`ObservationSink::take_listed`].
+    named_in: std::collections::HashMap<String, usize>,
 }
 
 /// The listed changes a pass committed, in commit order.
@@ -213,8 +216,9 @@ struct SinkState {
 pub struct ListedChanges {
     /// The rows it changed and knows.
     pub rows: Vec<Listed>,
-    /// The mailboxes where it changed rows it does not name, which get a
-    /// `reset`: a UIDVALIDITY reset's unbinding.
+    /// The mailboxes that get a `reset` instead of row ops: where it changed
+    /// rows it does not name (a UIDVALIDITY reset's unbinding), or more rows
+    /// than a patch carries.
     pub resets: Vec<String>,
 }
 
@@ -278,8 +282,36 @@ impl ObservationSink {
     }
 
     /// Record a listed row the pass just committed a change to.
+    ///
+    /// A mailbox past [`LIST_PATCH_MAX_OPS`] rows is published as one
+    /// `reset` whatever rows it names, so its rows are dropped there and the
+    /// mailbox recorded as a reset instead: a first sync of tens of thousands
+    /// of messages holds at most that many rows per mailbox, not one per
+    /// message until the pass ends.
+    ///
+    /// [`LIST_PATCH_MAX_OPS`]: mp_protocol::listing::LIST_PATCH_MAX_OPS
     pub fn push_listed(&self, listed: Listed) {
-        self.lock().listed.rows.push(listed);
+        use mp_protocol::listing::LIST_PATCH_MAX_OPS;
+        let state = &mut *self.lock();
+        let named = match state.named_in.get_mut(&listed.mailbox) {
+            Some(named) => {
+                *named += 1;
+                *named
+            }
+            None => {
+                state.named_in.insert(listed.mailbox.clone(), 1);
+                1
+            }
+        };
+        if named <= LIST_PATCH_MAX_OPS {
+            state.listed.rows.push(listed);
+        } else if named == LIST_PATCH_MAX_OPS + 1 {
+            let mailbox = listed.mailbox;
+            state.listed.rows.retain(|held| held.mailbox != mailbox);
+            if !state.listed.resets.contains(&mailbox) {
+                state.listed.resets.push(mailbox);
+            }
+        }
     }
 
     /// Record that the pass changed rows of `mailbox` it does not name.
@@ -292,7 +324,9 @@ impl ObservationSink {
 
     /// Every listed change recorded so far, leaving none.
     pub fn take_listed(&self) -> ListedChanges {
-        std::mem::take(&mut self.lock().listed)
+        let state = &mut *self.lock();
+        state.named_in.clear();
+        std::mem::take(&mut state.listed)
     }
 }
 

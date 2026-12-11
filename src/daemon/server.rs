@@ -574,17 +574,17 @@ pub async fn tick_and_commit_until(
     cancel: &CancelToken,
 ) -> Option<TickOutcome> {
     let runtime = runtimes.get(account)?;
-    let outcome = runtime
+    let mut outcome = runtime
         .tick_until(kind, limit, Some(stop), Some(cancel))
         .await;
     if !cancel.is_cancelled() {
-        commit_outcome(canonical, account, &outcome).await;
+        commit_outcome(canonical, account, &mut outcome).await;
     } else {
         // The index and the calendar cache were written whether or not the
         // sync is reported.
         publish_contacts(canonical, account, &outcome);
         publish_calendar(canonical, account, &outcome);
-        publish_listed(canonical, account, &outcome);
+        publish_listed(canonical, account, &mut outcome);
     }
     Some(outcome)
 }
@@ -598,8 +598,8 @@ pub async fn commit_tick(
     canonical: &Arc<CanonicalState>,
     kind: TickKind,
 ) -> TickOutcome {
-    let outcome = runtime.tick(kind).await;
-    commit_outcome(canonical, runtime.account(), &outcome).await;
+    let mut outcome = runtime.tick(kind).await;
+    commit_outcome(canonical, runtime.account(), &mut outcome).await;
     outcome
 }
 
@@ -618,8 +618,9 @@ pub async fn commit_tick(
 /// [`tick_and_publish`](super::runtime::publish::tick_and_publish). A joiner
 /// publishes none either: it carries the outcome of a tick whose runner
 /// publishes it, and two commits for one tick would be two facts where there
-/// was one.
-async fn commit_outcome(canonical: &Arc<CanonicalState>, account: &str, outcome: &TickOutcome) {
+/// was one. The listed rows of the pass are moved out of `outcome` into
+/// their `list.patch` batch.
+async fn commit_outcome(canonical: &Arc<CanonicalState>, account: &str, outcome: &mut TickOutcome) {
     if let Some(sync) = outcome
         .sync
         .clone()
@@ -647,9 +648,10 @@ fn publish_calendar(canonical: &CanonicalState, account: &str, outcome: &TickOut
 
 /// The `list.patch` events of the listed rows a tick's pass changed, the
 /// runner's alone (a joiner carries none), whether or not the tick is
-/// reported: a stopped or failed pass committed them all the same.
-fn publish_listed(canonical: &Arc<CanonicalState>, account: &str, outcome: &TickOutcome) {
-    super::list_patch::enqueue_listed(canonical, account, outcome.listed.clone());
+/// reported: a stopped or failed pass committed them all the same. The rows
+/// are moved out of `outcome`, which keeps none.
+fn publish_listed(canonical: &Arc<CanonicalState>, account: &str, outcome: &mut TickOutcome) {
+    super::list_patch::enqueue_listed(canonical, account, std::mem::take(&mut outcome.listed));
     // The tick's drains rolled back ops the server refused: the runner's
     // alone, since a joiner's count is the same drains'.
     let rolled_back = outcome
@@ -1472,7 +1474,7 @@ mod tests {
             })
             .build()
             .unwrap();
-        let outcome = TickOutcome {
+        let mut outcome = TickOutcome {
             kind: TickKind::Quick,
             limit: crate::daemon::runtime::account::QUICK_TICK_LIMIT,
             phases: Vec::new(),
@@ -1490,7 +1492,7 @@ mod tests {
             listed: crate::sync::ListedChanges::default(),
         };
 
-        runtime.block_on(commit_outcome(&state.canonical, account, &outcome));
+        runtime.block_on(commit_outcome(&state.canonical, account, &mut outcome));
 
         assert_eq!(state.canonical.outbox_counts(account), Some((0, 1)));
     }

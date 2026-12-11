@@ -1182,6 +1182,69 @@ mod tests {
         );
     }
 
+    /// D3e: the record of a pass that lands more rows in one mailbox than a
+    /// patch carries keeps none of that mailbox's rows, and publishes exactly
+    /// one `reset` of it with its total; a second mailbox under the limit
+    /// still gets its inserts.
+    #[test]
+    fn list_patch_a_pass_past_the_limit_holds_a_bounded_record_and_publishes_one_reset() {
+        use crate::sync::{ListedChange, ObservationSink};
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let sink = ObservationSink::default();
+        let bulk = LIST_PATCH_MAX_OPS as i64 + 50;
+        let mut few = Vec::new();
+        for uid in 0..bulk {
+            let id = insert_row(&store, "inbox", uid, "bulk");
+            sink.push_listed(listed(&store, id, "inbox", ListedChange::Inserted));
+            // The second mailbox's rows arrive between the first's.
+            if uid % 100 == 0 {
+                let id = insert_row(&store, "sent", uid, "few");
+                sink.push_listed(listed(&store, id, "sent", ListedChange::Inserted));
+                few.push(id);
+            }
+        }
+        let changes = sink.take_listed();
+        assert_eq!(changes.resets, vec!["inbox".to_string()]);
+        assert!(
+            changes.rows.iter().all(|listed| listed.mailbox == "sent"),
+            "the record keeps no inbox row: {} rows",
+            changes.rows.len()
+        );
+        assert_eq!(changes.rows.len(), few.len());
+
+        let jobs = listed_jobs(
+            store.path().to_path_buf(),
+            dir.path().join("notes.md"),
+            "a",
+            changes,
+        );
+        let state = state();
+        let conn = super::super::state::ConnectionId(1);
+        let mut queue = state.subscribe(conn);
+        state.bootstrap(conn);
+        enqueue_batch(&state, jobs);
+        flush(&state, "a");
+
+        let patches = patches_in(&mut queue);
+        assert_eq!(
+            summary(&patches),
+            vec![
+                ("inbox", bulk as u64, vec![("reset", 0)]),
+                (
+                    "sent",
+                    few.len() as u64,
+                    few.iter().map(|&id| ("insert", id)).collect::<Vec<_>>()
+                ),
+            ]
+        );
+        // The sink starts the next pass empty, its count per mailbox too.
+        assert!(sink.take_listed().is_empty());
+        let id = insert_row(&store, "inbox", bulk, "next pass");
+        sink.push_listed(listed(&store, id, "inbox", ListedChange::Inserted));
+        assert_eq!(sink.take_listed().rows.len(), 1);
+    }
+
     /// D3e: a pass that lands more rows in a mailbox than a patch carries, or
     /// rows whose JSON passes 64 kB, publishes one `reset` for that mailbox
     /// and no event per row; a mailbox under both limits keeps its inserts.

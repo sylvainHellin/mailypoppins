@@ -3961,6 +3961,42 @@ mod tests {
         );
     }
 
+    /// D3e: a pass that changes more rows of one mailbox than a patch carries
+    /// records that mailbox as a `reset` and none of its rows, so a first
+    /// sync of a large mailbox holds a bounded record; a mailbox under the
+    /// limit keeps its rows.
+    #[test]
+    fn a_pass_past_the_patch_limit_records_a_reset_of_that_mailbox_only() {
+        use mp_protocol::listing::LIST_PATCH_MAX_OPS;
+        let fx = Fixture::new();
+        let targets = targets();
+        let mut backend = FakeBackend::default();
+        let bulk: Vec<(i64, Vec<u8>)> = (1..=LIST_PATCH_MAX_OPS as i64 + 5)
+            .map(|uid| (uid, raw(&format!("bulk{uid}"))))
+            .collect();
+        backend.script("INBOX", vec![Ok(fetch(bulk))]);
+        backend.script(
+            "Archive",
+            vec![Ok(fetch(vec![(55, raw("old")), (56, raw("older"))]))],
+        );
+        let result = fx.run(&mut backend, &targets);
+        assert_eq!(result.saved, LIST_PATCH_MAX_OPS + 7);
+        let changes = result.fresh_observations.take_listed();
+        assert_eq!(changes.resets, vec!["inbox".to_string()]);
+        let rows: Vec<(&str, ListedChange)> = changes
+            .rows
+            .iter()
+            .map(|listed| (listed.mailbox.as_str(), listed.change))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("archive", ListedChange::Inserted),
+                ("archive", ListedChange::Inserted),
+            ]
+        );
+    }
+
     /// D3e: the repairs a pass runs on stored rows, the inline marks of
     /// PERSO-165 (the attachment flag) and the addresses of PERSO-261, record
     /// each row they rewrote as an update.
