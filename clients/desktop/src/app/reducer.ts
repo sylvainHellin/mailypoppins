@@ -1187,7 +1187,12 @@ function listPatched(s: AppState, payload: unknown): AppState {
     }
     return pruneMarks(next, list);
   }
-  // Nothing held yet: the read under way brings the rows, the log what it may predate.
+  // Nothing held yet: the read under way brings the rows, the log what it may
+  // predate. A reset may postdate that read, whose answer is then not settled on.
+  if (patch.ops.some((op) => op.op === "reset" || op.op === "unknown")) {
+    const next = staleListIf(staleMailboxes(s, patch.account), (a, m) => a === patch.account && m === patch.mailbox);
+    return { ...next, listPatchLog: null };
+  }
   return logPatch(s, key, patch);
 }
 

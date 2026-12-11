@@ -265,6 +265,22 @@ describe("a patch during a list read", () => {
     expect(inbox(next)?.unread).toBe(1);
     expect(next.messages.data?.kind === "messages" && next.messages.data.rows.find((r) => r.id === 2)?.flags.seen).toBe(false);
   });
+
+  // The answer of the read out may predate the reset: it is not settled on.
+  it.each([
+    ["a reset", { op: "reset" }],
+    ["an op this build does not know", { op: "frobnicate" }],
+  ])("reads again after %s that arrived with nothing held", (_, op) => {
+    const { s, gen, lgen } = reading();
+    const empty = { ...s, messages: { ...s.messages, data: null } };
+    const next = run(
+      empty,
+      envelope("list.patch", { account: "work", mailbox: "inbox", total: 3, ops: [op] }),
+      { type: "messages_loaded", key: "work/inbox", gen, lgen, list: read(before) },
+    );
+    expect(isStale(next.messages)).toBe(true);
+    expect(next.listPatchLog).toBeNull();
+  });
 });
 
 describe("rows pinned against the daemon's", () => {
