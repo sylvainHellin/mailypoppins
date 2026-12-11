@@ -661,6 +661,9 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
                         for patch in &unread_resets(&canonical, &jobs) {
                             publish(&canonical, patch);
                         }
+                        for patch in &unread_conversation_resets(&canonical, &jobs) {
+                            publish_conversations(&canonical, patch);
+                        }
                         continue;
                     }
                 };
@@ -677,16 +680,15 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
                 for patch in &patches {
                     publish(&canonical, patch);
                 }
-                match read_conversations(&store, &jobs) {
-                    Ok(patches) => {
-                        for patch in &patches {
-                            publish_conversations(&canonical, patch);
-                        }
-                    }
-                    Err(e) => log::warn!(
+                let patches = read_conversations(&store, &jobs).unwrap_or_else(|e| {
+                    log::warn!(
                         "[conversation.patch] could not read the patches of {}: {e:#}",
                         job.account
-                    ),
+                    );
+                    unread_conversation_resets(&canonical, &jobs)
+                });
+                for patch in &patches {
+                    publish_conversations(&canonical, patch);
                 }
             }
             #[cfg(test)]
@@ -698,14 +700,18 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
 }
 
 /// A task whose publisher could not start, done on the thread that handed
-/// it over (D3i): a batch publishes the [`unread_resets`] of its jobs, with
-/// no store read, and its change ends once they are out.
+/// it over (D3i): a batch publishes the [`unread_resets`] and the
+/// [`unread_conversation_resets`] of its jobs, with no store read, and its
+/// change ends once they are out.
 fn unstarted(state: &Weak<CanonicalState>, task: Task) {
     match task {
         Task::Jobs(jobs, _change) => {
             if let Some(canonical) = state.upgrade() {
                 for patch in &unread_resets(&canonical, &jobs) {
                     publish(&canonical, patch);
+                }
+                for patch in &unread_conversation_resets(&canonical, &jobs) {
+                    publish_conversations(&canonical, patch);
                 }
             }
         }
@@ -764,6 +770,41 @@ fn unread_resets(canonical: &CanonicalState, jobs: &[Job]) -> Vec<ListPatch> {
                 .map_or(0, |(total, _)| total),
             mailbox,
             ops: vec![ListPatchOp::Reset],
+        })
+        .collect()
+}
+
+/// The conversation patches of a batch whose store the publisher could not
+/// open or read (D3j): a `reset` of every mailbox the state lists for the
+/// account, as [`read_conversations`] resets them all when it cannot name a
+/// batch's conversations (a conversation's row in one mailbox counts its
+/// members in all of them), then of any other mailbox a job names: a row's,
+/// a move's destination, a mailbox a job resets.
+fn unread_conversation_resets(canonical: &CanonicalState, jobs: &[Job]) -> Vec<ConversationPatch> {
+    let Some(first) = jobs.first() else {
+        return Vec::new();
+    };
+    let account = first.account.as_str();
+    let mut mailboxes = canonical.mailbox_slugs(account);
+    for job in jobs {
+        let named = job.rows.iter().map(|row| &row.mailbox);
+        let more: &[String] = match &job.kind {
+            JobKind::Move { destination } => std::slice::from_ref(destination),
+            JobKind::Reset { mailboxes } => mailboxes,
+            _ => &[],
+        };
+        for mailbox in named.chain(more) {
+            if !mailboxes.contains(mailbox) {
+                mailboxes.push(mailbox.clone());
+            }
+        }
+    }
+    mailboxes
+        .into_iter()
+        .map(|mailbox| ConversationPatch {
+            account: account.to_string(),
+            mailbox,
+            ops: vec![ConversationPatchOp::Reset],
         })
         .collect()
 }
@@ -1528,6 +1569,36 @@ pub(crate) mod tests {
         }
     }
 
+    /// Every `list.patch` and every `conversation.patch` the queue holds,
+    /// each kind in publication order.
+    fn both_in(
+        queue: &mut super::super::state::EventQueue,
+    ) -> (Vec<ListPatch>, Vec<ConversationPatch>) {
+        let mut flat = Vec::new();
+        let mut conversations = Vec::new();
+        for (_, event) in queue.drain_all() {
+            match event {
+                Event::Patch { payload } => flat.push(serde_json::from_value(payload).unwrap()),
+                Event::ConversationPatch { payload } => {
+                    conversations.push(serde_json::from_value(payload).unwrap())
+                }
+                _ => {}
+            }
+        }
+        (flat, conversations)
+    }
+
+    /// The mailboxes of `patches`, each of which must be one `reset`.
+    fn conversation_resets(patches: &[ConversationPatch]) -> Vec<&str> {
+        patches
+            .iter()
+            .map(|patch| {
+                assert_eq!(patch.ops, vec![ConversationPatchOp::Reset], "{patch:?}");
+                patch.mailbox.as_str()
+            })
+            .collect()
+    }
+
     /// Every `list.patch` the queue holds, in publication order.
     fn patches_in(queue: &mut super::super::state::EventQueue) -> Vec<ListPatch> {
         queue
@@ -1795,13 +1866,20 @@ pub(crate) mod tests {
         ];
         enqueue_batch(&state, batch, begin(&state, "a"));
         flush(&state, "a");
+        let (flat, conversations) = both_in(&mut queue);
         assert_eq!(
-            summary(&patches_in(&mut queue)),
+            summary(&flat),
             vec![
                 ("sent", 0, vec![("reset", 0)]),
                 ("inbox", 0, vec![("reset", 0)]),
                 ("archive", 0, vec![("reset", 0)]),
             ]
+        );
+        // D3j: a conversation spans mailboxes, so every mailbox the account
+        // lists, then a mailbox only the batch names (the re-thread's).
+        assert_eq!(
+            conversation_resets(&conversations),
+            vec!["inbox", "archive", "sent", "junk"]
         );
 
         let rollback = Job {
@@ -1811,13 +1889,18 @@ pub(crate) mod tests {
         };
         enqueue(&state, rollback, begin(&state, "a"));
         flush(&state, "a");
+        let (flat, conversations) = both_in(&mut queue);
         assert_eq!(
-            summary(&patches_in(&mut queue)),
+            summary(&flat),
             vec![
                 ("inbox", 0, vec![("reset", 0)]),
                 ("archive", 0, vec![("reset", 0)]),
                 ("sent", 0, vec![("reset", 0)]),
             ]
+        );
+        assert_eq!(
+            conversation_resets(&conversations),
+            vec!["inbox", "archive", "sent"]
         );
         assert!(
             !Mark::before(&state, "a").unsettled(),
@@ -1829,8 +1912,8 @@ pub(crate) mod tests {
     /// connection finds no `messages` table, renamed under it by a raw
     /// connection) publishes the same `reset`s as a store that does not
     /// open, and the change still ends. The batch's `conversation.patch`
-    /// fails on the same read and is today only logged, so a conversation
-    /// client hears nothing of it (unit D3j changes that).
+    /// fails on the same read and publishes the same conversation resets
+    /// (D3j).
     #[test]
     fn list_patch_a_batch_whose_read_fails_on_an_open_store_resets_its_mailboxes() {
         use super::super::state::{AccountSeed, ConnectionId, InstanceId, MailboxSeed};
@@ -1885,13 +1968,20 @@ pub(crate) mod tests {
         ];
         enqueue_batch(&state, batch, begin(&state, "a"));
         flush(&state, "a");
+        let (flat, conversations) = both_in(&mut queue);
         assert_eq!(
-            summary(&patches_in(&mut queue)),
+            summary(&flat),
             vec![
                 ("sent", 0, vec![("reset", 0)]),
                 ("inbox", 0, vec![("reset", 0)]),
                 ("archive", 0, vec![("reset", 0)]),
             ]
+        );
+        // D3j: a conversation spans mailboxes, so every mailbox the account
+        // lists, then a mailbox only the batch names (the re-thread's).
+        assert_eq!(
+            conversation_resets(&conversations),
+            vec!["inbox", "archive", "sent", "junk"]
         );
         assert!(
             !Mark::before(&state, "a").unsettled(),
@@ -1902,6 +1992,7 @@ pub(crate) mod tests {
 
     /// D3i: a batch whose publisher fails to start still publishes, on the
     /// thread that handed it over, a `reset` of each mailbox its jobs name,
+    /// and (D3j) a conversation `reset` of every mailbox the account lists,
     /// and its change ends; the next batch starts a publisher again.
     #[test]
     fn list_patch_a_batch_whose_publisher_fails_to_start_resets_its_mailboxes() {
@@ -1954,7 +2045,9 @@ pub(crate) mod tests {
             .refuse_start
             .store(true, Ordering::SeqCst);
         enqueue(&state, moved.clone(), begin(&state, "a"));
-        assert_eq!(summary(&patches_in(&mut queue)), resets);
+        let (flat, conversations) = both_in(&mut queue);
+        assert_eq!(summary(&flat), resets);
+        assert_eq!(conversation_resets(&conversations), vec!["inbox", "archive"]);
         assert!(
             !Mark::before(&state, "a").unsettled(),
             "the change is done once its resets are out"
@@ -1966,7 +2059,9 @@ pub(crate) mod tests {
             .store(false, Ordering::SeqCst);
         enqueue(&state, moved, begin(&state, "a"));
         flush(&state, "a");
-        assert_eq!(summary(&patches_in(&mut queue)), resets);
+        let (flat, conversations) = both_in(&mut queue);
+        assert_eq!(summary(&flat), resets);
+        assert_eq!(conversation_resets(&conversations), vec!["inbox", "archive"]);
     }
 
     /// D3e: the record of a pass that lands more rows in one mailbox than a
