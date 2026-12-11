@@ -4605,3 +4605,13 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - `cargo test --workspace` at full parallelism on the home server, beside other sessions' builds, can run rustc out of memory; build and test with `-j 4`.
 - clap's `next_help_heading` on a flattened struct also applies to every flag declared after it in the parent, so a heading for a group of flags goes on each argument as `help_heading`.
 - Matching calendar lines in an SMTP capture needs the quoted-printable soft breaks (`=` at a line end) and the iCalendar folding (a line break followed by a space) undone first, or a long `ATTENDEE` or `DESCRIPTION` line is split where the test looks for it.
+
+## The TUI's cards: what the golden frames and the test helpers hide (2026-12-11, PERSO-429)
+
+- A golden frame names a colour by the first theme slot whose value matches it, so changing a slot's value, or giving two slots one value, changes snapshots where nothing on screen moved.
+- A padded card takes its height from `Paragraph::line_count` at its inner width, not from its number of lines: a line that wraps takes more rows than one.
+- The root crate's `src/tui_tests` build their frames from the fixtures of `ui::golden_frames`, so a layout change moves snapshots in both suites. Run `cargo test -p mp-tui` and the root `tui_tests::` on every TUI change: the root suite once stopped compiling and hid stale snapshots.
+- `cargo insta accept` needs `--workspace` from the root. A test with several snapshots stops at its first failing one, so accepting it takes a round per snapshot; `INSTA_FORCE_PASS=1 INSTA_UPDATE=new` writes the `.snap.new` of every failing snapshot in one run.
+- Find a pill in a test with `golden_frames::row_text`, not `text_rows`, which does not map the pill caps. Snapshot text trims trailing spaces, so a blank last cell disappears (`src/tui_tests/availability.rs` pads its rows to 52), and a test that finds rows by border characters breaks on a panel without a border.
+- The PNG renderer behind `scripts/tui-screenshot.sh` shows no dimming: judge an overlay in the screenshot by its edges.
+- A fake `Queries` that panics on a method it does not expect makes `settle_preview` fail on its ten-second deadline ("the preview read never came back") instead of with the panic: the read runs off the test's thread, and its answer never comes.

@@ -932,6 +932,13 @@ Rejected: keeping the 64/70 split and re-flowing the text; keeping it and lettin
 Source: comment export of the Tidemark page `2026-12-10_tui-redesign`, answer `reader-width`, 10 Dec 2026.
 Status: accepted
 
+## 2026-12-10 - In this release the desktop app takes only the list snippet from the TUI's cards redesign (PERSO-429)
+
+Why: Sylvain kept the desktop's share of the redesign to the one feature that comes with a daemon change, built as one unit after that change merges and checked once on the Mac; the other cards features the desktop lacks wait as Plane issues of their own.
+Rejected: bringing the quoted-lines fold (PERSO-432), the time of the last sync (PERSO-433) and the position in the conversation (PERSO-434) to the desktop in the same release.
+Source: Sylvain's answers on the TUI redesign page `2026-12-10_tui-redesign`, Decided section, 10 Dec 2026.
+Status: accepted
+
 ## 2026-12-11 - mp's commands become nouns with verbs, and the old flat names stop working in 0.14 (PERSO-436)
 
 Why: 44 flat commands made `mp --help` hard to scan; the nouns are `draft`, `outbox`, `mail`, `attachment`, `notes`, `mailbox`, `block`, `calendar`, `event`, `account`, `config`, `signature`, `contacts`, `hooks`, `daemon`, `completions` and `util`, with `sync` and `watch` kept top-level (full tree in PERSO-436).
@@ -940,4 +947,11 @@ Two commands that do the same thing by different means are merged: `mp invite` i
 For 0.14 and 0.15 an old name fails with an error naming its replacement and pointing at `mp --help`; the table goes in 0.16.
 Rejected: hidden aliases for the old names (silent or with a deprecation notice), keeping the flat list with grouped help only, `mp blocklist`, `mp sender`, `mp dev`, and `mp mailbox sync`.
 Source: Sylvain's answers on the page 2026-12-11_nested-cli-audit; `mp util` over `mp dev` is Jean-Claude's call, since `gc` and `cutover` serve users as well as developers.
+Status: accepted
+
+## 2026-12-11 - The cards look of the TUI merges into main first, and the list snippet follows as a second merge once `perf-list-patch` is in main (PERSO-429)
+
+Why: the snippet (the daemon field, the list row, the reader and the desktop app) changes the same `ListRow` and list SQL as the other agent's branch `perf-list-patch`, which speeds up the mail list and is not in main yet, while the look touches nothing of that branch and need not wait for it.
+Rejected: one branch and one merge for the look and the snippet together, the earlier plan.
+Source: Sylvain's answer to the question card `merge-order` on the TUI redesign page `2026-12-10_tui-redesign`, 11 Dec 2026.
 Status: accepted
