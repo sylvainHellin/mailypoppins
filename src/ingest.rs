@@ -4053,6 +4053,148 @@ mod tests {
         );
     }
 
+    /// The steady batches [`a_steady_sync_batch_compiles_no_statement_per_message`]
+    /// does not reach compile nothing per message after their first messages
+    /// either. Each is a Graph download, no bytes and a conversation id in its
+    /// [`ThreadHints`]:
+    ///
+    /// - replies stored before their parents, each in a conversation of its
+    ///   own (Exchange splits one when a subject changes): every message looks
+    ///   up its conversation ([`thread_from_conversation`]) and every parent
+    ///   gathers its reply (the reply `UPDATE` of [`gather_into_thread`]);
+    /// - the same replies listed in a second folder, whose headers find their
+    ///   parent while a copy of them is stored ([`MOVE_COPIES_SQL`]);
+    /// - the inbox renumbered, its UIDs back on other messages, each of which
+    ///   unbinds the row that held its UID (the squatter `UPDATE` of
+    ///   [`ingest_in_tx`]).
+    #[test]
+    fn steady_graph_batches_compile_no_statement_per_message() {
+        use crate::store::counters;
+        const PAIRS: i64 = 6;
+        const WARM: usize = 2;
+        counters::arm();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = BlobStore::new(dir.path().join("blobs"));
+        let listed: std::collections::HashSet<i64> = (1..=2 * PAIRS).collect();
+
+        // (mailbox, uid, Message-ID, In-Reply-To, conversation id)
+        type Listed = (&'static str, i64, String, Option<String>, String);
+        let reply = |k: i64| (format!("<r{k}@example.com>"), format!("<p{k}@example.com>"));
+        let replies_first: Vec<Listed> = (1..=PAIRS)
+            .flat_map(|k| {
+                let (mid, parent) = reply(k);
+                [
+                    (
+                        "inbox",
+                        2 * k - 1,
+                        mid,
+                        Some(parent.clone()),
+                        format!("rc{k}"),
+                    ),
+                    ("inbox", 2 * k, parent, None, format!("pc{k}")),
+                ]
+            })
+            .collect();
+        let copies: Vec<Listed> = (1..=PAIRS)
+            .map(|k| {
+                let (mid, parent) = reply(k);
+                ("sent", k, mid, Some(parent), format!("rc{k}"))
+            })
+            .collect();
+        let renumbered: Vec<Listed> = (1..=2 * PAIRS)
+            .map(|n| {
+                (
+                    "inbox",
+                    n,
+                    format!("<s{n}@example.com>"),
+                    None,
+                    format!("sc{n}"),
+                )
+            })
+            .collect();
+
+        let mut compiled = Vec::new();
+        for (batch, messages) in [
+            ("replies before their parents", replies_first),
+            ("copies in a second folder", copies),
+            ("renumbered inbox", renumbered),
+        ] {
+            let emails: Vec<(FetchedEmail, ThreadHints)> = messages
+                .iter()
+                .map(|(_, _, mid, irt, conversation)| {
+                    let mut e = email(&format!("subject {mid}"));
+                    e.message_id = Some(mid.clone());
+                    e.body_text = format!("body {mid}");
+                    let hints = ThreadHints {
+                        in_reply_to: irt.clone(),
+                        references: irt.clone(),
+                        conversation_id: Some(conversation.clone()),
+                    };
+                    (e, hints)
+                })
+                .collect();
+            let inputs: Vec<IngestInput<'_>> = messages
+                .iter()
+                .zip(&emails)
+                .map(|((mailbox, uid, ..), (email, _))| IngestInput {
+                    account: "acct",
+                    mailbox,
+                    uid: *uid,
+                    email,
+                    raw: None,
+                })
+                .collect();
+            let mut prepared = Vec::new();
+            let staged = stage_blobs(&blobs, &inputs);
+            for ((staged, input), (_, hints)) in staged.into_iter().zip(&inputs).zip(&emails) {
+                let (outcome, sql) = counters::recording(|| {
+                    let outcome = ingest_listed_staged(
+                        &store,
+                        &blobs,
+                        staged.unwrap(),
+                        &RebindPolicy::UnlessListed(&listed),
+                        Some(hints),
+                        &|_| false,
+                    )
+                    .unwrap();
+                    clear_ingest_failure(&store, input.account, input.mailbox, input.uid);
+                    outcome
+                });
+                assert!(
+                    outcome.inserted,
+                    "{batch}: {} is a new row",
+                    outcome.message_id
+                );
+                prepared.push(sql);
+            }
+            let steady: Vec<String> = prepared.drain(WARM..).flatten().collect();
+            compiled.push((batch, steady));
+        }
+
+        // The batches took the paths they are here for.
+        let conn = store.conn();
+        let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+        assert_eq!(
+            count(
+                "SELECT COUNT(*) FROM messages r JOIN messages p
+                 ON p.message_id = r.in_reply_to AND p.thread_id = r.thread_id
+                 WHERE r.message_id LIKE '<r%'"
+            ),
+            2 * PAIRS,
+            "every reply, in both folders, sits in its parent's thread"
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM messages WHERE mailbox = 'inbox' AND uid < 0"),
+            2 * PAIRS,
+            "every row the renumbering displaced is unbound"
+        );
+        assert!(
+            compiled.iter().all(|(_, steady)| steady.is_empty()),
+            "statements compiled over each batch after its first {WARM} messages:\n{compiled:#?}",
+        );
+    }
+
     /// Stages hold at most the budget, a heavier item alone in its own, and
     /// cover every item in order.
     #[test]
