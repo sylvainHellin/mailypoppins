@@ -737,11 +737,9 @@ async fn add_account(family: &ConfigFamily, params: &Value) -> Result<Outcome, D
             "an account named {name} is already configured"
         )));
     }
-    let existing = fs::read_to_string(&path)
-        .map_err(|e| DomainError::internal(format!("reading {}: {e}", path.display())))?;
-    let document = format!("{existing}\n{}", account_block(account)?);
+    let block = account_block(account)?;
     let promote = staged_sign_in(account, &name);
-    let (plan, _) = swap(family, Source::Document { document, promote }).await?;
+    let (plan, _) = swap(family, Source::Append { block, promote }).await?;
     Ok(command(family, plan.to_json(), plan.affected()))
 }
 
@@ -971,6 +969,32 @@ enum Source {
         document: String,
         promote: Option<String>,
     },
+    /// A block to append to `config.toml` as it is on disk, read inside the
+    /// file lock so a write another process made meanwhile is kept, and the
+    /// account whose staged sign-in becomes its token once it is written.
+    Append {
+        block: String,
+        promote: Option<String>,
+    },
+}
+
+/// The [`crate::config::ConfigFileLock`] of the directory `config.toml` lives
+/// in, created first when it does not exist yet (`config.init`), waited for
+/// off the runtime's worker threads. The TUI holds it for the few
+/// milliseconds of a theme write.
+async fn lock_config_file(path: &Path) -> Result<crate::config::ConfigFileLock, DomainError> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| DomainError::internal(format!("{} has no directory", path.display())))?
+        .to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        fs::create_dir_all(&dir)
+            .map_err(|e| DomainError::internal(format!("creating {}: {e}", dir.display())))?;
+        crate::config::ConfigFileLock::acquire(&dir)
+            .map_err(|e| DomainError::internal(format!("{e:#}")))
+    })
+    .await
+    .map_err(|e| DomainError::internal(format!("waiting for the config lock: {e}")))?
 }
 
 /// Validate a candidate, install it, reconcile the runtimes, and announce it.
@@ -983,38 +1007,52 @@ enum Source {
 async fn swap(family: &ConfigFamily, source: Source) -> Result<(Reconcile, u64), DomainError> {
     let _guard = family.store.lock_swap().await;
     let path = family.store.path().to_path_buf();
+    let read = |path: &Path| {
+        fs::read_to_string(path)
+            .map_err(|e| DomainError::internal(format!("reading {}: {e}", path.display())))
+    };
 
-    let (state, config) = match &source {
-        Source::Disk if !path.exists() => (ConfigState::Absent, GlobalConfig::default()),
-        Source::Disk => {
-            let text = fs::read_to_string(&path)
-                .map_err(|e| DomainError::internal(format!("reading {}: {e}", path.display())))?;
-            (ConfigState::Ok, load(family, &path, &text)?)
+    // A write takes the file lock before it reads or builds its document, so
+    // it neither puts back a theme the TUI wrote since nor lands between the
+    // TUI's read and its rename (PERSO-440). A reload only reads, and the
+    // writers' atomic renames give it the whole old file or the whole new one.
+    let (file_lock, written, promote) = match source {
+        Source::Disk => (None, None, None),
+        Source::Document { document, promote } => (
+            Some(lock_config_file(&path).await?),
+            Some(document),
+            promote,
+        ),
+        Source::Append { block, promote } => {
+            let file_lock = lock_config_file(&path).await?;
+            let existing = read(&path)?;
+            (
+                Some(file_lock),
+                Some(format!("{existing}\n{block}")),
+                promote,
+            )
         }
-        Source::Document { document, .. } => (ConfigState::Ok, load(family, &path, document)?),
+    };
+
+    let (state, config) = match &written {
+        None if !path.exists() => (ConfigState::Absent, GlobalConfig::default()),
+        None => (ConfigState::Ok, load(family, &path, &read(&path)?)?),
+        Some(document) => (ConfigState::Ok, load(family, &path, document)?),
     };
 
     // Written only now: a candidate that does not load never reaches the file,
     // so a refusal leaves it byte-identical.
-    if let Source::Document {
-        document: text,
-        promote,
-    } = &source
-    {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                DomainError::internal(format!("creating {}: {e}", parent.display()))
-            })?;
-        }
+    if let Some(text) = &written {
         // Atomic and mode-preserving: a crash mid-write leaves the previous
         // file whole, and a config the user chmod'ed stays that way.
         crate::draft::write_atomic(&path, text.as_bytes())
             .map_err(|e| DomainError::internal(format!("writing {}: {e:#}", path.display())))?;
+        drop(file_lock);
         // After the file and before the runtimes: the account's first sync
         // finds the token its wizard signed in with, and a write that was
         // refused above promoted nothing.
         if let Some(account) = promote {
-            crate::oauth2::promote_staged_token(account)
+            crate::oauth2::promote_staged_token(&account)
                 .map_err(|e| DomainError::internal(format!("{e:#}")))?;
         }
     }

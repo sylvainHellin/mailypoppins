@@ -2449,6 +2449,47 @@ async fn config_add_account_appends_an_account_and_reconciles_it() {
     );
 }
 
+/// PERSO-440: the TUI rewrites config.toml's `theme` from its own read of the
+/// file, so `config.add_account` must read the file it appends to inside the
+/// same `config.toml.lock`, or a theme written between its read and its
+/// rename is lost. The test holds the lock, as the TUI's save does: the
+/// append waits, the theme lands, and the append that follows keeps it.
+#[tokio::test]
+async fn config_add_account_waits_for_the_config_lock_and_keeps_a_write_made_meanwhile() {
+    let sandbox = Sandbox::with_accounts(&["alpha"]);
+    let _daemon = sandbox.start_daemon().await;
+    let (mut conn, _hello) = connect_initialized(&sandbox).await;
+
+    let lock =
+        mp_core::config::ConfigFileLock::acquire(&sandbox.config_dir()).expect("the config lock");
+    let call = conn.call(
+        "config.add_account",
+        json!({"account": account_params("delta")}),
+    );
+    tokio::pin!(call);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut call)
+            .await
+            .is_err(),
+        "config.add_account wrote config.toml while another process held its lock"
+    );
+    let themed =
+        mp_core::config::with_theme(&sandbox.read_config(), "tokyo-night").expect("a theme to set");
+    mp_core::draft::write_atomic(&sandbox.config_path(), themed.as_bytes()).expect("a write");
+    drop(lock);
+
+    let result = within("config.add_account", call)
+        .await
+        .expect("config.add_account succeeds once the lock is free");
+    assert_eq!(result["added"], json!(["delta"]));
+    let after = sandbox.read_config();
+    assert!(
+        after.starts_with(&themed),
+        "the theme written while the append waited is kept:\n{after}"
+    );
+    assert!(after.contains("name = \"delta\""), "{after}");
+}
+
 #[tokio::test]
 async fn config_add_account_refuses_a_duplicate_name_and_leaves_the_file_untouched() {
     let sandbox = Sandbox::with_accounts(&["alpha"]);
