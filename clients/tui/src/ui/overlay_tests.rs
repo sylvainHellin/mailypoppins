@@ -421,6 +421,37 @@ fn a_narrow_help_row_cuts_the_description_with_an_ellipsis() {
     assert!(text.contains('\u{2026}'), "{text:?}");
 }
 
+/// The help panel keeps the width it had before the note prompt's long
+/// binding (PERSO-429): 65 cells between its paddings at 130 and 160
+/// columns. A description wider than its column wraps onto the next row,
+/// whole, with its keys on the first row at the right edge.
+#[test]
+fn the_help_panel_keeps_its_width_and_wraps_a_long_description() {
+    let desc = "In the note prompt: save, then send the open notes to the agent \
+                (a preset: its capital letter)";
+    for (w, h) in [(130u16, 44u16), (160, 44)] {
+        let mut app = help_overlay_app();
+        app.help_filter = "note prompt: save".to_string();
+        let (buffer, panel) = assert_overlay_in_its_panel(&mut app, w, h);
+        let (x0, x1) = (panel.x + 2, panel.right() - 2);
+        let rows = panel_rows(&buffer, panel).join("\n");
+        assert_eq!(x1 - x0, 65, "the panel's text width at {w}x{h}:\n{rows}");
+        let y = (panel.y..panel.bottom())
+            .find(|&y| cells(&buffer, y, x0, x1).starts_with("In the note prompt:"))
+            .unwrap_or_else(|| panic!("no note prompt row at {w}x{h}:\n{rows}"));
+        let first = cells(&buffer, y, x0, x1);
+        assert!(first.ends_with("  Ctrl+S"), "keys at the edge: {first:?}");
+        let second = cells(&buffer, y + 1, x0, x1);
+        assert!(!second.contains("Ctrl+S"), "keys once: {second:?}");
+        let shown = format!(
+            "{} {}",
+            first.trim_end_matches("Ctrl+S").trim_end(),
+            second.trim()
+        );
+        assert_eq!(shown, desc, "the whole description at {w}x{h}");
+    }
+}
+
 /// Two keys of one binding share its help row, as `Enter / n` does: the
 /// command palette is listed once, on `:` and `Ctrl+p`.
 #[test]

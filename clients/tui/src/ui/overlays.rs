@@ -1912,6 +1912,26 @@ pub(super) fn help_entry_line(desc: &str, keys: &str, width: usize) -> Line<'sta
     ])
 }
 
+/// The widest the help panel's text runs (PERSO-429): the width its longest
+/// binding took before the note prompt's long one, which wraps instead.
+const HELP_MAX_WIDTH: usize = 65;
+
+/// One binding of the help overlay as rows `width` cells wide (PERSO-429):
+/// [`help_entry_line`] with the description wrapped on its words, its first
+/// row beside the keys and the rest on the following rows, in the same
+/// column, so a long description shows whole.
+fn help_entry_lines(desc: &str, keys: &str, width: usize) -> Vec<Line<'static>> {
+    let column = width.saturating_sub(super::util::display_width(keys) + HELP_GAP);
+    let mut rows = super::sidebar::wrap_words(desc, column).into_iter();
+    let Some(first) = rows.next() else {
+        return vec![help_entry_line(desc, keys, width)];
+    };
+    let text = Style::default().fg(theme::active().text);
+    std::iter::once(help_entry_line(&first, keys, width))
+        .chain(rows.map(|row| Line::from(Span::styled(row, text))))
+        .collect()
+}
+
 /// A section heading of the help overlay, drawn as the palette draws its
 /// group headings: the name lowercase and muted, then a rule to the edge.
 fn help_heading_line(title: &str, width: usize) -> Line<'static> {
@@ -1932,7 +1952,8 @@ fn help_heading_line(title: &str, width: usize) -> Line<'static> {
 /// the `Help` pill and, while filtering, the filter beside it; a padding row;
 /// the sections, each a heading with a rule over its bindings; and the
 /// position counter right-aligned in the closing padding row. The panel is
-/// as wide as its longest binding, so a wide screen cuts none.
+/// as wide as its longest binding up to [`HELP_MAX_WIDTH`], and a longer
+/// description wraps onto the following rows, so no screen cuts one.
 pub(super) fn render_help_overlay(app: &mut App, frame: &mut Frame, area: Rect) {
     let t = theme::active();
     let sections = help_sections();
@@ -1946,9 +1967,10 @@ pub(super) fn render_help_overlay(app: &mut App, frame: &mut Frame, area: Rect) 
             ))
         })
         .max()
-        .unwrap_or(0);
-    // As wide as the longest binding, but never into the panel's 2-column
-    // margin: a narrower screen cuts the longest descriptions instead.
+        .unwrap_or(0)
+        .min(HELP_MAX_WIDTH);
+    // As wide as the longest binding up to the cap, but never into the
+    // panel's 2-column margin: a narrower screen wraps more descriptions.
     let panel_w = u16::try_from(widest)
         .unwrap_or(u16::MAX)
         .saturating_add(2 * PANEL_PAD_X)
@@ -1977,7 +1999,7 @@ pub(super) fn render_help_overlay(app: &mut App, frame: &mut Frame, area: Rect) 
 
         lines.push(help_heading_line(title, width));
         for (keys, desc) in matched {
-            lines.push(help_entry_line(desc, keys, width));
+            lines.extend(help_entry_lines(desc, keys, width));
         }
     }
 
