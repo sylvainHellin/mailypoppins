@@ -1388,9 +1388,10 @@ iCalendar COUNTER.
 EVENT may also be the received invitation mail itself, by any received
 selector: mp://<account>/<mailbox>/<message-id>, <mailbox>/<message-id>,
 or the bare <message-id> (with --mailbox to name its mailbox). A word with
-an @ is read as a message-id, since an event id never has one; the answer
-then goes to the event the mail carries, through the server when
-the account's server calendar holds it, else by iMIP reply.
+an @ that does not start with / is read as a message-id; one starting with
+/ is a CalDAV event id, @ or not. The answer to a mail goes to the event it
+carries, through the server when the account's server calendar holds it,
+else by iMIP reply.
 
 Examples:
   mp event respond AAMkADev1 tentative --propose 2026-11-18T15:00 -A evoqs

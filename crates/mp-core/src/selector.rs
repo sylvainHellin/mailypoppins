@@ -574,9 +574,8 @@ fn non_empty(s: &str) -> Option<String> {
 
 /// True for strings that are obviously filesystem paths, so the decline names
 /// the real mistake instead of "no match for ./drafts/foo.md". Only ever
-/// applied to unqualified input: see [`parse`]. `mp event respond` asks it
-/// too, so a path given for its invitation mail gets the same refusal.
-pub fn looks_like_path(s: &str) -> bool {
+/// applied to unqualified input: see [`parse`].
+fn looks_like_path(s: &str) -> bool {
     s.starts_with('/')
         || s.starts_with("./")
         || s.starts_with("../")

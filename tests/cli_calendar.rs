@@ -994,6 +994,52 @@ fn event_respond_takes_the_short_selector_forms_of_an_invitation_mail() {
     assert!(missing.contains("no match for"), "{missing}");
 }
 
+/// A CalDAV event id is the resource href, which starts with `/` and may
+/// hold an `@` in the principal's path and in the UID-named file; `mp event
+/// respond` reads it as the event it is, not as an invitation mail's
+/// message-id, and the answer reaches `event.respond` (PERSO-436).
+#[test]
+fn event_respond_reads_a_caldav_href_with_an_at_as_an_event_id() {
+    const HREF: &str = "/dav/calendars/user/me@x.com/work/a1b2@host.ics";
+    let slice = Slice::start_wired_on(
+        IMIP,
+        |mut spec| {
+            let mut href = event(
+                HREF,
+                "cal-main",
+                "a1b2@host",
+                "Standup",
+                EventTime::timed(at(4, 9), at(4, 10), "UTC").unwrap(),
+            );
+            href.own_response = mailypoppins::calendar_model::OwnResponse::NeedsAction;
+            spec["events"]
+                .as_array_mut()
+                .expect("the fake's spec lists its events")
+                .push(serde_json::to_value(href).unwrap());
+            spec
+        },
+        |_| {},
+        seed_outlook,
+    );
+    slice.ok(&["calendar", "rebuild", "-A", SERVER]);
+
+    let accepted = slice.ok(&["event", "respond", HREF, "accept", "-A", SERVER]);
+    assert!(
+        accepted.contains(&format!("Accepted {HREF}: through the server")),
+        "{accepted}"
+    );
+    assert_eq!(
+        slice.answers(),
+        [RecordedResponse {
+            event: HREF.into(),
+            response: Response::Accept,
+            comment: None,
+            send_response: true,
+            proposed_time: None,
+        }]
+    );
+}
+
 /// An iMIP reply the organizer's server refused is a failure on both paths:
 /// `--json` still prints the object, `"delivered": false`, and exits 1 with
 /// the same error on stderr (PERSO-200).

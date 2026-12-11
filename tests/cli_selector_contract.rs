@@ -194,7 +194,6 @@ fn a_path_is_refused_where_a_selector_is_expected() {
         vec!["attachment", "save", path.as_str()],
         vec!["draft", "reply", path.as_str()],
         vec!["draft", "forward", path.as_str()],
-        vec!["event", "respond", path.as_str(), "accept"],
         // A relative path, and one that does not exist at all.
         vec!["mail", "archive", "./inbox/message.md"],
         vec!["draft", "send", "drafts/gone.md"],

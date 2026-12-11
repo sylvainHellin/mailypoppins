@@ -1247,9 +1247,10 @@ iCalendar COUNTER.
 EVENT may also be the received invitation mail itself, by any received
 selector: mp://<account>/<mailbox>/<message-id>, <mailbox>/<message-id>,
 or the bare <message-id> (with --mailbox to name its mailbox). A word with
-an @ is read as a message-id, since an event id never has one; the answer
-then goes to the event the mail carries, through the server when
-the account's server calendar holds it, else by iMIP reply.
+an @ that does not start with / is read as a message-id; one starting with
+/ is a CalDAV event id, @ or not. The answer to a mail goes to the event it
+carries, through the server when the account's server calendar holds it,
+else by iMIP reply.
 
 Examples:
   mp event respond AAMkADev1 tentative --propose 2026-11-18T15:00 -A evoqs
@@ -5603,18 +5604,18 @@ async fn routed_hooks_replay(
 }
 
 /// Whether `mp event respond`'s EVENT names the received invitation mail
-/// rather than an event: any received selector form `mp invite` took
-/// (`mp://<account>/<mailbox>/<message-id>`, `<mailbox>/<message-id>`, the
-/// bare `<message-id>`), a key with `--mailbox`, or a path, which the
-/// selector parser then refuses by name. A Message-ID always carries an `@`
-/// and an event id never does (`imip:<row_id>`, a Graph or Google id), which
-/// is what tells the shorter forms apart; a `/` alone does not, since a
-/// Graph id may hold one.
+/// rather than an event: a key with `--mailbox`, a full
+/// `mp://<account>/<mailbox>/<message-id>`, or a shorter received selector
+/// form `mp invite` took (`<mailbox>/<message-id>`, the bare `<message-id>`),
+/// told apart by the `@` every Message-ID carries. A CalDAV event id is the
+/// resource href, which starts with `/` and may hold an `@` too
+/// (`/dav/calendars/user/me@x.com/work/<uid>@host.ics`), so a word starting
+/// with `/` is an event id whatever else it holds; `imip:<row_id>` and the
+/// Graph and Google ids have no `@`, a Graph id's `/` notwithstanding.
 fn respond_names_mail(event: &str, mailbox: Option<&str>) -> bool {
     mailbox.is_some()
         || event.starts_with(mailypoppins::selector::SCHEME)
-        || event.contains('@')
-        || mailypoppins::selector::looks_like_path(event)
+        || (!event.starts_with('/') && event.contains('@'))
 }
 
 /// The invitation mail `mp event respond` answers when its EVENT is a
@@ -11110,18 +11111,22 @@ mod tests {
             ("inv@example.com", None),
             ("<inv@example.com>", None),
             ("inv", Some("inbox")),
-            ("./invite.eml", None),
         ] {
             assert!(
                 super::respond_names_mail(event, mailbox),
                 "{event} {mailbox:?} names the invitation mail"
             );
         }
+        // A CalDAV id is its href, `@` and all; a received selector is
+        // never a file path, so a path-looking word is an event id too.
         for event in [
             "imip:42",
             "AAMkAGI2TG93AAA=",
             "AAMkAGI2/TG93+AAA=",
             "7h2kq0ffbs1p0cdq9r8m4e3o5k",
+            "/dav/calendars/user/me@x.com/work/a1b2@host.ics",
+            "/calendars/me/work/a1b2.ics",
+            "./invite.eml",
         ] {
             assert!(
                 !super::respond_names_mail(event, None),
