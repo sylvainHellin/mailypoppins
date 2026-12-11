@@ -1501,7 +1501,12 @@ mod tests {
 
     /// Startup starts share the swap lock, so one in flight does not hold up
     /// another account's, while a swap still waits for both.
-    #[tokio::test]
+    ///
+    /// On a paused clock: the start's blocking work (the owed moves, behind
+    /// the process-wide blocked-senders lock other tests hold) stops the
+    /// clock from advancing, so a bound elapses only once nothing but a lock
+    /// is left to wait on, however loaded the machine is.
+    #[tokio::test(start_paused = true)]
     async fn startup_starts_run_beside_each_other_but_not_beside_a_swap() {
         let canonical = Arc::new(CanonicalState::new(
             super::super::state::InstanceId::new("test"),
