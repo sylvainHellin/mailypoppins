@@ -123,8 +123,9 @@ export const listMessages = (account: string, mailbox: string, conversations = f
 export const messageThread = (account: string, row_id: number, mailbox: string): Promise<ThreadListing> =>
   invoke<ThreadListing>("message_thread", { account, row_id, mailbox });
 
-export const messageText = (account: string, row_id: number): Promise<MessageText> =>
-  invoke<MessageText>("message_text", { account, row_id });
+/** The reader's text of a row, its head of `body_limit` bytes when one is given (`truncated` says it was cut). */
+export const messageText = (account: string, row_id: number, body_limit?: number): Promise<MessageText> =>
+  invoke<MessageText>("message_text", { account, row_id, body_limit: body_limit ?? null });
 
 export const messageHtmlMeta = (account: string, row_id: number): Promise<MessageMeta> =>
   invoke<MessageMeta>("message_html_meta", { account, row_id });

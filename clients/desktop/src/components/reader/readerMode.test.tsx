@@ -47,7 +47,9 @@ describe("the reader mode", () => {
     expect(pane.textContent).toContain("the quarterly ledger");
     expect(frame()).toBeNull();
     await waitFor(() => expect(mock.settings.get("reader_mode")).toBe("text"));
-    expect(calls("message_text").map((c) => c.args)).toEqual([{ account: "work", row_id: 1001 }]);
+    // The first read asks for a capped body, as the TUI preview does (D4).
+    expect(calls("message_text").map((c) => c.args)).toEqual([{ account: "work", row_id: 1001, body_limit: 65536 }]);
+    expect(within(reader()).queryByRole("button", { name: "Load the rest" })).toBeNull();
     await user.keyboard("tt");
     await waitFor(() => expect(frame()).not.toBeNull());
     expect(within(reader()).queryByLabelText(/^Message text: /)).toBeNull();
@@ -56,6 +58,27 @@ describe("the reader mode", () => {
     await user.keyboard("tt");
     await textPane();
     expect(calls("message_text")).toHaveLength(1);
+  });
+
+  it("a text longer than the cap ends on Load the rest, which reads the whole text (D4)", async () => {
+    const long = "the quarterly ledger\n" + "x".repeat(70 * 1024) + "\nTHE LAST LINE";
+    const { user } = renderApp(1400, () => {
+      setBody(long);
+    });
+    await shellReady();
+    await openFirst(user);
+    await user.keyboard("tt");
+    const pane = await textPane();
+    expect(pane.textContent).toContain("the quarterly ledger");
+    expect(pane.textContent).not.toContain("THE LAST LINE");
+    const rest = await within(reader()).findByRole("button", { name: "Load the rest" });
+    await user.click(rest);
+    await waitFor(() => expect(within(reader()).getByLabelText(/^Message text: /).textContent).toContain("THE LAST LINE"));
+    expect(within(reader()).queryByRole("button", { name: "Load the rest" })).toBeNull();
+    expect(calls("message_text").map((c) => c.args)).toEqual([
+      { account: "work", row_id: 1001, body_limit: 65536 },
+      { account: "work", row_id: 1001, body_limit: null },
+    ]);
   });
 
   it("tt works from the reader pane, and tb still opens the HTML in text mode", async () => {

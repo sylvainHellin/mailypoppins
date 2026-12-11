@@ -15,4 +15,9 @@ body: string | null,
  * (PERSO-205): the reader shows it and keeps no copy, and the daemon's
  * `message.body_fetched` for the row makes it read again.
  */
-transient: boolean, };
+transient: boolean,
+/**
+ * Whether `body` is the head of a longer text, cut at the read's
+ * `body_limit`: the reader offers to load the rest.
+ */
+truncated: boolean, };

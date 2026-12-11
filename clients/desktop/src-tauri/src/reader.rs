@@ -379,14 +379,24 @@ impl Rendered {
 }
 
 /// Fetch the rendition, with the two fallbacks.
+///
+/// `text_fallback` has a daemon answer a message without markup with its
+/// stored plain text in the same reply (D4), so it costs one request; an
+/// older daemon ignores the key and refuses it with `-32602`, which reads
+/// that text through `message_text` as before.
 pub fn render(door: &Door, account: &str, row_id: i64) -> Result<Rendered, GuiError> {
     let params = json!({"account": account, "row_id": row_id});
-    match door.call_within("message.html", params.clone(), HTML_BUDGET) {
+    let mut asked = params.clone();
+    asked["text_fallback"] = json!(true);
+    match door.call_within("message.html", asked, HTML_BUDGET) {
+        Ok(answer) if answer.get("text").is_some_and(Value::is_object) => Ok(Rendered::Text(
+            mp_client::queries::MessagePreview::from_answer(&answer["text"]).reading_text(),
+        )),
         Ok(answer) => Ok(Rendered::of_answer(&answer)),
         Err(e) => match rpc_code(&format!("{e:#}")) {
             Some(-32004) => materialised(door, &params),
             // No markup: the stored plain text, what `message_text` answers.
-            Some(-32602) => crate::commands::message_text_on(door, account, row_id)
+            Some(-32602) => crate::commands::message_text_on(door, account, row_id, None)
                 .map(|text| Rendered::Text(text.body)),
             _ => Err(GuiError::from_call(&e, Addressing::Resource)),
         },
@@ -1288,6 +1298,23 @@ mod tests {
         assert!(bare.contains(daemon_meta(false)));
         assert!(!bare.to_ascii_lowercase().contains("<script"));
         assert!(!bare.contains("nonce"));
+    }
+
+    /// A message without markup renders its text from the one
+    /// `message.html` that asked `text_fallback` (D4), with no `message.get`
+    /// after a refusal.
+    #[test]
+    fn a_message_without_markup_renders_its_text_in_one_request() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        let fixture = Arc::new(Fixture::load(tx).expect("fixture"));
+        let door = Door::Fixture(Arc::clone(&fixture));
+        let Ok(Rendered::Text(Some(body))) = render(&door, "work", 1002) else {
+            panic!("the stored text of a message without markup");
+        };
+        assert!(!body.is_empty());
+        let methods: Vec<String> = fixture.calls().into_iter().map(|(m, _)| m).collect();
+        assert_eq!(methods, ["message.html"]);
     }
 
     #[test]

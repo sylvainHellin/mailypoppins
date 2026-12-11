@@ -4995,15 +4995,30 @@ impl Fixture {
             "message.html" => {
                 let account = param_str(method, &params, "account")?;
                 let row_id = params["row_id"].as_i64().unwrap_or(-1);
-                if s.row(account, row_id).is_none() {
+                let Some((mailbox, row)) = s.row(account, row_id) else {
                     return Err(refused(
                         method,
                         -32602,
                         &format!("no message has row_id {row_id}"),
                     ));
-                }
+                };
                 let Some(body) = s.html.get(&row_id) else {
-                    return Err(refused(method, -32602, "the message has no HTML part"));
+                    // `text_fallback` (D4): the stored text in the answer
+                    // rather than the refusal an older daemon sends.
+                    if params["text_fallback"] != true {
+                        return Err(refused(method, -32602, "the message has no HTML part"));
+                    }
+                    let got = shown(account, mailbox, row, true);
+                    let mut text = json!({"body_truncated": false});
+                    for key in ["body", "body_pending", "body_unavailable"] {
+                        if let Some(v) = got.get(key).filter(|v| !v.is_null()) {
+                            text[key] = v.clone();
+                        }
+                    }
+                    return Ok(json!({
+                        "account": account, "row_id": row_id, "bytes": 0, "html": "",
+                        "remote_images": false, "text": text,
+                    }));
                 };
                 let html = rendition(body);
                 Ok(json!({

@@ -85,7 +85,7 @@ export function hiddenPaletteRows(s: AppState): ReadonlySet<ActionId> {
  * no text; `transient` when the body is the daemon's sentence for one it is
  * fetching or could not get back (PERSO-205), which is shown and not kept.
  */
-type CachedText = { body: string | null; transient?: boolean };
+type CachedText = { body: string | null; transient?: boolean; truncated?: boolean };
 
 const TEXT_CACHE_SIZE = 32;
 

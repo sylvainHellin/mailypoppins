@@ -234,6 +234,9 @@ pub struct MessageText {
     /// (PERSO-205): the reader shows it and keeps no copy, and the daemon's
     /// `message.body_fetched` for the row makes it read again.
     pub transient: bool,
+    /// Whether `body` is the head of a longer text, cut at the read's
+    /// `body_limit`: the reader offers to load the rest.
+    pub truncated: bool,
 }
 
 /// One attachment of a message.
@@ -922,18 +925,26 @@ pub fn message_thread_on(
         .map_err(|e| GuiError::from_call(&e, Addressing::Resource))
 }
 
-pub fn message_text_on(door: &Door, account: &str, row_id: i64) -> Result<MessageText, GuiError> {
+/// The reader's text of one row, its head of `body_limit` bytes when one is
+/// given (D4): the text mode reads that head and the rest on request.
+pub fn message_text_on(
+    door: &Door,
+    account: &str,
+    row_id: i64,
+    body_limit: Option<usize>,
+) -> Result<MessageText, GuiError> {
     let q = Budgeted {
         door,
         budget: MESSAGE_BUDGET,
     };
-    let preview = queries::message_preview(&q, account, row_id)
+    let preview = queries::message_preview_within(&q, account, row_id, body_limit)
         .map_err(|e| GuiError::from_call(&e, Addressing::Resource))?;
     Ok(MessageText {
         account: account.to_string(),
         row_id,
         body: preview.reading_text(),
         transient: preview.is_transient(),
+        truncated: preview.truncated,
     })
 }
 
@@ -1844,9 +1855,10 @@ pub async fn message_text(
     session: State<'_, SessionHandle>,
     account: String,
     row_id: i64,
+    body_limit: Option<usize>,
 ) -> Result<MessageText, GuiError> {
     with_door(&session, move |_, door| {
-        message_text_on(door, &account, row_id)
+        message_text_on(door, &account, row_id, body_limit)
     })
     .await
 }
@@ -2574,7 +2586,7 @@ mod tests {
         assert_queued(&f, "message.delete", 1);
         assert!(!ids_of(&d, "work", "sent").contains(&1009));
         assert!(matches!(
-            message_text_on(&d, "work", 1009),
+            message_text_on(&d, "work", 1009, None),
             Err(GuiError::NotFound { .. })
         ));
     }
@@ -2912,14 +2924,14 @@ mod tests {
     #[test]
     fn a_message_reads_as_text_and_as_meta() {
         let d = door();
-        let text = message_text_on(&d, "work", 1001).expect("text");
+        let text = message_text_on(&d, "work", 1001, None).expect("text");
         assert!(text.body.as_deref().unwrap_or_default().contains("ledger"));
         let meta = message_html_meta_on(&d, "work", 1001).expect("meta");
         assert_eq!(meta.html_url, "mpmsg://localhost/work/1001");
         assert_eq!(meta.attachments.len(), 1);
         assert!(meta.flags.contains(&"read".to_string()));
         assert!(matches!(
-            message_text_on(&d, "work", 424242),
+            message_text_on(&d, "work", 424242, None),
             Err(GuiError::NotFound { .. })
         ));
     }
@@ -2927,7 +2939,7 @@ mod tests {
     #[test]
     fn the_text_body_keeps_its_line_breaks_and_a_missing_one_is_none() {
         let (d, f) = fixture_door();
-        let text = message_text_on(&d, "work", 1001).expect("text");
+        let text = message_text_on(&d, "work", 1001, None).expect("text");
         assert_eq!((text.account.as_str(), text.row_id), ("work", 1001));
         let body = text.body.expect("a body");
         assert!(body.starts_with("Hi,\n\nthe quarterly ledger"), "{body:?}");
@@ -2936,12 +2948,28 @@ mod tests {
             .iter()
             .any(|(m, p)| m == "message.get" && p["row_id"] == 1001 && p["body"] == true));
         f.clear_body("work", 1001);
-        let none = message_text_on(&d, "work", 1001).expect("a row with no body");
+        let none = message_text_on(&d, "work", 1001, None).expect("a row with no body");
         assert_eq!(none.body, None);
         assert_eq!(
             serde_json::to_value(&none).expect("json"),
-            json!({"account": "work", "row_id": 1001, "body": null, "transient": false})
+            json!({"account": "work", "row_id": 1001, "body": null, "transient": false, "truncated": false})
         );
+    }
+
+    /// The text mode's first read asks for the head of the body alone (D4),
+    /// and a read with no limit sends none.
+    #[test]
+    fn the_text_read_passes_its_body_limit_on() {
+        let (d, f) = fixture_door();
+        message_text_on(&d, "work", 1001, Some(65536)).expect("text");
+        message_text_on(&d, "work", 1001, None).expect("text");
+        let limits: Vec<Value> = f
+            .calls()
+            .iter()
+            .filter(|(m, _)| m == "message.get")
+            .map(|(_, p)| p["body_limit"].clone())
+            .collect();
+        assert_eq!(limits, [json!(65536), Value::Null]);
     }
 
     #[test]

@@ -20,11 +20,14 @@
 // <ReaderText> is the reader's text mode (docs/reader.md, "Text mode"): the
 // stored plain text `message_text` answers, the TUI preview's body, drawn on
 // the app's own surface in its theme, with no frame. It flows in the reader's
-// scroll container, so the reader's scroll keys move it.
+// scroll container, so the reader's scroll keys move it. It asks for the first
+// `TEXT_BODY_LIMIT` bytes, as the TUI preview does, and a longer body ends on
+// a "Load the rest" button that reads the whole text.
 
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { FileText } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cachedText, isQuoted, readText } from "@/app/readerMode";
 import { bodyPace } from "@/app/readerPace";
@@ -254,34 +257,47 @@ export type ReaderTextProps = {
   subject: string | null;
 };
 
-type TextResult = { kind: "text"; body: string | null } | { kind: "error"; error: GuiError };
+type TextResult = { kind: "text"; body: string | null; truncated?: boolean } | { kind: "error"; error: GuiError };
+
+/** How much of the text the first read asks for, the TUI preview's `PREVIEW_BODY_LIMIT`. */
+export const TEXT_BODY_LIMIT = 64 * 1024;
 
 /**
  * The plain text of the open message, read once per daemon instance,
  * message, load and body revision and cached; a message change drops an answer still on its way. Line breaks
  * stay as stored, and a line quoted with `>` is muted. A body the daemon is
  * still fetching shows its sentence until `message.body_fetched` reads it again.
+ * The first read is capped at `TEXT_BODY_LIMIT`; "Load the rest" reads the
+ * whole text under its own cache key and swaps it in.
  */
 export const ReaderText = memo(function ReaderText({ instance, account, rowId, messageId, version, bodyRev = 0, subject }: ReaderTextProps) {
   // A row id is per daemon instance (state.ts, `MessageRef`), so the cache
   // and the shown text are keyed by the instance and the Message-ID too.
   const message = `${instance}/${readerKey(account, rowId)}/${messageId}`;
-  const key = `${message}@${version}.${bodyRev}`;
+  const load = `${message}@${version}.${bodyRev}`;
+  // The whole text, once asked for this load; the capped read otherwise.
+  const [whole, setWhole] = useState<string | null>(null);
+  const all = whole === load;
+  const key = all ? `${load}#all` : load;
   const [shown, setShown] = useState<{ message: string; result: TextResult } | null>(() => {
     const hit = cachedText(key);
-    return hit ? { message, result: { kind: "text", body: hit.body } } : null;
+    return hit ? { message, result: { kind: "text", body: hit.body, truncated: hit.truncated } } : null;
   });
 
   useEffect(() => {
     const hit = cachedText(key);
     if (hit) {
-      setShown({ message, result: { kind: "text", body: hit.body } });
+      setShown({ message, result: { kind: "text", body: hit.body, truncated: hit.truncated } });
       return;
     }
     let live = true;
-    readText(key, () => cmd.messageText(account, rowId).then((text) => ({ body: text.body, transient: text.transient })))
+    readText(key, () =>
+      cmd
+        .messageText(account, rowId, all ? undefined : TEXT_BODY_LIMIT)
+        .then((text) => ({ body: text.body, transient: text.transient, truncated: text.truncated })),
+    )
       .then((text) => {
-        if (live) setShown({ message, result: { kind: "text", body: text.body } });
+        if (live) setShown({ message, result: { kind: "text", body: text.body, truncated: text.truncated } });
       })
       .catch((e: unknown) => {
         if (live) setShown({ message, result: { kind: "error", error: asGuiError(e) } });
@@ -289,7 +305,7 @@ export const ReaderText = memo(function ReaderText({ instance, account, rowId, m
     return () => {
       live = false;
     };
-  }, [account, rowId, key, message]);
+  }, [account, rowId, key, message, all]);
 
   // A reload of the same message keeps its text up until the new one lands.
   const result = shown && shown.message === message ? shown.result : null;
@@ -346,6 +362,11 @@ export const ReaderText = memo(function ReaderText({ instance, account, rowId, m
           </Fragment>
         ))}
       </pre>
+      {result.truncated ? (
+        <Button data-slot="reader-text-rest" size="sm" variant="outline" className="mt-3" onClick={() => setWhole(load)}>
+          Load the rest
+        </Button>
+      ) : null}
     </div>
   );
 });

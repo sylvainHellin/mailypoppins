@@ -2204,8 +2204,12 @@ async function answer(cmd: string, args: Record<string, unknown> = {}): Promise<
       // A row a test marked `pending` answers as the daemon does while it
       // fetches an evicted body from the server (PERSO-205).
       const pending = (hit[1] as { pending?: string | null }).pending;
-      if (pending) return { account, row_id: rowId, body: `(${pending})`, transient: true } satisfies MessageText;
-      return { account, row_id: rowId, body: hit[1].body ?? null, transient: false } satisfies MessageText;
+      if (pending) return { account, row_id: rowId, body: `(${pending})`, transient: true, truncated: false } satisfies MessageText;
+      // `body_limit` cuts the body as the daemon does, `truncated` saying so (D4).
+      const body = hit[1].body ?? null;
+      const limit = typeof args.body_limit === "number" ? args.body_limit : null;
+      const cut = body !== null && limit !== null && body.length > limit;
+      return { account, row_id: rowId, body: cut ? body.slice(0, limit) : body, transient: false, truncated: cut } satisfies MessageText;
     }
     case "message_html_meta": {
       const rowId = Number(args.row_id);
