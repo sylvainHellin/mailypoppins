@@ -1280,6 +1280,24 @@ fn method_cases() -> Vec<Case> {
             None,
             json!({"account": a, "id": "Bulk/16"}),
         ),
+        // The desktop's HTML-mode open of a plain message: one request that
+        // answers its text (`text_fallback`); a daemon without the key
+        // refuses it, which the client follows with a `message.get`.
+        Case::new(
+            "message.html.plain",
+            "message.html",
+            None,
+            json!({"account": a, "id": "Bulk/1", "text_fallback": true, "body_limit": 65536}),
+        )
+        .tolerant(),
+        // The TUI preview's open of a row: a capped body and its note in one
+        // `message.get`.
+        Case::new(
+            "message.get.open",
+            "message.get",
+            None,
+            json!({"account": a, "id": "Bulk/16", "body": true, "body_limit": 65536, "note": true}),
+        ),
         Case::new(
             "message.get.10mib",
             "message.get",
