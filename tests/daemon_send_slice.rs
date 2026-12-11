@@ -2,7 +2,8 @@
 //!
 //! Four commands put a message on the wire today and must put it there through
 //! the *daemon* tomorrow without a byte moving: `mp draft send [-y]`,
-//! `mp draft send --invite …`, `mp draft send-approved [-y] [--all-accounts]` and
+//! `mp event create …` on an account without a server calendar (the oracle's
+//! `send --invite`), `mp draft send-approved [-y] [--all-accounts]` and
 //! `mp outbox list|retry|discard`. Six methods carry them, all in the `send.*`
 //! family, plus the `operation.*` methods that already exist, plus a rendering
 //! that stays in the client - because a preview, a `[y/N]` prompt, a per-row
@@ -55,7 +56,8 @@
 //!
 //! ## Why `send.invite` is its own method
 //!
-//! `mp draft send --invite` takes no draft. It builds a `VEVENT` from flags, wraps
+//! An invitation by mail (`mp event create` on an account without a server
+//! calendar) takes no draft. It builds a `VEVENT` from flags, wraps
 //! it in an iMIP MIME tree and submits it through the outbox; there is no
 //! selector to name and nothing on disk afterwards. Folding it into
 //! `send.draft` as an optional `invite` object would make `selector` optional
@@ -211,9 +213,9 @@
 //!   blob accounting, the envelope encoding - is library behaviour every build
 //!   ships and is not re-run here.
 //! - `imip_integration.rs` is a *receive* suite. The send slice's iMIP half is
-//!   `mp draft send --invite`, whose deterministic surface is its refusals and its
-//!   preview, both pinned below; `ANO-4` is
-//!   [`mp_send_invite_refuses_a_graph_account_exactly_as_before`].
+//!   `mp event create` on an account without a server calendar, whose
+//!   deterministic surface is its refusals and its preview, both pinned
+//!   below; `ANO-4` is [`mp_event_create_by_mail_refuses_a_graph_account`].
 
 mod support;
 
@@ -1976,10 +1978,11 @@ fn mp_send_over_graph_previews_the_simplified_block_exactly_as_before() {
 // ---------------------------------------------------------------------------
 
 /// `mp event create` from a Graph account without a server calendar: `ANO-4`,
-/// with nothing previewed and nothing sent, before the missing attendee of
-/// the first run is looked at. The oracle's sentence named its own
-/// `--invite`, so the comparison is with the daemon's, which every client
-/// meets.
+/// byte for byte with the oracle's `send --invite`, with nothing previewed
+/// and nothing sent, before the missing attendee of the first run is looked
+/// at. The oracle's sentence named its own `mp send --invite`; the harness
+/// maps it to today's wording ([`support::parity::todays_command_names`]),
+/// the one rewording of the move.
 #[test]
 fn mp_event_create_by_mail_refuses_a_graph_account() {
     let slice = Slice::start();
@@ -1998,13 +2001,14 @@ fn mp_event_create_by_mail_refuses_a_graph_account() {
     let mut complete = base.to_vec();
     complete.extend(["--to", fixture::TO, "-y"]);
     for args in [base.to_vec(), complete] {
-        let out = slice.routed(&args);
-        assert_refused(&out, fixture::GRAPH_INVITE_REFUSAL);
-        assert!(
-            stdout(&out).is_empty(),
-            "previewed an invitation it refuses to send:\n{}",
-            stdout(&out)
-        );
+        slice.for_each_binary(&args, |which, out| {
+            assert_refused(out, fixture::GRAPH_INVITE_REFUSAL);
+            assert!(
+                stdout(out).is_empty(),
+                "{which} previewed an invitation it refuses to send:\n{}",
+                stdout(out)
+            );
+        });
     }
 }
 

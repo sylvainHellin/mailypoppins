@@ -351,13 +351,33 @@ pub fn todays_command(old: &[&str]) -> Vec<String> {
 /// own path; any other old name is rewritten by [`RENAMED`] except the three
 /// it cannot decide alone: `delete`, today's `draft delete` or `mail delete`,
 /// `invite`, whose arguments moved, and `send --invite`, whose flags did.
+/// A sentence that named an old command and was reworded with the move is
+/// taken to today's words first ([`REWORDED`]).
 pub fn todays_command_names(args: &[&str], mut out: Output) -> Output {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let ran = renamed_row(&args).map(|(_, today, old)| (today, old));
-    out.stdout = todays_names_in(&String::from_utf8_lossy(&out.stdout), ran).into_bytes();
-    out.stderr = todays_names_in(&String::from_utf8_lossy(&out.stderr), ran).into_bytes();
+    let today = |bytes: &[u8]| {
+        let mut text = String::from_utf8_lossy(bytes).into_owned();
+        for (old, new) in REWORDED {
+            text = text.replace(old, new);
+        }
+        todays_names_in(&text, ran).into_bytes()
+    };
+    out.stdout = today(&out.stdout);
+    out.stderr = today(&out.stderr);
     out
 }
+
+/// The oracle's sentences that named an old command and were reworded when
+/// it moved, beside today's wording.
+const REWORDED: &[(&str, &str)] = &[
+    // `ANO-4`: `send --invite` became `event create`, whose refusal names
+    // what it does rather than a flag (PERSO-437).
+    (
+        "`mp send --invite` is not supported for Graph accounts yet",
+        "Sending an invitation by mail is not supported for Graph accounts yet",
+    ),
+];
 
 /// `text` with each `mp <old name>` spelled as today's binary names it; see
 /// [`todays_command_names`].
