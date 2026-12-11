@@ -25,4 +25,16 @@ selector?: string | null,
 /**
  * Narrows a `selector`, as `mp show --mailbox` does.
  */
-mailbox?: string | null, };
+mailbox?: string | null,
+/**
+ * Asks a message with no markup for its text rather than the `-32602`
+ * refusal: the answer then carries [`MessageHtml::text`], so a reader
+ * opens a plain message in one request rather than two (D4). A daemon
+ * older than the key ignores it and refuses as before.
+ */
+text_fallback?: boolean,
+/**
+ * With `text_fallback`, the cap on that text in bytes, as `message.get`'s
+ * `body_limit`.
+ */
+body_limit?: number | null, };

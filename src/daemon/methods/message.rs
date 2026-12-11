@@ -198,7 +198,7 @@ impl Method for MessageReadMethod {
                 }
                 "message.thread" => thread(&params, &accounts),
                 mp_protocol::rendition::METHOD_MESSAGE_HTML => {
-                    html(&params, &accounts, config.reader.remote_images)
+                    html_or_text(&params, &accounts, config.reader.remote_images, body).await
                 }
                 name => super::read_off_thread(name, move || search(&params, &accounts)).await,
             };
@@ -2837,7 +2837,7 @@ fn html_rendition(
     // time (D4); the CSP below follows the live configuration on every call.
     let (markup, html_hash, raw_hash) =
         super::markup_cache::markup_of_row(account, store, blobs, row);
-    let markup = markup.ok_or_else(|| invalid_params("this message carries no HTML to render"))?;
+    let markup = markup.ok_or_else(|| invalid_params(NO_MARKUP))?;
     // The `html` blob when there is one; otherwise the markup came out of the
     // raw message and it is the raw blob that must stay.
     let mut pinned: Vec<String> = html_hash.or_else(|| raw_hash.clone()).into_iter().collect();
@@ -2902,6 +2902,19 @@ pub fn html(
     accounts: &[AccountConfig],
     remote_images: bool,
 ) -> Result<Value, RpcError> {
+    rendition_or_row(params, accounts, remote_images)?.map_err(|_| invalid_params(NO_MARKUP))
+}
+
+/// The refusal [`html_rendition`] answers for a row with no markup.
+const NO_MARKUP: &str = "this message carries no HTML to render";
+
+/// [`html`] with a row that has no markup told apart from every other
+/// refusal: `Ok(Err(row id))`.
+fn rendition_or_row(
+    params: &Value,
+    accounts: &[AccountConfig],
+    remote_images: bool,
+) -> Result<Result<Value, i64>, RpcError> {
     let name = string_param(params, "account")?;
     super::account::ready_account(accounts, &name)?;
 
@@ -2909,8 +2922,54 @@ pub fn html(
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let blobs = BlobStore::new(crate::config::blobs_dir(&name));
     let row = address(params, &store, &name)?;
-    let (rendition, _pinned) = html_rendition(&name, &store, &blobs, row.id, remote_images)?;
-    inline_html(&name, row.id, rendition, remote_images)
+    match html_rendition(&name, &store, &blobs, row.id, remote_images) {
+        Ok((rendition, _pinned)) => inline_html(&name, row.id, rendition, remote_images).map(Ok),
+        Err(refusal) if refusal.message == NO_MARKUP => Ok(Err(row.id)),
+        Err(refusal) => Err(refusal),
+    }
+}
+
+/// `message.html` as the dispatcher runs it: [`html`], except that under
+/// `text_fallback` a message with no markup answers its text, as
+/// [`get`] reads it under the request's `body_limit`, rather than the
+/// `-32602` refusal, so a reader opens a plain message in one request rather
+/// than a refused one and a `message.get` (D4).
+async fn html_or_text(
+    params: &Value,
+    accounts: &[AccountConfig],
+    remote_images: bool,
+    leg: super::message_body::BodyLeg<'_>,
+) -> Result<Value, RpcError> {
+    use mp_protocol::rendition::{MessageHtml, MessageHtmlText};
+
+    let text_fallback = flag_param(params, "text_fallback", false)?;
+    let row_id = match rendition_or_row(params, accounts, remote_images)? {
+        Ok(answer) => return Ok(answer),
+        Err(row_id) if text_fallback => row_id,
+        Err(_) => return Err(invalid_params(NO_MARKUP)),
+    };
+    let name = string_param(params, "account")?;
+    let mut read = json!({"account": name, "row_id": row_id});
+    if let Some(limit) = params.get("body_limit") {
+        read["body_limit"] = limit.clone();
+    }
+    let shown = get(&read, accounts, &[], leg).await?;
+    let sentence = |key: &str| shown.get(key).and_then(Value::as_str).map(str::to_string);
+    let answer = MessageHtml {
+        account: name.clone(),
+        row_id,
+        html: String::new(),
+        bytes: 0,
+        remote_images,
+        text: Some(MessageHtmlText {
+            body: sentence("body"),
+            body_truncated: shown.get("body_truncated") == Some(&Value::Bool(true)),
+            body_pending: sentence("body_pending"),
+            body_unavailable: sentence("body_unavailable"),
+        }),
+    };
+    serde_json::to_value(answer)
+        .map_err(|e| internal(format!("serialising the text of {name}: {e}")))
 }
 
 /// Wrap a rendition written under `remote_images` as `message.html`'s answer,
@@ -2957,6 +3016,7 @@ fn inline_html(
         bytes: bytes as u64,
         html: rendition,
         remote_images,
+        text: None,
     };
     serde_json::to_value(answer)
         .map_err(|e| internal(format!("serialising the rendition of {account}: {e}")))
@@ -5234,26 +5294,38 @@ Only the text of {id}.\r\n"
             (answer, reads::on_this_thread() - before)
         }
 
+        /// A body leg whose server is never reached: every test row holds
+        /// its body.
+        fn fetches() -> std::sync::Arc<super::super::super::message_body::BodyFetches> {
+            let (fetcher, _) = crate::daemon::server_copies::tests::counting(b"raw");
+            let copies =
+                std::sync::Arc::new(crate::daemon::server_copies::ServerCopies::new(fetcher));
+            let announce: super::super::super::message_body::Announce =
+                std::sync::Arc::new(|_, _| {});
+            std::sync::Arc::new(super::super::super::message_body::BodyFetches::new(
+                copies, announce,
+            ))
+        }
+
         impl Stored {
-            /// `message.get` of the row with the parameters of `extra`, and
-            /// the blobs it read.
-            async fn get(&self, extra: Value) -> (Value, usize) {
-                let (fetcher, _) = crate::daemon::server_copies::tests::counting(b"raw");
-                let copies =
-                    std::sync::Arc::new(crate::daemon::server_copies::ServerCopies::new(fetcher));
-                let announce: super::super::super::message_body::Announce =
-                    std::sync::Arc::new(|_, _| {});
-                let fetches = std::sync::Arc::new(
-                    super::super::super::message_body::BodyFetches::new(copies, announce),
-                );
-                let leg = super::super::super::message_body::BodyLeg {
-                    secrets: Default::default(),
-                    fetches: &fetches,
-                };
+            /// The row's address with the parameters of `extra`.
+            fn params(&self, extra: Value) -> Value {
                 let mut params = json!({"account": "tum", "row_id": self.row_id});
                 for (key, value) in extra.as_object().expect("an object") {
                     params[key] = value.clone();
                 }
+                params
+            }
+
+            /// `message.get` of the row with the parameters of `extra`, and
+            /// the blobs it read.
+            async fn get(&self, extra: Value) -> (Value, usize) {
+                let fetches = fetches();
+                let leg = super::super::super::message_body::BodyLeg {
+                    secrets: Default::default(),
+                    fetches: &fetches,
+                };
+                let params = self.params(extra);
                 let before = reads::on_this_thread();
                 let presets = crate::config::default_note_presets();
                 let answer = super::super::get(&params, &self.accounts, &presets, leg)
@@ -5261,6 +5333,58 @@ Only the text of {id}.\r\n"
                     .expect("message.get answers");
                 (answer, reads::on_this_thread() - before)
             }
+
+            /// `message.html` of the row as the dispatcher runs it, with the
+            /// parameters of `extra`.
+            async fn html(&self, extra: Value) -> Result<Value, super::super::RpcError> {
+                let fetches = fetches();
+                let leg = super::super::super::message_body::BodyLeg {
+                    secrets: Default::default(),
+                    fetches: &fetches,
+                };
+                super::super::html_or_text(&self.params(extra), &self.accounts, false, leg).await
+            }
+        }
+
+        /// Under `text_fallback` a message with no markup answers its text,
+        /// under the request's `body_limit`, rather than the refusal, so a
+        /// reader opens it in one request (D4); without the key the refusal
+        /// stands, and a message with markup answers its rendition alone.
+        #[tokio::test]
+        async fn a_plain_message_under_text_fallback_answers_its_text() {
+            let fx = stored_raw(&plain_raw("fallback"));
+            let answer = fx
+                .html(json!({"text_fallback": true}))
+                .await
+                .expect("the text");
+            assert_eq!(answer["row_id"], fx.row_id);
+            assert_eq!(answer["html"], "", "{answer}");
+            assert_eq!(answer["bytes"], 0, "{answer}");
+            let body = answer["text"]["body"].as_str().expect("the body");
+            assert!(body.contains("Only the text of fallback."), "{answer}");
+            assert!(answer["text"].get("body_truncated").is_none(), "{answer}");
+
+            let capped = fx
+                .html(json!({"text_fallback": true, "body_limit": 4}))
+                .await
+                .expect("the capped text");
+            assert_eq!(capped["text"]["body_truncated"], true, "{capped}");
+            assert!(capped["text"]["body"].as_str().expect("a head").len() <= 4);
+
+            let refused = fx.html(json!({})).await.expect_err("no HTML to render");
+            assert_eq!(refused.code, -32602, "{}", refused.message);
+            drop(fx);
+
+            let fx = stored_raw(&html_raw("fallback-markup"));
+            let answer = fx
+                .html(json!({"text_fallback": true}))
+                .await
+                .expect("the rendition");
+            assert!(answer["html"]
+                .as_str()
+                .expect("markup")
+                .contains("The markup of"));
+            assert!(answer.get("text").is_none(), "{answer}");
         }
 
         /// A request for the headers alone reads no blob: the body it would

@@ -51,6 +51,16 @@ pub struct MessageHtmlParams {
     /// Narrows a `selector`, as `mp show --mailbox` does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mailbox: Option<String>,
+    /// Asks a message with no markup for its text rather than the `-32602`
+    /// refusal: the answer then carries [`MessageHtml::text`], so a reader
+    /// opens a plain message in one request rather than two (D4). A daemon
+    /// older than the key ignores it and refuses as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_fallback: bool,
+    /// With `text_fallback`, the cap on that text in bytes, as `message.get`'s
+    /// `body_limit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_limit: Option<u64>,
 }
 
 /// The `result` of `message.html`.
@@ -77,6 +87,30 @@ pub struct MessageHtml {
     /// field sends none, which decodes as false, the strict policy.
     #[serde(default)]
     pub remote_images: bool,
+    /// The text of a message with no markup, present only when the request
+    /// asked `text_fallback`; `html` is then empty and `bytes` 0 (D4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<MessageHtmlText>,
+}
+
+/// The text `message.html` answers for a message with no markup under
+/// `text_fallback`: the body keys of `message.get`'s answer, meaning what
+/// they mean there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct MessageHtmlText {
+    /// The text a reader shows, `null` when the message has none or the
+    /// daemon does not hold it.
+    pub body: Option<String>,
+    /// Whether `body_limit` cut `body`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub body_truncated: bool,
+    /// The daemon's sentence for a body it is fetching from the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_pending: Option<String>,
+    /// The daemon's sentence for a body it could not get back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_unavailable: Option<String>,
 }
 
 /// The `data` of the `frame_too_large` refusal a rendition over
@@ -150,6 +184,44 @@ mod tests {
         assert_eq!(refusal.limit, MAX_INLINE_HTML_BYTES as u64);
         assert!(refusal.seen > refusal.limit);
         assert_eq!(refusal.fallback, HTML_FALLBACK_METHOD);
+    }
+
+    /// `text_fallback` and `body_limit` travel only when set, so a request
+    /// that does not use them is the one an older daemon reads; an answer
+    /// with no `text`, an older daemon's, decodes as a rendition (D4).
+    #[test]
+    fn the_text_fallback_keys_travel_only_when_set() {
+        let plain = MessageHtmlParams {
+            account: "work".to_string(),
+            row_id: Some(1),
+            ..MessageHtmlParams::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&plain).expect("serialises"),
+            json!({"account": "work", "row_id": 1})
+        );
+        let asked = MessageHtmlParams {
+            text_fallback: true,
+            body_limit: Some(4096),
+            ..plain
+        };
+        assert_eq!(
+            serde_json::to_value(&asked).expect("serialises"),
+            json!({"account": "work", "row_id": 1, "text_fallback": true, "body_limit": 4096})
+        );
+        let raw = include_str!("../fixtures/message.html.response.json");
+        let response: serde_json::Value = serde_json::from_str(raw).expect("the fixture is JSON");
+        let html: MessageHtml =
+            serde_json::from_value(response["result"].clone()).expect("the result decodes");
+        assert_eq!(html.text, None);
+        let text: MessageHtml = serde_json::from_value(json!({
+            "account": "work", "row_id": 1, "html": "", "bytes": 0,
+            "text": {"body": "head", "body_truncated": true}
+        }))
+        .expect("a text answer decodes");
+        let text = text.text.expect("the text");
+        assert_eq!(text.body.as_deref(), Some("head"));
+        assert!(text.body_truncated);
     }
 
     /// The inline limit leaves the frame room for the escaping.

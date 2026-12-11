@@ -101,6 +101,7 @@ export type { MessageAttachments } from "./MessageAttachments";
 export type { MessageFlags } from "./MessageFlags";
 export type { MessageHtml } from "./MessageHtml";
 export type { MessageHtmlParams } from "./MessageHtmlParams";
+export type { MessageHtmlText } from "./MessageHtmlText";
 export type { MessageListRow } from "./MessageListRow";
 export type { MessageListStreamStarted } from "./MessageListStreamStarted";
 export type { MessageListWindow } from "./MessageListWindow";

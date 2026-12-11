@@ -192,6 +192,7 @@ fn export_into(dir: &Path) -> usize {
         operation::OperationStatus,
         rendition::MessageHtmlParams,
         rendition::MessageHtml,
+        rendition::MessageHtmlText,
         rendition::InlineHtmlRefusal,
         send::RecipientOutcome,
         send::SentCopy,

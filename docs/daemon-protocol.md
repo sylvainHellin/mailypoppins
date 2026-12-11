@@ -732,7 +732,7 @@ Those last three are one answer on purpose: all of them mean "you are not holdin
 
 | method | kind | params | result |
 |---|---|---|---|
-| `message.html` | query | `{account, row_id\|id\|selector, mailbox?}` | `{account, row_id, html, bytes, remote_images}` |
+| `message.html` | query | `{account, row_id\|id\|selector, mailbox?, text_fallback?, body_limit?}` | `{account, row_id, html, bytes, remote_images, text?}` |
 
 `html` is the browser rendition `message.materialise_html` writes to its file, byte for byte: the sender's markup with its charset forced to UTF-8, the `Content-Security-Policy` meta tag prepended, `<meta http-equiv="refresh">` stripped, and every `cid:` image the raw message resolves inlined as a `data:` URI.
 The tag's policy is `mp_core::parse::csp_policy`'s: `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'`, and with `[reader] remote_images = true` in the configuration the same text with `img-src data: https:` (PERSO-352), so `https:` images load and `http:` ones stay blocked.
@@ -756,6 +756,11 @@ The types are `mp_protocol::rendition::{MessageHtmlParams, MessageHtml, InlineHt
 **A rendition over 8 MiB (`mp_protocol::rendition::MAX_INLINE_HTML_BYTES`) is `frame_too_large` (`-32004`)** with `data` `{limit, seen, fallback: "message.materialise_html"}`: the answer would not fit the frame a client should be made to hold, and `fallback` is what tells this refusal apart from one the transport made.
 The limit is half the 16 MiB response cap, which leaves the JSON escaping of the string room inside one frame; a pathological rendition whose escaping still breaches the cap is the transport's own `frame_too_large`, without `fallback`, and the same fallback applies.
 The address refusals are `message.get`'s, and the account refusals are `-32005` and `-32006`, as for every read.
+
+`text_fallback` (optional, default `false`) turns the no-markup refusal into an answer: a message with no markup answers `html: ""`, `bytes: 0` and `text`, the body keys of `message.get`'s answer for the row (`body`, and `body_truncated`, `body_pending` or `body_unavailable` when they apply), read under the request's `body_limit`, which means what it means for `message.get` and is ignored without `text_fallback`.
+It exists so a reader opening a plain message sends one request where it sent a refused `message.html` and a `message.get` (D4).
+`text` is absent from every rendition and from every answer to a request without the flag; a daemon older than the flag ignores it and refuses with `-32602` as before, which a client handles as it always did, by asking `message.get`.
+The type is `mp_protocol::rendition::MessageHtmlText`.
 
 ### The `config.*` family
 
