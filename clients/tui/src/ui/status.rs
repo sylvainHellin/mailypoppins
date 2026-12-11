@@ -25,8 +25,8 @@ pub(super) const HINT_BAR_HEIGHT: u16 = 1;
 const PILL_GAP: usize = 3;
 
 /// The fewest cells, a word or two, a status message on the narrow line is
-/// cut to so the sync pill stands beside it; on a line shorter still the
-/// sync pill gives way to the message.
+/// cut to so the sync pill and the pills ranked ahead of it stand beside
+/// it; on a line shorter still the message is not cut for them.
 const NOTICE_MIN: usize = 10;
 
 /// The help overlay's keys on the status line (`handle_help_key`): `j/k`
@@ -292,7 +292,7 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) -> Optio
     let alert_width = alert.as_ref().map_or(0, |pill| 1 + pill.width());
     pills.extend(alert);
     let sync = sync_pill(app);
-    let sync_width = sync.as_ref().map_or(0, |pill| 1 + pill.width());
+    let sync_rank = sync.as_ref().map(|pill| pill.rank);
     pills.extend(profile);
     if app.view == View::Mail && width_tier(app.terminal_width) != Tier::Narrow {
         if let Some(mailbox) = app.mailboxes.get(app.active_mailbox) {
@@ -355,19 +355,26 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) -> Optio
 
     // On one card no activity card is drawn (PERSO-429), so the latest
     // status message stands after the mode pill while it lasts, cut to the
-    // room the view keys, the warning pill and the sync pill leave, the
-    // sync pill's only while the message keeps `NOTICE_MIN` cells; the
-    // other pills and the hints give way to it in their usual order.
+    // room the view keys and the warning pill leave, and the sync pill with
+    // every pill ranked ahead of it (the profile, the reminders) while the
+    // message keeps `NOTICE_MIN` cells, or its whole width when shorter;
+    // the other pills and the hints give way to it in their usual order.
     // `reserved` is its cells and the space before.
     let notice = notice.map(|(message, colour, at)| {
         let room = total.saturating_sub(
             pills[0].width() + alert_width + 1 + view_width.saturating_sub(2) + PILL_GAP,
         );
         let least = display_width(&message).min(NOTICE_MIN);
-        let room = match room.checked_sub(sync_width) {
-            Some(left) if left >= least => left,
-            _ => room,
-        };
+        // The pills after the mode pill up to the sync pill's rank, each
+        // with the space before it, the warning pill's already counted.
+        let ahead = sync_rank.map(|rank| {
+            let ranked = pills.iter().skip(1).filter(|pill| pill.rank <= rank);
+            ranked.map(|pill| 1 + pill.width()).sum::<usize>() - alert_width
+        });
+        let room = ahead
+            .and_then(|ahead| room.checked_sub(ahead))
+            .filter(|&left| left >= least)
+            .unwrap_or(room);
         (truncate(&message, room), colour, at)
     });
     let reserved = notice
@@ -1825,6 +1832,57 @@ mod tests {
         assert!(row.contains("1 (!) ]"), "{row}");
         assert!(row.contains("Synced poppins: 2 new"), "{row}");
         assert!(!row.contains("synced 09:40"), "{row}");
+    }
+
+    /// The message is cut for the sync pill only where every pill ranked
+    /// ahead of it stands too: a profile pill too wide to stand beside them
+    /// leaves the message whole from 66 to 76 columns, where cutting it
+    /// would show no pill more (PERSO-429).
+    #[test]
+    fn a_message_is_not_cut_for_pills_that_cannot_stand() {
+        use mp_protocol::diagnostic::CheckStatus;
+        let mut app = synced(gf::mail_fixture());
+        land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+        app.set_status("Synced poppins: 2 new".to_string());
+        app.profile = Some("personal".to_string());
+        let mut wrong = Vec::new();
+        for width in 66..=76 {
+            let row = hint_row_at(&mut app, width);
+            let whole = row.contains("1 (!) ]") && row.contains("Synced poppins: 2 new");
+            if !whole {
+                wrong.push(format!("{width}: {}", row.trim_end()));
+            }
+        }
+        assert!(wrong.is_empty(), "cut for nothing:\n{}", wrong.join("\n"));
+    }
+
+    /// A waiting reminder or a short profile, ranked ahead of the sync pill,
+    /// gets its room too when the message is cut: the line keeps both pills
+    /// beside the warning pill and a message of a word or two (PERSO-429).
+    #[test]
+    fn a_message_is_cut_so_the_pills_ahead_of_sync_stand_too() {
+        use mp_protocol::diagnostic::CheckStatus;
+        let reminders = format!("[ {} 1 (R) ]", glyphs::REMINDER.rich);
+        for (profile, reminded, width, pill) in [
+            (None, true, 80, reminders.as_str()),
+            (Some("demo"), false, 86, "[ profile demo ]"),
+        ] {
+            let mut app = synced(gf::mail_fixture());
+            land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+            app.set_status("Synced poppins: 2 new".to_string());
+            app.profile = profile.map(str::to_string);
+            if reminded {
+                app.reminders = vec![reminder()];
+            }
+            let row = hint_row_at(&mut app, width);
+            assert!(row.contains("1 (!) ]"), "{width}: {row}");
+            assert!(row.contains(pill), "{width}: {row}");
+            assert!(row.contains("synced 09:40"), "{width}: {row}");
+            assert!(row.contains("Synced po"), "{width}: {row}");
+            assert!(row.trim_end().ends_with(VIEW_KEYS), "{width}: {row}");
+            let row = hint_row_at(&mut app, 70);
+            assert!(row.contains("Synced poppins: 2 new"), "70, whole: {row}");
+        }
     }
 
     /// `!` opens the activity log, which shows the warning, and the pill is
