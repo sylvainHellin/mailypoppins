@@ -7875,9 +7875,17 @@ where
         .iter()
         .take_while(|word| *word != "--")
         .any(|word| word == "--invite");
+    // The verb after `draft` is its first word that is no option, the
+    // global ones and the draft verbs' skipped (`mp draft -A work send`).
+    let draft_verb = || {
+        let noun = cmd.find_subcommand("draft")?;
+        let mut options: Vec<&clap::Command> = vec![&cmd, noun];
+        options.extend(noun.get_subcommands());
+        first_word(&mut rest.iter().cloned(), &options)
+    };
     let invite_send = match command.as_str() {
         "send" => Some("send"),
-        "draft" if rest.first().map(String::as_str) == Some("send") => Some("draft send"),
+        "draft" if draft_verb().as_deref() == Some("send") => Some("draft send"),
         _ => None,
     };
     if let (Some(send), true) = (invite_send, invite) {
@@ -10676,6 +10684,16 @@ mod tests {
                 &["mp", "--account=work", "draft", "send", "-y", "--invite"][..],
                 "draft send",
             ),
+            // Options between the noun and its verb are skipped, values
+            // and all.
+            (
+                &["mp", "draft", "-A", "work", "send", "--invite"][..],
+                "draft send",
+            ),
+            (
+                &["mp", "draft", "--profile", "dev", "-y", "send", "--invite"][..],
+                "draft send",
+            ),
         ] {
             let text = message(args).unwrap_or_else(|| panic!("{args:?} must be refused"));
             assert!(
@@ -10695,6 +10713,7 @@ mod tests {
             &["mp", "draft", "send", "memo"][..],
             &["mp", "draft", "send", "--", "--invite"][..],
             &["mp", "draft", "new", "--invite"][..],
+            &["mp", "draft", "-A", "send", "new", "--invite"][..],
         ] {
             assert!(super::renamed_command(args).is_none(), "{args:?} runs");
         }
