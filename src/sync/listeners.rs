@@ -148,6 +148,7 @@ mod tests {
                 thread: None,
             }],
             resets: Vec::new(),
+            marked: Vec::new(),
         }
     }
 

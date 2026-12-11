@@ -2894,6 +2894,7 @@ fn record_listed(
     pending.record(crate::sync::ListedChanges {
         rows: outcome.listed(mailbox),
         resets: Vec::new(),
+        marked: Vec::new(),
     });
 }
 

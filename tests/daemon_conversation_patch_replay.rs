@@ -471,3 +471,64 @@ async fn conversation_patch_replay_equals_a_fresh_listing() {
     assert_eq!(client.resets, 0, "no step here is past the limits");
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
+
+/// D3j: a note set and cleared on a thread member, and a reply draft written
+/// and discarded on another, each publish the `conversation.patch` of the
+/// conversation whose `note` or `has_draft` they change, so the held list
+/// ends equal to a fresh listing after each.
+#[tokio::test]
+async fn conversation_patch_a_note_and_a_reply_draft_publish_their_conversations() {
+    let s = Slice::start();
+    let mut watcher = s.connect().await;
+    let mut conn = s.connect().await;
+    let mut client = Client::read(&mut conn, s.id_in(SENTINEL, "archive")).await;
+    let mut mismatches = Vec::new();
+
+    let note = call(
+        &mut conn,
+        "note.set",
+        json!({"account": A, "preset": "s", "selector": "mp://alpha/inbox/t1c@x"}),
+    )
+    .await
+    .unwrap();
+    client.barrier(&mut watcher, &mut conn).await;
+    mismatches.extend(client.diff(&mut conn, "note.set t1c").await);
+    assert!(
+        client.held["inbox"].iter().any(|r| r.note.is_some()),
+        "the note shows on its conversation: {:#?}",
+        client.held["inbox"]
+    );
+    call(&mut conn, "note.clear", json!({"id": note["id"]}))
+        .await
+        .unwrap();
+    client.barrier(&mut watcher, &mut conn).await;
+    mismatches.extend(client.diff(&mut conn, "note.clear t1c").await);
+
+    let source = s.id_in("t2a@x", "inbox");
+    let draft = call(
+        &mut conn,
+        "draft.reply",
+        json!({"account": A, "source": {"row_id": source}}),
+    )
+    .await
+    .unwrap();
+    client.barrier(&mut watcher, &mut conn).await;
+    mismatches.extend(client.diff(&mut conn, "draft.reply t2a").await);
+    assert!(
+        client.held["inbox"].iter().any(|r| r.has_draft),
+        "the reply shows on its conversation: {:#?}",
+        client.held["inbox"]
+    );
+    call(
+        &mut conn,
+        "draft.discard",
+        json!({"account": A, "id": draft["id"]}),
+    )
+    .await
+    .unwrap();
+    client.barrier(&mut watcher, &mut conn).await;
+    mismatches.extend(client.diff(&mut conn, "draft.discard").await);
+
+    assert_eq!(client.resets, 0, "a note or a draft names its conversation");
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}

@@ -128,6 +128,15 @@ pub enum JobKind {
     /// [`Touched::thread`]: their flat rows are unchanged, so only the
     /// `conversation.patch` publishes them (D3h).
     Rethread,
+    /// Messages whose conversation row changed though no stored row did, by
+    /// `Message-ID` as the store or the notes file holds it (with or without
+    /// its brackets): a note on the message, a reply or forward draft of it
+    /// (D3j). No flat row changes, so only the `conversation.patch` of each
+    /// conversation holding one publishes them; the job names no row.
+    Marked {
+        /// The messages' `Message-ID`s.
+        message_ids: Vec<String>,
+    },
 }
 
 /// One row a user action committed a change to.
@@ -537,6 +546,12 @@ pub fn listed_jobs(
         },
         Vec::new(),
     )];
+    jobs.push(job(
+        JobKind::Marked {
+            message_ids: changes.marked,
+        },
+        Vec::new(),
+    ));
     // Consecutive changes of one kind travel as one job, which keeps the
     // pass's commit order between kinds.
     for listed in changes.rows {
@@ -609,6 +624,7 @@ impl Job {
             crate::sync::ListedChanges {
                 rows: outcome.listed(mailbox),
                 resets: Vec::new(),
+                marked: Vec::new(),
             },
         )
     }
@@ -617,6 +633,7 @@ impl Job {
     fn is_empty(&self) -> bool {
         match &self.kind {
             JobKind::Reset { mailboxes } => mailboxes.is_empty(),
+            JobKind::Marked { message_ids } => message_ids.is_empty(),
             JobKind::ResetAll => false,
             _ => self.rows.is_empty(),
         }
@@ -993,6 +1010,14 @@ const KEY_MAILBOXES_SQL: &str = "SELECT mailbox FROM messages \
      UNION SELECT mailbox FROM messages \
      WHERE message_id = ?2 AND account = ?1 AND thread_id IS NULL";
 
+/// The conversation key of every row of the account carrying the
+/// `Message-ID` `?2` (given without its brackets, matched with or without
+/// them), in any mailbox: a note marks a member wherever it is listed, and
+/// reading again a conversation a draft's link does not mark only sets it
+/// to what it already shows.
+const MARKED_KEYS_SQL: &str = "SELECT DISTINCT COALESCE(thread_id, message_id) FROM messages \
+     WHERE +account = ?1 AND message_id IN (?2, '<' || ?2 || '>')";
+
 /// The `conversation.patch`es of `jobs`, one account's batch, read on
 /// `store` in one snapshot, after the batch's `list.patch`es (D3h).
 ///
@@ -1020,7 +1045,13 @@ pub fn read_conversations(store: &Store, jobs: &[Job]) -> Result<Vec<Conversatio
     };
     let account = first.account.as_str();
     let snapshot = store.cached_transaction()?;
-    let named: usize = jobs.iter().map(|job| job.rows.len()).sum();
+    let named: usize = jobs
+        .iter()
+        .map(|job| match &job.kind {
+            JobKind::Marked { message_ids } => message_ids.len(),
+            _ => job.rows.len(),
+        })
+        .sum();
     let mut reset_all = named > LIST_PATCH_MAX_OPS
         || jobs.iter().any(|job| match &job.kind {
             JobKind::Reset { mailboxes } => !mailboxes.is_empty(),
@@ -1081,7 +1112,30 @@ pub fn read_conversations(store: &Store, jobs: &[Job]) -> Result<Vec<Conversatio
             }
         }
     }
-    drop((row_key, key_mailboxes));
+    // A marked message's conversation, in each mailbox holding a member of
+    // it: every row carrying the Message-ID, as `mark_drafts` resolves a
+    // draft's source and `NoteMarks` a note's message.
+    let mut marked_rows = store.conn().prepare_cached(MARKED_KEYS_SQL)?;
+    for job in jobs.iter().filter(|_| !reset_all) {
+        let JobKind::Marked { message_ids } = &job.kind else {
+            continue;
+        };
+        for message_id in message_ids {
+            let bare = crate::selector::message_key(message_id);
+            let keys = marked_rows
+                .query_map((account, bare), |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            for key in &keys {
+                let boxes = key_mailboxes
+                    .query_map((account, key), |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?;
+                for mailbox in &boxes {
+                    want(mailbox, key);
+                }
+            }
+        }
+    }
+    drop((row_key, key_mailboxes, marked_rows));
     if reset_all {
         let mut mailboxes = mailbox_totals::mailboxes(store, account)?;
         for job in jobs {
@@ -1676,6 +1730,7 @@ pub(crate) mod tests {
                 pruned_listed,
             ],
             resets: Vec::new(),
+            marked: Vec::new(),
         };
         let jobs = listed_jobs(
             store.path().to_path_buf(),
@@ -1789,6 +1844,7 @@ pub(crate) mod tests {
                 listed(&store, new_inbox, "inbox", ListedChange::Inserted),
             ],
             resets: vec!["sent".to_string()],
+            marked: Vec::new(),
         };
         let jobs = listed_jobs(
             store.path().to_path_buf(),
@@ -2047,7 +2103,10 @@ pub(crate) mod tests {
         enqueue(&state, moved.clone(), begin(&state, "a"));
         let (flat, conversations) = both_in(&mut queue);
         assert_eq!(summary(&flat), resets);
-        assert_eq!(conversation_resets(&conversations), vec!["inbox", "archive"]);
+        assert_eq!(
+            conversation_resets(&conversations),
+            vec!["inbox", "archive"]
+        );
         assert!(
             !Mark::before(&state, "a").unsettled(),
             "the change is done once its resets are out"
@@ -2061,7 +2120,10 @@ pub(crate) mod tests {
         flush(&state, "a");
         let (flat, conversations) = both_in(&mut queue);
         assert_eq!(summary(&flat), resets);
-        assert_eq!(conversation_resets(&conversations), vec!["inbox", "archive"]);
+        assert_eq!(
+            conversation_resets(&conversations),
+            vec!["inbox", "archive"]
+        );
     }
 
     /// D3e: the record of a pass that lands more rows in one mailbox than a
@@ -2195,6 +2257,7 @@ pub(crate) mod tests {
             ListedChanges {
                 rows,
                 resets: Vec::new(),
+                marked: Vec::new(),
             },
         );
         let state = state();
@@ -2471,6 +2534,7 @@ pub(crate) mod tests {
                 ListedChanges {
                     rows,
                     resets: Vec::new(),
+                    marked: Vec::new(),
                 },
             );
             let patches = read_conversations(&store, &jobs).unwrap();
@@ -2528,6 +2592,7 @@ pub(crate) mod tests {
             ListedChanges {
                 rows,
                 resets: Vec::new(),
+                marked: Vec::new(),
             },
         );
         let patches = read_conversations(&store, &jobs).unwrap();

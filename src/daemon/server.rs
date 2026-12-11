@@ -1614,6 +1614,7 @@ mod tests {
                 thread: None,
             }],
             resets: Vec::new(),
+            marked: Vec::new(),
         };
         let inserted = commit(outcome(false, 0, listed));
         assert_eq!(inserted.len(), 1, "one patch: {inserted:?}");

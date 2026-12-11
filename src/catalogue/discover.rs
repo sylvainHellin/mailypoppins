@@ -565,6 +565,7 @@ mod tests {
             vec![crate::sync::ListedChanges {
                 rows: Vec::new(),
                 resets: vec!["Projects".to_string(), "Projekte".to_string()],
+                marked: Vec::new(),
             }]
         );
     }

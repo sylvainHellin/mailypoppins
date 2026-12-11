@@ -3011,6 +3011,7 @@ fn record_updated(
             thread: None,
         }],
         resets: Vec::new(),
+        marked: Vec::new(),
     });
 }
 
@@ -4177,6 +4178,7 @@ mod tests {
                 thread: None,
             }],
             resets: Vec::new(),
+            marked: Vec::new(),
         }
     }
 
@@ -6247,7 +6249,10 @@ Content-Transfer-Encoding: base64\r\n\r\n{pdf}\r\n\
             // A row with no thread at all, keyed by its own Message-ID.
             fx.store
                 .conn()
-                .execute("UPDATE messages SET thread_id = NULL WHERE id = ?1", [alone])
+                .execute(
+                    "UPDATE messages SET thread_id = NULL WHERE id = ?1",
+                    [alone],
+                )
                 .unwrap();
             heard.lock().unwrap().clear();
 

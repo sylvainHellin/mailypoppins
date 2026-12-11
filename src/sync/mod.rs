@@ -221,12 +221,17 @@ pub struct ListedChanges {
     /// rows it does not name (a UIDVALIDITY reset's unbinding), or more rows
     /// than a patch carries.
     pub resets: Vec<String>,
+    /// The `Message-ID`s whose conversation row changed though no stored
+    /// row did (D3j): a note set or cleared on the message, a reply or
+    /// forward draft of it written, sent or removed. Only a
+    /// `conversation.patch` carries them.
+    pub marked: Vec<String>,
 }
 
 impl ListedChanges {
-    /// Whether the pass changed no listed row.
+    /// Whether the pass changed no listed row and no conversation.
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.resets.is_empty()
+        self.rows.is_empty() && self.resets.is_empty() && self.marked.is_empty()
     }
 }
 

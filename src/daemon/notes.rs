@@ -600,9 +600,59 @@ pub type Publish<'a> = &'a mut dyn FnMut(Vec<Note>);
 /// Replace the file at `path` with `file` and hand `publish` what it now
 /// holds, both inside the caller's turn of the lock.
 fn commit(path: &Path, file: &NotesFile, publish: Publish<'_>) -> anyhow::Result<()> {
+    // What the file marked before, read again here rather than handed down
+    // by every writer: one small read per note written. A file that no
+    // longer reads marked nothing, so every mark now is a change.
+    let before = read(path).unwrap_or_default();
     write(path, file)?;
+    record_marked(path, &before, file);
     publish(listing(file));
     Ok(())
+}
+
+/// The state of each message note in `file`, by account and Message-ID:
+/// what a conversation row's `note` and its latest member's are read from.
+fn message_marks(file: &NotesFile) -> HashMap<(&str, &str), NoteState> {
+    file.notes
+        .iter()
+        .filter_map(|note| match &note.on {
+            Some(NoteKey::Message {
+                account,
+                message_id,
+            }) => Some(((account.as_str(), message_id.as_str()), note.state)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Hand the daemon's listener of each account's store the messages whose
+/// note mark changed from `before` to `after` (D3j), so the conversations
+/// holding them publish a `conversation.patch`. Recorded after the file is
+/// replaced and before `note.changed` is published: a client that reads its
+/// conversations again on that event finds the patch already queued. A
+/// note on a draft marks no conversation, and the flat list's note marker
+/// still travels only as `note.changed`.
+fn record_marked(path: &Path, before: &NotesFile, after: &NotesFile) {
+    let (old, new) = (message_marks(before), message_marks(after));
+    let mut marked: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+    for key @ (account, message_id) in old.keys().chain(new.keys()) {
+        if old.get(key) != new.get(key) {
+            let ids = marked.entry(account).or_default();
+            if !ids.iter().any(|id| id == message_id) {
+                ids.push((*message_id).to_string());
+            }
+        }
+    }
+    let Some(root) = path.parent() else { return };
+    for (account, message_ids) in marked {
+        crate::sync::listeners::record(
+            &crate::config::store_path_in(&root.join("accounts").join(account)),
+            crate::sync::ListedChanges {
+                marked: message_ids,
+                ..Default::default()
+            },
+        );
+    }
 }
 
 /// The instruction a set gives a note: a field left out is none on a note

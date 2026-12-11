@@ -1701,6 +1701,7 @@ mod tests {
             vec![crate::sync::ListedChanges {
                 rows: Vec::new(),
                 resets: vec!["Archive".to_string(), "inbox".to_string()],
+                marked: Vec::new(),
             }]
         );
     }

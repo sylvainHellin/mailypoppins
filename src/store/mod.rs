@@ -223,6 +223,7 @@ impl Store {
                     crate::sync::ListedChanges {
                         rows: Vec::new(),
                         resets: emptied,
+                        marked: Vec::new(),
                     },
                 );
             }

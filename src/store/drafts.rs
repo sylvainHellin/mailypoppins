@@ -168,6 +168,7 @@ pub fn refresh_reporting(
     // so its statements come from the connection's cache.
     let conn = store.conn();
     let tx_guard = store.cached_transaction()?;
+    let linked_before = linked_sources(store, account)?;
     conn.prepare_cached("DELETE FROM drafts WHERE account = ?1")?
         .execute([account])?;
     {
@@ -202,8 +203,41 @@ pub fn refresh_reporting(
             ])?;
         }
     }
+    let linked_after = linked_sources(store, account)?;
     tx_guard.commit()?;
+    // The messages whose conversation gained or lost its `has_draft` mark
+    // (D3j): a conversation listing reads the mark from this index alone,
+    // so a refresh that changes which messages an unsent draft answers or
+    // forwards is the one write that changes it. Recorded after the commit
+    // and before the caller announces `draft.changed`, so the
+    // `conversation.patch` is queued first; it carries no `list.patch`, so
+    // nothing is begun before the commit.
+    let marked: Vec<String> = linked_before
+        .symmetric_difference(&linked_after)
+        .cloned()
+        .collect();
+    crate::sync::listeners::record(
+        store.path(),
+        crate::sync::ListedChanges {
+            marked,
+            ..Default::default()
+        },
+    );
     Ok((rows, collisions, skipped))
+}
+
+/// The `Message-ID`s the account's unsent drafts answer or forward, as
+/// [`linked`] reads them: what a conversation's `has_draft` follows.
+fn linked_sources(store: &Store, account: &str) -> Result<std::collections::BTreeSet<String>> {
+    let mut stmt = store.conn().prepare_cached(
+        "SELECT DISTINCT COALESCE(in_reply_to, forwarded_from)
+         FROM drafts
+         WHERE account = ?1 AND (in_reply_to IS NOT NULL OR forwarded_from IS NOT NULL)
+           AND IFNULL(status, '') <> 'sent'",
+    )?;
+    let rows = stmt.query_map([account], |row| row.get::<_, String>(0))?;
+    rows.collect::<rusqlite::Result<_>>()
+        .context("reading the linked drafts' sources")
 }
 
 /// Keep one row per id and report the rest.
