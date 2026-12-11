@@ -4586,3 +4586,6 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - A patch can arrive while a read of the list is in flight, and the answer may predate it; the TUI logs each patch of that mailbox and replays the log over the answer, as the desktop does, and drops the log past 64 entries for a full read.
 - A settled sync reached the open mailbox's reload by two paths, `land_sync` and the `BgResult::Sync` arm; gating only one left every full sync reading the list again, so both go through `refresh_after_settled_sync`.
 - `messages.id` has no `AUTOINCREMENT`, so deleting the newest row lets the next insert reuse its id; a test that tracks rows by id must set ids explicitly.
+- `PRAGMA data_version` cannot tell the daemon of another process's writes while it holds pooled connections, so `list.patch.complete` excludes such writes in the protocol text instead of detecting them.
+- A model client that folds patches must fold the pending ones before it picks the row of its next step; picking first made the model test act on rows an earlier step had removed.
+- `Store::open` rebuilds a garbage file, so a test that needs a store that cannot be opened puts its path under a regular file, and one that needs a read to fail on an open store renames the `messages` table through a raw connection.
