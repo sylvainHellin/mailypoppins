@@ -3964,6 +3964,57 @@ mod tests {
         );
     }
 
+    /// D3i: a refetch that rewrites a stored row in place records an update
+    /// when the only listed column it changes is the subject, or the
+    /// paperclip: each is a term of what the list shows of the row.
+    #[test]
+    fn a_pass_that_refetches_a_stored_row_with_another_listed_column_records_an_update() {
+        let fx = Fixture::new();
+        let targets = vec![SyncTarget::new(MailboxRole::Inbox, "INBOX")];
+        let mut backend = FakeBackend::default();
+        backend.script("INBOX", vec![Ok(fetch(vec![(101, raw("one"))]))]);
+        fx.run(&mut backend, &targets);
+
+        let retitled = String::from_utf8(raw("one"))
+            .unwrap()
+            .replace("Subject: one\r\n", "Subject: one, corrected\r\n");
+        backend.script(
+            "INBOX",
+            vec![Ok(fetch(vec![(101, retitled.clone().into_bytes())]))],
+        );
+        let result = fx.run(&mut backend, &targets);
+        assert_eq!(
+            listed_changes(&fx, &result),
+            vec![("inbox".to_string(), 101, ListedChange::Updated)],
+            "a new subject"
+        );
+
+        let attached = retitled.replace(
+            "\r\n\r\none body\r\n",
+            "\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\none body\r\n\
+             --b\r\nContent-Type: application/pdf\r\n\
+             Content-Disposition: attachment; filename=\"a.pdf\"\r\n\r\n%PDF-1.4\r\n--b--\r\n",
+        );
+        backend.script("INBOX", vec![Ok(fetch(vec![(101, attached.into_bytes())]))]);
+        let result = fx.run(&mut backend, &targets);
+        let has_attachments: bool = fx
+            .store
+            .conn()
+            .query_row(
+                "SELECT has_attachments FROM messages WHERE uid = 101",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(has_attachments, "the refetch lands the paperclip");
+        assert_eq!(
+            listed_changes(&fx, &result),
+            vec![("inbox".to_string(), 101, ListedChange::Updated)],
+            "a new paperclip"
+        );
+    }
+
     /// D3i: a UID that comes back holding another message unbinds the row
     /// that held it (row 14b of the D3e table), whose list key changes with
     /// its UID: the pass records that row as an update beside the insert of
