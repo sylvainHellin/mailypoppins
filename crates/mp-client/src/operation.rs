@@ -65,9 +65,25 @@ impl Connection {
         required: &[&str],
         budget: Duration,
     ) -> Result<(Connection, InitializeResult), ClientError> {
+        Connection::open_with(socket, info, identity, required, &[], budget).await
+    }
+
+    /// [`Connection::open_requiring`] also offering `optional`: a daemon that
+    /// knows one names it in the capabilities it negotiates, and one that does
+    /// not still accepts the connection.
+    pub async fn open_with(
+        socket: &Path,
+        info: ClientInfo,
+        identity: Identity,
+        required: &[&str],
+        optional: &[&str],
+        budget: Duration,
+    ) -> Result<(Connection, InitializeResult), ClientError> {
         let handshake = async {
             let mut connection = Connection::connect(socket).await?;
-            let hello = connection.initialize(info, identity, required, &[]).await?;
+            let hello = connection
+                .initialize(info, identity, required, optional)
+                .await?;
             Ok::<_, ClientError>((connection, hello))
         };
         match tokio::time::timeout(budget, handshake).await {
