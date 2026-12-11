@@ -434,7 +434,41 @@ pub struct MessageListWindowParams {
     /// How many rows to read below it, the anchor's own row first.
     #[serde(default)]
     pub after: u32,
+    /// The rows to list, the whole mailbox when absent. Every place the
+    /// answer names (`position`, `anchor_index`, the edges) is then in the
+    /// filtered order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub filter: Option<ListFilter>,
 }
+
+/// The in-list filter of `message.list_window` and `message.window_ids`: the
+/// rows that match every condition set, the whole mailbox for none.
+///
+/// `text` is matched by the one rule every client shares
+/// (`mp_core::list_filter`): a row matches when its subject, sender,
+/// first recipient or date, as the list shows them and lowercased, contains
+/// the text lowercased.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ListFilter {
+    /// The typed text, at most [`LIST_FILTER_MAX_CHARS`] characters; empty
+    /// matches every row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
+    pub text: String,
+    /// Only flagged rows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub flagged: bool,
+    /// Only rows with a note.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub noted: bool,
+}
+
+/// The longest [`ListFilter::text`] accepted, in characters.
+pub const LIST_FILTER_MAX_CHARS: usize = 1024;
 
 /// The `message.list_window` answer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -465,10 +499,15 @@ pub struct MessageListWindow {
     /// on it reads on upwards from with `before`. Both cursors name the
     /// anchor's gap when no row was read.
     pub before_cursor: String,
+    /// How many of the mailbox's messages the request's `filter` keeps, sent
+    /// only when the request had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub filtered_total: Option<u64>,
     /// The mailbox id the daemon resolved, not the spelling that was sent.
     pub mailbox: String,
-    /// The index of `rows[0]` in the mailbox's order, of the anchor's gap
-    /// when no row was read.
+    /// The index of `rows[0]` in the mailbox's order (the filtered order
+    /// under a `filter`), of the anchor's gap when no row was read.
     #[serde(default)]
     pub position: u64,
     /// The rows, in `date_sort DESC, id DESC`.
@@ -478,6 +517,43 @@ pub struct MessageListWindow {
     /// selector.
     pub selector_prefix: String,
     /// How many messages the mailbox holds.
+    #[serde(default)]
+    pub total: u64,
+}
+
+/// The ids of every message of one mailbox a filter keeps, in the listing's
+/// order: what select all acts on.
+pub const METHOD_MESSAGE_WINDOW_IDS: &str = "message.window_ids";
+
+/// The `params` of `message.window_ids`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct MessageWindowIdsParams {
+    pub account: String,
+    pub mailbox: String,
+    /// As `message.list_window`'s; every message of the mailbox when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub filter: Option<ListFilter>,
+}
+
+/// The `message.window_ids` answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct MessageWindowIds {
+    /// The account that was listed.
+    pub account: String,
+    /// The daemon's event revision, read before the ids, as
+    /// [`MessageListWindow::as_of`].
+    #[serde(default)]
+    pub as_of: u64,
+    /// The ids of the messages the filter keeps, in `date_sort DESC, id DESC`:
+    /// a filtered window's rows are a run of them.
+    #[serde(default)]
+    pub ids: Vec<i64>,
+    /// The mailbox id the daemon resolved, not the spelling that was sent.
+    pub mailbox: String,
+    /// How many messages the mailbox holds, filtered or not.
     #[serde(default)]
     pub total: u64,
 }
@@ -1635,6 +1711,90 @@ mod tests {
                 )
             );
         }
+    }
+
+    /// A filtered `message.list_window` carries its `filter` in the request
+    /// and `filtered_total` in the answer, both round-tripping; an unfiltered
+    /// one spells neither, so its bytes are an older build's.
+    #[test]
+    fn window_filter_fixtures_round_trip_and_stay_absent_without_a_filter() {
+        let request: serde_json::Value = serde_json::from_str(include_str!(
+            "../fixtures/message.list_window.filtered.request.json"
+        ))
+        .unwrap();
+        let params: MessageListWindowParams =
+            serde_json::from_value(request["params"].clone()).expect("the params decode");
+        assert_eq!(
+            params.filter,
+            Some(ListFilter {
+                text: "bericht".into(),
+                flagged: false,
+                noted: true,
+            })
+        );
+        assert_eq!(serde_json::to_value(&params).unwrap(), request["params"]);
+
+        let response: serde_json::Value = serde_json::from_str(include_str!(
+            "../fixtures/message.list_window.filtered.response.json"
+        ))
+        .unwrap();
+        let window: MessageListWindow =
+            serde_json::from_value(response["result"].clone()).expect("the result decodes");
+        assert_eq!(window.filtered_total, Some(2));
+        assert_eq!(serde_json::to_value(&window).unwrap(), response["result"]);
+
+        let plain: serde_json::Value = serde_json::from_str(include_str!(
+            "../fixtures/message.list_window.request.json"
+        ))
+        .unwrap();
+        let params: MessageListWindowParams =
+            serde_json::from_value(plain["params"].clone()).unwrap();
+        assert_eq!(params.filter, None);
+        let plain: serde_json::Value = serde_json::from_str(include_str!(
+            "../fixtures/message.list_window.response.json"
+        ))
+        .unwrap();
+        let window: MessageListWindow = serde_json::from_value(plain["result"].clone()).unwrap();
+        assert_eq!(window.filtered_total, None);
+        assert!(serde_json::to_value(&window).unwrap()["filtered_total"].is_null());
+
+        // An empty filter spells nothing but the object.
+        assert_eq!(
+            serde_json::to_value(ListFilter::default()).unwrap(),
+            serde_json::json!({})
+        );
+    }
+
+    /// The committed `message.window_ids` fixtures decode into their typed
+    /// shapes and serialise back to the same JSON.
+    #[test]
+    fn window_filter_ids_fixtures_round_trip() {
+        let request: serde_json::Value = serde_json::from_str(include_str!(
+            "../fixtures/message.window_ids.request.json"
+        ))
+        .unwrap();
+        assert_eq!(request["method"], METHOD_MESSAGE_WINDOW_IDS);
+        let params: MessageWindowIdsParams =
+            serde_json::from_value(request["params"].clone()).expect("the params decode");
+        assert_eq!(
+            params.filter,
+            Some(ListFilter {
+                text: "bericht".into(),
+                flagged: true,
+                noted: false,
+            })
+        );
+        assert_eq!(serde_json::to_value(&params).unwrap(), request["params"]);
+
+        let response: serde_json::Value = serde_json::from_str(include_str!(
+            "../fixtures/message.window_ids.response.json"
+        ))
+        .unwrap();
+        let ids: MessageWindowIds =
+            serde_json::from_value(response["result"].clone()).expect("the result decodes");
+        assert_eq!(ids.ids, vec![3141, 3140, 2718]);
+        assert_eq!(ids.total, 50_000);
+        assert_eq!(serde_json::to_value(&ids).unwrap(), response["result"]);
     }
 
     /// The committed `list.patch` notification decodes into a [`ListPatch`]

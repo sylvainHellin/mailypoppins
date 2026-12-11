@@ -41,12 +41,17 @@ at_start: boolean,
  */
 before_cursor: string,
 /**
+ * How many of the mailbox's messages the request's `filter` keeps, sent
+ * only when the request had one.
+ */
+filtered_total?: number,
+/**
  * The mailbox id the daemon resolved, not the spelling that was sent.
  */
 mailbox: string,
 /**
- * The index of `rows[0]` in the mailbox's order, of the anchor's gap
- * when no row was read.
+ * The index of `rows[0]` in the mailbox's order (the filtered order
+ * under a `filter`), of the anchor's gap when no row was read.
  */
 position: number,
 /**

@@ -1,0 +1,13 @@
+{
+  "id": 5,
+  "jsonrpc": "2.0",
+  "method": "message.window_ids",
+  "params": {
+    "account": "work",
+    "filter": {
+      "flagged": true,
+      "text": "bericht"
+    },
+    "mailbox": "inbox"
+  }
+}

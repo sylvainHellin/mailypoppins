@@ -234,6 +234,7 @@ fn answer(
         at_end: window.at_end(),
         at_start: window.at_start(),
         before_cursor: encode_cursor(window.before_gap(), name, mailbox),
+        filtered_total: None,
         mailbox: mailbox.to_string(),
         position: window.position as u64,
         rows,

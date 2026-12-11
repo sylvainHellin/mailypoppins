@@ -1,0 +1,15 @@
+{
+  "id": 5,
+  "jsonrpc": "2.0",
+  "result": {
+    "account": "work",
+    "as_of": 81234,
+    "ids": [
+      3141,
+      3140,
+      2718
+    ],
+    "mailbox": "inbox",
+    "total": 50000
+  }
+}
