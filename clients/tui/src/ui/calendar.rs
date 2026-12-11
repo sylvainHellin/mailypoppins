@@ -170,11 +170,13 @@ fn scope_banner(app: &App) -> Option<String> {
     match missing.as_slice() {
         [] => None,
         [one] => Some(format!(
-            "\u{26a0} {one}: calendar needs a re-login ({})",
+            "{} {one}: calendar needs a re-login ({})",
+            glyphs::WARNING.get(),
             mp_core::mp_command::here(&["config", "oauth2-login", "-A", one])
         )),
         many => Some(format!(
-            "\u{26a0} {}: calendar needs a re-login ({} <name>)",
+            "{} {}: calendar needs a re-login ({} <name>)",
+            glyphs::WARNING.get(),
             many.join(", "),
             mp_core::mp_command::here(&["config", "oauth2-login", "-A"])
         )),
@@ -217,7 +219,10 @@ fn pane(app: &App, frame: &mut Frame, area: Rect, name: &str, days: &str) -> Rec
     }
     if let Some(input) = &app.jump_date_input {
         if inner.height > 0 {
-            let prompt = format!("Jump to date: {input}\u{258f}  (Enter go, Esc cancel)");
+            let prompt = format!(
+                "Jump to date: {input}{}  (Enter go, Esc cancel)",
+                glyphs::INPUT_CARET.get()
+            );
             frame.render_widget(
                 Paragraph::new(Span::styled(
                     truncate(&prompt, inner.width as usize),
@@ -331,7 +336,7 @@ fn title_days(first: NaiveDate, last: NaiveDate, today: NaiveDate) -> String {
         let weekday = first.format("%a").to_string().to_lowercase();
         let mut text = format!("{weekday} {}", title_date(first, today, true));
         if first == today {
-            text.push_str(" \u{b7} today");
+            text.push_str(&format!(" {} today", glyphs::SEPARATOR.get()));
         }
         return text;
     }
@@ -1297,7 +1302,7 @@ pub(super) fn render_event_card(app: &mut App, frame: &mut Frame, area: Rect) {
         .iter()
         .map(|(keys, label)| format!("{keys} {label}"))
         .collect::<Vec<_>>()
-        .join(" \u{b7} ");
+        .join(&format!(" {} ", glyphs::SEPARATOR.get()));
     let width = area.width.saturating_sub(8).clamp(40, 96);
     // The card's lines, the border and the footer, up to the frame.
     let height = (lines.len() as u16 + 4).min(area.height.saturating_sub(4));
@@ -1427,7 +1432,7 @@ pub(super) fn event_lines(
         ]));
         if let Some(slot) = &attendee.proposed_time {
             let marker = if chosen == Some(proposal) {
-                "\u{25b6}"
+                glyphs::CHOSEN.get()
             } else {
                 " "
             };
@@ -1525,9 +1530,9 @@ pub(super) fn render_calendars_overlay(overlay: &CalendarsOverlay, frame: &mut F
         .enumerate()
         .map(|(i, calendar)| {
             let selected = i == overlay.selected;
-            let marker = if selected { "\u{25b6} " } else { "  " };
+            let marker = if selected { glyphs::CHOSEN.get() } else { " " };
             let check = if calendar.visible { "[x]" } else { "[ ]" };
-            let mut text = format!("{marker}{check} {}/{}", calendar.account, calendar.name);
+            let mut text = format!("{marker} {check} {}/{}", calendar.account, calendar.name);
             if calendar.is_default {
                 text.push_str("  (default)");
             }
@@ -1545,7 +1550,7 @@ pub(super) fn render_calendars_overlay(overlay: &CalendarsOverlay, frame: &mut F
     if let Some(footer) = stack.footer {
         frame.render_widget(
             Paragraph::new(Span::styled(
-                "  Space show / hide \u{b7} Esc close",
+                format!("  Space show / hide {} Esc close", glyphs::SEPARATOR.get()),
                 Style::default().fg(theme::active().text_muted),
             )),
             footer,

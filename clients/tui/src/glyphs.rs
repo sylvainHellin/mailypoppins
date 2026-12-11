@@ -277,6 +277,9 @@ pub const DEFAULT_MARK: Glyph = Glyph::unicode("\u{2605}");
 pub const CHOSEN: Glyph = Glyph::unicode("\u{25B6}");
 /// The open message in the thread overlay.
 pub const CURRENT: Glyph = Glyph::unicode("\u{25B8}");
+/// The caret at the end of a typed value: the jump-to-date prompt and the
+/// overlays' input fields.
+pub const INPUT_CARET: Glyph = Glyph::unicode("\u{258F}");
 
 /// Every glyph by name, for the tests and the plain-glyph switch.
 pub const ALL: &[(&str, Glyph)] = &[
@@ -330,6 +333,7 @@ pub const ALL: &[(&str, Glyph)] = &[
     ("DEFAULT_MARK", DEFAULT_MARK),
     ("CHOSEN", CHOSEN),
     ("CURRENT", CURRENT),
+    ("INPUT_CARET", INPUT_CARET),
 ];
 
 #[cfg(test)]

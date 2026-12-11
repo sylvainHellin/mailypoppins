@@ -9,7 +9,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::super::app::{App, RemindersOverlay, SNOOZE_MINUTES};
-use super::super::theme;
+use super::super::{glyphs, theme};
 use super::util::truncate;
 use super::widgets::{focus_style, modal_stack_areas, render_modal_shell};
 
@@ -26,7 +26,7 @@ pub(super) fn render_reminders_overlay(
     let stack = modal_stack_areas(inner, 2, 1);
     frame.render_widget(
         Paragraph::new(Span::styled(
-            "\u{25f7} Reminders",
+            format!("{} Reminders", glyphs::REMINDER.get()),
             Style::default()
                 .fg(theme::active().warning)
                 .add_modifier(Modifier::BOLD),
@@ -39,9 +39,9 @@ pub(super) fn render_reminders_overlay(
     let mut lines: Vec<Line> = Vec::new();
     for (i, reminder) in app.reminders.iter().enumerate() {
         let selected = i == overlay.selected;
-        let marker = if selected { "\u{25b6} " } else { "  " };
+        let marker = if selected { glyphs::CHOSEN.get() } else { " " };
         let text = format!(
-            "{marker}{}",
+            "{marker} {}",
             mp_client::format::reminder_line(reminder, now, &zone)
         );
         let style = if selected {
@@ -64,7 +64,8 @@ pub(super) fn render_reminders_overlay(
         frame.render_widget(
             Paragraph::new(Span::styled(
                 format!(
-                    "  s snooze {SNOOZE_MINUTES} min \u{b7} d dismiss \u{b7} Enter open \u{b7} Esc close"
+                    "  s snooze {SNOOZE_MINUTES} min {dot} d dismiss {dot} Enter open {dot} Esc close",
+                    dot = glyphs::SEPARATOR.get()
                 ),
                 Style::default().fg(theme::active().text_muted),
             )),

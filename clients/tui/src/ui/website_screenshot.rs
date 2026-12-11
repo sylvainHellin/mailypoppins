@@ -1,5 +1,8 @@
 //! The website's TUI screenshot (PERSO-187), drawn by the real view code on
-//! the frozen fixture of [`super::golden_frames`], so no real mail is in it.
+//! a made-up sample, Mary Poppins's account in the week of 30 November 2026,
+//! so no real mail is in it; the frame `calendar` alone shows the frozen
+//! fixture of [`super::golden_frames`]. Each frame reads a fixed clock, so
+//! two runs draw one picture.
 //!
 //! `scripts/tui-screenshot.sh` runs [`website_screenshot_html`], which writes
 //! the frame as an HTML page of coloured cells in the fonts the website and
@@ -73,11 +76,14 @@ fn demo_app() -> App {
     let mut app = App::default_for_tests();
     app.account_config.name = "poppins".to_string();
     app.account_config.default_from = "Mary Poppins <mary@poppins.example>".to_string();
-    // One account, open, whose last sync went through, for the sync pill.
+    // The sample's clock reads Berlin time, the mockup's, on any machine.
+    app.calendar_view.zone = "Europe/Berlin".parse().expect("a known zone");
+    // One account, open, whose last sync went through, for the sync pill;
+    // [`stamp_clock`] moves it a minute before the frame's clock.
     let mut account = AccountState::new(app.account_config.clone());
     account.opening = false;
     account.sync_health = SyncHealth::Ok {
-        at: chrono::Local::now(),
+        at: crate::app::calendar_now().with_timezone(&chrono::Local),
     };
     app.accounts = vec![account];
     app.mailboxes = vec![
@@ -271,6 +277,389 @@ fn calendar_info(id: &str, name: &str, color: &str) -> CalendarInfo {
     }
 }
 
+/// Thursday 3 December 2026 at 09:41 in Berlin, the clock of the frames on
+/// the sample's week, as the mockup's calendar and conversation have it.
+const THURSDAY: &str = "2026-12-03T08:41:00Z";
+
+/// The frame's sync and Activity times a minute before its clock, the
+/// mockup's `synced 09:40` at 09:41, so a picture does not read the
+/// machine's clock (PERSO-429).
+fn stamp_clock(app: &mut App) {
+    let synced = crate::app::calendar_now() - chrono::Duration::minutes(1);
+    for account in &mut app.accounts {
+        if let SyncHealth::Ok { at } = &mut account.sync_health {
+            *at = synced.with_timezone(&chrono::Local);
+        }
+    }
+    // The Activity card writes the machine's zone; its entries carry the
+    // sample zone's wall time in it, so they read alike on any machine.
+    let wall = synced
+        .with_timezone(&app.calendar_view.zone)
+        .naive_local()
+        .and_local_timezone(chrono::Local)
+        .earliest()
+        .expect("a wall time a minute off the hour exists");
+    for entry in &mut app.status_log {
+        entry.timestamp = wall;
+    }
+}
+
+/// `hour:minute` on `day` of the sample's week in Berlin, as the daemon
+/// sends an instant.
+fn sample_instant(app: &App, day: u32, hour: u32, minute: u32) -> String {
+    chrono::NaiveDate::from_ymd_opt(2026, 12, day)
+        .and_then(|date| date.and_hms_opt(hour, minute, 0))
+        .and_then(|time| time.and_local_timezone(app.calendar_view.zone).single())
+        .expect("a daytime hour of the sample's week exists once")
+        .with_timezone(&chrono::Utc)
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
+}
+
+/// The week grid of the sample, Monday 30 November to Sunday 6 December,
+/// today the Thursday, with the mockup's events (`kit/fixture.py`, a week
+/// earlier) over Mary's two calendars, the cursor on the ledger meeting.
+fn poppins_calendar_week() -> App {
+    use mp_protocol::calendar::CalendarPerson;
+    let mut app = demo_app();
+    app.view = crate::app::View::Calendar;
+    let person = |name: &str, email: &str| CalendarPerson {
+        name: Some(name.into()),
+        email: email.into(),
+    };
+    let event = |app: &App,
+                 calendar: &str,
+                 id: &str,
+                 title: &str,
+                 day: u32,
+                 start: (u32, u32),
+                 end: (u32, u32),
+                 location: &str| {
+        let mut event = calendar_event(
+            "poppins",
+            calendar,
+            id,
+            title,
+            timed(
+                &sample_instant(app, day, start.0, start.1),
+                &sample_instant(app, day, end.0, end.1),
+            ),
+        );
+        event.location = (!location.is_empty()).then(|| location.to_string());
+        event
+    };
+    let mut holiday = calendar_event(
+        "poppins",
+        "nursery",
+        "holiday",
+        "Bank holiday for the nursery",
+        crate::app::CalendarEventTime::AllDay {
+            start: "2026-11-30".into(),
+            end: "2026-12-01".into(),
+        },
+    );
+    holiday.show_as = "free".into();
+    let march = event(
+        &app,
+        "household",
+        "march",
+        "Votes for Women march",
+        30,
+        (14, 0),
+        (16, 0),
+        "The square",
+    );
+    let kite = event(
+        &app,
+        "nursery",
+        "kite",
+        "Kite repairs",
+        1,
+        (10, 0),
+        (11, 0),
+        "Nursery",
+    );
+    let mut sugar = event(
+        &app,
+        "household",
+        "sugar",
+        "Sugar delivery",
+        1,
+        (15, 0),
+        (15, 30),
+        "",
+    );
+    sugar.cancelled = true;
+    let birds = event(
+        &app,
+        "nursery",
+        "birds",
+        "Feed the birds",
+        2,
+        (8, 30),
+        (9, 15),
+        "St Paul's steps",
+    );
+    let mut tea = event(
+        &app,
+        "nursery",
+        "tea",
+        "Tea with Uncle Albert",
+        2,
+        (16, 0),
+        (17, 30),
+        "On the ceiling",
+    );
+    tea.organizer = Some(person("Uncle Albert", "albert@laughing.example"));
+    tea.own_response = "tentative".into();
+    tea.show_as = "tentative".into();
+    let mut ledger = event(
+        &app,
+        "household",
+        "ledger",
+        "Q3 ledger with George",
+        3,
+        (10, 0),
+        (11, 0),
+        "The study",
+    );
+    ledger.organizer = Some(person("George Banks", "george@banks.example"));
+    ledger.own_response = "accepted".into();
+    let sweep = event(
+        &app,
+        "household",
+        "sweep",
+        "Chimney sweep",
+        3,
+        (10, 30),
+        (12, 0),
+        "Rooftops",
+    );
+    let chalk = event(
+        &app,
+        "nursery",
+        "chalk",
+        "Chalk pictures with Bert",
+        3,
+        (14, 0),
+        (15, 0),
+        "Park gate",
+    );
+    let mut lost = event(
+        &app,
+        "nursery",
+        "lost",
+        "Lost property hand-over",
+        4,
+        (11, 0),
+        (11, 30),
+        "Police station, Cherry Tree Lane",
+    );
+    lost.organizer = Some(person("Constable Jones", "jones@police.example"));
+    lost.own_response = "needs-action".into();
+    let mut board = event(
+        &app,
+        "household",
+        "board",
+        "Bank board meeting",
+        4,
+        (15, 0),
+        (17, 0),
+        "",
+    );
+    board.organizer = Some(person("Mr Dawes Senior", "dawes@fidelity-bank.example"));
+    board.own_response = "declined".into();
+    let fair = event(
+        &app,
+        "nursery",
+        "fair",
+        "Saturday fair",
+        5,
+        (10, 0),
+        (13, 0),
+        "The park",
+    );
+    let dance = event(
+        &app,
+        "nursery",
+        "dance",
+        "Rooftop dance",
+        5,
+        (20, 0),
+        (23, 0),
+        "Rooftops",
+    );
+    let flying = event(
+        &app,
+        "nursery",
+        "flying",
+        "Kite flying",
+        6,
+        (11, 0),
+        (12, 30),
+        "North lawn",
+    );
+    let thursday = chrono::NaiveDate::from_ymd_opt(2026, 12, 3).expect("a date");
+    let cv = &mut app.calendar_view;
+    cv.loaded = true;
+    cv.today = thursday;
+    cv.anchor = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).expect("a date");
+    cv.layout = crate::app::CalendarLayout::Week;
+    cv.error = None;
+    // `calendar.view`'s order: by start, an all-day event first on its day.
+    cv.events = vec![
+        holiday, march, kite, sugar, birds, tea, ledger, sweep, chalk, lost, board, fair, dance,
+        flying,
+    ];
+    cv.calendars = vec![
+        calendar_info("household", "Banks household", "#D7A2E8"),
+        calendar_info("nursery", "Nursery", "#6DB6DA"),
+    ];
+    cv.list_index = 0;
+    app.recompute_calendar_entries(Some(("poppins".into(), "ledger".into(), thursday)));
+    app
+}
+
+/// The mail view on the sample's Thursday, George's ledger letter grouped
+/// with the mockup's conversation (`kit/fixture.py`, a week earlier): his
+/// two letters, Mary's reply and her two drafts, the cursor on her reply.
+fn poppins_conversation() -> App {
+    use crate::app::{ConvHeader, ConvRole, MessageRef};
+    const SUBJECT: &str = "Re: Thursday at ten: Q3 ledger and the nursery";
+    const GEORGE: &str = "George Banks <george@banks.example>";
+    const MARY: &str = "Mary Poppins <mary@poppins.example>";
+    let mut app = demo_app();
+    app.list_modes.grouped_by_default = true;
+    let thread = "<ledger@banks.example>";
+    // A member of the thread: `day` and `time` in the sample's week, in
+    // `mailbox`, from `from` to `to`.
+    let member = |row: i64, from: &str, to: &str, day: &str, time: &str, mailbox: &str| {
+        let mut e = email(row, from, SUBJECT, day, true, false, false);
+        e.to = to.to_string();
+        e.date_sort = format!("{day}T{time}:00");
+        e.status = crate::app::status_for_mailbox(mailbox);
+        e.conv = Some(ConvRole::Member {
+            thread_id: thread.to_string(),
+            mailbox: mailbox.to_string(),
+            own: from == MARY,
+        });
+        e
+    };
+    let draft = |id: &str, to: &str, time: &str, sync| {
+        let mut e = member(
+            0,
+            MARY,
+            to,
+            "2026-12-03",
+            time,
+            mp_core::selector::DRAFTS_MAILBOX,
+        );
+        e.msg = None;
+        e.draft_id = Some(id.to_string());
+        e.draft_sync = Some(sync);
+        e
+    };
+    let mut latest = member(201, GEORGE, MARY, "2026-12-03", "09:12", "inbox");
+    latest.read = false;
+    let mut first = member(203, GEORGE, MARY, "2026-11-30", "17:30", "inbox");
+    first.has_attachments = true;
+    let members = vec![
+        draft(
+            "ledger-winifred",
+            "Winifred Banks <winifred@votes.example>",
+            "09:38",
+            mp_protocol::state::DraftSyncState::Pending,
+        ),
+        draft(
+            "ledger-george",
+            GEORGE,
+            "09:30",
+            mp_protocol::state::DraftSyncState::Synced,
+        ),
+        latest,
+        member(202, MARY, GEORGE, "2026-12-01", "08:05", "sent"),
+        first,
+    ];
+    let mut header = email(1, GEORGE, SUBJECT, "2026-12-03", false, true, false);
+    header.date_sort = "2026-12-03T09:12:00".to_string();
+    header.conv = Some(ConvRole::Header(ConvHeader {
+        thread_id: thread.to_string(),
+        count: members.len() as u64,
+        participants: vec!["George Banks".into(), "Mary Poppins".into()],
+        member_ids: [201, 202, 203].map(MessageRef::new).to_vec(),
+        latest_read: false,
+        date_display: header.date_display.clone(),
+        date_sort: header.date_sort.clone(),
+        expanded: true,
+        ..Default::default()
+    }));
+    let mut emails = vec![header];
+    emails.extend(members);
+    emails.extend(app.emails.iter().skip(1).cloned());
+    app.emails = Arc::new(emails);
+    app.email_cache = vec![Some(Arc::clone(&app.emails)), None, None, None];
+    app.rebuild_visible();
+    // The header, the two drafts, George's latest letter, then Mary's reply.
+    app.list_index = 4;
+    app.prime_preview_body(MARYS_REPLY);
+    // No sync pill here: at 160 columns it would take the width of
+    // `Esc Back`, the way out of the conversation this picture shows.
+    for account in &mut app.accounts {
+        account.sync_health = SyncHealth::Unknown;
+    }
+    app
+}
+
+/// Mary's reply in the conversation frame, the mockup's snippet of it.
+const MARYS_REPLY: &str = "Dear George,
+
+the cabinet was a necessity, and so was the sugar. Thursday at ten?
+
+Practically perfect in every way,
+Mary
+";
+
+/// The contacts view of the sample: the people of its mail, ranked by how
+/// much Mary writes with them, the cursor on George.
+fn poppins_contacts() -> App {
+    use mp_core::contacts::{Contact, ContactIndex, ContactSource};
+    let mut app = demo_app();
+    app.view = crate::app::View::Contacts;
+    let contact = |address: &str, name: &str, sent_to: u32, sent_cc: u32, received: u32| Contact {
+        address: address.to_string(),
+        display_name: name.to_string(),
+        sent_to,
+        sent_cc,
+        received,
+        first_seen: "2026-01-04T08:00:00+00:00".into(),
+        last_seen: "2026-11-30T15:30:00+00:00".into(),
+        source: ContactSource::Local,
+    };
+    let contacts = [
+        contact("george@banks.example", "George Banks", 18, 2, 31),
+        contact("jane@banks.example", "Jane Banks", 9, 1, 12),
+        contact("winifred@votes.example", "Winifred Banks", 6, 4, 8),
+        contact("bert@cherrytree.example", "Bert", 5, 0, 7),
+        contact("ellen@cherrytree.example", "Ellen", 3, 2, 4),
+        contact("albert@laughing.example", "Uncle Albert", 2, 0, 3),
+        contact("boom@cherrytree.example", "Admiral Boom", 1, 0, 6),
+        contact("jones@police.example", "Constable Jones", 0, 0, 2),
+    ]
+    .into_iter()
+    .map(|c| (c.address.clone(), c))
+    .collect();
+    app.contacts_view.index = Some(ContactIndex {
+        account: "poppins".into(),
+        contacts,
+        built_at: "2026-11-30T15:30:00+00:00".into(),
+        extractor_version: mp_core::contacts::EXTRACTOR_VERSION,
+    });
+    app.contacts_view.loaded = true;
+    app.recompute_contact_matches();
+    app.contacts_view.list_index = 0;
+    app
+}
+
 /// A listed attachment, not an inline image.
 fn attachment(part: u32, name: &str, size: u64) -> MessageAttachment {
     MessageAttachment {
@@ -413,24 +802,31 @@ fn frame_app() -> App {
 
 /// The screenshot frame called `frame`, as `$MP_TUI_SCREENSHOT_FRAME` names it.
 fn frame_named(frame: &str) -> App {
+    let mut app = sample_frame(frame);
+    stamp_clock(&mut app);
+    app
+}
+
+/// The app of the screenshot frame called `frame`, before [`stamp_clock`].
+fn sample_frame(frame: &str) -> App {
     match frame {
         "" | "mail" => demo_app(),
-        "contacts" => super::golden_frames::contacts_fixture(),
+        "contacts" => poppins_contacts(),
         "calendar" => super::golden_frames::calendar_fixture(),
-        // The week grid with the clock on the fixture's Tuesday at 09:41,
+        // The week grid with the clock on the sample's Thursday at 09:41,
         // so the now line shows; the pin lasts the test thread.
         "calendar-week" => {
-            let now = "2026-08-04T07:41:00Z".parse().expect("a fixed instant");
+            let now = THURSDAY.parse().expect("a fixed instant");
             std::mem::forget(super::super::app::test_clock::PinnedNow::set(now));
-            super::golden_frames::calendar_week_app()
+            poppins_calendar_week()
         }
-        // The mail view in an open conversation, the cursor on its middle
-        // member, so the reader shows members above and below the open one.
+        // The mail view in an open conversation on the same Thursday, the
+        // cursor on Mary's reply in its middle, so the reader shows members
+        // above and below the open one.
         "conversation" => {
-            let mut app = super::golden_frames::conversation_app();
-            app.list_index = 3;
-            app.prime_preview_body("Passt, ich schicke die Zahlen bis Freitag.");
-            app
+            let now = THURSDAY.parse().expect("a fixed instant");
+            std::mem::forget(super::super::app::test_clock::PinnedNow::set(now));
+            poppins_conversation()
         }
         // The command palette over the mail view, `s` typed so the query,
         // its matches and the groups left show.
@@ -467,7 +863,7 @@ fn frame_named(frame: &str) -> App {
         }
         // The contacts view with the `g` leader pending.
         "contacts-leader" => {
-            let mut app = super::golden_frames::contacts_fixture();
+            let mut app = poppins_contacts();
             app.handle_key(crossterm::event::KeyCode::Char('g').into());
             app
         }
@@ -535,6 +931,95 @@ fn the_quoted_frame_hints_the_quote_fold() {
     for hint in ["e Editor", "T Quotes", "Esc Back", "Space Views"] {
         assert!(row.contains(hint), "{hint}: {row}");
     }
+}
+
+/// Every row of the screenshot frame `frame` at 160 by 44, on the clock
+/// `scripts/tui-screenshot.sh` sets.
+fn frame_text(frame: &str) -> String {
+    let _now = crate::app::test_clock::PinnedNow::set("2026-11-30T16:00:00Z".parse().unwrap());
+    let mut app = frame_named(frame);
+    let buffer = render_buffer(&mut app, 160, 44);
+    super::golden_frames::text_rows(&buffer)
+}
+
+/// The line of `text` holding `needle`, or the whole text to show a miss.
+fn line_with<'a>(text: &'a str, needle: &str) -> &'a str {
+    text.lines()
+        .find(|line| line.contains(needle))
+        .unwrap_or_else(|| panic!("no line with {needle:?}:\n{text}"))
+}
+
+/// The week grid, the open conversation and the contacts are pictures of
+/// the mail frame's world: Mary's account in the top right, English titles,
+/// none of the golden fixture's (PERSO-429).
+#[test]
+fn the_screenshot_frames_share_the_poppins_sample() {
+    for frame in ["mail", "calendar-week", "conversation", "contacts"] {
+        let text = frame_text(frame);
+        let top = text.lines().next().unwrap_or_default();
+        assert!(top.contains("poppins"), "{frame}: {top}");
+        assert!(top.contains("mary@poppins.example"), "{frame}: {top}");
+        for german in ["fixture", "Statusbericht", "Planung", "Anna Weber"] {
+            assert!(!text.contains(german), "{frame}: {german}\n{text}");
+        }
+    }
+}
+
+/// The week grid is the sample's week, Monday 30 November to Sunday 6
+/// December, on its Thursday at 09:41, the mockup's events in it, and it
+/// carries the sync pill the mail frame does (PERSO-429).
+#[test]
+fn the_calendar_frame_shows_the_sample_week_and_its_sync() {
+    let text = frame_text("calendar-week");
+    for event in [
+        "Kite repairs",
+        "Feed the bir",
+        "Q3 ledger",
+        "Chimney sweep",
+        "Saturday fair",
+        "Kite flying",
+    ] {
+        assert!(text.contains(event), "{event}\n{text}");
+    }
+    assert!(text.contains("Thu 3"), "{text}");
+    assert!(text.contains("09:41"), "{text}");
+    let status = text.lines().last().unwrap_or_default();
+    assert!(status.contains("synced 09:40"), "{status}");
+}
+
+/// The open conversation is George's ledger thread, the cursor on Mary's
+/// own reply, whose header reads `sent` and is addressed to George
+/// (PERSO-429).
+#[test]
+fn the_conversation_frame_opens_marys_sent_reply() {
+    let text = frame_text("conversation");
+    assert!(text.contains("Thursday at ten"), "{text}");
+    let header = line_with(&text, "mary@poppins.example  ");
+    assert!(header.contains("sent"), "{header}");
+    assert!(!header.contains("inbox"), "{header}");
+    let to = line_with(&text, "to ");
+    assert!(to.contains("George Banks"), "{to}");
+}
+
+/// The contacts are the people of the sample's mail.
+#[test]
+fn the_contacts_frame_lists_the_sample_correspondents() {
+    let text = frame_text("contacts");
+    for name in ["George Banks", "Bert", "Admiral Boom"] {
+        assert!(text.contains(name), "{name}\n{text}");
+    }
+}
+
+/// Two renders of the mail frame on the screenshot's clock are one
+/// picture: its sync pill and its Activity entry read the frame's clock,
+/// not the machine's (PERSO-429).
+#[test]
+fn the_mail_frame_draws_one_picture_on_its_clock() {
+    let first = frame_text("mail");
+    let status = first.lines().last().unwrap_or_default();
+    assert!(status.contains("synced 16:59"), "{status}");
+    line_with(&first, "16:59 Synced");
+    assert_eq!(first, frame_text("mail"));
 }
 
 /// Write the page to `$MP_TUI_SCREENSHOT_HTML`, with the fonts read from

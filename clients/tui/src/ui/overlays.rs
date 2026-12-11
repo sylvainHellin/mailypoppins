@@ -76,7 +76,10 @@ pub(super) fn render_rsvp_overlay(overlay: &RsvpOverlay, frame: &mut Frame, area
         let typing = overlay.row == row;
         let avail = inner_width.saturating_sub(prefix.chars().count());
         let shown = if typing {
-            super::util::scrolled_input_value(&format!("{text}\u{258f}"), avail)
+            super::util::scrolled_input_value(
+                &format!("{text}{}", glyphs::INPUT_CARET.get()),
+                avail,
+            )
         } else if text.is_empty() {
             empty.to_string()
         } else {
@@ -128,10 +131,11 @@ pub(super) fn render_rsvp_overlay(overlay: &RsvpOverlay, frame: &mut Frame, area
 
     frame.render_widget(Paragraph::new(lines), stack.content);
     if let Some(footer) = stack.footer {
+        let dot = glyphs::SEPARATOR.get();
         let keys = if overlay.server {
-            "  Enter answer \u{b7} Tab next \u{b7} Space toggle \u{b7} Esc cancel"
+            format!("  Enter answer {dot} Tab next {dot} Space toggle {dot} Esc cancel")
         } else {
-            "  Enter answer \u{b7} Tab next \u{b7} Esc cancel"
+            format!("  Enter answer {dot} Tab next {dot} Esc cancel")
         };
         frame.render_widget(Paragraph::new(Span::styled(keys, muted)), footer);
     }
@@ -236,7 +240,10 @@ pub(super) fn render_event_form(
         let prefix = format!("  {label:<13}");
         let avail = width.saturating_sub(prefix.chars().count());
         let shown = if on && row.is_text() {
-            super::util::scrolled_input_value(&format!("{value}\u{258f}"), avail)
+            super::util::scrolled_input_value(
+                &format!("{value}{}", glyphs::INPUT_CARET.get()),
+                avail,
+            )
         } else if value.is_empty() {
             match row {
                 EventFormRow::Reminder if form.editing.is_some() => "(none)".to_string(),
@@ -317,11 +324,15 @@ pub(super) fn render_event_form(
         problem_row,
     );
     if let Some(footer) = stack.footer {
-        let keys = if form.editing.is_some() {
-            "  Enter save \u{b7} Tab next \u{b7} Space toggle \u{b7} \u{2190}/\u{2192} choose \u{b7} Esc cancel"
+        let dot = glyphs::SEPARATOR.get();
+        let action = if form.editing.is_some() {
+            "save"
         } else {
-            "  Enter create \u{b7} Tab next \u{b7} Space toggle \u{b7} \u{2190}/\u{2192} choose \u{b7} Esc cancel"
+            "create"
         };
+        let keys = format!(
+            "  Enter {action} {dot} Tab next {dot} Space toggle {dot} \u{2190}/\u{2192} choose {dot} Esc cancel"
+        );
         frame.render_widget(Paragraph::new(Span::styled(keys, muted)), footer);
     }
 }
@@ -375,7 +386,10 @@ pub(super) fn render_event_scope(chooser: &EventScopeChooser, frame: &mut Frame,
     if let Some(footer) = stack.footer {
         frame.render_widget(
             Paragraph::new(Span::styled(
-                "  o/s choose \u{b7} Enter take \u{b7} Esc keep",
+                format!(
+                    "  o/s choose {dot} Enter take {dot} Esc keep",
+                    dot = glyphs::SEPARATOR.get()
+                ),
                 muted,
             )),
             footer,
@@ -436,7 +450,10 @@ pub(super) fn render_event_remove(overlay: &EventRemoveOverlay, frame: &mut Fram
         lines.push(Line::from(vec![
             Span::styled(prefix, focused),
             Span::styled(
-                super::util::scrolled_input_value(&format!("{}\u{258f}", overlay.comment), avail),
+                super::util::scrolled_input_value(
+                    &format!("{}{}", overlay.comment, glyphs::INPUT_CARET.get()),
+                    avail,
+                ),
                 focused,
             ),
         ]));
@@ -454,10 +471,11 @@ pub(super) fn render_event_remove(overlay: &EventRemoveOverlay, frame: &mut Fram
     }
     frame.render_widget(Paragraph::new(lines), stack.content);
     if let Some(footer) = stack.footer {
+        let dot = glyphs::SEPARATOR.get();
         let keys = if overlay.cancel {
-            "  Enter cancel the meeting \u{b7} Esc keep it"
+            format!("  Enter cancel the meeting {dot} Esc keep it")
         } else {
-            "  y/Enter delete \u{b7} n/Esc keep it"
+            format!("  y/Enter delete {dot} n/Esc keep it")
         };
         frame.render_widget(Paragraph::new(Span::styled(keys, muted)), footer);
     }
@@ -1036,8 +1054,9 @@ pub(super) fn render_notes(overlay: &NotesOverlay, frame: &mut Frame, area: Rect
                     note.subject.clone()
                 };
                 let row = format!(
-                    "{}  {on}  \u{b7}  {}",
+                    "{}  {on}  {}  {}",
                     note.account,
+                    glyphs::SEPARATOR.get(),
                     overlay.instruction(note)
                 );
                 Line::from(vec![
@@ -1563,7 +1582,10 @@ pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame
         super::util::scrolled_input_value(&palette.query, avail),
         Style::default().fg(theme.text),
     ));
-    spans.push(Span::styled("\u{258F}", Style::default().fg(theme.text)));
+    spans.push(Span::styled(
+        glyphs::INPUT_CARET.get(),
+        Style::default().fg(theme.text),
+    ));
     let query_row = Rect::new(inner.x, inner.y, inner.width, 1);
     frame.render_widget(Paragraph::new(Line::from(spans)), query_row);
     frame.render_widget(
