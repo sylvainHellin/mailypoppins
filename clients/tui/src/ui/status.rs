@@ -44,6 +44,19 @@ const HELP_FILTER_HINTS: [(&str, &str); 2] = [("Enter", "Keep"), ("Esc", "Clear"
 /// first, from the end of the line.
 const HINT_PRIORITY: [&str; 10] = ["j/k", "Enter", ":", "r", "a", "v", "ff", "d", "?", "cn"];
 
+/// The contacts view's keys in the order they give way last, as
+/// [`HINT_PRIORITY`] ranks a reading pane's: moving, searching, then the
+/// view's main action, composing to the contact, before the others.
+const CONTACTS_HINT_PRIORITY: [&str; 6] = ["j/k", "/", "Enter / n", "c", "v", "r"];
+
+/// The rank list the hints of `ctx` give way by.
+fn hint_priority(ctx: KeyCtx) -> &'static [&'static str] {
+    match ctx {
+        KeyCtx::Contacts => &CONTACTS_HINT_PRIORITY,
+        _ => &HINT_PRIORITY,
+    }
+}
+
 /// A `keys` + label pair of the hint bar; a label is owned when it is not a
 /// `KEYMAP` row's own (the event card's, PERSO-270).
 type Hint = (&'static str, Cow<'static, str>);
@@ -338,20 +351,21 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     }
     // Whole `keys` + label pairs give way where the line is too short for
     // them all, never a clipped one (#0078, PERSO-429): the most telling
-    // stay ([`HINT_PRIORITY`]), the others go from the end of the line, and
+    // stay ([`hint_priority`]), the others go from the end of the line, and
     // the ones kept stand in their own order. The help overlay (`?`) and
     // the palette (`:`) still list every binding, so nothing left out here
     // is unreachable. Before any hint goes, the pills that repeat a card
     // give way: one shows only beside every hint.
     let room = |used: usize| total.saturating_sub(used + PILL_GAP + view_width);
-    let mut kept_hints = hints_that_fit(&hints, room(used), first_to_go);
+    let priority = hint_priority(ctx);
+    let mut kept_hints = hints_that_fit(&hints, room(used), priority, first_to_go);
     if kept_hints.contains(&false) && kept.iter().zip(&pills).any(|(k, p)| *k && p.yields) {
         for (keep, pill) in kept.iter_mut().zip(&pills) {
             *keep &= !pill.yields;
         }
         let shown: Vec<usize> = (0..pills.len()).filter(|&i| kept[i]).collect();
         used = shown.iter().map(|&i| pills[i].width()).sum::<usize>() + shown.len() - 1;
-        kept_hints = hints_that_fit(&hints, room(used), first_to_go);
+        kept_hints = hints_that_fit(&hints, room(used), priority, first_to_go);
     }
     let mut spans: Vec<Span> = Vec::with_capacity(pills.len() * 4 + hints.len() * 4 + 4);
     for (i, pill) in pills.into_iter().enumerate().filter(|(i, _)| kept[*i]) {
@@ -404,18 +418,23 @@ fn hint_width(keys: &str, label: &str) -> usize {
 }
 
 /// Which of `hints` stand on a line of `room` cells, two cells apart: taken
-/// by [`HINT_PRIORITY`] rank, a key of no rank after every ranked one and
+/// by their rank in `priority`, a key of no rank after every ranked one and
 /// the earlier before the later, `first_to_go` after them all, until the
 /// next does not fit.
-fn hints_that_fit(hints: &[Hint], room: usize, first_to_go: Option<&str>) -> Vec<bool> {
+fn hints_that_fit(
+    hints: &[Hint],
+    room: usize,
+    priority: &[&str],
+    first_to_go: Option<&str>,
+) -> Vec<bool> {
     let rank = |keys: &str| {
         if first_to_go == Some(keys) {
-            return HINT_PRIORITY.len() + 1;
+            return priority.len() + 1;
         }
-        HINT_PRIORITY
+        priority
             .iter()
             .position(|ranked| *ranked == keys)
-            .unwrap_or(HINT_PRIORITY.len())
+            .unwrap_or(priority.len())
     };
     let mut order: Vec<usize> = (0..hints.len()).collect();
     order.sort_by_key(|&i| (rank(hints[i].0), i));
@@ -714,6 +733,40 @@ mod tests {
         );
         assert!(row.ends_with(&format!("  {VIEW_KEYS} ")), "{row}");
         assert_eq!(row.chars().count(), 60, "{row}");
+    }
+
+    /// The contacts view's hints give way in its own order (PERSO-429):
+    /// `r Refresh` first, then `v vCard` and `c Copy`, and `Enter / n
+    /// Compose`, the view's main action, only after them.
+    #[test]
+    fn the_contacts_hints_keep_compose_until_after_vcard_and_refresh() {
+        let hints_at = |width: u16| {
+            let row = hint_row_at(&mut gf::contacts_fixture(), width);
+            before_the_view_keys(&row, VIEW_KEYS)
+                .split("  ")
+                .filter(|hint| !hint.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let mut shown = hints_at(300);
+        let mut gone = Vec::new();
+        for width in (40..300).rev() {
+            let now = hints_at(width);
+            gone.extend(shown.iter().filter(|hint| !now.contains(hint)).cloned());
+            shown = now;
+        }
+        assert_eq!(
+            gone,
+            [
+                "r Refresh",
+                "v vCard",
+                "c Copy",
+                "Enter / n Compose",
+                "/ Search",
+                "j/k Navigate"
+            ],
+            "the order the hints give way in"
+        );
     }
 
     /// The pills of the status line: each a fill between two caps of its

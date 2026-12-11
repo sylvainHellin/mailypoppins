@@ -987,6 +987,16 @@ fn status_line_of(frame: &str, width: u16) -> String {
     super::golden_frames::row_text(&buffer, 43)
 }
 
+/// The contacts frame at 100 columns, its sync pill beside the mode, still
+/// hints `Enter / n Compose`, the view's main action: `r Refresh` and `v
+/// vCard` give way before it (PERSO-429).
+#[test]
+fn the_contacts_frame_at_100_columns_hints_compose() {
+    let row = status_line_of("contacts", 100);
+    assert!(row.contains("synced 09:40"), "{row}");
+    assert!(row.contains("  Enter / n Compose  "), "{row}");
+}
+
 /// The open conversation at 160 columns keeps its place pill and still
 /// hints `Esc Back`, the way back to the list (PERSO-429).
 #[test]
