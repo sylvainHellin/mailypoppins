@@ -2921,7 +2921,8 @@ pub fn attachment_repair_candidates(
 /// reference (a concurrent re-ingest got there first) is left alone and
 /// answers `0`. Writes the blob files first and the references in one
 /// transaction, acquiring each blob, the same order [`ingest_message`] keeps.
-/// A successful repair also drops the row's repair state.
+/// A successful repair also drops the row's repair state, and records the row
+/// as updated for the daemon's `list.patch` once it committed.
 pub fn attach_missing_attachments(
     store: &Store,
     blobs: &BlobStore,
@@ -2968,9 +2969,44 @@ pub fn attach_missing_attachments(
         [row_id],
     )
     .context("clearing the repair state")?;
+    let listed = listed_row(&tx, row_id)?;
     tx.commit()
         .context("committing the attachment repair transaction")?;
+    if let Some(listed) = listed {
+        record_updated(store, row_id, listed);
+    }
     Ok(refs.len())
+}
+
+/// The `(message_id, mailbox)` of `row_id`, which a listed update names;
+/// `None` once the row is gone.
+fn listed_row(tx: &Transaction<'_>, row_id: i64) -> Result<Option<(String, String)>> {
+    tx.query_row(
+        "SELECT message_id, mailbox FROM messages WHERE id = ?1",
+        [row_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .context("reading the repaired row's key")
+}
+
+/// Record the committed in-place change of one listed row for the daemon's
+/// `list.patch`, as a sync pass records its own repairs (D3i): the Graph
+/// attachment repair and inline backfill run outside the pass's sink.
+fn record_updated(store: &Store, row_id: i64, (message_id, mailbox): (String, String)) {
+    crate::sync::listeners::record(
+        store.path(),
+        crate::sync::ListedChanges {
+            rows: vec![crate::sync::Listed {
+                id: row_id,
+                message_id,
+                mailbox,
+                change: crate::sync::ListedChange::Updated,
+                thread: None,
+            }],
+            resets: Vec::new(),
+        },
+    );
 }
 
 /// Record that the server answered for `row_id` and has no attachment content
@@ -3377,7 +3413,8 @@ pub struct ServerAttachment {
 /// every reference is then marked not inline, which is how it was listed
 /// before, so the row leaves the candidate set either way. An entry that is
 /// no file attachment pairs with nothing and keeps the paperclip, as Graph's
-/// `hasAttachments` keeps it at ingest.
+/// `hasAttachments` keeps it at ingest. A changed paperclip records the row as
+/// updated for the daemon's `list.patch` once it committed.
 pub fn apply_inline_metadata(
     store: &Store,
     blobs: &BlobStore,
@@ -3436,8 +3473,26 @@ pub fn apply_inline_metadata(
         .conn()
         .unchecked_transaction()
         .context("opening the inline metadata transaction")?;
+    let paperclip = |tx: &Transaction<'_>| -> Result<Option<bool>> {
+        tx.query_row(
+            "SELECT has_attachments FROM messages WHERE id = ?1",
+            [row_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .context("reading the row's attachment flag")
+    };
+    let before = paperclip(&tx)?;
     write_inline_marks(&tx, row_id, &marks, server_claim)?;
+    let listed = if paperclip(&tx)? == before {
+        None
+    } else {
+        listed_row(&tx, row_id)?
+    };
     tx.commit().context("committing the inline metadata")?;
+    if let Some(listed) = listed {
+        record_updated(store, row_id, listed);
+    }
     Ok(())
 }
 
@@ -4042,6 +4097,46 @@ mod plan_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the daemon's list publisher hears from the stores under `root`,
+    /// and the listener to keep alive while the test listens.
+    fn listen(
+        root: &std::path::Path,
+    ) -> (
+        std::sync::Arc<crate::sync::listeners::Listener>,
+        std::sync::Arc<std::sync::Mutex<Vec<crate::sync::ListedChanges>>>,
+    ) {
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&heard);
+        let listener: std::sync::Arc<crate::sync::listeners::Listener> =
+            std::sync::Arc::new(move |_: &std::path::Path, changes| {
+                sink.lock().unwrap().push(changes)
+            });
+        crate::sync::listeners::listen(root, &listener);
+        (listener, heard)
+    }
+
+    /// The one update of `row` in `mailbox` a repair records.
+    fn updated(store: &Store, row: i64, mailbox: &str) -> crate::sync::ListedChanges {
+        let message_id: String = store
+            .conn()
+            .query_row(
+                "SELECT message_id FROM messages WHERE id = ?1",
+                [row],
+                |r| r.get(0),
+            )
+            .unwrap();
+        crate::sync::ListedChanges {
+            rows: vec![crate::sync::Listed {
+                id: row,
+                message_id,
+                mailbox: mailbox.to_string(),
+                change: crate::sync::ListedChange::Updated,
+                thread: None,
+            }],
+            resets: Vec::new(),
+        }
+    }
 
     fn email(subject: &str) -> FetchedEmail {
         FetchedEmail {
@@ -4975,6 +5070,40 @@ mod tests {
             );
         }
 
+        /// A repair records the row it repaired as an update, for the
+        /// daemon's `list.patch` (D3i): its paperclip and size changed. A
+        /// repair that writes nothing records nothing.
+        #[test]
+        fn a_repair_records_the_row_it_repairs_once() {
+            let fx = fixture();
+            let (row, _) = ingest(&fx, "inbox", "inline-only", OLD, false, vec![]);
+            let (_listener, heard) = super::listen(fx._dir.path());
+
+            let written = attach_missing_attachments(
+                &fx.store,
+                &fx.blobs,
+                row,
+                None,
+                &[att("a.pdf", b"%PDF")],
+            )
+            .unwrap();
+            assert_eq!(written, 1);
+            assert_eq!(
+                *heard.lock().unwrap(),
+                vec![super::updated(&fx.store, row, "inbox")]
+            );
+
+            let again =
+                attach_missing_attachments(&fx.store, &fx.blobs, row, None, &[att("b", b"x")])
+                    .unwrap();
+            assert_eq!(again, 0);
+            assert_eq!(
+                heard.lock().unwrap().len(),
+                1,
+                "a no-op repair records nothing"
+            );
+        }
+
         /// A message whose attachments the server cannot hand over is asked
         /// about once and never again.
         #[test]
@@ -5561,6 +5690,49 @@ Content-Transfer-Encoding: base64\r\n\r\n{pdf}\r\n\
                 marks(&fx, row),
                 expected_marks(),
                 "a mark is never rewritten"
+            );
+        }
+
+        /// A backfill that takes the paperclip off an older build's row
+        /// records the row as an update, for the daemon's `list.patch`
+        /// (D3i); one that leaves the paperclip as it was records nothing.
+        #[test]
+        fn the_metadata_backfill_records_the_paperclip_it_changes() {
+            let fx = fixture();
+            let server = vec![ServerAttachment {
+                name: "image001.png".into(),
+                content_id: Some("image001.png@01DA.0000".into()),
+                is_file: true,
+            }];
+            let logo = || vec![att("image001.png", LOGO, "image001.png@01DA.0000")];
+            let logo_only = ingest_graph(&fx, &graph_email("logo-old", logo()));
+            unmark(&fx, logo_only);
+            // An older build listed the inline logo as an attachment.
+            fx.store
+                .conn()
+                .execute(
+                    "UPDATE messages SET has_attachments = 1 WHERE id = ?1",
+                    [logo_only],
+                )
+                .unwrap();
+            let unchanged = ingest_graph(&fx, &graph_email("pdf-old", outlook_graph_attachments()));
+            unmark(&fx, unchanged);
+            let (_listener, heard) = super::listen(fx.dir.path());
+
+            apply_inline_metadata(&fx.store, &fx.blobs, logo_only, Some(&server)).unwrap();
+            assert!(!has_attachments(&fx, logo_only));
+            assert_eq!(
+                *heard.lock().unwrap(),
+                vec![super::updated(&fx.store, logo_only, "inbox")]
+            );
+
+            assert!(has_attachments(&fx, unchanged));
+            apply_inline_metadata(&fx.store, &fx.blobs, unchanged, None).unwrap();
+            assert!(has_attachments(&fx, unchanged));
+            assert_eq!(
+                heard.lock().unwrap().len(),
+                1,
+                "an unchanged paperclip records nothing"
             );
         }
 
