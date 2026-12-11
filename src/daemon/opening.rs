@@ -1,5 +1,5 @@
-//! The accounts whose store this daemon is still opening at startup
-//! (PERSO-109).
+//! The accounts whose store this daemon is still opening, at its start or in
+//! a configuration swap that adds or changes them (PERSO-109).
 //!
 //! The first open of a store file in a process runs `PRAGMA integrity_check`,
 //! a full walk of the file that took 12 to 16 s on a 1.6 GB store. The daemon
@@ -12,7 +12,10 @@
 //!
 //! The set is filled before the daemon serves, one name per configured
 //! account whose runtime it is about to start, so no call can reach a store in
-//! the window before its start has begun; [`end`] is called by the start just
+//! the window before its start has begun. A swap fills it the same way for the
+//! accounts it adds or changes, before it installs the configuration that
+//! names them and before it stops a changed one's runtime
+//! ([`crate::daemon::config::reconcile`]). [`end`] is called by the start just
 //! before it commits the account's state, whatever that state is. Process-wide
 //! because the integrity check it guards is per process, and keyed by account
 //! name because one daemon serves one data directory.
@@ -36,7 +39,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-/// The accounts whose startup start is in flight, in its two stages.
+/// The accounts whose marked start is in flight, in its two stages.
 #[derive(Default)]
 struct Marks {
     /// Refused by the store methods: from [`begin`] to [`end`].
@@ -101,7 +104,7 @@ pub fn is_opening(account: &str) -> bool {
     state().opening.contains(account)
 }
 
-/// Whether `account`'s startup start has not committed its state yet, which
+/// Whether `account`'s marked start has not committed its state yet, which
 /// `daemon.status` reports as `opening` whatever the runtime table holds.
 pub fn is_starting(account: &str) -> bool {
     state().starting.contains(account)

@@ -614,7 +614,9 @@ fn runtime_keys(account: &AccountConfig) -> Value {
 /// commits its own revision, so everything the swap did is in front of the
 /// `config.changed` the caller publishes afterwards. It returns only once every
 /// runtime it touched has settled: a stopped one is dropped and its engine lock
-/// is free, a started one is `ready` or `blocked`.
+/// is free, a started one is `ready` or `blocked`. An account it starts, added
+/// or changed, is `opening` until its start commits, as at the daemon's start
+/// ([`super::opening`]).
 pub async fn reconcile(
     store: &ConfigStore,
     runtimes: &Arc<RuntimeTable>,
@@ -638,6 +640,20 @@ pub async fn reconcile(
             resource: super::dispatch::ResourceId::new(format!("account:{account}")),
         });
     }
+
+    // Each account this swap starts is marked opening as the daemon's start
+    // marks its accounts (PERSO-109), before the configuration that names an
+    // added one is installed and before a changed one's runtime stops: a
+    // request in between would otherwise find no mark, open the store on the
+    // request path and run a second integrity check of the file beside the
+    // runtime's. Each start lifts its mark before it commits; the marks
+    // dropped at the end cover a start that never ran.
+    let _marks: Vec<super::opening::Mark> = plan
+        .updated
+        .iter()
+        .chain(&plan.added)
+        .map(|account| super::opening::begin(account))
+        .collect();
 
     // Before any runtime reports: a change naming an account the state does
     // not have is dropped, so gamma must exist in the state before its
@@ -716,9 +732,10 @@ async fn stop_account(runtimes: &Arc<RuntimeTable>, account: &str) {
 /// Inbox mail from that sender to Junk here, before the state is committed
 /// ([`super::runtime::sender_runner::move_owed`]), and the moves owed to an
 /// account `store` no longer configures are dropped. `daemon.status` reports
-/// a startup start's account `opening` until then
-/// ([`super::opening::committed`]), so a client that waited for no account to
-/// be opening finds it served, its seed whole and the owed move done.
+/// the account of a start the daemon's start or a swap marked `opening` until
+/// then ([`super::opening::committed`]), so a client that waited for no
+/// account to be opening finds it served, its seed whole and the owed move
+/// done.
 pub async fn start_account(
     runtimes: &Arc<RuntimeTable>,
     canonical: &Arc<CanonicalState>,

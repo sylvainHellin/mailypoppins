@@ -194,9 +194,10 @@ impl RuntimeTable {
 
     /// The state `daemon.status` reports for `account`, or `None` when no start
     /// has come back yet, which reads as `opening`. A runtime filed by a
-    /// startup start that has not committed the account's state reads as
-    /// `opening` too ([`super::opening::is_starting`]): the store methods may
-    /// still refuse it, and its seed and owed move are not done.
+    /// start of the daemon's or a swap's that has not committed the account's
+    /// state reads as `opening` too ([`super::opening::is_starting`]): the
+    /// store methods may still refuse it, and its seed and owed move are not
+    /// done.
     pub fn state_of(&self, account: &str) -> Option<&'static str> {
         let starting = super::opening::is_starting(account);
         let entries = lock(&self.entries);
