@@ -58,6 +58,7 @@ import { keyOf, NoteBook, noteRefusal, type NoteTarget, type NoteWorld } from "@
 import { kindOfRole } from "@/components/sidebar/icons";
 import { describeRecurrence, filled } from "@/app/recurrence";
 import { countsAsFailed } from "@/app/outbox";
+import { stampOf } from "@/app/listPatch";
 import { familyRefusal, sizeRefusal } from "@/lib/terminal-font";
 import { comparableAddress, entryRefusal, mailboxAddresses, ownAddresses, ownMail, senderAddress } from "@/lib/mailbox";
 import type {
@@ -1559,6 +1560,8 @@ export function conversationListing(account: string, mailbox: string): Extract<M
         latest: here[0],
         mailboxes: [...new Set(members.map((m) => m.mailbox))].sort(),
         member_ids: here.map((r) => r.id),
+        // The listing's sort key, which every row of a daemon of the conversation patch carries.
+        ord: [stampOf(members[0].row), here[0].id] as [number, number],
         participants,
         thread_id,
         unread: new Set(here.filter((r) => !r.flags.seen).map((r) => r.message_id)).size,

@@ -163,8 +163,9 @@ import {
   staleOutbox,
 } from "@/app/outbox";
 import type { CalendarInfo, CalendarReminder, MessageListRow, OutboxListing } from "@/protocol/types";
-import type { ListPatch, ListPatchOp } from "@/protocol/generated";
+import type { ConversationPatch, ConversationPatchOp, ConversationRow, ListPatch, ListPatchOp } from "@/protocol/generated";
 import { applyListPatch, LIST_PATCH_CAPABILITY, PATCH_LOG_CAP, type FlatList } from "@/app/listPatch";
+import { applyConversationPatch, CONVERSATION_PATCH_CAPABILITY, touchedThreads, type ConversationList } from "@/app/conversationPatch";
 import { openReminderEvent, reminderDecided, reminderFired, remindersFailed, remindersLoaded, staleReminders } from "@/app/reminders";
 import {
   calendarFailed,
@@ -978,13 +979,17 @@ function collapse(s: AppState, threadId: string): AppState {
  * expansion answers. Without a conversation cursor (a list just switched to
  * conversations, a re-bootstrap) the header whose `latest` is the selected
  * message takes the cursor.
+ *
+ * After a `conversation.patch`, `touched` names the conversations it set or
+ * removed: only their expansions are read again, and a conversation cursor
+ * on another, whose row did not change, stays as it is.
  */
-function reverifyConversations(s: AppState, list: Extract<MessageList, { kind: "conversations" }>): AppState {
+function reverifyConversations(s: AppState, list: ConversationList, touched?: ReadonlySet<string>): AppState {
   const byThread = new Map(list.rows.map((r) => [r.thread_id, r]));
   const expanded: Record<string, Expansion> = {};
   for (const [tid, e] of Object.entries(s.expanded)) {
     const row = byThread.get(tid);
-    if (row) expanded[tid] = { ...markStale(e), row_id: row.latest.id };
+    if (row) expanded[tid] = touched && !touched.has(tid) ? e : { ...markStale(e), row_id: row.latest.id };
   }
   let next: AppState = { ...s, expanded };
   const sel = listSelection(next);
@@ -994,6 +999,7 @@ function reverifyConversations(s: AppState, list: Extract<MessageList, { kind: "
     return n.search ? cleared : { ...cleared, reader: emptyReader() };
   };
   if (c) {
+    if (touched && !touched.has(c.thread_id)) return next;
     const row = byThread.get(c.thread_id);
     if (!row) return lost(next);
     if (c.member !== null && expanded[c.thread_id]) return next;
@@ -1132,6 +1138,38 @@ function patchCovers(s: AppState, account: string, slug: string, scope?: unknown
 }
 
 /**
+ * Whether a `conversation.patch` would bring `account`'s `slug` listing as
+ * the window holds it: the daemon patches every change of a conversation
+ * listing, and that listing is the shown conversation list.
+ */
+function patchedConversations(s: AppState, account: string, slug: string): boolean {
+  return (
+    s.conversationPatches &&
+    s.messages.key === listKey(account, slug) &&
+    listsConversations(s, account, slug) &&
+    (s.messages.data === null || s.messages.data.kind === "conversations")
+  );
+}
+
+/**
+ * Whether the held conversation list's patches cover a change of
+ * `account` that an invalidate or remove of `slug` announces: the list is
+ * held with its rows, and the scope, when there is one, is the listing's or
+ * its counts' (another names a query a patch says nothing of). The counts,
+ * which a conversation row cannot tell (it counts `Message-ID`s), are read
+ * again as before. Any `slug` of the account will do for a change elsewhere
+ * than the shown mailbox (a reply filed in Sent, a draft): by the
+ * capability's contract it reaches the list as a patch too.
+ */
+function conversationsCover(s: AppState, account: string, slug?: string, scope?: unknown): boolean {
+  const sel = listSelection(s);
+  if (sel.account !== account || !sel.mailbox || !patchedConversations(s, account, sel.mailbox) || s.messages.data === null) return false;
+  if (slug !== sel.mailbox || scope === undefined) return true;
+  const query = (scope as { query?: unknown } | null)?.query;
+  return query === "list" || query === "counts";
+}
+
+/**
  * A covered change, whose patch moves `account`'s counts: a counts read
  * already out may predate it, so that read is sent again rather than let
  * settle the sidebar on figures the patch then moves a second time.
@@ -1197,11 +1235,39 @@ function listPatched(s: AppState, payload: unknown): AppState {
 }
 
 /**
+ * A `conversation.patch`: laid over the held conversation list in place of
+ * reading it again, the folds `listPatched` runs for a flat list: the pending
+ * changes over it, the selection and marks checked against it. Only the
+ * expansions of the conversations it touched are read again. A reset (an op
+ * this build does not know, a row without its `ord`) reads the list again; a
+ * patch of a list not held changes nothing. While a read of the list is out
+ * the patch is also logged, and laid again over that read's answer.
+ */
+function conversationPatched(s: AppState, payload: unknown): AppState {
+  const patch = conversationPatchOf(payload);
+  if (!patch || !patchedConversations(s, patch.account, patch.mailbox)) return s;
+  const key = listKey(patch.account, patch.mailbox);
+  const data = s.messages.data as ConversationList | null;
+  const held = data !== null && data.account === patch.account && data.mailbox === patch.mailbox ? data : null;
+  const r = held === null ? null : applyConversationPatch(held, patch);
+  // A reset while the first read is out too: that read may predate it.
+  if (r === "reset" || (held === null && patch.ops.some((op) => op.op === "reset" || op.op === "unknown"))) {
+    return { ...staleListIf(s, (a, m) => a === patch.account && m === patch.mailbox), listPatchLog: null };
+  }
+  s = logPatch(s, key, patch);
+  // Nothing held yet: the read under way brings the rows, the log what it may predate.
+  if (r === null) return s;
+  const list = overlayPending(s, r) as ConversationList;
+  const next = reverifyConversations({ ...s, messages: { ...s.messages, data: list } }, list, touchedThreads(patch));
+  return pruneMarks(next, list);
+}
+
+/**
  * Log a patch of the list at `key` while a read of it is out, tagged with the
  * list's generation; past `PATCH_LOG_CAP` the log goes and the list is read
  * again, which an answer at the new generation needs none of it for.
  */
-function logPatch(s: AppState, key: string, patch: ListPatch): AppState {
+function logPatch(s: AppState, key: string, patch: ListPatch | ConversationPatch): AppState {
   if (!isStale(s.messages)) return s.listPatchLog === null ? s : { ...s, listPatchLog: null };
   const kept = s.listPatchLog?.key === key ? s.listPatchLog.entries : [];
   if (kept.length >= PATCH_LOG_CAP) return { ...s, listPatchLog: null, messages: { ...markStale(s.messages), key: s.messages.key } };
@@ -1219,12 +1285,16 @@ function replayPatches(s: AppState, key: string, gen: number, list: MessageList)
   const log = s.listPatchLog;
   if (!log || log.key !== key) return { s: log ? { ...s, listPatchLog: null } : s, list };
   let out = list;
-  if (out.kind === "messages") {
-    for (const e of log.entries) {
-      if (e.tag < gen) continue;
+  for (const e of log.entries) {
+    if (e.tag < gen) continue;
+    if (out.kind === "messages" && "total" in e.patch) {
       const r = applyListPatch(out, e.patch);
       if (r === "reset") break;
       out = r.list;
+    } else if (out.kind === "conversations" && !("total" in e.patch)) {
+      const r = applyConversationPatch(out, e.patch);
+      if (r === "reset") break;
+      out = r;
     }
   }
   const entries = log.entries.filter((e) => e.tag > gen);
@@ -1236,11 +1306,12 @@ function replayPatches(s: AppState, key: string, gen: number, list: MessageList)
  * conversation (ticket 0142): a reply filed in Sent, a draft that answers one, a
  * message archived from it. So the shown conversation list of `account` is
  * read again on any of them; the loader keeps one read in flight and one
- * owed, so a sync burst costs two reads.
+ * owed, so a sync burst costs two reads. A daemon that patches every change
+ * of a conversation listing sends those changes as patches instead.
  */
 function staleConversations(s: AppState, account: string): AppState {
   const sel = listSelection(s);
-  if (sel.account !== account || !listsConversations(s, sel.account, sel.mailbox)) return s;
+  if (sel.account !== account || !listsConversations(s, sel.account, sel.mailbox) || conversationsCover(s, account)) return s;
   return staleListIf(s, (a) => a === account);
 }
 
@@ -1519,6 +1590,7 @@ function bootstrapModel(s: AppState, bootstrap: Bootstrap): AppState {
     bootstrap,
     // Granted or not at each handshake: a daemon without it reads lists again as before.
     listPatches: (bootstrap.capabilities ?? []).includes(LIST_PATCH_CAPABILITY),
+    conversationPatches: (bootstrap.capabilities ?? []).includes(CONVERSATION_PATCH_CAPABILITY),
     resync: null,
     disconnected: null,
     shuttingDown: false,
@@ -1653,6 +1725,34 @@ export function listPatchOf(payload: unknown): ListPatch | null {
   return { account: p.account, mailbox: p.mailbox, total: p.total as number, ops: p.ops.map(listPatchOp) };
 }
 
+/** One `conversation.patch` op as the typed one, or `unknown` for an op of a kind this build does not know or whose fields are not its kind's. */
+function conversationPatchOp(raw: unknown): ConversationPatchOp {
+  const op = raw as { op?: unknown; thread_id?: unknown; rows?: unknown } | null;
+  switch (op?.op) {
+    case "set":
+      return typeof op.thread_id === "string" && Array.isArray(op.rows)
+        ? { op: "set", thread_id: op.thread_id, rows: op.rows as ConversationRow[] }
+        : { op: "unknown" };
+    case "remove":
+      return typeof op.thread_id === "string" ? { op: "remove", thread_id: op.thread_id } : { op: "unknown" };
+    case "reset":
+      return { op: "reset" };
+    default:
+      return { op: "unknown" };
+  }
+}
+
+/**
+ * A `conversation.patch` payload as the typed patch, or null when it is not
+ * one. An op this build does not know decodes as `unknown`, applied as a
+ * `reset`, as `listPatchOf` does.
+ */
+export function conversationPatchOf(payload: unknown): ConversationPatch | null {
+  const p = payload as { account?: unknown; mailbox?: unknown; ops?: unknown } | null;
+  if (!p || typeof p.account !== "string" || typeof p.mailbox !== "string" || !Array.isArray(p.ops)) return null;
+  return { account: p.account, mailbox: p.mailbox, ops: p.ops.map(conversationPatchOp) };
+}
+
 /** The operation ended: its last report goes. */
 function endProgress(s: AppState, operationId: string): AppState {
   if (!(operationId in s.progress)) return s;
@@ -1705,8 +1805,11 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
       if (family === "mailbox") {
         // A slug may nest (`work/Projects/2026`): the resource's whole rest.
         const slug = parts.slice(1).join("/");
-        // The held list's own patch brings its rows and moves its counts.
-        if (patchCovers(s, account, slug, (payload as StateInvalidatePayload).scope)) return countsCovered(s, account);
+        const scope = (payload as StateInvalidatePayload).scope;
+        // The held list's own patch brings its rows and moves its counts;
+        // a conversation list's brings its rows, the counts are read again.
+        if (patchCovers(s, account, slug, scope)) return countsCovered(s, account);
+        if (conversationsCover(s, account, slug, scope)) return staleMailboxes(s, account);
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === slug);
       }
       if (family === "outbox") return { ...staleOutbox(s, account), accounts: markStale(s.accounts) };
@@ -1716,13 +1819,17 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
       if (family === "message") {
         // `<account>/<slug>/<id>`, the slug possibly nested.
         const slug = parts.slice(1, -1).join("/");
-        if (patchCovers(s, account, slug, (payload as StateInvalidatePayload).scope)) return countsCovered(s, account);
+        const scope = (payload as StateInvalidatePayload).scope;
+        if (patchCovers(s, account, slug, scope)) return countsCovered(s, account);
+        if (conversationsCover(s, account, slug, scope)) return staleMailboxes(s, account);
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === slug);
       }
       return s;
     }
     case "list.patch":
       return listPatched(s, payload);
+    case "conversation.patch":
+      return conversationPatched(s, payload);
     case "state.remove": {
       const { resource } = payload as StateRemovePayload;
       const { family, parts } = parseResource(resource);
@@ -1763,6 +1870,7 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
         const slug = parts.slice(1, -1).join("/");
         s = dropRemovedHit(s, account, slug, Number(parts[parts.length - 1]));
         if (patchCovers(s, account, slug)) return countsCovered(s, account);
+        if (conversationsCover(s, account, slug)) return staleMailboxes(s, account);
         return staleListIf(staleMailboxes(s, account), (a, m) => a === account && m === slug);
       }
       return s;
@@ -1791,7 +1899,8 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
       // the held list as patches; a tick that rolled a change back says
       // nothing of which rows, so the list is read again.
       const shown = listSelection(s);
-      const patched = p.failed_mutations === 0 && shown.account === p.account && patchCovers(s, p.account, shown.mailbox ?? "");
+      const patched =
+        p.failed_mutations === 0 && shown.account === p.account && (patchCovers(s, p.account, shown.mailbox ?? "") || conversationsCover(s, p.account));
       const counted = staleMailboxes(patchAccount(staleInvitations(s, p.account), p.account, { sync_health: health }), p.account);
       const next = patched ? counted : staleListIf(counted, (a) => a === p.account);
       // A tick whose drains rolled a move back runs the shown search again,
@@ -1830,11 +1939,13 @@ function applyEnvelope(s: AppState, kind: string, payload: unknown): AppState {
     }
     // A note was set, changed, closed or cleared, in this window, another
     // client or by the agent (PERSO-315): the payload is the whole list, and
-    // the shown listing is read again so each row carries its note's state.
+    // the shown listing is read again so each row carries its note's state,
+    // except a patched conversation list, whose notes reach it as patches.
     case "note.changed": {
       const notes = (payload as { notes?: unknown }).notes;
       if (!Array.isArray(notes)) return s;
-      return staleListIf(notesReplaced(s, notes as Note[]), () => true);
+      const next = notesReplaced(s, notes as Note[]);
+      return staleListIf(next, (a) => !conversationsCover(next, a));
     }
     // An account's contact index was written: by a rebuild, a sync's or a
     // send's bump, from any client. Its list is read again when the view

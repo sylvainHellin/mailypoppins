@@ -74,7 +74,7 @@ export function wireDateSort(secs: number, header: string): string {
  * date before 1970. A row stored with no stamp at all, which ingest never
  * writes, lists at the bottom though it reads `0` here.
  */
-function stampOf(row: MessageListRow): number {
+export function stampOf(row: Pick<MessageListRow, "date_sort">): number {
   if (row.date_sort === "") return 0;
   const leap = row.date_sort.endsWith(":60") ? `${row.date_sort.slice(0, -2)}59` : row.date_sort;
   const ms = Date.parse(`${leap}Z`);

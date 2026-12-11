@@ -9,7 +9,7 @@ import type { Action } from "@/app/reducer";
 import type { CalendarLoad } from "@/app/calendar";
 import { emptyReaderCache, type ReaderCache } from "@/app/readerCache";
 import type { RepeatFields } from "@/app/recurrence";
-import type { ListPatch } from "@/protocol/generated";
+import type { ConversationPatch, ListPatch } from "@/protocol/generated";
 import type {
   AccountCredentials,
   Bootstrap,
@@ -1176,12 +1176,21 @@ export type AppState = {
    */
   listPatches: boolean;
   /**
+   * Whether the daemon sends every change of a conversation listing as a
+   * `conversation.patch`, drafts and notes included (its handshake granted
+   * `CONVERSATION_PATCH_CAPABILITY`, src/app/conversationPatch.ts): then the
+   * held conversation list is patched, and a change elsewhere in the account
+   * is no reason to read it again.
+   */
+  conversationPatches: boolean;
+  /**
    * The patches of the held list that arrived while a read of it was out,
    * each tagged with the list's generation at arrival: an answer at
    * generation `g` gets those tagged `g` or later laid over it again, since
-   * it may have been read before them.
+   * it may have been read before them. A `list.patch` (it has a `total`) is
+   * laid over a flat answer, a `conversation.patch` over a conversation one.
    */
-  listPatchLog: { key: string; entries: { tag: number; patch: ListPatch }[] } | null;
+  listPatchLog: { key: string; entries: { tag: number; patch: ListPatch | ConversationPatch }[] } | null;
   /** Send holds by `operation_id`, from the bootstrap and the `send.hold_*` events. */
   holds: Record<string, HoldEntry>;
   marked: Marked;
@@ -1435,6 +1444,7 @@ export function initialState(prefs: Prefs = DEFAULT_PREFS): AppState {
     pending: {},
     listGen: {},
     listPatches: false,
+    conversationPatches: false,
     listPatchLog: null,
     holds: {},
     marked: NO_MARKS,
