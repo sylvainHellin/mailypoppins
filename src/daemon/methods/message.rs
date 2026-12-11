@@ -3471,7 +3471,7 @@ mod tests {
     /// same stored messages, in the order the listing answers them: the
     /// desktop builds a held row out of a patch row and checks it against
     /// these pairs (`clients/desktop/src/app/listPatch.test.ts`).
-    const LIST_ROW_PAIRS: &str = "crates/mp-protocol/fixtures/list_row.pairs.json";
+    const LIST_ROW_PAIRS: &str = "tests/fixtures/list_patch/list_row.pairs.json";
 
     /// Each row the desktop's reconstruction could get wrong: twins, a
     /// Message-ID the selector percent-encodes, one without angle brackets, a

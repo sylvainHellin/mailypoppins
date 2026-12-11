@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import pinned from "../../../../crates/mp-protocol/fixtures/list_row.pairs.json";
+import pinned from "../../../../tests/fixtures/list_patch/list_row.pairs.json";
 import { applyListPatch, dateSortOf, encodeSegment, heldRow, LIST_PATCH_CAPABILITY, ORD_UNDATED, selectorPrefix, type FlatList } from "@/app/listPatch";
 import { reducer, type Action } from "@/app/reducer";
 import { initialState, isStale, type AppState } from "@/app/state";
@@ -332,6 +332,28 @@ describe("what a patch leaves to a read", () => {
     s = run(s, envelope("state.invalidate", { resource: "mailbox:work/inbox", scope: { query: "counts" } }));
     s = run(s, { type: "mailboxes_loaded", account: "work", gen, listing: sidebar(store) });
     expect(isStale(s.mailboxes.work!)).toBe(true);
+  });
+
+  /** The sidebar after a counts read goes out, `event` arrives, and the read's answer lands. */
+  const countsAfter = (event: Action): boolean => {
+    let s = shown(store, true, 1);
+    s = run(s, envelope("sync.completed", { account: "work", error: null, failed_mutations: 0 }));
+    const gen = s.mailboxes.work!.gen;
+    s = run(s, event);
+    s = run(s, { type: "mailboxes_loaded", account: "work", gen, listing: sidebar(store) });
+    return isStale(s.mailboxes.work!);
+  };
+
+  it("reads the counts again when only a patch arrives while a counts read is out", () => {
+    expect(countsAfter(envelope("list.patch", patch(5, [ins(mail(5, { seen: false }))])))).toBe(true);
+  });
+
+  it("reads the counts again when only a covered invalidate or remove arrives while a counts read is out", () => {
+    expect([
+      countsAfter(envelope("state.invalidate", { resource: "mailbox:work/inbox", scope: { query: "counts" } })),
+      countsAfter(envelope("state.invalidate", { resource: "message:work/inbox/2" })),
+      countsAfter(envelope("state.remove", { resource: "message:work/inbox/2" })),
+    ]).toEqual([true, true, true]);
   });
 
   it("does not count in the totals a row a pending archive already took out", () => {
