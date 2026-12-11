@@ -332,16 +332,21 @@ const DRAFTS_KEY: &str = crate::selector::DRAFTS_MAILBOX;
 /// (`the_conversation_listing_is_served_by_index_walks`). A row with no
 /// `thread_id` has none, since `NULL` equals nothing.
 fn conversation_rows_sql() -> String {
-    let shared = format!(
-        ", EXISTS (SELECT 1 FROM messages AS other \
-                   WHERE other.account = ?1 AND other.thread_id = messages.thread_id \
-                     AND other.mailbox <> '{DRAFTS_KEY}' AND other.id <> messages.id)"
-    );
     format!(
         "{} \
          WHERE messages.account = ?1 AND messages.mailbox = ?2 \
          ORDER BY messages.date_sort DESC, messages.id DESC",
-        listing_select_with(&shared)
+        listing_select_with(&shared_probe())
+    )
+}
+
+/// Column 17 of statement one: whether the row's conversation has a member
+/// other than the row itself outside the `drafts` mailbox.
+fn shared_probe() -> String {
+    format!(
+        ", EXISTS (SELECT 1 FROM messages AS other \
+                   WHERE other.account = ?1 AND other.thread_id = messages.thread_id \
+                     AND other.mailbox <> '{DRAFTS_KEY}' AND other.id <> messages.id)"
     )
 }
 
@@ -430,14 +435,69 @@ pub fn list_conversations(
     account: &str,
     mailbox: &str,
 ) -> Result<Vec<Conversation>> {
+    fold_listed(store, account, mailbox, None)
+}
+
+/// The conversations of `mailbox` that `keys` name, as [`list_conversations`]
+/// lists them and in its order: the same two statements and the same fold,
+/// statement one restricted to the rows of `mailbox` whose `thread_id` is one
+/// of `keys`, or which have no `thread_id` and whose `Message-ID` is one.
+///
+/// What a `conversation.patch` sends: a key with no conversation here is
+/// one the mailbox no longer lists. Statement one probes
+/// `messages_thread_mailbox` once per key and `messages_message_id` once per
+/// key, statement two `messages_thread` once per shared conversation.
+pub fn list_conversations_of(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+    keys: &[String],
+) -> Result<Vec<Conversation>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let keys = serde_json::to_string(keys).context("listing the conversation keys")?;
+    fold_listed(store, account, mailbox, Some(&keys))
+}
+
+/// [`conversation_rows_sql`] restricted to the conversations `?3`, a JSON
+/// array of keys, names ([`list_conversations_of`]).
+fn conversation_rows_of_sql() -> String {
+    format!(
+        "{} \
+         WHERE messages.account = ?1 AND messages.mailbox = ?2 \
+           AND (messages.thread_id IN (SELECT value FROM json_each(?3)) \
+                OR (messages.thread_id IS NULL \
+                    AND messages.message_id IN (SELECT value FROM json_each(?3))))",
+        listing_select_with(&shared_probe())
+    )
+}
+
+/// The body of [`list_conversations`] and [`list_conversations_of`]: the
+/// whole mailbox when `keys` is `None`, else the conversations the JSON array
+/// `keys` names.
+fn fold_listed(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+    keys: Option<&str>,
+) -> Result<Vec<Conversation>> {
     let snapshot = store.cached_transaction()?;
     let mut out: Vec<Conversation> = Vec::new();
     let mut shared: Vec<String> = Vec::new();
     {
-        let mut stmt = store.conn().prepare_cached(&conversation_rows_sql())?;
+        let sql = match keys {
+            None => conversation_rows_sql(),
+            Some(_) => conversation_rows_of_sql(),
+        };
+        let mut stmt = store.conn().prepare_cached(&sql)?;
+        let params: Vec<&dyn rusqlite::ToSql> = match &keys {
+            None => vec![&account, &mailbox],
+            Some(keys) => vec![&account, &mailbox, keys],
+        };
         // A flagged row is decoded no further than its `thread_id`, since
         // statement two reads it again with the other members.
-        let rows = stmt.query_map((account, mailbox), |row| {
+        let rows = stmt.query_map(params.as_slice(), |row| {
             let threaded = row.get_ref(12)? != rusqlite::types::ValueRef::Null;
             Ok(if threaded && mailbox == DRAFTS_KEY {
                 // A threaded row of the drafts mailbox is a member of nothing.

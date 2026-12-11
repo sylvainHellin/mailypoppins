@@ -437,6 +437,7 @@ fn record_repaired(observations: &ObservationSink, rows: Vec<crate::store::write
             message_id: row.message_id,
             mailbox: row.mailbox,
             change: super::ListedChange::Updated,
+            thread: None,
         });
     }
 }
@@ -1072,7 +1073,17 @@ async fn run_pass<B: SyncBackend>(
                                 } else {
                                     super::ListedChange::Updated
                                 },
+                                thread: None,
                             });
+                            for moved in &outcome.rethreaded {
+                                result.fresh_observations.push_listed(super::Listed {
+                                    id: moved.id,
+                                    message_id: moved.message_id.clone(),
+                                    mailbox: moved.mailbox.clone(),
+                                    change: super::ListedChange::Rethreaded,
+                                    thread: Some(moved.from.clone()),
+                                });
+                            }
                             let announced = was_arrival
                                 || is_new_mail(message.uid, Some(&email.date)) == Some(true);
                             if outcome.inserted && target.role.is_inbox() && announced {
@@ -1251,6 +1262,7 @@ async fn run_pass<B: SyncBackend>(
                 message_id: row.message_id,
                 mailbox: target.role.as_str().to_string(),
                 change: super::ListedChange::Updated,
+                thread: None,
             });
         }
 
@@ -1373,6 +1385,7 @@ async fn run_pass<B: SyncBackend>(
                     message_id: pruned.row.message_id,
                     mailbox: role.as_str().to_string(),
                     change: super::ListedChange::Removed { ord: pruned.ord },
+                    thread: Some(pruned.thread),
                 });
             }
         }

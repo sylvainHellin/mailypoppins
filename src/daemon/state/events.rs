@@ -41,8 +41,8 @@
 use std::collections::VecDeque;
 
 use mp_protocol::events::{
-    is_domain_kind, KIND_ACCOUNT_STATE_CHANGED, KIND_DRAFT_CHANGED, KIND_DRAFT_INVALID,
-    KIND_LIST_PATCH, KIND_MUTATIONS_ROLLED_BACK, KIND_SYNC_COMPLETED,
+    is_domain_kind, KIND_ACCOUNT_STATE_CHANGED, KIND_CONVERSATION_PATCH, KIND_DRAFT_CHANGED,
+    KIND_DRAFT_INVALID, KIND_LIST_PATCH, KIND_MUTATIONS_ROLLED_BACK, KIND_SYNC_COMPLETED,
 };
 /// The kinds an [`Event::Invalidate`] and an [`Event::Remove`] travel as, which
 /// the protocol crate owns beside the rest of [`mp_protocol::events::DOMAIN_KINDS`].
@@ -121,6 +121,14 @@ pub enum Event {
     /// client applies in order.
     Patch {
         /// The serialised [`mp_protocol::listing::ListPatch`].
+        payload: Value,
+    },
+    /// The conversations one change altered in one mailbox, a
+    /// [`mp_protocol::listing::ConversationPatch`] (D3h), published after the
+    /// same change's [`Event::Patch`]es. A domain event and keyless, as they
+    /// are.
+    ConversationPatch {
+        /// The serialised [`mp_protocol::listing::ConversationPatch`].
         payload: Value,
     },
 }
@@ -204,7 +212,9 @@ impl Event {
             Event::Invalidate { resource, .. } | Event::Remove { resource } => {
                 Some(resource.clone())
             }
-            Event::Lifecycle { .. } | Event::Patch { .. } => None,
+            Event::Lifecycle { .. } | Event::Patch { .. } | Event::ConversationPatch { .. } => {
+                None
+            }
         }
     }
 
@@ -215,6 +225,7 @@ impl Event {
             Event::Invalidate { .. } => KIND_INVALIDATE,
             Event::Remove { .. } => KIND_REMOVE,
             Event::Patch { .. } => KIND_LIST_PATCH,
+            Event::ConversationPatch { .. } => KIND_CONVERSATION_PATCH,
         }
     }
 
@@ -224,7 +235,8 @@ impl Event {
         match self {
             Event::Replace { payload, .. }
             | Event::Lifecycle { payload, .. }
-            | Event::Patch { payload } => payload.clone(),
+            | Event::Patch { payload }
+            | Event::ConversationPatch { payload } => payload.clone(),
             Event::Invalidate { resource, scope } => {
                 json!({"resource": resource.as_str(), "scope": scope})
             }
@@ -287,7 +299,10 @@ impl Event {
                 resource: resource.clone(),
                 scope: scope.clone(),
             }),
-            Event::Remove { .. } | Event::Lifecycle { .. } | Event::Patch { .. } => None,
+            Event::Remove { .. }
+            | Event::Lifecycle { .. }
+            | Event::Patch { .. }
+            | Event::ConversationPatch { .. } => None,
         }
     }
 }
@@ -754,6 +769,11 @@ mod tests {
         };
         assert!(patch.kind_is_classified() && !patch.is_lifecycle());
         domain.push(patch.kind());
+        let conversations = Event::ConversationPatch {
+            payload: json!({"account": "a", "mailbox": "inbox", "ops": []}),
+        };
+        assert!(conversations.kind_is_classified() && !conversations.is_lifecycle());
+        domain.push(conversations.kind());
         domain.sort_unstable();
         let mut listed = mp_protocol::events::DOMAIN_KINDS.to_vec();
         listed.sort_unstable();

@@ -774,21 +774,58 @@ fn read_conversations(name: &str, mailbox: &str, path: &Path) -> Result<StreamRo
             "listing the conversations of {name}/{mailbox}: {e:#}"
         ))
     })?;
-    mark_drafts(&store, name, &mut conversations)?;
+    let twins = finish_conversations(&store, name, &mut conversations)
+        .map_err(|e| internal(format!("listing {name}/{mailbox}: {e:#}")))?;
+    Ok(StreamRows::Conversations(conversations, twins))
+}
+
+/// What the store read leaves to the daemon on folded `conversations`, the
+/// listing's and a `conversation.patch`'s alike: `has_draft` from the drafts
+/// index, and the twins their `latest` selectors are narrowed by.
+fn finish_conversations(
+    store: &Store,
+    account: &str,
+    conversations: &mut [read::Conversation],
+) -> anyhow::Result<Twins> {
+    mark_drafts(store, account, conversations)?;
     // A conversation folds a Message-ID held twice into one member, so its
     // latest row can be a copy whose twin it left out (PERSO-244); a
     // conversation of one row has none, which keeps the probes to the
     // conversations that hold more than one.
-    let twins = read::twins_of(
-        &store,
-        name,
+    read::twins_of(
+        store,
+        account,
         conversations
             .iter()
             .filter(|conversation| conversation.member_ids.len() > 1)
             .map(|conversation| &conversation.latest.0),
     )
-    .map_err(|e| internal(format!("listing the twins of {name}/{mailbox}: {e:#}")))?;
-    Ok(StreamRows::Conversations(conversations, twins))
+}
+
+/// The conversations of `mailbox` that `keys` name, each as
+/// `message.list_conversations` sends it, in its order: the rows of a
+/// `conversation.patch` (D3h). A key the mailbox no longer lists has no row.
+pub(crate) fn conversation_rows_of(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+    keys: &[String],
+    marks: &NoteMarks,
+) -> anyhow::Result<Vec<mp_protocol::listing::ConversationRow>> {
+    let mut conversations = read::list_conversations_of(store, account, mailbox, keys)?;
+    let twins = finish_conversations(store, account, &mut conversations)?;
+    conversations
+        .iter()
+        .map(|conversation| {
+            let wire = serde_json::to_value(WireConversation::new(
+                account,
+                conversation,
+                &twins,
+                marks,
+            ))?;
+            Ok(serde_json::from_value(wire)?)
+        })
+        .collect()
 }
 
 /// Set `has_draft` on every listed conversation an indexed draft answers or
@@ -803,9 +840,10 @@ fn mark_drafts(
     store: &Store,
     account: &str,
     conversations: &mut [read::Conversation],
-) -> Result<(), RpcError> {
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
     let drafts = crate::store::drafts::linked(store, account)
-        .map_err(|e| internal(format!("reading the drafts index of {account}: {e:#}")))?;
+        .with_context(|| format!("reading the drafts index of {account}"))?;
     if drafts.is_empty() {
         return Ok(());
     }
@@ -816,7 +854,7 @@ fn mark_drafts(
         .collect();
     for draft in &drafts {
         let rows = read::find_by_message_id(store, account, &draft.source)
-            .map_err(|e| internal(format!("resolving {} of {account}: {e:#}", draft.source)))?;
+            .with_context(|| format!("resolving {} of {account}", draft.source))?;
         for row in rows.iter().filter(|row| row.mailbox != DRAFTS_MAILBOX) {
             let key = row.thread_id.as_deref().unwrap_or(&row.message_id);
             if let Some(&index) = at.get(key) {
@@ -899,6 +937,9 @@ struct WireConversation<'a> {
     /// them, byte for byte.
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<NoteState>,
+    /// `[date_sort, id]` of the newest member's stamp and of `latest`, the
+    /// key the listing is sorted by, descending (D3h).
+    ord: [i64; 2],
     participants: &'a [String],
     thread_id: &'a str,
     unread: usize,
@@ -934,6 +975,11 @@ impl<'a> WireConversation<'a> {
             member_ids: &conversation.member_ids,
             note: marks
                 .of_conversation(account, conversation.message_ids.iter().map(String::as_str)),
+            ord: {
+                let (date, id) =
+                    crate::store::window::key_of(conversation.date_sort, latest.id);
+                [date, id]
+            },
             participants: &conversation.participants,
             thread_id: &conversation.thread_id,
             unread: conversation.unread,
@@ -2277,6 +2323,12 @@ async fn mutate_with<E: OpExecutor>(
             .map(|(date, id)| [date, id]),
         Kind::Move | Kind::Archive | Kind::SetRead | Kind::SetFlag => None,
     };
+    // The conversation a deleted row leaves, read before the commit for the
+    // same reason (D3h); a moved row keeps its key.
+    let thread_before = match kind {
+        Kind::Delete => super::super::list_patch::key_by_id(&store, row.id),
+        Kind::Move | Kind::Archive | Kind::SetRead | Kind::SetFlag => None,
+    };
 
     // Through the durable queue in every case, which is the one place a row
     // change and the [`crate::ops::ServerOp`] it owes are committed together
@@ -2444,6 +2496,7 @@ async fn mutate_with<E: OpExecutor>(
             message_id: row.message_id.clone(),
             mailbox: row.mailbox.clone(),
             ord: None,
+            thread: None,
         }]
     } else {
         departed
@@ -2453,6 +2506,7 @@ async fn mutate_with<E: OpExecutor>(
                 message_id: gone.message_id.clone(),
                 mailbox: gone.mailbox.clone(),
                 ord: ord_before.filter(|_| gone.id == row.id),
+                thread: thread_before.clone().filter(|_| gone.id == row.id),
             })
             .collect()
     };

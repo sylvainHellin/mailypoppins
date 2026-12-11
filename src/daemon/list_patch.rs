@@ -40,8 +40,10 @@ use std::sync::{mpsc, Arc, Mutex, Weak};
 
 use anyhow::Result;
 use mp_protocol::listing::{
-    ListFlags, ListPatch, ListPatchOp, ListRow, LIST_PATCH_MAX_BYTES, LIST_PATCH_MAX_OPS,
+    ConversationPatch, ConversationPatchOp, ListFlags, ListPatch, ListPatchOp, ListRow,
+    LIST_PATCH_MAX_BYTES, LIST_PATCH_MAX_OPS,
 };
+use rusqlite::OptionalExtension;
 
 use crate::selector::{Selector, Twins};
 use crate::store::mailbox_totals;
@@ -111,6 +113,11 @@ pub enum JobKind {
     /// above the queue names: every mailbox the account holds a total for
     /// gets a `reset`.
     ResetAll,
+    /// Rows an ingest moved into another conversation (a stored reply to
+    /// the message, another copy of it), each naming the key it left in
+    /// [`Touched::thread`]: their flat rows are unchanged, so only the
+    /// `conversation.patch` publishes them (D3h).
+    Rethread,
 }
 
 /// One row a user action committed a change to.
@@ -126,6 +133,24 @@ pub struct Touched {
     /// the publisher no longer finds; `None` when the caller did not read it
     /// (every action but a delete: a moved or flagged row keeps its `ord`).
     pub ord: Option<[i64; 2]>,
+    /// The conversation key (`thread_id`, else `Message-ID`) the row had
+    /// before the action, for the `conversation.patch` of a conversation
+    /// the row left: read by a delete, a prune and a re-thread; `None`
+    /// elsewhere, where the row keeps its key and the publisher reads it.
+    pub thread: Option<String>,
+}
+
+impl Touched {
+    /// A row an ingest moved into another conversation.
+    pub fn rethreaded(row: &crate::ingest::Rethreaded) -> Touched {
+        Touched {
+            id: row.id,
+            message_id: row.message_id.clone(),
+            mailbox: row.mailbox.clone(),
+            ord: None,
+            thread: Some(row.from.clone()),
+        }
+    }
 }
 
 /// The rows one user action changed, handed to the account's publisher once
@@ -349,12 +374,14 @@ pub fn listed_jobs(
             crate::sync::ListedChange::Inserted => (JobKind::Insert, None),
             crate::sync::ListedChange::Updated => (JobKind::Update, None),
             crate::sync::ListedChange::Removed { ord } => (JobKind::Delete, Some(ord)),
+            crate::sync::ListedChange::Rethreaded => (JobKind::Rethread, None),
         };
         let touched = Touched {
             id: listed.id,
             message_id: listed.message_id,
             mailbox: listed.mailbox,
             ord,
+            thread: listed.thread,
         };
         match jobs.last_mut() {
             Some(last) if last.kind == kind => last.rows.push(touched),
@@ -387,38 +414,51 @@ impl Job {
                     message_id: gone.message_id.clone(),
                     mailbox: gone.mailbox.clone(),
                     ord: None,
+                    thread: None,
                 })
                 .collect(),
             notes: super::notes::path(),
         }
     }
 
-    /// The job of the one row an ingest outside a sync pass landed in
+    /// The jobs of the one row an ingest outside a sync pass landed in
     /// `mailbox` on the store at `store` (a fetch's, a refused delete's
     /// restore): an insert when the ingest made the row, an update when it
-    /// rewrote one the store held.
+    /// rewrote one the store held, then a [`JobKind::Rethread`] of the
+    /// stored rows it moved into the row's conversation.
     pub fn ingested(
         store: PathBuf,
         account: &str,
         mailbox: &str,
         outcome: &crate::ingest::IngestOutcome,
-    ) -> Job {
-        Job {
-            store,
+    ) -> Vec<Job> {
+        let job = |kind: JobKind, rows: Vec<Touched>| Job {
+            store: store.clone(),
             account: account.to_string(),
-            kind: if outcome.inserted {
-                JobKind::Insert
-            } else {
-                JobKind::Update
-            },
-            rows: vec![Touched {
-                id: outcome.row_id,
-                message_id: outcome.message_id.clone(),
-                mailbox: mailbox.to_string(),
-                ord: None,
-            }],
+            kind,
+            rows,
             notes: super::notes::path(),
-        }
+        };
+        vec![
+            job(
+                if outcome.inserted {
+                    JobKind::Insert
+                } else {
+                    JobKind::Update
+                },
+                vec![Touched {
+                    id: outcome.row_id,
+                    message_id: outcome.message_id.clone(),
+                    mailbox: mailbox.to_string(),
+                    ord: None,
+                    thread: None,
+                }],
+            ),
+            job(
+                JobKind::Rethread,
+                outcome.rethreaded.iter().map(Touched::rethreaded).collect(),
+            ),
+        ]
     }
 
     /// Whether the job names no row and no mailbox to reset.
@@ -457,12 +497,17 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
                 let Some(job) = jobs.first() else {
                     continue;
                 };
-                let read = crate::store::pool::read_store(&job.store)
-                    .and_then(|store| read_jobs(&store, &jobs));
+                let read = crate::store::pool::read_store(&job.store).and_then(|store| {
+                    let patches = read_jobs(&store, &jobs)?;
+                    Ok((patches, read_conversations(&store, &jobs)?))
+                });
                 match read {
-                    Ok(patches) => {
+                    Ok((patches, conversations)) => {
                         for patch in &patches {
                             publish(&canonical, patch);
+                        }
+                        for patch in &conversations {
+                            publish_conversations(&canonical, patch);
                         }
                     }
                     // The action has committed, and a client that misses the
@@ -526,8 +571,13 @@ pub fn read_jobs(store: &Store, jobs: &[Job]) -> Result<Vec<ListPatch>> {
                 mailboxes.len() - 1
             })
     };
+    // A re-thread changes no flat row: only the conversation patch sends it.
+    let jobs: Vec<&Job> = jobs
+        .iter()
+        .filter(|job| job.kind != JobKind::Rethread)
+        .collect();
     let mut named_in: HashMap<&str, usize> = HashMap::new();
-    for job in jobs {
+    for job in &jobs {
         for row in &job.rows {
             slot(&mut mailboxes, &row.mailbox);
             *named_in.entry(row.mailbox.as_str()).or_default() += 1;
@@ -563,7 +613,7 @@ pub fn read_jobs(store: &Store, jobs: &[Job]) -> Result<Vec<ListPatch>> {
         .collect();
     // The (mailbox, Message-ID) whose other copies changed key.
     let mut copies: Vec<(usize, &str)> = Vec::new();
-    for job in jobs {
+    for job in &jobs {
         let relocating = !matches!(job.kind, JobKind::Update | JobKind::Insert);
         for row in &job.rows {
             if over.contains(row.mailbox.as_str()) {
@@ -634,6 +684,204 @@ pub fn read_jobs(store: &Store, jobs: &[Job]) -> Result<Vec<ListPatch>> {
     }
     snapshot.commit()?;
     Ok(patches)
+}
+
+/// The conversation key (`thread_id`, else `Message-ID`) of row `id`, read
+/// by a caller before a commit that removes the row, for
+/// [`Touched::thread`]; `None` when the row is gone or the read fails.
+pub fn key_by_id(store: &Store, id: i64) -> Option<String> {
+    let read = store.conn().query_row(
+        "SELECT COALESCE(thread_id, message_id) FROM messages WHERE id = ?1",
+        [id],
+        |r| r.get::<_, String>(0),
+    );
+    read.optional().ok().flatten()
+}
+
+/// The mailbox and conversation key of row `id` as the store holds it now.
+const ROW_KEY_SQL: &str =
+    "SELECT mailbox, COALESCE(thread_id, message_id) FROM messages WHERE id = ?1";
+
+/// Every mailbox holding a member of the conversation keyed `?2`: a row of
+/// thread `?2` (`messages_thread_mailbox`), or a row without a thread whose
+/// `Message-ID` is `?2` (`messages_message_id`).
+const KEY_MAILBOXES_SQL: &str = "SELECT mailbox FROM messages \
+     WHERE account = ?1 AND thread_id = ?2 \
+     UNION SELECT mailbox FROM messages \
+     WHERE message_id = ?2 AND account = ?1 AND thread_id IS NULL";
+
+/// The `conversation.patch`es of `jobs`, one account's batch, read on
+/// `store` in one snapshot, after the batch's `list.patch`es (D3h).
+///
+/// A row a job names touched the conversation it is in now and, when it
+/// left one (a delete, a prune, a re-thread), the one whose key the job
+/// carries in [`Touched::thread`]. Each such conversation is read again in
+/// the mailbox the row was in, the one it is in now and every mailbox that
+/// holds a member of it now, since a conversation's row in one mailbox
+/// counts its members in all of them and is ordered by the newest. Each
+/// mailbox gets the conversations under those keys as
+/// `message.list_conversations` lists them ([`conversation_rows_of`], the
+/// same fold restricted to the keys): a `set` of the rows, or a `remove`
+/// when the mailbox lists none.
+///
+/// A batch that resets a flat list, names more than [`LIST_PATCH_MAX_OPS`]
+/// rows or deleted a row whose key it does not carry is one `reset` of
+/// every mailbox the account holds a total for, since a conversation spans
+/// mailboxes; a mailbox past [`LIST_PATCH_MAX_OPS`] keys or
+/// [`LIST_PATCH_MAX_BYTES`] of ops is one `reset`.
+///
+/// [`conversation_rows_of`]: super::methods::message::conversation_rows_of
+pub fn read_conversations(store: &Store, jobs: &[Job]) -> Result<Vec<ConversationPatch>> {
+    let Some(first) = jobs.first() else {
+        return Ok(Vec::new());
+    };
+    let account = first.account.as_str();
+    let snapshot = store.cached_transaction()?;
+    let named: usize = jobs.iter().map(|job| job.rows.len()).sum();
+    let mut reset_all = named > LIST_PATCH_MAX_OPS
+        || jobs.iter().any(|job| match &job.kind {
+            JobKind::Reset { mailboxes } => !mailboxes.is_empty(),
+            JobKind::ResetAll => true,
+            _ => false,
+        });
+    // Each mailbox in the order first named, with its keys in that order.
+    let mut wanted: Vec<(String, Vec<String>)> = Vec::new();
+    let mut want = |mailbox: &str, key: &str| {
+        let at = match wanted.iter().position(|(held, _)| held == mailbox) {
+            Some(at) => at,
+            None => {
+                wanted.push((mailbox.to_string(), Vec::new()));
+                wanted.len() - 1
+            }
+        };
+        let keys = &mut wanted[at].1;
+        if !keys.iter().any(|held| held == key) {
+            keys.push(key.to_string());
+        }
+    };
+    let mut row_key = store.conn().prepare_cached(ROW_KEY_SQL)?;
+    let mut key_mailboxes = store.conn().prepare_cached(KEY_MAILBOXES_SQL)?;
+    'rows: for job in jobs.iter().filter(|_| !reset_all) {
+        for row in &job.rows {
+            let now: Option<(String, String)> = row_key
+                .query_row([row.id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let mut keys: Vec<&str> = Vec::with_capacity(2);
+            let mut boxes: Vec<String> = vec![row.mailbox.clone()];
+            if let Some(thread) = &row.thread {
+                keys.push(thread);
+            }
+            if let Some((mailbox, key)) = &now {
+                boxes.push(mailbox.clone());
+                if !keys.contains(&key.as_str()) {
+                    keys.push(key);
+                }
+            }
+            if keys.is_empty() {
+                // A row gone whose conversation the job does not name.
+                reset_all = true;
+                break 'rows;
+            }
+            for key in &keys {
+                let rows = key_mailboxes.query_map((account, key), |r| r.get::<_, String>(0))?;
+                for mailbox in rows {
+                    let mailbox = mailbox?;
+                    if !boxes.contains(&mailbox) {
+                        boxes.push(mailbox);
+                    }
+                }
+            }
+            for mailbox in &boxes {
+                for key in &keys {
+                    want(mailbox, key);
+                }
+            }
+        }
+    }
+    drop((row_key, key_mailboxes));
+    if reset_all {
+        let mut mailboxes = mailbox_totals::mailboxes(store, account)?;
+        for job in jobs {
+            for row in &job.rows {
+                if !mailboxes.contains(&row.mailbox) {
+                    mailboxes.push(row.mailbox.clone());
+                }
+            }
+        }
+        snapshot.commit()?;
+        return Ok(mailboxes
+            .into_iter()
+            .map(|mailbox| ConversationPatch {
+                account: account.to_string(),
+                mailbox,
+                ops: vec![ConversationPatchOp::Reset],
+            })
+            .collect());
+    }
+    let mut marks: Option<NoteMarks> = None;
+    let mut patches = Vec::with_capacity(wanted.len());
+    for (mailbox, keys) in wanted {
+        let ops = if keys.len() > LIST_PATCH_MAX_OPS {
+            vec![ConversationPatchOp::Reset]
+        } else {
+            let marks = marks.get_or_insert_with(|| NoteMarks::load(&first.notes));
+            let mut rows =
+                super::methods::message::conversation_rows_of(store, account, &mailbox, &keys, marks)?;
+            let ops = keys
+                .into_iter()
+                .map(|key| {
+                    let (of_key, rest): (Vec<_>, Vec<_>) =
+                        rows.drain(..).partition(|row| row.thread_id == key);
+                    rows = rest;
+                    if of_key.is_empty() {
+                        ConversationPatchOp::Remove { thread_id: key }
+                    } else {
+                        ConversationPatchOp::Set {
+                            thread_id: key,
+                            rows: of_key,
+                        }
+                    }
+                })
+                .collect();
+            capped_conversations(ops)
+        };
+        patches.push(ConversationPatch {
+            account: account.to_string(),
+            mailbox,
+            ops,
+        });
+    }
+    snapshot.commit()?;
+    Ok(patches)
+}
+
+/// `ops`, or one `reset` when they pass [`LIST_PATCH_MAX_OPS`] or their
+/// serialised form passes [`LIST_PATCH_MAX_BYTES`].
+fn capped_conversations(ops: Vec<ConversationPatchOp>) -> Vec<ConversationPatchOp> {
+    let too_long = ops.len() > LIST_PATCH_MAX_OPS
+        || serde_json::to_vec(&ops).map_or(true, |bytes| bytes.len() > LIST_PATCH_MAX_BYTES);
+    if too_long {
+        vec![ConversationPatchOp::Reset]
+    } else {
+        ops
+    }
+}
+
+/// Publish `patch`, unless it carries no op.
+pub fn publish_conversations(canonical: &CanonicalState, patch: &ConversationPatch) {
+    if patch.ops.is_empty() {
+        return;
+    }
+    match serde_json::to_value(patch) {
+        Ok(payload) => {
+            canonical.publish(Event::ConversationPatch { payload });
+        }
+        Err(e) => log::warn!(
+            "[conversation.patch] could not serialise the patch of {}/{}: {e}",
+            patch.account,
+            patch.mailbox
+        ),
+    }
 }
 
 /// Give mailbox `index` a `reset`, once.
@@ -711,6 +959,7 @@ mod tests {
                     message_id: format!("<m{id}@x>"),
                     mailbox: "inbox".to_string(),
                     ord: None,
+                    thread: None,
                 })
                 .collect(),
             notes: dir.path().join("notes.md"),
@@ -784,6 +1033,7 @@ mod tests {
                 message_id: "<m1@x>".to_string(),
                 mailbox: "inbox".to_string(),
                 ord: None,
+                thread: None,
             }],
             notes: dir.path().join("notes.md"),
         };
@@ -877,6 +1127,7 @@ mod tests {
                 message_id: "<m1@x>".to_string(),
                 mailbox: from.to_string(),
                 ord: Some([1700000000, id]),
+                thread: None,
             }],
             notes: dir.path().join("notes.md"),
         };
@@ -936,6 +1187,7 @@ mod tests {
                 message_id: "<m1@x>".to_string(),
                 mailbox: from.to_string(),
                 ord: Some([1700000000, id]),
+                thread: None,
             }],
             notes: dir.path().join("notes.md"),
         };
@@ -1025,6 +1277,7 @@ mod tests {
             message_id,
             mailbox: mailbox.to_string(),
             change,
+            thread: None,
         }
     }
 

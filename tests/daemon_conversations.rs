@@ -550,6 +550,8 @@ async fn folded(conn: &mut Connection, mailbox: &str) -> Vec<ConversationRow> {
                     .iter()
                     .filter_map(|member| member.note)
                     .min_by_key(|state| state.urgency()),
+                // Not derivable from a thread row either, like `date_sort`.
+                ord: None,
                 participants,
                 thread_id: key,
                 unread: unread.len() as u64,

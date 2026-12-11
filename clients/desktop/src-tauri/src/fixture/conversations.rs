@@ -149,6 +149,7 @@ pub fn list(
                     .iter()
                     .filter_map(|(_, r)| r.note)
                     .min_by_key(|state| state.urgency()),
+                ord: None,
                 participants,
                 unread: unread.len() as u64,
                 latest,

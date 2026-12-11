@@ -490,7 +490,7 @@ fn land_restored(
             });
         }
     }
-    crate::daemon::list_patch::enqueue(
+    crate::daemon::list_patch::enqueue_batch(
         canonical,
         crate::daemon::list_patch::Job::ingested(
             store.path().to_path_buf(),
@@ -691,7 +691,7 @@ fn ingest(
     let blobs = BlobStore::for_account(account);
     let (outcome, selector, change) =
         ingest_into(&store, &blobs, account, mailbox, uid, email, raw, threading)?;
-    crate::daemon::list_patch::enqueue(
+    crate::daemon::list_patch::enqueue_batch(
         canonical,
         crate::daemon::list_patch::Job::ingested(
             store.path().to_path_buf(),

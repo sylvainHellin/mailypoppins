@@ -150,6 +150,25 @@ pub struct IngestOutcome {
     /// different UID: a locally moved row reaching its destination, or a
     /// UIDVALIDITY reset absorbed.
     pub uid_rebound: bool,
+    /// The stored rows this ingest moved from one conversation to another:
+    /// the message's own row when it had no thread before, its other copies
+    /// and the stored replies gathered into its thread (D3h).
+    pub rethreaded: Vec<Rethreaded>,
+}
+
+/// A stored row an ingest moved into another conversation, as the
+/// `conversation.patch` of the change names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rethreaded {
+    /// `messages.id`.
+    pub id: i64,
+    /// The row's `Message-ID`.
+    pub message_id: String,
+    /// The mailbox the row is in.
+    pub mailbox: String,
+    /// The conversation key the row had before: its `thread_id`, else its
+    /// `Message-ID`.
+    pub from: String,
 }
 
 /// Whether ingest may move an existing row onto the UID being ingested.
@@ -1013,7 +1032,18 @@ fn ingest_in_tx(
             tx.last_insert_rowid()
         }
     };
+    let mut rethreaded = Vec::new();
     if let Some(source) = resolved {
+        // A stored row without a thread was its own conversation, keyed by
+        // its Message-ID, and joins the one resolved for it.
+        if existing.is_some() {
+            rethreaded.push(Rethreaded {
+                id: row_id,
+                message_id: message_id.to_string(),
+                mailbox: input.mailbox.to_string(),
+                from: message_id.to_string(),
+            });
+        }
         gather_into_thread(
             tx,
             input.account,
@@ -1022,6 +1052,7 @@ fn ingest_in_tx(
             in_reply_to.as_deref(),
             &thread_id,
             source,
+            &mut rethreaded,
         )?;
     }
 
@@ -1062,6 +1093,7 @@ fn ingest_in_tx(
             thread_id,
             inserted: existing.is_none(),
             uid_rebound,
+            rethreaded,
         },
         unreferenced,
     ))
@@ -1226,6 +1258,7 @@ fn gather_into_thread(
     in_reply_to: Option<&str>,
     thread: &str,
     source: ThreadSource,
+    rethreaded: &mut Vec<Rethreaded>,
 ) -> Result<()> {
     let (copies, reused): (i64, bool) = tx
         .prepare_cached(COPIES_SQL)?
@@ -1236,6 +1269,20 @@ fn gather_into_thread(
         .context("reading a message's other copies")?;
     let follows_headers = source == ThreadSource::Headers;
     if follows_headers && copies > 0 {
+        // The copies the update moves, read first: the update cannot say
+        // which conversation each left.
+        let mut stmt = tx
+            .prepare_cached(MOVED_COPIES_SQL)
+            .context("preparing the moved copies lookup")?;
+        let moved = stmt
+            .query_map(
+                rusqlite::params![account, message_id, row_id, in_reply_to, thread],
+                rethreaded_from_sql,
+            )
+            .context("reading a message's copies leaving their thread")?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .context("reading a message's copies leaving their thread")?;
+        rethreaded.extend(moved);
         tx.prepare_cached(MOVE_COPIES_SQL)?
             .execute(rusqlite::params![
                 account,
@@ -1251,30 +1298,42 @@ fn gather_into_thread(
     }
     let mut parents = vec![message_id.to_string()];
     while let Some(parent) = parents.pop() {
-        let replies: Vec<(i64, String)> = {
+        let replies: Vec<Rethreaded> = {
             let mut stmt = tx
                 .prepare_cached(
-                    "SELECT id, message_id FROM messages
+                    "SELECT id, message_id, mailbox, thread_id FROM messages
                      WHERE account = ?1 AND in_reply_to = ?2 AND thread_id IS NOT ?3",
                 )
                 .context("preparing the stored replies lookup")?;
             let rows = stmt
-                .query_map((account, parent.as_str(), thread), |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })
+                .query_map((account, parent.as_str(), thread), rethreaded_from_sql)
                 .context("reading the stored replies to a message")?
                 .collect::<rusqlite::Result<_>>()
                 .context("reading the stored replies to a message")?;
             rows
         };
-        for (reply, reply_mid) in replies {
+        for reply in replies {
             tx.prepare_cached("UPDATE messages SET thread_id = ?2 WHERE id = ?1")?
-                .execute(rusqlite::params![reply, thread])
+                .execute(rusqlite::params![reply.id, thread])
                 .context("moving a stored reply into its parent's thread")?;
-            parents.push(reply_mid);
+            parents.push(reply.message_id.clone());
+            rethreaded.push(reply);
         }
     }
     Ok(())
+}
+
+/// A row of `SELECT id, message_id, mailbox, thread_id`, about to leave its
+/// conversation.
+fn rethreaded_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<Rethreaded> {
+    let message_id: String = row.get(1)?;
+    let thread: Option<String> = row.get(3)?;
+    Ok(Rethreaded {
+        id: row.get(0)?,
+        from: thread.unwrap_or_else(|| message_id.clone()),
+        message_id,
+        mailbox: row.get(2)?,
+    })
 }
 
 /// How many other rows of the account carry the Message-ID, and whether one
@@ -1287,6 +1346,12 @@ const COPIES_SQL: &str = "SELECT COUNT(*), COALESCE(MAX(
 /// Moves the Message-ID's other copies in the account into thread `?5`
 /// ([`gather_into_thread`]).
 const MOVE_COPIES_SQL: &str = "UPDATE messages SET thread_id = ?5
+             WHERE +account = ?1 AND message_id = ?2 AND id <> ?3
+               AND thread_id IS NOT ?5
+               AND (in_reply_to IS NULL OR ?4 IS NULL OR in_reply_to = ?4)";
+
+/// The rows [`MOVE_COPIES_SQL`] moves, as [`rethreaded_from_sql`] reads them.
+const MOVED_COPIES_SQL: &str = "SELECT id, message_id, mailbox, thread_id FROM messages
              WHERE +account = ?1 AND message_id = ?2 AND id <> ?3
                AND thread_id IS NOT ?5
                AND (in_reply_to IS NULL OR ?4 IS NULL OR in_reply_to = ?4)";
@@ -3717,6 +3782,8 @@ pub struct PrunedRow {
     pub row: ChangedRow,
     /// Its `ord`, `[date_sort, id]`, before the delete.
     pub ord: [i64; 2],
+    /// Its conversation key before the delete (D3h).
+    pub thread: String,
 }
 
 /// [`prune_vanished`], answering the rows it deleted.
@@ -3739,14 +3806,15 @@ where
             mailbox,
             (*uid).into(),
         ) {
-            Ok(Some((row, date_sort))) => {
-                let (date, id) = crate::store::window::key_of(date_sort, row.id);
+            Ok(Some(deleted)) => {
+                let (date, id) = crate::store::window::key_of(deleted.date_sort, deleted.row.id);
                 pruned.push(PrunedRow {
                     row: ChangedRow {
-                        id: row.id,
-                        message_id: row.message_id,
+                        id: deleted.row.id,
+                        message_id: deleted.row.message_id,
                     },
                     ord: [date, id],
+                    thread: deleted.thread,
                 });
             }
             Ok(None) => {}

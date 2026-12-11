@@ -321,6 +321,54 @@ pub enum ListPatchOp {
     Unknown,
 }
 
+/// The payload of a `conversation.patch` event: the conversations one change
+/// altered in one mailbox, as `message.list_conversations` lists them, after
+/// the store committed the change.
+///
+/// A client that holds the conversation list of `mailbox` applies `ops` in
+/// order and ends with the list a fresh `message.list_conversations` answers:
+/// the same rows in the same order. One that holds none ignores it. The ops
+/// past [`LIST_PATCH_MAX_OPS`] or [`LIST_PATCH_MAX_BYTES`] are one
+/// [`ConversationPatchOp::Reset`], as a [`ListPatch`]'s are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ConversationPatch {
+    /// The account the conversations belong to.
+    pub account: String,
+    /// The mailbox id, as `message.list_conversations` takes it.
+    pub mailbox: String,
+    /// What changed, in order.
+    #[serde(default)]
+    pub ops: Vec<ConversationPatchOp>,
+}
+
+/// One change of a [`ConversationPatch`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum ConversationPatchOp {
+    /// The conversations keyed `thread_id` as the mailbox lists them now,
+    /// whole: the client drops every row it holds with that `thread_id` and
+    /// places each of `rows` by its `ord` among the rows it holds. Nearly
+    /// always one row; more when copies of one message without a thread, or
+    /// such a copy and a thread named after it, share the key.
+    Set {
+        thread_id: String,
+        rows: Vec<ConversationRow>,
+    },
+    /// The mailbox no longer lists the conversation `thread_id`; a client
+    /// not holding it does nothing.
+    Remove { thread_id: String },
+    /// More changed than a patch carries: the client reads the mailbox's
+    /// conversations again.
+    Reset,
+    /// An op this build does not know, from a later daemon: the client
+    /// applies it as [`ConversationPatchOp::Reset`]. The daemon never sends
+    /// it.
+    #[serde(other)]
+    Unknown,
+}
+
 /// The end of a mailbox a `message.list_window` anchor names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -576,6 +624,13 @@ pub struct ConversationRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub note: Option<crate::note::NoteState>,
+    /// The row's place in the listing, `[date_sort, id]` of the newest
+    /// member's stamp across every mailbox and of `latest`, the order the
+    /// listing sorts by, descending: what a `conversation.patch` upsert is
+    /// placed by. Absent from a daemon older than the conversation patch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ord: Option<[i64; 2]>,
     /// The members' `From:` headers verbatim, one per address compared
     /// case-insensitively, newest first, at most five.
     #[serde(default)]

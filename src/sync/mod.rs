@@ -241,6 +241,10 @@ pub enum ListedChange {
         /// The row's place before the delete.
         ord: [i64; 2],
     },
+    /// A row the pass's ingest of another message moved into that
+    /// message's thread: a stored reply to it, or another copy of it. Its
+    /// flat row is unchanged; its conversation is not (D3h).
+    Rethreaded,
 }
 
 /// One listed row a pass changed, recorded once the change committed.
@@ -254,6 +258,10 @@ pub struct Listed {
     pub mailbox: String,
     /// What the pass did to it.
     pub change: ListedChange,
+    /// The conversation key (`thread_id`, else `Message-ID`) the row had
+    /// before the pass, when the change can take it out of that conversation
+    /// and the pass read it: a removed and a rethreaded row's (D3h).
+    pub thread: Option<String>,
 }
 
 impl ObservationSink {

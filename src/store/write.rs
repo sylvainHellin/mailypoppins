@@ -161,34 +161,50 @@ pub fn delete_by_uid(
     mailbox: &str,
     uid: i64,
 ) -> Result<Option<MutatedRow>> {
-    Ok(delete_by_uid_dated(store, blobs, account, mailbox, uid)?.map(|(row, _)| row))
+    Ok(delete_by_uid_dated(store, blobs, account, mailbox, uid)?.map(|deleted| deleted.row))
 }
 
-/// [`delete_by_uid`], also answering the row's `date_sort`, which the
-/// `list.patch` `remove` of a pruned row carries in its `ord`. Read by the
-/// lookup the delete makes anyway.
+/// A row [`delete_by_uid_dated`] deleted, with what its patches name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatedDelete {
+    /// The row, as it was.
+    pub row: MutatedRow,
+    /// Its `date_sort`, which the `list.patch` `remove` carries in its `ord`.
+    pub date_sort: Option<i64>,
+    /// Its conversation key (`thread_id`, else `Message-ID`), the
+    /// conversation the `conversation.patch` reads again (D3h).
+    pub thread: String,
+}
+
+/// [`delete_by_uid`], also answering the row's `date_sort` and conversation
+/// key, read by the lookup the delete makes anyway.
 pub fn delete_by_uid_dated(
     store: &Store,
     blobs: &BlobStore,
     account: &str,
     mailbox: &str,
     uid: i64,
-) -> Result<Option<(MutatedRow, Option<i64>)>> {
-    let found: Option<(i64, Option<i64>)> = store
+) -> Result<Option<DatedDelete>> {
+    let found: Option<(i64, Option<i64>, String)> = store
         .conn()
         .prepare_cached(
-            "SELECT id, date_sort FROM messages WHERE account = ?1 AND mailbox = ?2 AND uid = ?3",
+            "SELECT id, date_sort, COALESCE(thread_id, message_id) FROM messages \
+             WHERE account = ?1 AND mailbox = ?2 AND uid = ?3",
         )
         .context("preparing the lookup of a message row by uid")?
         .query_row(rusqlite::params![account, mailbox, uid], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .optional()
         .context("looking up a message row by uid")?;
-    let Some((id, date_sort)) = found else {
+    let Some((id, date_sort, thread)) = found else {
         return Ok(None);
     };
-    Ok(delete_row(store, blobs, id)?.map(|row| (row, date_sort)))
+    Ok(delete_row(store, blobs, id)?.map(|row| DatedDelete {
+        row,
+        date_sort,
+        thread,
+    }))
 }
 
 /// Set (or clear) `\Seen` on a row, leaving the history bits alone. Returns
