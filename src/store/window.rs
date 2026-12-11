@@ -191,6 +191,172 @@ pub fn list_window(
     })
 }
 
+/// The fields of one row a list filter tests, borrowed from the walk, each
+/// `NULL` read as empty as the wire row spells it.
+#[derive(Clone, Copy, Debug)]
+pub struct FilterRow<'a> {
+    pub id: i64,
+    pub message_id: &'a str,
+    pub subject: &'a str,
+    pub from: &'a str,
+    pub to: &'a str,
+    /// The `Date:` header as stored.
+    pub date_display: &'a str,
+    /// The IMAP flag string as stored.
+    pub flags: &'a str,
+}
+
+impl FilterRow<'_> {
+    /// The flags, parsed as [`super::read::MessageRow::flags`] parses them.
+    pub fn flags(&self) -> crate::types::MessageFlags {
+        crate::types::MessageFlags::parse(self.flags)
+    }
+}
+
+/// A window of the rows a filter keeps.
+#[derive(Debug)]
+pub struct Filtered {
+    /// The window, every place in it (`position`, `anchor_index`, `total`
+    /// and so the edges) counted in the filtered order.
+    pub window: Window,
+    /// How many rows the mailbox holds, kept or not.
+    pub mailbox_total: usize,
+}
+
+/// [`list_window`] over the rows of `account`/`mailbox` that `keep` keeps, in
+/// one snapshot.
+///
+/// The filter is a predicate in Rust, so the read walks the whole mailbox on
+/// `messages_list` once, handing `keep` each row's fields, and then reads the
+/// window's own rows (at most `before + after`) by id. Anchors resolve to a
+/// gap as [`list_window`]'s do, a row the filter drops anchoring at its
+/// place, except a position, which counts kept rows.
+pub fn filtered_window(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+    anchor: Anchor,
+    before: usize,
+    after: usize,
+    keep: &mut dyn FnMut(&FilterRow<'_>) -> bool,
+) -> Result<Filtered> {
+    let snapshot = store.cached_transaction()?;
+    let mut kept = Vec::new();
+    let mailbox_total = walk(store, account, mailbox, &mut |key, row| {
+        if keep(row) {
+            kept.push(key);
+        }
+    })?;
+    let read = Read {
+        store,
+        account,
+        mailbox,
+    };
+    let gap = match anchor {
+        Anchor::Start => TOP,
+        Anchor::End => BOTTOM,
+        Anchor::Gap(gap) => gap,
+        Anchor::Row { id, fallback } => match read.key_of_id(id)? {
+            Some(key) => key,
+            None => fallback.unwrap_or(TOP),
+        },
+        Anchor::Position(p) => usize::try_from(p)
+            .ok()
+            .and_then(|p| kept.get(p).copied())
+            .unwrap_or(BOTTOM),
+        Anchor::Date(stamp) => (stamp, i64::MAX),
+    };
+    let gap = gap.max(BOTTOM);
+    // `kept` runs down the order, so the keys above the gap lead it.
+    let above = kept.partition_point(|key| *key > gap);
+    let first = above.saturating_sub(before);
+    let end = above.saturating_add(after).min(kept.len());
+    let mut stmt = store.conn().prepare_cached(&row_of_id_sql())?;
+    let rows = kept[first..end]
+        .iter()
+        .map(|&(_, id)| {
+            stmt.query_row([id], |row| Ok((row_from_sql(row)?, row.get(16)?)))
+                .with_context(|| format!("reading the filtered row {id}"))
+        })
+        .collect::<Result<Vec<DatedRow>>>()?;
+    drop(stmt);
+    drop(snapshot);
+    Ok(Filtered {
+        window: Window {
+            rows,
+            anchor_index: above - first,
+            total: kept.len(),
+            position: first,
+            gap,
+        },
+        mailbox_total,
+    })
+}
+
+/// The ids of the rows of `account`/`mailbox` that `keep` keeps, in listing
+/// order, with how many rows the mailbox holds, in one snapshot: one walk on
+/// `messages_list`.
+pub fn filtered_ids(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+    keep: &mut dyn FnMut(&FilterRow<'_>) -> bool,
+) -> Result<(Vec<i64>, usize)> {
+    let snapshot = store.cached_transaction()?;
+    let mut ids = Vec::new();
+    let total = walk(store, account, mailbox, &mut |(_, id), row| {
+        if keep(row) {
+            ids.push(id);
+        }
+    })?;
+    drop(snapshot);
+    Ok((ids, total))
+}
+
+/// Hand `visit` every row of `account`/`mailbox` in listing order, with its
+/// key, and answer how many there were. The caller holds the snapshot.
+fn walk(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+    visit: &mut dyn FnMut(ListKey, &FilterRow<'_>),
+) -> Result<usize> {
+    fn text<'r>(row: &'r rusqlite::Row<'_>, index: usize) -> rusqlite::Result<&'r str> {
+        Ok(row.get_ref(index)?.as_str_or_null()?.unwrap_or_default())
+    }
+    let mut stmt = store.conn().prepare_cached(WALK_SQL)?;
+    let mut rows = stmt.query((account, mailbox))?;
+    let mut count = 0;
+    while let Some(row) = rows.next().context("walking a mailbox for a filter")? {
+        let id: i64 = row.get(0)?;
+        let key = key_of(row.get(1)?, id);
+        let filter_row = FilterRow {
+            id,
+            message_id: text(row, 2)?,
+            subject: text(row, 3)?,
+            from: text(row, 4)?,
+            to: text(row, 5)?,
+            date_display: text(row, 6)?,
+            flags: text(row, 7)?,
+        };
+        visit(key, &filter_row);
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// Every row of mailbox `?2` of account `?1`, in listing order, with the
+/// fields a filter tests.
+const WALK_SQL: &str =
+    "SELECT id, date_sort, message_id, subject, from_, to_, date_display, flags \
+     FROM messages WHERE account = ?1 AND mailbox = ?2 \
+     ORDER BY date_sort DESC, id DESC";
+
+/// The listed row `?1`, as a window reads it.
+fn row_of_id_sql() -> String {
+    format!("{} WHERE messages.id = ?1", listing_select())
+}
+
 /// The listed row `id`, as a window reads it, with whether its mailbox holds
 /// another row under the same `Message-ID` (PERSO-244), or `None` when the
 /// store holds no row `id`.
@@ -436,6 +602,7 @@ fn statements() -> Vec<(&'static str, String, usize)> {
         ("undated count", UNDATED_ABOVE_COUNT_SQL.to_string(), 3),
         ("key of id", KEY_OF_ID_SQL.to_string(), 3),
         ("key at", KEY_AT_SQL.to_string(), 3),
+        ("filter walk", WALK_SQL.to_string(), 2),
     ]
 }
 
@@ -888,6 +1055,230 @@ mod tests {
                 "{name} must not sort in a temp B-tree, got:\n{plan}"
             );
         }
+    }
+
+    /// The rows of `inbox` a test filter keeps: every row whose id is not a
+    /// multiple of three, so kept and dropped rows interleave across ties,
+    /// the `0` stamps and the undated rows.
+    fn kept(row: &FilterRow<'_>) -> bool {
+        row.id % 3 != 0
+    }
+
+    fn filtered_full(fx: &Fixture) -> Vec<ListKey> {
+        full(fx, "inbox")
+            .into_iter()
+            .filter(|key| key.1 % 3 != 0)
+            .collect()
+    }
+
+    fn filtered(fx: &Fixture, anchor: Anchor, before: usize, after: usize) -> Filtered {
+        filtered_window(
+            &fx.store, "alice", "inbox", anchor, before, after, &mut kept,
+        )
+        .unwrap()
+    }
+
+    /// A filtered window's claims agree with the filtered full listing:
+    /// its rows are that listing's run at `position`, `total` its length, and
+    /// the mailbox's own total rides beside it.
+    fn assert_filtered_consistent(fx: &Fixture, got: &Filtered) {
+        let full = filtered_full(fx);
+        let window = &got.window;
+        assert_eq!(
+            got.mailbox_total,
+            super::super::read::list_mailbox_dated(&fx.store, "alice", "inbox", None)
+                .unwrap()
+                .0
+                .len()
+        );
+        assert_eq!(window.total, full.len());
+        let end = window.position + window.rows.len();
+        assert!(end <= full.len(), "window past the end: {window:?}");
+        assert_eq!(keys(window), full[window.position..end].to_vec());
+        assert_eq!(window.at_end(), end == full.len());
+        let above = full.iter().filter(|key| **key > window.gap).count();
+        assert_eq!(window.position + window.anchor_index, above);
+    }
+
+    /// Walking a filtered window's cursors from either edge lists exactly the
+    /// filtered listing, in order and reversed.
+    #[test]
+    fn window_filter_cursor_walks_list_the_filtered_listing() {
+        let fx = fixture();
+        mixed(&fx);
+        let want = filtered_full(&fx);
+        assert!(want.len() > 3 && want.len() < full(&fx, "inbox").len());
+
+        let mut walked = Vec::new();
+        let mut got = filtered(&fx, Anchor::Start, 0, 2);
+        loop {
+            assert_filtered_consistent(&fx, &got);
+            walked.extend(keys(&got.window));
+            if got.window.at_end() {
+                break;
+            }
+            got = filtered(&fx, Anchor::Gap(got.window.after_gap()), 0, 2);
+        }
+        assert_eq!(walked, want);
+
+        let mut walked = Vec::new();
+        let mut got = filtered(&fx, Anchor::End, 2, 0);
+        loop {
+            assert_filtered_consistent(&fx, &got);
+            walked.splice(0..0, keys(&got.window));
+            if got.window.at_start() {
+                break;
+            }
+            got = filtered(&fx, Anchor::Gap(got.window.before_gap()), 2, 0);
+        }
+        assert_eq!(walked, want);
+    }
+
+    /// Every anchor form places a filtered window in the filtered order: a
+    /// position counts kept rows, and a row the filter drops anchors at the
+    /// place it holds.
+    #[test]
+    fn window_filter_anchors_place_the_window_in_the_filtered_order() {
+        let fx = fixture();
+        mixed(&fx);
+        let all = full(&fx, "inbox");
+        let want = filtered_full(&fx);
+        let dropped = *all.iter().find(|key| key.1 % 3 == 0).unwrap();
+        let anchors = [
+            Anchor::Start,
+            Anchor::End,
+            Anchor::Position(0),
+            Anchor::Position(2),
+            Anchor::Position(want.len() as u64),
+            Anchor::Position(u64::MAX),
+            Anchor::Date(500),
+            Anchor::Date(-1),
+            Anchor::Row {
+                id: want[1].1,
+                fallback: None,
+            },
+            Anchor::Row {
+                id: dropped.1,
+                fallback: None,
+            },
+            Anchor::Row {
+                id: 999_999,
+                fallback: Some(want[2]),
+            },
+            Anchor::Gap(TOP),
+            Anchor::Gap(BOTTOM),
+            Anchor::Gap((i64::MIN, i64::MIN)),
+        ];
+        for anchor in anchors {
+            for (before, after) in [(0, 0), (1, 1), (3, 0), (0, 3), (50, 50)] {
+                let got = filtered(&fx, anchor, before, after);
+                assert_filtered_consistent(&fx, &got);
+                assert!(got.window.rows.len() <= before + after, "{anchor:?}");
+            }
+        }
+
+        let got = filtered(&fx, Anchor::Position(2), 0, 1);
+        assert_eq!(keys(&got.window), vec![want[2]]);
+        assert_eq!(got.window.position, 2);
+
+        let got = filtered(
+            &fx,
+            Anchor::Row {
+                id: want[1].1,
+                fallback: None,
+            },
+            1,
+            1,
+        );
+        assert_eq!(keys(&got.window), vec![want[0], want[1]]);
+        assert_eq!(got.window.anchor_index, 1);
+
+        let got = filtered(
+            &fx,
+            Anchor::Row {
+                id: dropped.1,
+                fallback: None,
+            },
+            0,
+            1,
+        );
+        assert_eq!(
+            got.window.gap, dropped,
+            "a dropped row anchors at its place"
+        );
+    }
+
+    /// The filtered ids are the filtered listing's, in order, with the
+    /// mailbox's own total; a filter that keeps nothing lists nothing, and
+    /// one that keeps everything lists the mailbox.
+    #[test]
+    fn window_filter_ids_are_the_filtered_listing_in_order() {
+        let fx = fixture();
+        mixed(&fx);
+        let all = full(&fx, "inbox");
+        let (ids, total) = filtered_ids(&fx.store, "alice", "inbox", &mut kept).unwrap();
+        let want: Vec<i64> = filtered_full(&fx).iter().map(|key| key.1).collect();
+        assert_eq!((ids, total), (want, all.len()));
+
+        let (ids, total) = filtered_ids(&fx.store, "alice", "inbox", &mut |_| false).unwrap();
+        assert_eq!((ids.len(), total), (0, all.len()));
+        let (ids, _) = filtered_ids(&fx.store, "alice", "inbox", &mut |_| true).unwrap();
+        assert_eq!(ids, all.iter().map(|key| key.1).collect::<Vec<_>>());
+
+        let got = filtered_window(
+            &fx.store,
+            "alice",
+            "inbox",
+            Anchor::Start,
+            5,
+            5,
+            &mut |_| false,
+        )
+        .unwrap();
+        assert!(got.window.rows.is_empty());
+        assert_eq!((got.window.total, got.mailbox_total), (0, all.len()));
+        assert!(got.window.at_start() && got.window.at_end());
+    }
+
+    /// The walk a filter reads hands the predicate each row's own fields,
+    /// `NULL` read as empty.
+    #[test]
+    fn window_filter_walk_hands_each_row_its_fields() {
+        let fx = fixture();
+        let id = add(&fx, "inbox", 1, Some(10));
+        fx.store
+            .conn()
+            .execute(
+                "UPDATE messages SET flags = '\\Flagged \\Seen', to_ = NULL WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        let mut seen = Vec::new();
+        filtered_ids(&fx.store, "alice", "inbox", &mut |row| {
+            seen.push((
+                row.id,
+                row.subject.to_string(),
+                row.from.to_string(),
+                row.to.to_string(),
+                row.date_display.to_string(),
+                row.flags().flagged,
+                row.message_id.to_string(),
+            ));
+            true
+        })
+        .unwrap();
+        assert_eq!(
+            seen,
+            vec![(
+                id,
+                "m1".to_string(),
+                "Ada <ada@example.com>".to_string(),
+                String::new(),
+                "Mon, 01 Jan 2024 09:00:00 +0000".to_string(),
+                true,
+                "<inbox-1@example.com>".to_string(),
+            )]
+        );
     }
 
     /// A row read by id is the row a window reads, `date_sort` with it, and

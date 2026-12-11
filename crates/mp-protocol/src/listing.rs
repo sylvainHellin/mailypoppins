@@ -1743,10 +1743,9 @@ mod tests {
         assert_eq!(window.filtered_total, Some(2));
         assert_eq!(serde_json::to_value(&window).unwrap(), response["result"]);
 
-        let plain: serde_json::Value = serde_json::from_str(include_str!(
-            "../fixtures/message.list_window.request.json"
-        ))
-        .unwrap();
+        let plain: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/message.list_window.request.json"))
+                .unwrap();
         let params: MessageListWindowParams =
             serde_json::from_value(plain["params"].clone()).unwrap();
         assert_eq!(params.filter, None);
@@ -1769,10 +1768,9 @@ mod tests {
     /// shapes and serialise back to the same JSON.
     #[test]
     fn window_filter_ids_fixtures_round_trip() {
-        let request: serde_json::Value = serde_json::from_str(include_str!(
-            "../fixtures/message.window_ids.request.json"
-        ))
-        .unwrap();
+        let request: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/message.window_ids.request.json"))
+                .unwrap();
         assert_eq!(request["method"], METHOD_MESSAGE_WINDOW_IDS);
         let params: MessageWindowIdsParams =
             serde_json::from_value(request["params"].clone()).expect("the params decode");
@@ -1786,10 +1784,9 @@ mod tests {
         );
         assert_eq!(serde_json::to_value(&params).unwrap(), request["params"]);
 
-        let response: serde_json::Value = serde_json::from_str(include_str!(
-            "../fixtures/message.window_ids.response.json"
-        ))
-        .unwrap();
+        let response: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/message.window_ids.response.json"))
+                .unwrap();
         let ids: MessageWindowIds =
             serde_json::from_value(response["result"].clone()).expect("the result decodes");
         assert_eq!(ids.ids, vec![3141, 3140, 2718]);
