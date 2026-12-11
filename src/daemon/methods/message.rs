@@ -5675,6 +5675,73 @@ Content-Disposition: inline; filename=\"logo.png\"\r\n\
             assert_eq!(read, 2, "the rebuild reads the raw and the new image");
         }
 
+        /// A `multipart/related` message under `id` whose markup shows two
+        /// images by `cid:`, `logo@x` as [`PNG_B64`] and `mark@x` as
+        /// [`OTHER_PNG_B64`].
+        fn two_cid_raw(id: &str) -> Vec<u8> {
+            let part = |cid: &str, b64: &str| {
+                format!(
+                    "--B\r\n\
+Content-Type: image/png; name=\"{cid}.png\"\r\n\
+Content-ID: <{cid}@x>\r\n\
+Content-Transfer-Encoding: base64\r\n\
+Content-Disposition: inline; filename=\"{cid}.png\"\r\n\
+\r\n\
+{b64}\r\n"
+                )
+            };
+            format!(
+                "From: Alice <alice@example.com>\r\n\
+Subject: Logos\r\n\
+Message-ID: <{id}@example.com>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/related; boundary=\"B\"\r\n\
+\r\n\
+--B\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<p>The logos of {id}.</p><p><img src=\"cid:logo@x\"><img src=\"cid:mark@x\"></p>\r\n\
+{}{}--B--\r\n",
+                part("logo", PNG_B64),
+                part("mark", OTHER_PNG_B64)
+            )
+            .into_bytes()
+        }
+
+        /// A rendition built while one of its inline images could not be
+        /// read is not kept: once the file is back, as a repair writes it
+        /// under the same hash, the next request embeds that image too.
+        #[test]
+        fn a_rendition_missing_an_unreadable_image_is_built_again() {
+            let fx = stored_raw(&two_cid_raw("unreadable-image"));
+            let store = Store::open_account("tum").expect("the store");
+            let hash: String = store
+                .conn()
+                .query_row(
+                    "SELECT hash FROM message_blobs
+                     WHERE message_row = ?1 AND content_id = 'mark@x'",
+                    [fx.row_id],
+                    |row| row.get(0),
+                )
+                .expect("the second image's hash");
+            let blobs = BlobStore::new(crate::config::blobs_dir("tum"));
+            let file = blobs.path_for(&crate::store::blobs::BlobHash::parse(&hash).unwrap());
+            let aside = file.with_extension("aside");
+            std::fs::rename(&file, &aside).expect("moves the image file aside");
+
+            let (gone, _) = html_of(&fx.accounts, "tum", fx.row_id);
+            let gone = gone.expect("the rendition without the second image");
+            assert!(gone.contains(PNG_B64), "{gone}");
+            assert!(!gone.contains(OTHER_PNG_B64), "{gone}");
+
+            std::fs::rename(&aside, &file).expect("puts the image file back");
+            let (back, read) = html_of(&fx.accounts, "tum", fx.row_id);
+            let back = back.expect("the rendition once the file is back");
+            assert!(back.contains(PNG_B64), "{back}");
+            assert!(back.contains(OTHER_PNG_B64), "{back}");
+            assert!(read > 0, "the rendition is built again");
+        }
+
         /// A rendition served from the cache carries the policy of the request
         /// that asked for it: asked with remote images off and then on, the
         /// second request reads no blob, and only its CSP tag differs.
