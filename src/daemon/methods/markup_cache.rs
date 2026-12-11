@@ -19,7 +19,8 @@
 //! ones it was made from: a row deleted and its id given to another message,
 //! another account's row under the same id, or a store replaced by an account
 //! reload all name other hashes and miss. A body fetch (PERSO-205) writes the
-//! `body` blob, which the markup does not come from.
+//! `body` blob, which the markup does not come from. A configuration reload
+//! that removes an account drops its entries ([`forget_account`]).
 //!
 //! The cache is bounded in bytes ([`BUDGET`]) and in entries ([`MOST`]); a
 //! markup larger than [`LARGEST`] is never kept, so one large message cannot
@@ -202,6 +203,19 @@ impl Cache {
         self.bytes += cost;
     }
 
+    /// Drop every entry of `account`.
+    fn forget_account(&mut self, account: &str) {
+        let theirs: Vec<usize> = self
+            .index
+            .iter()
+            .filter(|(key, _)| key.account == account)
+            .map(|(_, &at)| at)
+            .collect();
+        for at in theirs {
+            self.remove(at);
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         self.bytes
@@ -269,6 +283,46 @@ pub(super) fn markup_of_row(
     let raw = read::blob_hash_of_kind(store, row, "raw");
     let markup = markup(account, blobs, row, html.as_deref(), raw.as_deref());
     (markup, html, raw)
+}
+
+/// Drop every entry of `account`, which a configuration reload removed.
+///
+/// An entry of a removed account would never be hit again, since a store made
+/// for an account added back under the name names other hashes, but it would
+/// hold its bytes until newer entries pushed it out.
+pub(crate) fn forget_account(account: &str) {
+    CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .forget_account(account);
+}
+
+/// Keep `markup` for `row` of `account`, as a read of blobs named `raw`
+/// would.
+#[cfg(test)]
+pub(crate) fn keep(account: &str, row: i64, raw: &str, markup: &str) {
+    let key = Key {
+        account: account.to_string(),
+        row,
+        html: None,
+        raw: Some(raw.to_string()),
+    };
+    CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .put(key, Some(markup.to_string()));
+}
+
+/// The entries kept for `account`.
+#[cfg(test)]
+pub(crate) fn entries_of(account: &str) -> usize {
+    CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .index
+        .keys()
+        .filter(|key| key.account == account)
+        .count()
 }
 
 #[cfg(test)]
@@ -370,6 +424,26 @@ mod tests {
         cache.put(key(1, "a"), markup_of(20));
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.bytes(), Cache::cost(&key(1, "a"), &markup_of(20)));
+    }
+
+    /// Forgetting an account drops its entries and their bytes, and leaves
+    /// every other account's.
+    #[test]
+    fn forgetting_an_account_drops_its_entries_only() {
+        let mut cache = Cache::new(1 << 20, 1 << 19, 100);
+        let mut other = key(1, "a");
+        other.account = "lmu".to_string();
+        cache.put(key(1, "a"), markup_of(10));
+        cache.put(other.clone(), markup_of(10));
+        cache.put(key(2, "b"), markup_of(10));
+        cache.forget_account("tum");
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), Cache::cost(&other, &markup_of(10)));
+        assert!(cache.get(&key(1, "a")).is_none());
+        assert!(cache.get(&key(2, "b")).is_none());
+        assert!(cache.get(&other).is_some());
+        cache.put(key(3, "c"), markup_of(10));
+        assert_eq!(cache.len(), 2, "the slots freed are used again");
     }
 
     /// Over a long run of puts and gets on more keys than the cache holds,

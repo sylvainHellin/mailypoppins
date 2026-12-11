@@ -636,6 +636,7 @@ pub async fn reconcile(
         copies.forget_account(account);
     }
     for account in &plan.removed {
+        super::methods::markup_cache::forget_account(account);
         stop_account(runtimes, account).await;
         canonical.publish(super::state::events::Event::Remove {
             resource: super::dispatch::ResourceId::new(format!("account:{account}")),
@@ -1422,7 +1423,8 @@ mod tests {
     }
 
     /// A swap drops the server copies of an account it removes or changes,
-    /// and keeps the ones of an account it leaves alone (PERSO-155).
+    /// and keeps the ones of an account it leaves alone (PERSO-155); the
+    /// markup kept of a removed account's messages goes too (D4).
     #[tokio::test]
     async fn a_swap_forgets_the_server_copies_of_a_removed_or_changed_account() {
         use super::super::server_copies::{tests::counting, Request, ServerCopies};
@@ -1466,6 +1468,7 @@ mod tests {
         };
         for account in ["zz-kept", "zz-changed", "zz-removed"] {
             copies.get(request(account)).await.expect("a copy");
+            super::super::methods::markup_cache::keep(account, 1, "a", "<p>kept</p>");
         }
         assert_eq!(copies.len(), 3);
 
@@ -1482,6 +1485,12 @@ mod tests {
         assert_eq!(plan.updated, vec!["zz-changed".to_string()]);
         assert_eq!(plan.removed, vec!["zz-removed".to_string()]);
         assert_eq!(copies.len(), 1);
+        // The markup of a removed account's messages goes with it; a changed
+        // account keeps its own, which names its blobs by their hashes.
+        let markup_of = super::super::methods::markup_cache::entries_of;
+        assert_eq!(markup_of("zz-removed"), 0, "the removed account's markup");
+        assert_eq!(markup_of("zz-kept"), 1);
+        assert_eq!(markup_of("zz-changed"), 1);
         copies.get(request("zz-kept")).await.expect("a copy");
         assert_eq!(
             calls.load(std::sync::atomic::Ordering::SeqCst),
