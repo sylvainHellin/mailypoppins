@@ -5637,6 +5637,44 @@ Content-Disposition: inline; filename=\"logo.png\"\r\n\
             assert!(!renamed.contains("data:image/png"), "{renamed}");
         }
 
+        /// [`PNG_B64`] with the last byte of its final checksum changed: the
+        /// same length and media type under another hash.
+        const OTHER_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggw==";
+
+        /// An image stored under a new hash with the same `Content-ID`,
+        /// file name and size makes the next request embed the new bytes
+        /// rather than answer the kept rendition.
+        #[test]
+        fn a_new_image_under_the_same_content_id_is_embedded() {
+            let fx = stored_raw(&cid_raw("rehashed"));
+            let (first, _) = html_of(&fx.accounts, "tum", fx.row_id);
+            let first = first.expect("the rendition");
+            assert!(first.contains(PNG_B64), "{first}");
+
+            use base64::Engine as _;
+            let other = base64::engine::general_purpose::STANDARD
+                .decode(OTHER_PNG_B64)
+                .expect("the other image");
+            let blobs = BlobStore::new(crate::config::blobs_dir("tum"));
+            let hash = blobs.write(&other).expect("writes the other image");
+            let store = Store::open_account("tum").expect("the store");
+            let changed = store
+                .conn()
+                .execute(
+                    "UPDATE message_blobs SET hash = ?2
+                     WHERE message_row = ?1 AND kind = 'attachment'",
+                    rusqlite::params![fx.row_id, hash.as_str()],
+                )
+                .expect("points the reference at the other image");
+            assert_eq!(changed, 1, "the one inline reference");
+
+            let (again, read) = html_of(&fx.accounts, "tum", fx.row_id);
+            let again = again.expect("the rendition");
+            assert!(again.contains(OTHER_PNG_B64), "{again}");
+            assert!(!again.contains(PNG_B64), "{again}");
+            assert_eq!(read, 2, "the rebuild reads the raw and the new image");
+        }
+
         /// A rendition served from the cache carries the policy of the request
         /// that asked for it: asked with remote images off and then on, the
         /// second request reads no blob, and only its CSP tag differs.
