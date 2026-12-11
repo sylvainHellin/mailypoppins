@@ -817,9 +817,13 @@ pub fn read_conversations(store: &Store, jobs: &[Job]) -> Result<Vec<Conversatio
     if reset_all {
         let mut mailboxes = mailbox_totals::mailboxes(store, account)?;
         for job in jobs {
-            for row in &job.rows {
-                if !mailboxes.contains(&row.mailbox) {
-                    mailboxes.push(row.mailbox.clone());
+            let reset = match &job.kind {
+                JobKind::Reset { mailboxes } => mailboxes.as_slice(),
+                _ => &[],
+            };
+            for mailbox in job.rows.iter().map(|row| &row.mailbox).chain(reset) {
+                if !mailboxes.contains(mailbox) {
+                    mailboxes.push(mailbox.clone());
                 }
             }
         }
@@ -1875,5 +1879,80 @@ mod tests {
         assert!(rethreads > 0, "a step re-threads stored rows");
         assert_eq!(resets, 0, "no step here is past the limits");
         assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    }
+
+    /// D3h after D3e's fix pass: a sync pass that names more than
+    /// [`LIST_PATCH_MAX_OPS`] rows of one mailbox drops them and resets that
+    /// mailbox's flat list. One of the dropped rows is a reply joining a
+    /// thread whose other members sit in two other mailboxes, so the
+    /// conversation patch cannot be read from the rows kept: every mailbox
+    /// gets a conversation `reset`, and none a `set` or a `remove`. The held
+    /// lists, read again where reset, end on a fresh listing.
+    #[test]
+    fn conversation_patch_a_pass_past_the_limit_resets_every_mailbox() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+        let notes = dir.path().join("notes.md");
+        ingest_listed(&store, &blobs, "inbox", 1, "t1r@x", None, 10);
+        ingest_listed(&store, &blobs, "Later", 1, "t1a@x", Some("t1r@x"), 11);
+        ingest_listed(&store, &blobs, "archive", 1, "t1b@x", Some("t1a@x"), 12);
+        ingest_listed(&store, &blobs, "archive", 2, "a0@x", None, 5);
+        let mut held = fresh_conversations(&store, &notes);
+
+        // The pass: the server's read flag on a conversation of one in the
+        // archive, kept, then more new Inbox rows than a patch carries, the
+        // first a reply into the thread, dropped.
+        let sink = crate::sync::ObservationSink::default();
+        let seen = crate::types::MessageFlags {
+            seen: true,
+            ..Default::default()
+        };
+        for row in crate::ingest::apply_flags(&store, "a", "archive", vec![(2, seen)]).changed {
+            sink.push_listed(crate::sync::Listed {
+                id: row.id,
+                message_id: row.message_id,
+                mailbox: "archive".to_string(),
+                change: crate::sync::ListedChange::Updated,
+                thread: None,
+            });
+        }
+        let past = LIST_PATCH_MAX_OPS as i64 + 1;
+        for uid in 2..=past + 1 {
+            let parent = (uid == 2).then_some("t1b@x");
+            let id = format!("bulk{uid}@x");
+            for listed in ingest_listed(&store, &blobs, "inbox", uid, &id, parent, 20) {
+                sink.push_listed(listed);
+            }
+        }
+        let changes = sink.take_listed();
+        assert_eq!(changes.resets, vec!["inbox".to_string()]);
+        assert!(changes.rows.iter().all(|row| row.mailbox == "archive"));
+
+        let jobs = listed_jobs(store.path().to_path_buf(), notes.clone(), "a", changes);
+        let patches = read_conversations(&store, &jobs).unwrap();
+        let mut reset: Vec<&str> = Vec::new();
+        for patch in &patches {
+            assert_eq!(
+                patch.ops,
+                vec![ConversationPatchOp::Reset],
+                "{}: only a reset",
+                patch.mailbox
+            );
+            reset.push(&patch.mailbox);
+        }
+        for mb in CONVERSATION_MAILBOXES {
+            assert!(reset.contains(&mb), "{mb} reset: {reset:?}");
+        }
+        let fresh = fresh_conversations(&store, &notes);
+        for mb in reset {
+            held.insert(mb.to_string(), fresh[mb].clone());
+        }
+        assert_eq!(held, fresh);
+        assert!(
+            fresh["Later"].iter().any(|row| row.count == 4),
+            "the dropped reply joined the thread: {:#?}",
+            fresh["Later"]
+        );
     }
 }

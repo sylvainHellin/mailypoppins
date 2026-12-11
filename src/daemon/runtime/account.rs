@@ -2686,6 +2686,7 @@ mod tests {
                     message_id: "<seven@x>".to_string(),
                     mailbox: "inbox".to_string(),
                     change: ListedChange::Inserted,
+                    thread: None,
                 });
                 held(ctx)
             })

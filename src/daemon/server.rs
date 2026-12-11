@@ -1575,6 +1575,7 @@ mod tests {
                 message_id: "<m1@x>".to_string(),
                 mailbox: "inbox".to_string(),
                 change: crate::sync::ListedChange::Inserted,
+                thread: None,
             }],
             resets: Vec::new(),
         };
