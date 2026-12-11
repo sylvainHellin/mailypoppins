@@ -15,8 +15,9 @@ import type { ConversationPatch, ConversationRow } from "@/protocol/generated";
  * conversation listing reaches its clients as a `conversation.patch`, drafts
  * and notes included. With it, a change elsewhere in the account that no
  * patch of the held conversation list follows is, by contract, no reason to
- * read the list again. This constant is the one place the webview spells it;
- * the desktop shell asks for it among the optional capabilities.
+ * read the list again. This constant is the one place the webview spells it.
+ * The desktop shell's handshake (`connector.rs`) does not ask for it yet
+ * (PERSO-408), so the webview still reads the list again.
  */
 export const CONVERSATION_PATCH_CAPABILITY = "conversation.patch.complete";
 

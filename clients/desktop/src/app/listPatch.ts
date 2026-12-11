@@ -14,8 +14,8 @@ import type { MessageListRow } from "@/protocol/types";
  * reaches its clients as a `list.patch` (the sync-patches unit D3e). With it,
  * an invalidate of a held flat list that no patch follows is, by contract,
  * no reason to read the list again. This constant is the one place the
- * webview spells it; the desktop shell asks for it among the optional
- * capabilities.
+ * webview spells it. The desktop shell's handshake (`connector.rs`) does not
+ * ask for it yet (PERSO-408), so the webview still reads the list again.
  */
 export const LIST_PATCH_CAPABILITY = "list.patch.complete";
 
