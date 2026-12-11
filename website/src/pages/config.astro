@@ -116,7 +116,7 @@ policy = "ignore"           # sync | status-only | ignore`} />
       <ul>
         <li><code>mailypoppins</code>: the default, used when the key is omitted; the Mac app's dark palette (aliases: <code>mailypoppins-dark</code>, <code>default</code>)</li>
         <li><code>mailypoppins-light</code>: the Mac app's light palette</li>
-        <li><code>catppuccin-mocha</code>: the TUI's original look (alias: <code>catppuccin</code>)</li>
+        <li><code>catppuccin-mocha</code>: the TUI's original colours (alias: <code>catppuccin</code>)</li>
         <li><code>catppuccin-latte</code>: its light variant (alias: <code>latte</code>)</li>
         <li><code>tokyo-night</code> (alias: <code>tokyonight</code>)</li>
         <li><code>terminal</code>: adapts to the terminal's own ANSI palette: the background shows through and colors follow your terminal theme (aliases: <code>transparent</code>, <code>ansi</code>)</li>
@@ -126,10 +126,19 @@ policy = "ignore"           # sync | status-only | ignore`} />
         with the default theme and logs a warning to the activity log.
       </p>
       <p>
-        Every theme except <code>terminal</code> paints its own background, so the TUI
-        draws a rounded frame around the whole screen in the theme's border colour to
-        mark where it ends and your terminal begins. <code>terminal</code> has no edge to
-        mark and uses the full window.
+        Every theme draws the same cards: each pane sits in a rounded frame on the theme's
+        background, and the focused pane has a frame in the theme's focus colour with its
+        title in a pill of that colour. <code>terminal</code> paints no background of its
+        own, so your terminal's shows through.
+      </p>
+      <p>
+        The TUI reads the colour depth from the environment when it starts. With
+        <code>COLORTERM</code> set to <code>truecolor</code> or <code>24bit</code> it draws
+        the theme's own colours. Otherwise it draws each colour as the nearest of the 256
+        terminal colours, and the frames take the colour of faint text so they stay visible. A non-empty
+        <code>NO_COLOR</code> (<a href="https://no-color.org">no-color.org</a>) turns colour off
+        whatever the theme: text keeps your terminal's colours, filled rows and pills are drawn
+        in reverse video, and the focused frame and unread marks in bold.
       </p>
       <ConfigExample code={`theme = "catppuccin-mocha"`} />
 
@@ -142,7 +151,7 @@ policy = "ignore"           # sync | status-only | ignore`} />
       </p>
       <ul>
         <li><code>nerd</code>: the default, used when the key is omitted; Nerd Font icons, which need a <a href="https://www.nerdfonts.com/">Nerd Font</a> in your terminal</li>
-        <li><code>plain</code>: for a terminal without a Nerd Font; each icon becomes a common Unicode symbol (the unread dot <code>●</code>, the flag <code>⚑</code>, the check boxes <code>☐</code> and <code>☑</code>), the rounded ends of the pills become one space of their fill, and the mailbox, account, view and recipient icons are left out, their labels standing alone</li>
+        <li><code>plain</code>: for a terminal without a Nerd Font; each icon becomes a common Unicode symbol (the unread dot <code>●</code>, the flag <code>⚑</code>, the check boxes <code>☐</code> and <code>☑</code>), the rounded ends of the pills become one space of their fill, and the mailbox, directory, account, view and recipient icons are left out, their labels standing alone</li>
       </ul>
       <p>
         Frame lines and box drawing are the same in both sets. An unknown name does
@@ -323,7 +332,7 @@ sync_interval_secs = 900    # Seconds without a sync before the daemon runs one 
         Without a profile, or with <code>--profile default</code>, nothing moves. The desktop
         app takes the same launch argument (<code>open -n -a mailypoppins --args --profile demo</code>)
         and names the profile in its window title and at the foot of its sidebar; the TUI names
-        it in its hint bar, so the demo cannot pass for your real mail.
+        it in a pill on its status line, so the demo cannot pass for your real mail.
       </p>
       <p>
         A profile name is 1 to 12 letters, digits, <code>-</code> or <code>_</code>. A profile

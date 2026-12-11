@@ -247,9 +247,14 @@ const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
       <h2 id="tui">TUI</h2>
       <p>
         Running <code>mp</code> with no arguments launches a full-screen terminal interface
-        built on <code>ratatui</code>: a mailbox sidebar, the message list, and the headers and body of the selected message.
+        built on <code>ratatui</code>: each pane is a card with a rounded frame, the mailboxes, the message list, and a reader with the headers above the body of the selected message.
         <code>mp -A &lt;account&gt;</code> opens it on that account.
-        The sidebar hides below 40 columns and the right panes below 80.
+        The top line holds the Mail, Contacts and Calendar pills and the account; the last line is the status line.
+      </p>
+      <p>
+        From 150 columns the mailboxes, the list and an 80-column reader stand side by side.
+        From 100 to 149 columns the mailboxes sit above the list, with the reader on the right.
+        Below 100 columns the list takes the whole width, and the reader or the mailboxes take it in turn when they have the focus.
       </p>
       <p>
         Like the CLI and the Mac app, the TUI is a client of the local daemon, which syncs every account and pushes new mail to it.
@@ -616,8 +621,8 @@ mp calendar reminder snooze AAMkADev2 --minutes 10 -A evoqs
 mp calendar reminder dismiss AAMkADev2 -A evoqs`}
       />
       <p>
-        In the TUI the hint bar counts the waiting reminders, a reminder that
-        fires shows on the status line, and <code>R</code> from any view lists
+        In the TUI a pill on the status line counts the waiting reminders, a
+        reminder that fires lands in the activity log, and <code>R</code> from any view lists
         them: <code>s</code> snoozes the one under the cursor for five minutes,
         <code>d</code> dismisses it and <code>Enter</code> opens its event in
         the Calendar view. In the desktop app a banner over the window lists
@@ -893,10 +898,14 @@ eval "$(mp completions bash)"`} lang="sh" theme={codeTheme} />
         help overlay (<kbd>?</kbd>) exactly.
       </p>
       <p>
-        The hint bar, the last line of the TUI, names the pane you are in and its most
-        used keys. It ends on the keys to the other two views
-        (<kbd>Space</kbd> <kbd>c</kbd>/<kbd>a</kbd> for Contacts and Calendar from Mail); on
-        a narrow terminal the pane's keys are cut first.
+        The status line, the last line of the TUI, starts with pills: the pane you are in,
+        the mailbox, the position in the list, the time of the last sync and the waiting
+        reminders. The pane's most used keys follow on the right, and the line ends on
+        <kbd>Space</kbd> Views, whose list names the keys to the three views
+        (<kbd>Space</kbd> <kbd>m</kbd>/<kbd>c</kbd>/<kbd>a</kbd>). On a short line the pills
+        that repeat what a card already shows give way first, then whole key hints, the least
+        used first. On a message that quotes another, the reader's hints include
+        <kbd>T</kbd>, which shows or folds the quoted lines.
       </p>
       <p>
         The copy keys (<kbd>y</kbd>, and <kbd>c</kbd> in Contacts) write to the system
