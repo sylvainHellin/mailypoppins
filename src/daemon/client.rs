@@ -426,12 +426,20 @@ fn shutting_down(error: &ClientError) -> bool {
 
 /// One connect plus `initialize`, under [`CONNECT_TIMEOUT`], with the
 /// `instance_id` the handshake reported.
+///
+/// A TUI also offers [`mp_tui::patch::OPTIONAL_CAPABILITIES`]: the promises
+/// that let it fold patch events into the list it holds instead of reading
+/// the list again, which a daemon that makes none of them leaves unnamed.
 async fn connect(
     socket: &Path,
     kind: ClientKind,
     required: &[&str],
 ) -> Result<(Connection, String), ClientError> {
-    let opened = Connection::open_requiring(
+    let optional = match kind {
+        ClientKind::Tui => mp_tui::patch::OPTIONAL_CAPABILITIES,
+        _ => &[],
+    };
+    let opened = Connection::open_with(
         socket,
         ClientInfo {
             kind,
@@ -442,6 +450,7 @@ async fn connect(
             config_dir: crate::config::config_dir(),
         },
         required,
+        optional,
         CONNECT_TIMEOUT,
     )
     .await;

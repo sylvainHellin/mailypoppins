@@ -138,6 +138,8 @@ impl App {
     /// The body both entries share; `resync` is what the module header calls
     /// the recovery rule.
     fn land_bootstrap(&mut self, bootstrap: &Bootstrap, resync: bool) {
+        // Which patches the daemon promised on this connection (T3).
+        self.patches.negotiate(&bootstrap.capabilities);
         // The only place a watermark is set (P5-U8). The instance and the
         // revision are the daemon's word about the state this snapshot
         // describes, so every event above it is comparable and everything at or

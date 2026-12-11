@@ -56,6 +56,8 @@ use mp_protocol::events::{
     KIND_SEND_HOLD_FIRED, KIND_SEND_HOLD_STARTED, KIND_SEND_HOLD_TICK, KIND_SIGNATURE_CHANGED,
     KIND_SIGNATURE_REMOVED, KIND_SYNC_COMPLETED,
 };
+use mp_protocol::events::{KIND_CONVERSATION_PATCH, KIND_LIST_PATCH};
+use mp_protocol::listing::{ConversationPatch, ListPatch};
 use mp_protocol::send::HoldStatus;
 use mp_protocol::state::Bootstrap;
 use mp_protocol::EventEnvelope;
@@ -532,7 +534,34 @@ impl App {
                 }
                 Applied::Ignored
             }
+            // The change itself, folded into the open list when the daemon
+            // promised every change of it arrives so (T3). Without that
+            // promise, or with a payload this build cannot read, the kind is
+            // ignored as it was before.
+            KIND_LIST_PATCH => match serde_json::from_value::<ListPatch>(event.payload.clone()) {
+                Ok(patch) if self.apply_list_patch(&patch) => Applied::Rows,
+                _ => Applied::Ignored,
+            },
+            KIND_CONVERSATION_PATCH => {
+                match serde_json::from_value::<ConversationPatch>(event.payload.clone()) {
+                    Ok(patch) if self.apply_conversation_patch(&patch) => Applied::Rows,
+                    _ => Applied::Ignored,
+                }
+            }
             _ => match MessageRowDelta::decode(event) {
+                // The patch of the same change already edited the list (T3);
+                // a search hit the removal names still goes.
+                Some(delta) if self.patch_covers_event(event, &delta) => {
+                    if let MessageRowDelta::Remove {
+                        account,
+                        mailbox,
+                        uid,
+                    } = &delta
+                    {
+                        super::bg::drop_removed_hit(self, account, mailbox, *uid);
+                    }
+                    Applied::Rows
+                }
                 Some(delta) => {
                     super::bg::apply_row_delta(self, &delta);
                     Applied::Rows
@@ -948,7 +977,9 @@ impl App {
             return Applied::Counts;
         }
         self.recount_all_mailboxes();
-        if self.conversation_mode() {
+        // A daemon that patches every change of the list leaves nothing to
+        // re-stream (T3).
+        if self.conversation_mode() && !self.open_list_patched() {
             self.request_restream();
             return Applied::Rows;
         }

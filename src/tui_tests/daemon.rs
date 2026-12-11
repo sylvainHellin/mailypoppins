@@ -145,6 +145,24 @@ impl TestDaemon {
         }
     }
 
+    /// A subscribed, bootstrapped event queue of this daemon, the revision its
+    /// bootstrap stood at, and the state it fans out from: the events a
+    /// connected client is sent, which a test hands to `App::apply_event` as
+    /// the session would once it has waited for the account's `list.patch`
+    /// publisher with [`crate::daemon::list_patch::flush`] (T3).
+    pub(super) fn events(
+        &self,
+    ) -> (
+        crate::daemon::state::EventQueue,
+        u64,
+        Arc<crate::daemon::state::CanonicalState>,
+    ) {
+        let conn = crate::daemon::state::ConnectionId(99);
+        let queue = self.state.canonical.subscribe(conn);
+        let (_, revision, _) = self.state.canonical.bootstrap(conn);
+        (queue, revision.get(), Arc::clone(&self.state.canonical))
+    }
+
     /// This daemon behind a [`Session`], for an `App` that reaches it through
     /// `app.session` and a [`QueryHandle`](crate::tui::session::QueryHandle).
     ///

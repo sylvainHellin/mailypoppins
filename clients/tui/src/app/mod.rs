@@ -331,6 +331,9 @@ pub struct App {
     /// The coalesced re-stream of a conversation list (#0142): at most one
     /// listing in flight and one owed, however many deltas arrive.
     pub restream: Restream,
+    /// The daemon's patch contract and the patches logged behind a read in
+    /// flight (T3, [`crate::patch`]).
+    pub patches: crate::patch::Patches,
 }
 
 impl Default for App {
@@ -535,6 +538,7 @@ impl App {
             events: super::events::EventState::default(),
             list_modes: crate::prefs::ListModes::default(),
             restream: Restream::default(),
+            patches: crate::patch::Patches::default(),
         }
     }
 
@@ -632,6 +636,7 @@ impl App {
             events: super::events::EventState::default(),
             list_modes: crate::prefs::ListModes::default(),
             restream: Restream::default(),
+            patches: crate::patch::Patches::default(),
         }
     }
 
@@ -2738,6 +2743,8 @@ impl App {
         self.restream.in_flight = self
             .mailbox_lists_conversations(idx)
             .then_some(self.mailbox_load_generation);
+        // A patch from now on is logged and replayed over this read (T3).
+        self.patches.read_started(self.mailbox_load_generation);
         self.push_action(Action::LoadMailbox {
             mailbox_idx: idx,
             generation: self.mailbox_load_generation,

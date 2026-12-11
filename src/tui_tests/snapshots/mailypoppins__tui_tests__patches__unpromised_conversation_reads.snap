@@ -1,0 +1,90 @@
+---
+source: src/tui_tests/patches.rs
+expression: threads
+---
+[
+    (
+        "message.set_read t1c@x {\"read\":true}",
+        0,
+        true,
+        [],
+    ),
+    (
+        "message.set_flag t1a@x {\"flagged\":true}",
+        0,
+        true,
+        [],
+    ),
+    (
+        "message.set_read t1r@x {\"read\":true}",
+        0,
+        true,
+        [],
+    ),
+    (
+        "message.set_read t1r@x {\"read\":true}",
+        0,
+        true,
+        [],
+    ),
+    (
+        "message.move t1c@x {\"destination\":\"later\"}",
+        2,
+        false,
+        [],
+    ),
+    (
+        "message.archive t1r@x {}",
+        2,
+        false,
+        [],
+    ),
+    (
+        "message.delete t1b@x {}",
+        1,
+        false,
+        [],
+    ),
+    (
+        "message.delete s0@x {}",
+        1,
+        false,
+        [],
+    ),
+    (
+        "message.move l0@x {\"destination\":\"inbox\"}",
+        2,
+        false,
+        [],
+    ),
+    (
+        "message.set_flag s1@x {\"flagged\":true}",
+        0,
+        true,
+        [],
+    ),
+    (
+        "message.move t1a@x {\"destination\":\"inbox\"}",
+        2,
+        false,
+        [],
+    ),
+    (
+        "sender.block  {\"address\":\"spam@x.com\"}",
+        2,
+        false,
+        [],
+    ),
+    (
+        "message.move t2s@x {\"destination\":\"inbox\"}",
+        2,
+        false,
+        [],
+    ),
+    (
+        "message.delete t2a@x {}",
+        1,
+        false,
+        [],
+    ),
+]

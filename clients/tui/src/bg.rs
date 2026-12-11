@@ -438,6 +438,8 @@ pub fn handle_bg_result(app: &mut App, result: BgResult) {
                 // Dropped or not, the conversation listing in flight is
                 // done, and one a delta owed meanwhile starts now (#0142).
                 app.restream_landed(generation);
+                // The patches logged behind it go over the list held now (T3).
+                app.patch_read_landed(generation);
                 return;
             }
             // The cursor's identity must be read from the OLD list: a
@@ -475,6 +477,8 @@ pub fn handle_bg_result(app: &mut App, result: BgResult) {
                 app.status_ticks = 0;
             }
             app.restream_landed(generation);
+            // The read may predate the patches that came while it ran (T3).
+            app.patch_read_landed(generation);
         }
 
         BgResult::ServerSearch { generation, result } => {
@@ -618,7 +622,12 @@ pub(super) fn land_sync(
             };
             let level = drained_sync_level(&text);
             app.set_status_level(text, level);
-            refresh_after_server_sync(app, account_index);
+            // A rollback put rows back that no patch names (T3).
+            let patched =
+                rolled_back == 0 && account_index == app.active_account && app.sync_patched();
+            if !patched {
+                refresh_after_server_sync(app, account_index);
+            }
         }
         Err(e) => {
             // Named, because a multi-account run turns an anonymous "Fetch
@@ -674,12 +683,18 @@ pub(super) fn apply_row_delta(app: &mut App, delta: &super::queries::MessageRowD
     }
     // A conversation list cannot fold a row delta (#0142): the row carries no
     // `thread_id`, and a delta about Sent moves a conversation listed in the
-    // inbox. Any delta of the account re-streams the list, coalesced.
-    if app.conversation_mode() {
+    // inbox. Any delta of the account re-streams the list, coalesced, unless
+    // the daemon patches every change of it (T3): then a delta of another
+    // mailbox only drops that mailbox's slot, below, and one of the open
+    // mailbox that reached here has a scope no patch covers.
+    let open = app.current_local_mailbox_key();
+    if app.conversation_mode()
+        && (!app.open_list_patched() || open.as_deref() == Some(delta.mailbox()))
+    {
         app.request_restream();
         return false;
     }
-    let Some(mailbox) = app.current_local_mailbox_key() else {
+    let Some(mailbox) = open else {
         return true;
     };
     if delta.mailbox() != mailbox {
@@ -711,7 +726,7 @@ pub(super) fn apply_row_delta(app: &mut App, delta: &super::queries::MessageRowD
 /// mailbox and uid (PERSO-286): the message left the mailbox the hit lists,
 /// as the overlay's own `a` drops a hit it archived. The search is the active
 /// account's, and only a local hit knows its uid.
-fn drop_removed_hit(app: &mut App, account: &str, mailbox: &str, uid: i64) {
+pub(super) fn drop_removed_hit(app: &mut App, account: &str, mailbox: &str, uid: i64) {
     if account != app.account_config.name {
         return;
     }

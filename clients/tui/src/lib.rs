@@ -21,6 +21,9 @@ mod login_rejected_tests;
 mod notes_tests;
 #[cfg(test)]
 mod opening_tests;
+pub mod patch;
+#[cfg(test)]
+mod patch_tests;
 pub mod prefs;
 #[cfg(test)]
 mod preview_tests;

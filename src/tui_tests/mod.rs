@@ -35,6 +35,7 @@ mod golden_frames_daemon;
 mod hold;
 mod invites;
 mod oracle;
+mod patches;
 mod preview;
 mod preview_fetch;
 mod queries;
