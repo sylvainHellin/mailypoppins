@@ -229,6 +229,10 @@ const BOOTSTRAP_FIXTURES: &[&str] = &[
 /// in one mailbox.
 const LIST_PATCH_FIXTURES: &[&str] = &["notification.list_patch.json"];
 
+/// The `conversation.patch` notification D3h adds: the conversation rows one
+/// change altered in one mailbox.
+const CONVERSATION_PATCH_FIXTURES: &[&str] = &["notification.conversation_patch.json"];
+
 // ---------------------------------------------------------------------------
 // Discovery
 // ---------------------------------------------------------------------------
@@ -293,6 +297,7 @@ fn every_required_fixture_is_committed() {
         .chain(NOTE_FIXTURES)
         .chain(BOOTSTRAP_FIXTURES)
         .chain(LIST_PATCH_FIXTURES)
+        .chain(CONVERSATION_PATCH_FIXTURES)
         .filter(|name| !present.contains(**name))
         .collect();
     assert!(

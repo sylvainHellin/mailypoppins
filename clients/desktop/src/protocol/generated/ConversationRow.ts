@@ -64,6 +64,13 @@ member_ids: Array<number>,
  */
 note?: NoteState,
 /**
+ * The row's place in the listing, `[date_sort, id]` of the newest
+ * member's stamp across every mailbox and of `latest`, the order the
+ * listing sorts by, descending: what a `conversation.patch` upsert is
+ * placed by. Absent from a daemon older than the conversation patch.
+ */
+ord?: [number, number],
+/**
  * The members' `From:` headers verbatim, one per address compared
  * case-insensitively, newest first, at most five.
  */

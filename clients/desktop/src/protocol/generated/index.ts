@@ -40,6 +40,8 @@ export type { ConfigInvalid } from "./ConfigInvalid";
 export type { ConnectionQueue } from "./ConnectionQueue";
 export type { ContactChanged } from "./ContactChanged";
 export type { ConversationListing } from "./ConversationListing";
+export type { ConversationPatch } from "./ConversationPatch";
+export type { ConversationPatchOp } from "./ConversationPatchOp";
 export type { ConversationRow } from "./ConversationRow";
 export type { ConversationRowsChunk } from "./ConversationRowsChunk";
 export type { Diagnostic } from "./Diagnostic";

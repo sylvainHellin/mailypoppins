@@ -1670,6 +1670,68 @@ mod tests {
         assert_eq!(patch.total, window.total);
     }
 
+    /// The `conversation.patch` fixture decodes whole and re-encodes to the
+    /// same bytes, and its `set` is a `message.conversations` row of the same
+    /// conversation after a read, with the `ord` it is placed by.
+    #[test]
+    fn conversation_patch_fixture_decodes_whole_and_carries_a_conversation_row() {
+        let raw = include_str!("../fixtures/notification.conversation_patch.json");
+        let frame: serde_json::Value = serde_json::from_str(raw).expect("the fixture is JSON");
+        assert_eq!(
+            frame["params"]["kind"],
+            crate::events::KIND_CONVERSATION_PATCH
+        );
+        let patch: ConversationPatch = serde_json::from_value(frame["params"]["payload"].clone())
+            .expect("the payload decodes");
+        assert_eq!(
+            serde_json::to_value(&patch).unwrap(),
+            frame["params"]["payload"]
+        );
+
+        let listed: ConversationRowsChunk = serde_json::from_value(
+            serde_json::from_str::<serde_json::Value>(include_str!(
+                "../fixtures/notification.message_conversations.json"
+            ))
+            .unwrap()["params"]
+                .clone(),
+        )
+        .unwrap();
+        let [
+            ConversationPatchOp::Set { thread_id, rows },
+            ConversationPatchOp::Remove { thread_id: removed },
+        ] = patch.ops.as_slice()
+        else {
+            panic!("a set then a remove, got {:?}", patch.ops);
+        };
+        let [row] = rows.as_slice() else {
+            panic!("one row, got {rows:?}");
+        };
+        assert_eq!(row.thread_id, *thread_id);
+        let mut held = listed
+            .rows
+            .iter()
+            .find(|r| r.thread_id == *thread_id)
+            .unwrap()
+            .clone();
+        held.latest.flags.seen = true;
+        held.unread = 0;
+        held.ord = Some([1_782_889_200, held.latest.id]);
+        assert_eq!(*row, held);
+        assert!(listed.rows.iter().any(|r| r.thread_id == *removed));
+    }
+
+    /// A `conversation.patch` op this build does not know decodes as
+    /// `Unknown`, and a `reset` carries nothing but its tag.
+    #[test]
+    fn conversation_patch_ops_round_trip() {
+        let value = serde_json::to_value(vec![ConversationPatchOp::Reset]).unwrap();
+        assert_eq!(value, serde_json::json!([{"op": "reset"}]));
+        let later: ConversationPatchOp =
+            serde_json::from_value(serde_json::json!({"op": "split", "thread_id": "<a@x>"}))
+                .unwrap();
+        assert_eq!(later, ConversationPatchOp::Unknown);
+    }
+
     /// Each op spells its tag in `op`, a `remove` names the row by `id` and
     /// the place it had by `ord`, and a `reset` carries nothing else.
     #[test]

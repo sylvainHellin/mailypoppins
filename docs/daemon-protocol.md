@@ -1869,6 +1869,30 @@ A window client applies a patch whose `revision` is above its window's `as_of` a
 It is a domain event: an overflow discards it and the re-bootstrap the client is asked for reads its windows again. Two patches are never merged, since each is an edit applied in order.
 A client with no window ignores the kind: the TUI and the desktop app do today.
 
+`conversation.patch` says which conversations of one mailbox a change altered, with a payload of `{account, mailbox, ops}` (`mp_protocol::listing::ConversationPatch`), for a client holding the conversation list of `message.list_conversations`.
+It is its own kind beside `list.patch`, published after the `list.patch`es of the same change, so a client holding flat rows skips it by kind and a client holding conversations needs no flat row to rebuild one.
+`mailbox` is the mailbox id as `message.list_conversations` takes it.
+A conversation row carries `ord`, `[date_sort, id]` of its newest member's stamp across every mailbox and of its `latest` row: the listing is sorted by it, descending, and a listing answer carries it on every row too.
+`ops` is a list applied in order, each an object tagged by `op` (`ConversationPatchOp`):
+
+- `{"op": "set", "thread_id": string, "rows": [ConversationRow]}` is the conversation keyed `thread_id` as the mailbox lists it now, whole: a client drops every row it holds whose `thread_id` is that key and places each of `rows` by its `ord`. It is nearly always one row; it is more when copies of one message without a thread, or such a copy and a thread named after its `Message-ID`, share the key, which is why a `set` replaces by key rather than by row.
+- `{"op": "remove", "thread_id": string}` says the mailbox lists no conversation under that key any longer: its last member left the mailbox, or the members joined another conversation. A client drops every row with that `thread_id`, and one not holding any does nothing.
+- `{"op": "reset"}`, alone in `ops`, says the change was too large to list: a client reads the mailbox's conversations again. It is sent past 200 conversations or 65,536 bytes of serialised ops, the limits of a `list.patch`.
+
+An op a client does not know is applied as a `reset`, and the client still applies the ops around it, as for `list.patch`; `mp_protocol` decodes it as `ConversationPatchOp::Unknown`.
+A client that applies every patch to a list it read whole ends with the rows and the order a fresh `message.list_conversations` of the mailbox answers, since the daemon reads each published row with the fold that listing runs, restricted to the touched conversations.
+
+A conversation's row in one mailbox counts its members in every mailbox (`count`, `mailboxes`, `participants`, `has_attachments`, the date and `ord` of its newest member), so a change to one member alters the row in each mailbox that holds a member.
+For each row a change names, the daemon reads the conversation the row is in now and, when the row left one (a delete, a prune, a re-thread), the one it left, and publishes them to the mailbox the row was in, the mailbox it is in now and every mailbox that holds a member of either conversation now.
+A mailbox where a conversation has no member left gets a `remove` of it.
+A change that resets a flat list (a UIDVALIDITY reset, a pass naming more than 200 rows, a rollback the queue does not detail) or that deleted a row whose conversation it did not record publishes a `reset` to every mailbox the account holds rows in.
+
+The changes that publish it are those that publish a `list.patch` (a read or flag change, a move, an archive, a delete, a block and the blocked-senders runner, an undo, a fetch, a restored delete, and a sync pass's inserts, reflags, rewrites and prunes), plus the re-threading a sync's ingest does when a reply or the parent of earlier mail joins rows into another conversation, which changes no flat row.
+A flag write that leaves the flags as they were, and a call that is refused, publish none.
+Still without a conversation patch: a draft written, sent or deleted (`has_draft` travels only as `draft.changed`), a note (`note` travels only as `note.changed`), the copy a send files in Sent and the answered or forwarded flag it sets, the attachment flag a Graph pass repairs, the rows a folder rename moves, the merge of conversations that a Gmail or Graph pass makes from the server's thread ids, and the paths above that publish no `list.patch`; a client holding conversations still reads them again on a `state.invalidate` of the mailbox's listing, and the daemon advertises no capability that would let it skip that read.
+It is a domain event: an overflow discards it and the re-bootstrap reads the conversations again. Two patches are never merged.
+A client with no conversation list ignores the kind: the TUI and the desktop app do today.
+
 `send.hold_started`, `send.hold_tick`, `send.hold_fired` and `send.hold_cancelled` are the four kinds of the undo-send hold, described below.
 
 `daemon.shutting_down` says that this daemon has accepted a stop and is going away, with a payload of `{grace_secs, pending}`, the same two members `daemon.stop` answered with.
