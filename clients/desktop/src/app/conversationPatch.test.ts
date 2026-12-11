@@ -267,6 +267,16 @@ describe("conversation.patch in the reducer", () => {
     expect([...s.marked.keys]).toEqual([threadKey("work", "c")]);
   });
 
+  it("keeps the anchor on an unmarked header while it drops the mark of a conversation it removed", () => {
+    let s = shown(store, true);
+    s = run(s, { type: "mark_set", keys: [threadKey("work", "c")], on: true });
+    // Marked and unmarked again: the header holds the anchor without a mark.
+    s = run(s, { type: "mark_toggle", key: threadKey("work", "a") }, { type: "mark_toggle", key: threadKey("work", "a") });
+    expect([[...s.marked.keys], s.marked.anchor]).toEqual([[threadKey("work", "c")], threadKey("work", "a")]);
+    s = run(s, envelope("conversation.patch", patch([{ op: "remove", thread_id: "c" }])));
+    expect([[...s.marked.keys], s.marked.anchor]).toEqual([[], threadKey("work", "a")]);
+  });
+
   it("keeps the mark of a member of an expanded conversation it did not remove", () => {
     let s = shown(storeOf(conv("a", 1), conv("b", 2, { count: 2 }), conv("c", 3)), true);
     s = run(s, { type: "conversation_expand", thread_id: "b" });
@@ -289,6 +299,18 @@ describe("conversation.patch in the reducer", () => {
     expect(s.expanded.a.row_id).toBe(9);
     expect(s.expanded.b).toBe(settled.b);
     expect(s.expanded.c).toBeUndefined();
+  });
+
+  it("drops the expansion of a conversation whose row left the list, though it did not touch it", () => {
+    const pairs = storeOf(conv("a", 1, { count: 2 }), conv("b", 2, { count: 2 }), conv("c", 3, { count: 2 }));
+    let s = shown(pairs, true);
+    for (const t of ["a", "b"]) s = run(s, { type: "conversation_expand", thread_id: t });
+    // The row of `b` left the held list while its expansion stayed.
+    const left = rows(s).filter((r) => r.thread_id !== "b");
+    s = { ...s, messages: { ...s.messages, data: { ...(s.messages.data as ConversationList), total: left.length, rows: left } } };
+    expect(Object.keys(s.expanded).sort()).toEqual(["a", "b"]);
+    s = run(s, envelope("conversation.patch", patch([opOf(storeOf(conv("c", 9, { count: 2 })), "c")])));
+    expect(Object.keys(s.expanded)).toEqual(["a"]);
   });
 });
 
