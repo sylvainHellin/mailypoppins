@@ -1,10 +1,11 @@
 //! The lock every program that rewrites `config.toml` takes (PERSO-440).
 //!
-//! The daemon's `config.init` and `config.add_account` and the TUI's theme
-//! switch each replace the file from their own read of it; holding this lock
-//! from the read to the rename keeps either from putting back what the other
-//! just wrote. Only the standard library: the desktop crate links `mp-core`
-//! against a lock file of its own.
+//! The daemon's `config.add_account` and the TUI's theme switch each replace
+//! the file from their own read of it; holding this lock from the read to the
+//! rename keeps either from putting back what the other just wrote. The
+//! daemon's `config.init` builds a new document from its request and holds
+//! the lock only around its replacement. Only the standard library: the
+//! desktop crate links `mp-core` against a lock file of its own.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -15,9 +16,10 @@ use anyhow::{anyhow, bail, Result};
 pub const CONFIG_LOCK_FILE: &str = "config.toml.lock";
 
 /// An exclusive advisory lock (`flock`) on [`CONFIG_LOCK_FILE`], held by
-/// every program that rewrites `config.toml` from its own read of it: the
-/// daemon's `config.init` and `config.add_account`, and the TUI's theme
-/// switch. The user's editor takes no lock. The file is created on first use
+/// every program that rewrites `config.toml`: the daemon's
+/// `config.add_account` and the TUI's theme switch, each from its own read
+/// of the file, and the daemon's `config.init`, which replaces it whole. The
+/// user's editor takes no lock. The file is created on first use
 /// and never removed; dropping the value releases the lock.
 pub struct ConfigFileLock {
     _file: std::fs::File,
