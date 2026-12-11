@@ -4585,3 +4585,4 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - `Ok(patch) if self.apply_list_patch(patch) => ...` does not compile: a match guard cannot move a bound value (E0507), so the fold functions take `&ListPatch` and `&ConversationPatch`.
 - A patch can arrive while a read of the list is in flight, and the answer may predate it; the TUI logs each patch of that mailbox and replays the log over the answer, as the desktop does, and drops the log past 64 entries for a full read.
 - A settled sync reached the open mailbox's reload by two paths, `land_sync` and the `BgResult::Sync` arm; gating only one left every full sync reading the list again, so both go through `refresh_after_settled_sync`.
+- `messages.id` has no `AUTOINCREMENT`, so deleting the newest row lets the next insert reuse its id; a test that tracks rows by id must set ids explicitly.
