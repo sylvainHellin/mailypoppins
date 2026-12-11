@@ -65,6 +65,18 @@ fn refresh_after_server_sync(app: &mut App, account_index: usize) {
     }
 }
 
+/// [`refresh_after_server_sync`] after a fetch or a sync that settled, unless
+/// the daemon patches every change of the open list (T3): then the patches the
+/// pass published moved it already, and only the other mailboxes' caches and
+/// the counts are refreshed. A rollback put rows back that no patch names, so
+/// it refreshes everything.
+fn refresh_after_settled_sync(app: &mut App, account_index: usize, rolled_back: u64) {
+    let patched = rolled_back == 0 && account_index == app.active_account && app.sync_patched();
+    if !patched {
+        refresh_after_server_sync(app, account_index);
+    }
+}
+
 /// Render a settled `contact.rebuild` the way the pre-daemon rebuild rendered
 /// its own verdict (#0126).
 ///
@@ -402,7 +414,7 @@ pub fn handle_bg_result(app: &mut App, result: BgResult) {
                     };
                     let level = drained_sync_level(&text);
                     app.set_status_level(text, level);
-                    refresh_after_server_sync(app, account_index);
+                    refresh_after_settled_sync(app, account_index, rolled_back);
                 }
                 Err(e) => {
                     let name = account_label(app, account_index);
@@ -622,12 +634,7 @@ pub(super) fn land_sync(
             };
             let level = drained_sync_level(&text);
             app.set_status_level(text, level);
-            // A rollback put rows back that no patch names (T3).
-            let patched =
-                rolled_back == 0 && account_index == app.active_account && app.sync_patched();
-            if !patched {
-                refresh_after_server_sync(app, account_index);
-            }
+            refresh_after_settled_sync(app, account_index, rolled_back);
         }
         Err(e) => {
             // Named, because a multi-account run turns an anonymous "Fetch
