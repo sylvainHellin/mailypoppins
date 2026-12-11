@@ -4619,3 +4619,8 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - The PNG renderer behind `scripts/tui-screenshot.sh` shows no dimming: judge an overlay in the screenshot by its edges.
 - A fake `Queries` that panics on a method it does not expect makes `settle_preview` fail on its ten-second deadline ("the preview read never came back") instead of with the panic: the read runs off the test's thread, and its answer never comes.
 - A render step that counts something as seen (a status message, an activity entry) must run after the overlays: an overlay panel clears a margin around itself, which on a short terminal takes the status row it was drawn on. `ui::render_status_line_and_overlays` compares the row's characters before and after the overlays.
+
+## Editing config.toml in place, and a dependency the desktop crate cannot take (2026-12-11, PERSO-440)
+
+- `toml_edit::DocumentMut`'s `Display` does not keep the file's bytes: it writes LF in a CRLF file, regroups interleaved dotted keys and drops an assigned key's line comment. An edit that must keep the file splices the value's span from `ImDocument` into the original text (`clients/tui/src/theme_key.rs`).
+- A registry dependency added to mp-core, mp-client or mp-protocol must also resolve in `clients/desktop/src-tauri/Cargo.lock`, which has its own pins: `toml_edit` 0.22 in mp-core clashed with the desktop's `toml_datetime =0.6.3`. `tests/desktop_lockfile.rs` catches a missing entry, and `cargo metadata --locked --filter-platform aarch64-apple-darwin` in `clients/desktop/src-tauri` checks the resolution on the server.

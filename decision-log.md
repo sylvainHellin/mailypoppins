@@ -955,3 +955,11 @@ Why: the snippet (the daemon field, the list row, the reader and the desktop app
 Rejected: one branch and one merge for the look and the snippet together, the earlier plan.
 Source: Sylvain's answer to the question card `merge-order` on the TUI redesign page `2026-12-10_tui-redesign`, 11 Dec 2026.
 Status: accepted
+
+## 2026-12-11 - The TUI writes config.toml's `theme` key itself, not through the daemon, under a lock it shares with the daemon's writes (PERSO-440)
+
+Why: the theme is client-side presentation the daemon never reads (OBS-07); a daemon method would apply any unreloaded edit of the file or refuse the theme over an unrelated broken key, and would add a protocol row and a CLI verb for a key one client reads.
+The TUI splices the value into the file with `toml_edit` spans in mp-tui (`theme_key.rs`); mp-core keeps only the std `ConfigFileLock`, because the desktop crate links mp-core against its own lock file, whose pins `toml_edit` does not resolve with.
+Rejected: a `config.set_theme` daemon method, and saving without a lock (a daemon `config.add_account` between the TUI's read and rename would lose the new account).
+Source: the plan `.agents/plans/tui-theme-switch.md` and its review, Jean-Claude's call within PERSO-440.
+Status: accepted
