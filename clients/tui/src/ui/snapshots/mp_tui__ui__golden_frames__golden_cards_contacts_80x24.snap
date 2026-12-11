@@ -10,10 +10,10 @@ expression: "cards_frame_snapshot(&mut contacts_fixture(), w, h)"
 04 |│▎Planung Müller   planung@exampl… │ │ Planung Müller                          │
 05 |│ Anna Weber       anna.weber@exa… │ │                                         │
 06 |│ Buchhaltung      buchhaltung@ex… │ │ email        planung@example.org        │
-07 |│                                  │ │ interactions sent-to 12, cc 3, received │
-08 |│                                  │ │ first seen   4 Jan                      │
-09 |│                                  │ │ last seen    Tue                        │
-10 |│                                  │ │                                         │
+07 |│                                  │ │ interactions sent-to 12, cc 3,          │
+08 |│                                  │ │              received 20                │
+09 |│                                  │ │ first seen   4 Jan                      │
+10 |│                                  │ │ last seen    Tue                        │
 11 |│                                  │ │                                         │
 12 |│                                  │ │                                         │
 13 |│                                  │ │                                         │

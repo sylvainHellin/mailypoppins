@@ -153,7 +153,7 @@ fn wrap_to(text: &str, width: usize, rows: usize) -> Vec<String> {
 /// Hard-wrap `text` on word boundaries into as many lines of at most `width`
 /// display cells as it takes, breaking a word longer than `width`. A `width`
 /// of zero yields no lines.
-fn wrap_words(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap_words(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return Vec::new();
     }

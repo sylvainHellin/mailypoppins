@@ -14,6 +14,7 @@ use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 use chrono::{DateTime, Utc};
+use unicode_width::UnicodeWidthStr;
 
 use super::super::app::{width_tier, App, Tier, Tz};
 use super::super::{glyphs, theme};
@@ -235,18 +236,68 @@ fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
         )),
         Line::from(""),
     ];
-    lines.extend(fields.into_iter().map(|(label, value)| {
-        Line::from(vec![
-            Span::styled(format!("{label:<label_width$}"), label_style),
-            Span::styled(value, value_style),
-        ])
-    }));
+    // A value wider than its column wraps on under it (PERSO-429), so the
+    // three interaction totals all show in the 80-column details card.
+    let value_width = usize::from(inner.width).saturating_sub(label_width);
+    for (label, value) in fields {
+        let rows = wrap_value(&value, value_width);
+        let rows = if rows.is_empty() { vec![value] } else { rows };
+        for (i, row) in rows.into_iter().enumerate() {
+            let label = if i == 0 { label } else { "" };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{label:<label_width$}"), label_style),
+                Span::styled(row, value_style),
+            ]));
+        }
+    }
     // Clamp to the pane height.
     lines.truncate(inner.height as usize);
     frame.render_widget(
         Paragraph::new(lines).style(Style::default().bg(theme::active().bg)),
         inner,
     );
+}
+
+/// Wrap a detail value into rows of at most `width` display cells, breaking
+/// only between its comma-separated parts so a count such as `received 20`
+/// stays on one row; a part wider than `width` wraps on its words. A `width`
+/// of zero yields no rows.
+fn wrap_value(value: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    let parts: Vec<&str> = value.split(", ").collect();
+    let last = parts.len().saturating_sub(1);
+    let mut rows: Vec<String> = Vec::new();
+    let mut row = String::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        let part = if i < last {
+            format!("{part},")
+        } else {
+            part.to_string()
+        };
+        let joined = if row.is_empty() {
+            part.clone()
+        } else {
+            format!("{row} {part}")
+        };
+        if joined.width() <= width {
+            row = joined;
+            continue;
+        }
+        if !row.is_empty() {
+            rows.push(std::mem::take(&mut row));
+        }
+        if part.width() <= width {
+            row = part;
+        } else {
+            rows.extend(super::sidebar::wrap_words(&part, width));
+        }
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    rows
 }
 
 /// An RFC-3339 timestamp of the contact index as the list names a day
@@ -687,5 +738,22 @@ mod tests {
             columns.iter().all(|column| *column == columns[0]),
             "the values start in one column: {columns:?}"
         );
+    }
+
+    /// At 80 columns the interaction totals do not fit on one row of the
+    /// details card: the value wraps under its column and all three counts
+    /// show (PERSO-429).
+    #[test]
+    fn the_three_interaction_totals_show_at_80_columns() {
+        let mut app = gf::contacts_fixture();
+        let contact = app.selected_contact().expect("a contact").clone();
+        let text = text_rows(&render_buffer(&mut app, 80, 24));
+        for count in [
+            format!("sent-to {}", contact.sent_to),
+            format!("cc {}", contact.sent_cc),
+            format!("received {}", contact.received),
+        ] {
+            assert!(text.contains(&count), "{count:?}:\n{text}");
+        }
     }
 }
