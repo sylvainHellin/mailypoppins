@@ -76,7 +76,8 @@ export function resetsConversations(patch: ConversationPatch): boolean {
  */
 export function applyConversationPatch(list: ConversationList, patch: ConversationPatch): ConversationList | "reset" {
   if (resetsConversations(patch)) return "reset";
-  let rows = list.rows.slice();
+  // Each op's `filter` copies before its `splice`, so the held rows are never written.
+  let rows: ConversationRow[] = list.rows;
   for (const op of patch.ops) {
     if (op.op !== "set" && op.op !== "remove") continue;
     rows = rows.filter((r) => r.thread_id !== op.thread_id);

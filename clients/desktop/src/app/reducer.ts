@@ -856,6 +856,19 @@ function cursorAfterLeave(s: AppState, before: ListItem[], gone: ReadonlySet<str
   return { ...next, focusSeq: next.focusSeq + 1 };
 }
 
+/**
+ * The rows of a conversation list whose items can carry a mark or the anchor:
+ * a marked header's, and an expanded one's, whose members are items too. The
+ * items of a row with the filter cleared depend on that row alone, so the
+ * items of these rows hold every key of `keys` the whole list's items hold.
+ */
+function markableRows(s: AppState, list: ConversationList, keys: Iterable<string>): ConversationList {
+  const prefix = threadKey(list.account, "");
+  const wanted = new Set(Object.keys(s.expanded));
+  for (const k of keys) if (k.startsWith(prefix)) wanted.add(k.slice(prefix.length));
+  return { ...list, rows: list.rows.filter((r) => wanted.has(r.thread_id)) };
+}
+
 /** Drop a list's marks that its reloaded rows no longer have. */
 function pruneMarks(s: AppState, list: MessageList): AppState {
   if (s.marked.keys.size === 0 || s.search) return s;
@@ -863,7 +876,12 @@ function pruneMarks(s: AppState, list: MessageList): AppState {
     list.kind === "drafts"
       ? draftItems(list).map((d) => targetKey({ account: list.account, draft: d.id }))
       : list.kind === "conversations"
-        ? visibleItems({ ...s, filter: "", notedOnly: false }).map((it) => itemKey(list.account, it))
+        ? visibleItems({
+            ...s,
+            filter: "",
+            notedOnly: false,
+            messages: { ...s.messages, data: markableRows(s, list, [...s.marked.keys, ...(s.marked.anchor === null ? [] : [s.marked.anchor])]) },
+          }).map((it) => itemKey(list.account, it))
         : list.rows.map((r) => targetKey({ account: list.account, row_id: r.id })),
   );
   const keys = new Set([...s.marked.keys].filter((k) => present.has(k)));
@@ -985,11 +1003,19 @@ function collapse(s: AppState, threadId: string): AppState {
  * on another, whose row did not change, stays as it is.
  */
 function reverifyConversations(s: AppState, list: ConversationList, touched?: ReadonlySet<string>): AppState {
-  const byThread = new Map(list.rows.map((r) => [r.thread_id, r]));
+  // Built on the first lookup: with no expansion held and the cursor on a
+  // conversation a patch did not touch, no row is walked. The last row of a
+  // key wins.
+  let byThread: Map<string, ConversationRow> | undefined;
+  const rowOf = (tid: string) => (byThread ??= new Map(list.rows.map((r) => [r.thread_id, r]))).get(tid);
   const expanded: Record<string, Expansion> = {};
   for (const [tid, e] of Object.entries(s.expanded)) {
-    const row = byThread.get(tid);
-    if (row) expanded[tid] = touched && !touched.has(tid) ? e : { ...markStale(e), row_id: row.latest.id };
+    if (touched && !touched.has(tid)) {
+      if (rowOf(tid)) expanded[tid] = e;
+      continue;
+    }
+    const row = rowOf(tid);
+    if (row) expanded[tid] = { ...markStale(e), row_id: row.latest.id };
   }
   let next: AppState = { ...s, expanded };
   const sel = listSelection(next);
@@ -1000,7 +1026,7 @@ function reverifyConversations(s: AppState, list: ConversationList, touched?: Re
   };
   if (c) {
     if (touched && !touched.has(c.thread_id)) return next;
-    const row = byThread.get(c.thread_id);
+    const row = rowOf(c.thread_id);
     if (!row) return lost(next);
     if (c.member !== null && expanded[c.thread_id]) return next;
     const l = row.latest;
