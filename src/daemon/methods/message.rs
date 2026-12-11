@@ -1223,7 +1223,7 @@ pub(super) async fn get(
             .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
         let row = address(params, &store, &name)?;
         let blobs = BlobStore::new(crate::config::blobs_dir(&name));
-        let shown = crate::read_cmd::shown_message(&store, &blobs, &name, &row);
+        let shown = crate::read_cmd::shown_message_with(&store, &blobs, &name, &row, wants_body);
         // A body just read is a blob that is there: only a row that showed
         // none can be one the retention sweep evicted, so only that one
         // reads its blob a second time to tell.
@@ -5039,6 +5039,161 @@ mod tests {
                 Err(-32603),
                 "{name} on a busy pool"
             );
+        }
+    }
+
+    /// The reads behind opening one message: what `message.get` touches on
+    /// disk for what it was asked.
+    mod opening {
+        use serde_json::{json, Value};
+
+        use crate::config::AccountConfig;
+        use crate::ingest::{ingest_message, IngestInput};
+        use crate::store::blobs::reads;
+        use crate::store::{BlobStore, Store};
+
+        const RAW: &[u8] = b"From: Alice <alice@example.com>\r\n\
+To: me@example.com\r\n\
+Subject: Opened\r\n\
+Date: Wed, 12 Nov 2025 09:00:00 +0100\r\n\
+Message-ID: <opened@example.com>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+The body a reader opens.\r\n";
+
+        /// One account's store under a temp data root, holding [`RAW`] in
+        /// its inbox with its raw message, as an IMAP sync stores it.
+        struct Stored {
+            _data: crate::config::test_env::DataDirOverride,
+            _root: tempfile::TempDir,
+            accounts: Vec<AccountConfig>,
+            row_id: i64,
+        }
+
+        /// An HTML message with a text alternative and an attachment, as a
+        /// newsletter or a reply with a file arrives, under `id` as its
+        /// `Message-ID` and in its markup, so each test stores bytes of its
+        /// own and no other test's rendition can stand in for its own.
+        fn html_raw(id: &str) -> Vec<u8> {
+            format!(
+                "From: Alice <alice@example.com>\r\n\
+To: me@example.com\r\n\
+Subject: Rendered\r\n\
+Date: Wed, 12 Nov 2025 09:00:00 +0100\r\n\
+Message-ID: <{id}@example.com>\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"outer\"\r\n\
+\r\n\
+--outer\r\n\
+Content-Type: multipart/alternative; boundary=\"inner\"\r\n\
+\r\n\
+--inner\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+The text of {id}.\r\n\
+--inner\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<p>The markup of {id}.</p>\r\n\
+--inner--\r\n\
+--outer\r\n\
+Content-Type: application/pdf; name=\"report.pdf\"\r\n\
+Content-Disposition: attachment; filename=\"report.pdf\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+JVBERi0xLjQKJcfsj6IK\r\n\
+--outer--\r\n"
+            )
+            .into_bytes()
+        }
+
+        fn stored() -> Stored {
+            stored_raw(RAW)
+        }
+
+        /// [`stored`] with `raw` as the one message.
+        fn stored_raw(raw: &[u8]) -> Stored {
+            let root = tempfile::tempdir().expect("tempdir");
+            let data = crate::config::test_env::DataDirOverride::set(root.path());
+            crate::config::create_private_dir_all(crate::config::account_dir("tum")).expect("dir");
+            let store = Store::open_account("tum").expect("the store");
+            let blobs = BlobStore::new(crate::config::blobs_dir("tum"));
+            let email = crate::parse::parse_rfc822_to_fetched_email(raw).expect("parses");
+            let outcome = ingest_message(
+                &store,
+                &blobs,
+                &IngestInput {
+                    account: "tum",
+                    mailbox: "inbox",
+                    uid: 7,
+                    email: &email,
+                    raw: Some(raw),
+                },
+            )
+            .expect("ingests");
+            Stored {
+                _data: data,
+                _root: root,
+                accounts: vec![AccountConfig {
+                    name: "tum".to_string(),
+                    ..Default::default()
+                }],
+                row_id: outcome.row_id,
+            }
+        }
+
+        impl Stored {
+            /// `message.get` of the row with the parameters of `extra`, and
+            /// the blobs it read.
+            async fn get(&self, extra: Value) -> (Value, usize) {
+                let (fetcher, _) = crate::daemon::server_copies::tests::counting(b"raw");
+                let copies =
+                    std::sync::Arc::new(crate::daemon::server_copies::ServerCopies::new(fetcher));
+                let announce: super::super::super::message_body::Announce =
+                    std::sync::Arc::new(|_, _| {});
+                let fetches = std::sync::Arc::new(
+                    super::super::super::message_body::BodyFetches::new(copies, announce),
+                );
+                let leg = super::super::super::message_body::BodyLeg {
+                    secrets: Default::default(),
+                    fetches: &fetches,
+                };
+                let mut params = json!({"account": "tum", "row_id": self.row_id});
+                for (key, value) in extra.as_object().expect("an object") {
+                    params[key] = value.clone();
+                }
+                let before = reads::on_this_thread();
+                let answer = super::super::get(&params, &self.accounts, leg)
+                    .await
+                    .expect("message.get answers");
+                (answer, reads::on_this_thread() - before)
+            }
+        }
+
+        /// A request for the headers alone reads no blob: the body it would
+        /// drop from the answer is not read from disk in the first place,
+        /// and the headers are the ones the whole answer carries.
+        #[tokio::test]
+        async fn a_headers_only_get_reads_no_blob() {
+            let fx = stored();
+            let (headers, read) = fx.get(json!({"body": false})).await;
+            assert_eq!(read, 0, "blobs read for the headers alone: {headers}");
+            assert!(headers.get("body").is_none(), "{headers}");
+
+            let (whole, read) = fx.get(json!({})).await;
+            assert_eq!(whole["body"], "The body a reader opens.\r\n", "{whole}");
+            assert_eq!(read, 1, "the body is one blob read");
+            for key in [
+                "selector",
+                "subject",
+                "from",
+                "date",
+                "flags",
+                "attachments",
+            ] {
+                assert_eq!(headers[key], whole[key], "{key}");
+            }
         }
     }
 }

@@ -116,6 +116,23 @@ pub(crate) mod durability;
 #[cfg(test)]
 pub(crate) use durability::{DurabilityEvent, DurabilityLog};
 
+/// The blob reads of the calling thread, for a test that pins which reads
+/// touch the disk: a daemon read runs inline on the caller's thread, as the
+/// data-root override a test sets does.
+#[cfg(test)]
+pub(crate) mod reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The [`super::BlobStore::read`] calls this thread made so far.
+    pub(crate) fn on_this_thread() -> usize {
+        READS.with(Cell::get)
+    }
+}
+
 impl BlobStore {
     /// A store rooted at `root` (the directory that holds the `ab/cd/` fan-out).
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -440,6 +457,8 @@ impl BlobStore {
     /// truth).
     pub fn read(&self, hash: &BlobHash) -> Result<Vec<u8>> {
         let path = self.path_for(hash);
+        #[cfg(test)]
+        reads::READS.with(|reads| reads.set(reads.get() + 1));
         let bytes = fs::read(&path).with_context(|| format!("reading blob {}", path.display()))?;
         let actual = BlobHash::of(&bytes);
         if actual != *hash {

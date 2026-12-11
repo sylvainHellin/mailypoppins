@@ -257,6 +257,22 @@ pub fn shown_message(
     account: &str,
     row: &MessageRow,
 ) -> ShownMessage {
+    shown_message_with(store, blobs, account, row, true)
+}
+
+/// [`shown_message`], with the body read only when `with_body` asks for it.
+///
+/// `message.get` with `body: false` is the headers a reader pane or a meta
+/// read wants, and it drops the body from its answer: reading the blob for it
+/// would be a disk read and a `for_reading` pass, up to a 10 MiB body, whose
+/// result nobody sees. Without the body, `body` is `None`.
+pub fn shown_message_with(
+    store: &Store,
+    blobs: &BlobStore,
+    account: &str,
+    row: &MessageRow,
+    with_body: bool,
+) -> ShownMessage {
     let attachments = stored_attachments(store, row.id).unwrap_or_else(|e| {
         log::warn!("[show] attachments of message {}: {e:#}", row.id);
         Vec::new()
@@ -280,7 +296,9 @@ pub fn shown_message(
         flags: flag_names(row),
         invite: row.is_invite,
         attachments,
-        body: read::load_body(store, blobs, row.id)
+        body: with_body
+            .then(|| read::load_body(store, blobs, row.id))
+            .flatten()
             .filter(|body| !body.is_empty())
             .map(|body| mp_core::body::for_reading(&body)),
         body_unavailable: None,
