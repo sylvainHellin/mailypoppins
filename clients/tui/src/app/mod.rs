@@ -1775,8 +1775,7 @@ impl App {
     /// or structural mutation of `self.emails` so the view never holds
     /// dangling indices.
     pub fn rebuild_visible(&mut self) {
-        let kind = self.active_kind();
-        self.visible = keys::filter_visible(&self.emails, &self.search_query, kind);
+        self.visible = keys::filter_visible(&self.emails, &self.search_query);
         self.apply_flagged_filter();
     }
 

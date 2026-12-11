@@ -3718,15 +3718,12 @@ impl App {
 
         if self.search_query.is_empty() {
             self.visible = (0..self.emails.len()).collect();
+        } else if narrow {
+            let needle = mp_core::list_filter::needle(&self.search_query);
+            narrow_visible(&self.emails, &mut self.visible, &needle);
         } else {
-            let kind = self.active_kind();
-            if narrow {
-                let needle = self.search_query.to_lowercase();
-                narrow_visible(&self.emails, &mut self.visible, &needle, kind);
-            } else {
-                // `filter_visible` lowercases the needle once internally.
-                self.visible = filter_visible(&self.emails, &self.search_query, kind);
-            }
+            // `filter_visible` lowercases the needle once internally.
+            self.visible = filter_visible(&self.emails, &self.search_query);
         }
         self.apply_flagged_filter();
 
@@ -3787,27 +3784,19 @@ fn rsvp_refusal(event: Option<&mp_core::types::EventFrontmatter>) -> Option<Stri
     None
 }
 
-fn email_matches(email: &EmailEntry, needle_lower: &str, kind: MailboxKind) -> bool {
-    // A conversation header matches on its participants as well as on its
-    // `latest`, which the fields below are (#0142).
-    if email.header().is_some_and(|h| {
-        h.participants
-            .iter()
-            .any(|p| p.to_lowercase().contains(needle_lower))
-    }) {
-        return true;
-    }
-    email.subject.to_lowercase().contains(needle_lower)
-        || email
-            .display_contact(kind)
-            .to_lowercase()
-            .contains(needle_lower)
-        || email
-            .list_date_display()
-            .to_lowercase()
-            .contains(needle_lower)
-        || email.from.to_lowercase().contains(needle_lower)
-        || email.to.to_lowercase().contains(needle_lower)
+/// Whether `email` matches the in-list filter, by the rule every client and
+/// the daemon share ([`mp_core::list_filter`]). A conversation header matches
+/// on its participants as well as on its `latest`, whose fields the row
+/// carries (#0142).
+fn email_matches(email: &EmailEntry, needle_lower: &str) -> bool {
+    let text = mp_core::list_filter::ListText {
+        subject: &email.subject,
+        from: &email.from,
+        to: &email.to,
+        date: email.list_date_display(),
+        participants: email.header().map_or(&[], |h| h.participants.as_slice()),
+    };
+    mp_core::list_filter::text_matches(&text, needle_lower)
 }
 
 /// What selecting `email` puts in the selection: its own key, or for a
@@ -3861,15 +3850,15 @@ pub(crate) fn block_summary(blocked: &mp_protocol::sender::SenderBlocked) -> Str
 
 /// Build the visible-index view of `emails` for `query` from scratch.
 /// Empty query -> all indices (in order). The needle is lowercased once.
-pub(super) fn filter_visible(emails: &[EmailEntry], query: &str, kind: MailboxKind) -> Vec<usize> {
+pub(super) fn filter_visible(emails: &[EmailEntry], query: &str) -> Vec<usize> {
     if query.is_empty() {
         return (0..emails.len()).collect();
     }
-    let needle = query.to_lowercase();
+    let needle = mp_core::list_filter::needle(query);
     emails
         .iter()
         .enumerate()
-        .filter(|(_, e)| email_matches(e, &needle, kind))
+        .filter(|(_, e)| email_matches(e, &needle))
         .map(|(i, _)| i)
         .collect()
 }
@@ -3877,16 +3866,11 @@ pub(super) fn filter_visible(emails: &[EmailEntry], query: &str, kind: MailboxKi
 /// Narrow an existing visible set in place: keep only the indices whose
 /// email still matches the (extended) needle. Valid only when the new
 /// query is an extension of the one `visible` was built from.
-fn narrow_visible(
-    emails: &[EmailEntry],
-    visible: &mut Vec<usize>,
-    needle_lower: &str,
-    kind: MailboxKind,
-) {
+fn narrow_visible(emails: &[EmailEntry], visible: &mut Vec<usize>, needle_lower: &str) {
     visible.retain(|&i| {
         emails
             .get(i)
-            .is_some_and(|e| email_matches(e, needle_lower, kind))
+            .is_some_and(|e| email_matches(e, needle_lower))
     });
 }
 
@@ -4331,49 +4315,13 @@ mod tests {
     #[test]
     fn empty_query_yields_all_indices_in_order() {
         let emails = sample();
-        assert_eq!(
-            filter_visible(&emails, "", MailboxKind::Inbox),
-            vec![0, 1, 2, 3]
-        );
-    }
-
-    #[test]
-    fn filter_matches_subject_case_insensitively() {
-        let emails = sample();
-        assert_eq!(
-            filter_visible(&emails, "INVOICE", MailboxKind::Inbox),
-            vec![0, 1]
-        );
-    }
-
-    #[test]
-    fn filter_matches_contact_field() {
-        let emails = sample();
-        // Inbox displays `from`; Alice appears in entries 0 and 2.
-        assert_eq!(
-            filter_visible(&emails, "alice", MailboxKind::Inbox),
-            vec![0, 2]
-        );
-    }
-
-    /// #0088: the in-list metadata filter matches the sender even where the
-    /// sender is not the *displayed* contact, which the old `/` metadata
-    /// filter could not do (UX audit §b.5). In a Sent-style mailbox the list
-    /// shows the recipient (`to`), yet a search on the sender still lands.
-    #[test]
-    fn filter_matches_the_sender_even_when_the_recipient_is_shown() {
-        let mut outbound = entry("Quarterly numbers", "cfo@acme.example");
-        outbound.to = "board@acme.example".to_string();
-        let emails = vec![outbound];
-        // Sent shows `to` (board@...), so the displayed contact never contains
-        // "cfo"; the match can only come from the sender path.
-        assert_eq!(filter_visible(&emails, "cfo", MailboxKind::Sent), vec![0]);
+        assert_eq!(filter_visible(&emails, ""), vec![0, 1, 2, 3]);
     }
 
     #[test]
     fn filter_indices_map_back_to_underlying_entries() {
         let emails = sample();
-        let visible = filter_visible(&emails, "invoice", MailboxKind::Inbox);
+        let visible = filter_visible(&emails, "invoice");
         // "invoice" hits subjects 0 and 1.
         assert_eq!(visible, vec![0, 1]);
         // Selecting position 1 of the view must resolve to "Invoice April":
@@ -4389,19 +4337,19 @@ mod tests {
     fn narrowing_equals_full_recompute_on_append() {
         let emails = sample();
         // Simulate typing "inv" then "invo": narrow from the "inv" view.
-        let mut visible = filter_visible(&emails, "inv", MailboxKind::Inbox);
-        narrow_visible(&emails, &mut visible, "invo", MailboxKind::Inbox);
-        assert_eq!(visible, filter_visible(&emails, "invo", MailboxKind::Inbox));
+        let mut visible = filter_visible(&emails, "inv");
+        narrow_visible(&emails, &mut visible, "invo");
+        assert_eq!(visible, filter_visible(&emails, "invo"));
     }
 
     #[test]
     fn narrowing_removes_entries_that_stop_matching() {
         let emails = sample();
-        let mut visible = filter_visible(&emails, "invoice", MailboxKind::Inbox);
+        let mut visible = filter_visible(&emails, "invoice");
         assert_eq!(visible, vec![0, 1]);
-        narrow_visible(&emails, &mut visible, "invoice m", MailboxKind::Inbox);
+        narrow_visible(&emails, &mut visible, "invoice m");
         assert_eq!(visible, vec![0]);
-        narrow_visible(&emails, &mut visible, "invoice mx", MailboxKind::Inbox);
+        narrow_visible(&emails, &mut visible, "invoice mx");
         assert!(visible.is_empty());
     }
 
@@ -4410,7 +4358,7 @@ mod tests {
         let emails = sample();
         // A stale index beyond the list must be dropped, not panic.
         let mut visible = vec![0, 99];
-        narrow_visible(&emails, &mut visible, "invoice", MailboxKind::Inbox);
+        narrow_visible(&emails, &mut visible, "invoice");
         assert_eq!(visible, vec![0]);
     }
 
