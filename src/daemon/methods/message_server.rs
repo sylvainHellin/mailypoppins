@@ -2483,4 +2483,137 @@ mod tests {
             vec![("inbox".to_string(), 1, vec![("insert", row)])]
         );
     }
+
+    const CONVERSATION_MAILBOXES: [&str; 3] = ["inbox", "Later", "archive"];
+
+    /// What `message.list_conversations` answers for each mailbox of "acct".
+    fn fresh_conversations() -> crate::daemon::list_patch::tests::Held {
+        let store = Store::open(crate::config::store_path("acct")).unwrap();
+        let marks = crate::daemon::notes::NoteMarks::load(&crate::daemon::notes::path());
+        CONVERSATION_MAILBOXES
+            .iter()
+            .map(|mb| {
+                let rows = crate::daemon::methods::message::listed_conversation_rows(
+                    &store, "acct", mb, &marks,
+                );
+                (mb.to_string(), rows)
+            })
+            .collect()
+    }
+
+    /// Apply every `conversation.patch` `queue` holds, once the publisher is
+    /// done, to `held`; the mailboxes they name, sorted.
+    fn apply_conversation_patches(
+        state: &Arc<CanonicalState>,
+        queue: &mut crate::daemon::state::EventQueue,
+        held: &mut crate::daemon::list_patch::tests::Held,
+    ) -> Vec<String> {
+        crate::daemon::list_patch::flush(state, "acct");
+        let patches: Vec<mp_protocol::listing::ConversationPatch> = queue
+            .drain_all()
+            .into_iter()
+            .filter_map(|(_, event)| match event {
+                Event::ConversationPatch { payload } => {
+                    Some(serde_json::from_value(payload).unwrap())
+                }
+                _ => None,
+            })
+            .collect();
+        let mut mailboxes: Vec<String> = patches.iter().map(|p| p.mailbox.clone()).collect();
+        mailboxes.sort();
+        let resets = crate::daemon::list_patch::tests::apply_conversations(held, patches);
+        assert_eq!(resets, 0, "a fetch publishes no reset");
+        mailboxes
+    }
+
+    fn hints(references: &str) -> crate::ingest::ThreadHints {
+        crate::ingest::ThreadHints {
+            in_reply_to: references.split(' ').next_back().map(str::to_string),
+            references: Some(references.to_string()),
+            conversation_id: None,
+        }
+    }
+
+    /// D3h: each `message.fetch` publishes the conversations it alters, in
+    /// every mailbox the thread has a member in, so a held conversation list
+    /// ends as a fresh one, the fetch that merges two threads across three
+    /// mailboxes included.
+    #[test]
+    fn a_fetch_publishes_the_conversations_it_alters() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let state = patch_state("acct");
+        let mut queue = state.subscribe(ConnectionId(1));
+        state.bootstrap(ConnectionId(1));
+        let mut held = fresh_conversations();
+
+        let steps: [(&str, i64, &str, Option<&str>); 4] = [
+            ("archive", 1, "<a@x>", None),
+            ("inbox", 2, "<c@x>", Some("<p@x>")),
+            // The parent of the orphan, itself a reply into the first thread:
+            // the orphan's thread merges into it.
+            ("Later", 3, "<p@x>", Some("<a@x>")),
+            ("inbox", 2, "<c@x>", Some("<p@x>")),
+        ];
+        for (step, (mailbox, uid, mid, references)) in steps.into_iter().enumerate() {
+            let threading = references.map(hints);
+            ingest(
+                "acct",
+                mailbox,
+                uid,
+                &email(mid),
+                None,
+                threading.as_ref(),
+                &state,
+            )
+            .unwrap();
+            let published = apply_conversation_patches(&state, &mut queue, &mut held);
+            assert!(
+                published.iter().any(|m| m == mailbox),
+                "step {step}: {published:?}"
+            );
+            assert_eq!(held, fresh_conversations(), "step {step}");
+        }
+
+        let threads: HashSet<String> = held
+            .values()
+            .flatten()
+            .map(|row| row.thread_id.clone())
+            .collect();
+        assert_eq!(
+            threads.len(),
+            1,
+            "the parent's fetch merged the two threads"
+        );
+        assert_eq!(held.values().map(Vec::len).sum::<usize>(), 3);
+    }
+
+    /// D3h: a refused delete's restore publishes the conversation it puts a
+    /// member back into, in its mailbox and in the thread's other mailbox.
+    #[test]
+    fn a_restore_publishes_the_conversation_it_puts_back_into() {
+        let _data = crate::config::test_env::TestDataDir::new();
+        let store = Store::open(crate::config::store_path("acct")).unwrap();
+        let state = patch_state("acct");
+        let mut queue = state.subscribe(ConnectionId(1));
+        state.bootstrap(ConnectionId(1));
+        let mut held = fresh_conversations();
+        ingest("acct", "archive", 1, &email("<p@x>"), None, None, &state).unwrap();
+        apply_conversation_patches(&state, &mut queue, &mut held);
+        let fetched = Fetched {
+            uid: 9,
+            raw: None,
+            email: email("<r@x>"),
+            threading: Some(hints("<p@x>")),
+        };
+
+        land_restored(&store, "acct", "inbox", &fetched, &HashSet::new(), &state).unwrap();
+        let published = apply_conversation_patches(&state, &mut queue, &mut held);
+        assert_eq!(
+            published,
+            ["archive", "inbox"],
+            "both mailboxes of the thread"
+        );
+        assert_eq!(held, fresh_conversations());
+        assert_eq!(held["archive"][0].thread_id, held["inbox"][0].thread_id);
+    }
 }

@@ -943,7 +943,7 @@ pub fn publish(canonical: &CanonicalState, patch: &ListPatch) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -1634,7 +1634,7 @@ mod tests {
 
     /// A held conversation list: each mailbox's rows as
     /// `message.list_conversations` streams them.
-    type Held = BTreeMap<String, Vec<mp_protocol::listing::ConversationRow>>;
+    pub(crate) type Held = BTreeMap<String, Vec<mp_protocol::listing::ConversationRow>>;
 
     const CONVERSATION_MAILBOXES: [&str; 3] = ["inbox", "Later", "archive"];
 
@@ -1654,7 +1654,7 @@ mod tests {
     /// Apply `patches` as `docs/daemon-protocol.md` says: a `set` drops the
     /// held rows of its key and places each row by `ord`, a `remove` drops
     /// them. The number of resets.
-    fn apply_conversations(held: &mut Held, patches: Vec<ConversationPatch>) -> usize {
+    pub(crate) fn apply_conversations(held: &mut Held, patches: Vec<ConversationPatch>) -> usize {
         let ord = |row: &mp_protocol::listing::ConversationRow| row.ord.expect("an ord");
         let mut resets = 0;
         for patch in patches {
