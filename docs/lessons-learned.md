@@ -4586,12 +4586,9 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - A patch can arrive while a read of the list is in flight, and the answer may predate it; the TUI logs each patch of that mailbox and replays the log over the answer, as the desktop does, and drops the log past 64 entries for a full read.
 - A settled sync reached the open mailbox's reload by two paths, `land_sync` and the `BgResult::Sync` arm; gating only one left every full sync reading the list again, so both go through `refresh_after_settled_sync`.
 - `messages.id` has no `AUTOINCREMENT`, so deleting the newest row lets the next insert reuse its id; a test that tracks rows by id must set ids explicitly.
-<<<<<<< HEAD
 - `PRAGMA data_version` cannot tell the daemon of another process's writes while it holds pooled connections, so `list.patch.complete` excludes such writes in the protocol text instead of detecting them.
 - A model client that folds patches must fold the pending ones before it picks the row of its next step; picking first made the model test act on rows an earlier step had removed.
 - `Store::open` rebuilds a garbage file, so a test that needs a store that cannot be opened puts its path under a regular file, and one that needs a read to fail on an open store renames the `messages` table through a raw connection.
-||||||| parent of 17dae7ab (Squash commits from grouped-help)
-=======
 
 ## clap has no headings for subcommands, so `mp --help` groups them in its template (2026-12-11)
 
@@ -4600,4 +4597,3 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - The `help` subcommand exists only once the command is built, so the template is read off a built clone: building the command `get_matches` runs would fix the subcommands' bin names before argv names the binary.
 - Every walker of the help surface (`tests/cli_help_snapshot.rs`, `tests/daemon_read_only_methods.rs`, `scripts/capture-cli-help.sh`) recurses into the names under `Commands:` or any `<Topic> commands:` heading; a top-level heading that does not end in ` commands:` would silently end the walk at the top screen.
 - `cargo test --workspace` stops at the first test binary that fails, so a flaky lib test hid the failing help walk in `daemon_read_only_methods`; run with `--no-fail-fast` to see every failure.
->>>>>>> 17dae7ab (Squash commits from grouped-help)
