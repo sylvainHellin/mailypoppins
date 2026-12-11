@@ -31,80 +31,60 @@ expression: flat
         "message.move t1c@x {\"destination\":\"later\"}",
         0,
         true,
-        [
-            "cursor",
-        ],
+        [],
     ),
     (
         "message.archive t1r@x {}",
         0,
         false,
-        [
-            "cursor",
-        ],
+        [],
     ),
     (
         "message.delete t1b@x {}",
         0,
         false,
-        [
-            "cursor",
-        ],
+        [],
     ),
     (
         "message.delete s0@x {}",
         0,
         false,
-        [
-            "cursor",
-        ],
+        [],
     ),
     (
         "message.move l0@x {\"destination\":\"inbox\"}",
         1,
         false,
-        [
-            "cursor",
-        ],
+        [],
     ),
     (
         "message.set_flag s1@x {\"flagged\":true}",
         0,
         true,
-        [
-            "cursor",
-        ],
+        [],
     ),
     (
         "message.move t1a@x {\"destination\":\"inbox\"}",
         1,
         false,
-        [
-            "cursor",
-        ],
+        [],
     ),
     (
         "sender.block  {\"address\":\"spam@x.com\"}",
         0,
         false,
-        [
-            "cursor",
-        ],
+        [],
     ),
     (
         "message.move t2s@x {\"destination\":\"inbox\"}",
         1,
         false,
-        [
-            "cursor",
-        ],
+        [],
     ),
     (
         "message.delete t2a@x {}",
         0,
         false,
-        [
-            "cursor",
-        ],
+        [],
     ),
 ]

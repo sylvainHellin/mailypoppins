@@ -709,6 +709,10 @@ pub(super) fn apply_row_delta(app: &mut App, delta: &super::queries::MessageRowD
     }
     let mut rows = (*app.emails).clone();
     if super::queries::apply_row_delta(&mut rows, &mailbox, delta) {
+        // The cursor stays on its message when a row above it leaves, and on
+        // the next one when its own does.
+        let anchor = app.cursor_anchor();
+        let fallback = app.list_index;
         let rows = std::sync::Arc::new(rows);
         if let Some(slot) = app.email_cache.get_mut(app.active_mailbox) {
             *slot = Some(std::sync::Arc::clone(&rows));
@@ -716,6 +720,7 @@ pub(super) fn apply_row_delta(app: &mut App, delta: &super::queries::MessageRowD
         app.emails = rows;
         app.scrub_selection();
         app.rebuild_visible();
+        app.restore_cursor(anchor, fallback);
         return true;
     }
     app.reload_current_mailbox();

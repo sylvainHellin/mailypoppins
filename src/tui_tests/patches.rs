@@ -556,6 +556,22 @@ fn conversation_patches_keep_the_list_a_fresh_read_without_reading_it() {
     }
 }
 
+/// A `state.remove` a flat list folds without any promise keeps the cursor
+/// and the mark on their messages: a row removed above the cursor used to
+/// leave the cursor on its index, one message further down.
+#[test]
+fn a_folded_remove_keeps_the_cursor_on_its_message() {
+    let mut fx = Fixture::new("inbox", false, &[]);
+    let costs = replay(&mut fx);
+    drop(fx);
+    let lost: Vec<_> = costs
+        .iter()
+        .filter(|c| !c.lost.is_empty())
+        .map(|c| (c.step.as_str(), &c.lost))
+        .collect();
+    assert_eq!(lost, [], "nothing leaves its message");
+}
+
 /// A daemon that promised nothing gets the requests it got before T3, and
 /// the list is as fresh or as stale as it was: the patches are ignored, a
 /// flat list reloads on the invalidates and removes of its mailbox, and a
