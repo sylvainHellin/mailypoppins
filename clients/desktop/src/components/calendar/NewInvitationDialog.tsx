@@ -1,5 +1,6 @@
-// The New invitation form (SND-05, the CLI's `mp draft send --invite`; the TUI has
-// none): To, Cc, Subject, Start, End or Duration, Location, Description.
+// The New invitation form (SND-05, the CLI's `mp event create` on an account
+// without a server calendar; the TUI has none): To, Cc, Subject, Start, End
+// or Duration, Location, Description.
 // A Graph account cannot send one, and the form says so with the daemon's
 // sentence and takes no input.
 

@@ -1468,7 +1468,8 @@ fn plan_create(
         Ok(BackendChoice::None) => {
             return Err(invalid_params(format!(
                 "{name} has no calendar backend, so it has no server calendar to create the \
-                 event in; an invitation from it goes out by mail (mp draft send --invite)"
+                 event in; an invitation from it goes out by mail (send.invite, which \
+                 mp event create sends for such an account)"
             )))
         }
         Ok(_) => {}

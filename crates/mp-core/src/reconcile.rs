@@ -316,7 +316,7 @@ impl SeriesCancel {
     /// before that pass files the local copy again from the carried row
     /// (`outbox::refile_discarded`). So a cancellation they build is above
     /// every version filed or sent. It stays reachable for a hand-made
-    /// `mp draft send --invite --sequence`, another client sending from the same
+    /// `mp event create --uid --sequence`, another client sending from the same
     /// mailbox, copies sent before the guard existed, and a store rebuilt
     /// while a discarded version is only in the local store and no outbox
     /// row is left to file it again: on an account that APPENDs no copy of

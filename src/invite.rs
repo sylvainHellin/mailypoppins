@@ -22,11 +22,12 @@ pub use mp_core::invite::*;
 /// One sentence, refused in two places: the client, which must not preview an
 /// invitation it is going to refuse, and `send.invite`, which refuses it before
 /// it looks at anything else so a GUI can disable the action with its reason.
-pub const GRAPH_REFUSAL: &str = "`mp draft send --invite` is not supported for Graph accounts yet \
-                                (Graph calendar send is tracked by #0036, blocked on #0035). \
-                                Use an SMTP-configured account.";
+pub const GRAPH_REFUSAL: &str = "Sending an invitation by mail is not supported for Graph \
+                                 accounts yet (Graph calendar send is tracked by #0036, \
+                                 blocked on #0035). Use an SMTP-configured account.";
 
-/// The flags `mp draft send --invite` takes, unresolved.
+/// An invitation sent by mail (`send.invite`), as `mp event create` names it
+/// for an account without a server calendar (PERSO-437), unresolved.
 #[derive(Debug, Clone, Default)]
 pub struct InviteRequest {
     pub to: Option<String>,
@@ -37,6 +38,12 @@ pub struct InviteRequest {
     pub duration: Option<String>,
     pub location: Option<String>,
     pub description: Option<String>,
+    /// The IANA zone a wall-clock `start` or `end` is read in; the process's
+    /// local zone when absent.
+    pub zone: Option<String>,
+    /// `Some(true)` insists on bare dates, as `event.create`'s `all_day`
+    /// does; a bare-date `start` makes an all-day event either way.
+    pub all_day: Option<bool>,
     /// `SEQUENCE`, `None` for a new invitation (0). An update of one already
     /// sent passes that invitation's UID to [`plan_invite`] and a higher
     /// sequence here.
@@ -68,7 +75,7 @@ pub struct InvitePlan {
 ///
 /// `uid` is the client's when it has already previewed one, so the UID the user
 /// read is the UID that goes out, or the earlier invitation's when the user is
-/// sending an update (`mp draft send --invite --uid`), and minted here otherwise.
+/// sending an update (`mp event create --uid`), and minted here otherwise.
 pub fn plan_invite(
     account: &crate::config::AccountConfig,
     request: &InviteRequest,
@@ -82,12 +89,26 @@ pub fn plan_invite(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow!("--invite requires --subject (used as the event summary)"))?;
+        .ok_or_else(|| anyhow!("An invitation needs a summary"))?;
     let start = request
         .start
         .as_deref()
-        .ok_or_else(|| anyhow!("--invite requires --start"))?;
-    let span = resolve_span(start, request.end.as_deref(), request.duration.as_deref())?;
+        .ok_or_else(|| anyhow!("An invitation needs a start"))?;
+    let (end, duration) = (request.end.as_deref(), request.duration.as_deref());
+    let span = match request.zone.as_deref().map(str::trim) {
+        Some(name) if !name.is_empty() => {
+            let zone = crate::calendar_model::parse_zone(name).ok_or_else(|| {
+                anyhow!("unknown time zone {name:?}; use an IANA name like Europe/Berlin")
+            })?;
+            resolve_span_in(start, end, duration, zone)?
+        }
+        _ => resolve_span(start, end, duration)?,
+    };
+    if request.all_day == Some(true) && matches!(span, EventSpan::Timed { .. }) {
+        return Err(anyhow!(
+            "An all-day event takes bare dates (2026-11-18), not times"
+        ));
+    }
 
     // Attendees from --to/--cc (deduplicated, bare addresses). The To/Cc
     // headers keep the full form; ATTENDEE lines take the extracted address.
@@ -105,7 +126,7 @@ pub fn plan_invite(
     }
     if attendees.is_empty() {
         return Err(anyhow!(
-            "--invite requires at least one recipient via --to/--cc"
+            "An invitation by mail needs at least one attendee: --to or --cc"
         ));
     }
 
@@ -678,6 +699,77 @@ mod tests {
         };
         assert_eq!(err("  "), "--uid is empty");
         assert_eq!(err("a\r\nb"), "--uid must be a single line of text");
+    }
+
+    /// `mp event create --zone` on an account without a server calendar
+    /// (PERSO-437): a wall-clock time is read in the zone named, not in the
+    /// process's own.
+    #[test]
+    fn a_zone_reads_a_wall_clock_time_in_it() {
+        let req = InviteRequest {
+            duration: Some("1h".to_string()),
+            zone: Some("America/New_York".to_string()),
+            ..request("2026-07-20T14:00")
+        };
+        let plan = plan_invite(&account(), &req, None).unwrap();
+        let EventSpan::Timed { start, end } = plan.spec.span else {
+            panic!("a timed span");
+        };
+        assert_eq!(start.to_rfc3339(), "2026-07-20T18:00:00+00:00");
+        assert_eq!(end.to_rfc3339(), "2026-07-20T19:00:00+00:00");
+
+        let unknown = InviteRequest {
+            zone: Some("Mars/Olympus".to_string()),
+            ..req
+        };
+        assert_eq!(
+            format!("{:#}", plan_invite(&account(), &unknown, None).unwrap_err()),
+            "unknown time zone \"Mars/Olympus\"; use an IANA name like Europe/Berlin"
+        );
+    }
+
+    /// `--all-day` insists on bare dates, as it does for a server event.
+    #[test]
+    fn all_day_refuses_a_time() {
+        let timed = InviteRequest {
+            duration: Some("1h".to_string()),
+            all_day: Some(true),
+            ..request("2026-07-20T14:00")
+        };
+        assert_eq!(
+            format!("{:#}", plan_invite(&account(), &timed, None).unwrap_err()),
+            "An all-day event takes bare dates (2026-11-18), not times"
+        );
+        let dated = InviteRequest {
+            all_day: Some(true),
+            ..request("2026-12-24")
+        };
+        assert!(plan_invite(&account(), &dated, None).is_ok());
+    }
+
+    /// The refusals name what `mp event create` and the desktop form call
+    /// the fields, not the retired `--invite`.
+    #[test]
+    fn an_incomplete_invitation_is_refused_in_order() {
+        let err =
+            |req: &InviteRequest| format!("{:#}", plan_invite(&account(), req, None).unwrap_err());
+        assert_eq!(
+            err(&InviteRequest::default()),
+            "An invitation needs a summary"
+        );
+        let no_start = InviteRequest {
+            subject: Some("Planning".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(err(&no_start), "An invitation needs a start");
+        let nobody = InviteRequest {
+            to: None,
+            ..request("2026-12-24")
+        };
+        assert_eq!(
+            err(&nobody),
+            "An invitation by mail needs at least one attendee: --to or --cc"
+        );
     }
 
     #[test]

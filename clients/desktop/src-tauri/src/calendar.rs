@@ -40,7 +40,7 @@
 //!
 //! A new invitation (SND-05) is `send.invite`, awaited as `send_invite`: the
 //! daemon builds the `VEVENT` and the iMIP message and submits it through
-//! its outbox. Its refusals are the CLI's (`--invite requires --subject`),
+//! its outbox. Its refusals are the CLI's (`An invitation needs a summary`),
 //! so the three a form can check (a subject, a start, one recipient) are
 //! checked here before the call, in the form's words; any other refusal is
 //! passed on as the daemon's sentence. The daemon refuses `send.invite` from

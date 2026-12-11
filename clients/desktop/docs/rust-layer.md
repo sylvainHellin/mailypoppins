@@ -419,9 +419,9 @@ The daemon refuses `send.invite` on a Graph account (`ANO-4`) before it looks at
 That call is refused before an operation id exists, and `refusal` is the daemon's sentence, taken off the refusal text by `error::refusal_sentence` (the session keeps a refusal's `data` too, behind `mp_client::session::refusal`, and this one carries none a client needs).
 An `imap` account answers `refusal: null` without that call, and an unknown one is `not_found`.
 
-`send_invite` is `mp draft send --invite`: `send.invite` builds the `VEVENT` and the iMIP message and submits it through the durable outbox, awaited as `kind: "send_invite"` with a `SendOutcome`.
+`send_invite` is `mp event create` on an account without a server calendar: `send.invite` builds the `VEVENT` and the iMIP message and submits it through the durable outbox, awaited as `kind: "send_invite"` with a `SendOutcome`.
 The layer sends only the fields that are not empty, and never `uid`, `signature` or a hold: the daemon mints the UID, and `send.invite` takes no hold.
-The daemon's refusals are the CLI's (`--invite requires --subject (used as the event summary)`), so the three a form can check are checked before the call, in the form's words and in the daemon's order: "An invitation needs a subject", "An invitation needs a start", "An invitation needs at least one recipient in To or Cc".
+The daemon's refusals are the CLI's (`An invitation needs a summary`), so the three a form can check are checked before the call, in the form's words and in the daemon's order: "An invitation needs a subject", "An invitation needs a start", "An invitation needs at least one recipient in To or Cc".
 Any other refusal, the Graph one first of all, comes back as a `protocol` error whose message is the daemon's sentence alone, with its code.
 
 ## The reminders

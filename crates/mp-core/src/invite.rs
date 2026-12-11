@@ -947,7 +947,7 @@ fn span_with(
 }
 
 // ---------------------------------------------------------------------------
-// The `mp draft send --invite` request, shared by the client and the daemon (P4-U12)
+// The invitation-by-mail request (`send.invite`), shared by the client and the daemon (P4-U12)
 // ---------------------------------------------------------------------------
 
 /// `ANO-4`: Graph accounts cannot send iMIP invitations yet (Graph send is

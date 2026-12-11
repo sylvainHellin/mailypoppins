@@ -251,7 +251,7 @@ const CONTACT_SEARCH_LIMIT: usize = 20;
 
 /// The daemon's `GRAPH_REFUSAL` for `send.invite` (`ANO-4`), word for word.
 pub const GRAPH_INVITE_REFUSAL: &str =
-    "`mp draft send --invite` is not supported for Graph accounts yet \
+    "Sending an invitation by mail is not supported for Graph accounts yet \
      (Graph calendar send is tracked by #0036, blocked on #0035). Use an SMTP-configured account.";
 
 /// The daemon's `GRAPH_RSVP_REFUSAL` (`ANO-4`), word for word.
@@ -5994,10 +5994,9 @@ impl Fixture {
                 if s.backend(&account) == "graph" {
                     return Err(refusal(GRAPH_INVITE_REFUSAL));
                 }
-                let subject = text("subject").ok_or_else(|| {
-                    refusal("--invite requires --subject (used as the event summary)")
-                })?;
-                let start = text("start").ok_or_else(|| refusal("--invite requires --start"))?;
+                let subject =
+                    text("subject").ok_or_else(|| refusal("An invitation needs a summary"))?;
+                let start = text("start").ok_or_else(|| refusal("An invitation needs a start"))?;
                 let (end, duration) = (text("end"), text("duration"));
                 match (&end, &duration) {
                     (Some(_), Some(_)) => {
@@ -6012,7 +6011,7 @@ impl Fixture {
                 recipients.extend(recipients_of(text("cc").as_deref(), "Cc"));
                 if recipients.is_empty() {
                     return Err(refusal(
-                        "--invite requires at least one recipient via --to/--cc",
+                        "An invitation by mail needs at least one attendee: --to or --cc",
                     ));
                 }
                 let id = s.next_operation_id("fixture-invite");
@@ -8528,11 +8527,11 @@ mod tests {
         assert_eq!(sentence(json!({"account": "home"})), GRAPH_INVITE_REFUSAL);
         assert_eq!(
             sentence(json!({"account": "work"})),
-            "--invite requires --subject (used as the event summary)"
+            "An invitation needs a summary"
         );
         assert_eq!(
             sentence(json!({"account": "work", "subject": "Kick-off"})),
-            "--invite requires --start"
+            "An invitation needs a start"
         );
         let timed = json!({"account": "work", "subject": "Kick-off", "start": "2099-12-01T10:00"});
         assert_eq!(
@@ -8550,7 +8549,7 @@ mod tests {
         nobody["duration"] = json!("1h");
         assert_eq!(
             sentence(nobody.clone()),
-            "--invite requires at least one recipient via --to/--cc"
+            "An invitation by mail needs at least one attendee: --to or --cc"
         );
         assert_eq!(f.operation_count(), 0);
         let mut invite = nobody;

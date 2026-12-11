@@ -234,6 +234,7 @@ const RENAMED: &[(&[&str], &[&str])] = &[
     (&["block", "remove"], &["unblock"]),
     (&["block", "list"], &["blocked"]),
     (&["event", "respond"], &["invite"]),
+    (&["event", "create"], &["send", "--invite"]),
     (&["util", "gc"], &["store", "gc"]),
     (&["util", "cutover"], &["cutover"]),
     (&["util", "dump-mailbox"], &["dump-mailbox"]),
@@ -275,8 +276,10 @@ fn renamed_row(
 /// 0.14 nested the flat commands under nouns (PERSO-436); the oracle knows
 /// the flat names only, so a parity row hands it the same request under its
 /// old name ([`RENAMED`]): `mail archive` becomes `archive`, `draft approve`
-/// becomes `mark-approved`, `util gc` becomes `store gc`, and `event respond`
-/// on an invitation mail becomes `invite <answer> <selector>`. The global
+/// becomes `mark-approved`, `util gc` becomes `store gc`, `event respond`
+/// on an invitation mail becomes `invite <answer> <selector>`, and `event
+/// create` on an account without a server calendar becomes `send --invite`
+/// with `--subject` and `--description` (PERSO-437). The global
 /// options before the command keep their place; a command the rename left
 /// alone, or an argv with none, passes through unchanged.
 pub fn oracle_argv<S: AsRef<str>>(args: &[S]) -> Vec<String> {
@@ -302,6 +305,16 @@ pub fn oracle_argv<S: AsRef<str>>(args: &[S]) -> Vec<String> {
             renamed.extend([tail[1].clone(), tail[0].clone()]);
             renamed.extend(tail[2..].iter().cloned());
         }
+        // An invitation by mail was `send --invite`, whose summary was
+        // `--subject` and whose description `--description` (PERSO-437).
+        ["event", "create"] => renamed.extend(tail.iter().map(|arg| {
+            match arg.as_str() {
+                "--summary" => "--subject",
+                "--body" => "--description",
+                other => other,
+            }
+            .to_string()
+        })),
         _ => renamed.extend(tail.iter().cloned()),
     }
     renamed
@@ -335,9 +348,9 @@ pub fn todays_command(old: &[&str]) -> Vec<String> {
 /// <selector>`), both renamed in 0.14 (PERSO-436), so this takes that
 /// deliberate change out of a parity row the way
 /// [`graph_without_smtp_warning`] does. The command the row ran names its
-/// own path; any other old name is rewritten by [`RENAMED`] except the two
+/// own path; any other old name is rewritten by [`RENAMED`] except the three
 /// it cannot decide alone: `delete`, today's `draft delete` or `mail delete`,
-/// and `invite`, whose arguments moved.
+/// `invite`, whose arguments moved, and `send --invite`, whose flags did.
 pub fn todays_command_names(args: &[&str], mut out: Output) -> Output {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let ran = renamed_row(&args).map(|(_, today, old)| (today, old));
@@ -355,7 +368,7 @@ fn todays_names_in(
     let rows = ran.into_iter().chain(
         RENAMED
             .iter()
-            .filter(|(_, old)| !matches!(old, ["delete"] | ["invite"]))
+            .filter(|(_, old)| !matches!(old, ["delete"] | ["invite"] | ["send", "--invite"]))
             .copied(),
     );
     let mut text = text.to_string();

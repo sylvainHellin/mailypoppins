@@ -512,8 +512,9 @@ export const GUI_ENTRIES: PaletteEntry[] = [
   { section: "ACTIVITY", label: "Dismiss all notices", keys: [], id: "dismiss_all_notices", badge: null },
   // The TUI has no outbox view: `go` is free in its `g` go family, and `R`
   // in every context; `d` is the view's own reading of Delete.
-  // The TUI has no invitation form (the CLI's `mp draft send --invite`) and no key
-  // for one: the palette and the Calendar view's toolbar.
+  // The TUI has no invitation form (the CLI's `mp event create` on an account
+  // without a server calendar) and no key for one: the palette and the
+  // Calendar view's toolbar.
   { section: "CALENDAR", label: "New invitation", keys: [], id: "new_invitation", badge: null },
   // The second and third actions of the CALENDAR rows `h/l` and `a/d/w`.
   { section: "CALENDAR", label: "Next day or week", keys: ["l", "]"], id: "calendar_next", badge: null },

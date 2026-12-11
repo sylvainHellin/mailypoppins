@@ -60,7 +60,7 @@ Commands:
   delete         Delete local drafts, or with --sent every sent draft of the account
   approve        Mark a draft as approved
   unapprove      Demote an approved draft back to `draft` status (reverse of `mp draft approve`)
-  send           Send a single approved email, or (with --invite) a calendar invitation
+  send           Send a single approved email (a calendar invitation is `mp event create`)
   send-approved  Send every approved draft of the account
   resolve        Keep one text of a drafts-mirror conflict and retire the other
   help           Print this message or the help of the given subcommand(s)
@@ -220,31 +220,18 @@ Options:
   -h, --help               Print help
 
 $ mp draft send --help
-Send a single approved email, or (with --invite) a calendar invitation
+Send a single approved email (a calendar invitation is `mp event create`)
 
-Usage: mp draft send [OPTIONS] [SELECTOR]
+Usage: mp draft send [OPTIONS] <SELECTOR>
 
 Arguments:
-  [SELECTOR]  Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id> (omit when using --invite)
+  <SELECTOR>  Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
 
 Options:
-  -y, --yes                        Skip confirmation prompt
-      --invite                     Send an iMIP calendar invitation (METHOD:REQUEST) instead of a draft. Attendees come from --to/--cc; the subject is used as the event summary. Requires --to, --start and --subject; a timed event also needs one of --end/--duration, an all-day event (a bare date --start) does not
-      --to <TO>                    Invite recipient(s), comma-separated (invite mode; ATTENDEE + To)
-      --cc <CC>                    Invite CC recipient(s), comma-separated (invite mode; ATTENDEE + Cc)
-      --subject <SUBJECT>          Event subject / summary (invite mode)
-      --start <START>              Event start. Local time (2026-07-20T14:00 or "2026-07-20 14:00") or RFC3339 with offset (2026-07-20T14:00:00+02:00, ...Z). A bare date (2026-12-24) makes an all-day event. Invite mode
-      --end <END>                  Event end, the same kind as --start. For an all-day event it is the last day, inclusive (--start 2026-12-24 --end 2027-01-08 covers 24 Dec through 8 Jan); omit it for a single day. A timed event needs this or --duration
-      --duration <DURATION>        Event duration instead of --end: ISO8601 (PT1H30M) or short (1h30m); whole days (P3D, 3d) for an all-day event
-      --location <LOCATION>        Optional event location (invite mode)
-      --description <DESCRIPTION>  Optional event description / body (invite mode)
-      --uid <UID>                  Re-send an invitation already sent, as an update: give its UID (the `UID:` line of its preview or its invite.ics) and a higher --sequence. Calendar clients replace the event only when the UID is the same and the SEQUENCE is higher than the one they hold; without --uid a fresh UID is minted (a new event)
-      --sequence <N>               The update's SEQUENCE, higher than the last one sent for this UID (the first invitation goes out as 0, so a first update is 1). Needs --uid
-  -s, --signature <SIGNATURE>      Signature to use in the invitation (overrides config default)
-      --no-signature               Skip the signature in the invitation
-  -A, --account <ACCOUNT>          Account to use
-      --profile <NAME>             Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-  -h, --help                       Print help
+  -y, --yes                Skip confirmation prompt
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
 
 $ mp draft send-approved --help
 Send every approved draft of the account
@@ -1139,7 +1126,7 @@ One calendar event: create, change, cancel, delete, show or answer it
 Usage: mp event [OPTIONS] <COMMAND>
 
 Commands:
-  create   Create an event in the account's server calendar; the server sends the invitations
+  create   Create an event in the account's server calendar, whose server sends the invitations, or mail the invitation from an account without one
   update   Change an event: only the fields you name change, and the attendees get an update
   cancel   Cancel a meeting you organize: every attendee gets the cancellation
   delete   Delete an event that tells nobody: one without attendees, or your copy of a meeting its organizer cancelled
@@ -1160,7 +1147,7 @@ Examples:
   mp event respond imip:42 decline -A perso
 
 $ mp event create --help
-Create an event in the account's server calendar; the server sends the invitations
+Create an event in the account's server calendar, whose server sends the invitations, or mail the invitation from an account without one
 
 Usage: mp event create [OPTIONS] --summary <TEXT> --start <WHEN>
 
@@ -1194,6 +1181,22 @@ Options:
       --json                 Print the settled `event.create` result as JSON on stdout
   -h, --help                 Print help
 
+Invitation by mail (an account without a server calendar):
+      --cc <ADDR>         An attendee, also on the mail's Cc line (repeatable)
+      --uid <UID>         Re-send an invitation already sent, as an update: its UID, as the UID line of its preview or its invite.ics gives it, with a higher --sequence (without --uid a new event gets a fresh UID)
+      --sequence <N>      The update's SEQUENCE, higher than the last one sent for this UID (a first invitation goes out as 0, so a first update is 1)
+  -s, --signature <NAME>  The signature under the description (default the account's)
+      --no-signature      No signature under the description
+  -y, --yes               Send without the preview's question
+
+An account without a server calendar (calendar_backend = "none") has no event
+to create: the command previews an iMIP invitation (METHOD:REQUEST) to the
+--to and --cc attendees, asks unless --yes, and mails it, the summary as its
+subject and the description as its body. The preview's UID with --uid and a
+higher --sequence re-sends it as an update. --calendar, --optional, --room,
+--teams, --reminder, --show-as, --repeat, --transaction-id and --json need a
+server calendar; the invitation-by-mail flags need an account without one.
+
 WHEN is a time read in --zone (2026-11-18T14:00), a time with an offset
 (2026-11-18T14:00:00+01:00), or a bare date (2026-11-18) for an all-day event,
 whose --end is its last day, included. --duration takes 1h30m or PT1H30M.
@@ -1211,6 +1214,7 @@ most once.
 Examples:
   mp event create -A evoqs --summary Standup --start 2026-11-23T09:00 --duration 15m --repeat weekly --on MO,WE,FR --until 2026-12-18
   mp event create -A evoqs --summary Review --start 2026-11-26T14:00 --duration 1h --repeat monthly --monthly-by weekday --count 6
+  mp event create -A gmail --summary Planning --start 2026-07-20T14:00 --duration 1h --to ada@example.com --cc bob@example.com
 
 $ mp event update --help
 Change an event: only the fields you name change, and the attendees get an update

@@ -1169,6 +1169,33 @@ fn event_create_through_the_cli() {
         no_teams.contains("The calendar Holidays of evoqs offers no Teams meetings"),
         "{no_teams}"
     );
+
+    // The invitation-by-mail flags need an account without a server
+    // calendar (PERSO-437), and are refused by name before a call.
+    let by_mail = slice.err(&[
+        "event",
+        "create",
+        "-A",
+        SERVER,
+        "--summary",
+        "Call",
+        "--start",
+        &start,
+        "--duration",
+        "30m",
+        "--cc",
+        "ada@example.com",
+        "--uid",
+        "earlier@example.com",
+    ]);
+    assert_eq!(
+        by_mail.lines().last().unwrap_or_default(),
+        format!(
+            "Error: {SERVER} creates the event in its server calendar, whose server sends the \
+             invitations, so it takes no --cc, --uid: they are for an invitation mailed from an \
+             account without a server calendar; --optional invites an optional attendee"
+        )
+    );
 }
 
 /// `mp event update --clear-attendees` removes every attendee, as emptying

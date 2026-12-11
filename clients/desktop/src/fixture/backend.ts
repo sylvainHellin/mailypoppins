@@ -644,7 +644,7 @@ export const NO_CONFIG = "There is no config.toml yet; add an account first";
 
 /** fixture.rs's `GRAPH_INVITE_REFUSAL`, the daemon's `send.invite` refusal of a Graph account. */
 export const GRAPH_INVITE_REFUSAL =
-  "`mp draft send --invite` is not supported for Graph accounts yet (Graph calendar send is tracked by #0036, blocked on #0035). Use an SMTP-configured account.";
+  "Sending an invitation by mail is not supported for Graph accounts yet (Graph calendar send is tracked by #0036, blocked on #0035). Use an SMTP-configured account.";
 
 /** fixture.rs's `GRAPH_RSVP_REFUSAL`, what the probe answers for `home`. */
 export const GRAPH_RSVP_REFUSAL = "RSVP is not supported for Graph accounts yet (#0036, blocked on #0035)";

@@ -1,6 +1,6 @@
 //! The seeded root the Phase 4 send slice is measured against (plan P4-U11).
 //!
-//! `mp draft send [-y]`, `mp draft send --invite …`, `mp draft send-approved [-y]
+//! `mp draft send [-y]`, `mp event create` by mail, `mp draft send-approved [-y]
 //! [--all-accounts]` and `mp outbox list|retry|discard` all answer about one
 //! account's drafts and one account's outbox table, so they are all compared
 //! against one fixture. It is [`draft_fixture`] - itself [`read_fixture`] plus
@@ -72,7 +72,7 @@ pub const OTHER_ACCOUNT: &str = read_fixture::OTHER_ACCOUNT;
 /// existed.
 pub const STORELESS_ACCOUNT: &str = read_fixture::STORELESS_ACCOUNT;
 
-/// The account whose transport is Microsoft Graph: the one `mp draft send --invite`
+/// The account whose transport is Microsoft Graph: the one an invitation by mail
 /// refuses outright (`ANO-4`) and the one whose `mp draft send` preview is the
 /// simplified block rather than the draft preview.
 pub const GRAPH_ACCOUNT: &str = "graph";
@@ -265,11 +265,14 @@ pub fn release_commit_hold(dir: &Path, method: &str) {
 /// `alpha` is still first and still the default. Both set
 /// `sync_interval_secs = 0`: they have a server, and the daemon scheduler's
 /// startup sync (PERSO-178) would otherwise run on them during a slow test.
+/// `graph` has no server calendar, so `mp event create` on it is an
+/// invitation by mail, which `ANO-4` refuses (PERSO-437).
 pub const EXTRA_ACCOUNTS: &str = r#"
 [[accounts]]
 name = "graph"
 default_from = "graph@example.com"
 auth_method = "graph"
+calendar_backend = "none"
 
 [accounts.imap]
 sync_interval_secs = 0
@@ -709,31 +712,28 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 // The refusals, verbatim
 // ---------------------------------------------------------------------------
 
-/// `mp draft send` with neither a selector nor `--invite`.
-pub const SEND_NEEDS_A_SELECTOR: &str =
-    "`mp draft send` needs a draft selector, or use `--invite` to \
-                                         send a calendar invitation";
-
-/// `mp draft send --invite` on a Graph account: the refusal `ANO-4` records, made
-/// before anything else about the invitation is looked at.
+/// An invitation by mail (`send.invite`, `mp event create` on an account
+/// without a server calendar) from a Graph account: the refusal `ANO-4`
+/// records, made before anything else about the invitation is looked at.
 pub const GRAPH_INVITE_REFUSAL: &str =
-    "`mp draft send --invite` is not supported for Graph accounts yet (Graph calendar send is tracked \
-     by #0036, blocked on #0035). Use an SMTP-configured account.";
+    "Sending an invitation by mail is not supported for Graph accounts yet (Graph calendar send is \
+     tracked by #0036, blocked on #0035). Use an SMTP-configured account.";
 
-/// `mp draft send --invite` with no `--subject`.
-pub const INVITE_NEEDS_A_SUBJECT: &str = "--invite requires --subject (used as the event summary)";
+/// An invitation by mail with no summary.
+pub const INVITE_NEEDS_A_SUBJECT: &str = "An invitation needs a summary";
 
-/// `mp draft send --invite` with no `--start`.
-pub const INVITE_NEEDS_A_START: &str = "--invite requires --start";
+/// An invitation by mail with no start.
+pub const INVITE_NEEDS_A_START: &str = "An invitation needs a start";
 
-/// `mp draft send --invite` with neither `--to` nor `--cc`.
-pub const INVITE_NEEDS_A_RECIPIENT: &str = "--invite requires at least one recipient via --to/--cc";
+/// An invitation by mail with neither `to` nor `cc`.
+pub const INVITE_NEEDS_A_RECIPIENT: &str =
+    "An invitation by mail needs at least one attendee: --to or --cc";
 
 /// The prompt `mp draft send` and `mp draft send-approved` print, and the answer a closed
 /// stdin gives.
 pub const SEND_PROMPT: &str = "Send this email? [y/N] ";
 
-/// The prompt `mp draft send --invite` prints.
+/// The prompt `mp event create` prints before it mails an invitation.
 pub const INVITE_PROMPT: &str = "Send this invitation? [y/N] ";
 
 /// What either of them prints when the answer is not yes.

@@ -22,7 +22,7 @@
 //!
 //! Building on `send_fixture` rather than beside it keeps one definition of
 //! "the Graph account" - which `ANO-4` needs twice over, once for
-//! `mp draft send --invite` and once for `mp event respond <selector> accept`. A *successful* RSVP
+//! an invitation by mail (`send.invite`) and once for `mp event respond <selector> accept`. A *successful* RSVP
 //! needs a server to submit to: a routed-side row moves [`ACCOUNT`] onto the
 //! fake SMTP and IMAP servers (`super::wire_fixture::WireServers`, PERSO-331).
 //!

@@ -43,9 +43,10 @@ struct Cli {
 }
 
 /// The signature a draft writer splices into the new draft: `-s/--signature`
-/// and `--no-signature`, on the four commands that write one (`mp draft new`,
-/// `mp draft reply`, `mp draft forward`, and `mp draft send --invite`, whose invitation has no
-/// draft body to carry it).
+/// and `--no-signature`, on the three commands that write one (`mp draft new`,
+/// `mp draft reply`, `mp draft forward`); `mp event create` takes its own pair
+/// for an invitation by mail ([`ByMailFlags`]), which has no draft body to
+/// carry one.
 #[derive(clap::Args, Clone, Debug, Default)]
 struct SignatureFlags {
     /// Signature to use (overrides config default)
@@ -447,70 +448,14 @@ enum DraftAction {
         #[arg(value_name = "SELECTOR")]
         selector: String,
     },
-    /// Send a single approved email, or (with --invite) a calendar invitation
+    /// Send a single approved email (a calendar invitation is `mp event create`)
     Send {
         /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
-        /// (omit when using --invite)
         #[arg(value_name = "SELECTOR")]
-        selector: Option<String>,
+        selector: String,
         /// Skip confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
-        /// Send an iMIP calendar invitation (METHOD:REQUEST) instead of a draft.
-        /// Attendees come from --to/--cc; the subject is used as the event
-        /// summary. Requires --to, --start and --subject; a timed event also
-        /// needs one of --end/--duration, an all-day event (a bare date
-        /// --start) does not.
-        #[arg(long)]
-        invite: bool,
-        /// Invite recipient(s), comma-separated (invite mode; ATTENDEE + To).
-        #[arg(long)]
-        to: Option<String>,
-        /// Invite CC recipient(s), comma-separated (invite mode; ATTENDEE + Cc).
-        #[arg(long)]
-        cc: Option<String>,
-        /// Event subject / summary (invite mode).
-        #[arg(long)]
-        subject: Option<String>,
-        /// Event start. Local time (2026-07-20T14:00 or "2026-07-20 14:00") or
-        /// RFC3339 with offset (2026-07-20T14:00:00+02:00, ...Z). A bare date
-        /// (2026-12-24) makes an all-day event. Invite mode.
-        #[arg(long)]
-        start: Option<String>,
-        /// Event end, the same kind as --start. For an all-day event it is the
-        /// last day, inclusive (--start 2026-12-24 --end 2027-01-08 covers 24 Dec
-        /// through 8 Jan); omit it for a single day. A timed event needs this
-        /// or --duration.
-        #[arg(long)]
-        end: Option<String>,
-        /// Event duration instead of --end: ISO8601 (PT1H30M) or short (1h30m);
-        /// whole days (P3D, 3d) for an all-day event.
-        #[arg(long)]
-        duration: Option<String>,
-        /// Optional event location (invite mode).
-        #[arg(long)]
-        location: Option<String>,
-        /// Optional event description / body (invite mode).
-        #[arg(long)]
-        description: Option<String>,
-        /// Re-send an invitation already sent, as an update: give its UID (the
-        /// `UID:` line of its preview or its invite.ics) and a higher
-        /// --sequence. Calendar clients replace the event only when the UID is
-        /// the same and the SEQUENCE is higher than the one they hold; without
-        /// --uid a fresh UID is minted (a new event).
-        #[arg(long, value_name = "UID", requires = "invite")]
-        uid: Option<String>,
-        /// The update's SEQUENCE, higher than the last one sent for this UID
-        /// (the first invitation goes out as 0, so a first update is 1).
-        /// Needs --uid.
-        #[arg(long, value_name = "N", requires = "uid")]
-        sequence: Option<u32>,
-        /// Signature to use in the invitation (overrides config default)
-        #[arg(short, long, requires = "invite")]
-        signature: Option<String>,
-        /// Skip the signature in the invitation
-        #[arg(long, requires = "invite")]
-        no_signature: bool,
     },
     /// Send every approved draft of the account
     SendApproved {
@@ -1143,9 +1088,17 @@ impl From<ViewLayout> for mailypoppins::calendar_cmd::Layout {
 /// `mp calendar view --json` prints.
 #[derive(Subcommand)]
 enum EventAction {
-    /// Create an event in the account's server calendar; the server sends
-    /// the invitations
+    /// Create an event in the account's server calendar, whose server sends
+    /// the invitations, or mail the invitation from an account without one
     #[command(after_help = "\
+An account without a server calendar (calendar_backend = \"none\") has no event
+to create: the command previews an iMIP invitation (METHOD:REQUEST) to the
+--to and --cc attendees, asks unless --yes, and mails it, the summary as its
+subject and the description as its body. The preview's UID with --uid and a
+higher --sequence re-sends it as an update. --calendar, --optional, --room,
+--teams, --reminder, --show-as, --repeat, --transaction-id and --json need a
+server calendar; the invitation-by-mail flags need an account without one.
+
 WHEN is a time read in --zone (2026-11-18T14:00), a time with an offset
 (2026-11-18T14:00:00+01:00), or a bare date (2026-11-18) for an all-day event,
 whose --end is its last day, included. --duration takes 1h30m or PT1H30M.
@@ -1162,7 +1115,8 @@ most once.
 
 Examples:
   mp event create -A evoqs --summary Standup --start 2026-11-23T09:00 --duration 15m --repeat weekly --on MO,WE,FR --until 2026-12-18
-  mp event create -A evoqs --summary Review --start 2026-11-26T14:00 --duration 1h --repeat monthly --monthly-by weekday --count 6")]
+  mp event create -A evoqs --summary Review --start 2026-11-26T14:00 --duration 1h --repeat monthly --monthly-by weekday --count 6
+  mp event create -A gmail --summary Planning --start 2026-07-20T14:00 --duration 1h --to ada@example.com --cc bob@example.com")]
     Create {
         #[command(flatten)]
         event: Box<CreateFlags>,
@@ -1560,16 +1514,165 @@ struct CreateFlags {
     transaction_id: Option<String>,
     #[command(flatten)]
     repeat: RepeatFlags,
+    #[command(flatten)]
+    by_mail: ByMailFlags,
+}
+
+/// The help heading of [`ByMailFlags`], set on each flag: a struct's
+/// `next_help_heading` would carry over to `--json`, declared after it.
+const BY_MAIL_HEADING: &str = "Invitation by mail (an account without a server calendar)";
+
+/// What only an invitation sent by mail takes: `mp event create` on an
+/// account without a server calendar (PERSO-437).
+#[derive(clap::Args, Clone, Debug, Default)]
+struct ByMailFlags {
+    /// An attendee, also on the mail's Cc line (repeatable)
+    #[arg(long = "cc", value_name = "ADDR", help_heading = BY_MAIL_HEADING)]
+    cc: Vec<String>,
+    /// Re-send an invitation already sent, as an update: its UID, as the
+    /// UID line of its preview or its invite.ics gives it, with a higher
+    /// --sequence (without --uid a new event gets a fresh UID)
+    #[arg(long, value_name = "UID", help_heading = BY_MAIL_HEADING)]
+    uid: Option<String>,
+    /// The update's SEQUENCE, higher than the last one sent for this UID
+    /// (a first invitation goes out as 0, so a first update is 1)
+    #[arg(
+        long,
+        value_name = "N",
+        requires = "uid",
+        help_heading = BY_MAIL_HEADING
+    )]
+    sequence: Option<u32>,
+    /// The signature under the description (default the account's)
+    #[arg(short, long, value_name = "NAME", help_heading = BY_MAIL_HEADING)]
+    signature: Option<String>,
+    /// No signature under the description
+    #[arg(long, help_heading = BY_MAIL_HEADING)]
+    no_signature: bool,
+    /// Send without the preview's question
+    #[arg(short = 'y', long, help_heading = BY_MAIL_HEADING)]
+    yes: bool,
+}
+
+impl ByMailFlags {
+    /// The flags given, as typed, for the refusal on an account with a server
+    /// calendar.
+    fn given(&self) -> Vec<&'static str> {
+        [
+            (!self.cc.is_empty(), "--cc"),
+            (self.uid.is_some(), "--uid"),
+            (self.sequence.is_some(), "--sequence"),
+            (self.signature.is_some(), "--signature"),
+            (self.no_signature, "--no-signature"),
+            (self.yes, "--yes"),
+        ]
+        .into_iter()
+        .filter_map(|(given, flag)| given.then_some(flag))
+        .collect()
+    }
 }
 
 impl CreateFlags {
+    /// The flags given that need a server calendar, as typed, for the
+    /// refusal on an account without one.
+    fn server_only(&self, json: bool) -> Vec<&'static str> {
+        [
+            (self.calendar.is_some(), "--calendar"),
+            (!self.optional.is_empty(), "--optional"),
+            (!self.room.is_empty(), "--room"),
+            (self.teams, "--teams"),
+            (self.reminder.is_some(), "--reminder"),
+            (self.no_reminder, "--no-reminder"),
+            (self.show_as.is_some(), "--show-as"),
+            (self.transaction_id.is_some(), "--transaction-id"),
+            (self.repeat.repeat.is_some(), "--repeat"),
+            (json, "--json"),
+        ]
+        .into_iter()
+        .filter_map(|(given, flag)| given.then_some(flag))
+        .collect()
+    }
+
+    /// The refusal of the flags that do not fit where the event goes:
+    /// `by_mail` when `account` has no server calendar.
+    fn misplaced(&self, account: &str, by_mail: bool, json: bool) -> Option<String> {
+        let list = |flags: &[&str]| flags.join(", ");
+        if by_mail {
+            let flags = self.server_only(json);
+            if flags.is_empty() {
+                return None;
+            }
+            let cc = if self.optional.is_empty() {
+                ""
+            } else {
+                "; --cc puts an attendee on the invitation's Cc line"
+            };
+            Some(format!(
+                "{account} has no server calendar, so mp event create mails the invitation \
+                 (iMIP), which takes no {}: {} for an event in a server calendar{cc}",
+                list(&flags),
+                if flags.len() == 1 {
+                    "it is"
+                } else {
+                    "they are"
+                },
+            ))
+        } else {
+            let flags = self.by_mail.given();
+            if flags.is_empty() {
+                return None;
+            }
+            let optional = if self.by_mail.cc.is_empty() {
+                ""
+            } else {
+                "; --optional invites an optional attendee"
+            };
+            Some(format!(
+                "{account} creates the event in its server calendar, whose server sends the \
+                 invitations, so it takes no {}: {} for an invitation mailed from an account \
+                 without a server calendar{optional}",
+                list(&flags),
+                if flags.len() == 1 {
+                    "it is"
+                } else {
+                    "they are"
+                },
+            ))
+        }
+    }
+
+    /// The description, `--body` or read from `--body-file`.
+    fn description(&self) -> Result<Option<String>> {
+        Ok(match &self.body_file {
+            Some(path) => Some(read_text_file(path, "the description")?),
+            None => self.body.clone(),
+        })
+    }
+
+    /// `send.invite`'s request, for an account without a server calendar:
+    /// the summary is the mail's subject, the description its body, and the
+    /// attendees its To and Cc lines.
+    fn invite_request(&self) -> Result<mailypoppins::invite::InviteRequest> {
+        let field = |addresses: &[String]| (!addresses.is_empty()).then(|| addresses.join(", "));
+        Ok(mailypoppins::invite::InviteRequest {
+            to: field(&self.to),
+            cc: field(&self.by_mail.cc),
+            subject: Some(self.summary.clone()),
+            start: Some(self.start.clone()),
+            end: self.end.clone(),
+            duration: self.duration.clone(),
+            location: self.location.clone(),
+            description: self.description()?,
+            zone: self.zone.clone(),
+            all_day: self.all_day.then_some(true),
+            sequence: self.by_mail.sequence,
+        })
+    }
+
     /// `event.create`'s params for `account`.
     fn params(&self, account: &str) -> Result<mp_protocol::calendar::EventCreateParams> {
         use mp_protocol::calendar::{EventCreateParams, EventInputParams};
-        let body = match &self.body_file {
-            Some(path) => Some(read_text_file(path, "the description")?),
-            None => self.body.clone(),
-        };
+        let body = self.description()?;
         let attendees = attendee_inputs(&self.to, &self.optional, &self.room);
         let recurrence = match self.repeat.request() {
             Some(request) => {
@@ -2049,28 +2152,18 @@ enum ConfigAction {
 fn prompt_confirmation(message: &str) -> bool {
     print!("{} [y/N] ", message);
     let _ = io::stdout().flush();
+    confirmed()
+}
 
+/// The answer to a `[y/N]` question already printed: yes only for `y` or
+/// `yes`, so a closed stdin cancels.
+fn confirmed() -> bool {
     let mut input = String::new();
     if io::stdin().read_line(&mut input).is_err() {
         return false;
     }
 
     matches!(input.trim().to_lowercase().as_str(), "y" | "yes")
-}
-
-/// CLI arguments for `mp draft send --invite`.
-struct InviteArgs {
-    to: Option<String>,
-    cc: Option<String>,
-    subject: Option<String>,
-    start: Option<String>,
-    end: Option<String>,
-    duration: Option<String>,
-    location: Option<String>,
-    description: Option<String>,
-    uid: Option<String>,
-    sequence: Option<u32>,
-    yes: bool,
 }
 
 /// `mp outbox <list|retry|discard>`: the operator surface of the durable send
@@ -2187,7 +2280,8 @@ fn handed_back<'a>(terminal: bool, decorated: &'a str, value: &'a str) -> &'a st
     }
 }
 
-/// `mp draft send --invite`: an iMIP calendar invitation (`METHOD:REQUEST`).
+/// `mp event create` on an account without a server calendar (PERSO-437): an
+/// iMIP calendar invitation (`METHOD:REQUEST`) mailed to the attendees.
 ///
 /// The preview, the `UID` in it and the confirmation are the client's, because
 /// a daemon has no stdin and a user who reads `UID: x` must be sent `UID: x`;
@@ -2198,20 +2292,11 @@ fn handed_back<'a>(terminal: bool, decorated: &'a str, value: &'a str) -> &'a st
 async fn run_send_invite(
     account_config: &mailypoppins::config::AccountConfig,
     signature: serde_json::Value,
-    args: InviteArgs,
+    request: mailypoppins::invite::InviteRequest,
+    uid: Option<&str>,
+    yes: bool,
 ) -> Result<()> {
-    let request = mailypoppins::invite::InviteRequest {
-        to: args.to.clone(),
-        cc: args.cc.clone(),
-        subject: args.subject.clone(),
-        start: args.start.clone(),
-        end: args.end.clone(),
-        duration: args.duration.clone(),
-        location: args.location.clone(),
-        description: args.description.clone(),
-        sequence: args.sequence,
-    };
-    let plan = mailypoppins::invite::plan_invite(account_config, &request, args.uid.as_deref())?;
+    let plan = mailypoppins::invite::plan_invite(account_config, &request, uid)?;
     let spec = &plan.spec;
     // Connected before the preview: an invitation the user declines is still a
     // run that answered from the daemon, and `ANO-4` is refused above this line
@@ -2227,7 +2312,7 @@ async fn run_send_invite(
         println!("  {} {}", "Location:".blue(), loc);
     }
     println!("  {} {}", "UID:".dimmed(), spec.uid);
-    if args.uid.is_some() {
+    if uid.is_some() {
         println!(
             "  {} {} (update of the invitation with this UID)",
             "Sequence:".dimmed(),
@@ -2236,7 +2321,7 @@ async fn run_send_invite(
     }
     println!("{}", "---".dimmed());
 
-    if !args.yes && !prompt_confirmation("Send this invitation?") {
+    if !yes && !prompt_confirmation("Send this invitation?") {
         println!("{}", mp_client::format::CANCELLED_LINE);
         return Ok(());
     }
@@ -2244,22 +2329,29 @@ async fn run_send_invite(
 
     let mut params = serde_json::json!({
         "account": account_config.name,
-        "to": args.to,
-        "cc": args.cc,
-        "subject": args.subject,
-        "start": args.start,
-        "end": args.end,
-        "duration": args.duration,
-        "location": args.location,
-        "description": args.description,
+        "to": request.to,
+        "cc": request.cc,
+        "subject": request.subject,
+        "start": request.start,
+        "end": request.end,
+        "duration": request.duration,
+        "location": request.location,
+        "description": request.description,
         // The UID the preview above printed, so what the user read is what goes
         // out; the daemon mints one only when a client previewed nothing.
         "uid": spec.uid,
     });
-    // Only an update names a sequence, so a new invitation's call is the one a
-    // daemon from before `sequence` existed also takes.
-    if let Some(sequence) = args.sequence {
+    // Only an update names a sequence, and only `--zone` and `--all-day` a
+    // zone and the all-day check, so a call without them is the one a daemon
+    // from before they existed also takes.
+    if let Some(sequence) = request.sequence {
         params["sequence"] = serde_json::json!(sequence);
+    }
+    if let Some(zone) = &request.zone {
+        params["zone"] = serde_json::json!(zone);
+    }
+    if let Some(all_day) = request.all_day {
+        params["all_day"] = serde_json::json!(all_day);
     }
     params = with_params(params, signature);
 
@@ -7721,6 +7813,15 @@ const RENAMED_COMMANDS: &[(&str, &str)] = &[
     ("dump-keys", "`mp util dump-keys`"),
 ];
 
+/// What `mp send --invite` and `mp draft send --invite` became (PERSO-437),
+/// the end of [`renamed_command`]'s error for them.
+//
+// Remove in 0.16 with `RENAMED_COMMANDS`.
+const INVITE_REPLACEMENT: &str = "`mp event create`, which mails the invitation from an \
+     account without a server calendar (--summary for --subject, --body for --description; \
+     --to, --cc, --start, --end, --duration, --location, --uid, --sequence and -s as before). \
+     `mp event create --help` lists its flags.";
+
 /// The usage error for an old flat command name, read off `args` (the whole
 /// argv, program name first) before clap parses it.
 ///
@@ -7776,6 +7877,26 @@ where
         }
         break word;
     };
+    let rest: Vec<String> = words
+        .map(|word| word.as_ref().to_string_lossy().into_owned())
+        .collect();
+    // `--invite` on either spelling of the send was an invitation, which
+    // `mp event create` sends now (PERSO-437).
+    let invite = rest
+        .iter()
+        .take_while(|word| *word != "--")
+        .any(|word| word == "--invite");
+    let invite_send = match command.as_str() {
+        "send" => Some("send"),
+        "draft" if rest.first().map(String::as_str) == Some("send") => Some("draft send"),
+        _ => None,
+    };
+    if let (Some(send), true) = (invite_send, invite) {
+        return Some(cli_command().bin_name("mp").error(
+            clap::error::ErrorKind::InvalidSubcommand,
+            format!("`mp {send} --invite` was replaced in 0.14: use {INVITE_REPLACEMENT}"),
+        ));
+    }
     let (old, new) = RENAMED_COMMANDS
         .iter()
         .find(|(old, _)| *old == command.as_str())?;
@@ -7783,9 +7904,8 @@ where
     // `mp block add someone@example.com` yesterday's. The word after it decides,
     // and an option or nothing at all is left to clap.
     if let Some(noun) = cmd.find_subcommand(old) {
-        let next = words.next();
-        let next = next.as_ref().map(|word| word.as_ref().to_string_lossy());
-        match next.as_deref() {
+        let next = rest.first().map(String::as_str);
+        match next {
             None => return None,
             Some(word) if word.starts_with('-') => return None,
             Some(word) if noun.find_subcommand(word).is_some() || word == "help" => return None,
@@ -8202,56 +8322,8 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
 
     match cli.command {
         Some(Commands::Draft {
-            action:
-                DraftAction::Send {
-                    selector,
-                    yes,
-                    invite,
-                    to,
-                    cc,
-                    subject,
-                    start,
-                    end,
-                    duration,
-                    location,
-                    description,
-                    uid,
-                    sequence,
-                    signature,
-                    no_signature,
-                },
+            action: DraftAction::Send { selector, yes },
         }) => {
-            if invite {
-                // The daemon resolves and splices the signature, since an
-                // invitation has no draft body the user could have edited.
-                run_send_invite(
-                    &account_config,
-                    signature_params(no_signature, signature.as_deref()),
-                    InviteArgs {
-                        to,
-                        cc,
-                        subject,
-                        start,
-                        end,
-                        duration,
-                        location,
-                        description,
-                        uid,
-                        sequence,
-                        yes,
-                    },
-                )
-                .await?;
-                mailypoppins::daemon::client::enforce_routing(&command_label);
-                return Ok(());
-            }
-
-            let selector = selector.ok_or_else(|| {
-                anyhow!(
-                    "`mp draft send` needs a draft selector, or use `--invite` to send a calendar \
-                     invitation"
-                )
-            })?;
             // The account this command is bound to picked the transport before
             // the selector was read, so a cross-account selector fails loudly
             // rather than sending from the wrong account.
@@ -9095,12 +9167,33 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
         }
 
         Some(Commands::Event { action }) => {
-            let account = pick_account_named(&global_config, cli.account.as_deref())?
-                .name
-                .clone();
+            let account_config = pick_account_named(&global_config, cli.account.as_deref())?;
+            let account = account_config.name.clone();
             match action {
+                // An account without a server calendar has no calendar to
+                // create the event in, so its invitation goes out by mail
+                // (`send.invite`, PERSO-437), as `mp event respond` answers an
+                // invitation mail by mail; the daemon's `event.create`
+                // refuses such an account on the same `calendar_backend`.
                 EventAction::Create { event, json } => {
-                    routed_event_create(&account, &event, json).await?;
+                    let by_mail = account_config.calendar_backend()
+                        == mailypoppins::config::CalendarBackendKind::None;
+                    if let Some(refusal) = event.misplaced(&account, by_mail, json) {
+                        return Err(anyhow!(refusal));
+                    }
+                    if by_mail {
+                        let mail = &event.by_mail;
+                        run_send_invite(
+                            account_config,
+                            signature_params(mail.no_signature, mail.signature.as_deref()),
+                            event.invite_request()?,
+                            mail.uid.as_deref(),
+                            mail.yes,
+                        )
+                        .await?;
+                    } else {
+                        routed_event_create(&account, &event, json).await?;
+                    }
                 }
                 EventAction::Update {
                     event,
@@ -10479,7 +10572,7 @@ mod tests {
 
     /// `-s` and `--no-signature` belong to the commands that write a
     /// signature: `draft new`, `draft reply`, `draft forward`, and
-    /// `draft send` with `--invite`.
+    /// `event create` for an invitation by mail.
     #[test]
     fn the_signature_flags_are_only_on_the_draft_writers() {
         use clap::Parser;
@@ -10494,7 +10587,17 @@ mod tests {
                 "--signature",
                 "work",
             ][..],
-            &["mp", "draft", "send", "--invite", "-s", "work"][..],
+            &[
+                "mp",
+                "event",
+                "create",
+                "--summary",
+                "s",
+                "--start",
+                "2026-11-18",
+                "-s",
+                "work",
+            ][..],
         ] {
             assert!(super::Cli::try_parse_from(args).is_ok(), "{args:?} parses");
         }
@@ -10503,12 +10606,223 @@ mod tests {
             &["mp", "draft", "list", "--no-signature"][..],
             &["mp", "sync", "-s", "work"][..],
             &["mp", "draft", "send", "memo", "-s", "work"][..],
+            &["mp", "draft", "send", "--invite", "-s", "work"][..],
         ] {
             assert!(
                 super::Cli::try_parse_from(args).is_err(),
                 "{args:?} is refused"
             );
         }
+    }
+
+    /// `mp send --invite` and `mp draft send --invite` name `mp event create`,
+    /// which sends an invitation by mail now (PERSO-437); a plain send still
+    /// names `mp draft send`, and an `--invite` after `--` is no flag.
+    #[test]
+    fn an_invitation_send_names_event_create() {
+        let message = |args: &[&str]| {
+            super::renamed_command(args).map(|error| {
+                assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+                assert_eq!(error.exit_code(), 2, "{args:?} is a usage error");
+                error.to_string()
+            })
+        };
+        for (args, old) in [
+            (
+                &["mp", "send", "--invite", "--to", "a@example.com"][..],
+                "send",
+            ),
+            (&["mp", "-A", "work", "send", "--invite"][..], "send"),
+            (&["mp", "draft", "send", "--invite"][..], "draft send"),
+            (
+                &["mp", "--account=work", "draft", "send", "-y", "--invite"][..],
+                "draft send",
+            ),
+        ] {
+            let text = message(args).unwrap_or_else(|| panic!("{args:?} must be refused"));
+            assert!(
+                text.contains(&format!(
+                    "`mp {old} --invite` was replaced in 0.14: use `mp event create`"
+                )),
+                "{text}"
+            );
+            assert!(text.contains("--summary for --subject"), "{text}");
+        }
+        let plain = message(&["mp", "send", "memo"]).unwrap();
+        assert!(plain.contains("use `mp draft send`."), "{plain}");
+        assert!(message(&["mp", "send", "--", "--invite"])
+            .unwrap()
+            .contains("use `mp draft send`."));
+        for args in [
+            &["mp", "draft", "send", "memo"][..],
+            &["mp", "draft", "send", "--", "--invite"][..],
+            &["mp", "draft", "new", "--invite"][..],
+        ] {
+            assert!(super::renamed_command(args).is_none(), "{args:?} runs");
+        }
+    }
+
+    /// Where the event goes decides which flags fit: an account without a
+    /// server calendar refuses the server's flags, one with a server calendar
+    /// the invitation-by-mail flags, each naming every flag at fault
+    /// (PERSO-437).
+    #[test]
+    fn event_create_refuses_the_flags_of_the_other_kind() {
+        use clap::Parser;
+        let flags = |extra: &[&str]| {
+            let mut args = vec![
+                "mp",
+                "event",
+                "create",
+                "--summary",
+                "s",
+                "--start",
+                "2026-11-18T10:00",
+                "--duration",
+                "1h",
+            ];
+            args.extend(extra);
+            match super::Cli::try_parse_from(args).expect("parses").command {
+                Some(super::Commands::Event {
+                    action: super::EventAction::Create { event, json },
+                }) => (event, json),
+                _ => panic!("event create"),
+            }
+        };
+        let (plain, json) = flags(&["--to", "a@example.com", "--zone", "Europe/Berlin"]);
+        assert!(plain.misplaced("acct", true, json).is_none());
+        assert!(plain.misplaced("acct", false, json).is_none());
+
+        let (server, json) = flags(&[
+            "--room",
+            "r@example.com",
+            "--teams",
+            "--repeat",
+            "weekly",
+            "--optional",
+            "o@example.com",
+            "--json",
+        ]);
+        assert!(server.misplaced("acct", false, json).is_none());
+        assert_eq!(
+            server.misplaced("acct", true, json).unwrap(),
+            "acct has no server calendar, so mp event create mails the invitation (iMIP), \
+             which takes no --optional, --room, --teams, --repeat, --json: they are for an \
+             event in a server calendar; --cc puts an attendee on the invitation's Cc line"
+        );
+        let (one, json) = flags(&["--calendar", "cal-1"]);
+        assert_eq!(
+            one.misplaced("acct", true, json).unwrap(),
+            "acct has no server calendar, so mp event create mails the invitation (iMIP), \
+             which takes no --calendar: it is for an event in a server calendar"
+        );
+
+        let (mail, json) = flags(&[
+            "--cc",
+            "c@example.com",
+            "--uid",
+            "u@example.com",
+            "--sequence",
+            "1",
+            "-s",
+            "work",
+            "-y",
+        ]);
+        assert!(mail.misplaced("acct", true, json).is_none());
+        assert_eq!(
+            mail.misplaced("acct", false, json).unwrap(),
+            "acct creates the event in its server calendar, whose server sends the \
+             invitations, so it takes no --cc, --uid, --sequence, --signature, --yes: they are \
+             for an invitation mailed from an account without a server calendar; --optional \
+             invites an optional attendee"
+        );
+        let (quiet, json) = flags(&["--no-signature"]);
+        assert_eq!(
+            quiet.misplaced("acct", false, json).unwrap(),
+            "acct creates the event in its server calendar, whose server sends the \
+             invitations, so it takes no --no-signature: it is for an invitation mailed from \
+             an account without a server calendar"
+        );
+    }
+
+    /// The invitation by mail takes what `send.invite` took from the retired
+    /// `--invite`: the summary as the subject, the description as the body, a
+    /// repeated `--to` or `--cc` as one address line each.
+    #[test]
+    fn event_create_by_mail_maps_onto_the_invitation() {
+        use clap::Parser;
+        let cli = super::Cli::try_parse_from([
+            "mp",
+            "event",
+            "create",
+            "--summary",
+            "Planning",
+            "--start",
+            "2026-07-20T14:00",
+            "--end",
+            "2026-07-20T15:00",
+            "--location",
+            "Room 1",
+            "--body",
+            "Agenda",
+            "--to",
+            "a@example.com",
+            "--to",
+            "B <b@example.com>",
+            "--cc",
+            "c@example.com",
+            "--zone",
+            "Europe/Berlin",
+            "--all-day",
+            "--uid",
+            "u@example.com",
+            "--sequence",
+            "3",
+        ])
+        .expect("parses");
+        let Some(super::Commands::Event {
+            action: super::EventAction::Create { event, .. },
+        }) = cli.command
+        else {
+            panic!("event create");
+        };
+        let request = event.invite_request().unwrap();
+        assert_eq!(
+            request.to.as_deref(),
+            Some("a@example.com, B <b@example.com>")
+        );
+        assert_eq!(request.cc.as_deref(), Some("c@example.com"));
+        assert_eq!(request.subject.as_deref(), Some("Planning"));
+        assert_eq!(request.start.as_deref(), Some("2026-07-20T14:00"));
+        assert_eq!(request.end.as_deref(), Some("2026-07-20T15:00"));
+        assert_eq!(request.duration, None);
+        assert_eq!(request.location.as_deref(), Some("Room 1"));
+        assert_eq!(request.description.as_deref(), Some("Agenda"));
+        assert_eq!(request.zone.as_deref(), Some("Europe/Berlin"));
+        assert_eq!(request.all_day, Some(true));
+        assert_eq!(request.sequence, Some(3));
+        assert_eq!(event.by_mail.uid.as_deref(), Some("u@example.com"));
+
+        let bare = super::Cli::try_parse_from([
+            "mp",
+            "event",
+            "create",
+            "--summary",
+            "Planning",
+            "--start",
+            "2026-12-24",
+        ])
+        .expect("parses");
+        let Some(super::Commands::Event {
+            action: super::EventAction::Create { event, .. },
+        }) = bare.command
+        else {
+            panic!("event create");
+        };
+        let request = event.invite_request().unwrap();
+        assert_eq!((request.to, request.cc), (None, None));
+        assert_eq!((request.zone, request.all_day), (None, None));
+        assert_eq!(request.sequence, None);
     }
 
     /// `mp completions zsh` renders the whole command tree as a zsh completion

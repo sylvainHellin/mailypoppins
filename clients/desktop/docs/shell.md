@@ -848,7 +848,7 @@ While a changed day or address is asked again, the last answer's rows stay, dimm
 
 ### New invitation
 
-The TUI has no form for a new invitation, only the CLI's `mp draft send --invite`; the desktop has a minimal one (SND-05), with no preview and no UID of its own, since the daemon mints one.
+The TUI has no form for a new invitation, only the CLI's `mp event create` on an account without a server calendar; the desktop has a minimal one (SND-05), with no preview and no UID of its own, since the daemon mints one.
 The Calendar view's "New invitation" button and the palette's "New invitation" (CALENDAR, no key) open it, the overlay `invite` (`NewInvitationDialog.tsx`, a dialog named "New invitation"), for the selection's account.
 Its fields are To, Cc, Subject, Start, the choice "Ends at" or "Lasts" with an End or a Duration field, Location and Description.
 Start and End are `datetime-local` fields, which send a local wall-clock time such as `2099-12-01T10:00`, one of the forms the daemon reads; Duration takes `1h30m` or `PT1H30M`.

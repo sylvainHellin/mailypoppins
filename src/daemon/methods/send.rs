@@ -66,6 +66,9 @@
 //! `signature`/`no_signature` because the two global flags are the client's and
 //! an invitation has no editable draft to carry a signature in the body of.
 //! Absent, the daemon mints a UID and resolves the account's own signature.
+//! `zone` and `all_day` read the times as `event.create` does, since
+//! `mp event create` sends this on an account without a server calendar
+//! (PERSO-437).
 //!
 //! An invitation observes its cancel token at its commit point, after the
 //! `VEVENT` and the message are built and immediately before the durable
@@ -369,6 +372,7 @@ fn allowed(method: &str) -> &'static [&'static str] {
         "send.draft" => &["account", "hold", "id", "selector"],
         "send.invite" => &[
             "account",
+            "all_day",
             "cc",
             "description",
             "duration",
@@ -381,6 +385,7 @@ fn allowed(method: &str) -> &'static [&'static str] {
             "subject",
             "to",
             "uid",
+            "zone",
         ],
         _ => &["account", "row_id"],
     }
@@ -447,6 +452,7 @@ fn plan(
             // Read now, refused after `plan_invite`, so the Graph refusal stays
             // the first thing an invitation on a Graph account meets.
             let sequence = invite_sequence(params);
+            let all_day = invite_all_day(params);
             let request = crate::invite::InviteRequest {
                 to: optional(params, "to"),
                 cc: optional(params, "cc"),
@@ -456,6 +462,8 @@ fn plan(
                 duration: optional(params, "duration"),
                 location: optional(params, "location"),
                 description: optional(params, "description"),
+                zone: optional(params, "zone"),
+                all_day: all_day.as_ref().ok().copied().flatten(),
                 sequence: sequence.as_ref().ok().copied().flatten(),
             };
             let plan = crate::invite::plan_invite(
@@ -469,6 +477,7 @@ fn plan(
                 data: Some(json!({"account": account.name})),
             })?;
             sequence?;
+            all_day?;
             let signature = super::draft::signature_of(&account, params, &email);
             Ok(Request::Operation {
                 work: Box::new(Work::Invite {
@@ -581,6 +590,18 @@ fn invite_sequence(params: &Value) -> Result<Option<u32>, RpcError> {
                     u32::MAX
                 ))
             }),
+    }
+}
+
+/// `send.invite`'s `all_day`: absent or null for no check, else `true` to
+/// insist on bare dates or `false`, as `event.create` takes it.
+fn invite_all_day(params: &Value) -> Result<Option<bool>, RpcError> {
+    match params.get("all_day") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(all_day)) => Ok(Some(*all_day)),
+        Some(value) => Err(invalid_params(format!(
+            "`all_day` is true or false, not {value}"
+        ))),
     }
 }
 

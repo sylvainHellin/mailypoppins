@@ -1058,7 +1058,7 @@ async fn send_invite_refuses_a_graph_account_before_it_looks_at_anything_else() 
 }
 
 /// The invitation's own parameters, and the refusals each missing one earns,
-/// in the order `run_send_invite` makes them.
+/// in the order `plan_invite` makes them.
 #[tokio::test]
 async fn send_invite_refuses_an_incomplete_invitation() {
     let slice = Slice::start();
@@ -1182,10 +1182,42 @@ async fn send_invite_refuses_a_mixed_span_and_a_bad_sequence() {
         );
     }
 
+    // `zone` and `all_day` read the times as `event.create` does
+    // (PERSO-437).
+    let unknown_zone = call_err(
+        &mut conn,
+        "send.invite",
+        invite(json!({"zone": "Mars/Olympus"})),
+    )
+    .await;
+    assert_eq!(unknown_zone.code, INVALID_PARAMS);
+    assert_eq!(
+        unknown_zone.message,
+        "unknown time zone \"Mars/Olympus\"; use an IANA name like Europe/Berlin"
+    );
+    let timed_all_day = call_err(
+        &mut conn,
+        "send.invite",
+        invite(json!({"start": "2026-12-24T10:00", "duration": "1h", "all_day": true})),
+    )
+    .await;
+    assert_eq!(
+        timed_all_day.message,
+        "An all-day event takes bare dates (2026-11-18), not times"
+    );
+    for bad in [json!("yes"), json!(1)] {
+        let refused = call_err(&mut conn, "send.invite", invite(json!({"all_day": bad}))).await;
+        assert_eq!(refused.code, INVALID_PARAMS, "all_day {bad}");
+        assert_eq!(
+            refused.message,
+            format!("`all_day` is true or false, not {bad}")
+        );
+    }
+
     let graph = call_err(
         &mut conn,
         "send.invite",
-        json!({"account": fixture::GRAPH_ACCOUNT, "sequence": "nope"}),
+        json!({"account": fixture::GRAPH_ACCOUNT, "sequence": "nope", "all_day": "nope"}),
     )
     .await;
     assert_eq!(graph.message, fixture::GRAPH_INVITE_REFUSAL);
@@ -1803,19 +1835,20 @@ fn the_cancelled_wording_is_one_constant() {
 // 7. Parity: `mp draft send`
 // ---------------------------------------------------------------------------
 
-/// `mp draft send` with neither a selector nor `--invite` has nothing to send, and
-/// says which of the two the caller forgot.
+/// `mp draft send` without a selector has nothing to send: a usage error, now
+/// that the invitation it once sent without one is `mp event create`'s
+/// (PERSO-437).
 #[test]
-fn mp_send_without_a_selector_refuses_exactly_as_before() {
+fn mp_send_without_a_selector_is_a_usage_error() {
     let slice = Slice::start();
-    slice.for_each_binary(&["draft", "send"], |which, out| {
-        assert_refused(out, fixture::SEND_NEEDS_A_SELECTOR);
-        assert!(
-            stdout(out).is_empty(),
-            "{which} previewed something it could not resolve:\n{}",
-            stdout(out)
-        );
-    });
+    let out = slice.routed(&["draft", "send"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(stderr(&out).contains("<SELECTOR>"), "{}", stderr(&out));
+    assert!(
+        stdout(&out).is_empty(),
+        "previewed something it could not resolve:\n{}",
+        stdout(&out)
+    );
 }
 
 /// A draft nothing resolves to, an account nothing configures, and a selector
@@ -1937,113 +1970,141 @@ fn mp_send_over_graph_previews_the_simplified_block_exactly_as_before() {
     });
 }
 
-/// `mp draft send --invite` on a Graph account: `ANO-4`, byte for byte, with nothing
-/// previewed and nothing sent.
+// ---------------------------------------------------------------------------
+// 7b. Parity: `mp event create` on an account without a server calendar,
+//     the oracle's `send --invite` (PERSO-437)
+// ---------------------------------------------------------------------------
+
+/// `mp event create` from a Graph account without a server calendar: `ANO-4`,
+/// with nothing previewed and nothing sent, before the missing attendee of
+/// the first run is looked at. The oracle's sentence named its own
+/// `--invite`, so the comparison is with the daemon's, which every client
+/// meets.
 #[test]
-fn mp_send_invite_refuses_a_graph_account_exactly_as_before() {
+fn mp_event_create_by_mail_refuses_a_graph_account() {
     let slice = Slice::start();
-    for args in [
-        vec!["draft", "send", "--invite", "-A", fixture::GRAPH_ACCOUNT],
-        vec![
-            "draft",
-            "send",
-            "--invite",
-            "-A",
-            fixture::GRAPH_ACCOUNT,
-            "--to",
-            fixture::TO,
-            "--subject",
-            "Planning",
-            "--start",
-            "2026-07-20T14:00",
-            "--duration",
-            "1h",
-            "-y",
-        ],
-    ] {
-        slice.for_each_binary(&args, |which, out| {
-            assert_refused(out, fixture::GRAPH_INVITE_REFUSAL);
-            assert!(
-                stdout(out).is_empty(),
-                "{which} previewed an invitation it refuses to send:\n{}",
-                stdout(out)
-            );
-        });
+    let base = [
+        "event",
+        "create",
+        "-A",
+        fixture::GRAPH_ACCOUNT,
+        "--summary",
+        "Planning",
+        "--start",
+        "2026-07-20T14:00",
+        "--duration",
+        "1h",
+    ];
+    let mut complete = base.to_vec();
+    complete.extend(["--to", fixture::TO, "-y"]);
+    for args in [base.to_vec(), complete] {
+        let out = slice.routed(&args);
+        assert_refused(&out, fixture::GRAPH_INVITE_REFUSAL);
+        assert!(
+            stdout(&out).is_empty(),
+            "previewed an invitation it refuses to send:\n{}",
+            stdout(&out)
+        );
     }
 }
 
-/// The invitation's own refusals: no subject, no start, no recipient, and both
-/// ends at once.
+/// The invitation's own refusals: an empty summary and no attendee in the
+/// daemon's words; no summary, no start and both ends at once as clap's
+/// usage errors, which `event create`'s flags make them.
 #[test]
-fn mp_send_invite_refuses_an_incomplete_invitation_exactly_as_before() {
+fn mp_event_create_by_mail_refuses_an_incomplete_invitation() {
     let slice = Slice::start();
     let account = fixture::SMTP_ACCOUNT;
-    for args in [
-        vec!["draft", "send", "--invite", "-A", account],
-        vec![
-            "draft",
-            "send",
-            "--invite",
-            "-A",
-            account,
-            "--subject",
-            "Planning",
-        ],
-        vec![
-            "draft",
-            "send",
-            "--invite",
-            "-A",
-            account,
-            "--subject",
-            "Planning",
-            "--start",
-            "2026-07-20T14:00",
-            "--duration",
-            "1h",
-        ],
-        vec![
-            "draft",
-            "send",
-            "--invite",
-            "-A",
-            account,
-            "--to",
-            fixture::TO,
-            "--subject",
-            "Planning",
-            "--start",
-            "2026-07-20T14:00",
-            "--end",
-            "2026-07-20T15:00",
-            "--duration",
-            "1h",
-        ],
+    let timed = ["--start", "2026-07-20T14:00", "--duration", "1h"];
+    let run = |extra: &[&str]| {
+        let mut args = vec!["event", "create", "-A", account];
+        args.extend(extra);
+        let out = slice.routed(&args);
+        assert!(
+            stdout(&out).is_empty(),
+            "`mp {}` previewed an invitation it refuses:\n{}",
+            args.join(" "),
+            stdout(&out)
+        );
+        out
+    };
+
+    let mut empty_summary = vec!["--summary", " ", "--to", fixture::TO];
+    empty_summary.extend(timed);
+    assert_refused(&run(&empty_summary), fixture::INVITE_NEEDS_A_SUBJECT);
+    let mut nobody = vec!["--summary", "Planning"];
+    nobody.extend(timed);
+    assert_refused(&run(&nobody), fixture::INVITE_NEEDS_A_RECIPIENT);
+
+    let mut no_summary = vec!["--to", fixture::TO];
+    no_summary.extend(timed);
+    let no_start = ["--summary", "Planning", "--to", fixture::TO];
+    let mut both_ends = vec!["--summary", "Planning", "--to", fixture::TO];
+    both_ends.extend(timed);
+    both_ends.extend(["--end", "2026-07-20T15:00"]);
+    for (args, flag) in [
+        (&no_summary[..], "--summary"),
+        (&no_start[..], "--start"),
+        (&both_ends[..], "--duration"),
     ] {
-        let out = slice.both(&args);
-        assert_eq!(out.status.code(), Some(1), "`mp {}`", args.join(" "));
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "a clap usage error: {args:?}");
+        assert!(stderr(&out).contains(flag), "{}", stderr(&out));
     }
+}
+
+/// The server calendar's flags on an account without one are refused by
+/// name before anything is previewed (PERSO-437).
+#[test]
+fn mp_event_create_by_mail_refuses_the_server_calendar_flags() {
+    let slice = Slice::start();
+    let out = slice.routed(&[
+        "event",
+        "create",
+        "-A",
+        fixture::SMTP_ACCOUNT,
+        "--summary",
+        "Planning",
+        "--start",
+        "2026-07-20T14:00",
+        "--duration",
+        "1h",
+        "--to",
+        fixture::TO,
+        "--teams",
+        "--show-as",
+        "free",
+    ]);
+    assert_refused(
+        &out,
+        &format!(
+            "{} has no server calendar, so mp event create mails the invitation (iMIP), which \
+             takes no --teams, --show-as: they are for an event in a server calendar",
+            fixture::SMTP_ACCOUNT
+        ),
+    );
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
 }
 
 /// A complete invitation over an SMTP account: the preview, the prompt, the
 /// cancellation - and the `UID:` line masked, because `invite::generate_uid`
-/// mints it per run.
+/// mints it per run. The oracle runs it as `send --invite` with `--subject`
+/// and `--description`.
 ///
 /// That mask is one of the two in this file and it removes one line. What is
 /// left - the summary, the organizer, the attendee list, the resolved times,
 /// the prompt, the exit code - is compared literally.
 #[test]
-fn mp_send_invite_previews_and_cancels_with_the_uid_masked() {
+fn mp_event_create_by_mail_previews_and_cancels_with_the_uid_masked() {
     let slice = Slice::start();
     let args = [
-        "draft",
-        "send",
-        "--invite",
+        "event",
+        "create",
         "-A",
         fixture::SMTP_ACCOUNT,
         "--to",
         fixture::TO,
-        "--subject",
+        "--summary",
         "Planning",
         "--start",
         "2026-07-20T14:00",
@@ -2051,6 +2112,8 @@ fn mp_send_invite_previews_and_cancels_with_the_uid_masked() {
         "1h30m",
         "--location",
         "Room 1",
+        "--body",
+        "Agenda",
     ];
     let routed = slice.routed(&args);
     let direct = slice.oracle(&args);
@@ -2077,17 +2140,16 @@ fn mp_send_invite_previews_and_cancels_with_the_uid_masked() {
 /// An all-day invitation previews its dates, not a UTC instant, and asks for
 /// no `--end` or `--duration`. Routed only: the oracle predates the form.
 #[test]
-fn mp_send_invite_previews_an_all_day_event_by_its_dates() {
+fn mp_event_create_by_mail_previews_an_all_day_event_by_its_dates() {
     let slice = Slice::start();
     let base = [
-        "draft",
-        "send",
-        "--invite",
+        "event",
+        "create",
         "-A",
         fixture::SMTP_ACCOUNT,
         "--to",
         fixture::TO,
-        "--subject",
+        "--summary",
         "Kita closed",
         "--start",
         "2026-12-24",
@@ -2112,23 +2174,61 @@ fn mp_send_invite_previews_an_all_day_event_by_its_dates() {
         text.contains("When: 2026-12-24  \u{2192}  2027-01-08 (all day, 16 days)"),
         "an inclusive range:\n{text}"
     );
+
+    let mut flagged = base.to_vec();
+    flagged.push("--all-day");
+    let flagged = slice.routed(&flagged);
+    assert_cancelled("--all-day", &flagged);
+    assert!(
+        stdout(&flagged).contains("When: 2026-12-24 (all day)"),
+        "{}",
+        stdout(&flagged)
+    );
+}
+
+/// `--zone` reads a wall-clock time in the zone named, as it does for a
+/// server event: 14:00 in New York is 18:00 UTC in July.
+#[test]
+fn mp_event_create_by_mail_reads_its_times_in_the_zone() {
+    let slice = Slice::start();
+    let out = slice.routed(&[
+        "event",
+        "create",
+        "-A",
+        fixture::SMTP_ACCOUNT,
+        "--to",
+        fixture::TO,
+        "--summary",
+        "Planning",
+        "--start",
+        "2026-07-20T14:00",
+        "--duration",
+        "1h",
+        "--zone",
+        "America/New_York",
+    ]);
+    assert_cancelled("zone", &out);
+    let text = stdout(&out);
+    assert!(
+        text.contains("When: 2026-07-20T18:00:00+00:00  \u{2192}  2026-07-20T19:00:00+00:00"),
+        "{text}"
+    );
 }
 
 /// `--uid` and `--sequence` preview the update the user asked for: the UID
 /// named, not a fresh one, and the sequence beside it. `--sequence` alone is
 /// a usage error, since an update with a fresh UID would be a new event.
 #[test]
-fn mp_send_invite_previews_an_update_with_its_uid_and_sequence() {
+fn mp_event_create_by_mail_previews_an_update_with_its_uid_and_sequence() {
     let slice = Slice::start();
     let args = [
-        "draft",
-        "send",
-        "--invite",
+        "event",
+        "create",
         "-A",
         fixture::SMTP_ACCOUNT,
         "--to",
         fixture::TO,
-        "--subject",
+        "--summary",
         "Kita closed",
         "--start",
         "2026-12-24",
@@ -2150,14 +2250,13 @@ fn mp_send_invite_previews_an_update_with_its_uid_and_sequence() {
     );
 
     let without_uid = slice.routed(&[
-        "draft",
-        "send",
-        "--invite",
+        "event",
+        "create",
         "-A",
         fixture::SMTP_ACCOUNT,
         "--to",
         fixture::TO,
-        "--subject",
+        "--summary",
         "Kita closed",
         "--start",
         "2026-12-24",
@@ -2170,6 +2269,74 @@ fn mp_send_invite_previews_an_update_with_its_uid_and_sequence() {
         "{}",
         stderr(&without_uid)
     );
+}
+
+/// `mp event create -y` on an account without a server calendar puts the
+/// iMIP `REQUEST` on the wire, each flag where `send --invite`'s put it: the
+/// summary as the subject and `SUMMARY`, `--body` as `DESCRIPTION`, `--cc`
+/// on the Cc line and as an attendee, `--uid` and `--sequence` as given
+/// (PERSO-437).
+#[test]
+fn mp_event_create_by_mail_sends_the_invitation_on_the_wire() {
+    let slice = Slice::wired(|_| {});
+    let out = slice.routed(&[
+        "event",
+        "create",
+        "-A",
+        fixture::ACCOUNT,
+        "--to",
+        fixture::TO,
+        "--cc",
+        "carol@example.com",
+        "--summary",
+        "Planning",
+        "--start",
+        "2026-07-20T14:00:00Z",
+        "--duration",
+        "1h30m",
+        "--location",
+        "Room 1",
+        "--body",
+        "Agenda",
+        "--no-signature",
+        "--uid",
+        "perso-437@example.com",
+        "--sequence",
+        "1",
+        "-y",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let deliveries = slice.wire().smtp.deliveries();
+    let invitation = deliveries
+        .iter()
+        .map(|delivery| String::from_utf8_lossy(&delivery.data).into_owned())
+        .find(|data| data.contains("METHOD:REQUEST"))
+        .unwrap_or_else(|| panic!("no invitation reached the server: {deliveries:?}"))
+        // The long `ATTENDEE` lines are folded twice, by quoted-printable's
+        // soft breaks and by RFC 5545's: join both so each reads whole.
+        .replace("=\r\n", "")
+        .replace("\r\n ", "");
+    for line in [
+        "Subject: Planning\r\n",
+        "Cc: carol@example.com\r\n",
+        "UID:perso-437@example.com\r\n",
+        "SEQUENCE:1\r\n",
+        "SUMMARY:Planning\r\n",
+        "DTSTART:20260720T140000Z\r\n",
+        "DTEND:20260720T153000Z\r\n",
+        "LOCATION:Room 1\r\n",
+        "DESCRIPTION:Agenda\r\n",
+        "ROLE=3DREQ-PARTICIPANT;RSVP=3DTRUE:mailto:bob@example.com\r\n",
+        "ROLE=3DREQ-PARTICIPANT;RSVP=3DTRUE:mailto:carol@example.com\r\n",
+    ] {
+        assert!(invitation.contains(line), "{line:?} in:\n{invitation}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2249,15 +2416,33 @@ fn mp_send_approved_all_accounts_walks_them_in_configuration_order() {
 /// commands that write a signature.
 const SCOPED_SIGNATURE_FLAGS: [&str; 2] = ["-s, --signature <SIGNATURE>", "--no-signature"];
 
+/// The oracle's `mp send --invite` flags and what `mp event create --help`
+/// lists for each now (PERSO-437); `--invite` itself is the command.
+const INVITE_FLAGS_MOVED: [(&str, Option<&str>); 9] = [
+    ("--invite", None),
+    ("--to <TO>", Some("--to <ADDR>")),
+    ("--cc <CC>", Some("--cc <ADDR>")),
+    ("--subject <SUBJECT>", Some("--summary <TEXT>")),
+    ("--start <START>", Some("--start <WHEN>")),
+    ("--end <END>", Some("--end <WHEN>")),
+    ("--duration <DURATION>", Some("--duration <D>")),
+    ("--location <LOCATION>", Some("--location <TEXT>")),
+    ("--description <DESCRIPTION>", Some("--body <TEXT>")),
+];
+
 /// The subcommand helps still offer every flag the pre-daemon binary did.
 ///
-/// This is where `-y`, `--invite`, `--all-accounts` and the invitation's eight
-/// flags are pinned as a flag set: `tests/cli_help_snapshot.rs` covers
+/// This is where `-y`, `--all-accounts` and the invitation's eight flags are
+/// pinned as a flag set: `tests/cli_help_snapshot.rs` covers
 /// `mp --help`, which never shows a subcommand's arguments. The help prose is
 /// no longer frozen (the post-cutover divergences in
 /// `docs/baselines/pre-daemon/README.md`), and the living pin on the wording is
 /// `tests/cli_help_snapshot.rs`, so this compares only the flag spellings: the
 /// oracle's set must be a subset of this binary's.
+///
+/// The invitation left `mp draft send` for `mp event create` (PERSO-437): its
+/// flags must be in that command's help, under the names [`INVITE_FLAGS_MOVED`]
+/// gives them.
 #[test]
 fn the_subcommand_helps_keep_the_pre_daemon_flag_set() {
     /// The `-y, --yes` part of each option line, before the two-space gap
@@ -2271,6 +2456,12 @@ fn the_subcommand_helps_keep_the_pre_daemon_flag_set() {
     }
 
     let slice = Slice::start();
+    let create = slice.routed(&["event", "create", "--help"]);
+    assert_eq!(create.status.code(), Some(0), "`mp event create --help`");
+    let create = flags(&stdout(&create));
+    for flag in ["-s, --signature <NAME>", "--no-signature", "-y, --yes"] {
+        assert!(create.contains(flag), "`mp event create` offers {flag}");
+    }
     for args in [
         vec!["draft", "send", "--help"],
         vec!["draft", "send-approved", "--help"],
@@ -2288,12 +2479,20 @@ fn the_subcommand_helps_keep_the_pre_daemon_flag_set() {
             theirs.len() > 2,
             "the oracle's `mp {command}` lists its flags"
         );
-        // `-s` and `--no-signature` left every command but the four that
-        // write a signature (decided 2026-10-22); `mp draft send` keeps them for
-        // `--invite`.
+        // `-s` and `--no-signature` left every command but the ones that
+        // write a signature (decided 2026-10-22), `mp event create` among them
+        // since the invitation moved there.
+        let moved = |flag: &str| -> bool {
+            command == "draft send --help"
+                && INVITE_FLAGS_MOVED
+                    .iter()
+                    .find(|(old, _)| *old == flag)
+                    .is_some_and(|(_, new)| new.is_none_or(|new| create.contains(new)))
+        };
         let missing: Vec<&String> = theirs
             .difference(&ours)
             .filter(|flag| !SCOPED_SIGNATURE_FLAGS.contains(&flag.as_str()))
+            .filter(|flag| !moved(flag))
             .collect();
         assert!(
             missing.is_empty(),
