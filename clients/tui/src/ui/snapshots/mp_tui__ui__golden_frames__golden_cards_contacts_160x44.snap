@@ -5,10 +5,10 @@ expression: "cards_frame_snapshot(&mut contacts_fixture(), w, h)"
 == text 160x44 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                        󰀒 fixture  2 
 01 |
-02 |╭ Contacts (3) ────────────────────────────────────────╮ ╭ Details ────────────────────────────────────────────────────────────────────────────────────────────╮
+02 |╭  contacts  3 ──────────────────────────────────────╮ ╭ details ────────────────────────────────────────────────────────────────────────────────────────────╮
 03 |│                                                      │ │                                                                                                     │
 04 |│ / type / to search                                   │ │ Planung Müller                                                                                      │
-05 |│ Planung Müller <planung@example.org>                 │ │                                                                                                     │
+05 |│▎Planung Müller <planung@example.org>                 │ │                                                                                                     │
 06 |│ Anna Weber <anna.weber@example.com>                  │ │ Email        planung@example.org                                                                    │
 07 |│ Buchhaltung <buchhaltung@example.org>                │ │ Interactions sent-to 12, cc 3, received 20                                                          │
 08 |│                                                      │ │ First seen   2026-01-04                                                                             │
@@ -49,47 +49,48 @@ expression: "cards_frame_snapshot(&mut contacts_fixture(), w, h)"
 43 |  CONTACTS                                       j/k Navigate contacts  / Fuzzy search  Enter / n Compose  v Send vCard  c Copy email  r Refresh  Space Views
 == style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
 00 |bold@13..25 bold@146..153 bold@155..158
+02 |bold@3..13
 04 |bold@59..73
-05 |bg:surface+fg:selection+bold@2..54
+05 |bg:surface@1..55
 43 |bold@2..12 bold@51..54 bold@74..75 bold@90..99 bold@109..110 bold@123..124 bold@137..138 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..14 fg:border+bg:bg@14..56 fg:border+bg:bg@57..59 fg:text_muted+bg:bg@59..66 fg:border+bg:bg@66..160
-03 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-04 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-05 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-06 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-07 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-08 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-09 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-10 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-11 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-12 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-13 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-14 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-15 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-16 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-17 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-18 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-19 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-20 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-21 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-22 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-23 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-24 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-25 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-26 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-27 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-28 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-29 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-30 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-31 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-32 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-33 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-34 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-35 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-36 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-37 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-38 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-39 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-40 |fg:border+bg:bg@0..1 fg:border+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
-41 |fg:border+bg:bg@0..56 fg:border+bg:bg@57..160
+02 |fg:border_focused+bg:bg@0..3 fg:bg+bg:border_focused@3..13 fg:border_focused+bg:bg@13..15 fg:text_muted+bg:bg@15..16 fg:border_focused+bg:bg@16..56 fg:border+bg:bg@57..59 fg:text_muted+bg:bg@59..66 fg:border+bg:bg@66..160
+03 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+04 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+05 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+06 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+07 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+08 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+09 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+10 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+11 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+12 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+13 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+14 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+15 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+16 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+17 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+18 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+19 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+20 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+21 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+22 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+23 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+24 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+25 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+26 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+27 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+28 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+29 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+30 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+31 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+32 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+33 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+34 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+35 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+36 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+37 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+38 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+39 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+40 |fg:border_focused+bg:bg@0..1 fg:border_focused+bg:bg@55..56 fg:border+bg:bg@57..58 fg:border+bg:bg@159..160
+41 |fg:border_focused+bg:bg@0..56 fg:border+bg:bg@57..160
