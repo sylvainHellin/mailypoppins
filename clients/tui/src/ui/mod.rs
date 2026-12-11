@@ -236,8 +236,8 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
         let wide = three_columns(app, main_area);
         sidebar::render_sidebar(app, frame, wide.sidebar);
         if let Some(activity) = wide.activity {
-            sidebar::render_activity_log(app, frame, activity);
-            app.mark_activity_seen();
+            let drawn = sidebar::render_activity_log(app, frame, activity);
+            app.mark_activity_drawn(drawn);
         }
         list::render_email_list(app, frame, wide.list);
         preview::render_reader(app, frame, wide.reader);
@@ -268,8 +268,8 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
             sidebar::render_sidebar(app, frame, left.sidebar);
             list::render_email_list(app, frame, left.middle);
             if let Some(activity) = left.activity {
-                sidebar::render_activity_log(app, frame, activity);
-                app.mark_activity_seen();
+                let drawn = sidebar::render_activity_log(app, frame, activity);
+                app.mark_activity_drawn(drawn);
             }
 
             // One reader card fills the right column (PERSO-429): the

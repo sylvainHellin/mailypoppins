@@ -1978,6 +1978,32 @@ mod tests {
         assert_eq!(fill, None, "seen in the card: {row}");
     }
 
+    /// The activity card marks seen only the entries it drew: a warning
+    /// that scrolled above its rows before a frame showed it still raises
+    /// the pill once the terminal narrows, while a newer one the card drew
+    /// does not (PERSO-429).
+    #[test]
+    fn a_warning_above_the_activity_cards_rows_still_raises_the_pill() {
+        use crate::app::StatusLevel;
+        use mp_protocol::diagnostic::CheckStatus;
+        let mut app = synced(gf::mail_fixture());
+        app.show_activity_log = true;
+        app.push_status(
+            "Theme 'dusk' not found, using the default".to_string(),
+            StatusLevel::Warning,
+        );
+        for n in 0..30 {
+            app.push_status(format!("Synced {n} messages"), StatusLevel::Info);
+        }
+        land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+        let text = gf::text_rows(&render_buffer(&mut app, 120, 30));
+        assert!(text.contains("re-login"), "the card draws it: {text}");
+        assert!(!text.contains("dusk"), "scrolled off the card: {text}");
+        let (row, fill) = alert_pill(&mut app);
+        assert!(row.contains("1 (!)"), "the theme warning only: {row}");
+        assert_eq!(fill, Some(crate::theme::active().warning), "{row}");
+    }
+
     /// An unseen error turns the pill to the theme's error colour, and it
     /// counts the warnings beside it.
     #[test]

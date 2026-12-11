@@ -523,7 +523,10 @@ fn draw_mailbox_row(
     }
 }
 
-pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
+/// The Activity card, newest entry at the bottom. Returns how many of the
+/// newest entries it drew from their first row, the ones that count as
+/// seen (PERSO-429): an entry whose start scrolled off the top is not.
+pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) -> usize {
     // Never focused, so always the plain card: an `accent_alt` frame read
     // as the focused pane in the terminal theme, where it and
     // `border_focused` are both Cyan.
@@ -536,7 +539,7 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
         let empty = Paragraph::new("No activity yet")
             .style(Style::default().fg(theme::active().text_muted));
         frame.render_widget(empty, inner);
-        return;
+        return 0;
     }
 
     // An entry wraps over as many rows as it needs, its continuation rows
@@ -549,10 +552,12 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
     let visible = inner.height as usize;
     let width = (inner.width as usize).saturating_sub(GUTTER);
     let mut lines: Vec<Line> = Vec::new();
+    let mut taken = 0;
     for entry in app.status_log.iter().rev() {
         if lines.len() >= visible {
             break;
         }
+        taken += 1;
         let time = entry.timestamp.format("%H:%M").to_string();
         let color = match entry.level {
             StatusLevel::Success => theme::active().success,
@@ -588,11 +593,14 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
         entry_lines.extend(lines);
         lines = entry_lines;
     }
+    // Only the oldest entry taken can lose rows off the top: the loop stops
+    // once the rows fill the card.
     let skip = lines.len().saturating_sub(visible);
     let lines: Vec<Line> = lines.into_iter().skip(skip).collect();
 
     let content = Paragraph::new(lines);
     frame.render_widget(content, inner);
+    taken - usize::from(skip > 0)
 }
 
 #[cfg(test)]
@@ -899,7 +907,9 @@ mod tests {
         app.push_status("Opened".to_string(), StatusLevel::Info);
         let mut terminal = Terminal::new(TestBackend::new(32, 6)).unwrap();
         terminal
-            .draw(|frame| render_activity_log(&app, frame, frame.area()))
+            .draw(|frame| {
+                render_activity_log(&app, frame, frame.area());
+            })
             .unwrap();
         let buffer = terminal.backend().buffer().clone();
         assert_eq!(
@@ -919,7 +929,9 @@ mod tests {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| render_activity_log(app, frame, frame.area()))
+            .draw(|frame| {
+                render_activity_log(app, frame, frame.area());
+            })
             .unwrap();
         let buffer = terminal.backend().buffer().clone();
         (0..buffer.area.height)

@@ -1373,8 +1373,16 @@ impl App {
         }
     }
 
-    /// The activity log is on screen, the card or the overlay: every entry
-    /// in it counts as seen.
+    /// The activity card drew the `newest` latest entries of the log: they
+    /// count as seen, the older ones it left above its rows do not.
+    pub fn mark_activity_drawn(&mut self, newest: usize) {
+        for entry in self.status_log.iter_mut().rev().take(newest) {
+            entry.seen = true;
+        }
+    }
+
+    /// The activity log overlay is on screen: every entry in it counts as
+    /// seen.
     pub fn mark_activity_seen(&mut self) {
         for entry in &mut self.status_log {
             entry.seen = true;
