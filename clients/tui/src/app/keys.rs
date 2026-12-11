@@ -1981,7 +1981,7 @@ impl App {
             return;
         }
         if self.active_kind() == MailboxKind::Sent {
-            self.set_status("You are the organizer of this invite: nothing to RSVP".to_string());
+            self.set_status("You are the organizer of this invite; nothing to RSVP".to_string());
             return;
         }
         let subject = email.subject.clone();

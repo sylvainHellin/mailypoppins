@@ -532,7 +532,7 @@ impl App {
             return;
         }
         if event.is_organizer || event.own_response == "organizer" {
-            self.set_status("You are the organizer of this invite: nothing to RSVP".into());
+            self.set_status("You are the organizer of this invite; nothing to RSVP".into());
             return;
         }
         if event.own_response == "none" && !event.id.starts_with(IMIP_EVENT_PREFIX) {

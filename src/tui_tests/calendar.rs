@@ -512,6 +512,13 @@ fn d_on_the_card_opens_the_cancel_confirmation_or_refuses_a_foreign_meeting() {
     app.calendar_view.events[0].is_organizer = true;
     app.calendar_view.events[0].own_response = "organizer".into();
     card_on(&mut app, 0, "Baustellen\u{fc}bergabe");
+    app.handle_key(key('V'));
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("You are the organizer of this invite; nothing to RSVP"),
+        "worded as the desktop app's ORGANIZER refusal"
+    );
     app.handle_key(key('D'));
     let Overlay::EventRemove(removal) = &app.overlay else {
         panic!("D on the card asks to cancel: {:?}", app.status_message);
