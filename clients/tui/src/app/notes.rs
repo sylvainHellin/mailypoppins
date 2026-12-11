@@ -301,6 +301,20 @@ pub struct PreviewNote {
     pub note: Option<Note>,
     /// The label of its preset, from `note.presets`.
     pub label: Option<String>,
+    /// The key a preview read on its way asked the note for, with
+    /// `message.get`'s `note: true` (D4): the band waits for that answer
+    /// rather than sending a `note.get` of its own.
+    asked: Option<(String, u64)>,
+}
+
+impl PreviewNote {
+    /// Mark `key` as asked by a preview read on its way, so the band waits
+    /// for that read rather than sending a `note.get`.
+    pub(crate) fn ask(&mut self, key: Option<(String, u64)>) {
+        if key.is_some() {
+            self.asked = key;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -415,13 +429,17 @@ impl App {
     /// Refresh the reading pane's band memo for the cursor row: one
     /// `note.get` (and its preset's label) when the row has a note and the
     /// memo answers for another row or an older list, nothing otherwise.
+    ///
+    /// A preview read that asked for the note (see
+    /// [`Self::preview_note_to_ask`]) answers it instead, so the band waits
+    /// for that read; an answer without the note, an older daemon's or a
+    /// refused read, leaves the memo stale and this sends the `note.get`.
     pub fn refresh_preview_note(&mut self) {
-        let key = self
-            .selected_email()
-            .filter(|entry| entry.note.is_some())
-            .and_then(|entry| entry.selector.clone())
-            .map(|selector| (selector, self.notes_epoch));
+        let key = self.wanted_note_key();
         if key == self.preview_note.key {
+            return;
+        }
+        if key.is_some() && key == self.preview_note.asked {
             return;
         }
         let note = match &key {
@@ -441,7 +459,65 @@ impl App {
                     .map(|preset| preset.label)
                     .unwrap_or(key)
             });
-        self.preview_note = PreviewNote { key, note, label };
+        self.preview_note = PreviewNote {
+            key,
+            note,
+            label,
+            asked: None,
+        };
+    }
+
+    /// The band memo's key for the cursor row: its selector and the notes
+    /// epoch when the row has a note, `None` otherwise.
+    fn wanted_note_key(&self) -> Option<(String, u64)> {
+        self.selected_email()
+            .filter(|entry| entry.note.is_some())
+            .and_then(|entry| entry.selector.clone())
+            .map(|selector| (selector, self.notes_epoch))
+    }
+
+    /// The key a preview read about to be sent should ask the note for,
+    /// with `message.get`'s `note: true`: the cursor row's when it has a
+    /// note the memo does not hold (D4). The read marks it with
+    /// [`PreviewNote::ask`] once sent, and the band waits for its answer.
+    pub(crate) fn preview_note_to_ask(&self) -> Option<(String, u64)> {
+        self.wanted_note_key()
+            .filter(|key| self.preview_note.key.as_ref() != Some(key))
+    }
+
+    /// Land the note a preview read asked for under `asked`: the band for
+    /// the cursor row when the answer carries it and the row is still the
+    /// one asked about. An answer without the note stops the wait, so the
+    /// next frame's [`Self::refresh_preview_note`] asks `note.get`.
+    pub(crate) fn land_preview_note(
+        &mut self,
+        asked: Option<(String, u64)>,
+        preview: Option<&mp_client::queries::MessagePreview>,
+    ) {
+        let Some(asked) = asked else { return };
+        if self.preview_note.asked.as_ref() == Some(&asked) {
+            self.preview_note.asked = None;
+        }
+        if self.wanted_note_key().as_ref() != Some(&asked) {
+            return;
+        }
+        let Some(note) = preview.and_then(|preview| preview.note.clone()) else {
+            return;
+        };
+        let label = note
+            .as_ref()
+            .and_then(|note| note.preset.clone())
+            .map(|key| {
+                preview
+                    .and_then(|preview| preview.note_label.clone())
+                    .unwrap_or(key)
+            });
+        self.preview_note = PreviewNote {
+            key: Some(asked),
+            note,
+            label,
+            asked: None,
+        };
     }
 
     /// Park `note` as the reading pane's band for the cursor row, as
@@ -457,6 +533,7 @@ impl App {
             key,
             note: Some(note),
             label,
+            asked: None,
         };
     }
 

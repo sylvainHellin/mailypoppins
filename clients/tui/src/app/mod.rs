@@ -363,6 +363,9 @@ pub const PREVIEW_BODY_LIMIT: usize = 64 * 1024;
 struct PreviewAnswer {
     key: BodyKey,
     member: bool,
+    /// The band's note key the read asked the note for, `None` when it did
+    /// not ask.
+    note_key: Option<(String, u64)>,
     preview: Option<mp_client::queries::MessagePreview>,
 }
 
@@ -1914,11 +1917,15 @@ impl App {
             .selected_email()
             .is_some_and(|e| e.member_mailbox().is_some() && e.msg.is_some());
         let account = self.account_config.name.clone();
+        // A noted row the band has not read yet asks its note in this same
+        // read, so opening it costs one request rather than three (D4).
+        let note_key = self.preview_note_to_ask();
+        self.preview_note.ask(note_key.clone());
         let params = mp_client::queries::MessagePreview::params(
             &account,
             msg.row_id(),
             (!full).then_some(PREVIEW_BODY_LIMIT),
-            false,
+            note_key.is_some(),
         );
         let answers = self.preview_answers.0.clone();
         let answer_key = wanted.clone();
@@ -1931,6 +1938,7 @@ impl App {
             let _ = answers.send(PreviewAnswer {
                 key: answer_key,
                 member,
+                note_key,
                 preview,
             });
         });
@@ -1967,6 +1975,7 @@ impl App {
         while let Ok(answer) = self.preview_answers.1.try_recv() {
             any = true;
             self.preview_body.answered();
+            self.land_preview_note(answer.note_key, answer.preview.as_ref());
             let key = self.preview_body_key();
             if key.as_ref() != Some(&answer.key) {
                 continue;

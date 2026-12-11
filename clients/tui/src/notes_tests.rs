@@ -29,6 +29,8 @@ type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 struct Daemon {
     notes: Arc<Mutex<Vec<Note>>>,
     calls: Calls,
+    /// A daemon older than D4, whose `message.get` ignores `note: true`.
+    no_note_key: bool,
 }
 
 impl crate::queries::Queries for Daemon {
@@ -47,6 +49,20 @@ impl crate::queries::Queries for Daemon {
                     .find(|n| n.selector.as_deref() == Some(selector))
                     .cloned();
                 Ok(json!({ "note": note }))
+            }
+            "message.get" => {
+                let mut answer = json!({ "body": "Hello", "to": "me@x.example" });
+                if params["note"] == json!(true) && !self.no_note_key {
+                    let row = params["row_id"].as_i64().unwrap_or_default();
+                    let selector = format!("mp://work/inbox/{}@x", ["a", "b"][row as usize - 1]);
+                    let note = notes
+                        .iter()
+                        .find(|n| n.selector.as_deref() == Some(selector.as_str()))
+                        .cloned();
+                    answer["note_label"] = json!(note.as_ref().map(|_| "Reply"));
+                    answer["note"] = json!(note);
+                }
+                Ok(answer)
             }
             "note.list" => Ok(json!({ "notes": *notes })),
             "note.set" | "note.set_many" => Ok(json!({ "notes": [] })),
@@ -115,7 +131,11 @@ fn received(row: i64, key: &str) -> EmailEntry {
 /// The account `work` listing `emails` in its Inbox, with a session on a
 /// daemon holding `notes`, past the bootstrap at 10.
 fn app(emails: Vec<EmailEntry>, notes: Vec<Note>) -> (App, Daemon) {
-    let daemon = Daemon::default();
+    app_on(Daemon::default(), emails, notes)
+}
+
+/// [`app`] on a given daemon, an older one say.
+fn app_on(daemon: Daemon, emails: Vec<EmailEntry>, notes: Vec<Note>) -> (App, Daemon) {
     *daemon.notes.lock().unwrap() = notes;
     let served = daemon.clone();
     let mut app = App::default_for_tests();
@@ -303,6 +323,107 @@ fn n_on_a_noted_row_edits_it_and_on_a_done_one_offers_clear() {
         Some(("note.clear".to_string(), json!({"id": "n2"})))
     );
     assert_eq!(app.status_message.as_deref(), Some("Note cleared"));
+}
+
+/// The methods of every call after the bootstrap, in order.
+fn methods(daemon: &Daemon) -> Vec<String> {
+    daemon
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(m, _)| m.clone())
+        .filter(|m| m == "message.get" || m.starts_with("note."))
+        .collect()
+}
+
+/// The params of each `message.get`, in order.
+fn message_gets(daemon: &Daemon) -> Vec<Value> {
+    daemon
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "message.get")
+        .map(|(_, params)| params.clone())
+        .collect()
+}
+
+/// [`received`] with a body to preview: not the parse-skipped draft its
+/// base entry is.
+fn readable(row: i64, key: &str) -> EmailEntry {
+    EmailEntry {
+        skip: None,
+        ..received(row, key)
+    }
+}
+
+/// One frame's preview refresh, as `ui::draw` runs it, then the read let
+/// land and the next frame's refresh.
+fn open_the_cursor_row(app: &mut App) {
+    app.refresh_preview_body();
+    app.refresh_preview_note();
+    app.settle_preview();
+    app.refresh_preview_note();
+}
+
+/// Opening a noted row costs one daemon request (D4): its `message.get`
+/// asks the note and its preset's label with the body, and the band shows
+/// them with no `note.get` or `note.presets`; a row without a note asks
+/// nothing extra.
+#[test]
+fn opening_a_noted_row_reads_its_note_in_the_body_read() {
+    let mut open = readable(1, "a@x");
+    open.note = Some(NoteState::Open);
+    let (mut app, daemon) = app(
+        vec![open, readable(2, "b@x")],
+        vec![note("n1", "a@x", NoteState::Open)],
+    );
+    open_the_cursor_row(&mut app);
+    assert_eq!(methods(&daemon), ["message.get"]);
+    let asked = message_gets(&daemon)[0].clone();
+    assert_eq!(asked["note"], json!(true), "{asked}");
+    assert_eq!(
+        app.preview_note.note.as_ref().map(|n| n.id.as_str()),
+        Some("n1")
+    );
+    assert_eq!(app.preview_note.label.as_deref(), Some("Reply"));
+    assert_eq!(app.preview_body.text(), "Hello");
+
+    // A frame on the same row asks nothing again.
+    open_the_cursor_row(&mut app);
+    assert_eq!(methods(&daemon), ["message.get"]);
+
+    // The row without a note: the body read alone, without `note`.
+    press(&mut app, 'j');
+    open_the_cursor_row(&mut app);
+    assert_eq!(methods(&daemon), ["message.get", "message.get"]);
+    let asked = message_gets(&daemon)[1].clone();
+    assert!(asked.get("note").is_none(), "{asked}");
+    assert_eq!(app.preview_note.note, None);
+}
+
+/// A daemon older than D4 answers `message.get` without the note: the band
+/// falls back to its own `note.get` and `note.presets`, as before.
+#[test]
+fn an_older_daemon_still_shows_the_band_through_note_get() {
+    let mut open = readable(1, "a@x");
+    open.note = Some(NoteState::Open);
+    let older = Daemon {
+        no_note_key: true,
+        ..Daemon::default()
+    };
+    let (mut app, daemon) = app_on(older, vec![open], vec![note("n1", "a@x", NoteState::Open)]);
+    open_the_cursor_row(&mut app);
+    assert_eq!(
+        methods(&daemon),
+        ["message.get", "note.get", "note.presets"]
+    );
+    assert_eq!(
+        app.preview_note.note.as_ref().map(|n| n.id.as_str()),
+        Some("n1")
+    );
+    assert_eq!(app.preview_note.label.as_deref(), Some("Reply"));
 }
 
 /// `note.changed` gives each row its note's state, a message by its key in
