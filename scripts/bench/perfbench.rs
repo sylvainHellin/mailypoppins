@@ -1573,10 +1573,12 @@ fn spelled_for(args: &[&'static str], flat: bool) -> Vec<&'static str> {
     old.iter().chain(&args[2..]).copied().collect()
 }
 
-/// Whether `mp` predates 0.14's nested commands: it knows no `mail` noun.
+/// Whether `mp` predates 0.14's nested commands: it still knows the flat
+/// `list-messages`. Asking for `mail --help` cannot tell, since a flat `mp`
+/// reads `mail` as a draft selector and prints its own help.
 fn flat_commands(mp: &Path) -> bool {
-    !Command::new(mp)
-        .args(["mail", "--help"])
+    Command::new(mp)
+        .args(["list-messages", "--help"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -3453,7 +3455,29 @@ fn ab(
         let mut paired = Vec::new();
 
         phase("daemon methods");
-        let mut cases = [method_cases(), method_cases()];
+        // A method the old daemon does not have yet cannot be paired: the
+        // case is left out of both sides and named, so an A/B against a
+        // tree from before the method still times every method both know.
+        let mut known = Vec::new();
+        for case in method_cases() {
+            let answer = sides[0].wire.call(case.method, case.params.clone())?;
+            match answer.result {
+                Err(e) if e.get("code").and_then(Value::as_i64) == Some(-32601) => {
+                    eprintln!(
+                        "[perfbench ab] {scale}: {} left out, the old daemon does not have {}",
+                        case.label, case.method
+                    );
+                }
+                _ => known.push(case.label),
+            }
+        }
+        let paired_cases = || {
+            method_cases()
+                .into_iter()
+                .filter(|c| known.contains(&c.label))
+                .collect::<Vec<_>>()
+        };
+        let mut cases = [paired_cases(), paired_cases()];
         let mut runs = Vec::new();
         for i in 0..cases[0].len() {
             let [a, b] = &mut cases;
