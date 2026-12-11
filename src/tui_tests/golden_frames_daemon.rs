@@ -106,14 +106,14 @@ use crate::tui::theme::{Depth, Theme};
 use crate::tui::ui::golden_frames::{
     account_picker_app, block_chooser_app, block_chooser_own_domain_app, blocked_senders_app,
     calendar_fixture, calendar_view_cancelled_event_detail_app, calendar_week_app,
-    cards_frame_snapshot, command_palette_app, compose_wizard_with_body_app, contacts_fixture,
-    conversation_app, depth_frame_snapshot, drafts_fixture, drafts_view_attach_prompt_app,
-    frame_snapshot, help_overlay_app, mail_fixture, mail_view_flagged_filter_app,
-    mail_view_jump_date_prompt_app, mail_view_note_prompt_app, mail_view_reader_focus_app,
-    mail_view_with_notes_app, mail_view_with_selection_app, mail_view_with_the_status_axis_app,
-    mail_view_zoomed_list_app, mail_view_zoomed_preview_app, notes_overlay_app,
-    notes_overlay_text_prompt_app, pin_theme, search_form_empty_app, search_form_filled_app,
-    signatures_overlay_app, CARDS_NARROW, CARDS_WIDE, HEIGHT, WIDTH,
+    cards_frame_snapshot, command_palette_app, command_palette_themes_app,
+    compose_wizard_with_body_app, contacts_fixture, conversation_app, depth_frame_snapshot,
+    drafts_fixture, drafts_view_attach_prompt_app, frame_snapshot, help_overlay_app, mail_fixture,
+    mail_view_flagged_filter_app, mail_view_jump_date_prompt_app, mail_view_note_prompt_app,
+    mail_view_reader_focus_app, mail_view_with_notes_app, mail_view_with_selection_app,
+    mail_view_with_the_status_axis_app, mail_view_zoomed_list_app, mail_view_zoomed_preview_app,
+    notes_overlay_app, notes_overlay_text_prompt_app, pin_theme, search_form_empty_app,
+    search_form_filled_app, signatures_overlay_app, CARDS_NARROW, CARDS_WIDE, HEIGHT, WIDTH,
 };
 
 /// The one account the fixture configures for a hand-built app that names none,
@@ -516,6 +516,13 @@ fn golden_help_overlay_daemon() {
 #[test]
 fn golden_command_palette_daemon() {
     same_frame(command_palette_app, "command palette");
+}
+
+/// The command palette filtered with `theme` (PERSO-440): the `app` group of
+/// theme rows, the default one marked current.
+#[test]
+fn golden_command_palette_themes_daemon() {
+    same_frame(command_palette_themes_app, "command palette themes");
 }
 
 /// The signatures overlay (#0107) in browse mode.
