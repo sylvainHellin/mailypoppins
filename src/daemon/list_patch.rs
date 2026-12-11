@@ -1881,6 +1881,60 @@ pub(crate) mod tests {
         assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     }
 
+    /// D3h: a stored row without a thread, as an older build left one, is
+    /// its own conversation keyed by its Message-ID. Ingested again once its
+    /// parent is stored, it joins the parent's thread, and the patch removes
+    /// the old key from its mailbox and sets the joined thread everywhere.
+    #[test]
+    fn conversation_patch_a_row_given_a_thread_on_reingest_leaves_its_own_key() {
+        use crate::sync::ListedChanges;
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+        let notes = dir.path().join("notes.md");
+        ingest_listed(&store, &blobs, "inbox", 1, "root@x", None, 10);
+        ingest_listed(&store, &blobs, "archive", 1, "reply@x", Some("root@x"), 11);
+        ingest_listed(&store, &blobs, "archive", 2, "lone@x", None, 9);
+        store
+            .conn()
+            .execute(
+                "UPDATE messages SET thread_id = NULL WHERE message_id = '<reply@x>'",
+                [],
+            )
+            .unwrap();
+        let mut held = fresh_conversations(&store, &notes);
+        assert!(
+            held["archive"]
+                .iter()
+                .any(|row| row.thread_id == "<reply@x>" && row.count == 1),
+            "the unthreaded row is its own conversation: {:#?}",
+            held["archive"]
+        );
+
+        let rows = ingest_listed(&store, &blobs, "archive", 1, "reply@x", Some("root@x"), 11);
+        let jobs = listed_jobs(
+            store.path().to_path_buf(),
+            notes.clone(),
+            "a",
+            ListedChanges {
+                rows,
+                resets: Vec::new(),
+            },
+        );
+        let patches = read_conversations(&store, &jobs).unwrap();
+        assert_eq!(apply_conversations(&mut held, patches), 0);
+        let fresh = fresh_conversations(&store, &notes);
+        assert_eq!(held, fresh);
+        assert!(
+            fresh["archive"]
+                .iter()
+                .all(|row| row.thread_id != "<reply@x>"),
+            "the row left its own key: {:#?}",
+            fresh["archive"]
+        );
+        assert_eq!(fresh["inbox"][0].count, 2, "{:#?}", fresh["inbox"]);
+    }
+
     /// D3h after D3e's fix pass: a sync pass that names more than
     /// [`LIST_PATCH_MAX_OPS`] rows of one mailbox drops them and resets that
     /// mailbox's flat list. One of the dropped rows is a reply joining a
