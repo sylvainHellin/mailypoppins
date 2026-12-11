@@ -8,6 +8,8 @@ mod keymap;
 mod keys;
 mod notes;
 mod reminders;
+#[cfg(test)]
+mod theme_switch_tests;
 mod thread_position;
 mod tier;
 mod today;
@@ -323,6 +325,13 @@ pub struct App {
 
     // Config (loaded once at startup)
     pub global_config: mp_core::config::GlobalConfig,
+    /// The canonical name of the theme this TUI draws in, which the command
+    /// palette marks as current (PERSO-440).
+    pub theme_name: &'static str,
+    /// The config.toml a theme picked from the palette is saved to:
+    /// [`App::new`]'s, `None` for every other constructor (the tests and
+    /// [`App::from_bootstrap`]), which switch without writing.
+    pub theme_file: Option<PathBuf>,
 
     /// The daemon session this TUI runs on (P5-U2), or `None` for an `App`
     /// built without one: every unit test, every golden frame, and
@@ -434,6 +443,7 @@ impl App {
             .collect();
 
         let mut app = Self::shell(global_config, accounts);
+        app.theme_file = Some(mp_core::config::config_path());
 
         // The conversation list's per-account choice (#0142), before the
         // first mailbox load reads it. A file that cannot be read starts the
@@ -568,6 +578,8 @@ impl App {
             server_search_last: None,
             server_search_moves_focus: true,
             global_config,
+            theme_name: super::theme::active_name(),
+            theme_file: None,
             session: None,
             events: super::events::EventState::default(),
             list_modes: crate::prefs::ListModes::default(),
@@ -671,6 +683,8 @@ impl App {
             server_search_last: None,
             server_search_moves_focus: true,
             global_config: mp_core::config::GlobalConfig::default(),
+            theme_name: super::theme::active_name(),
+            theme_file: None,
             session: None,
             events: super::events::EventState::default(),
             list_modes: crate::prefs::ListModes::default(),
@@ -1615,6 +1629,39 @@ impl App {
             ""
         };
         self.set_status(format!("Conversation view {state} for {name}{drafts}"));
+    }
+
+    /// A `Theme: <name>` row of the command palette (PERSO-440): draw every
+    /// view in `name` from the next frame, at the terminal's colour depth,
+    /// and save it to config.toml's `theme` key for the next start.
+    ///
+    /// The TUI writes the key itself rather than through the daemon, which
+    /// never reads it (the theme is client-side presentation); the write
+    /// shares the daemon's `config.toml.lock` and keeps every other byte of
+    /// the file. A save that fails keeps the new theme for this run and
+    /// warns, as `tc` does, since the screen already shows what the user
+    /// picked.
+    pub fn switch_theme(&mut self, name: &str) {
+        let canonical = match super::theme::switch(name) {
+            Ok(canonical) => canonical,
+            Err(e) => {
+                self.set_status_level(e, StatusLevel::Warning);
+                return;
+            }
+        };
+        self.theme_name = canonical;
+        self.global_config.theme = canonical.to_string();
+        let Some(file) = self.theme_file.clone() else {
+            self.set_status(format!("Theme {canonical}"));
+            return;
+        };
+        match mp_core::config::save_theme(&file, canonical) {
+            Ok(()) => self.set_status(format!("Theme {canonical}, saved to config.toml")),
+            Err(e) => self.set_status_level(
+                format!("Theme {canonical} for this session, not saved: {e:#}"),
+                StatusLevel::Warning,
+            ),
+        }
     }
 
     /// The threads of the open list drawn expanded, which a re-stream expands

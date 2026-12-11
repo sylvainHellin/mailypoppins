@@ -1,5 +1,7 @@
 //! Named TUI color themes (helix-style): built-in themes are compiled in and
-//! selected by name via the top-level `theme = "..."` key in config.toml.
+//! selected by name via the top-level `theme = "..."` key in config.toml, read
+//! at startup, or switched in session from the command palette, which saves
+//! the choice to that key (PERSO-440).
 //!
 //! Colors are grouped into semantic slots (`Theme` fields) rather than raw
 //! palette names, so a theme only has to answer "what color is an unread
@@ -8,6 +10,7 @@
 //! palette, so the TUI and the app look like one product; `catppuccin-mocha`
 //! keeps the TUI's original hardcoded appearance.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use ratatui::buffer::Buffer;
@@ -560,19 +563,38 @@ impl Theme {
     }
 
     /// Look up a built-in theme by name (case-insensitive, with a few
-    /// aliases). Returns `None` for unknown names.
+    /// aliases, [`canonical_name`]). Returns `None` for unknown names.
     pub fn by_name(name: &str) -> Option<Self> {
-        match name.trim().to_lowercase().as_str() {
-            // Empty = unset (e.g. GlobalConfig::default()) -> default theme.
-            "" | "default" | "mailypoppins" | "mailypoppins-dark" => Some(Self::mailypoppins()),
-            "catppuccin" | "catppuccin-mocha" => Some(Self::catppuccin_mocha()),
-            "latte" | "catppuccin-latte" => Some(Self::catppuccin_latte()),
-            "mailypoppins-light" => Some(Self::mailypoppins_light()),
-            "tokyo-night" | "tokyonight" => Some(Self::tokyo_night()),
-            "terminal" | "transparent" | "ansi" => Some(Self::terminal()),
-            _ => None,
+        canonical_name(name).map(Self::builtin)
+    }
+
+    /// The built-in theme of a [`THEME_NAMES`] entry.
+    fn builtin(canonical: &'static str) -> Self {
+        match canonical {
+            "mailypoppins-light" => Self::mailypoppins_light(),
+            "catppuccin-mocha" => Self::catppuccin_mocha(),
+            "catppuccin-latte" => Self::catppuccin_latte(),
+            "tokyo-night" => Self::tokyo_night(),
+            "terminal" => Self::terminal(),
+            _ => Self::mailypoppins(),
         }
     }
+}
+
+/// The canonical [`THEME_NAMES`] entry of a theme name as config.toml may
+/// spell it: case-insensitive, trimmed, with a few aliases; empty (unset)
+/// is the default theme. `None` for an unknown name.
+pub fn canonical_name(name: &str) -> Option<&'static str> {
+    let canonical = match name.trim().to_lowercase().as_str() {
+        "" | "default" | "mailypoppins" | "mailypoppins-dark" => "mailypoppins",
+        "catppuccin" | "catppuccin-mocha" => "catppuccin-mocha",
+        "latte" | "catppuccin-latte" => "catppuccin-latte",
+        "mailypoppins-light" => "mailypoppins-light",
+        "tokyo-night" | "tokyonight" => "tokyo-night",
+        "terminal" | "transparent" | "ansi" => "terminal",
+        _ => return None,
+    };
+    Some(canonical)
 }
 
 impl Default for Theme {
@@ -588,8 +610,16 @@ pub const MONO_BOLD: Color = Color::White;
 /// terminal's own, a background in it is a fill [`Depth::finish`] reverses.
 pub const MONO_PLAIN: Color = Color::Gray;
 
-static ACTIVE: OnceLock<Theme> = OnceLock::new();
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static GLOBAL_REVISION: AtomicU64 = AtomicU64::new(0);
 static DEPTH: OnceLock<Depth> = OnceLock::new();
+
+/// Every built-in theme, in [`THEME_NAMES`] order, brought down to the
+/// depth [`set_depth`] set. Built on first use, so a switch is an index
+/// store and [`active`] stays a plain `&'static` borrow.
+static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
+/// Whether [`init`] ran: only its first call takes effect.
+static INITIALISED: AtomicBool = AtomicBool::new(false);
 
 /// Set the process-wide colour depth. The TUI's entry calls it once with
 /// [`Depth::detect`] over its environment, before [`init`]; only the first
@@ -599,27 +629,82 @@ pub fn set_depth(depth: Depth) {
     let _ = DEPTH.set(depth);
 }
 
+fn themes() -> &'static [Theme] {
+    THEMES.get_or_init(|| {
+        let depth = DEPTH.get().copied().unwrap_or(Depth::TrueColor);
+        THEME_NAMES
+            .iter()
+            .map(|name| Theme::builtin(name).at_depth(depth))
+            .collect()
+    })
+}
+
+fn index_of(canonical: &str) -> usize {
+    THEME_NAMES
+        .iter()
+        .position(|name| *name == canonical)
+        .unwrap_or(0)
+}
+
 /// Select the process-wide theme by name, brought down to the depth
 /// [`set_depth`] set. Only the first call takes effect (the TUI calls this
-/// once at startup, before the first frame). Returns a warning message when
-/// the name is unknown; the default theme is used instead of failing.
+/// once at startup, before the first frame; later changes go through
+/// [`switch`]). Returns a warning message when the name is unknown; the
+/// default theme is used instead of failing.
 pub fn init(name: &str) -> Option<String> {
-    let depth = DEPTH.get().copied().unwrap_or(Depth::TrueColor);
-    match Theme::by_name(name) {
-        Some(theme) => {
-            let _ = ACTIVE.set(theme.at_depth(depth));
-            None
-        }
-        None => {
-            let _ = ACTIVE.set(Theme::default().at_depth(depth));
-            Some(format!(
-                "Unknown theme '{}' in config.toml; using '{}'. Available: {}",
-                name,
-                DEFAULT_THEME_NAME,
-                THEME_NAMES.join(", ")
-            ))
-        }
+    let canonical = canonical_name(name);
+    if !INITIALISED.swap(true, Ordering::Relaxed) {
+        ACTIVE.store(
+            index_of(canonical.unwrap_or(DEFAULT_THEME_NAME)),
+            Ordering::Relaxed,
+        );
     }
+    match canonical {
+        Some(_) => None,
+        None => Some(format!(
+            "Unknown theme '{}' in config.toml; using '{}'. Available: {}",
+            name,
+            DEFAULT_THEME_NAME,
+            THEME_NAMES.join(", ")
+        )),
+    }
+}
+
+/// Make `name` the active theme, at the depth every built-in was brought
+/// down to, and bump [`revision`] so a cache of drawn styles refills
+/// (PERSO-440). Returns the canonical name; an unknown name is an error and
+/// leaves the active theme alone. Under a test pin the switch re-pins this
+/// thread at the pin's depth and moves nothing process-wide.
+pub fn switch(name: &str) -> Result<&'static str, String> {
+    let canonical = canonical_name(name).ok_or_else(|| {
+        format!(
+            "Unknown theme '{name}'. Available: {}",
+            THEME_NAMES.join(", ")
+        )
+    })?;
+    #[cfg(any(test, feature = "test-support"))]
+    if test_theme::repin(canonical) {
+        return Ok(canonical);
+    }
+    INITIALISED.store(true, Ordering::Relaxed);
+    ACTIVE.store(index_of(canonical), Ordering::Relaxed);
+    GLOBAL_REVISION.fetch_add(1, Ordering::Relaxed);
+    Ok(canonical)
+}
+
+/// The canonical name of the process-wide theme (a test pin has none).
+pub fn active_name() -> &'static str {
+    THEME_NAMES[ACTIVE.load(Ordering::Relaxed)]
+}
+
+/// A counter that moves on every [`switch`]: anything that keeps
+/// theme-coloured styles across frames keys on it. A pinned switch moves a
+/// counter of its own thread's, so a test sees its own switch and no other.
+pub fn revision() -> u64 {
+    let global = GLOBAL_REVISION.load(Ordering::Relaxed);
+    #[cfg(any(test, feature = "test-support"))]
+    let global = global.wrapping_add(test_theme::revision());
+    global
 }
 
 /// The active theme. Falls back to the default theme when `init` was never
@@ -629,12 +714,12 @@ pub fn active() -> &'static Theme {
     if let Some(theme) = test_theme::pinned() {
         return theme;
     }
-    ACTIVE.get_or_init(Theme::default)
+    &themes()[ACTIVE.load(Ordering::Relaxed)]
 }
 
 /// A theme pinned on one test thread over the process-wide one, so a test
-/// draws a frame at another depth without touching the `OnceLock` every
-/// other test reads.
+/// draws a frame at another depth, or switches the theme, without touching
+/// the process-wide theme every other test reads.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_theme {
     use std::cell::Cell;
@@ -643,6 +728,27 @@ pub mod test_theme {
 
     thread_local! {
         static PINNED: Cell<Option<&'static Theme>> = const { Cell::new(None) };
+        static REVISION: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// [`super::switch`] under a pin: re-pin this thread at `canonical`,
+    /// brought down to the pinned theme's depth, and bump this thread's
+    /// revision. `false` when nothing is pinned. The pin's drop restores
+    /// what was there before the pin, so the switch ends with it.
+    pub(super) fn repin(canonical: &'static str) -> bool {
+        let Some(pinned) = pinned() else {
+            return false;
+        };
+        let theme: &'static Theme =
+            Box::leak(Box::new(Theme::builtin(canonical).at_depth(pinned.depth)));
+        PINNED.with(|c| c.set(Some(theme)));
+        REVISION.with(|c| c.set(c.get() + 1));
+        true
+    }
+
+    /// This thread's count of pinned switches.
+    pub(super) fn revision() -> u64 {
+        REVISION.with(Cell::get)
     }
 
     /// The theme pinned on this thread, `None` while nothing holds one.
@@ -659,7 +765,7 @@ pub mod test_theme {
     impl PinnedTheme {
         pub fn set(theme: Theme) -> Self {
             // One small theme per pin, leaked so `active` can hand out a
-            // `'static` reference as the `OnceLock` does.
+            // `'static` reference as the process-wide table does.
             let theme: &'static Theme = Box::leak(Box::new(theme));
             Self {
                 previous: PINNED.with(|c| c.replace(Some(theme))),
@@ -1101,6 +1207,84 @@ mod tests {
         }
         // Never crashes; active() always yields a theme.
         let _ = active();
+    }
+
+    #[test]
+    fn every_alias_maps_onto_a_theme_name_with_the_same_theme() {
+        for alias in [
+            "",
+            "default",
+            "mailypoppins",
+            "mailypoppins-dark",
+            "catppuccin",
+            "catppuccin-mocha",
+            "latte",
+            "catppuccin-latte",
+            "mailypoppins-light",
+            "tokyonight",
+            " Tokyo-Night ",
+            "terminal",
+            "transparent",
+            "ansi",
+        ] {
+            let canonical = canonical_name(alias).unwrap_or_else(|| panic!("{alias:?}"));
+            assert!(THEME_NAMES.contains(&canonical), "{alias:?} -> {canonical}");
+            assert_eq!(
+                Theme::by_name(alias),
+                Theme::by_name(canonical),
+                "{alias:?}"
+            );
+        }
+        for name in THEME_NAMES {
+            assert_eq!(canonical_name(name), Some(*name));
+        }
+        assert_eq!(canonical_name("solarized-nope"), None);
+        assert_eq!(Theme::by_name("solarized-nope"), None);
+    }
+
+    #[test]
+    fn a_pinned_switch_brings_the_theme_down_to_the_pinned_depth() {
+        let _pin = test_theme::PinnedTheme::set(Theme::mailypoppins().at_depth(Depth::Ansi256));
+        assert_eq!(switch("tokyonight"), Ok("tokyo-night"));
+        assert_eq!(*active(), Theme::tokyo_night().at_depth(Depth::Ansi256));
+        let _mono = test_theme::PinnedTheme::set(Theme::mailypoppins().at_depth(Depth::NoColor));
+        assert_eq!(switch("tokyo-night"), Ok("tokyo-night"));
+        assert_eq!(*active(), Theme::monochrome());
+    }
+
+    #[test]
+    fn an_unknown_name_switches_nothing() {
+        let _pin = test_theme::PinnedTheme::set(Theme::catppuccin_latte());
+        let revision = revision();
+        let error = switch("solarized-nope").expect_err("an unknown theme");
+        assert!(error.contains("solarized-nope"), "{error}");
+        assert_eq!(*active(), Theme::catppuccin_latte());
+        assert_eq!(super::revision(), revision);
+    }
+
+    #[test]
+    fn a_pinned_switch_stays_on_its_thread_and_ends_with_the_pin() {
+        let global = GLOBAL_REVISION.load(Ordering::Relaxed);
+        let index = ACTIVE.load(Ordering::Relaxed);
+        {
+            let _pin = test_theme::PinnedTheme::set(Theme::catppuccin_latte());
+            let revision = revision();
+            switch("terminal").expect("a theme");
+            assert_eq!(*active(), Theme::terminal());
+            assert!(
+                super::revision() > revision,
+                "the thread sees its own switch"
+            );
+            std::thread::spawn(|| assert!(test_theme::pinned().is_none()))
+                .join()
+                .unwrap();
+        }
+        assert!(
+            test_theme::pinned().is_none(),
+            "the pin's drop restores no pin"
+        );
+        assert_eq!(ACTIVE.load(Ordering::Relaxed), index);
+        assert_eq!(GLOBAL_REVISION.load(Ordering::Relaxed), global);
     }
 
     /// Every colour slot of `t`, by name.

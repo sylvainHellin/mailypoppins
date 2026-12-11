@@ -1674,7 +1674,7 @@ fn the_note_chooser_takes_its_shift_mark_from_the_glyph_table() {
 /// (query line, action list, footer) and proves it derives from `KEYMAP`.
 pub fn command_palette_app() -> App {
     let mut app = mail_fixture();
-    app.overlay = Overlay::Palette(CommandPalette::new());
+    app.overlay = Overlay::Palette(CommandPalette::new(app.theme_name));
     app
 }
 

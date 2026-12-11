@@ -206,7 +206,7 @@ fn the_palette_draws_figure_cards_04() {
     let heading_y = rule_y + 2;
     let heading = row_text(&buffer, heading_y);
     assert!(
-        heading.contains(&first.group.palette_heading()),
+        heading.contains(&first.group.heading()),
         "the first group's heading: {heading:?}"
     );
     let cursor_y = heading_y + 1;
@@ -219,7 +219,7 @@ fn the_palette_draws_figure_cards_04() {
         assert_eq!(buffer[(x, cursor_y)].bg, t.surface, "cursor fill at {x}");
     }
     let cursor = row_text(&buffer, cursor_y);
-    assert!(cursor.contains(first.label), "{cursor:?}");
+    assert!(cursor.contains(&first.label), "{cursor:?}");
     let cursor_in_panel = &panel_rows(&buffer, panel)[(cursor_y - panel.y) as usize];
     assert!(
         cursor_in_panel.trim_end().ends_with(first.keys)
@@ -274,14 +274,14 @@ fn the_palette_cursor_steps_over_a_heading() {
     };
     assert_eq!(palette.selected, next, "Down lands on the next entry");
     let entry = &palette.entries[palette.filtered[next]];
-    let label = entry.label;
-    let heading = entry.group.palette_heading();
+    let label = entry.label.clone();
+    let heading = entry.group.heading();
 
     let (buffer, panel) = assert_overlay_in_its_panel(&mut app, 160, 44);
     let cursor_y = (panel.y..panel.bottom())
         .find(|&y| buffer[(panel.x, y)].symbol() == glyphs::CURSOR_BAR.rich)
         .expect("a cursor row");
-    assert!(row_text(&buffer, cursor_y).contains(label));
+    assert!(row_text(&buffer, cursor_y).contains(&label));
     let above = row_text(&buffer, cursor_y - 1);
     assert!(above.contains(&heading), "the heading above: {above:?}");
     assert_ne!(buffer[(panel.x + 2, cursor_y - 1)].bg, t_surface());

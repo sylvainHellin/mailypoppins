@@ -1635,7 +1635,7 @@ pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame
         let line_area = Rect::new(list.x, list.y + offset as u16, list.width, 1);
         match *row {
             PaletteRow::Heading(group) => {
-                let name = group.palette_heading();
+                let name = group.heading();
                 let rule = width.saturating_sub(name.chars().count() + 1);
                 let line = Line::from(vec![
                     Span::styled(format!("{name} "), muted),
@@ -1649,9 +1649,19 @@ pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame
             PaletteRow::Entry(pos) => {
                 let entry = &palette.entries[palette.filtered[pos]];
                 let on_cursor = pos == palette.selected;
-                let keys_w = entry.keys.chars().count();
+                // The row in force (the active theme, PERSO-440) says so in
+                // the keys column, which such a row has empty.
+                let (keys, keys_style) = if entry.current {
+                    ("current", muted)
+                } else {
+                    (
+                        entry.keys,
+                        Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+                    )
+                };
+                let keys_w = keys.chars().count();
                 let label_w = width.saturating_sub(keys_w + 2 + RESULT_INDENT as usize);
-                let label = truncate(entry.label, label_w);
+                let label = truncate(&entry.label, label_w);
                 let mut text = Style::default().fg(theme.text);
                 if on_cursor {
                     text = text.add_modifier(Modifier::BOLD);
@@ -1664,11 +1674,8 @@ pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame
                 };
                 frame.render_widget(Paragraph::new(line), label_area);
                 frame.render_widget(
-                    Paragraph::new(Line::from(Span::styled(
-                        entry.keys,
-                        Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
-                    )))
-                    .alignment(Alignment::Right),
+                    Paragraph::new(Line::from(Span::styled(keys, keys_style)))
+                        .alignment(Alignment::Right),
                     line_area,
                 );
                 if on_cursor {

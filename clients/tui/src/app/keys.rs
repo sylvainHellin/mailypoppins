@@ -280,9 +280,9 @@ impl App {
             }
             A::OpenPalette => {
                 // `:` / `Ctrl+p` (#0100): open the command palette, a fuzzy
-                // finder over the runnable KeyAction catalogue.
+                // finder over the runnable KeyAction catalogue and the themes.
                 self.pending_prefix = None;
-                self.overlay = Overlay::Palette(CommandPalette::new());
+                self.overlay = Overlay::Palette(CommandPalette::new(self.theme_name));
             }
             A::ToggleZoom => {
                 self.pending_prefix = None;
@@ -3342,7 +3342,7 @@ impl App {
     /// Typed characters filter (family leaders are literal here); Up/Down (and
     /// Tab/BackTab) move the cursor; Enter closes the palette and runs the
     /// selected action against the current context through the same executor a
-    /// keypress uses; Esc closes.
+    /// keypress uses, or switches to the selected theme; Esc closes.
     fn handle_command_palette_key(&mut self, key: KeyEvent) -> Option<Message> {
         let palette = match &mut self.overlay {
             Overlay::Palette(p) => p,
@@ -3358,13 +3358,21 @@ impl App {
                 palette.selected = palette.selected.saturating_sub(1);
             }
             KeyCode::Enter => {
-                if let Some(action) = palette.selected_action() {
-                    // Consume-and-close, then run the action in the context the
-                    // palette floated over. `execute` reads no digit/leader key
-                    // for any palette-runnable action, so the Enter event is a
-                    // fine stand-in for the key that would have armed it.
-                    self.close_overlay();
-                    return self.execute(action, key);
+                match palette.selected_command() {
+                    Some(super::PaletteCommand::Key(action)) => {
+                        // Consume-and-close, then run the action in the context
+                        // the palette floated over. `execute` reads no
+                        // digit/leader key for any palette-runnable action, so
+                        // the Enter event is a fine stand-in for the key that
+                        // would have armed it.
+                        self.close_overlay();
+                        return self.execute(action, key);
+                    }
+                    Some(super::PaletteCommand::Theme(name)) => {
+                        self.close_overlay();
+                        self.switch_theme(name);
+                    }
+                    None => {}
                 }
             }
             KeyCode::Esc => {
@@ -4025,7 +4033,7 @@ pub(super) fn refresh_palette_filter(palette: &mut CommandPalette) {
     // their best match, each group's matches best first (a stable sort), so
     // the best match still opens the list and Enter runs what the desktop
     // palette runs.
-    let mut groups: Vec<super::KeyCtx> = Vec::new();
+    let mut groups: Vec<super::PaletteGroup> = Vec::new();
     for &i in &ranked {
         let group = palette.entries[i].group;
         if !groups.contains(&group) {
@@ -4306,7 +4314,7 @@ fn refresh_browser_entries(picker: &mut DirPicker) {
 mod tests {
     use super::super::PersistentError;
     use super::*;
-    use crate::app::{AttachmentPicker, EntryKey, KeyCtx};
+    use crate::app::{AttachmentPicker, EntryKey};
     use std::path::PathBuf;
 
     /// A `MessageRef` derived from the subject, so the same fixture email
@@ -5641,7 +5649,7 @@ mod tests {
     /// The palette's list as headings and entries (PERSO-429): every listed
     /// entry once, under the heading of its own group, and each group headed
     /// exactly once. Returns the headings in list order.
-    fn palette_headings_checked(palette: &CommandPalette) -> Vec<KeyCtx> {
+    fn palette_headings_checked(palette: &CommandPalette) -> Vec<crate::app::PaletteGroup> {
         use crate::app::PaletteRow;
         let mut headings = Vec::new();
         let mut current = None;
@@ -5687,7 +5695,7 @@ mod tests {
             panic!("`:` should open the palette");
         };
         let headings = palette_headings_checked(palette);
-        let groups: HashSet<KeyCtx> = palette.entries.iter().map(|e| e.group).collect();
+        let groups: HashSet<_> = palette.entries.iter().map(|e| e.group).collect();
         assert_eq!(headings.len(), groups.len(), "one heading per group");
         assert!(
             headings.len() >= 3,
@@ -5710,12 +5718,12 @@ mod tests {
             panic!("the palette stays open while typing");
         };
         let headings = palette_headings_checked(palette);
-        let matched: HashSet<KeyCtx> = palette
+        let matched: HashSet<_> = palette
             .filtered
             .iter()
             .map(|&i| palette.entries[i].group)
             .collect();
-        let all: HashSet<KeyCtx> = palette.entries.iter().map(|e| e.group).collect();
+        let all: HashSet<_> = palette.entries.iter().map(|e| e.group).collect();
         assert_eq!(headings.iter().copied().collect::<HashSet<_>>(), matched);
         assert!(
             matched.len() < all.len(),
@@ -5786,8 +5794,10 @@ mod tests {
             panic!("palette should be open");
         };
         assert_eq!(
-            palette.selected_action(),
-            Some(crate::app::KeyAction::ToggleHelp),
+            palette.selected_command(),
+            Some(crate::app::PaletteCommand::Key(
+                crate::app::KeyAction::ToggleHelp
+            )),
             "the query narrowed to the one help action"
         );
 
@@ -5795,6 +5805,85 @@ mod tests {
         // The palette closed and the action ran in the current context: the
         // help overlay is now up.
         assert!(matches!(app.overlay, Overlay::Help));
+    }
+
+    /// The palette ends with one `Theme: <name>` row per built-in theme, in
+    /// `THEME_NAMES` order under the `app` heading, the current one marked
+    /// (PERSO-440); the KEYMAP catalogue before them is unchanged.
+    #[test]
+    fn command_palette_lists_every_theme_and_marks_the_current_one() {
+        use crate::app::{PaletteCommand, PaletteGroup};
+        use crate::theme;
+        let palette = CommandPalette::new("tokyo-night");
+        let keys = crate::app::palette_actions();
+        assert_eq!(palette.entries.len(), keys.len() + theme::THEME_NAMES.len());
+        for (entry, (action, label)) in palette.entries.iter().zip(&keys) {
+            assert_eq!(entry.command, PaletteCommand::Key(*action));
+            assert_eq!(entry.label, *label);
+            assert!(!entry.current);
+        }
+        let themes = &palette.entries[keys.len()..];
+        for (entry, name) in themes.iter().zip(theme::THEME_NAMES) {
+            assert_eq!(entry.command, PaletteCommand::Theme(name));
+            assert_eq!(entry.label, format!("Theme: {name}"));
+            assert_eq!(entry.group, PaletteGroup::App);
+            assert_eq!(entry.search, format!("APP Theme: {name}"));
+            assert_eq!(entry.current, *name == "tokyo-night", "{name}");
+        }
+        assert_eq!(PaletteGroup::App.heading(), "app");
+        assert_eq!(
+            CommandPalette::new("tokyonight")
+                .entries
+                .iter()
+                .filter(|e| e.current)
+                .count(),
+            0,
+            "marked by canonical name only"
+        );
+    }
+
+    /// Typing a theme's name ranks its row first; Enter closes the palette
+    /// and switches the theme, which a test app (no config file) says without
+    /// claiming a save (PERSO-440).
+    #[test]
+    fn command_palette_switches_the_theme() {
+        use crate::theme;
+        let _pin = theme::test_theme::PinnedTheme::set(theme::Theme::mailypoppins());
+        let mut app = app_with_emails(sample());
+        app.handle_key(KeyEvent::from(KeyCode::Char(':')));
+        for c in "tokyo".chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        let Overlay::Palette(palette) = &app.overlay else {
+            panic!("palette should be open");
+        };
+        assert_eq!(
+            palette.selected_command(),
+            Some(crate::app::PaletteCommand::Theme("tokyo-night"))
+        );
+
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(app.overlay, Overlay::None), "the palette closed");
+        assert_eq!(*theme::active(), theme::Theme::tokyo_night());
+        assert_eq!(app.theme_name, "tokyo-night");
+        assert_eq!(app.global_config.theme, "tokyo-night");
+        assert_eq!(app.status_message.as_deref(), Some("Theme tokyo-night"));
+
+        app.handle_key(KeyEvent::from(KeyCode::Char(':')));
+        let Overlay::Palette(palette) = &app.overlay else {
+            panic!("palette should be open");
+        };
+        let current: Vec<&str> = palette
+            .entries
+            .iter()
+            .filter(|e| e.current)
+            .map(|e| e.label.as_str())
+            .collect();
+        assert_eq!(
+            current,
+            ["Theme: tokyo-night"],
+            "the palette reopens marking it"
+        );
     }
 
     /// The scorer gives what cmdk's `command-score` gives the desktop palette,
@@ -5841,7 +5930,7 @@ mod tests {
         let labels: Vec<&str> = palette
             .filtered
             .iter()
-            .map(|&i| palette.entries[i].label)
+            .map(|&i| palette.entries[i].label.as_str())
             .collect();
         assert_eq!(labels.first(), Some(&"Forward"), "ranked: {labels:?}");
         assert!(
@@ -6005,8 +6094,10 @@ mod tests {
             panic!("palette should be open");
         };
         assert_eq!(
-            palette.selected_action(),
-            Some(crate::app::KeyAction::SwitchAccount)
+            palette.selected_command(),
+            Some(crate::app::PaletteCommand::Key(
+                crate::app::KeyAction::SwitchAccount
+            ))
         );
         key(&mut app, KeyCode::Enter);
         assert!(matches!(app.overlay, Overlay::None), "nothing opened");

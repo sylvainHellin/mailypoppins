@@ -2901,26 +2901,59 @@ pub struct ConfirmDialog {
     pub action: ConfirmAction,
 }
 
-/// One selectable row of the command palette (#0100): a runnable action, the
+/// What a command palette row runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteCommand {
+    /// A KEYMAP action, run as its key would run it.
+    Key(super::KeyAction),
+    /// Switch to the built-in theme of this [`crate::theme::THEME_NAMES`]
+    /// entry and save it to config.toml (PERSO-440).
+    Theme(&'static str),
+}
+
+/// The group the command palette lists a row under (PERSO-429).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PaletteGroup {
+    /// The section of a KEYMAP row.
+    Keys(super::KeyCtx),
+    /// The rows no key runs, the themes: the desktop palette's `APP`
+    /// section, where its own theme rows sit.
+    App,
+}
+
+impl PaletteGroup {
+    /// The heading the palette draws over the group.
+    pub fn heading(self) -> String {
+        match self {
+            Self::Keys(ctx) => ctx.palette_heading(),
+            Self::App => "app".to_string(),
+        }
+    }
+}
+
+/// One selectable row of the command palette (#0100): what it runs, the
 /// label the list renders, and the section, label and keys a query is scored
 /// against ([`super::palette_match_text`]).
 #[derive(Debug, Clone)]
 pub struct PaletteEntry {
-    pub action: super::KeyAction,
-    pub label: &'static str,
+    pub command: PaletteCommand,
+    pub label: String,
     pub search: String,
-    /// The section of the row the label comes from ([`super::palette_row`]),
-    /// the group the palette lists the entry under (PERSO-429).
-    pub group: super::KeyCtx,
+    /// The group the palette lists the entry under: a KEYMAP row's section
+    /// ([`super::palette_row`]), or the themes' `app` (PERSO-429).
+    pub group: PaletteGroup,
     /// That row's keys, shown on the right of the label.
     pub keys: &'static str,
+    /// The row is the state in force (the active theme), which the keys
+    /// column says in place of keys (PERSO-440).
+    pub current: bool,
 }
 
 /// One line of the command palette's list (PERSO-429): a group's heading,
 /// or the entry at a position of [`CommandPalette::filtered`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteRow {
-    Heading(super::KeyCtx),
+    Heading(PaletteGroup),
     Entry(usize),
 }
 
@@ -2929,8 +2962,10 @@ pub enum PaletteRow {
 /// A text-input fuzzy finder over the runnable `KeyAction` catalogue
 /// ([`super::palette_actions`]): the user types part of an action name and runs
 /// it with Enter, without recalling its chord. It is the recall path the
-/// mnemonic families' fast path complements, not a second action list — the
-/// entries derive from the same `KEYMAP` the help/hint surfaces read.
+/// mnemonic families' fast path complements, not a second action list: the
+/// entries derive from the same `KEYMAP` the help/hint surfaces read. After
+/// them come the rows no key runs, one `Theme: <name>` per built-in theme
+/// (PERSO-440).
 ///
 /// Modelled on [`MailboxPicker`]: `entries` is the full catalogue captured when
 /// the overlay opens, `filtered` holds the indices that match `query` (best
@@ -2949,23 +2984,33 @@ pub struct CommandPalette {
 }
 
 impl CommandPalette {
-    /// Build the palette from the current [`super::palette_actions`] catalogue,
+    /// Build the palette from the current [`super::palette_actions`] catalogue
+    /// and the built-in themes, `current_theme` (a canonical name) marked,
     /// with an empty query (so every entry is visible) and the cursor at the
     /// top.
-    pub fn new() -> Self {
-        let entries = super::palette_actions()
-            .into_iter()
-            .map(|(action, label)| {
-                let row = super::palette_row(action);
-                PaletteEntry {
-                    action,
-                    label,
-                    search: super::palette_match_text(action),
-                    group: row.map_or(super::KeyCtx::Global, |kb| kb.ctx),
-                    keys: row.map_or("", |kb| kb.keys),
-                }
-            })
-            .collect::<Vec<_>>();
+    pub fn new(current_theme: &str) -> Self {
+        let keys = super::palette_actions().into_iter().map(|(action, label)| {
+            let row = super::palette_row(action);
+            PaletteEntry {
+                command: PaletteCommand::Key(action),
+                label: label.to_string(),
+                search: super::palette_match_text(action),
+                group: PaletteGroup::Keys(row.map_or(super::KeyCtx::Global, |kb| kb.ctx)),
+                keys: row.map_or("", |kb| kb.keys),
+                current: false,
+            }
+        });
+        // The desktop's wording and section for its own theme rows, and the
+        // `"{SECTION} {label} {keys}"` shape a KEYMAP row is scored on.
+        let themes = crate::theme::THEME_NAMES.iter().map(|&name| PaletteEntry {
+            command: PaletteCommand::Theme(name),
+            label: format!("Theme: {name}"),
+            search: format!("APP Theme: {name}"),
+            group: PaletteGroup::App,
+            keys: "",
+            current: name == current_theme,
+        });
+        let entries = keys.chain(themes).collect::<Vec<_>>();
         let filtered = (0..entries.len()).collect();
         Self {
             entries,
@@ -2975,11 +3020,11 @@ impl CommandPalette {
         }
     }
 
-    /// The action under the cursor, if any.
-    pub fn selected_action(&self) -> Option<super::KeyAction> {
+    /// The command under the cursor, if any.
+    pub fn selected_command(&self) -> Option<PaletteCommand> {
         self.filtered
             .get(self.selected)
-            .map(|&i| self.entries[i].action)
+            .map(|&i| self.entries[i].command)
     }
 
     /// The list as the palette draws it: each run of `filtered` entries of
@@ -2996,12 +3041,6 @@ impl CommandPalette {
             rows.push(PaletteRow::Entry(pos));
         }
         rows
-    }
-}
-
-impl Default for CommandPalette {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

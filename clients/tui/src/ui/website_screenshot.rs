@@ -911,8 +911,9 @@ fn sample_frame(frame: &str) -> App {
         // its matches and the groups left show.
         "palette" => {
             let mut app = demo_app();
-            app.overlay =
-                super::super::app::Overlay::Palette(super::super::app::CommandPalette::new());
+            app.overlay = super::super::app::Overlay::Palette(
+                super::super::app::CommandPalette::new(app.theme_name),
+            );
             app.handle_key(crossterm::event::KeyCode::Char('s').into());
             app
         }
