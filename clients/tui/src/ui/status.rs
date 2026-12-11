@@ -357,14 +357,13 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) -> Optio
     // status message stands after the mode pill while it lasts, cut to the
     // room the view keys and the warning pill leave, and the sync pill with
     // every pill ranked ahead of it (the profile, the reminders) while the
-    // message keeps `NOTICE_MIN` cells, or its whole width when shorter;
+    // message keeps `NOTICE_MIN` cells;
     // the other pills and the hints give way to it in their usual order.
     // `reserved` is its cells and the space before.
     let notice = notice.map(|(message, colour, at)| {
         let room = total.saturating_sub(
             pills[0].width() + alert_width + 1 + view_width.saturating_sub(2) + PILL_GAP,
         );
-        let least = display_width(&message).min(NOTICE_MIN);
         // The pills after the mode pill up to the sync pill's rank, each
         // with the space before it, the warning pill's already counted.
         let ahead = sync_rank.map(|rank| {
@@ -373,7 +372,7 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) -> Optio
         });
         let room = ahead
             .and_then(|ahead| room.checked_sub(ahead))
-            .filter(|&left| left >= least)
+            .filter(|&left| left >= NOTICE_MIN)
             .unwrap_or(room);
         (truncate(&message, room), colour, at)
     });
