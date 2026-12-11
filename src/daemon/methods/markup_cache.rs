@@ -126,6 +126,8 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache::new(BUDGET, LARGEST));
 ///
 /// `None` when the row has no markup, which is kept as well: a plain-text
 /// message asked for its HTML again is refused without a second parse.
+/// An answer read while a named blob was missing is not kept, since the file
+/// can come back under the same hash and the key would not change.
 pub(super) fn markup(
     account: &str,
     blobs: &BlobStore,
@@ -150,11 +152,13 @@ pub(super) fn markup(
     }
     // The read and the parse run outside the lock, so a 10 MiB parse holds
     // up no other reader's hit.
-    let markup = read::html_of(blobs, row, html, raw);
-    CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .put(key, markup.clone());
+    let (markup, readable) = read::html_of_read(blobs, row, html, raw);
+    if readable {
+        CACHE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .put(key, markup.clone());
+    }
     markup
 }
 

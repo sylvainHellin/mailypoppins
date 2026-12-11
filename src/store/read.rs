@@ -1467,11 +1467,34 @@ pub fn html_of(
     html: Option<&str>,
     raw: Option<&str>,
 ) -> Option<String> {
-    if let Some(bytes) = html.and_then(|hash| read_blob(blobs, message_row, hash)) {
-        return Some(String::from_utf8_lossy(&bytes).into_owned());
+    html_of_read(blobs, message_row, html, raw).0
+}
+
+/// [`html_of`], with whether every blob it named could be read.
+///
+/// `false` means the answer stands for a file that is missing now, not for
+/// the message: a repair that writes the file back under the same hash
+/// changes it, so a caller that keeps answers by hash must not keep this one.
+pub fn html_of_read(
+    blobs: &BlobStore,
+    message_row: i64,
+    html: Option<&str>,
+    raw: Option<&str>,
+) -> (Option<String>, bool) {
+    let mut readable = true;
+    if let Some(hash) = html {
+        match read_blob(blobs, message_row, hash) {
+            Some(bytes) => return (Some(String::from_utf8_lossy(&bytes).into_owned()), true),
+            None => readable = false,
+        }
     }
-    let raw = read_blob(blobs, message_row, raw?)?;
-    crate::parse::html_body_of(&raw)
+    let Some(hash) = raw else {
+        return (None, readable);
+    };
+    match read_blob(blobs, message_row, hash) {
+        Some(raw) => (crate::parse::html_body_of(&raw), readable),
+        None => (None, false),
+    }
 }
 
 /// The raw RFC822 bytes of one message, or `None` when it has none.

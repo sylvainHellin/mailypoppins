@@ -5578,5 +5578,29 @@ Only the text of {id}.\r\n"
             let (moved, _) = html_of(&fx.accounts, "tum", fx.row_id);
             assert_eq!(moved.expect("the rendition"), first);
         }
+
+        /// A raw message that could not be read is not kept as "no
+        /// markup": once its file is back, as a repair writes it under the
+        /// same hash, the next request answers the markup.
+        #[test]
+        fn a_raw_message_that_failed_to_read_is_read_again() {
+            let fx = stored_raw(&html_raw("unreadable"));
+            let store = Store::open_account("tum").expect("the store");
+            let hash = crate::store::read::blob_hash_of_kind(&store, fx.row_id, "raw")
+                .expect("the raw hash");
+            let blobs = BlobStore::new(crate::config::blobs_dir("tum"));
+            let file = blobs.path_for(&crate::store::blobs::BlobHash::parse(&hash).unwrap());
+            let aside = file.with_extension("aside");
+            std::fs::rename(&file, &aside).expect("moves the raw file aside");
+
+            let (gone, _) = html_of(&fx.accounts, "tum", fx.row_id);
+            assert!(gone.is_err(), "no raw message, no markup: {gone:?}");
+
+            std::fs::rename(&aside, &file).expect("puts the raw file back");
+            let (back, read) = html_of(&fx.accounts, "tum", fx.row_id);
+            let back = back.expect("the rendition once the file is back");
+            assert!(back.contains("The markup of unreadable."), "{back}");
+            assert_eq!(read, 1, "the raw message is read again");
+        }
     }
 }
