@@ -924,3 +924,13 @@ Why: the key is already learned in both clients; the help, the status line and t
 Rejected: a new key.
 Source: Jean-Claude's call, not vetoed on the design page 2026-12-10_send-to-agent.
 Status: accepted
+
+## 2026-12-11 - mp's commands become nouns with verbs, and the old flat names stop working in 0.14 (PERSO-436)
+
+Why: 44 flat commands made `mp --help` hard to scan; the nouns are `draft`, `outbox`, `mail`, `attachment`, `notes`, `mailbox`, `block`, `calendar`, `event`, `account`, `config`, `signature`, `contacts`, `hooks`, `daemon`, `completions` and `util`, with `sync` and `watch` kept top-level (full tree in PERSO-436).
+Blocking a sender is `mp block add | remove | list`; `store gc`, `cutover`, `dump-mailbox` and `dump-keys` move under `mp util`.
+Two commands that do the same thing by different means are merged: `mp invite` into `mp event respond`, which also takes the invitation mail, and `mp send --invite` into `mp event create` (PERSO-437, same release).
+For 0.14 and 0.15 an old name fails with an error naming its replacement and pointing at `mp --help`; the table goes in 0.16.
+Rejected: hidden aliases for the old names (silent or with a deprecation notice), keeping the flat list with grouped help only, `mp blocklist`, `mp sender`, `mp dev`, and `mp mailbox sync`.
+Source: Sylvain's answers on the page 2026-12-11_nested-cli-audit; `mp util` over `mp dev` is Jean-Claude's call, since `gc` and `cutover` serve users as well as developers.
+Status: accepted
