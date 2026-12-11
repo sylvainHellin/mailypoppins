@@ -1,8 +1,8 @@
 //! The website's TUI screenshot (PERSO-187), drawn by the real view code on
-//! a made-up sample, Mary Poppins's account in the week of 30 November 2026,
-//! so no real mail is in it; the frame `calendar` alone shows the frozen
-//! fixture of [`super::golden_frames`]. Each frame reads a fixed clock, so
-//! two runs draw one picture.
+//! a made-up sample, Mary Poppins's account on Thursday 3 December 2026 at
+//! 09:41, so no real mail is in it; the frame `calendar` alone shows the
+//! frozen fixture of [`super::golden_frames`]. Each frame reads that fixed
+//! clock, so two runs draw one picture.
 //!
 //! `scripts/tui-screenshot.sh` runs [`website_screenshot_html`], which writes
 //! the frame as an HTML page of coloured cells in the fonts the website and
@@ -15,7 +15,7 @@ use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
 use super::golden_frames::{calendar_event, email, mailbox, render_buffer, timed};
-use crate::app::{AccountState, App, MailboxKind, NoteCounts};
+use crate::app::{AccountState, App, EmailEntry, MailboxKind, NoteCounts};
 use crate::glyphs;
 use mp_core::sync_health::SyncHealth;
 use mp_protocol::attachment::MessageAttachment;
@@ -49,8 +49,10 @@ Dawes, Tomes, Mousley, Grubbs Fidelity Fiduciary Bank
 17 Cherry Tree Lane, London
 ";
 
-/// Jane's reply in the frames `quoted` and `quoted-open`: a short answer
-/// over the letter it quotes, which the reader folds (PERSO-429).
+/// Jane's reply in the frames `quoted` and `quoted-open`, by its row and
+/// its body: a short answer over the letter it quotes, which the reader
+/// folds (PERSO-429).
+const KITE_ROW: i64 = 3;
 const KITE_REPLY: &str = "Dear Mary,
 
 Michael found some string in the nursery cupboard, so we only need the
@@ -70,14 +72,55 @@ On Sat, 28 Nov 2026 at 16:12, Mary Poppins <mary@poppins.example> wrote:
 > Mary
 ";
 
-/// The frame: an account with a few mailboxes, a busy inbox, the cursor on an
-/// unread letter whose body shows on the right.
+const MARY: &str = "Mary Poppins <mary@poppins.example>";
+const GEORGE: &str = "George Banks <george@banks.example>";
+
+/// George's ledger thread, the mockup's conversation: his first letter,
+/// Mary's reply and his latest letter, by their rows, and its subjects.
+const LEDGER_FIRST: i64 = 203;
+const LEDGER_REPLY: i64 = 202;
+const LEDGER_LATEST: i64 = 201;
+const LEDGER_TOPIC: &str = "Thursday at ten: Q3 ledger and the nursery";
+const LEDGER: &str = "Re: Thursday at ten: Q3 ledger and the nursery";
+
+/// The sample's zone, the mockup's Berlin, on any machine.
+fn sample_zone() -> mp_core::calendar_model::Tz {
+    "Europe/Berlin".parse().expect("a known zone")
+}
+
+/// A letter to Mary in `row`, sent at `at` (`YYYY-MM-DD HH:MM` in Berlin),
+/// dated as the daemon lists it: its day in the zone, its instant in UTC.
+fn letter(row: i64, from: &str, subject: &str, at: &str, read: bool, attached: bool) -> EmailEntry {
+    let local = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M")
+        .expect("a sample time reads YYYY-MM-DD HH:MM");
+    let instant = local
+        .and_local_timezone(sample_zone())
+        .single()
+        .expect("a daytime hour exists once")
+        .naive_utc();
+    let day = local.format("%Y-%m-%d").to_string();
+    let mut e = email(row, from, subject, &day, read, attached, false);
+    e.to = MARY.to_string();
+    e.date_sort = instant.format("%Y-%m-%dT%H:%M:%S").to_string();
+    e
+}
+
+/// The list index of the letter in `row`.
+fn row_index(app: &App, row: i64) -> usize {
+    app.emails
+        .iter()
+        .position(|e| e.msg.map(crate::app::MessageRef::row_id) == Some(row))
+        .expect("the sample holds the row")
+}
+
+/// The frame: an account with a few mailboxes, a busy inbox, the cursor on
+/// George's ledger letter, whose body shows on the right.
 fn demo_app() -> App {
     let mut app = App::default_for_tests();
     app.account_config.name = "poppins".to_string();
-    app.account_config.default_from = "Mary Poppins <mary@poppins.example>".to_string();
+    app.account_config.default_from = MARY.to_string();
     // The sample's clock reads Berlin time, the mockup's, on any machine.
-    app.calendar_view.zone = "Europe/Berlin".parse().expect("a known zone");
+    app.calendar_view.zone = sample_zone();
     // One account, open, whose last sync went through, for the sync pill;
     // [`stamp_clock`] moves it a minute before the frame's clock.
     let mut account = AccountState::new(app.account_config.clone());
@@ -96,110 +139,133 @@ fn demo_app() -> App {
             MailboxKind::Archive,
         ),
     ];
-    app.mailbox_counts = vec![12, 2, 366, 1284];
-    let rows: [(&str, &str, &str, bool, bool); 12] = [
+    // The Inbox on the sample's Thursday before 09:41, newest first, so the
+    // list reads today, yesterday, this week, last week and older; George's
+    // two letters are those of the conversation frame's thread.
+    let rows: [(i64, &str, &str, &str, bool, bool); 13] = [
         (
-            "George Banks <george@banks.example>",
-            "Q3 household ledger",
-            "2026-11-30",
+            LEDGER_LATEST,
+            GEORGE,
+            LEDGER,
+            "2026-12-03 09:12",
             false,
-            true,
+            false,
         ),
         (
+            1,
             "Bert <bert@cherrytree.example>",
             "Chalk pictures for Saturday's fair",
-            "2026-11-30",
+            "2026-12-03 08:47",
             false,
             false,
         ),
         (
+            2,
             "Admiral Boom <boom@cherrytree.example>",
             "The cannon fires at eight sharp, as always",
-            "2026-11-29",
+            "2026-12-03 08:00",
             true,
             false,
         ),
         (
+            KITE_ROW,
             "Jane Banks <jane@banks.example>",
             "Re: The kite needs a new tail",
-            "2026-11-29",
+            "2026-12-02 18:20",
             false,
             false,
         ),
         (
+            4,
             "Uncle Albert <albert@laughing.example>",
             "Tea on the ceiling, Sunday?",
-            "2026-11-28",
+            "2026-12-02 11:05",
             true,
             false,
         ),
         (
+            5,
             "Ellen <ellen@cherrytree.example>",
             "Re: Sugar order for the nursery",
-            "2026-11-27",
+            "2026-12-01 15:40",
             true,
             true,
         ),
         (
+            LEDGER_FIRST,
+            GEORGE,
+            LEDGER_TOPIC,
+            "2026-11-30 17:30",
+            true,
+            true,
+        ),
+        (
+            6,
             "Bank of England <noreply@boe.example>",
             "Your statement for November",
-            "2026-11-26",
+            "2026-11-30 07:00",
             true,
             true,
         ),
         (
+            7,
             "Mrs Brill <brill@cherrytree.example>",
             "Kitchen inventory and the missing spoons",
-            "2026-11-25",
+            "2026-11-27 10:15",
             true,
             false,
         ),
         (
+            8,
             "Winifred Banks <winifred@votes.example>",
             "Votes for Women: meeting minutes",
-            "2026-11-24",
+            "2026-11-25 19:30",
             true,
             true,
         ),
         (
+            9,
             "Michael Banks <michael@banks.example>",
             "Tuppence a bag",
-            "2026-11-22",
+            "2026-11-22 16:00",
             true,
             false,
         ),
         (
+            10,
             "Constable Jones <jones@police.example>",
             "Lost umbrella handed in at the station",
-            "2026-11-20",
+            "2026-11-20 14:00",
             true,
             false,
         ),
         (
+            11,
             "Penguin Waiters <hello@penguins.example>",
             "Reservation confirmed: tea for four",
-            "2026-11-18",
+            "2026-11-18 12:30",
             true,
             false,
         ),
     ];
-    let emails = rows
+    let emails: Vec<_> = rows
         .iter()
-        .enumerate()
-        .map(|(i, (from, subject, date, read, attached))| {
-            email(i as i64 + 1, from, subject, date, *read, *attached, false)
+        .map(|&(row, from, subject, at, read, attached)| {
+            letter(row, from, subject, at, read, attached)
         })
         .collect();
+    app.mailbox_counts = vec![emails.len(), 2, 366, 1284];
     app.emails = Arc::new(emails);
     app.email_cache = vec![Some(Arc::clone(&app.emails)), None, None, None];
     // The Inbox's unread letters, as `mailbox.list` counts them.
     app.mailbox_unread = vec![app.emails.iter().filter(|e| !e.read).count(), 0, 0, 0];
     app.rebuild_visible();
-    app.list_index = 0;
+    app.list_index = row_index(&app, LEDGER_FIRST);
     app.prime_preview_body(BODY);
-    // The open letter is the third of five in its conversation, as the
-    // cards mockup counts it; the other members sit outside the Inbox.
-    app.prime_thread_position(1, &[101, 102, 1, 103, 104]);
+    // The open letter is George's first of the three letters the
+    // conversation frame counts, oldest first; Mary's reply between them
+    // sits in Sent.
+    app.prime_thread_position(LEDGER_FIRST, &[LEDGER_FIRST, LEDGER_REPLY, LEDGER_LATEST]);
     app.prime_preview_attachments(vec![
         attachment(1, "Q3-household-ledger.pdf", 253_952),
         attachment(2, "cabinet-receipt.jpg", 1_258_291),
@@ -277,9 +343,14 @@ fn calendar_info(id: &str, name: &str, color: &str) -> CalendarInfo {
     }
 }
 
-/// Thursday 3 December 2026 at 09:41 in Berlin, the clock of the frames on
-/// the sample's week, as the mockup's calendar and conversation have it.
+/// Thursday 3 December 2026 at 09:41 in Berlin, the clock of every frame
+/// on the sample, as the mockup has it.
 const THURSDAY: &str = "2026-12-03T08:41:00Z";
+
+/// The frames' clock held at [`THURSDAY`] on this thread until dropped.
+fn pin_thursday() -> crate::app::test_clock::PinnedNow {
+    crate::app::test_clock::PinnedNow::set(THURSDAY.parse().expect("a fixed instant"))
+}
 
 /// The frame's sync and Activity times a minute before its clock, the
 /// mockup's `synced 09:40` at 09:41, so a picture does not read the
@@ -525,18 +596,19 @@ fn poppins_calendar_week() -> App {
 /// two letters, Mary's reply and her two drafts, the cursor on her reply.
 fn poppins_conversation() -> App {
     use crate::app::{ConvHeader, ConvRole, MessageRef};
-    const SUBJECT: &str = "Re: Thursday at ten: Q3 ledger and the nursery";
-    const GEORGE: &str = "George Banks <george@banks.example>";
-    const MARY: &str = "Mary Poppins <mary@poppins.example>";
     let mut app = demo_app();
     app.list_modes.grouped_by_default = true;
     let thread = "<ledger@banks.example>";
-    // A member of the thread: `day` and `time` in the sample's week, in
-    // `mailbox`, from `from` to `to`.
+    // A member of the thread: `day` and `time` in Berlin in the sample's
+    // week, in `mailbox`, from `from` to `to`.
     let member = |row: i64, from: &str, to: &str, day: &str, time: &str, mailbox: &str| {
-        let mut e = email(row, from, SUBJECT, day, true, false, false);
+        let subject = if row == LEDGER_FIRST {
+            LEDGER_TOPIC
+        } else {
+            LEDGER
+        };
+        let mut e = letter(row, from, subject, &format!("{day} {time}"), true, false);
         e.to = to.to_string();
-        e.date_sort = format!("{day}T{time}:00");
         e.status = crate::app::status_for_mailbox(mailbox);
         e.conv = Some(ConvRole::Member {
             thread_id: thread.to_string(),
@@ -559,9 +631,9 @@ fn poppins_conversation() -> App {
         e.draft_sync = Some(sync);
         e
     };
-    let mut latest = member(201, GEORGE, MARY, "2026-12-03", "09:12", "inbox");
+    let mut latest = member(LEDGER_LATEST, GEORGE, MARY, "2026-12-03", "09:12", "inbox");
     latest.read = false;
-    let mut first = member(203, GEORGE, MARY, "2026-11-30", "17:30", "inbox");
+    let mut first = member(LEDGER_FIRST, GEORGE, MARY, "2026-11-30", "17:30", "inbox");
     first.has_attachments = true;
     let members = vec![
         draft(
@@ -577,16 +649,24 @@ fn poppins_conversation() -> App {
             mp_protocol::state::DraftSyncState::Synced,
         ),
         latest,
-        member(202, MARY, GEORGE, "2026-12-01", "08:05", "sent"),
+        member(LEDGER_REPLY, MARY, GEORGE, "2026-12-01", "08:05", "sent"),
         first,
     ];
-    let mut header = email(1, GEORGE, SUBJECT, "2026-12-03", false, true, false);
-    header.date_sort = "2026-12-03T09:12:00".to_string();
+    let mut header = letter(
+        LEDGER_LATEST,
+        GEORGE,
+        LEDGER,
+        "2026-12-03 09:12",
+        false,
+        true,
+    );
     header.conv = Some(ConvRole::Header(ConvHeader {
         thread_id: thread.to_string(),
         count: members.len() as u64,
         participants: vec!["George Banks".into(), "Mary Poppins".into()],
-        member_ids: [201, 202, 203].map(MessageRef::new).to_vec(),
+        member_ids: [LEDGER_LATEST, LEDGER_REPLY, LEDGER_FIRST]
+            .map(MessageRef::new)
+            .to_vec(),
         latest_read: false,
         date_display: header.date_display.clone(),
         date_sort: header.date_sort.clone(),
@@ -595,7 +675,14 @@ fn poppins_conversation() -> App {
     }));
     let mut emails = vec![header];
     emails.extend(members);
-    emails.extend(app.emails.iter().skip(1).cloned());
+    // The rest of the Inbox, George's two letters now in their thread.
+    let threaded = [LEDGER_LATEST, LEDGER_FIRST].map(MessageRef::new);
+    emails.extend(
+        app.emails
+            .iter()
+            .filter(|e| !e.msg.is_some_and(|m| threaded.contains(&m)))
+            .cloned(),
+    );
     app.emails = Arc::new(emails);
     app.email_cache = vec![Some(Arc::clone(&app.emails)), None, None, None];
     app.rebuild_visible();
@@ -632,7 +719,7 @@ fn poppins_contacts() -> App {
         sent_cc,
         received,
         first_seen: "2026-01-04T08:00:00+00:00".into(),
-        last_seen: "2026-11-30T15:30:00+00:00".into(),
+        last_seen: "2026-12-03T08:12:00+00:00".into(),
         source: ContactSource::Local,
     };
     let contacts = [
@@ -651,7 +738,7 @@ fn poppins_contacts() -> App {
     app.contacts_view.index = Some(ContactIndex {
         account: "poppins".into(),
         contacts,
-        built_at: "2026-11-30T15:30:00+00:00".into(),
+        built_at: "2026-12-03T08:12:00+00:00".into(),
         extractor_version: mp_core::contacts::EXTRACTOR_VERSION,
     });
     app.contacts_view.loaded = true;
@@ -813,21 +900,13 @@ fn sample_frame(frame: &str) -> App {
         "" | "mail" => demo_app(),
         "contacts" => poppins_contacts(),
         "calendar" => super::golden_frames::calendar_fixture(),
-        // The week grid with the clock on the sample's Thursday at 09:41,
-        // so the now line shows; the pin lasts the test thread.
-        "calendar-week" => {
-            let now = THURSDAY.parse().expect("a fixed instant");
-            std::mem::forget(super::super::app::test_clock::PinnedNow::set(now));
-            poppins_calendar_week()
-        }
+        // The week grid on the sample's Thursday at 09:41, so the now line
+        // shows.
+        "calendar-week" => poppins_calendar_week(),
         // The mail view in an open conversation on the same Thursday, the
         // cursor on Mary's reply in its middle, so the reader shows members
         // above and below the open one.
-        "conversation" => {
-            let now = THURSDAY.parse().expect("a fixed instant");
-            std::mem::forget(super::super::app::test_clock::PinnedNow::set(now));
-            poppins_conversation()
-        }
+        "conversation" => poppins_conversation(),
         // The command palette over the mail view, `s` typed so the query,
         // its matches and the groups left show.
         "palette" => {
@@ -841,7 +920,7 @@ fn sample_frame(frame: &str) -> App {
         // letter folded or, after `T`, shown (PERSO-429).
         "quoted" | "quoted-open" => {
             let mut app = demo_app();
-            app.list_index = 3;
+            app.list_index = row_index(&app, KITE_ROW);
             app.prime_preview_body(KITE_REPLY);
             app.focus = super::super::app::Focus::Preview;
             if frame == "quoted-open" {
@@ -902,7 +981,7 @@ fn the_website_frame_shows_the_mailbox_counts() {
 /// The status line of the screenshot frame `frame` at `width` columns, on the
 /// screenshot's clock.
 fn status_line_of(frame: &str, width: u16) -> String {
-    let _now = crate::app::test_clock::PinnedNow::set("2026-11-30T16:00:00Z".parse().unwrap());
+    let _now = pin_thursday();
     let mut app = frame_named(frame);
     let buffer = render_buffer(&mut app, width, 44);
     super::golden_frames::row_text(&buffer, 43)
@@ -936,7 +1015,7 @@ fn the_quoted_frame_hints_the_quote_fold() {
 /// Every row of the screenshot frame `frame` at 160 by 44, on the clock
 /// `scripts/tui-screenshot.sh` sets.
 fn frame_text(frame: &str) -> String {
-    let _now = crate::app::test_clock::PinnedNow::set("2026-11-30T16:00:00Z".parse().unwrap());
+    let _now = pin_thursday();
     let mut app = frame_named(frame);
     let buffer = render_buffer(&mut app, 160, 44);
     super::golden_frames::text_rows(&buffer)
@@ -1017,9 +1096,69 @@ fn the_contacts_frame_lists_the_sample_correspondents() {
 fn the_mail_frame_draws_one_picture_on_its_clock() {
     let first = frame_text("mail");
     let status = first.lines().last().unwrap_or_default();
-    assert!(status.contains("synced 16:59"), "{status}");
-    line_with(&first, "16:59 Synced");
+    assert!(status.contains("synced 09:40"), "{status}");
+    line_with(&first, "09:40 Synced");
     assert_eq!(first, frame_text("mail"));
+}
+
+/// Every frame on the sample reads its Thursday at 09:41: each sync pill
+/// says `synced 09:40`, and the conversation's members show their own
+/// Berlin times, George's latest letter at 09:12 and the pending draft at
+/// 09:38, not an hour later (PERSO-429).
+#[test]
+fn the_poppins_frames_share_one_thursday_clock() {
+    for frame in [
+        "mail",
+        "contacts",
+        "quoted",
+        "calendar-week",
+        "conversation",
+    ] {
+        let text = frame_text(frame);
+        assert!(!text.contains("16:59"), "{frame}\n{text}");
+        // A sync time, not a draft's `synced` state.
+        for (at, _) in text.match_indices("synced ") {
+            let time = &text[at + "synced ".len()..];
+            if time.starts_with(|c: char| c.is_ascii_digit()) {
+                assert!(time.starts_with("09:40"), "{frame}\n{text}");
+            }
+        }
+    }
+    for frame in ["mail", "contacts", "quoted"] {
+        let text = frame_text(frame);
+        let status = text.lines().last().unwrap_or_default();
+        assert!(status.contains("synced 09:40"), "{frame}: {status}");
+    }
+    let mail = frame_text("mail");
+    assert!(mail.contains("09:12"), "{mail}");
+    let conversation = frame_text("conversation");
+    for time in ["09:12", "09:38"] {
+        assert!(conversation.contains(time), "{time}\n{conversation}");
+    }
+    for time in ["10:12", "10:38"] {
+        assert!(!conversation.contains(time), "{time}\n{conversation}");
+    }
+}
+
+/// Every letter of the sample is Mary's: the open one in the mail and the
+/// quoted frames is addressed to her, never to the golden fixture's owner
+/// (PERSO-429).
+#[test]
+fn the_sample_letters_are_addressed_to_mary() {
+    for frame in ["mail", "quoted"] {
+        let text = frame_text(frame);
+        line_with(&text, "to Mary Poppins");
+        assert!(!text.contains("sylvain@"), "{frame}\n{text}");
+    }
+}
+
+/// The open letter of the mail frame is George's first ledger letter, the
+/// first of the three the conversation frame counts (PERSO-429).
+#[test]
+fn the_mail_frame_counts_the_conversation_frames_thread() {
+    let text = frame_text("mail");
+    assert!(text.contains("1 of 3 in conversation"), "{text}");
+    assert!(!text.contains("of 5"), "{text}");
 }
 
 /// Write the page to `$MP_TUI_SCREENSHOT_HTML`, with the fonts read from
@@ -1038,9 +1177,9 @@ fn website_screenshot_html() {
     let height = std::env::var("MP_TUI_SCREENSHOT_ROWS").map_or(HEIGHT, |rows| {
         rows.parse().expect("MP_TUI_SCREENSHOT_ROWS is a row count")
     });
-    // The evening of the demo's latest mail, so its list reads times,
-    // `Yesterday` and weekdays (PERSO-429).
-    let _now = crate::app::test_clock::PinnedNow::set("2026-11-30T16:00:00Z".parse().unwrap());
+    // The sample's Thursday morning, so its list reads times, `yesterday`
+    // and weekdays (PERSO-429).
+    let _now = pin_thursday();
     // `$MP_TUI_SCREENSHOT_DEPTH` draws at a reduced colour depth: `256` or
     // `none`, true colour when unset (PERSO-429).
     let depth = match std::env::var("MP_TUI_SCREENSHOT_DEPTH")
