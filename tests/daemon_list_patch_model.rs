@@ -88,6 +88,20 @@ async fn call(conn: &mut Connection, method: &str, params: Value) -> Value {
         .unwrap_or_else(|e| panic!("{method} {params}: {e}"))
 }
 
+/// A write on a row the client picked, named for a failure message. The
+/// patch that removed the row may still be on its way, so a refusal that the
+/// row is gone is a no-op: the fold must agree with fresh reads anyway.
+async fn act(conn: &mut Connection, method: &str, params: Value, name: String) -> String {
+    match tokio::time::timeout(DEADLINE, conn.call(method, params.clone()))
+        .await
+        .unwrap_or_else(|_| panic!("{method} went unanswered"))
+    {
+        Ok(_) => name,
+        Err(e) if e.to_string().contains("holds no message") => format!("{name} (gone)"),
+        Err(e) => panic!("{method} {params}: {e}"),
+    }
+}
+
 /// A whole mailbox as the client holds it.
 #[derive(Debug, Clone, PartialEq)]
 struct Held {
@@ -220,8 +234,10 @@ impl Client {
         }
     }
 
-    /// A random row the client holds in `mailbox`, by id.
-    fn pick(&self, rng: &mut StdRng, mailbox: &str) -> Option<i64> {
+    /// A random row the client holds in `mailbox`, by id, once the patches
+    /// an earlier step of the sequence published are folded.
+    async fn pick(&mut self, rng: &mut StdRng, mailbox: &str) -> Option<i64> {
+        self.listen().await;
         let rows = &self.held[mailbox].rows;
         (!rows.is_empty()).then(|| rows[rng.gen_range(0..rows.len())]["id"].as_i64().unwrap())
     }
@@ -320,54 +336,54 @@ async fn step(
             "sync, nothing new".into()
         }
         5 => {
-            let Some(id) = client.pick(rng, "inbox") else {
+            let Some(id) = client.pick(rng, "inbox").await else {
                 return "read (empty)".into();
             };
             let read = rng.gen_bool(0.5);
             let params = json!({"account": account, "row_id": id, "read": read, "settle": false});
-            call(&mut client.conn, "message.set_read", params).await;
-            format!("set_read {id} {read}")
+            let name = format!("set_read {id} {read}");
+            act(&mut client.conn, "message.set_read", params, name).await
         }
         6 => {
             let mailbox = MAILBOXES[rng.gen_range(0..2)];
-            let Some(id) = client.pick(rng, mailbox) else {
+            let Some(id) = client.pick(rng, mailbox).await else {
                 return "flag (empty)".into();
             };
             let flagged = rng.gen_bool(0.5);
             let params =
                 json!({"account": account, "row_id": id, "flagged": flagged, "settle": false});
-            call(&mut client.conn, "message.set_flag", params).await;
-            format!("set_flag {mailbox} {id} {flagged}")
+            let name = format!("set_flag {mailbox} {id} {flagged}");
+            act(&mut client.conn, "message.set_flag", params, name).await
         }
         7 => {
             if rng.gen_bool(0.5) {
-                let Some(id) = client.pick(rng, "inbox") else {
+                let Some(id) = client.pick(rng, "inbox").await else {
                     return "archive (empty)".into();
                 };
                 let params = json!({"account": account, "row_id": id, "settle": false});
-                call(&mut client.conn, "message.archive", params).await;
-                format!("archive {id}")
+                let name = format!("archive {id}");
+                act(&mut client.conn, "message.archive", params, name).await
             } else {
-                let Some(id) = client.pick(rng, "archive") else {
+                let Some(id) = client.pick(rng, "archive").await else {
                     return "move back (empty)".into();
                 };
                 let params = json!({"account": account, "row_id": id,
                     "destination": "inbox", "settle": false});
-                call(&mut client.conn, "message.move", params).await;
-                format!("move {id} to inbox")
+                let name = format!("move {id} to inbox");
+                act(&mut client.conn, "message.move", params, name).await
             }
         }
         8 => {
             let mailbox = MAILBOXES[rng.gen_range(0..2)];
-            let Some(id) = client.pick(rng, mailbox) else {
+            let Some(id) = client.pick(rng, mailbox).await else {
                 return "delete (empty)".into();
             };
             let params = json!({"account": account, "row_id": id, "settle": false});
-            call(&mut client.conn, "message.delete", params).await;
-            format!("delete {mailbox} {id}")
+            let name = format!("delete {mailbox} {id}");
+            act(&mut client.conn, "message.delete", params, name).await
         }
         _ => {
-            let Some(id) = client.pick(rng, "inbox") else {
+            let Some(id) = client.pick(rng, "inbox").await else {
                 return "reply (empty)".into();
             };
             let subject = client.subject_of("inbox", id);
