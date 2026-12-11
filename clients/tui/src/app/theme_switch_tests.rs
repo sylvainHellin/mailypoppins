@@ -47,6 +47,42 @@ fn a_switch_saves_the_theme_to_config_toml() {
     );
 }
 
+/// The TUI as it starts, `App::new` reading the config dir, saves the theme
+/// picked in the palette to that dir's config.toml: the save path is wired
+/// in production, not only by a test that sets it.
+#[test]
+fn the_started_tui_saves_a_theme_picked_in_the_palette() {
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    let home = tempfile::tempdir().unwrap();
+    let _home = mp_core::config::test_env::ConfigDirOverride::new(home.path());
+    let path = mp_core::config::config_path();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // The default theme, so `App::new`'s process-wide `theme::init` moves
+    // nothing another test draws with.
+    let before = "# my settings\ntheme = \"mailypoppins\" # for now\nnotifications = false\n\n[[accounts]]\nname = \"work\"\nemail = \"w@example.com\"\n";
+    std::fs::write(&path, before).unwrap();
+    let _pin = PinnedTheme::set(Theme::mailypoppins());
+    let mut app = App::new();
+
+    app.handle_key(KeyEvent::from(KeyCode::Char(':')));
+    for c in "tokyo".chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+
+    assert_eq!(*theme::active(), Theme::tokyo_night());
+    assert_eq!(
+        app.status_message.as_deref(),
+        Some("Theme tokyo-night, saved to config.toml")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        before.replace("\"mailypoppins\"", "\"tokyo-night\""),
+        "the theme changed, the comments and the other keys stayed"
+    );
+}
+
 /// The warning the last status pushed, if it was one.
 fn last_warning(app: &App) -> Option<&str> {
     app.status_log
