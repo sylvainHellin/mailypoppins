@@ -1611,4 +1611,243 @@ mod tests {
         assert!(serde_json::to_vec(&fits).unwrap().len() <= LIST_PATCH_MAX_BYTES);
         assert_eq!(capped(fits.clone()), fits);
     }
+
+    /// A held conversation list: each mailbox's rows as
+    /// `message.list_conversations` streams them.
+    type Held = BTreeMap<String, Vec<mp_protocol::listing::ConversationRow>>;
+
+    const CONVERSATION_MAILBOXES: [&str; 3] = ["inbox", "Later", "archive"];
+
+    fn fresh_conversations(store: &Store, notes: &std::path::Path) -> Held {
+        let marks = NoteMarks::load(notes);
+        CONVERSATION_MAILBOXES
+            .iter()
+            .map(|mb| {
+                let rows = super::super::methods::message::listed_conversation_rows(
+                    store, "a", mb, &marks,
+                );
+                (mb.to_string(), rows)
+            })
+            .collect()
+    }
+
+    /// Apply `patches` as `docs/daemon-protocol.md` says: a `set` drops the
+    /// held rows of its key and places each row by `ord`, a `remove` drops
+    /// them. The number of resets.
+    fn apply_conversations(held: &mut Held, patches: Vec<ConversationPatch>) -> usize {
+        let ord = |row: &mp_protocol::listing::ConversationRow| row.ord.expect("an ord");
+        let mut resets = 0;
+        for patch in patches {
+            let rows = held.entry(patch.mailbox.clone()).or_default();
+            for op in patch.ops {
+                match op {
+                    ConversationPatchOp::Remove { thread_id } => {
+                        rows.retain(|row| row.thread_id != thread_id);
+                    }
+                    ConversationPatchOp::Set {
+                        thread_id,
+                        rows: set,
+                    } => {
+                        rows.retain(|row| row.thread_id != thread_id);
+                        for row in set {
+                            let at = rows
+                                .iter()
+                                .position(|r| ord(r) < ord(&row))
+                                .unwrap_or(rows.len());
+                            rows.insert(at, row);
+                        }
+                    }
+                    ConversationPatchOp::Reset | ConversationPatchOp::Unknown => resets += 1,
+                }
+            }
+        }
+        resets
+    }
+
+    /// Ingest `<id>` into `mailbox` under `uid`, a reply to `<parent>` when
+    /// one is named: the listed changes the sync engine records for it.
+    fn ingest_listed(
+        store: &Store,
+        blobs: &crate::store::BlobStore,
+        mailbox: &str,
+        uid: i64,
+        id: &str,
+        parent: Option<&str>,
+        day: u32,
+    ) -> Vec<crate::sync::Listed> {
+        let reply = parent
+            .map(|p| format!("In-Reply-To: <{p}>\r\nReferences: <{p}>\r\n"))
+            .unwrap_or_default();
+        let raw = format!(
+            "From: Friend <friend@ok.example>\r\nTo: a@example.com\r\nSubject: {id}\r\n\
+             Message-ID: <{id}>\r\n{reply}Date: {:02} Oct 2026 10:00:00 +0000\r\n\r\nbody\r\n",
+            day
+        );
+        let email = crate::parse::parse_rfc822_to_fetched_email(raw.as_bytes()).unwrap();
+        let outcome = crate::ingest::ingest_message(
+            store,
+            blobs,
+            &crate::ingest::IngestInput {
+                account: "a",
+                mailbox,
+                uid,
+                email: &email,
+                raw: Some(raw.as_bytes()),
+            },
+        )
+        .unwrap();
+        let mut listed = vec![crate::sync::Listed {
+            id: outcome.row_id,
+            message_id: outcome.message_id.clone(),
+            mailbox: mailbox.to_string(),
+            change: if outcome.inserted {
+                crate::sync::ListedChange::Inserted
+            } else {
+                crate::sync::ListedChange::Updated
+            },
+            thread: None,
+        }];
+        for moved in &outcome.rethreaded {
+            listed.push(crate::sync::Listed {
+                id: moved.id,
+                message_id: moved.message_id.clone(),
+                mailbox: moved.mailbox.clone(),
+                change: crate::sync::ListedChange::Rethreaded,
+                thread: Some(moved.from.clone()),
+            });
+        }
+        listed
+    }
+
+    /// The rows a prune of `uids` from `mailbox` deleted, as the engine lists them.
+    fn prune_listed(
+        store: &Store,
+        blobs: &crate::store::BlobStore,
+        mailbox: &str,
+        uids: &[i64],
+    ) -> Vec<crate::sync::Listed> {
+        crate::ingest::prune_vanished_rows(store, blobs, "a", mailbox, uids)
+            .into_iter()
+            .map(|pruned| crate::sync::Listed {
+                id: pruned.row.id,
+                message_id: pruned.row.message_id,
+                mailbox: mailbox.to_string(),
+                change: crate::sync::ListedChange::Removed { ord: pruned.ord },
+                thread: Some(pruned.thread),
+            })
+            .collect()
+    }
+
+    /// D3h: a seeded sequence of sync passes over threads that span three
+    /// mailboxes (new mail, a reply joining a thread from another mailbox,
+    /// the server's flags on a member, a parent arriving after its replies,
+    /// which merges their thread into its own, prunes that leave a thread
+    /// and that empty it) publishes conversation patches that, applied to
+    /// the lists held before, end on a fresh listing of every mailbox.
+    #[test]
+    fn conversation_patch_a_sync_sequence_equals_a_fresh_listing() {
+        use crate::sync::{ListedChanges, Listed};
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(dir.path().join("blobs"));
+        let notes = dir.path().join("notes.md");
+        // A thread across the three mailboxes, two orphans whose parent the
+        // store does not hold yet, and conversations of one.
+        ingest_listed(&store, &blobs, "inbox", 1, "t1r@x", None, 10);
+        ingest_listed(&store, &blobs, "Later", 1, "t1a@x", Some("t1r@x"), 11);
+        ingest_listed(&store, &blobs, "archive", 1, "t1b@x", Some("t1a@x"), 12);
+        ingest_listed(&store, &blobs, "inbox", 2, "o2@x", Some("p@x"), 13);
+        ingest_listed(&store, &blobs, "archive", 2, "o3@x", Some("o2@x"), 14);
+        ingest_listed(&store, &blobs, "inbox", 3, "s0@x", None, 5);
+        ingest_listed(&store, &blobs, "Later", 2, "l0@x", None, 6);
+        let mut held = fresh_conversations(&store, &notes);
+        assert!(
+            held["Later"].iter().any(|row| row.count == 3),
+            "the seeded thread spans mailboxes: {:#?}",
+            held["Later"]
+        );
+
+        let mut seen = crate::types::MessageFlags::default();
+        seen.seen = true;
+        let mut rethreads = 0;
+        let mut steps: Vec<(&str, Box<dyn Fn() -> Vec<Listed>>)> = Vec::new();
+        steps.push((
+            "new mail and a reply joining the thread from another mailbox",
+            Box::new(|| {
+                let mut rows = ingest_listed(&store, &blobs, "inbox", 4, "s1@x", None, 20);
+                rows.extend(ingest_listed(
+                    &store, &blobs, "Later", 3, "t1c@x", Some("t1b@x"), 21,
+                ));
+                rows
+            }),
+        ));
+        steps.push((
+            "the server's read flag on a member",
+            Box::new(|| {
+                crate::ingest::apply_flags(&store, "a", "inbox", vec![(1, seen)])
+                    .changed
+                    .into_iter()
+                    .map(|row| Listed {
+                        id: row.id,
+                        message_id: row.message_id,
+                        mailbox: "inbox".to_string(),
+                        change: crate::sync::ListedChange::Updated,
+                        thread: None,
+                    })
+                    .collect()
+            }),
+        ));
+        steps.push((
+            "a parent arriving after its replies, itself a reply into the thread",
+            Box::new(|| ingest_listed(&store, &blobs, "archive", 3, "p@x", Some("t1r@x"), 22)),
+        ));
+        steps.push((
+            "prunes that leave a thread and empty a conversation of one",
+            Box::new(|| {
+                let mut rows = prune_listed(&store, &blobs, "Later", &[1]);
+                rows.extend(prune_listed(&store, &blobs, "inbox", &[4]));
+                rows
+            }),
+        ));
+        steps.push((
+            "prunes that take a thread's last member out of a mailbox",
+            Box::new(|| {
+                let mut rows = prune_listed(&store, &blobs, "Later", &[3]);
+                rows.extend(prune_listed(&store, &blobs, "archive", &[1]));
+                rows
+            }),
+        ));
+        let mut mismatches = Vec::new();
+        let mut resets = 0;
+        for (label, step) in &steps {
+            let rows = step();
+            rethreads += rows
+                .iter()
+                .filter(|row| row.change == crate::sync::ListedChange::Rethreaded)
+                .count();
+            let jobs = listed_jobs(
+                store.path().to_path_buf(),
+                notes.clone(),
+                "a",
+                ListedChanges {
+                    rows,
+                    resets: Vec::new(),
+                },
+            );
+            let patches = read_conversations(&store, &jobs).unwrap();
+            resets += apply_conversations(&mut held, patches);
+            let fresh = fresh_conversations(&store, &notes);
+            for mb in CONVERSATION_MAILBOXES {
+                if held[mb] != fresh[mb] {
+                    mismatches.push(format!(
+                        "{label}: {mb}\n  held  {:#?}\n  fresh {:#?}",
+                        held[mb], fresh[mb]
+                    ));
+                }
+            }
+        }
+        assert!(rethreads > 0, "a step re-threads stored rows");
+        assert_eq!(resets, 0, "no step here is past the limits");
+        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    }
 }

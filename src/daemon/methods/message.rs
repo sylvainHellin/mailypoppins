@@ -828,6 +828,28 @@ pub(crate) fn conversation_rows_of(
         .collect()
 }
 
+/// Every conversation of `mailbox` as `message.list_conversations` streams
+/// it, the fresh listing a test holds the published rows against.
+#[cfg(test)]
+pub(crate) fn listed_conversation_rows(
+    store: &Store,
+    account: &str,
+    mailbox: &str,
+    marks: &NoteMarks,
+) -> Vec<mp_protocol::listing::ConversationRow> {
+    let mut conversations = read::list_conversations(store, account, mailbox).unwrap();
+    let twins = finish_conversations(store, account, &mut conversations).unwrap();
+    conversations
+        .iter()
+        .map(|conversation| {
+            let wire =
+                serde_json::to_value(WireConversation::new(account, conversation, &twins, marks))
+                    .unwrap();
+            serde_json::from_value(wire).unwrap()
+        })
+        .collect()
+}
+
 /// Set `has_draft` on every listed conversation an indexed draft answers or
 /// forwards a member of (#0142).
 ///
