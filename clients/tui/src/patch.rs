@@ -118,7 +118,7 @@ fn row_entry(patch: &ListPatch, row: &ListRow, held: Option<&EmailEntry>) -> Ema
             has_attachments: row.has_attachments,
             is_invite: row.is_invite,
             selector,
-            note: row.note.clone(),
+            note: row.note,
             ..MessageListRow::default()
         },
         &status_for_mailbox(&patch.mailbox),

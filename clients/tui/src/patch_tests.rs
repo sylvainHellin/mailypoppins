@@ -54,7 +54,7 @@ fn listed(row: &ListRow) -> EmailEntry {
             to: row.to.clone(),
             subject: row.subject.clone(),
             date_display: row.date_display.clone(),
-            flags: MessageFlags::from(row.flags.clone()),
+            flags: MessageFlags::from(row.flags),
             selector: format!("{}{}", Selector::mailbox_prefix(ACCOUNT, MAILBOX), row.key),
             ..MessageListRow::default()
         },
@@ -65,7 +65,7 @@ fn listed(row: &ListRow) -> EmailEntry {
 /// A fresh flat read of `rows`: newest first, the higher id first on a tie.
 fn fresh(rows: &[ListRow]) -> Vec<EmailEntry> {
     let mut rows = rows.to_vec();
-    rows.sort_by(|a, b| b.ord.cmp(&a.ord));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.ord));
     rows.iter().map(listed).collect()
 }
 
@@ -259,7 +259,7 @@ fn conv(thread: &str, latest: i64, day: i64, count: u64, unread: u64) -> Convers
 
 fn fresh_conversations(rows: &[ConversationRow]) -> Vec<EmailEntry> {
     let mut rows = rows.to_vec();
-    rows.sort_by(|a, b| b.ord.cmp(&a.ord));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.ord));
     rows.into_iter()
         .map(|row| entry_from_conversation(row, "inbox"))
         .collect()
