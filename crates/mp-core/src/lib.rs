@@ -36,6 +36,7 @@ pub mod draft;
 pub mod editor;
 pub mod imap_query;
 pub mod invite;
+pub mod list_filter;
 pub mod logfile;
 pub mod mp_command;
 pub mod notify;
