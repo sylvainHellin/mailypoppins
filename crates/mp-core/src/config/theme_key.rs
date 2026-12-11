@@ -7,9 +7,101 @@
 //! assigned key's line, and the `toml` round trip drops every comment.
 
 use std::ops::Range;
+use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 use toml_edit::{ImDocument, Item, Table, Value};
+
+/// The lock file's name, beside `config.toml` in the config directory.
+pub const CONFIG_LOCK_FILE: &str = "config.toml.lock";
+
+/// How long [`save_theme`] waits for a write of the daemon's to finish.
+const SAVE_BUDGET: Duration = Duration::from_millis(500);
+
+/// An exclusive advisory lock (`flock`) on [`CONFIG_LOCK_FILE`], held by
+/// every program that rewrites `config.toml` from its own read of it: the
+/// daemon's `config.init` and `config.add_account`, and the TUI's theme
+/// switch. Each reads the file and writes it back inside the lock, so
+/// neither puts back what the other just wrote. The user's editor takes no
+/// lock. The file is created on first use and never removed; dropping the
+/// value releases the lock.
+pub struct ConfigFileLock {
+    _file: std::fs::File,
+}
+
+impl ConfigFileLock {
+    /// The lock of the config directory `dir`, waited for as long as it
+    /// takes.
+    pub fn acquire(dir: &Path) -> Result<Self> {
+        let file = Self::open(dir)?;
+        file.lock()
+            .map_err(|e| anyhow!("locking {}: {e}", dir.join(CONFIG_LOCK_FILE).display()))?;
+        Ok(Self { _file: file })
+    }
+
+    /// The lock of the config directory `dir`, waited for at most `budget`.
+    pub fn acquire_within(dir: &Path, budget: Duration) -> Result<Self> {
+        let file = Self::open(dir)?;
+        let deadline = std::time::Instant::now() + budget;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    bail!("config.toml is being written by another process")
+                }
+                Err(std::fs::TryLockError::Error(e)) => {
+                    bail!("locking {}: {e}", dir.join(CONFIG_LOCK_FILE).display())
+                }
+            }
+        }
+    }
+
+    fn open(dir: &Path) -> Result<std::fs::File> {
+        let path = dir.join(CONFIG_LOCK_FILE);
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| anyhow!("opening {}: {e}", path.display()))
+    }
+}
+
+/// Set the root `theme` of the config.toml at `path` to `name`, with every
+/// other byte of the file kept ([`with_theme`]).
+///
+/// The file is read and replaced under the [`ConfigFileLock`] of its
+/// directory, waited for at most half a second. A symlinked config.toml has
+/// its target replaced, so a stowed file stays linked; the replacement is a
+/// temp sibling renamed over it, which keeps the mode bits and never leaves a
+/// half-written file. A missing file is an error and is not created: a file
+/// holding only a theme would make `mp config init` refuse and load with no
+/// account. A file that already holds the theme is not written.
+pub fn save_theme(path: &Path, name: &str) -> Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| anyhow!("{} has no directory", path.display()))?;
+    if !path.exists() {
+        bail!(
+            "no config.toml at {}; `mp config init` writes one",
+            path.display()
+        );
+    }
+    let _lock = ConfigFileLock::acquire_within(dir, SAVE_BUDGET)?;
+    let target =
+        std::fs::canonicalize(path).map_err(|e| anyhow!("resolving {}: {e}", path.display()))?;
+    let text = std::fs::read_to_string(&target)
+        .map_err(|e| anyhow!("reading {}: {e}", target.display()))?;
+    let updated = with_theme(&text, name)?;
+    if updated == text {
+        return Ok(());
+    }
+    crate::draft::write_atomic(&target, updated.as_bytes())
+}
 
 /// `text` with its root `theme` set to `name`, every other byte kept.
 ///
@@ -178,5 +270,114 @@ mod tests {
             let error = with_theme(text, "terminal").expect_err(text);
             assert!(error.to_string().contains(reason), "{text:?}: {error}");
         }
+    }
+
+    #[test]
+    fn a_missing_config_is_an_error_and_is_not_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let error = save_theme(&path, "terminal").expect_err("no file to edit");
+        assert!(error.to_string().contains("mp config init"), "{error}");
+        assert!(!path.exists());
+    }
+
+    /// The names in `dir` other than the lock file.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "config.toml.lock")
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_replaces_the_file_whole_through_a_symlink_and_keeps_its_mode() {
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let stow = dir.path().join("dotfiles");
+        std::fs::create_dir(&stow).unwrap();
+        let target = stow.join("config.toml");
+        let before = "theme = \"terminal\" # mine\n";
+        std::fs::write(&target, before).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let config = dir.path().join("mailypoppins");
+        std::fs::create_dir(&config).unwrap();
+        let link = config.join("config.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        // A reader that opened the file before the save.
+        let mut early = std::fs::File::open(&target).unwrap();
+
+        save_theme(&link, "tokyo-night").expect("a save");
+
+        let after = "theme = \"tokyo-night\" # mine\n";
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), after);
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let mut seen = String::new();
+        early.read_to_string(&mut seen).unwrap();
+        assert_eq!(
+            seen, before,
+            "the file was replaced, not rewritten in place"
+        );
+        assert_eq!(names(&stow), ["config.toml"]);
+        assert_eq!(names(&config), ["config.toml"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_theme_already_set_leaves_the_file_alone() {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "theme = \"terminal\"\n").unwrap();
+        let before = std::fs::metadata(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        save_theme(&path, "terminal").expect("nothing to do");
+        let after = std::fs::metadata(&path).unwrap();
+        assert_eq!(after.ino(), before.ino());
+        assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+    }
+
+    #[test]
+    fn a_save_waits_for_the_lock_and_gives_up_after_its_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "theme = \"terminal\"\n").unwrap();
+
+        let held = ConfigFileLock::acquire(dir.path()).expect("the lock");
+        let error = save_theme(&path, "tokyo-night").expect_err("the lock is held");
+        assert!(
+            error
+                .to_string()
+                .contains("being written by another process"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "theme = \"terminal\"\n"
+        );
+        drop(held);
+
+        let held = ConfigFileLock::acquire(dir.path()).expect("the lock");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        save_theme(&path, "tokyo-night").expect("the lock comes free in time");
+        release.join().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "theme = \"tokyo-night\"\n"
+        );
     }
 }
