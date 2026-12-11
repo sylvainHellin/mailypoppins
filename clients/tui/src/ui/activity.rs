@@ -5,7 +5,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::super::app::{ActivityLevelFilter, App, StatusLevel};
-use super::super::theme;
+use super::super::{glyphs, theme};
 use super::widgets::{render_panel_edge, render_panel_shell};
 
 pub(super) fn render_activity_overlay(app: &mut App, frame: &mut Frame, area: Rect) {
@@ -99,7 +99,7 @@ pub(super) fn render_activity_overlay(app: &mut App, frame: &mut Frame, area: Re
         ];
         if app.activity_filter_active {
             spans.push(Span::styled(
-                "\u{2588}",
+                glyphs::INPUT_CARET.get(),
                 Style::default().fg(theme::active().accent_alt),
             ));
         }

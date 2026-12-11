@@ -105,7 +105,10 @@ pub fn run(connector: session::Connector, account: Option<&str>) -> Result<()> {
     let session = match session::Session::connect(connector) {
         Ok(session) => Some(session),
         Err(e) => {
-            eprintln!("\u{26a0} the daemon session could not be opened: {e:#}");
+            eprintln!(
+                "{} the daemon session could not be opened: {e:#}",
+                glyphs::WARNING.get()
+            );
             None
         }
     };

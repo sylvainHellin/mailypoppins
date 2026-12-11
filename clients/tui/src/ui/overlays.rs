@@ -19,7 +19,7 @@ use super::util::truncate;
 use super::widgets::{
     centered_modal_rect, focus_style, modal_stack_areas, pill, render_action_button,
     render_modal_shell, render_panel_edge, render_panel_rule, render_panel_shell,
-    render_panel_title, PANEL_PAD_X, PANEL_RULE,
+    render_panel_title, PANEL_PAD_X,
 };
 
 /// Render the respond overlay (#0029, PERSO-200): Accept / Tentative /
@@ -188,15 +188,19 @@ pub(super) fn render_event_form(
     let mut fields: Vec<Line> = Vec::with_capacity(rows.len());
     let cursor = rows.iter().position(|row| *row == form.row).unwrap_or(0);
     let switch = |on: bool| if on { "[x]" } else { "[ ]" };
+    let choice = |value: String| {
+        format!(
+            "{} {value} {}",
+            glyphs::CHOICE_LEFT.get(),
+            glyphs::CHOICE_RIGHT.get()
+        )
+    };
     for row in rows {
         let on = form.row == row;
         let (label, value) = match row {
             // An edit keeps the event in its calendar.
             EventFormRow::Calendar if form.editing.is_some() => ("Calendar", form.chosen().label()),
-            EventFormRow::Calendar => (
-                "Calendar",
-                format!("\u{2039} {} \u{203a}", form.chosen().label()),
-            ),
+            EventFormRow::Calendar => ("Calendar", choice(form.chosen().label())),
             EventFormRow::Title => ("Title", form.title.clone()),
             EventFormRow::AllDay => ("All day", switch(form.all_day).to_string()),
             EventFormRow::Date => ("Date", form.date.clone()),
@@ -212,17 +216,11 @@ pub(super) fn render_event_form(
             }
             EventFormRow::Teams => ("Teams", switch(form.teams).to_string()),
             EventFormRow::Reminder => ("Reminder", form.reminder.clone()),
-            EventFormRow::ShowAs => (
-                "Show as",
-                format!("\u{2039} {} \u{203a}", form.show_as_label()),
-            ),
+            EventFormRow::ShowAs => ("Show as", choice(form.show_as_label().to_string())),
             EventFormRow::Repeat if form.scope() == Some("occurrence") => {
                 ("Repeats", form.repeat_label())
             }
-            EventFormRow::Repeat => (
-                "Repeats",
-                format!("\u{2039} {} \u{203a}", form.repeat_label()),
-            ),
+            EventFormRow::Repeat => ("Repeats", choice(form.repeat_label())),
             EventFormRow::Every => ("Every", form.every.clone()),
             EventFormRow::RepeatOn => ("On", form.repeat_on.clone()),
             EventFormRow::Ends => ("Ends", form.ends.clone()),
@@ -290,13 +288,16 @@ pub(super) fn render_event_form(
             .add_modifier(Modifier::BOLD),
     )];
     let hidden = match (first > 0, last < fields.len()) {
-        (true, true) => Some("\u{2195}"),
-        (true, false) => Some("\u{2191}"),
-        (false, true) => Some("\u{2193}"),
+        (true, true) => Some(glyphs::ARROW_UP_DOWN),
+        (true, false) => Some(glyphs::ARROW_UP),
+        (false, true) => Some(glyphs::ARROW_DOWN),
         (false, false) => None,
     };
     if let Some(arrow) = hidden {
-        heading.push(Span::styled(format!("  {arrow} more fields"), muted));
+        heading.push(Span::styled(
+            format!("  {} more fields", arrow.get()),
+            muted,
+        ));
     }
     let mut lines = vec![Line::from(heading)];
     if blank_under_title {
@@ -331,7 +332,9 @@ pub(super) fn render_event_form(
             "create"
         };
         let keys = format!(
-            "  Enter {action} {dot} Tab next {dot} Space toggle {dot} \u{2190}/\u{2192} choose {dot} Esc cancel"
+            "  Enter {action} {dot} Tab next {dot} Space toggle {dot} {}/{} choose {dot} Esc cancel",
+            glyphs::ARROW_LEFT.get(),
+            glyphs::ARROW_RIGHT.get()
         );
         frame.render_widget(Paragraph::new(Span::styled(keys, muted)), footer);
     }
@@ -373,7 +376,7 @@ pub(super) fn render_event_scope(chooser: &EventScopeChooser, frame: &mut Frame,
         (true, "The whole series", "s"),
     ] {
         let on = chooser.series == series;
-        let mark = if on { "(\u{2022})" } else { "( )" };
+        let mark = format!("({})", if on { glyphs::BULLET.get() } else { " " });
         lines.push(Line::from(vec![
             Span::styled(
                 format!("  {mark} {label:<20}"),
@@ -734,7 +737,7 @@ pub(super) fn render_account_picker(
     );
 
     const CURRENT_TAG: &str = "  current";
-    const UNSEEN_TAG: &str = "  \u{25cf}";
+    let unseen_tag = format!("  {}", glyphs::UNSEEN.get());
     // The account's last sync failed (`SyncHealth::Failed`, #0071), the
     // desktop picker's warning mark, or, the cause known, the server rejected
     // its login (PERSO-296), whose sentence the sidebar carries.
@@ -766,7 +769,7 @@ pub(super) fn render_account_picker(
                 + warning.map_or(0, str::len)
                 + if current { CURRENT_TAG.len() } else { 0 }
                 + if acct.has_unseen {
-                    UNSEEN_TAG.chars().count()
+                    unseen_tag.chars().count()
                 } else {
                     0
                 };
@@ -805,7 +808,7 @@ pub(super) fn render_account_picker(
             }
             if acct.has_unseen {
                 spans.push(Span::styled(
-                    UNSEEN_TAG,
+                    unseen_tag.clone(),
                     Style::default().fg(theme::active().unread),
                 ));
             }
@@ -1184,7 +1187,10 @@ pub(super) fn render_dir_picker(picker: &DirPicker, frame: &mut Frame, area: Rec
             let input_spans = vec![
                 Span::styled("> ", Style::default().fg(theme::active().success)),
                 Span::styled(value, Style::default().fg(theme::active().text)),
-                Span::styled("\u{2588}", Style::default().fg(theme::active().success)),
+                Span::styled(
+                    glyphs::INPUT_CARET.get(),
+                    Style::default().fg(theme::active().success),
+                ),
             ];
             frame.render_widget(Paragraph::new(Line::from(input_spans)), chunks[0]);
 
@@ -1369,7 +1375,7 @@ pub(super) fn render_mailbox_picker(picker: &MailboxPicker, frame: &mut Frame, a
         Span::styled("> ", Style::default().fg(theme::active().border_focused)),
         Span::styled(value, Style::default().fg(theme::active().text)),
         Span::styled(
-            "\u{2588}",
+            glyphs::INPUT_CARET.get(),
             Style::default().fg(theme::active().border_focused),
         ),
     ];
@@ -1404,11 +1410,12 @@ pub(super) fn render_mailbox_picker(picker: &MailboxPicker, frame: &mut Frame, a
     // Footer
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            if jump {
-                "type filter  \u{2191}/\u{2193} nav  Enter open  Esc cancel"
-            } else {
-                "type filter  \u{2191}/\u{2193} nav  Enter move  Esc cancel"
-            },
+            format!(
+                "type filter  {}/{} nav  Enter {}  Esc cancel",
+                glyphs::ARROW_UP.get(),
+                glyphs::ARROW_DOWN.get(),
+                if jump { "open" } else { "move" }
+            ),
             Style::default().fg(theme::active().text_muted),
         ))),
         chunks[2],
@@ -1473,7 +1480,7 @@ pub(super) fn render_signatures_overlay(
                 Span::styled(label, Style::default().fg(theme::active().border_focused)),
                 Span::styled(value, Style::default().fg(theme::active().text)),
                 Span::styled(
-                    "\u{2588}",
+                    glyphs::INPUT_CARET.get(),
                     Style::default().fg(theme::active().border_focused),
                 ),
             ])
@@ -1575,7 +1582,10 @@ pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame
     )
     .to_vec();
     spans.push(Span::raw(" "));
-    spans.push(Span::styled("\u{203A} ", Style::default().fg(theme.signal)));
+    spans.push(Span::styled(
+        format!("{} ", glyphs::PROMPT.get()),
+        Style::default().fg(theme.signal),
+    ));
     let used: usize = spans.iter().map(|span| span.width()).sum();
     let avail = (inner.width as usize).saturating_sub(used + count.chars().count() + 2);
     spans.push(Span::styled(
@@ -1630,7 +1640,7 @@ pub(super) fn render_command_palette(palette: &CommandPalette, frame: &mut Frame
                 let line = Line::from(vec![
                     Span::styled(format!("{name} "), muted),
                     Span::styled(
-                        PANEL_RULE.repeat(rule),
+                        glyphs::RULE.get().repeat(rule),
                         Style::default().fg(theme.overlay_rule),
                     ),
                 ]);
@@ -1910,7 +1920,10 @@ fn help_heading_line(title: &str, width: usize) -> Line<'static> {
     let rule = width.saturating_sub(super::util::display_width(&name) + 1);
     Line::from(vec![
         Span::styled(format!("{name} "), Style::default().fg(t.text_muted)),
-        Span::styled(PANEL_RULE.repeat(rule), Style::default().fg(t.overlay_rule)),
+        Span::styled(
+            glyphs::RULE.get().repeat(rule),
+            Style::default().fg(t.overlay_rule),
+        ),
     ])
 }
 
@@ -1989,7 +2002,10 @@ pub(super) fn render_help_overlay(app: &mut App, frame: &mut Frame, area: Rect) 
             Style::default().fg(t.text),
         ));
         if app.help_filter_active {
-            top.push(Span::styled("\u{2588}", Style::default().fg(t.accent)));
+            top.push(Span::styled(
+                glyphs::INPUT_CARET.get(),
+                Style::default().fg(t.accent),
+            ));
         }
     }
     render_panel_edge(frame, help_area, true, Line::from(top));

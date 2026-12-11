@@ -55,9 +55,11 @@ pub(super) fn render_compose_wizard(app: &mut App, frame: &mut Frame, area: Rect
         ComposeMode::EditDraft { .. } => " Edit recipients ".to_string(),
     };
 
+    let arrows = format!("{}{}", glyphs::ARROW_UP.get(), glyphs::ARROW_DOWN.get());
     let hint = if wizard.focus == ComposeField::Signature {
-        " ↑↓/Ctrl+n/Ctrl+p: pick signature | e: edit in $EDITOR | Tab: next field | Esc: cancel "
-            .to_string()
+        format!(
+            " {arrows}/Ctrl+n/Ctrl+p: pick signature | e: edit in $EDITOR | Tab: next field | Esc: cancel "
+        )
     } else if wizard.focus == ComposeField::Body {
         " Enter: newline | Ctrl+g: submit | Tab: next field | Esc: cancel ".to_string()
     } else if wizard.focus == ComposeField::Subject {
@@ -67,7 +69,7 @@ pub(super) fn render_compose_wizard(app: &mut App, frame: &mut Frame, area: Rect
             " Enter: submit | Ctrl+g: submit | Tab: next field | Esc: cancel ".to_string()
         }
     } else if !wizard.suggestions.is_empty() {
-        " ↑↓/Ctrl+p/Ctrl+n: pick | Enter: accept | Tab: next field | Esc: cancel ".to_string()
+        format!(" {arrows}/Ctrl+p/Ctrl+n: pick | Enter: accept | Tab: next field | Esc: cancel ")
     } else {
         " Tab: next field | Enter: next | Ctrl+g: submit | Esc: cancel ".to_string()
     };
@@ -108,7 +110,7 @@ pub(super) fn render_compose_wizard(app: &mut App, frame: &mut Frame, area: Rect
 
     // Separator line.
     let sep = Line::from(Span::styled(
-        "─".repeat(chunks[5].width as usize),
+        glyphs::RULE.get().repeat(chunks[5].width as usize),
         Style::default().fg(theme::active().text_faint),
     ));
     frame.render_widget(Paragraph::new(sep), chunks[5]);
@@ -154,7 +156,7 @@ fn render_body(wizard: &ComposeWizard, frame: &mut Frame, area: Rect) {
     if wizard.body.is_empty() {
         let mut spans = Vec::new();
         if is_focused {
-            spans.push(Span::styled("\u{2588}", cursor_style));
+            spans.push(Span::styled(glyphs::BLOCK_CURSOR.get(), cursor_style));
         }
         spans.push(Span::styled(
             "  Type a short message, or leave empty to open $EDITOR",
@@ -167,7 +169,7 @@ fn render_body(wizard: &ComposeWizard, frame: &mut Frame, area: Rect) {
         for (i, bl) in body_lines.iter().enumerate() {
             let mut spans = vec![Span::styled((*bl).to_string(), text_style)];
             if is_focused && i == last {
-                spans.push(Span::styled("\u{2588}", cursor_style));
+                spans.push(Span::styled(glyphs::BLOCK_CURSOR.get(), cursor_style));
             }
             lines.push(Line::from(spans));
         }
@@ -221,7 +223,7 @@ fn render_field(wizard: &ComposeWizard, frame: &mut Frame, area: Rect, field: Co
     ];
     if is_focused {
         spans.push(Span::styled(
-            "\u{2588}",
+            glyphs::INPUT_CARET.get(),
             Style::default().fg(theme::active().accent_alt),
         ));
     }
@@ -281,7 +283,9 @@ fn render_suggestions(wizard: &ComposeWizard, frame: &mut Frame, area: Rect) {
             "  No signatures yet (add one as a .md file in the signatures directory)".to_string()
         } else {
             format!(
-                "  ↑↓ to pick among {} signature(s), e to edit the selected one in $EDITOR",
+                "  {}{} to pick among {} signature(s), e to edit the selected one in $EDITOR",
+                glyphs::ARROW_UP.get(),
+                glyphs::ARROW_DOWN.get(),
                 wizard.available_signatures.len()
             )
         };
@@ -311,8 +315,11 @@ fn render_suggestions(wizard: &ComposeWizard, frame: &mut Frame, area: Rect) {
     }
 
     if wizard.suggestions.is_empty() {
-        let msg = Paragraph::new("  Type to filter contacts…")
-            .style(Style::default().fg(theme::active().text_muted));
+        let msg = Paragraph::new(format!(
+            "  Type to filter contacts{}",
+            glyphs::ELLIPSIS.get()
+        ))
+        .style(Style::default().fg(theme::active().text_muted));
         frame.render_widget(msg, area);
         return;
     }

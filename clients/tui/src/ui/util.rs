@@ -1,5 +1,7 @@
 use unicode_width::UnicodeWidthChar;
 
+use super::super::glyphs;
+
 /// Cut `s` to at most `max_width` display cells, ellipsising when it does not
 /// fit. Callers pass column counts, so the measure is display width and not a
 /// char count: a wide glyph (CJK, a boxed icon) otherwise overflows its column
@@ -13,7 +15,7 @@ pub(super) fn truncate(s: &str, max_width: usize) -> String {
     }
     // One cell is spent on the ellipsis. `take_width` may stop one cell short
     // when the cut lands mid-glyph, which is the safe side to be on.
-    format!("{}\u{2026}", take_width(s, max_width - 1))
+    format!("{}{}", take_width(s, max_width - 1), glyphs::ELLIPSIS.get())
 }
 
 /// The longest prefix of `s` that fits in `max_width` display cells.
@@ -159,7 +161,7 @@ pub(super) fn scrolled_input_value(text: &str, width: usize) -> String {
     if window.clipped_left {
         let mut it = window.text.chars();
         it.next();
-        format!("\u{2026}{}", it.as_str())
+        format!("{}{}", glyphs::ELLIPSIS.get(), it.as_str())
     } else {
         window.text
     }

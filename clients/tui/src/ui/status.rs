@@ -23,13 +23,6 @@ pub(super) const HINT_BAR_HEIGHT: u16 = 1;
 /// The fewest cells between the last pill and the first hint.
 const PILL_GAP: usize = 3;
 
-/// The command palette's keys on the status line while it is open.
-const PALETTE_HINTS: [(&str, &str); 3] = [
-    ("\u{2191}/\u{2193}", "Move"),
-    ("Enter", "Run"),
-    ("Esc", "Close"),
-];
-
 /// The help overlay's keys on the status line (`handle_help_key`): `j/k`
 /// scroll it, `/` filters it, `Esc` or `?` closes it.
 const HELP_HINTS: [(&str, &str); 3] = [("j/k", "Scroll"), ("/", "Filter"), ("Esc", "Close")];
@@ -144,8 +137,14 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     // cards-04): the badge, the profile and the overlay's keys. Space types
     // into the palette's query and help holds the keyboard until it closes,
     // so the view keys are not offered.
+    let arrows = format!("{}/{}", glyphs::ARROW_UP.get(), glyphs::ARROW_DOWN.get());
+    let palette_hints = [
+        (arrows.as_str(), "Move"),
+        ("Enter", "Run"),
+        ("Esc", "Close"),
+    ];
     let own: Option<(&str, &[(&str, &str)])> = match app.overlay {
-        Overlay::Palette(_) => Some((" PALETTE ", &PALETTE_HINTS)),
+        Overlay::Palette(_) => Some((" PALETTE ", &palette_hints)),
         Overlay::Help if app.help_filter_active => Some((" HELP ", &HELP_FILTER_HINTS)),
         Overlay::Help => Some((" HELP ", &HELP_HINTS)),
         _ => None,

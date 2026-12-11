@@ -158,6 +158,12 @@ impl Glyph {
             glyph => format!("{glyph} "),
         }
     }
+
+    /// [`Self::get`] as the one char of a glyph drawn cell by cell; a
+    /// space for a glyph the plain set leaves out.
+    pub fn cell(self) -> char {
+        self.get().chars().next().unwrap_or(' ')
+    }
 }
 
 // Message state, in the list, the conversation overlay and the headers.
@@ -280,6 +286,73 @@ pub const CURRENT: Glyph = Glyph::unicode("\u{25B8}");
 /// The caret at the end of a typed value: the jump-to-date prompt and the
 /// overlays' input fields.
 pub const INPUT_CARET: Glyph = Glyph::unicode("\u{258F}");
+/// The cursor of the compose body, a multi-line editor.
+pub const BLOCK_CURSOR: Glyph = Glyph::unicode("\u{2588}");
+/// Text cut short.
+pub const ELLIPSIS: Glyph = Glyph::unicode("\u{2026}");
+/// A bullet: a list item of a message, the chosen option of a radio pair.
+pub const BULLET: Glyph = Glyph::unicode("\u{2022}");
+/// The account picker's mark of an account with unseen mail.
+pub const UNSEEN: Glyph = Glyph::unicode("\u{25CF}");
+/// The key that clears a note.
+pub const BACKSPACE: Glyph = Glyph::unicode("\u{232B}");
+/// Beside a focused toggle of the search form.
+pub const TOGGLE_FOCUS: Glyph = Glyph::unicode("\u{25C0}");
+/// Before the command palette's query.
+pub const PROMPT: Glyph = Glyph::unicode("\u{203A}");
+/// Around a value the arrow keys cycle through.
+pub const CHOICE_LEFT: Glyph = Glyph::unicode("\u{2039}");
+pub const CHOICE_RIGHT: Glyph = Glyph::unicode("\u{203A}");
+
+// Arrows: the arrow keys in hints, the fields hidden above or below a form,
+// an event's start to its end.
+
+pub const ARROW_UP: Glyph = Glyph::unicode("\u{2191}");
+pub const ARROW_DOWN: Glyph = Glyph::unicode("\u{2193}");
+pub const ARROW_UP_DOWN: Glyph = Glyph::unicode("\u{2195}");
+pub const ARROW_LEFT: Glyph = Glyph::unicode("\u{2190}");
+pub const ARROW_RIGHT: Glyph = Glyph::unicode("\u{2192}");
+
+// Lines drawn inside the panels: rules, the week grid's separators, the
+// branches of an expanded conversation, the bars of a quote.
+
+/// A horizontal rule.
+pub const RULE: Glyph = Glyph::unicode("\u{2500}");
+/// A vertical rule: a day separator, a quote's bar.
+pub const VERTICAL_RULE: Glyph = Glyph::unicode("\u{2502}");
+/// A rule meeting a frame's left edge; a conversation member with another
+/// below it.
+pub const JOIN_LEFT: Glyph = Glyph::unicode("\u{251C}");
+/// A rule meeting a frame's right edge.
+pub const JOIN_RIGHT: Glyph = Glyph::unicode("\u{2524}");
+/// Two rules crossing.
+pub const JOIN_CROSS: Glyph = Glyph::unicode("\u{253C}");
+/// The last member of an expanded conversation.
+pub const TREE_LAST: Glyph = Glyph::unicode("\u{2514}");
+
+// The availability grid of the event form, one cell per slot.
+
+/// A busy slot: seven eighths of the cell, so the busy blocks of two rows
+/// read as two rather than one tall block.
+pub const AVAILABILITY_BUSY: Glyph = Glyph::unicode("\u{2587}");
+pub const AVAILABILITY_TENTATIVE: Glyph = Glyph::unicode("\u{2592}");
+pub const AVAILABILITY_AWAY: Glyph = Glyph::unicode("\u{2593}");
+pub const AVAILABILITY_ELSEWHERE: Glyph = Glyph::unicode("\u{2591}");
+/// A free cell on an hour gridline.
+pub const AVAILABILITY_GRIDLINE: Glyph = Glyph::unicode("\u{258F}");
+/// A slot nobody knows: off the answer's view, a row the server cannot
+/// read, or a refused query.
+pub const AVAILABILITY_UNKNOWN: Glyph = Glyph::unicode("\u{2571}");
+/// A row still on its way.
+pub const AVAILABILITY_PENDING: Glyph = Glyph::unicode("\u{2508}");
+/// The slots of the event being edited.
+pub const AVAILABILITY_THIS_EVENT: Glyph = Glyph::unicode("\u{2504}");
+/// The slots picked for the event.
+pub const AVAILABILITY_PICKED: Glyph = Glyph::unicode("\u{2501}");
+/// Picked slots the edited event already holds.
+pub const AVAILABILITY_PICKED_THIS_EVENT: Glyph = Glyph::unicode("\u{254D}");
+/// Before a room's name.
+pub const ROOM: Glyph = Glyph::unicode("\u{2302}");
 
 /// Every glyph by name, for the tests and the plain-glyph switch.
 pub const ALL: &[(&str, Glyph)] = &[
@@ -334,6 +407,40 @@ pub const ALL: &[(&str, Glyph)] = &[
     ("CHOSEN", CHOSEN),
     ("CURRENT", CURRENT),
     ("INPUT_CARET", INPUT_CARET),
+    ("BLOCK_CURSOR", BLOCK_CURSOR),
+    ("ELLIPSIS", ELLIPSIS),
+    ("BULLET", BULLET),
+    ("UNSEEN", UNSEEN),
+    ("BACKSPACE", BACKSPACE),
+    ("TOGGLE_FOCUS", TOGGLE_FOCUS),
+    ("PROMPT", PROMPT),
+    ("CHOICE_LEFT", CHOICE_LEFT),
+    ("CHOICE_RIGHT", CHOICE_RIGHT),
+    ("ARROW_UP", ARROW_UP),
+    ("ARROW_DOWN", ARROW_DOWN),
+    ("ARROW_UP_DOWN", ARROW_UP_DOWN),
+    ("ARROW_LEFT", ARROW_LEFT),
+    ("ARROW_RIGHT", ARROW_RIGHT),
+    ("RULE", RULE),
+    ("VERTICAL_RULE", VERTICAL_RULE),
+    ("JOIN_LEFT", JOIN_LEFT),
+    ("JOIN_RIGHT", JOIN_RIGHT),
+    ("JOIN_CROSS", JOIN_CROSS),
+    ("TREE_LAST", TREE_LAST),
+    ("AVAILABILITY_BUSY", AVAILABILITY_BUSY),
+    ("AVAILABILITY_TENTATIVE", AVAILABILITY_TENTATIVE),
+    ("AVAILABILITY_AWAY", AVAILABILITY_AWAY),
+    ("AVAILABILITY_ELSEWHERE", AVAILABILITY_ELSEWHERE),
+    ("AVAILABILITY_GRIDLINE", AVAILABILITY_GRIDLINE),
+    ("AVAILABILITY_UNKNOWN", AVAILABILITY_UNKNOWN),
+    ("AVAILABILITY_PENDING", AVAILABILITY_PENDING),
+    ("AVAILABILITY_THIS_EVENT", AVAILABILITY_THIS_EVENT),
+    ("AVAILABILITY_PICKED", AVAILABILITY_PICKED),
+    (
+        "AVAILABILITY_PICKED_THIS_EVENT",
+        AVAILABILITY_PICKED_THIS_EVENT,
+    ),
+    ("ROOM", ROOM),
 ];
 
 #[cfg(test)]
@@ -388,6 +495,146 @@ mod tests {
     /// A Nerd Font icon: a code point in a private use area.
     fn is_private_use(c: char) -> bool {
         matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
+    }
+
+    /// The private-use code points of `line`: the chars written as they are
+    /// and the `\u{...}` escapes.
+    fn private_use_in(line: &str) -> Vec<char> {
+        let mut found: Vec<char> = line.chars().filter(|c| is_private_use(*c)).collect();
+        let mut rest = line;
+        while let Some(at) = rest.find("\\u{") {
+            rest = &rest[at + 3..];
+            let hex = rest.split('}').next().unwrap_or_default();
+            if let Some(c) = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32) {
+                found.extend(Some(c).filter(|c| is_private_use(*c)));
+            }
+        }
+        found
+    }
+
+    /// The lines of `source` outside its `#[cfg(test)]` modules, blanked
+    /// in place so the line numbers stay the file's.
+    fn outside_test_modules(source: &str) -> Vec<&str> {
+        let lines: Vec<&str> = source.lines().collect();
+        let mut kept = Vec::with_capacity(lines.len());
+        let mut at = 0;
+        while at < lines.len() {
+            let opens_test_module = lines[at].trim() == "#[cfg(test)]"
+                && lines.get(at + 1).is_some_and(|next| {
+                    let next = next.trim_start();
+                    next.split_whitespace().any(|word| word == "mod") && next.ends_with('{')
+                });
+            if !opens_test_module {
+                kept.push(lines[at]);
+                at += 1;
+                continue;
+            }
+            kept.push("");
+            at += 1;
+            let mut depth = 0i64;
+            while at < lines.len() {
+                depth += lines[at].matches('{').count() as i64;
+                depth -= lines[at].matches('}').count() as i64;
+                kept.push("");
+                at += 1;
+                if depth <= 0 {
+                    break;
+                }
+            }
+        }
+        kept
+    }
+
+    /// The source files of the modules a `#[cfg(...test...)]` attribute
+    /// declares (`mod golden_frames;`), which only a test build compiles.
+    fn test_only_files(files: &[(std::path::PathBuf, String)]) -> Vec<std::path::PathBuf> {
+        let mut test_only = Vec::new();
+        for (path, source) in files {
+            let dir = match path.file_name().and_then(|n| n.to_str()) {
+                Some("lib.rs" | "mod.rs") => path.parent().map(std::path::Path::to_path_buf),
+                _ => Some(path.with_extension("")),
+            };
+            let Some(dir) = dir else { continue };
+            let lines: Vec<&str> = source.lines().collect();
+            for pair in lines.windows(2) {
+                let attribute = pair[0].trim();
+                if !(attribute.starts_with("#[cfg(") && attribute.contains("test")) {
+                    continue;
+                }
+                let declaration = pair[1].trim().trim_start_matches("pub ");
+                if let Some(name) = declaration
+                    .strip_prefix("mod ")
+                    .and_then(|rest| rest.strip_suffix(';'))
+                {
+                    test_only.push(dir.join(format!("{name}.rs")));
+                    test_only.push(dir.join(name).join("mod.rs"));
+                }
+            }
+        }
+        test_only
+    }
+
+    /// No code outside this table holds a Nerd Font icon, so `glyphs =
+    /// "plain"` reaches every mark the client draws: a private-use code
+    /// point, written as it is or as a `\u{...}` escape, in a source file
+    /// under `src/` other than this one fails here, test code aside.
+    #[test]
+    fn no_source_outside_the_table_holds_a_private_use_glyph() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root.clone()];
+        let mut files = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("the source tree reads") {
+                let path = entry.expect("a directory entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let source = std::fs::read_to_string(&path).expect("a source file reads");
+                    files.push((path, source));
+                }
+            }
+        }
+        let test_only = test_only_files(&files);
+        let table = root.join("glyphs.rs");
+        let mut failures = Vec::new();
+        for (path, source) in &files {
+            if *path == table || test_only.contains(path) {
+                continue;
+            }
+            for (n, line) in outside_test_modules(source).iter().enumerate() {
+                let found = private_use_in(line);
+                if !found.is_empty() {
+                    failures.push(format!(
+                        "{}:{}: {found:?}",
+                        path.strip_prefix(&root).unwrap_or(path).display(),
+                        n + 1
+                    ));
+                }
+            }
+        }
+        assert!(files.len() > 40, "the walk found {} files", files.len());
+        assert!(
+            test_only.iter().any(|p| p.ends_with("ui/golden_frames.rs")),
+            "the test-only modules are found"
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The scan reads both spellings of a Nerd icon and skips test modules.
+    #[test]
+    fn the_source_scan_finds_written_and_escaped_icons() {
+        assert_eq!(private_use_in("let a = \"\u{f0687}\";"), vec!['\u{f0687}']);
+        assert_eq!(
+            private_use_in(r#"let a = "\u{e0b6} \u{2026}";"#),
+            vec!['\u{e0b6}']
+        );
+        assert!(private_use_in(r#"let a = "\u{25CF}";"#).is_empty());
+        let source =
+            "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() { \"\u{f0687}\"; }\n}\nfn c() {}\n";
+        assert_eq!(
+            outside_test_modules(source),
+            vec!["fn a() {}", "", "", "", "", "fn c() {}"]
+        );
     }
 
     /// Every glyph has a plain fallback a font without Nerd icons can draw,

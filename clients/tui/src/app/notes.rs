@@ -230,7 +230,7 @@ impl NotePrompt {
             ));
         }
         if self.existing.is_some() {
-            parts.push("\u{232b} clear".to_string());
+            parts.push(format!("{} clear", crate::glyphs::BACKSPACE.get()));
         }
         parts.extend(
             self.presets

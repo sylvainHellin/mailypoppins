@@ -28,7 +28,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 22 |│            Reply: Yes for Tuesday, ask for the agenda                                                                │
 23 |│            Result: Drafted a reply: mp://work/drafts/d-tuesday                                                       │
 24 |│                                                                                                                      │
-25 |│            note: Ask Anna█  Enter save  Ctrl+S save and send                                                         │
+25 |│            note: Ask Anna▏  Enter save  Ctrl+S save and send                                                         │
 26 |│                                                                                                                      │
 27 |│                                                                                                                      │
 28 |╰─────────────────────────────────── 1/5 ╯ │ │ Bitte bis Freitag bestätigen.                                           │

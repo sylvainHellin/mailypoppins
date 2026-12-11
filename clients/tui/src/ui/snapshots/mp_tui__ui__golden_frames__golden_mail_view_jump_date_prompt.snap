@@ -17,7 +17,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |                                           ├───────────────────────────────────────────────────────────────────────────┤
 12 |╭  Inbox  2 unread ────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
-14 |│ date: last week█                       │ │   󰃭 Invitation                                                            │
+14 |│ date: last week▏                       │ │   󰃭 Invitation                                                            │
 15 |│ this week ──────────────────────────── │ │   Bauprojekt Ubergabe                                                     │
 16 |│▎ Planung Muller  Einla… 󰃭        Tue │ │   When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00           │
 17 |│   Anna Weber      Re: Statu…       Mon │ │   Where: Raum 2.14, Arcisstrasse                                          │

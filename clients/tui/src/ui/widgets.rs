@@ -46,9 +46,6 @@ pub(super) fn dim_background(frame: &mut Frame, area: Rect) {
 /// Columns of padding on each side of an overlay panel, inside its fill.
 pub(super) const PANEL_PAD_X: u16 = 2;
 
-/// The box-drawing line a rule on an overlay panel is drawn with.
-pub(super) const PANEL_RULE: &str = "\u{2500}";
-
 /// Draw an overlay panel of the cards design (PERSO-429) on `area` and
 /// return its content `Rect`: a square panel filled with `panel_bg`, no line
 /// frame, 2 columns of padding on each side and a padding row above and
@@ -160,7 +157,7 @@ pub(super) fn render_panel_edge(frame: &mut Frame, panel: Rect, top: bool, line:
 /// an overlay panel where a frame drew an inner border.
 pub(super) fn render_panel_rule(frame: &mut Frame, row: Rect) {
     let theme = super::super::theme::active();
-    let rule = PANEL_RULE.repeat(row.width as usize);
+    let rule = glyphs::RULE.get().repeat(row.width as usize);
     frame
         .buffer_mut()
         .set_string(row.x, row.y, rule, Style::default().fg(theme.overlay_rule));

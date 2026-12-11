@@ -1123,6 +1123,120 @@ fn no_plain_frame_draws_a_private_use_glyph() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Every single-line input ends its typed text with the one caret of the
+/// cards design, [`glyphs::INPUT_CARET`] (the palette query's in the
+/// mockups), and no frame draws a full block for it: the search line and
+/// the date and attach prompts it lends its slot to, the note text, the
+/// search form, the mailbox and save pickers, the signature name, the help
+/// and activity filters and a compose field (PERSO-429).
+#[test]
+fn every_single_line_input_draws_the_one_caret() {
+    type Scene = (&'static str, fn() -> App);
+    let scenes: [Scene; 11] = [
+        ("search line", || {
+            let mut app = mail_fixture();
+            app.focus = crate::app::Focus::Search;
+            app.search_query = "qwz1".to_string();
+            app
+        }),
+        ("jump-date prompt", || {
+            let mut app = mail_view_jump_date_prompt_app();
+            app.jump_date_input = Some("qwz1".to_string());
+            app
+        }),
+        ("attach prompt", || {
+            let mut app = drafts_view_attach_prompt_app();
+            app.attach_file_input = Some("qwz1".to_string());
+            app
+        }),
+        ("note text", || {
+            let mut app = mail_view_note_prompt_app();
+            if let Some(prompt) = app.note_prompt.as_mut() {
+                prompt.stage = crate::app::NoteStage::Text {
+                    preset: None,
+                    text: "qwz1".to_string(),
+                    send: false,
+                };
+            }
+            app
+        }),
+        ("search form", || {
+            let mut app = search_form_empty_app();
+            app.search_form.from = "qwz1".to_string();
+            app
+        }),
+        ("mailbox picker", || {
+            let mut app = mail_fixture();
+            app.overlay = Overlay::Mailbox(crate::app::MailboxPicker {
+                query: "qwz1".to_string(),
+                candidates: Vec::new(),
+                filtered: Vec::new(),
+                selected: 0,
+                purpose: crate::app::PickerPurpose::Jump,
+            });
+            app
+        }),
+        ("save picker", || {
+            let mut app = mail_fixture();
+            app.overlay = Overlay::Dir(crate::app::DirPicker {
+                mode: crate::app::DirPickerMode::Zoxide,
+                query: "qwz1".to_string(),
+                zoxide_results: Vec::new(),
+                zoxide_available: true,
+                current_dir: std::path::PathBuf::from("/tmp"),
+                dir_entries: Vec::new(),
+                selected: 0,
+                sources: Vec::new(),
+            });
+            app
+        }),
+        ("signature name", || {
+            let mut app = signatures_overlay_app();
+            if let Overlay::Signatures(overlay) = &mut app.overlay {
+                overlay.mode = SignaturesMode::New;
+                overlay.input = "qwz1".to_string();
+            }
+            app
+        }),
+        ("help filter", || {
+            let mut app = help_overlay_app();
+            app.help_filter = "qwz1".to_string();
+            app.help_filter_active = true;
+            app
+        }),
+        ("activity filter", || {
+            let mut app = mail_fixture();
+            app.overlay = Overlay::Activity;
+            app.activity_filter = "qwz1".to_string();
+            app.activity_filter_active = true;
+            app
+        }),
+        ("compose field", || {
+            let mut app = compose_wizard_with_body_app();
+            if let Overlay::Compose(wizard) = &mut app.overlay {
+                wizard.focus = ComposeField::Subject;
+                wizard.subject = "qwz1".to_string();
+            }
+            app
+        }),
+    ];
+    let caret = glyphs::INPUT_CARET.get();
+    let mut failures = Vec::new();
+    for (name, build) in scenes {
+        let buffer = render_buffer(&mut build(), WIDTH, HEIGHT);
+        let rows: Vec<String> = (0..HEIGHT).map(|y| row_text(&buffer, y)).collect();
+        match rows.iter().find(|row| row.contains("qwz1")) {
+            Some(row) if row.contains(&format!("qwz1{caret}")) => {}
+            Some(row) => failures.push(format!("{name}: no caret after the text in {row:?}")),
+            None => failures.push(format!("{name}: the typed text is not drawn")),
+        }
+        if let Some(row) = rows.iter().find(|row| row.contains('\u{2588}')) {
+            failures.push(format!("{name}: a block in {row:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The mail view with `glyphs = "plain"` at the cards size: the pills keep
 /// their fill with a space for each cap, the list's dots and marks are
 /// their Unicode fallbacks, and the sidebar names its mailboxes without

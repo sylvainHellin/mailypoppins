@@ -142,7 +142,7 @@ fn wrap_to(text: &str, width: usize, rows: usize) -> Vec<String> {
                     break;
                 }
             }
-            kept.push('\u{2026}');
+            kept.push_str(glyphs::ELLIPSIS.get());
             *last = kept;
         }
     }
@@ -332,7 +332,7 @@ fn draw_heading(buf: &mut Buffer, x: u16, y: u16, right: u16, label: &str) {
         buf.set_string(
             after + 1,
             y,
-            "\u{2500}".repeat(usize::from(right - after - 1)),
+            glyphs::RULE.get().repeat(usize::from(right - after - 1)),
             Style::default().fg(theme.border),
         );
     }
@@ -379,7 +379,12 @@ fn draw_today(app: &App, buf: &mut Buffer, inner: Rect, room: u16) {
             .and_then(|c| c.color.as_deref())
             .and_then(super::calendar::parse_hex)
             .unwrap_or(theme.accent);
-        buf.set_string(inner.x, y, "\u{258e}", Style::default().fg(colour));
+        buf.set_string(
+            inner.x,
+            y,
+            glyphs::CURSOR_BAR.get(),
+            Style::default().fg(colour),
+        );
         let mut text = Style::default().fg(theme.text_muted);
         let mut clock = faint;
         if event.cancelled {
@@ -456,7 +461,7 @@ fn mailbox_count(
     let theme = theme::active();
     let muted = Style::default().fg(theme.text_muted);
     if opening {
-        return Some(("\u{b7}\u{b7}".to_string(), muted));
+        return Some((glyphs::SEPARATOR.get().repeat(2), muted));
     }
     let of = |counts: &[usize]| counts.get(index).copied().unwrap_or(0);
     let (count, style) = match kind {

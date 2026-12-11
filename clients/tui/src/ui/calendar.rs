@@ -793,16 +793,27 @@ fn render_grid(app: &App, frame: &mut Frame, area: Rect, inner: Rect, days: &[Na
         left + 1,
         ruler,
         right - left - 1,
-        &"\u{2500}".repeat((right - left - 1) as usize),
+        &glyphs::RULE.get().repeat((right - left - 1) as usize),
         border,
     );
-    put(frame, left, ruler, 1, "\u{251c}", frame_style);
-    put(frame, right, ruler, 1, "\u{2524}", frame_style);
+    put(frame, left, ruler, 1, glyphs::JOIN_LEFT.get(), frame_style);
+    put(
+        frame,
+        right,
+        ruler,
+        1,
+        glyphs::JOIN_RIGHT.get(),
+        frame_style,
+    );
     // The day separators, crossing the ruler.
     for &x in &xs {
         for y in header..inner.bottom() {
-            let glyph = if y == ruler { "\u{253c}" } else { "\u{2502}" };
-            put(frame, x - 1, y, 1, glyph, border);
+            let glyph = if y == ruler {
+                glyphs::JOIN_CROSS
+            } else {
+                glyphs::VERTICAL_RULE
+            };
+            put(frame, x - 1, y, 1, glyph.get(), border);
         }
     }
 
@@ -847,7 +858,9 @@ fn render_grid(app: &App, frame: &mut Frame, area: Rect, inner: Rect, days: &[Na
             let line = format!(
                 "{}{}",
                 glyphs::NOW.get(),
-                "\u{2500}".repeat(widths[today].saturating_sub(1) as usize)
+                glyphs::RULE
+                    .get()
+                    .repeat(widths[today].saturating_sub(1) as usize)
             );
             put(frame, xs[today], y, widths[today], &line, orange);
         }

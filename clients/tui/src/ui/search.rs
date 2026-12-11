@@ -214,23 +214,23 @@ fn render_search_field(
         Span::styled(label, label_style),
         Span::styled(value_text, value_style),
     ];
-    // A focused text field shows a block cursor; a focused toggle shows a
-    // caret marker so focus is still visible without a fake cursor.
+    // A focused text field shows the input caret; a focused toggle shows a
+    // marker so focus is still visible without a fake cursor.
     if is_focused && !is_toggle {
         spans.push(Span::styled(
-            "\u{2588}",
+            glyphs::INPUT_CARET.get(),
             Style::default().fg(theme.accent_alt),
         ));
     } else if is_focused && is_toggle {
         spans.push(Span::styled(
-            "  \u{25c0} space",
+            format!("  {} space", glyphs::TOGGLE_FOCUS.get()),
             Style::default().fg(theme.accent),
         ));
     }
     // A placeholder hint on an empty, unfocused Advanced line.
     if field == SearchField::Advanced && value_owned.is_empty() && !is_focused {
         spans.push(Span::styled(
-            "from:x (a OR b) has:attachment …",
+            format!("from:x (a OR b) has:attachment {}", glyphs::ELLIPSIS.get()),
             Style::default().fg(theme.text_faint),
         ));
     }

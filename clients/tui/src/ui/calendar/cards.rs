@@ -189,13 +189,13 @@ fn hairline(frame: &mut Frame, area: Rect, y: u16) {
     let buf = frame.buffer_mut();
     for x in area.x..=right {
         let symbol = if x == area.x {
-            "\u{251c}"
+            glyphs::JOIN_LEFT
         } else if x == right {
-            "\u{2524}"
+            glyphs::JOIN_RIGHT
         } else {
-            "\u{2500}"
+            glyphs::RULE
         };
-        buf[(x, y)].set_symbol(symbol).set_style(style);
+        buf[(x, y)].set_symbol(symbol.get()).set_style(style);
     }
 }
 

@@ -27,15 +27,6 @@ fn draft_sync_glyph(state: mp_protocol::state::DraftSyncState) -> Option<&'stati
     }
 }
 
-/// What an expanded member's contact cell starts with: the indent and the
-/// branch that hang it under its header (#0142), a tee for every member but
-/// the last, which closes the tree with a corner so the group visibly ends
-/// (PERSO-179).
-const MEMBER_BRANCH: &str = "  \u{251c} ";
-
-/// [`MEMBER_BRANCH`] of the last member of an expanded conversation.
-const MEMBER_LAST: &str = "  \u{2514} ";
-
 /// Where a row sits against an expanded conversation (#0142, PERSO-179),
 /// which is what draws the conversation as one block with a visible end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,13 +47,17 @@ impl Place {
         self != Place::Alone
     }
 
-    /// The branch an expanded member hangs from.
-    fn branch(self) -> &'static str {
-        if self == Place::LastMember {
-            MEMBER_LAST
+    /// What an expanded member's contact cell starts with: the indent and
+    /// the branch that hang it under its header (#0142), a tee for every
+    /// member but the last, which closes the tree with a corner so the group
+    /// visibly ends (PERSO-179).
+    fn branch(self) -> String {
+        let branch = if self == Place::LastMember {
+            glyphs::TREE_LAST
         } else {
-            MEMBER_BRANCH
-        }
+            glyphs::JOIN_LEFT
+        };
+        format!("  {} ", branch.get())
     }
 }
 
@@ -332,7 +327,7 @@ struct RowSpec {
     /// The unread dot, or the checkbox while a selection is on.
     marker: Option<Span<'static>>,
     /// The branch an expanded member hangs from, empty on other rows.
-    branch: &'static str,
+    branch: String,
     sender: String,
     sender_style: Style,
     /// The ` 3` of a conversation of several, kept whole after the sender.
@@ -421,7 +416,13 @@ fn row_spec(
                     None,
                 ),
             };
-            ("", sender, count, email.subject.clone(), subject_fg)
+            (
+                String::new(),
+                sender,
+                count,
+                email.subject.clone(),
+                subject_fg,
+            )
         }
     };
     RowSpec {
@@ -507,8 +508,8 @@ fn draw_row(
 
     let count_w = row.count.as_deref().map_or(0, display_width);
     let room = usize::from(cols.sender_w).saturating_sub(count_w);
-    let name = truncate(&row.sender, room.saturating_sub(display_width(row.branch)));
-    let (after, _) = buf.set_stringn(x(cols.sender_x), y, row.branch, room, faint);
+    let name = truncate(&row.sender, room.saturating_sub(display_width(&row.branch)));
+    let (after, _) = buf.set_stringn(x(cols.sender_x), y, &row.branch, room, faint);
     let (after, _) = buf.set_stringn(after, y, &name, room, row.sender_style);
     if let Some(count) = &row.count {
         buf.set_stringn(after, y, count, count_w, faint);
@@ -617,7 +618,7 @@ pub(super) fn note_prompt_line(prompt: &NotePrompt, width: usize, choices: bool)
             let mut spans = vec![
                 Span::styled(prefix, accent),
                 Span::styled(super::util::scrolled_input_value(typed, avail), text),
-                Span::styled("\u{2588}", accent),
+                Span::styled(glyphs::INPUT_CARET.get(), accent),
             ];
             if display_width(typed) + display_width(hint) <= avail {
                 spans.push(Span::styled(
@@ -730,7 +731,7 @@ fn draw_heading(buf: &mut Buffer, area: Rect, y: u16, group: DateGroup) {
         buf.set_string(
             after + 1,
             y,
-            "\u{2500}".repeat(usize::from(right - after - 1)),
+            glyphs::RULE.get().repeat(usize::from(right - after - 1)),
             Style::default().fg(theme.border),
         );
     }
@@ -821,7 +822,8 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
             "/"
         };
         let typed = inline.unwrap_or(app.search_query.as_str());
-        let caret = (app.focus == Focus::Search || inline.is_some()).then_some("\u{2588}");
+        let caret =
+            (app.focus == Focus::Search || inline.is_some()).then_some(glyphs::INPUT_CARET.get());
         frame.render_widget(
             Paragraph::new(input_line(prefix, typed, search_rect.width, caret)),
             search_rect,
@@ -951,12 +953,16 @@ pub(super) fn render_note_presets(prompt: &NotePrompt, frame: &mut Frame, area: 
     }
     if prompt.existing.is_some() {
         lines.push(Line::from(vec![
-            Span::styled("\u{232b}     ", key),
+            Span::styled(format!("{:<6}", glyphs::BACKSPACE.get()), key),
             Span::styled("clear the note", text),
         ]));
     }
     for preset in &prompt.presets {
-        let needs = if preset.needs_text { " \u{2026}" } else { "" };
+        let needs = if preset.needs_text {
+            format!(" {}", glyphs::ELLIPSIS.get())
+        } else {
+            String::new()
+        };
         lines.push(Line::from(vec![
             Span::styled(format!("{:<6}", preset.key), key),
             Span::styled(
@@ -1490,11 +1496,17 @@ mod row_tests {
     #[test]
     fn a_member_hangs_on_its_branch_with_its_mailbox_as_subject() {
         let own = spec(&member(true), Place::Member);
-        assert_eq!((own.branch, own.sender.as_str()), (MEMBER_BRANCH, "Me"));
+        assert_eq!(
+            (own.branch.as_str(), own.sender.as_str()),
+            ("  \u{251c} ", "Me")
+        );
         assert_eq!(own.subject_style.fg, Some(theme::active().accent));
         assert_eq!(own.tint, Some(theme::active().panel_bg));
         let last = spec(&member(false), Place::LastMember);
-        assert_eq!((last.branch, last.sender.as_str()), (MEMBER_LAST, "Ivana"));
+        assert_eq!(
+            (last.branch.as_str(), last.sender.as_str()),
+            ("  \u{2514} ", "Ivana")
+        );
         assert_ne!(last.subject_style.fg, Some(theme::active().accent));
         let buf = drawn(&last, 66, false, RowCursor::Off);
         assert_eq!(cells(&buf, 3, 3 + 9), "  \u{2514} Ivana");
@@ -1705,8 +1717,8 @@ mod row_tests {
             places(&[&open, &first, &header(true)])[1],
             Place::LastMember
         );
-        assert_eq!(Place::Member.branch(), MEMBER_BRANCH);
-        assert_eq!(Place::LastMember.branch(), MEMBER_LAST);
+        assert_eq!(Place::Member.branch(), "  \u{251c} ");
+        assert_eq!(Place::LastMember.branch(), "  \u{2514} ");
     }
 
     /// PERSO-179: a member names "Me" for the user's own, "Draft" for a

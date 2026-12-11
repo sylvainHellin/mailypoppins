@@ -17,7 +17,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |                                           │                                                                           │
 12 |╭  Drafts  ────────────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
-14 |│ attach: ~/Documents/report.pdf█        │ │                                                                           │
+14 |│ attach: ~/Documents/report.pdf▏        │ │                                                                           │
 15 |│                   2026-07…  Yesterday │ │                                                                           │
 16 |│▎  anna.weber@exa… Re: Statu…       Wed │ │                                                                           │
 17 |│                                        │ │                                                                           │

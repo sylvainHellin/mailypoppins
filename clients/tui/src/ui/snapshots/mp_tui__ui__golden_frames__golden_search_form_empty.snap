@@ -8,7 +8,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 02 |╭ M                                                                                                                  ──╮
 03 |│       Server Search (All)                                                                                          │
 04 |│ 󰚇     Search In: Current Account                                                                                     │
-05 |│ 󰏫          From: █                                                                                                   │
+05 |│ 󰏫          From: ▏                                                                                                   │
 06 |│ 󰑫            To:                                                                                                   0 │
 07 |│ 󰄼       Subject:                                                                                                     │
 08 |│        Keywords:                                                                                                     │

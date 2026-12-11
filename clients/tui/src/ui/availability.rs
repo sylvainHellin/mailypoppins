@@ -30,7 +30,7 @@ use ratatui::text::{Line, Span};
 
 use super::util::{display_width, take_width, take_width_end, truncate};
 use crate::app::{Availability, EventForm, AVAILABILITY_INTERVAL};
-use crate::theme;
+use crate::{glyphs, theme};
 
 /// The first hour a row shows.
 const FIRST_HOUR: u32 = 7;
@@ -42,19 +42,6 @@ const INDENT: usize = 2;
 const NAME: usize = 13;
 /// The most rows shown however tall the terminal; the rest are counted.
 const MAX_ROWS: usize = 8;
-
-/// The glyph of a busy slot: seven eighths of the cell, so the busy
-/// blocks of two rows read as two rather than one tall block.
-const BUSY: char = '\u{2587}';
-/// The glyph of a free cell on an hour gridline.
-const GRIDLINE: char = '\u{258f}';
-/// The glyph of a slot nobody knows: off the answer's view, a row the
-/// server cannot read, or a refused query.
-const UNKNOWN: char = '\u{2571}';
-/// The glyph of a row still on its way.
-const PENDING: char = '\u{2508}';
-/// The glyph of a room's name.
-const ROOM: &str = "\u{2302} ";
 
 /// Who a row is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,7 +120,7 @@ fn cut_middle(text: &str, width: usize) -> String {
     }
     let head = take_width(text, width / 3);
     let tail = take_width_end(text, width - display_width(&head) - 1);
-    format!("{head}\u{2026}{tail}")
+    format!("{head}{}{tail}", glyphs::ELLIPSIS.get())
 }
 
 /// `text` in `width` cells around `differ`, the chars where it differs from
@@ -155,7 +142,11 @@ fn cut_around(text: &str, differ: Range<usize>, width: usize) -> String {
     if cut == text.len() {
         return cut_middle(text, width);
     }
-    format!("{}\u{2026}", cut_middle(&text[..cut], width - 1))
+    format!(
+        "{}{}",
+        cut_middle(&text[..cut], width - 1),
+        glyphs::ELLIPSIS.get()
+    )
 }
 
 /// The chars where `text` differs from `others`: from the first char not
@@ -198,7 +189,14 @@ fn row_names(rows: &[Row]) -> Vec<String> {
     fn local(row: &Row) -> &str {
         row.address.split('@').next().unwrap_or_default()
     }
-    let glyph = |row: &Row| if row.kind == Kind::Room { ROOM } else { "" };
+    let room = glyphs::ROOM.lead();
+    let glyph = |row: &Row| {
+        if row.kind == Kind::Room {
+            room.as_str()
+        } else {
+            ""
+        }
+    };
     let column = |row: &Row, text: &str| name_column(&format!("{}{text}", glyph(row)));
     let width = |row: &Row| NAME - 1 - display_width(glyph(row));
     let texts: Vec<&str> = rows
@@ -472,7 +470,9 @@ pub(super) fn availability_lines(
     let Some(shown) = (0..=total.min(MAX_ROWS)).rev().find(|rows| fits(*rows)) else {
         return vec![match refusal {
             Some(why) => refused(why),
-            None if answer.is_none() => titled("checking\u{2026}".into(), muted),
+            None if answer.is_none() => {
+                titled(format!("checking{}", glyphs::ELLIPSIS.get()), muted)
+            }
             None => titled(format!("+{total} more"), muted),
         }];
     };
@@ -505,13 +505,17 @@ pub(super) fn availability_lines(
         let mut spans = vec![Span::styled(name_column("Availability"), muted)];
         let mut used = INDENT + NAME;
         let mut items = vec![
-            (BUSY, "busy", busy),
-            ('\u{2592}', "tentative", busy),
-            ('\u{2593}', "away", theme.error),
-            ('\u{2591}', "elsewhere", theme.accent),
+            (glyphs::AVAILABILITY_BUSY, "busy", busy),
+            (glyphs::AVAILABILITY_TENTATIVE, "tentative", busy),
+            (glyphs::AVAILABILITY_AWAY, "away", theme.error),
+            (glyphs::AVAILABILITY_ELSEWHERE, "elsewhere", theme.accent),
         ];
         if current.is_some() {
-            items.push(('\u{2504}', "this event", theme.accent_alt));
+            items.push((
+                glyphs::AVAILABILITY_THIS_EVENT,
+                "this event",
+                theme.accent_alt,
+            ));
         }
         for (n, (glyph, word, colour)) in items.into_iter().enumerate() {
             let gap = if n == 0 { "" } else { "  " };
@@ -521,7 +525,7 @@ pub(super) fn availability_lines(
             }
             used += wide;
             spans.push(Span::raw(gap));
-            spans.push(Span::styled(glyph.to_string(), Style::default().fg(colour)));
+            spans.push(Span::styled(glyph.get(), Style::default().fg(colour)));
             spans.push(Span::styled(format!(" {word}"), muted));
         }
         lines.push(Line::from(spans));
@@ -530,13 +534,13 @@ pub(super) fn availability_lines(
     // The ruler: an hour's label on each gridline, under the legend's
     // "Availability" or, without the legend, beside its own.
     let ruler_label = if checking {
-        "checking\u{2026}"
+        format!("checking{}", glyphs::ELLIPSIS.get())
     } else if legend || refusal.is_some() {
-        ""
+        String::new()
     } else {
-        "Availability"
+        "Availability".to_string()
     };
-    let mut spans = vec![Span::styled(name_column(ruler_label), muted)];
+    let mut spans = vec![Span::styled(name_column(&ruler_label), muted)];
     let mut labels: Vec<char> = vec![' '; grid.cells()];
     for at in (0..grid.cells()).filter(|at| grid.gridline(*at)) {
         let hour = FIRST_HOUR as usize + at / (grid.per_hour * grid.cell);
@@ -566,7 +570,7 @@ pub(super) fn availability_lines(
                     // The room's glyph muted, its name cut after it.
                     let split = full
                         .char_indices()
-                        .nth(INDENT + ROOM.chars().count())
+                        .nth(INDENT + glyphs::ROOM.lead().chars().count())
                         .map_or(full.len(), |(at, _)| at);
                     vec![
                         Span::styled(full[..split].to_string(), muted),
@@ -578,17 +582,19 @@ pub(super) fn availability_lines(
             }
         };
         let cells: Vec<(char, Style)> = match &row.track {
-            Track::Slots(glyphs) => (0..grid.cells())
+            Track::Slots(slots) => (0..grid.cells())
                 .map(|at| {
                     let slot = grid.slot(at);
-                    let (glyph, colour) = match glyphs.get(slot as usize) {
-                        Some('\u{b7}') if grid.gridline(at) => (GRIDLINE, theme.text_faint),
+                    let (glyph, colour) = match slots.get(slot as usize) {
+                        Some('\u{b7}') if grid.gridline(at) => {
+                            (glyphs::AVAILABILITY_GRIDLINE.cell(), theme.text_faint)
+                        }
                         Some('\u{b7}') => (' ', theme.text_faint),
-                        Some('\u{2588}') => (BUSY, busy),
-                        Some('\u{2592}') => ('\u{2592}', busy),
-                        Some('\u{2593}') => ('\u{2593}', theme.error),
-                        Some('\u{2591}') => ('\u{2591}', theme.accent),
-                        _ => (UNKNOWN, theme.text_faint),
+                        Some('\u{2588}') => (glyphs::AVAILABILITY_BUSY.cell(), busy),
+                        Some('\u{2592}') => (glyphs::AVAILABILITY_TENTATIVE.cell(), busy),
+                        Some('\u{2593}') => (glyphs::AVAILABILITY_AWAY.cell(), theme.error),
+                        Some('\u{2591}') => (glyphs::AVAILABILITY_ELSEWHERE.cell(), theme.accent),
+                        _ => (glyphs::AVAILABILITY_UNKNOWN.cell(), theme.text_faint),
                     };
                     let colour = if within(current, slot) {
                         theme.accent_alt
@@ -602,13 +608,17 @@ pub(super) fn availability_lines(
                 let words = " no free/busy";
                 let hatch = grid.cells().saturating_sub(words.len());
                 (0..hatch)
-                    .map(|_| (UNKNOWN, faint))
+                    .map(|_| (glyphs::AVAILABILITY_UNKNOWN.cell(), faint))
                     .chain(words.chars().map(|c| (c, muted)))
                     .take(grid.cells())
                     .collect()
             }
-            Track::Refused => (0..grid.cells()).map(|_| (UNKNOWN, faint)).collect(),
-            Track::Pending => (0..grid.cells()).map(|_| (PENDING, faint)).collect(),
+            Track::Refused => (0..grid.cells())
+                .map(|_| (glyphs::AVAILABILITY_UNKNOWN.cell(), faint))
+                .collect(),
+            Track::Pending => (0..grid.cells())
+                .map(|_| (glyphs::AVAILABILITY_PENDING.cell(), faint))
+                .collect(),
         };
         for (at, (glyph, style)) in cells.into_iter().enumerate() {
             push(
@@ -632,9 +642,9 @@ pub(super) fn availability_lines(
         for at in 0..grid.cells() {
             let slot = grid.slot(at);
             let (glyph, style) = match (within(picked, slot), within(current, slot)) {
-                (true, true) => ('\u{254d}', accent),
-                (true, false) => ('\u{2501}', accent),
-                (false, true) => ('\u{2504}', own),
+                (true, true) => (glyphs::AVAILABILITY_PICKED_THIS_EVENT.cell(), accent),
+                (true, false) => (glyphs::AVAILABILITY_PICKED.cell(), accent),
+                (false, true) => (glyphs::AVAILABILITY_THIS_EVENT.cell(), own),
                 (false, false) => (' ', Style::default()),
             };
             push(&mut spans, glyph, style);

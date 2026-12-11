@@ -211,7 +211,7 @@ fn conversation_count(letters: usize, drafts: usize) -> String {
     let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     let mut count = plural(letters, "message");
     if drafts > 0 {
-        count.push_str(" \u{b7} ");
+        count.push_str(&format!(" {} ", glyphs::SEPARATOR.get()));
         count.push_str(&plural(drafts, "draft"));
     }
     count
@@ -412,7 +412,7 @@ fn wrap_words(text: &str, width: usize) -> Vec<String> {
     if lines.len() > MAX_LINES {
         lines.truncate(MAX_LINES);
         if let Some(last) = lines.last_mut() {
-            last.push('\u{2026}');
+            last.push_str(glyphs::ELLIPSIS.get());
         }
     }
     lines
@@ -525,7 +525,7 @@ pub fn event_card_lines(event: &EventFrontmatter, is_sent: bool) -> Vec<Line<'st
     }
 
     let when = match (event.start.as_deref(), event.end.as_deref()) {
-        (Some(s), Some(e)) => Some(format!("{}  \u{2192}  {}", s, e)),
+        (Some(s), Some(e)) => Some(format!("{s}  {}  {e}", glyphs::ARROW_RIGHT.get())),
         (Some(s), None) => Some(s.to_string()),
         _ => None,
     };
@@ -778,7 +778,7 @@ fn parse_list_item(line: &str) -> Option<(String, &str)> {
     if trimmed.len() >= 2 {
         let first = trimmed.as_bytes()[0];
         if (first == b'-' || first == b'+') && trimmed.as_bytes()[1] == b' ' {
-            return Some((format!("{}\u{2022} ", pad), &trimmed[2..]));
+            return Some((format!("{pad}{} ", glyphs::BULLET.get()), &trimmed[2..]));
         }
     }
 
@@ -970,7 +970,7 @@ fn push_body_line(
 
     if depth == 0 {
         if is_horizontal_rule(content) {
-            let rule: String = "\u{2500}".repeat(width.min(40));
+            let rule: String = glyphs::RULE.get().repeat(width.min(40));
             result.push(Line::from(Span::styled(
                 rule,
                 Style::default().fg(theme::active().text_faint),
@@ -1040,7 +1040,7 @@ fn push_body_line(
             }
         }
     } else {
-        let prefix = "\u{2502} ".repeat(depth);
+        let prefix = format!("{} ", glyphs::VERTICAL_RULE.get()).repeat(depth);
         let prefix_width = depth * 2;
         let text_width = width.saturating_sub(prefix_width);
 
