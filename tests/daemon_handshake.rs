@@ -653,6 +653,44 @@ async fn the_daemon_names_conversation_patch_complete_to_a_client_that_asks() {
     }
 }
 
+/// A client that asks for no capability, as one older than the promise,
+/// is not given `conversation.patch.complete`: the daemon still offers it in
+/// the `initialize` answer, but the connection does not agree on it, so no
+/// client skips reads it never promised to do without.
+#[tokio::test]
+async fn a_client_that_asks_for_nothing_is_not_given_conversation_patch_complete() {
+    let sandbox = Sandbox::new();
+    let _daemon = sandbox.start_daemon().await;
+
+    let mut conn = connect(&sandbox).await;
+    let result = within(
+        "initialize asking for no capability",
+        conn.initialize(client_info(), sandbox.identity(), &[], &[]),
+    )
+    .await
+    .expect("the handshake succeeds");
+    assert!(
+        result
+            .capabilities
+            .iter()
+            .any(|c| c == "conversation.patch.complete"),
+        "the daemon offers conversation.patch.complete: {:?}",
+        result.capabilities
+    );
+
+    let bootstrap = within("state.bootstrap", conn.call("state.bootstrap", json!({})))
+        .await
+        .expect("the bootstrap answers");
+    assert!(
+        !bootstrap["capabilities"]
+            .as_array()
+            .expect("capabilities is a list")
+            .iter()
+            .any(|c| c == "conversation.patch.complete"),
+        "the connection agreed on conversation.patch.complete unasked: {bootstrap}"
+    );
+}
+
 /// A domain method before `initialize` is refused with `-32000`, and the
 /// connection stays usable for the handshake that should have come first.
 #[tokio::test]
