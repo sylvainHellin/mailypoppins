@@ -1792,6 +1792,152 @@ mod row_tests {
         assert!(!entry(false, false).member_own(), "a flat row is no member");
     }
 
+    /// The [`RowSpec`] of `email` while a selection is on, `email` in it or
+    /// not.
+    fn spec_in_selection(email: &EmailEntry, selected: bool) -> RowSpec {
+        crate::theme::init(crate::theme::DEFAULT_THEME_NAME);
+        let mut app = App::default_for_tests();
+        if selected {
+            app.selection
+                .insert(crate::app::EntryKey::Msg(email.msg.expect("a message")));
+        }
+        row_spec(&app, email, Place::Alone, true, now(), zone())
+    }
+
+    /// The `x` of the cell that holds `symbol` on the line, if any.
+    fn cell_of(buf: &Buffer, symbol: &str) -> Option<u16> {
+        (0..buf.area().width).find(|&x| buf[(x, 0)].symbol() == symbol)
+    }
+
+    /// The sender's first cell and the subject's on a 66-cell line: the
+    /// content starts one padding cell in, the sender two cells after it,
+    /// the subject at the 21st content cell.
+    const SENDER_X: u16 = 3;
+    const SUBJECT_X: u16 = 22;
+
+    /// An invitation without an attachment shows the invite glyph alone
+    /// before its date, no paperclip.
+    #[test]
+    fn an_invitation_without_an_attachment_shows_no_paperclip() {
+        let e = entry(true, false);
+        let glyphs: Vec<String> = state_glyphs(&e)
+            .iter()
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(glyphs, [glyphs::INVITE.rich]);
+        let buf = drawn(&spec(&e, Place::Alone), 66, false, RowCursor::Off);
+        assert_eq!(cells(&buf, 54, 56), format!("{} ", glyphs::INVITE.rich));
+        assert_eq!(cell_of(&buf, glyphs::ATTACHMENT.rich), None);
+    }
+
+    /// Only the cursor fills its row: a toggle-selected row the cursor has
+    /// left keeps no ground, read or unread, so no two rows look focused.
+    #[test]
+    fn only_the_cursor_row_gets_a_background() {
+        let theme = theme::active();
+        for read in [false, true] {
+            let mut e = entry(false, false);
+            e.read = read;
+            let row = spec_in_selection(&e, true);
+            let off = drawn(&row, 66, false, RowCursor::Off);
+            assert!(
+                (0..66).all(|x| off[(x, 0)].bg == Color::Reset),
+                "read {read}: {:?}",
+                (0..66).map(|x| off[(x, 0)].bg).collect::<Vec<_>>()
+            );
+            let on = drawn(&row, 66, false, RowCursor::Focused);
+            assert!(
+                (0..66).all(|x| on[(x, 0)].bg == theme.surface),
+                "read {read}"
+            );
+        }
+    }
+
+    /// A selected row takes the `selection` foreground on its sender and its
+    /// subject; a selected unread sender stays bold, a selected read one
+    /// does not turn bold.
+    #[test]
+    fn selected_rows_keep_the_selection_foreground_and_unread_bold() {
+        let theme = theme::active();
+        for read in [false, true] {
+            let mut e = entry(false, false);
+            e.read = read;
+            e.from = "Ada".into();
+            let buf = drawn(&spec_in_selection(&e, true), 66, false, RowCursor::Off);
+            assert_eq!(buf[(SENDER_X, 0)].symbol(), "A");
+            assert_eq!(buf[(SENDER_X, 0)].fg, theme.selection, "read {read}");
+            assert_eq!(buf[(SUBJECT_X, 0)].symbol(), "S");
+            assert_eq!(buf[(SUBJECT_X, 0)].fg, theme.selection, "read {read}");
+            assert_eq!(
+                buf[(SENDER_X, 0)].modifier.contains(Modifier::BOLD),
+                !read,
+                "read {read}"
+            );
+            assert!(!buf[(SUBJECT_X, 0)].modifier.contains(Modifier::BOLD));
+        }
+        let unselected = drawn(
+            &spec_in_selection(&entry(false, false), false),
+            66,
+            false,
+            RowCursor::Off,
+        );
+        assert_ne!(unselected[(SENDER_X, 0)].fg, theme.selection);
+        assert_ne!(unselected[(SUBJECT_X, 0)].fg, theme.selection);
+    }
+
+    /// Off the selection, a read row keeps its sender in `text` and not
+    /// bold, its subject in `text_muted` and its date faint; an unread row
+    /// its sender in bold `text`.
+    #[test]
+    fn unselected_rows_keep_their_read_state_styling() {
+        let theme = theme::active();
+        let mut e = entry(false, false);
+        e.from = "Ada".into();
+        e.date_sort = "2026-12-03T10:00:00".into();
+        let unread = drawn(&spec(&e, Place::Alone), 66, false, RowCursor::Off);
+        assert_eq!(unread[(SENDER_X, 0)].symbol(), "A");
+        assert_eq!(unread[(SENDER_X, 0)].fg, theme.text);
+        assert!(unread[(SENDER_X, 0)].modifier.contains(Modifier::BOLD));
+
+        e.read = true;
+        let read = drawn(&spec(&e, Place::Alone), 66, false, RowCursor::Off);
+        assert_eq!(read[(SENDER_X, 0)].symbol(), "A");
+        assert_eq!(read[(SENDER_X, 0)].fg, theme.text);
+        assert!(!read[(SENDER_X, 0)].modifier.contains(Modifier::BOLD));
+        assert_eq!(read[(SUBJECT_X, 0)].symbol(), "S");
+        assert_eq!(read[(SUBJECT_X, 0)].fg, theme.text_muted);
+        assert!(!read[(SUBJECT_X, 0)].modifier.contains(Modifier::BOLD));
+        assert_eq!(cells(&read, 56, 65), "    3 Dec");
+        assert!(
+            (60..65).all(|x| read[(x, 0)].fg == theme.text_faint),
+            "the read date"
+        );
+    }
+
+    /// The answered and forwarded marks and the note glyph stand in the
+    /// list in `text_muted`, the note's own colour kept for the reader.
+    #[test]
+    fn the_answered_forwarded_and_note_glyphs_are_muted_in_the_list() {
+        use mp_protocol::note::NoteState;
+        let theme = theme::active();
+        for note in [NoteState::Open, NoteState::HandedOff, NoteState::Done] {
+            let mut e = entry(false, false);
+            e.read = true;
+            e.answered = true;
+            e.forwarded = true;
+            e.note = Some(note);
+            let buf = drawn(&spec(&e, Place::Alone), 66, false, RowCursor::Off);
+            for glyph in [
+                glyphs::ANSWERED.rich,
+                glyphs::FORWARDED.rich,
+                note_glyph(note).0,
+            ] {
+                let x = cell_of(&buf, glyph).unwrap_or_else(|| panic!("{glyph} on the row"));
+                assert_eq!(buf[(x, 0)].fg, theme.text_muted, "{glyph} with {note:?}");
+            }
+        }
+    }
+
     /// The note glyph names its state, each in its own colour where the
     /// reader shows it (PERSO-315).
     #[test]

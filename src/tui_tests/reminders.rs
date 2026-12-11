@@ -187,6 +187,52 @@ fn the_calendar_hint_bar_fits_129_columns_with_a_reminder() {
     assert!(!waiting.contains("a/d/w"), "{waiting}");
 }
 
+/// The Calendar view's status line on a 110-column terminal with and without
+/// a reminder: the mode pill, the `3 to answer` pill and the reminder badge
+/// all stay, and the hints that no longer fit beside them, `c Calendars` and
+/// `n New`, leave whole, never cut mid-word, the key to the other views kept
+/// last.
+#[test]
+fn the_calendar_hint_bar_drops_whole_hints_at_110_columns_with_a_reminder() {
+    let bar = |waiting: Vec<Value>| {
+        let (mut app, _) = app_with(waiting);
+        let rows = text_rows(&render_buffer(&mut app, 110, 30));
+        rows.lines()
+            .find(|row| row.contains(" CALENDAR "))
+            .unwrap_or_else(|| panic!("no hint bar in\n{rows}"))
+            .to_string()
+    };
+    let idle = bar(Vec::new());
+    let waiting = bar(vec![reminder(
+        "ev-loc",
+        "LOC Day",
+        "2026-08-05T22:00:00Z",
+        true,
+        None,
+    )]);
+    for row in [&idle, &waiting] {
+        assert!(row.find("CALENDAR") < row.find("3 to answer"), "{row}");
+        assert!(!row.contains('\u{2026}'), "{row}");
+        assert!(!row.contains("c Calendars"), "{row}");
+        assert!(!row.contains("n New"), "{row}");
+    }
+    assert!(!idle.contains('\u{25f7}'), "{idle}");
+    assert_eq!(
+        hints_after_badge(&idle, "3 to answer"),
+        Some("j/k Events  h/l Day/week  a/d/w Layout  Enter Card  V Respond  Space Views"),
+        "{idle}"
+    );
+    assert!(
+        waiting.find("3 to answer") < waiting.find("\u{25f7} 1 (R)"),
+        "{waiting}"
+    );
+    assert_eq!(
+        hints_after_badge(&waiting, "\u{25f7} 1 (R)"),
+        Some("j/k Events  h/l Day/week  Enter Card  V Respond  Space Views"),
+        "{waiting}"
+    );
+}
+
 /// `s` snoozes the reminder under the cursor for five minutes, `d`
 /// dismisses the next, each through the daemon and the list read again, and
 /// the overlay closes once nothing waits; `Enter` opens the event.
