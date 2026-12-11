@@ -5242,11 +5242,21 @@ Only the text of {id}.\r\n"
             account: &str,
             row_id: i64,
         ) -> (Result<String, super::super::RpcError>, usize) {
+            html_under(accounts, account, row_id, false)
+        }
+
+        /// [`html_of`] under `[reader] remote_images = remote_images`.
+        fn html_under(
+            accounts: &[AccountConfig],
+            account: &str,
+            row_id: i64,
+            remote_images: bool,
+        ) -> (Result<String, super::super::RpcError>, usize) {
             let before = reads::on_this_thread();
             let answer = super::super::html(
                 &json!({"account": account, "row_id": row_id}),
                 accounts,
-                false,
+                remote_images,
             )
             .map(|answer| answer["html"].as_str().expect("the markup").to_string());
             (answer, reads::on_this_thread() - before)
@@ -5507,6 +5517,31 @@ Content-Disposition: inline; filename=\"logo.png\"\r\n\
             let renamed = renamed.expect("the rendition");
             assert!(renamed.contains("The logo of inline-repeat."), "{renamed}");
             assert!(!renamed.contains("data:image/png"), "{renamed}");
+        }
+
+        /// A rendition served from the cache carries the policy of the request
+        /// that asked for it: asked with remote images off and then on, the
+        /// second request reads no blob, and only its CSP tag differs.
+        #[test]
+        fn a_kept_rendition_follows_the_remote_images_setting() {
+            let fx = stored_raw(&cid_raw("policy"));
+            let (strict, _) = html_under(&fx.accounts, "tum", fx.row_id, false);
+            let strict = strict.expect("the rendition");
+            let (permissive, read) = html_under(&fx.accounts, "tum", fx.row_id, true);
+            let permissive = permissive.expect("the rendition");
+            assert_eq!(read, 0, "the second request is served from the cache");
+            assert!(strict.contains("img-src data:;"), "{strict}");
+            assert!(permissive.contains("img-src data: https:;"), "{permissive}");
+            let after_policy = |html: &str| {
+                assert!(html.starts_with("<meta http-equiv=\"Content-Security-Policy\""));
+                html.split_once('>').expect("the policy tag").1.to_string()
+            };
+            assert_eq!(after_policy(&permissive), after_policy(&strict));
+            assert!(strict.contains("data:image/png"), "{strict}");
+
+            let (strict_again, read) = html_under(&fx.accounts, "tum", fx.row_id, false);
+            assert_eq!(read, 0, "the third request is served from the cache");
+            assert_eq!(strict_again.expect("the rendition"), strict);
         }
 
         /// A plain-text message asked for its HTML again is refused again,
