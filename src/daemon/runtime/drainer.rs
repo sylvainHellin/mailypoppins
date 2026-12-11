@@ -236,7 +236,7 @@ async fn publish(
 ) {
     commit_rollback(canonical, &account.name, outcome.failed_mutations);
     if outcome.failed_mutations > 0 {
-        crate::daemon::list_patch::enqueue_rolled_back(canonical, &account.name);
+        crate::daemon::list_patch::enqueue_rolled_back(canonical, &account.name, None);
     }
     super::publish::publish_changed_counts(canonical, account).await;
 }

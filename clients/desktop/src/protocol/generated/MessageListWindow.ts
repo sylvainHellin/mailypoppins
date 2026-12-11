@@ -66,4 +66,11 @@ selector_prefix: string,
 /**
  * How many messages the mailbox holds.
  */
-total: number, };
+total: number,
+/**
+ * Whether a change of the account may be in the rows while its
+ * `list.patch` is still to come above `as_of`: the client then reads the
+ * window again at the first `list.patch` of the mailbox above `as_of`
+ * instead of applying it. Sent only when `true`.
+ */
+unsettled?: boolean, };

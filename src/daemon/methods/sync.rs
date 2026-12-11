@@ -503,6 +503,9 @@ pub async fn first_sync(
     }
     log::info!("[daemon] {account} has no local store yet; running its first sync");
     let observations = ObservationSink::default();
+    // Counted from before the pass commits a row until its patches are
+    // published (D3g).
+    let change = super::super::list_patch::begin(&canonical, &request.account.name);
     let result = async {
         let targets =
             resolve_targets(&request.account, None).map_err(|e| anyhow::anyhow!(e.message))?;
@@ -517,6 +520,7 @@ pub async fn first_sync(
         &canonical,
         &request.account.name,
         observations.take_listed(),
+        change,
     );
     // The pass has released the engine lock, so from here a swap may start
     // the runtime itself; whichever of the two gets there first wins, and
@@ -759,6 +763,9 @@ async fn run_pass_to_end(
 
     let failed_mutations = Arc::new(AtomicU64::new(0));
     let observations = ObservationSink::default();
+    // Counted from before the pass commits a row until its patches are
+    // published (D3g).
+    let change = super::super::list_patch::begin(&canonical, &request.account.name);
     let head = || drain(&request, &handle, &failed_mutations, false);
     let tail = || drain(&request, &handle, &failed_mutations, true);
     let (_status, result) = run_tick_with_drains(
@@ -783,9 +790,10 @@ async fn run_pass_to_end(
         &canonical,
         &request.account.name,
         observations.take_listed(),
+        change,
     );
     if failed_mutations.load(Ordering::SeqCst) > 0 {
-        super::super::list_patch::enqueue_rolled_back(&canonical, &request.account.name);
+        super::super::list_patch::enqueue_rolled_back(&canonical, &request.account.name, None);
     }
     if handle.token.is_cancelled() {
         return publish_cancelled(&request, &canonical).await;

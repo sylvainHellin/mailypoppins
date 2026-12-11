@@ -462,6 +462,9 @@ fn land_restored(
     canonical: &Arc<CanonicalState>,
 ) -> Result<Restored, RpcError> {
     let blobs = BlobStore::for_account(account);
+    // Counted from before the ingest commits until its patch is published
+    // (D3g).
+    let change = crate::daemon::list_patch::begin(canonical, account);
     let outcome = crate::ingest::ingest_message_threaded(
         store,
         &blobs,
@@ -498,6 +501,7 @@ fn land_restored(
             mailbox,
             &outcome,
         ),
+        change,
     );
     // Restored beside a twin, the copy is named with its UID (PERSO-340). The
     // row is back either way, so a failed probe names it by the bare selector
@@ -689,6 +693,9 @@ fn ingest(
 ) -> anyhow::Result<(i64, String, Option<Change>)> {
     let store = Store::open(crate::config::store_path(account))?;
     let blobs = BlobStore::for_account(account);
+    // Counted from before the ingest commits until its patch is published
+    // (D3g).
+    let unpublished = crate::daemon::list_patch::begin(canonical, account);
     let (outcome, selector, change) =
         ingest_into(&store, &blobs, account, mailbox, uid, email, raw, threading)?;
     crate::daemon::list_patch::enqueue_batch(
@@ -699,6 +706,7 @@ fn ingest(
             mailbox,
             &outcome,
         ),
+        unpublished,
     );
     Ok((outcome.row_id, selector, change))
 }

@@ -53,7 +53,7 @@ use super::super::config::ConfigStore;
 use super::super::dispatch::{
     CancelToken, ClientCtx, Dispatcher, DomainError, Method, MethodKind, MethodSpec, Outcome,
 };
-use super::super::list_patch::list_row;
+use super::super::list_patch::{self, list_row};
 use super::super::notes::NoteMarks;
 use super::super::state::CanonicalState;
 use super::{internal, invalid_params, only_params, string_param};
@@ -267,9 +267,8 @@ impl Method for MessageListWindowMethod {
             let result = async {
                 let accounts = self.config.accounts();
                 let read = WindowRead::resolve(&params, &accounts)?;
-                // Read before the rows: an event at or below it is in them.
-                let as_of = self.canonical.revision().get();
-                tokio::task::spawn_blocking(move || read.run(as_of))
+                let (mark, as_of) = marked(&self.canonical, &read.name);
+                tokio::task::spawn_blocking(move || read.run(as_of, &mark))
                     .await
                     .map_err(|e| internal(format!("the window worker did not finish: {e}")))?
             }
@@ -277,6 +276,18 @@ impl Method for MessageListWindowMethod {
             result.map(Outcome::query).map_err(DomainError::from)
         })
     }
+}
+
+/// The mark and the `as_of` of a window read of `account`, before its rows.
+///
+/// `as_of` is read before the rows, so an event at or below it is in them.
+/// The mark is taken before `as_of` and asked after the rows (D3g): a change
+/// the rows hold whose patch is published after the mark is then either
+/// above `as_of` and counted unsettled, or at or below it and dropped.
+fn marked(canonical: &CanonicalState, account: &str) -> (list_patch::Mark, u64) {
+    let mark = list_patch::Mark::before(canonical, account);
+    let as_of = canonical.revision().get();
+    (mark, as_of)
 }
 
 /// An anchor as the request spelled it, before its cursor is checked against
@@ -351,8 +362,9 @@ impl WindowRead {
         })
     }
 
-    /// Read the window and build the answer.
-    fn run(self, as_of: u64) -> Result<Value, RpcError> {
+    /// Read the window and build the answer, `unsettled` as `mark` says once
+    /// the last row is read.
+    fn run(self, as_of: u64, mark: &list_patch::Mark) -> Result<Value, RpcError> {
         let WindowRead {
             name,
             mailbox,
@@ -397,6 +409,7 @@ impl WindowRead {
         // after the window's snapshot, as a limited `message.list` reads them.
         let twins = read::twins_of(&store, &name, window.rows.iter().map(|(row, _)| row))
             .map_err(windowing)?;
+        let unsettled = mark.unsettled();
 
         let rows = window
             .rows
@@ -404,6 +417,7 @@ impl WindowRead {
             .map(|dated| list_row(&name, dated, &twins, &marks))
             .collect();
         let mut answer = answer(&name, &mailbox, &window, rows, as_of);
+        answer.unsettled = unsettled;
         if filter.is_some() {
             answer.filtered_total = Some(window.total as u64);
             answer.total = mailbox_total as u64;
@@ -435,6 +449,7 @@ fn answer(
         rows,
         selector_prefix: Selector::mailbox_prefix(name, mailbox),
         total: window.total as u64,
+        unsettled: false,
     }
 }
 

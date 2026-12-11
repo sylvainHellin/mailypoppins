@@ -33,9 +33,19 @@
 //!
 //! Past [`LIST_PATCH_MAX_OPS`] rows the patch is one `reset` and no row is
 //! read; past [`LIST_PATCH_MAX_BYTES`] of serialised ops it is one `reset` too.
+//!
+//! A window read between a change's commit and the publish of its patch
+//! already holds the change, and the patch still comes above the window's
+//! `as_of` (D3g). Each write path therefore takes an [`Unpublished`] with
+//! [`begin`] before it commits and hands it over with its jobs; the
+//! publisher drops it once the patches are out. A window read takes a
+//! [`Mark`] before its `as_of` and asks it after its store read whether a
+//! change of the account was begun and not yet published meanwhile, which
+//! the answer reports as `unsettled`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, Weak};
 
 use anyhow::Result;
@@ -175,6 +185,69 @@ pub struct Job {
 #[derive(Default)]
 pub struct Publishers {
     workers: Mutex<HashMap<String, Worker>>,
+    /// Each account's count of changes begun and of changes published.
+    changes: Mutex<HashMap<String, Arc<Changes>>>,
+}
+
+/// How many changes of one account were begun ([`begin`]) and how many of
+/// them are done: published, or dropped with nothing to publish. Both only
+/// grow, and `done` never passes `begun`.
+#[derive(Default)]
+struct Changes {
+    begun: AtomicU64,
+    done: AtomicU64,
+}
+
+/// One change of an account from before its commit until its patches are
+/// published: counted begun by [`begin`] and done when dropped, which the
+/// publisher does after publishing the jobs it came with, and a write path
+/// that hands nothing over does when it returns.
+#[must_use = "an Unpublished travels with the jobs of its change"]
+pub struct Unpublished(Arc<Changes>);
+
+impl Drop for Unpublished {
+    fn drop(&mut self) {
+        self.0.done.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl std::fmt::Debug for Unpublished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Unpublished")
+    }
+}
+
+/// Count a change of `account` begun, before the write path commits it.
+pub fn begin(canonical: &CanonicalState, account: &str) -> Unpublished {
+    let changes = canonical.list_patches().changes_of(account);
+    changes.begun.fetch_add(1, Ordering::SeqCst);
+    Unpublished(changes)
+}
+
+/// What a window read of one account needs to say whether it may hold a
+/// change whose patch is still to come: the count of changes done, taken
+/// before the read's `as_of`.
+pub struct Mark {
+    changes: Arc<Changes>,
+    done: u64,
+}
+
+impl Mark {
+    /// Take the mark of `account`, before the read's `as_of`.
+    pub fn before(canonical: &CanonicalState, account: &str) -> Mark {
+        let changes = canonical.list_patches().changes_of(account);
+        let done = changes.done.load(Ordering::SeqCst);
+        Mark { changes, done }
+    }
+
+    /// Whether a change was begun and not published between the mark and
+    /// now, asked after the read's last store read: a change the read holds
+    /// whose patch comes above its `as_of` is always one. A change begun
+    /// before the mark and published after it counts too, which costs the
+    /// client one read more and is never wrong.
+    pub fn unsettled(&self) -> bool {
+        self.changes.begun.load(Ordering::SeqCst) > self.done
+    }
 }
 
 /// One account's publisher: its job queue and the gate a test holds it at.
@@ -184,8 +257,9 @@ struct Worker {
 }
 
 enum Task {
-    /// Jobs read in one snapshot and published as one patch per mailbox.
-    Jobs(Vec<Job>),
+    /// Jobs read in one snapshot and published as one patch per mailbox,
+    /// with the changes they publish, dropped once the patches are out.
+    Jobs(Vec<Job>, Option<Unpublished>),
     /// Answered once every task queued before it is done.
     #[cfg(test)]
     Flush(mpsc::Sender<()>),
@@ -217,6 +291,15 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Publishers {
+    /// The counts of `account`'s changes, made at the first ask.
+    fn changes_of(&self, account: &str) -> Arc<Changes> {
+        let mut changes = lock(&self.changes);
+        match changes.get(account) {
+            Some(counts) => Arc::clone(counts),
+            None => Arc::clone(changes.entry(account.to_string()).or_default()),
+        }
+    }
+
     /// Queue `task` on `account`'s publisher, starting it when it has none
     /// or the one it had is gone.
     fn send(&self, state: Weak<CanonicalState>, account: &str, task: Task) {
@@ -248,7 +331,7 @@ impl Publishers {
     /// Shut `account`'s publisher before its next task until the guard is
     /// dropped.
     #[cfg(test)]
-    fn hold(&self, account: &str) -> Hold {
+    pub(crate) fn hold(&self, account: &str) -> Hold {
         let mut workers = lock(&self.workers);
         let gate = match workers.get(account) {
             Some(worker) => Arc::clone(&worker.gate),
@@ -274,7 +357,7 @@ impl Publishers {
 
 /// A shut publisher, opened on drop.
 #[cfg(test)]
-struct Hold(Arc<Gate>);
+pub(crate) struct Hold(Arc<Gate>);
 
 #[cfg(test)]
 impl Drop for Hold {
@@ -285,36 +368,46 @@ impl Drop for Hold {
 }
 
 /// Hand `job` to its account's publisher, which reads and publishes its
-/// patches after every job handed over before it. Called once the change
-/// committed; never waits for the read.
-pub fn enqueue(canonical: &Arc<CanonicalState>, job: Job) {
-    enqueue_batch(canonical, vec![job]);
+/// patches after every job handed over before it, then drops `change`, the
+/// [`Unpublished`] its write path took before the commit. Called once the
+/// change committed; never waits for the read.
+pub fn enqueue(canonical: &Arc<CanonicalState>, job: Job, change: Unpublished) {
+    enqueue_batch(canonical, vec![job], change);
 }
 
 /// Hand `jobs`, the writes of one batch that committed together (a sync
 /// pass, a drain), to their account's publisher, which reads them in one
 /// snapshot and publishes one patch per mailbox for the whole batch, so a
-/// pass that lands many rows never publishes one event per row. Every job
-/// names the same account.
-pub fn enqueue_batch(canonical: &Arc<CanonicalState>, mut jobs: Vec<Job>) {
+/// pass that lands many rows never publishes one event per row, then drops
+/// `change`. Every job names the same account.
+pub fn enqueue_batch(canonical: &Arc<CanonicalState>, jobs: Vec<Job>, change: Unpublished) {
+    send_jobs(canonical, jobs, Some(change));
+}
+
+/// Queue `jobs` and `change` on their account's publisher; with no job left
+/// to publish, `change` is dropped here, done.
+fn send_jobs(canonical: &Arc<CanonicalState>, mut jobs: Vec<Job>, change: Option<Unpublished>) {
     jobs.retain(|job| !job.is_empty());
     let Some(account) = jobs.first().map(|job| job.account.clone()) else {
         return;
     };
-    canonical
-        .list_patches()
-        .send(Arc::downgrade(canonical), &account, Task::Jobs(jobs));
+    canonical.list_patches().send(
+        Arc::downgrade(canonical),
+        &account,
+        Task::Jobs(jobs, change),
+    );
 }
 
 /// Hand the listed changes a sync pass of `account` committed to the
 /// account's publisher, as one batch: its new rows as inserts, the rows it
 /// rewrote in place (the server's flags, a rebound UID) as updates, its
 /// prunes as removes, and a `reset` of each mailbox where it changed rows it
-/// does not name.
+/// does not name. `change` is the pass's, taken before it ran.
 pub fn enqueue_listed(
     canonical: &Arc<CanonicalState>,
     account: &str,
     changes: crate::sync::ListedChanges,
+    change: Unpublished,
 ) {
     if changes.is_empty() {
         return;
@@ -325,23 +418,31 @@ pub fn enqueue_listed(
         account,
         changes,
     );
-    enqueue_batch(canonical, jobs);
+    enqueue_batch(canonical, jobs, change);
 }
 
 /// Hand `account`'s publisher a `reset` of every mailbox of the account, once
 /// a drain or a settle rolled back ops the server refused: the undo restores
 /// rows the optimistic write had already patched away, in mailboxes the
-/// refusal does not report above the queue.
-pub fn enqueue_rolled_back(canonical: &Arc<CanonicalState>, account: &str) {
-    enqueue(
+/// refusal does not report above the queue. A drain's or a sync's rollback
+/// travels without an [`Unpublished`], since a client reads its windows again
+/// on a `reset` whatever they already held; a refused settle hands over its
+/// own op's `change`, which this reset publishes.
+pub fn enqueue_rolled_back(
+    canonical: &Arc<CanonicalState>,
+    account: &str,
+    change: Option<Unpublished>,
+) {
+    send_jobs(
         canonical,
-        Job {
+        vec![Job {
             store: crate::config::store_path(account),
             account: account.to_string(),
             kind: JobKind::ResetAll,
             rows: Vec::new(),
             notes: super::notes::path(),
-        },
+        }],
+        change,
     );
 }
 
@@ -490,7 +591,9 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
     while let Ok(task) = tasks.recv() {
         gate.wait_open();
         match task {
-            Task::Jobs(jobs) => {
+            // `_change` is dropped, done, at the end of this arm: after the
+            // patches are published, or once there is none to publish.
+            Task::Jobs(jobs, _change) => {
                 let Some(canonical) = state.upgrade() else {
                     return;
                 };
@@ -1072,8 +1175,8 @@ pub(crate) mod tests {
         // its job over first, A second.
         set_seen(true);
         set_seen(false);
-        enqueue(&state, job());
-        enqueue(&state, job());
+        enqueue(&state, job(), begin(&state, "a"));
+        enqueue(&state, job(), begin(&state, "a"));
         drop(held);
         flush(&state, "a");
         assert_eq!(seen_in_patches(&mut queue, id), vec![false, false]);
@@ -1081,7 +1184,7 @@ pub(crate) mod tests {
         // A writer that commits between two reads: the patch read after it
         // carries its state, never the one before.
         let held = state.list_patches().hold("a");
-        enqueue(&state, job());
+        enqueue(&state, job(), begin(&state, "a"));
         set_seen(true);
         drop(held);
         flush(&state, "a");
@@ -1164,8 +1267,8 @@ pub(crate) mod tests {
         let held = state.list_patches().hold("a");
         move_to("B");
         move_to("C");
-        enqueue(&state, job("B", "C"));
-        enqueue(&state, job("A", "B"));
+        enqueue(&state, job("B", "C"), begin(&state, "a"));
+        enqueue(&state, job("A", "B"), begin(&state, "a"));
         drop(held);
         flush(&state, "a");
         let client = BTreeMap::from([("A".to_string(), BTreeSet::from([id]))]);
@@ -1223,9 +1326,9 @@ pub(crate) mod tests {
 
         let held = state.list_patches().hold("a");
         move_to("B");
-        enqueue(&state, job("A", "B"));
+        enqueue(&state, job("A", "B"), begin(&state, "a"));
         move_to("A");
-        enqueue(&state, job("B", "A"));
+        enqueue(&state, job("B", "A"), begin(&state, "a"));
         drop(held);
         flush(&state, "a");
         let patches: Vec<ListPatch> = queue
@@ -1389,7 +1492,7 @@ pub(crate) mod tests {
         let conn = super::super::state::ConnectionId(1);
         let mut queue = state.subscribe(conn);
         state.bootstrap(conn);
-        enqueue_batch(&state, jobs);
+        enqueue_batch(&state, jobs, begin(&state, "a"));
         flush(&state, "a");
 
         let patches = patches_in(&mut queue);
@@ -1496,7 +1599,7 @@ pub(crate) mod tests {
         let conn = super::super::state::ConnectionId(1);
         let mut queue = state.subscribe(conn);
         state.bootstrap(conn);
-        enqueue_batch(&state, jobs);
+        enqueue_batch(&state, jobs, begin(&state, "a"));
         flush(&state, "a");
 
         let patches = patches_in(&mut queue);
@@ -1592,7 +1695,7 @@ pub(crate) mod tests {
         let conn = super::super::state::ConnectionId(1);
         let mut queue = state.subscribe(conn);
         state.bootstrap(conn);
-        enqueue_batch(&state, jobs);
+        enqueue_batch(&state, jobs, begin(&state, "a"));
         flush(&state, "a");
 
         let patches = patches_in(&mut queue);

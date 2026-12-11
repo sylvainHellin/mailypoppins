@@ -1329,6 +1329,10 @@ A cursor of another account or mailbox, one that does not decode, an empty one o
 `as_of` is the daemon's state revision, the one `state.event` carries, read before the rows: a change whose event is at or below it is in the rows.
 A change whose event is above it may be in them as well, since the store is read after the revision.
 A client holding a window therefore drops every event at or below `as_of` and applies every later one as a repeat-safe edit: an insert of a row it holds is an update, a removal of a row it lacks is nothing.
+`unsettled: true` says a change of the account may be in the rows while its `list.patch` still comes above `as_of`: the change was committed before the rows were read and not yet published when they were.
+Applying that patch would shift `position` and `filtered_total` a second time for a row above the window, so after an `unsettled` answer the client reads the window again at the first `list.patch` of that mailbox above `as_of`, instead of applying it, and follows the new answer's rule.
+The answer omits `unsettled` when it is `false`, and the client then applies every later patch as above.
+An older daemon never sends it.
 Without `filter` the answer has no `filtered_total`, and `total` is the count of the rows the cursors walk.
 
 Every number of the answer is an integer a double holds exactly (at most `2^53` in magnitude), so a JavaScript client reads it and sends it back unchanged: `id` is a store rowid, `total`, `position` and `anchor_index` are counts, `as_of` a revision counter, and `ord` is bounded as below.
@@ -1386,6 +1390,7 @@ message.window_ids {account, mailbox, filter?} -> {account, mailbox, total, ids,
 It is a *query*, `durable` and `since: 1`.
 `account`, `mailbox` and `filter` are taken and refused as `message.list_window` takes them; without `filter` the ids are every message of the mailbox.
 `total` is the mailbox's count, `ids` the kept rows' `ListRow.id`s, and `as_of` the revision read before the ids, as a window's.
+The answer has no `unsettled`: a client keeping the ids applies a later patch as set edits (an insert adds the id when the row passes its filter, a remove drops it), which are repeat-safe, and takes `total` from the patch, which carries the mailbox's count after the change; nothing in it is shifted.
 The answer is `mp_protocol::listing::MessageWindowIds` and the request `MessageWindowIdsParams`; the fixtures `message.window_ids.{request,response}.json` hold both.
 The ids are one frame: at about 8 bytes an id, a mailbox past about two million messages breaches the 16 MiB response cap and is `frame_too_large` (`-32004`).
 
@@ -1876,14 +1881,14 @@ Mailbox and outbox counts travel this way, as `{"query": "counts"}` over `mailbo
 A mailbox's listing travels as `{"query": "list"}` over `mailbox:<account>/<slug>`: `message.move`, `message.archive`, `sender.block` and the blocked-senders runner publish it for the mailbox their rows went into, since a client cannot add a row it was never sent (PERSO-286).
 
 `state.remove` says that a resource is gone, with a payload of `{resource}`.
-A row that left its mailbox through `message.move`, `message.archive`, `message.delete`, `sender.block` or the blocked-senders runner travels as `state.remove` of `message:<account>/<mailbox>/<uid>`, named by the mailbox and the uid it had there, so every client drops it from a held listing and from its search hits whichever client or daemon task moved it (PERSO-286); a settled op the server refused announces nothing, since its rollback put the row back.
+A row that left its mailbox through `message.move`, `message.archive`, `message.delete`, `sender.block` or the blocked-senders runner travels as `state.remove` of `message:<account>/<mailbox>/<uid>`, named by the mailbox and the uid it had there, so every client drops it from a held listing and from its search hits whichever client or daemon task moved it (PERSO-286); a settled op the server refused announces no `state.remove`, since its rollback put the row back (its `list.patch` is a `reset`, below).
 A removal is a fact about a moment and is never merged with anything, in either direction, including another removal of the same resource.
 
 `list.patch` says which rows of one mailbox a user action, a sync or the blocked-senders runner changed, with a payload of `{account, mailbox, total, ops}` (`mp_protocol::listing::ListPatch`), for a client holding windows of `message.list_window`.
 It describes the flat rows of a mailbox only; a window of conversations, and a per-conversation summary, are not patched by it.
 `mailbox` is the mailbox's store key, as a window answer echoes it.
 `total` is required, and is how many messages the whole mailbox holds after the change, the `total` of an unfiltered window answer.
-This build serves no filtered window, and a client that holds a filtered view of the rows or a `message.search` result keeps its own count: the patch's `total` is not the size of either.
+A client holding a filtered window, or a `message.search` result, keeps its own count of the rows it lists: the patch's `total` is not that size; a filtered window's `filtered_total` moves by the inserts and removes of rows the filter keeps.
 A row in a patch carries its `key` as a window row does, and the client joins it with the `selector_prefix` of its own window answer of that mailbox; a move, a delete or a block that adds or removes a copy of the same message in a mailbox sends an `update` of the other copy, whose `key` changed with it.
 `ops` is a list applied in order, each an object tagged by `op` (`ListPatchOp`):
 
@@ -1898,12 +1903,13 @@ The daemon publishes it after the store committed the change and after the actio
 One publisher per account takes the actions one after the other and reads each row when it publishes the patch, so the rows of a later patch never hold an older state than an earlier patch's.
 A client that ignores the kind hears exactly what it heard before: `message.set_read` and `message.set_flag` publish an `update` in the row's mailbox, `message.delete` a `remove`, `message.move` and `message.archive` a `remove` patch for the source mailbox then an `insert` patch for the destination, and `sender.block` the same pair per account for the Inbox rows it moved to Junk; an undo is the inverse call and publishes as one.
 A row that a later call moved on before the patch was read is still removed from the mailbox the first call took it out of, and inserted only where it is now.
-A call that is refused, before the commit or by the server on a settle, publishes no patch, since the row is where it was, and neither does a flag write that leaves the row's flags as they were.
+A call refused before the commit publishes no patch, since the row is where it was, and neither does a flag write that leaves the row's flags as they were.
+A settle the server refused publishes a `reset` of the row's mailbox and of a move's destination: a window read while the server held the op holds the row where the undo no longer has it.
 A refused settle that also undid later ops on the message, and a drain or a sync pass that rolled back ops the server refused, publish a `reset` of every mailbox with a total, since the undo puts back rows that earlier patches moved and the queue does not report which.
 A sync pass publishes what it committed as one batch, one patch per mailbox: an `insert` of each row it ingested, an `update` of each row it rewrote in place (the server's flags, a rebound UID, the attachment flag or the addresses its repair of an older build's rows stored again from the raw message), a `remove` of each row it pruned, with the `ord` the row had, and a `reset` of a mailbox where a UIDVALIDITY reset unbound rows or where the pass named more than 200 rows, whose rows are then not read.
 `message.fetch` and the restore of a delete the server refused publish an `insert` of the row they landed, or an `update` when the ingest rewrote a row the store held, and the blocked-senders runner publishes its moves into Junk as `sender.block` does.
 Still without a patch: the copy a send files in Sent and the answered or forwarded flag it sets on the message it answers, the attachment flag a Graph pass repairs from the server's attachments, the rows a folder rename moves to the new name's mailbox or drops, and the stored row an ingest unbinds from a UID another copy of its message now holds, whose `key` changes when a twin shares its mailbox; they travel only as `state.invalidate`, so a client holding windows still reads them again on a `state.invalidate` of the mailbox's listing, and the daemon advertises no capability that would let it skip that read.
-A window client applies a patch whose `revision` is above its window's `as_of` and drops one at or below it, as for every event ([The windowed listing](#the-windowed-listing)).
+A window client applies a patch whose `revision` is above its window's `as_of` and drops one at or below it, as for every event, except the first patch above an `unsettled` window's `as_of`, at which it reads the window again ([The windowed listing](#the-windowed-listing)).
 It is a domain event: an overflow discards it and the re-bootstrap the client is asked for reads its windows again. Two patches are never merged, since each is an edit applied in order.
 A client with no window ignores the kind, and so does a client that cannot skip the read it would replace.
 The TUI and the desktop app ask at the handshake for the optional capability `list.patch.complete`, which a daemon names only once every change of a flat list publishes a `list.patch`; no daemon names it yet, so both still read the list again on every `state.invalidate` of it.

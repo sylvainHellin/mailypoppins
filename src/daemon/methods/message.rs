@@ -2353,6 +2353,9 @@ async fn mutate_with<E: OpExecutor>(
     // propagates the error verbatim; a delete has nothing to roll back (the row
     // is gone and the server still holds the message), so the next sync
     // refetches the UID.
+    // Counted from before the commit until its patch is published, so a
+    // window read in between says it may hold this change (D3g).
+    let change = super::super::list_patch::begin(canonical, &name);
     let (queued, result) = match kind {
         Kind::Archive | Kind::Move => {
             let destination = destination
@@ -2489,7 +2492,11 @@ async fn mutate_with<E: OpExecutor>(
             )
             .await;
         }
-        settled.map_err(|e| refused(canonical, &name, &e))?;
+        if let Err(e) = settled {
+            let mut mailboxes = vec![row.mailbox.clone()];
+            mailboxes.extend(destination.clone());
+            return Err(refused(canonical, &name, &store, mailboxes, change, &e));
+        }
     }
     // Announced once the row is where the call leaves it: after the commit
     // for a queued op, after the server took a settled one, and never for a
@@ -2542,6 +2549,7 @@ async fn mutate_with<E: OpExecutor>(
             rows,
             notes: super::super::notes::path(),
         },
+        change,
     );
     Ok((result, resource))
 }
@@ -2574,9 +2582,17 @@ fn bool_param(params: &Value, name: &str) -> Result<bool, RpcError> {
 /// (PERSO-243). The error names them for the caller, and they are announced
 /// to every client as `mutations.rolled_back`, as the drain announces the ops
 /// it parks, so the TUI and the desktop warn and reload the rows they undid.
+///
+/// The refused op's own commit was undone too, and a window read between
+/// that commit and the undo holds the row where the call had put it, which
+/// no patch names: the op's `mailboxes` get a `reset`, which also publishes
+/// its `change` (D3g).
 fn refused(
     canonical: &Arc<super::super::state::CanonicalState>,
     account: &str,
+    store: &Store,
+    mailboxes: Vec<String>,
+    change: super::super::list_patch::Unpublished,
     error: &anyhow::Error,
 ) -> RpcError {
     let undone = pending_ops::LaterOpsUndone::count_in(error);
@@ -2589,7 +2605,19 @@ fn refused(
         ));
         // Their calls patched the rows they changed; the undo put the rows
         // back where no caller names them.
-        super::super::list_patch::enqueue_rolled_back(canonical, account);
+        super::super::list_patch::enqueue_rolled_back(canonical, account, Some(change));
+    } else {
+        super::super::list_patch::enqueue(
+            canonical,
+            super::super::list_patch::Job {
+                store: store.path().to_path_buf(),
+                account: account.to_string(),
+                kind: super::super::list_patch::JobKind::Reset { mailboxes },
+                rows: Vec::new(),
+                notes: super::super::notes::path(),
+            },
+            change,
+        );
     }
     internal(format!("{error:#}"))
 }
@@ -4874,7 +4902,8 @@ mod tests {
         /// the archive listing's invalidate once the server took it, then the
         /// `list.patch` pair that moves the row (D3b) and the
         /// `conversation.patch` pair that moves its conversation, and a refused one,
-        /// whose rollback put the row back, announces nothing (PERSO-286).
+        /// whose rollback put the row back, announces no row (PERSO-286), only
+        /// the `reset` of both mailboxes (D3g).
         #[tokio::test]
         async fn a_settled_move_announces_the_row_only_once_it_landed() {
             use crate::daemon::state::events::Event;
@@ -4892,7 +4921,37 @@ mod tests {
                 .call(Kind::Archive, by_row(daemon.id), |_| Ok(refusing))
                 .await
                 .unwrap_err();
-            assert_eq!(events.drain_lifecycle(), []);
+            crate::daemon::list_patch::flush(&daemon.canonical, "alice");
+            let mut lists = Vec::new();
+            let mut threads = Vec::new();
+            for (_, event) in events.drain_lifecycle() {
+                match event {
+                    Event::Patch { payload } => lists.push(payload),
+                    Event::ConversationPatch { payload } => threads.push(payload),
+                    other => panic!("a refused settle announces no row: {other:?}"),
+                }
+            }
+            // Only the `reset` of both mailboxes a window read during the
+            // round trip needs, since it held the row in Archive (D3g).
+            assert_eq!(
+                lists,
+                [
+                    json!({"account": "alice", "mailbox": "inbox", "total": 1,
+                           "ops": [{"op": "reset"}]}),
+                    json!({"account": "alice", "mailbox": "archive", "total": 0,
+                           "ops": [{"op": "reset"}]}),
+                ]
+            );
+            let mut reset: Vec<&Value> = threads
+                .iter()
+                .filter(|patch| patch["ops"] == json!([{"op": "reset"}]))
+                .map(|patch| &patch["mailbox"])
+                .collect();
+            reset.sort_by_key(|mailbox| mailbox.to_string());
+            assert_eq!(
+                (threads.len(), reset),
+                (2, vec![&json!("archive"), &json!("inbox")])
+            );
 
             let server = FakeServer::new("caller", &log, &daemon.fx.store);
             daemon

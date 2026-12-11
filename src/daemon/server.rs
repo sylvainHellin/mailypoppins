@@ -574,17 +574,20 @@ pub async fn tick_and_commit_until(
     cancel: &CancelToken,
 ) -> Option<TickOutcome> {
     let runtime = runtimes.get(account)?;
+    // Counted from before the tick commits a row until its patches are
+    // published (D3g).
+    let change = super::list_patch::begin(canonical, account);
     let mut outcome = runtime
         .tick_until(kind, limit, Some(stop), Some(cancel))
         .await;
     if !cancel.is_cancelled() {
-        commit_outcome(canonical, account, &mut outcome).await;
+        commit_outcome(canonical, account, &mut outcome, change).await;
     } else {
         // The index and the calendar cache were written whether or not the
         // sync is reported.
         publish_contacts(canonical, account, &outcome);
         publish_calendar(canonical, account, &outcome);
-        publish_listed(canonical, account, &mut outcome);
+        publish_listed(canonical, account, &mut outcome, change);
     }
     Some(outcome)
 }
@@ -598,8 +601,9 @@ pub async fn commit_tick(
     canonical: &Arc<CanonicalState>,
     kind: TickKind,
 ) -> TickOutcome {
+    let change = super::list_patch::begin(canonical, runtime.account());
     let mut outcome = runtime.tick(kind).await;
-    commit_outcome(canonical, runtime.account(), &mut outcome).await;
+    commit_outcome(canonical, runtime.account(), &mut outcome, change).await;
     outcome
 }
 
@@ -619,8 +623,13 @@ pub async fn commit_tick(
 /// publishes none either: it carries the outcome of a tick whose runner
 /// publishes it, and two commits for one tick would be two facts where there
 /// was one. The listed rows of the pass are moved out of `outcome` into
-/// their `list.patch` batch.
-async fn commit_outcome(canonical: &Arc<CanonicalState>, account: &str, outcome: &mut TickOutcome) {
+/// their `list.patch` batch, with `change`, taken before the tick ran.
+async fn commit_outcome(
+    canonical: &Arc<CanonicalState>,
+    account: &str,
+    outcome: &mut TickOutcome,
+    change: super::list_patch::Unpublished,
+) {
     if let Some(sync) = outcome
         .sync
         .clone()
@@ -630,7 +639,7 @@ async fn commit_outcome(canonical: &Arc<CanonicalState>, account: &str, outcome:
     }
     publish_contacts(canonical, account, outcome);
     publish_calendar(canonical, account, outcome);
-    publish_listed(canonical, account, outcome);
+    publish_listed(canonical, account, outcome, change);
     // A blocked tick ran no drain; any other one, a joiner's included, is
     // compared against the state, which skips counts already published.
     if !outcome.blocked {
@@ -649,9 +658,20 @@ fn publish_calendar(canonical: &CanonicalState, account: &str, outcome: &TickOut
 /// The `list.patch` events of the listed rows a tick's pass changed, the
 /// runner's alone (a joiner carries none), whether or not the tick is
 /// reported: a stopped or failed pass committed them all the same. The rows
-/// are moved out of `outcome`, which keeps none.
-fn publish_listed(canonical: &Arc<CanonicalState>, account: &str, outcome: &mut TickOutcome) {
-    super::list_patch::enqueue_listed(canonical, account, std::mem::take(&mut outcome.listed));
+/// are moved out of `outcome`, which keeps none. A joiner's `change` is done
+/// here, with nothing to publish; the runner's caller holds its own.
+fn publish_listed(
+    canonical: &Arc<CanonicalState>,
+    account: &str,
+    outcome: &mut TickOutcome,
+    change: super::list_patch::Unpublished,
+) {
+    super::list_patch::enqueue_listed(
+        canonical,
+        account,
+        std::mem::take(&mut outcome.listed),
+        change,
+    );
     // The tick's drains rolled back ops the server refused: the runner's
     // alone, since a joiner's count is the same drains'.
     let rolled_back = outcome
@@ -659,7 +679,7 @@ fn publish_listed(canonical: &Arc<CanonicalState>, account: &str, outcome: &mut 
         .as_ref()
         .is_some_and(|sync| sync.failed_mutations > 0);
     if rolled_back && !outcome.joined {
-        super::list_patch::enqueue_rolled_back(canonical, account);
+        super::list_patch::enqueue_rolled_back(canonical, account, None);
     }
 }
 
@@ -1492,7 +1512,13 @@ mod tests {
             listed: crate::sync::ListedChanges::default(),
         };
 
-        runtime.block_on(commit_outcome(&state.canonical, account, &mut outcome));
+        let change = crate::daemon::list_patch::begin(&state.canonical, account);
+        runtime.block_on(commit_outcome(
+            &state.canonical,
+            account,
+            &mut outcome,
+            change,
+        ));
 
         assert_eq!(state.canonical.outbox_counts(account), Some((0, 1)));
     }
@@ -1553,7 +1579,13 @@ mod tests {
             listed,
         };
         let mut commit = |mut outcome: TickOutcome| -> Vec<(String, u64, Vec<ListPatchOp>)> {
-            runtime.block_on(commit_outcome(&state.canonical, account, &mut outcome));
+            let change = crate::daemon::list_patch::begin(&state.canonical, account);
+            runtime.block_on(commit_outcome(
+                &state.canonical,
+                account,
+                &mut outcome,
+                change,
+            ));
             assert!(outcome.listed.is_empty(), "the outcome keeps no listed row");
             super::super::list_patch::flush(&state.canonical, account);
             queue

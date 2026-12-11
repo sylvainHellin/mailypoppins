@@ -207,6 +207,9 @@ impl SenderMethod {
                 let Some(store) = store.filter(|_| move_existing) else {
                     continue;
                 };
+                // Counted from before the move commits until its patch is
+                // published (D3g); dropped here when nothing moved.
+                let change = super::super::list_patch::begin(&canonical, &name);
                 match senders::move_existing(&store, account, std::slice::from_ref(&entry)) {
                     Ok(senders::Moved::Rows { mailbox, departed }) if !departed.is_empty() => {
                         // Read and published by the account's publisher
@@ -228,6 +231,7 @@ impl SenderMethod {
                             },
                             departed,
                             job,
+                            change,
                         ));
                     }
                     Ok(_) => {}
@@ -244,17 +248,18 @@ impl SenderMethod {
         })
         .await?;
 
-        for (row, departed, job) in &moved {
+        let mut rows = Vec::with_capacity(moved.len());
+        for (row, departed, job, change) in moved {
             if let Some(runtime) = self.runtimes.get(&row.account) {
                 runtime.request_drain();
             }
             super::super::runtime::publish::publish_departures(
                 &self.canonical,
                 &row.account,
-                departed,
+                &departed,
                 Some(&row.mailbox),
             );
-            super::super::list_patch::enqueue(&self.canonical, job.clone());
+            super::super::list_patch::enqueue(&self.canonical, job, change);
             let account = self
                 .config
                 .accounts()
@@ -265,8 +270,9 @@ impl SenderMethod {
                 super::super::runtime::publish::publish_changed_counts(&self.canonical, &account)
                     .await;
             }
+            rows.push(row);
         }
-        let moved: Vec<BlockMoved> = moved.into_iter().map(|(row, ..)| row).collect();
+        let moved: Vec<BlockMoved> = rows;
         let mut affected = vec![ResourceId::new(BLOCKLIST_RESOURCE)];
         affected.extend(
             moved

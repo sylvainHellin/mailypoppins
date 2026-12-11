@@ -519,6 +519,13 @@ pub struct MessageListWindow {
     /// How many messages the mailbox holds.
     #[serde(default)]
     pub total: u64,
+    /// Whether a change of the account may be in the rows while its
+    /// `list.patch` is still to come above `as_of`: the client then reads the
+    /// window again at the first `list.patch` of the mailbox above `as_of`
+    /// instead of applying it. Sent only when `true`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub unsettled: bool,
 }
 
 /// The ids of every message of one mailbox a filter keeps, in the listing's

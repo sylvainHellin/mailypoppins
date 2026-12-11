@@ -106,6 +106,9 @@ pub async fn scan_once(
 ) {
     let account = cfg.name.clone();
     let scan_cfg = cfg.clone();
+    // Counted from before the scan moves rows until their patch is published
+    // (D3g); dropped on the way out when nothing moved.
+    let change = crate::daemon::list_patch::begin(canonical, &account);
     let scanned = tokio::task::spawn_blocking(move || {
         let Some(store) = crate::store::open_store(&scan_cfg.name) else {
             return anyhow::Ok(senders::Scanned::default());
@@ -124,17 +127,19 @@ pub async fn scan_once(
     }
     runtime.request_drain();
     super::publish::publish_departures(canonical, &account, &outcome.moved, Some(&outcome.junk));
-    publish_moved(canonical, &account, &outcome.junk, &outcome.moved);
+    publish_moved(canonical, &account, &outcome.junk, &outcome.moved, change);
     super::publish::publish_changed_counts(canonical, cfg).await;
 }
 
 /// Hand the move of `departed` into `junk` to `account`'s `list.patch`
-/// publisher, after the old events, as `sender.block` does (D3e).
+/// publisher, after the old events, as `sender.block` does (D3e), with
+/// `change`, the move's, taken before it committed (D3g).
 fn publish_moved(
     canonical: &Arc<CanonicalState>,
     account: &str,
     junk: &str,
     departed: &[crate::store::write::MutatedRow],
+    change: crate::daemon::list_patch::Unpublished,
 ) {
     crate::daemon::list_patch::enqueue(
         canonical,
@@ -144,6 +149,7 @@ fn publish_moved(
             junk,
             departed,
         ),
+        change,
     );
 }
 
@@ -164,6 +170,7 @@ pub async fn move_owed(
     let account = cfg.name.clone();
     let move_cfg = cfg.clone();
     let configured: Vec<String> = configured.iter().map(|a| a.name.clone()).collect();
+    let change = crate::daemon::list_patch::begin(canonical, &account);
     let moved = tokio::task::spawn_blocking(move || {
         let list = senders::list_path();
         let configured: Vec<&str> = configured.iter().map(String::as_str).collect();
@@ -197,7 +204,7 @@ pub async fn move_owed(
         runtime.request_drain();
     }
     super::publish::publish_departures(canonical, &account, &departed, Some(&junk));
-    publish_moved(canonical, &account, &junk, &departed);
+    publish_moved(canonical, &account, &junk, &departed, change);
     super::publish::publish_changed_counts(canonical, cfg).await;
 }
 
@@ -229,7 +236,8 @@ mod tests {
         let mut queue = canonical.subscribe(conn);
         canonical.bootstrap(conn);
 
-        publish_moved(&canonical, "alice", "junk", &[gone]);
+        let change = crate::daemon::list_patch::begin(&canonical, "alice");
+        publish_moved(&canonical, "alice", "junk", &[gone], change);
         flush(&canonical, "alice");
 
         assert_eq!(
