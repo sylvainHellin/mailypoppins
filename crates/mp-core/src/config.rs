@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 
 use crate::types::MailboxRole;
 
+mod theme_key;
+pub use theme_key::with_theme;
+
 // ---------------------------------------------------------------------------
 // Global config (loaded from ~/.config/mailypoppins/config.toml)
 // ---------------------------------------------------------------------------

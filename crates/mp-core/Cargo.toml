@@ -57,6 +57,10 @@ time = { version = "0.3", features = ["macros"] }
 simplelog = "0.12"
 tokio = { version = "1", features = ["full"] }
 toml = "0.8"
+# `config::with_theme` splices the `theme` value into config.toml by the spans
+# of an `ImDocument`, so every other byte of the user's file stays (PERSO-440).
+# The version `toml` 0.8 already pulls in: the lock file gains no package.
+toml_edit = "0.22.27"
 # Names every config.toml key the typed load ignores (PERSO-118).
 serde_ignored = "0.1.14"
 zeroize = { version = "1.7", features = ["derive"] }
