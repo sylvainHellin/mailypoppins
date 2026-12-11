@@ -963,3 +963,31 @@ The TUI splices the value into the file with `toml_edit` spans in mp-tui (`theme
 Rejected: a `config.set_theme` daemon method, and saving without a lock (a daemon `config.add_account` between the TUI's read and rename would lose the new account).
 Source: the plan `.agents/plans/tui-theme-switch.md` and its review, Jean-Claude's call within PERSO-440.
 Status: accepted
+
+## 2026-12-10 - Ingest forces the folder entry of each new body or attachment file to disk before its message row commits (performance campaign, unit D8b)
+
+Why: after the rename that puts a blob file in place, a power cut could lose the file while the committed row that points at it survives; the folder sync costs about 5 to 6 ms per new message when run beside the other writes, and a blob already stored costs nothing unless a folder on its path still owes a sync.
+Rejected: leaving the folder entry to the filesystem's own flush (faster, but a recorded message could lose its files).
+Source: Sylvain's answer `add` on the question card `blob-dir-fsync` of the page `2026-12-09_perf-campaign`, 10 Dec 2026.
+Status: accepted
+
+## 2026-12-10 - A sync keeps one database transaction per message (performance campaign)
+
+Why: the commit of a message's transaction costs 1.8 to 2.6 ms, about 2.4% of a message's ingest time on disk (measured 2026-12-10, before the blob syncs were batched), so one transaction per batch would save little.
+Rejected: one transaction per batch of messages.
+Source: Sylvain's answer `leave` on the question card `ingest-batch-transaction` of the page `2026-12-09_perf-campaign`, 10 Dec 2026.
+Status: accepted
+
+## 2026-12-11 - The mail store keeps each mailbox's message count in a `mailbox_totals` table that three triggers on `messages` maintain (performance campaign, unit D3b)
+
+Why: every `list.patch` carries the mailbox's total after the change, and a `COUNT(*)` per patch costs a scan of the mailbox at each star, read mark or move (twice for a move); the table is built once on the first open of a store that lacks it (about 5 to 8 ms at 60,000 rows, measured), and a later open only checks that it exists.
+Rejected: keeping the totals in the daemon's memory (no schema change, but a count of every mailbox at each start, a delta from every writer, and a wrong count after a crash between a commit and its update, where the triggers count inside the writer's transaction); a `COUNT(*)` per patch.
+Source: Sylvain's answer `table` on the question card `mailbox-totals-table` of the page `2026-12-09_perf-campaign`, 11 Dec 2026.
+Status: accepted
+
+## 2026-12-11 - Schema and durability changes of the performance work wait for Sylvain's go (performance campaign)
+
+Why: they change the live store every client opens or what survives a power cut, and an older binary would meet the change too; a change that keeps a gain and costs nothing goes ahead without a question.
+What waits: D6 (an index for unread and flag filters), any new index, `ANALYZE` or other planner statistics, dropping a blob sync, a stored conversation table, and any other schema change, `AUTOINCREMENT` on `messages` included.
+Source: the campaign's rules on the page `2026-12-09_perf-campaign` (9 Dec 2026) and Sylvain's answer on the question card `f7-press-gap` (10 Dec 2026); the saved units are in `.agents/handoff/2026-12-11_perf-campaign-saved-units.md`.
+Status: accepted
