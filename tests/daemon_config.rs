@@ -2490,6 +2490,47 @@ async fn config_add_account_waits_for_the_config_lock_and_keeps_a_write_made_mea
     assert!(after.contains("name = \"delta\""), "{after}");
 }
 
+/// PERSO-440: `config.init` with `replace: true` writes a new document over
+/// config.toml, so it too waits for `config.toml.lock`, or its rename could
+/// land between the TUI's read of the file and the TUI's own rename. The
+/// test holds the lock: nothing is written until it is released, and then
+/// the new document replaces the file whole.
+#[tokio::test]
+async fn config_init_replace_waits_for_the_config_lock() {
+    let sandbox = Sandbox::with_accounts(&["alpha"]);
+    let _daemon = sandbox.start_daemon().await;
+    let (mut conn, _hello) = connect_initialized(&sandbox).await;
+    let before = sandbox.read_config();
+
+    let lock =
+        mp_core::config::ConfigFileLock::acquire(&sandbox.config_dir()).expect("the config lock");
+    let call = conn.call(
+        "config.init",
+        json!({"account": account_params("delta"), "replace": true}),
+    );
+    tokio::pin!(call);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut call)
+            .await
+            .is_err(),
+        "config.init replaced config.toml while another process held its lock"
+    );
+    assert_eq!(
+        sandbox.read_config(),
+        before,
+        "config.toml is untouched while the lock is held"
+    );
+    drop(lock);
+
+    let result = within("config.init", call)
+        .await
+        .expect("config.init succeeds once the lock is free");
+    assert_eq!(result["added"], json!(["delta"]), "{result}");
+    let after = sandbox.read_config();
+    assert!(after.contains("name = \"delta\""), "{after}");
+    assert!(!after.contains("name = \"alpha\""), "{after}");
+}
+
 #[tokio::test]
 async fn config_add_account_refuses_a_duplicate_name_and_leaves_the_file_untouched() {
     let sandbox = Sandbox::with_accounts(&["alpha"]);
