@@ -1879,7 +1879,7 @@ fn remove_attachment_line(content: &str, index: usize) -> Result<(String, usize)
     Ok((out, items.len()))
 }
 
-/// Atomically overwrite `path` by writing to a `.tmp` sibling then renaming
+/// Atomically overwrite `path` by writing to a temp sibling then renaming
 /// over the destination. Mirrors `secrets::write_secret_file_atomic` minus the
 /// fixed 0600 mode — drafts are plain files, so this preserves the permission
 /// semantics of an ordinary overwrite.
@@ -1901,9 +1901,15 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
             .map(|m| m.permissions().mode() & 0o7777)
     };
 
-    // Use a PID-qualified extension so we never collide with (and clobber) a
-    // real user file that happens to be named `<draft>.tmp`.
-    let tmp = path.with_extension(format!("mp-tmp.{}", std::process::id()));
+    // `<draft>.mp-tmp.<pid>.<n>`: the `mp-tmp` extension never collides with
+    // (and clobbers) a real user file named `<draft>.tmp`, and the pid with a
+    // process-wide counter gives every call its own name, so two threads
+    // writing one draft never remove or reuse each other's temp file. A file
+    // of that name can only be left by a crashed process that had this pid,
+    // so it is removed as stale.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("mp-tmp.{}.{n}", std::process::id()));
     match fs::remove_file(&tmp) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -4109,6 +4115,41 @@ mod tests {
 
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, expected);
+    }
+
+    /// Two threads of one process writing the same draft, as the reply
+    /// creation and the mirror push of the daemon can, each finish their
+    /// write: neither removes the other's temp file before its rename, and
+    /// the file ends holding one writer's whole payload.
+    #[test]
+    fn concurrent_write_atomic_calls_on_one_draft_all_succeed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("shared.md");
+        let payloads: Vec<Vec<u8>> = (0..4u8).map(|w| vec![b'a' + w; 16 * 1024]).collect();
+        std::thread::scope(|scope| {
+            for payload in &payloads {
+                let path = &path;
+                scope.spawn(move || {
+                    for round in 0..100 {
+                        if let Err(e) = write_atomic(path, payload) {
+                            panic!("write {round} failed: {e:#}");
+                        }
+                    }
+                });
+            }
+        });
+        let ended = fs::read(&path).unwrap();
+        assert!(
+            payloads.contains(&ended),
+            "the draft holds no single writer's payload ({} bytes)",
+            ended.len()
+        );
+        let left: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|name| name != "shared.md")
+            .collect();
+        assert!(left.is_empty(), "temp files left behind: {left:?}");
     }
 
     // -----------------------------------------------------------------------
