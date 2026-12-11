@@ -28,6 +28,7 @@ use mp_protocol::listing::{
     ConversationPatch, ConversationPatchOp, ConversationRow, ConversationRowsChunk,
     MessageListStreamStarted, METHOD_MESSAGE_LIST_CONVERSATIONS,
 };
+use mp_protocol::note::NoteState;
 use mp_protocol::{EventEnvelope, METHOD_MESSAGE_CONVERSATIONS, METHOD_STATE_EVENT};
 
 use mailypoppins::catalogue::ListedFolder;
@@ -472,7 +473,7 @@ async fn conversation_patch_replay_equals_a_fresh_listing() {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
-/// D3j: a note set and cleared on a thread member, and a reply draft written
+/// D3j: a note set, closed and cleared on a thread member, and a reply draft written
 /// and discarded on another, each publish the `conversation.patch` of the
 /// conversation whose `note` or `has_draft` they change, so the held list
 /// ends equal to a fresh listing after each.
@@ -496,6 +497,24 @@ async fn conversation_patch_a_note_and_a_reply_draft_publish_their_conversations
     assert!(
         client.held["inbox"].iter().any(|r| r.note.is_some()),
         "the note shows on its conversation: {:#?}",
+        client.held["inbox"]
+    );
+    // Closing it keeps a note on the member but changes the row's `note`:
+    // only a published `set` brings the held row to the done state.
+    call(
+        &mut conn,
+        "note.done",
+        json!({"id": note["id"], "result": "answered"}),
+    )
+    .await
+    .unwrap();
+    client.barrier(&mut watcher, &mut conn).await;
+    mismatches.extend(client.diff(&mut conn, "note.done t1c").await);
+    assert!(
+        client.held["inbox"]
+            .iter()
+            .any(|r| r.note == Some(NoteState::Done)),
+        "the closed note shows on its conversation: {:#?}",
         client.held["inbox"]
     );
     call(&mut conn, "note.clear", json!({"id": note["id"]}))

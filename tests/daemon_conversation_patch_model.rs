@@ -324,8 +324,10 @@ struct Server {
     sends: u32,
     /// Reply drafts saved and not yet discarded.
     drafts: Vec<String>,
-    /// Notes set and not yet cleared.
+    /// Notes set, still open and not yet cleared.
     notes: Vec<String>,
+    /// Notes closed by `note.done` and not yet cleared.
+    closed: Vec<String>,
 }
 
 /// The context a failed step prints.
@@ -521,11 +523,29 @@ async fn step(
             }
         }
         10 | 11 => {
-            // A note set on a conversation's newest message, or one cleared.
-            if !server.notes.is_empty() && rng.gen_bool(0.5) {
-                let note = server
-                    .notes
-                    .swap_remove(rng.gen_range(0..server.notes.len()));
+            // A note set on a conversation's newest message, an open one
+            // closed, or one cleared.
+            let kept = server.notes.len() + server.closed.len();
+            if kept > 0 && rng.gen_bool(0.5) {
+                if !server.notes.is_empty() && rng.gen_bool(0.5) {
+                    let note = server
+                        .notes
+                        .swap_remove(rng.gen_range(0..server.notes.len()));
+                    call(
+                        &mut client.conn,
+                        "note.done",
+                        json!({"id": note, "result": "answered"}),
+                    )
+                    .await;
+                    server.closed.push(note.clone());
+                    return format!("close note {note}");
+                }
+                let at = rng.gen_range(0..kept);
+                let note = if at < server.notes.len() {
+                    server.notes.swap_remove(at)
+                } else {
+                    server.closed.swap_remove(at - server.notes.len())
+                };
                 call(&mut client.conn, "note.clear", json!({"id": note})).await;
                 return format!("clear note {note}");
             }
@@ -605,6 +625,7 @@ async fn a_client_folding_conversation_patches_ends_every_random_sequence_with_f
         sends: 0,
         drafts: Vec::new(),
         notes: Vec::new(),
+        closed: Vec::new(),
     };
     let mut wire = WireRoot::new();
     // Six messages, two of which answer earlier ones: conversations of one
