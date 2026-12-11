@@ -1283,7 +1283,7 @@ const FOR_MESSAGE_SITES: [(&str, &str, &str); 16] = [
     ),
     (
         "src/read_cmd.rs",
-        "shown_message",
+        "shown_message_with",
         "fallback after a failed twins probe, so mp show still prints a selector",
     ),
     (
