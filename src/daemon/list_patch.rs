@@ -497,23 +497,38 @@ fn run(state: &Weak<CanonicalState>, tasks: &mpsc::Receiver<Task>, gate: &Gate) 
                 let Some(job) = jobs.first() else {
                     continue;
                 };
-                let read = crate::store::pool::read_store(&job.store).and_then(|store| {
-                    let patches = read_jobs(&store, &jobs)?;
-                    Ok((patches, read_conversations(&store, &jobs)?))
-                });
-                match read {
-                    Ok((patches, conversations)) => {
+                let store = match crate::store::pool::read_store(&job.store) {
+                    Ok(store) => store,
+                    Err(e) => {
+                        log::warn!(
+                            "[list.patch] could not open the store of {}: {e:#}",
+                            job.account
+                        );
+                        continue;
+                    }
+                };
+                // The action has committed, and a client that misses a patch
+                // still hears the old events; the flat patches do not wait on
+                // the conversations, nor fail with them.
+                match read_jobs(&store, &jobs) {
+                    Ok(patches) => {
                         for patch in &patches {
                             publish(&canonical, patch);
                         }
-                        for patch in &conversations {
+                    }
+                    Err(e) => log::warn!(
+                        "[list.patch] could not read the patches of {}: {e:#}",
+                        job.account
+                    ),
+                }
+                match read_conversations(&store, &jobs) {
+                    Ok(patches) => {
+                        for patch in &patches {
                             publish_conversations(&canonical, patch);
                         }
                     }
-                    // The action has committed, and a client that misses the
-                    // patch still hears the old events.
                     Err(e) => log::warn!(
-                        "[list.patch] could not read the patches of {}: {e:#}",
+                        "[conversation.patch] could not read the patches of {}: {e:#}",
                         job.account
                     ),
                 }
