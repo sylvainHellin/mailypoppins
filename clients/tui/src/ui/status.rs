@@ -24,6 +24,11 @@ pub(super) const HINT_BAR_HEIGHT: u16 = 1;
 /// The fewest cells between the last pill and the first hint.
 const PILL_GAP: usize = 3;
 
+/// The fewest cells, a word or two, a status message on the narrow line is
+/// cut to so the sync pill stands beside it; on a line shorter still the
+/// sync pill gives way to the message.
+const NOTICE_MIN: usize = 10;
+
 /// The help overlay's keys on the status line (`handle_help_key`): `j/k`
 /// scroll it, `/` filters it, `Esc` or `?` closes it.
 const HELP_HINTS: [(&str, &str); 3] = [("j/k", "Scroll"), ("/", "Filter"), ("Esc", "Close")];
@@ -281,11 +286,13 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) -> Optio
     // On one card the activity log is off screen, so its unseen warnings
     // and errors stand in a pill beside the mode, with the key that reads
     // them (PERSO-429), all but the one the line says as its message; a
-    // running message is cut before the pill gives way.
+    // running message is cut before the pill, or the sync pill, gives way.
     let notice = narrow_notice(app);
     let alert = alert_pill(app, notice.as_ref().and_then(|(_, _, at)| *at));
     let alert_width = alert.as_ref().map_or(0, |pill| 1 + pill.width());
     pills.extend(alert);
+    let sync = sync_pill(app);
+    let sync_width = sync.as_ref().map_or(0, |pill| 1 + pill.width());
     pills.extend(profile);
     if app.view == View::Mail && width_tier(app.terminal_width) != Tier::Narrow {
         if let Some(mailbox) = app.mailboxes.get(app.active_mailbox) {
@@ -322,7 +329,7 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) -> Optio
             pills.push(StatusPill::new(text, t.signal, t.ink, 4));
         }
     }
-    pills.extend(sync_pill(app));
+    pills.extend(sync);
     if !app.reminders.is_empty() {
         let text = format!(" {} {} (R) ", glyphs::REMINDER.get(), app.reminders.len());
         pills.push(StatusPill::new(text, t.signal, t.ink, 2));
@@ -348,12 +355,19 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) -> Optio
 
     // On one card no activity card is drawn (PERSO-429), so the latest
     // status message stands after the mode pill while it lasts, cut to the
-    // room the view keys leave; the other pills and the hints give way to
-    // it in their usual order. `reserved` is its cells and the space before.
+    // room the view keys, the warning pill and the sync pill leave, the
+    // sync pill's only while the message keeps `NOTICE_MIN` cells; the
+    // other pills and the hints give way to it in their usual order.
+    // `reserved` is its cells and the space before.
     let notice = notice.map(|(message, colour, at)| {
         let room = total.saturating_sub(
             pills[0].width() + alert_width + 1 + view_width.saturating_sub(2) + PILL_GAP,
         );
+        let least = display_width(&message).min(NOTICE_MIN);
+        let room = match room.checked_sub(sync_width) {
+            Some(left) if left >= least => left,
+            _ => room,
+        };
         (truncate(&message, room), colour, at)
     });
     let reserved = notice
@@ -1782,6 +1796,35 @@ mod tests {
         let (row, _) = alert_pill(&mut app);
         assert!(row.contains("1 (!) ]"), "a long message is cut: {row}");
         assert!(row.contains("Moved 12"), "{row}");
+    }
+
+    /// From 66 to 76 columns a running message is cut so the mode pill, the
+    /// warning pill and the sync pill all stand beside it and the view keys
+    /// (PERSO-429). Narrower, where the message would keep less than a word
+    /// or two, the sync pill gives way to it as before.
+    #[test]
+    fn a_running_message_is_cut_before_the_sync_pill_gives_way() {
+        use mp_protocol::diagnostic::CheckStatus;
+        let mut app = synced(gf::mail_fixture());
+        land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+        app.set_status("Synced poppins: 2 new".to_string());
+        let mut wrong = Vec::new();
+        for width in 66..=76 {
+            let row = hint_row_at(&mut app, width);
+            let whole = row.starts_with(" [ MAIL ]")
+                && row.contains("1 (!) ]")
+                && row.contains("synced 09:40")
+                && row.contains("Synced po")
+                && row.trim_end().ends_with(VIEW_KEYS);
+            if !whole {
+                wrong.push(format!("{width}: {}", row.trim_end()));
+            }
+        }
+        assert!(wrong.is_empty(), "a pill gave way:\n{}", wrong.join("\n"));
+        let row = hint_row_at(&mut app, 60);
+        assert!(row.contains("1 (!) ]"), "{row}");
+        assert!(row.contains("Synced poppins: 2 new"), "{row}");
+        assert!(!row.contains("synced 09:40"), "{row}");
     }
 
     /// `!` opens the activity log, which shows the warning, and the pill is
