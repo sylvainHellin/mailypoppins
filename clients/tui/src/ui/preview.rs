@@ -173,11 +173,12 @@ pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
     // The wrapped/styled `Vec<Line>` product is memoised too (#0093): before
     // this, `wrap_and_style_body` re-parsed inline markdown and re-wrapped the
     // whole body on every frame -- every scroll keystroke and every idle tick.
-    // The cache rebuilds only when the body content or the body width moved;
-    // a scroll then costs one clone of the visible window instead of an
+    // The cache rebuilds only when the body content, the body width or the
+    // theme moved; a scroll then costs one clone of the visible window instead of an
     // O(body length) re-wrap.
     let epoch = app.preview_body.epoch();
-    if !app.preview_lines.holds(epoch, rest.width) {
+    let colours = theme::revision();
+    if !app.preview_lines.holds(epoch, rest.width, colours) {
         // One path for every message (#0111, reversing #0091): the stored
         // plain body, which ingest already flattened out of the HTML through
         // `parse::html_to_plain`. The rich html2text render that used to take
@@ -190,7 +191,7 @@ pub(super) fn render_reader(app: &mut App, frame: &mut Frame, area: Rect) {
         // the preview; `wrap_and_style_body` draws the quote marker as a rule.
         let body = mp_core::draft::strip_signature_sentinels(app.preview_body.text());
         let lines = wrap_and_style_body(&body, rest.width as usize, app.preview_body.quotes_open());
-        app.preview_lines.fill(epoch, rest.width, lines);
+        app.preview_lines.fill(epoch, rest.width, colours, lines);
         if let Some(row) = app.preview_lines.take_place() {
             app.preview_scroll = u16::try_from(row).unwrap_or(u16::MAX);
         }
@@ -248,21 +249,20 @@ fn draw_rule(frame: &mut Frame, area: Rect, y: u16, colour: ratatui::style::Colo
 /// body content or the pane width changed. Rendering then clones just the
 /// visible window, so a scroll costs O(visible height), not O(body length).
 ///
-/// The key is `(body epoch, width)`, both compared in O(1):
+/// The key is `(body epoch, width, theme revision)`, all compared in O(1):
 /// - **body content** -- `PreviewBody::epoch` bumps whenever the previewed
 ///   text or its identity changes, which covers a selection move, an async
 ///   body arrival (`prime_preview_body`), and a re-ingest under the same
 ///   cursor (the `mailbox_load_generation` inside the body key moves).
 /// - **width** -- a terminal resize changes `inner_width` and forces a
 ///   re-wrap.
-///
-/// The theme is deliberately *not* part of the key: it is process-global and
-/// fixed once at startup (`theme::init` over a `OnceLock`), so no in-session
-/// change can stale the colors baked into these lines.
+/// - **theme revision** -- [`theme::revision`] moves on every switch from the
+///   command palette (PERSO-440), so no line keeps the old theme's colours.
 #[derive(Default)]
 pub(crate) struct PreviewLinesCache {
     epoch: u64,
     width: u16,
+    colours: u64,
     lines: Vec<Line<'static>>,
     /// The body line each row came from ([`WrappedBody`]).
     sources: Vec<usize>,
@@ -272,16 +272,17 @@ pub(crate) struct PreviewLinesCache {
 }
 
 impl PreviewLinesCache {
-    /// True when the cache already answers for this `(epoch, width)` pair, so
-    /// the render pass can skip the re-wrap.
-    pub(crate) fn holds(&self, epoch: u64, width: u16) -> bool {
-        self.epoch == epoch && self.width == width
+    /// True when the cache already answers for this `(epoch, width, theme
+    /// revision)` key, so the render pass can skip the re-wrap.
+    pub(crate) fn holds(&self, epoch: u64, width: u16, colours: u64) -> bool {
+        self.epoch == epoch && self.width == width && self.colours == colours
     }
 
     /// Replace the cached product wholesale.
-    fn fill(&mut self, epoch: u64, width: u16, body: WrappedBody) {
+    fn fill(&mut self, epoch: u64, width: u16, colours: u64, body: WrappedBody) {
         self.epoch = epoch;
         self.width = width;
+        self.colours = colours;
         self.lines = body.lines;
         self.sources = body.sources;
     }
@@ -1341,15 +1342,16 @@ mod preview_cache_tests {
     }
 
     #[test]
-    fn cache_hits_only_on_matching_epoch_and_width() {
+    fn cache_hits_only_on_matching_epoch_width_and_theme() {
         let mut cache = PreviewLinesCache::default();
         let lines = wrap_and_style_body("hello world", 40, false);
         let n = lines.lines.len();
-        cache.fill(7, 40, lines);
+        cache.fill(7, 40, 3, lines);
 
-        assert!(cache.holds(7, 40), "same key hits");
-        assert!(!cache.holds(8, 40), "a new body epoch misses");
-        assert!(!cache.holds(7, 41), "a resize misses");
+        assert!(cache.holds(7, 40, 3), "same key hits");
+        assert!(!cache.holds(8, 40, 3), "a new body epoch misses");
+        assert!(!cache.holds(7, 41, 3), "a resize misses");
+        assert!(!cache.holds(7, 40, 4), "a theme switch misses");
         assert_eq!(cache.line_count(), n);
         assert_eq!(cache.cached_epoch(), 7);
         assert_eq!(cache.cached_width(), 40);
@@ -1364,7 +1366,7 @@ mod preview_cache_tests {
             .join("\n");
         let lines = wrap_and_style_body(&body, 40, false);
         assert_eq!(lines.lines.len(), 10, "ten short lines, one row each");
-        cache.fill(1, 40, lines);
+        cache.fill(1, 40, 0, lines);
 
         let window = cache.visible_slice(2, 3);
         assert_eq!(window.len(), 3);

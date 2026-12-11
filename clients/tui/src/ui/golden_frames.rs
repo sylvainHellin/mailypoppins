@@ -1684,6 +1684,120 @@ pub fn golden_command_palette() {
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
+/// The command palette filtered with `theme` (PERSO-440): the `app` group of
+/// `Theme: <name>` rows, the default theme marked `current`.
+pub fn command_palette_themes_app() -> App {
+    let mut app = command_palette_app();
+    for c in "theme".chars() {
+        app.handle_key(crossterm::event::KeyCode::Char(c).into());
+    }
+    app
+}
+
+#[test]
+pub fn golden_command_palette_themes() {
+    let mut app = command_palette_themes_app();
+    assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
+}
+
+/// The mail view, its preview body drawn and cached, switched from the
+/// palette to `tokyo-night` under a theme pinned at `depth`, then drawn
+/// again: `(before, after)`.
+#[cfg(test)]
+fn mail_view_across_a_theme_switch(depth: theme::Depth) -> (Buffer, Buffer) {
+    use crossterm::event::KeyCode;
+    let mut app = mail_fixture();
+    let before = render_buffer(&mut app, WIDTH, HEIGHT);
+    app.handle_key(KeyCode::Char(':').into());
+    for c in "tokyo".chars() {
+        app.handle_key(KeyCode::Char(c).into());
+    }
+    app.handle_key(KeyCode::Enter.into());
+    assert_eq!(
+        *theme::active(),
+        Theme::tokyo_night().at_depth(depth),
+        "the palette switched the theme"
+    );
+    // The status line's confirmation is not the subject: drop it so the
+    // frame differs from the first one only in its colours.
+    app.status_message = None;
+    app.status_log.clear();
+    let after = render_buffer(&mut app, WIDTH, HEIGHT);
+    (before, after)
+}
+
+/// Every cell of `after` whose foreground or background is a slot colour of
+/// `old` and of no slot of `new`: a colour the switch left behind.
+#[cfg(test)]
+fn stale_cells(after: &Buffer, old: &Theme, new: &Theme) -> Vec<String> {
+    let new_colours: HashSet<Color> = theme::named_slots(new).map(|(_, c)| c).into();
+    let stale: HashSet<(&str, Color)> = theme::named_slots(old)
+        .into_iter()
+        .filter(|(_, c)| !new_colours.contains(c))
+        .collect();
+    let area = after.area;
+    let mut found = Vec::new();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &after[(x, y)];
+            for (slot, colour) in &stale {
+                if cell.fg == *colour || cell.bg == *colour {
+                    found.push(format!("({x},{y}) {:?} keeps {slot}", cell.symbol()));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// A switch from the palette redraws every view in the new theme at once
+/// (PERSO-440): no cell keeps a colour of the old theme's, the cached
+/// preview body included, whose rows change colour.
+#[test]
+fn a_theme_switch_leaves_no_colour_of_the_old_theme() {
+    let old = Theme::mailypoppins();
+    let _pin = theme::test_theme::PinnedTheme::set(old);
+    let (before, after) = mail_view_across_a_theme_switch(theme::Depth::TrueColor);
+
+    let stale = stale_cells(&after, &old, &Theme::tokyo_night());
+    assert!(stale.is_empty(), "{}", stale.join("\n"));
+    let body_y = (0..HEIGHT)
+        .find(|&y| row_text(&after, y).contains("Hallo Sylvain"))
+        .expect("the preview body is on screen");
+    let recoloured = (0..WIDTH).any(|x| {
+        let (was, is) = (&before[(x, body_y)], &after[(x, body_y)]);
+        was.symbol() == is.symbol() && was.symbol() != " " && was.fg != is.fg
+    });
+    assert!(recoloured, "the cached body row {body_y} changed colour");
+}
+
+/// At 256 colours the switched theme is brought down to the terminal's
+/// depth like the one it replaced: no cell of the redrawn frame is RGB.
+#[test]
+fn a_theme_switch_keeps_the_terminal_depth() {
+    let old = Theme::mailypoppins().at_depth(theme::Depth::Ansi256);
+    let _pin = theme::test_theme::PinnedTheme::set(old);
+    let (_, after) = mail_view_across_a_theme_switch(theme::Depth::Ansi256);
+
+    let area = after.area;
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &after[(x, y)];
+            assert!(
+                !matches!(cell.fg, Color::Rgb(..)) && !matches!(cell.bg, Color::Rgb(..)),
+                "({x},{y}) {:?} is RGB at 256 colours: {cell:?}",
+                cell.symbol()
+            );
+        }
+    }
+    let stale = stale_cells(
+        &after,
+        &old,
+        &Theme::tokyo_night().at_depth(theme::Depth::Ansi256),
+    );
+    assert!(stale.is_empty(), "{}", stale.join("\n"));
+}
+
 /// The account picker (`ga`, #0147) floating over the dimmed mail view: three
 /// accounts in config order, `work` current, the cursor on `home`, which has
 /// new mail and so carries the dot.

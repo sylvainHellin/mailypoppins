@@ -1,0 +1,65 @@
+---
+source: clients/tui/src/ui/golden_frames.rs
+expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
+---
+== text 120x40 (trailing spaces trimmed) ==
+00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
+01 |
+02 |╭ mailboxes ─────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
+03 |│                                        │ │                                                                           │
+04 |│ 󰚇 Inbox                              2 │ │ Einladung: Baustellenübergabe — 会 議  ✓                                    │
+05 |│ 󰏫 Drafts                             2 │ │                                                                           │
+06 |│ 󰑫 Sent                                 │ │ Planung Muller  planung@example.org                             Tue 11:00 │
+07 |│ 󰄼 Archive                              │ │ to sylvain@example.org                                                    │
+08 |│                                        │ │                                                                           │
+09 |│                                                                                                                      │
+10 |╰─────────────────────                                                                                                 │
+11 |                           : commands  › theme▏                                     18 of 99    ─────────────────────┤
+12 |╭  Inbox  2 unread ─                                                                                                 │
+13 |│                       ────────────────────────────────────────────────────────────────────────                       │
+14 |│ this week ──────────                                                                                                 │
+15 |│▎ Planung Muller  Ei    app ────────────────────────────────────────────────────────────────                         │
+16 |│   Anna Weber      Re  ▎   Theme: mailypoppins                                        current    0:00+02:00           │
+17 |│ last week ──────────      Theme: mailypoppins-light                                                                  │
+18 |│  scanner@exampl… Sc      Theme: catppuccin-mocha                                                                    │
+19 |│   TUM Newsletter  Wo      Theme: catppuccin-latte                                                                    │
+20 |│   buchhaltung@ex… Re      Theme: tokyo-night                                                    hange (no Graph in   │
+21 |│                           Theme: terminal                                                                            │
+22 |│                         calendar ───────────────────────────────────────────────────────────                         │
+23 |│                           Cancel the meeting (tells the attendees) or delete the event     D                         │
+24 |│                           Edit the event (the event form with its values)                  E                         │
+25 |│                           New event (the event form, on the cursor's day)                  n                         │
+26 |│                         message ────────────────────────────────────────────────────────────                         │
+27 |│                           Export message as .eml                                          te                         │
+28 |╰─────────────────────      Next / previous message                                        J/K                         │
+29 |                            Open in editor (mail read-only)                                  e                         │
+30 |╭ activity ───────────                                                                                                 │
+31 |│                                                                                                                      │
+32 |│ No activity yet                        │ │                                                                           │
+33 |│                                        │ │                                                                           │
+34 |│                                        │ │                                                                           │
+35 |│                                        │ │                                                                           │
+36 |│                                        │ │                                                                           │
+37 |╰────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────────────────╯
+38 |
+39 |  PALETTE                                                                              ↑/↓ Move  Enter Run  Esc Close
+== style runs (col ranges are half-open; rows with no meaning-carrying style are omitted) ==
+00 |bold@2..10 bold@106..113 bold@115..118
+04 |bold@4..9 bold@39..40 bold@45..78 bold@79..80 bold@81..83
+06 |bold@45..59
+11 |bold@27..39
+12 |bold@3..10 bold@12..13
+15 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..22
+16 |bg:surface@24..28 bg:surface+bold@28..47 bg:surface@47..96
+17 |bold@28..29
+18 |bold@4..19 bold@28..29
+19 |bold@28..29
+20 |bold@28..29
+21 |bold@28..29
+23 |bold@35..36 bold@93..94
+24 |bold@31..32 bold@93..94
+25 |bold@36..37 bold@93..94
+27 |bold@33..34 bold@92..94
+28 |bold@31..32 bold@91..94
+29 |bold@39..40 bold@93..94
+39 |bold@2..11 bold@89..92 bold@99..104 bold@110..113

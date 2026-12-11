@@ -780,6 +780,39 @@ pub mod test_theme {
     }
 }
 
+/// Every colour slot of `t`, by name (the theme tests, and the switch's
+/// stale-colour check in the golden frames).
+#[cfg(test)]
+pub(crate) fn named_slots(t: &Theme) -> [(&'static str, Color); 25] {
+    [
+        ("bg", t.bg),
+        ("surface", t.surface),
+        ("text", t.text),
+        ("text_muted", t.text_muted),
+        ("text_faint", t.text_faint),
+        ("border", t.border),
+        ("border_focused", t.border_focused),
+        ("panel_bg", t.panel_bg),
+        ("overlay_rule", t.overlay_rule),
+        ("soft", t.soft),
+        ("selection", t.selection),
+        ("unread", t.unread),
+        ("unread_count", t.unread_count),
+        ("accent", t.accent),
+        ("accent_alt", t.accent_alt),
+        ("heading", t.heading),
+        ("emphasis", t.emphasis),
+        ("code", t.code),
+        ("signal", t.signal),
+        ("flag", t.flag),
+        ("ink", t.ink),
+        ("success", t.success),
+        ("warning", t.warning),
+        ("error", t.error),
+        ("info", t.info),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1285,37 +1318,6 @@ mod tests {
         );
         assert_eq!(ACTIVE.load(Ordering::Relaxed), index);
         assert_eq!(GLOBAL_REVISION.load(Ordering::Relaxed), global);
-    }
-
-    /// Every colour slot of `t`, by name.
-    fn named_slots(t: &Theme) -> [(&'static str, Color); 25] {
-        [
-            ("bg", t.bg),
-            ("surface", t.surface),
-            ("text", t.text),
-            ("text_muted", t.text_muted),
-            ("text_faint", t.text_faint),
-            ("border", t.border),
-            ("border_focused", t.border_focused),
-            ("panel_bg", t.panel_bg),
-            ("overlay_rule", t.overlay_rule),
-            ("soft", t.soft),
-            ("selection", t.selection),
-            ("unread", t.unread),
-            ("unread_count", t.unread_count),
-            ("accent", t.accent),
-            ("accent_alt", t.accent_alt),
-            ("heading", t.heading),
-            ("emphasis", t.emphasis),
-            ("code", t.code),
-            ("signal", t.signal),
-            ("flag", t.flag),
-            ("ink", t.ink),
-            ("success", t.success),
-            ("warning", t.warning),
-            ("error", t.error),
-            ("info", t.info),
-        ]
     }
 
     /// `NO_COLOR` wins when it holds anything; an empty one is unset
