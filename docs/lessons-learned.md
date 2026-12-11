@@ -231,7 +231,7 @@ The oracles are in [tests/mime_oracle_integration.rs](../tests/mime_oracle_integ
 ## clap's `--help` is not always the long help (2026-08-05)
 
 Snapshotting the CLI surface in-process with `Cli::command().render_long_help()` records a layout no user ever sees.
-clap only wires `--help` to the long help when the command actually has long help somewhere; `mp send --help` and `mp send -h` are byte-identical compact output, while `mp dump-keys --help` differs from `-h` because that one carries a multi-paragraph doc comment.
+clap only wires `--help` to the long help when the command actually has long help somewhere; `mp draft send --help` and `mp draft send -h` are byte-identical compact output, while `mp util dump-keys --help` differs from `-h` because that one carries a multi-paragraph doc comment.
 The in-process route also needs `.bin_name("mp")` (clap otherwise prints the `#[command(name)]`, "mailypoppins") and a `cmd.build()` to propagate that name into nested usage lines.
 Running the built binary through `env!("CARGO_BIN_EXE_mp")` avoids all three traps, needs no dependency, and costs about 0.25s for the whole 38-screen walk.
 
@@ -240,7 +240,7 @@ Running the built binary through `env!("CARGO_BIN_EXE_mp")` avoids all three tra
 The frontmatter key means two different things depending on which way the mail went.
 On received mail it lists the file names saved into the sibling `<stem>_attachments/` directory, but on drafts and sent mail it holds whatever the sender typed, which is the *source path* of the file to attach: the real tree has entries like `/tmp/audio-scripts/sql-kg-rag/01-segment1-introduction.mp3` and one under `/home/sylvain`.
 Anything that treats the list as a set of names therefore leaks absolute paths, and any size lookup that joins the entry onto a directory silently resolves against the filesystem root instead (`Path::join` with an absolute argument discards the base).
-`mp dump-mailbox` reduces each entry to its file name before both the output and the size lookup ([src/dump.rs](../src/dump.rs)); the same normalisation is what the SQLite store will need to reproduce the dump.
+`mp util dump-mailbox` reduces each entry to its file name before both the output and the size lookup ([src/dump.rs](../src/dump.rs)); the same normalisation is what the SQLite store will need to reproduce the dump.
 
 ## FTS5 external content silently accepts a column the content table lacks (2026-08-06)
 
@@ -385,7 +385,7 @@ When a list holds two kinds of row, any set keyed on one of them is a dead end f
 
 ## The rule a command enforces is not always in the function named after checking
 
-`mp send` calls `validate_draft`, which checks recipients, subject and address syntax, and says nothing about approval.
+`mp draft send` calls `validate_draft`, which checks recipients, subject and address syntax, and says nothing about approval.
 The approved-status requirement lives in `send::build_draft_message`, which refuses anything whose `status:` is not `approved` before the outbox row is written.
 Porting the TUI's send by mirroring the validator alone would therefore have shipped a `s` key that sends unapproved drafts, which is the one thing the draft/approved split exists to prevent.
 Mirroring a CLI path means calling the same functions in the same order, not reproducing the checks that look like checks ([src/send.rs](../src/send.rs), #0052).
@@ -641,7 +641,7 @@ Before persisting a value a later run will be held to, ask what it means when it
 A draft can be created, edited, approved and sent, and nothing deletes one (#0073).
 `mp delete` takes a received selector, `mp://<account>/<mailbox>/<message-id>`, and a draft has neither a mailbox nor a message, so the grammar cannot express the request at all; the TUI meanwhile binds `d` once for every view, and `Action::Delete` hands `selected_email_ref()` to a store mutation that finds nothing to prepare, which reaches the user as `Delete failed: nothing to delete` ([src/tui/actions.rs](../src/tui/actions.rs), `Action::Delete` and `delete_msgs`).
 The gap stayed invisible while send removed the file on its own, and appeared only on a machine upgraded from a version that did not, where nine `status: sent` drafts had no supported way out.
-The index side needs nothing built: `mp list` re-scans the drafts directory and drops the rows whose file is gone, so removing the file is the entire missing operation.
+The index side needs nothing built: `mp draft list` re-scans the drafts directory and drops the rows whose file is gone, so removing the file is the entire missing operation.
 A key bound once across every view is a promise made in every view, and the action behind it has to resolve per view or the binding lies in all but the one it was written for.
 
 ## A flag column with one flag in it invites code that writes the string, not the flag
@@ -710,13 +710,13 @@ Any column added to `row_columns` has to be chased into every query that concate
 `mp delete mp://tum/drafts/<id>` under a non-tum default failed with `no match for <id> in the drafts index of tum/drafts`, while `mp delete -A tum <same>` succeeded (#0073 follow-up).
 The selector parser already lets an `mp://<account>/…` segment override `-A`/the default, but every command in `main.rs` opened its store from the pre-chosen `account_config` *before* parsing, so a cross-account selector was resolved against the wrong account's index; the miss then formatted the scope from the query's own account (`tum/drafts`), naming the account the caller asked for while having searched a different one.
 The error looked correct because it echoed the selector, which is exactly what made the bug hard to see: the fix is to resolve the account from the selector first (`account_for_selector`) and only then open the store and, for received mail, load the server credentials.
-Where a command binds its transport before the selector is parsed (`mp send`, `mp invite`), a cross-account selector cannot be honoured cheaply, so it fails loudly with "selector names account X but this command is bound to Y" rather than acting on the wrong account.
+Where a command binds its transport before the selector is parsed (`mp draft send`, `mp event respond` on an invitation mail), a cross-account selector cannot be honoured cheaply, so it fails loudly with "selector names account X but this command is bound to Y" rather than acting on the wrong account.
 
 ## A skipped draft is invisible, so the scan has to hand the skip back as data, not a log line
 
 The drafts index catches an unparseable `.md` file and keeps refreshing the rest (one bad file must not hide the other twenty), but the original catch was `Err(e) => log::warn!(...)`, which dropped the file with no row and no signpost: the draft vanished from the TUI Drafts list and `mp list` while sitting on disk (#0080, the "my draft disappeared" report).
 The fix is the same shape the id-collision case already used: `refresh_reporting` returns the skipped files (path plus a one-line parse error) beside the collisions, so a caller can put the broken file back in front of the user instead of the log swallowing it.
-`mp list` prints them after its listing and the TUI shows each as an error row.
+`mp draft list` prints them after its listing and the TUI shows each as an error row.
 The row is carried on a typed `EmailEntry::skip` field rather than the `(msg: None, draft_id: None)` pair, because that pair already means "server-search hit" everywhere in the action layer; overloading it would have let a skip row reach the wrong handler, so the third kind of row is its own field.
 
 ## A cursor-highlighted row hides its own foreground colour in a golden frame
@@ -1727,7 +1727,7 @@ The general rule for the remaining slices: a refusal the user sees may not depen
 
 ## Field order survives a round trip through the daemon because the struct owns it
 
-`mp show --json` and `mp dump-mailbox --json` are pinned byte for byte, and both now cross a socket, which raises the question of whether `serde_json`'s map ordering can move a key.
+`mp mail show --json` and `mp util dump-mailbox --json` are pinned byte for byte, and both now cross a socket, which raises the question of whether `serde_json`'s map ordering can move a key.
 It cannot, and the reason is worth writing down: the daemon serialises the struct into a `Value`, and the client deserialises that `Value` back into the same struct and serialises *it*.
 Whatever order the intermediate map had, the printed order is the struct's declaration order at both ends, so the wire format is free to sort keys and the output still cannot drift.
 That is also why `message.get` returns `read_cmd::ShownMessage` verbatim rather than a projection of it: one owner for the shape, one place where a new field appears.
@@ -1761,7 +1761,7 @@ The scan costs one `stat` plus one parse per file of one directory, opens no sto
 
 ## A wire row may keep a distinction the index drops, and let the client re-apply it
 
-`store::drafts::DraftRow::subject` is `non_empty(...)`, so a draft with `subject: ""` has `None` there and `mp list` prints no subject line for it.
+`store::drafts::DraftRow::subject` is `non_empty(...)`, so a draft with `subject: ""` has `None` there and `mp draft list` prints no subject line for it.
 `DraftEntry::subject` deliberately carries `Some("")` instead, because the row is also a GUI's model and "the file has an empty subject" is not "the file has no subject".
 The rendering rule moves to the client, which prints the line only for a subject that is there and not blank, and the CLI bytes stay what they were.
 The general shape: when a wire type is richer than the projection a command printed, the command's rule moves into the renderer rather than the payload being flattened to fit it.
@@ -2159,7 +2159,7 @@ When a shared crate holds both halves of a boundary, say which half is which and
 
 `--all-accounts` carries `conflicts_with = "account"`, and `mp sync --all-accounts -A work` is refused as it should be, but `mp -A work sync --all-accounts` was accepted.
 clap checks a subcommand's conflicts against that subcommand's own matches, and a global argument written before the subcommand is propagated into them only after the check has run.
-`refuse_all_accounts_with_selector` in `src/main.rs` therefore repeats the refusal after parsing, in clap's own error shape, for `mp sync`, `mp send-approved` and `mp store gc`.
+`refuse_all_accounts_with_selector` in `src/main.rs` therefore repeats the refusal after parsing, in clap's own error shape, for `mp sync`, `mp draft send-approved` and `mp util gc`.
 A conflict between a local flag and a global one needs a test for each spelling, since the declarative one only covers the order the author happened to type.
 
 ## A tick's clone of the runtime keeps the engine lock after the table's clone is dropped
@@ -2876,7 +2876,7 @@ A message given up on after `MAX_INGEST_ATTEMPTS` never enters `known_message_id
 
 On `/me/messages` Graph answers `SearchWithOrderBy` to `$orderby` beside `$search` and `SearchWithFilter` to `$filter` beside `$search`, both HTTP 400, so a query cannot be split into a KQL half and an OData half.
 A `$filter` beside `$orderby=receivedDateTime desc` must start with `receivedDateTime`, or Graph answers `InefficientFilter` ("The restriction or sort order is too complex"); `from/emailAddress/address eq 'x'` with that sort failed on every call ([list messages](https://learn.microsoft.com/en-us/graph/api/user-list-messages), "Using filter and orderby in the same query").
-`mp search` therefore sends every match term as one KQL `$search` and keeps `$filter` for the Message-ID lookup alone, which KQL cannot express ([crates/mp-core/src/search.rs](../crates/mp-core/src/search.rs), `to_graph`; [src/graph.rs](../src/graph.rs), `search_url`).
+`mp mail search` therefore sends every match term as one KQL `$search` and keeps `$filter` for the Message-ID lookup alone, which KQL cannot express ([crates/mp-core/src/search.rs](../crates/mp-core/src/search.rs), `to_graph`; [src/graph.rs](../src/graph.rs), `search_url`).
 KQL ORs two adjacent restrictions on the same property: `received>=2026-10-14 received<2026-10-15` matched mail from 2026-10-21, while the same terms joined by `AND` matched the one day, so the clauses are always joined with an explicit `AND`.
 KQL `from:` matches a display name or any token of the address by prefix (`from:amaz` and `from:update` both find `order-update@amazon.de`), which is closer to the IMAP substring match than OData `eq`, which wants the whole address.
 A phrase goes inside the double-quoted `$search` string as `\"two words\"`; `$search` results come back newest first, at most 1000, and need no `ConsistencyLevel: eventual` header, which is for directory objects ([$search](https://learn.microsoft.com/en-us/graph/search-query-parameter)).
@@ -3059,7 +3059,7 @@ A JSON draft is found again through a `singleValueExtendedProperty` carrying our
 `DELETE /me/messages/{id}` moves the item to Deleted Items; discard your own unsent drafts with `POST .../permanentDelete`.
 `sendMail` and `/send` answer 202 and finish later, and a 5xx from the front end can arrive after Exchange took the message; only a 4xx, or Graph's throttling (429, a 503 with `Retry-After`), proves nothing went out.
 A 404 on a draft's `/send` proves nothing either: a draft whose earlier send was taken late has already left Drafts.
-A resume that finishes a send also has to retire the draft file the send came from, or the next `mp send-approved` sends it again under a fresh `Message-ID` (src/send.rs, `retire_draft_of_row`).
+A resume that finishes a send also has to retire the draft file the send came from, or the next `mp draft send-approved` sends it again under a fresh `Message-ID` (src/send.rs, `retire_draft_of_row`).
 A send marker that fails to commit has to stop the send: logging it and sending anyway leaves a row the resume reads as never sent, and one crash later the message goes out twice (`graph_submit::mark_started`, `DurableSend::mark_started`).
 A `failed` row whose send had started may still have arrived, so its draft file must not be sendable under a fresh `Message-ID` until the row is retried or discarded (`outbox::refuse_a_finished_draft`).
 A guard that reads the marker as "may have arrived" makes every write of `failed` a second decision: a path that fails a row with proof that nothing went out (a clean failure, an SMTP refusal from every recipient) has to clear `submission_started_at` in the same UPDATE, or the corrected resend is refused with a false warning (`outbox::record_per_recipient`).
@@ -3625,7 +3625,7 @@ Anything judged against the store while building such a list (a note's `orphaned
 
 ## A KEYMAP change reaches the desktop's keymap.json and the parity gate
 
-A key added to `clients/tui/src/app/keymap.rs::KEYMAP` changes `mp dump-keys --json`, and `tests/phase5_parity_gate.rs` compares that with `clients/desktop/src/keymap/keymap.json`, so the branch regenerates it (`cd clients/desktop && MP_BIN=../../target/debug/mp pnpm gen:keymap`) or `cargo test --workspace` fails.
+A key added to `clients/tui/src/app/keymap.rs::KEYMAP` changes `mp util dump-keys --json`, and `tests/phase5_parity_gate.rs` compares that with `clients/desktop/src/keymap/keymap.json`, so the branch regenerates it (`cd clients/desktop && MP_BIN=../../target/debug/mp pnpm gen:keymap`) or `cargo test --workspace` fails.
 A key family under its own KeyCtx as `KeyAction::Manual` rows also needs its section in the gate's `surface_headings` and hand-dispatched count, in `docs/baselines/pre-daemon/manual-keys.md` and in `docs/baselines/phase5-manual-keys.md`; every golden frame needs its `_daemon` twin in `src/tui_tests/golden_frames_daemon.rs`.
 The desktop palette then searches the new descriptions too, so `rank.test.ts` expectations move with the catalog.
 
@@ -3650,7 +3650,7 @@ A command printed for the reader carries a value that may start with a dash in o
 ## A method that reads received mail refuses a drafts selector before it asks for the store (2026-11-19, PERSO-316)
 
 `message.get` and `message.thread` check the account, refuse a drafts selector, and only then call `ready_account`; in the other order an account with no store answers a drafts selector with the advice to run `mp sync`, which no sync makes true.
-Only `message.get` adds the hint naming `mp <selector>`, `mp path` and `mp list`, since `mp show` and `mp export` are the reads it serves; `message.thread`, moves, flags and replies keep the selector's bare refusal.
+Only `message.get` adds the hint naming `mp <selector>`, `mp draft path` and `mp draft list`, since `mp mail show` and `mp mail export` are the reads it serves; `message.thread`, moves, flags and replies keep the selector's bare refusal.
 
 ## The outbox sweep leaves alone a row a send in this process holds (2026-11-19, PERSO-280)
 
@@ -3711,7 +3711,7 @@ A move rewrites the row's uid to `-id`, so a removal read after the commit names
 ## An empty attachment entry resolves to no path (2026-11-19, PERSO-215)
 
 An empty path joined to a folder is that folder, so an attachment entry empty after trimming resolved to the drafts directory and a send attached the draft and its siblings.
-`draft::resolve_attachment_entry` in `crates/mp-core/src/draft.rs` answers an `Option`, `None` for such an entry, so the send, `mp validate`, the send preview, the drafts mirror and `draft.attachments` each have to handle it.
+`draft::resolve_attachment_entry` in `crates/mp-core/src/draft.rs` answers an `Option`, `None` for such an entry, so the send, `mp draft validate`, the send preview, the drafts mirror and `draft.attachments` each have to handle it.
 
 ## Build and test after every rebase (2026-11-19, PERSO-109)
 
@@ -3910,7 +3910,7 @@ cargo clippy --workspace --all-targets turns the test-support feature on in mp-t
 
 ## A command that resolves first must readdress the copy it resolved (2026-11-20)
 
-- `mp export` and `mp save` resolve a selector with one call and address the row again with a second, phrased in the selector the first answered; an answer that dropped a twinned copy's UID made the second call ambiguous where `mp show`, a single call, was not, so every single-row answer carries `selector::of_row`, the UID-qualified selector a listing prints for a twin.
+- `mp mail export` and `mp attachment save` resolve a selector with one call and address the row again with a second, phrased in the selector the first answered; an answer that dropped a twinned copy's UID made the second call ambiguous where `mp mail show`, a single call, was not, so every single-row answer carries `selector::of_row`, the UID-qualified selector a listing prints for a twin.
 - A server search hit is resolved by Message-ID, which every copy shares; picking the first row by `(mailbox, uid)` named the Inbox copy of a hit in Sent, so the row in the hit's own mailbox comes first, matched by that mailbox's store key (`sent`): a search target's `label` is the sidebar's (`Sent`), and a test that hands `to_hit` the store key as its label passes while every real search misses.
 
 ## A whole-account pass belongs in the tick, bound and all (2026-11-20)
@@ -4597,3 +4597,11 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - The `help` subcommand exists only once the command is built, so the template is read off a built clone: building the command `get_matches` runs would fix the subcommands' bin names before argv names the binary.
 - Every walker of the help surface (`tests/cli_help_snapshot.rs`, `tests/daemon_read_only_methods.rs`, `scripts/capture-cli-help.sh`) recurses into the names under `Commands:` or any `<Topic> commands:` heading; a top-level heading that does not end in ` commands:` would silently end the walk at the top screen.
 - `cargo test --workspace` stops at the first test binary that fails, so a flaky lib test hid the failing help walk in `daemon_read_only_methods`; run with `--no-fail-fast` to see every failure.
+
+## Nested commands: the oracle, an old name that is a new noun, and two help and capture traps (2026-12-11, PERSO-436, PERSO-437)
+
+- A parity row that changes command names needs two translations: `oracle_argv` in `tests/support/parity.rs` hands the pre-daemon oracle the argv under its old names, and `todays_command_names` spells the command names in its output as today's before the byte comparison.
+- A word that is both an old command and a new noun (`block`: `mp block spam@x.com` was the command, `mp block add` is the noun's verb) cannot be refused on the command word alone; `renamed_command` in `src/main.rs` skips the options after it and decides on the next word.
+- `cargo test --workspace` at full parallelism on the home server, beside other sessions' builds, can run rustc out of memory; build and test with `-j 4`.
+- clap's `next_help_heading` on a flattened struct also applies to every flag declared after it in the parent, so a heading for a group of flags goes on each argument as `help_heading`.
+- Matching calendar lines in an SMTP capture needs the quoted-printable soft breaks (`=` at a line end) and the iCalendar folding (a line break followed by a space) undone first, or a long `ATTENDEE` or `DESCRIPTION` line is split where the test looks for it.
