@@ -1449,37 +1449,29 @@ pub fn load_body(store: &Store, blobs: &BlobStore, id: i64) -> Option<String> {
 /// preferred because it needs no parse; the raw is parsed only when there is
 /// no blob, and only for the one message being replied to.
 pub fn load_html(store: &Store, blobs: &BlobStore, message_row: i64) -> Option<String> {
-    let hash: Option<String> = store
-        .cached_row(
-            "SELECT hash FROM message_blobs
-             WHERE message_row = ?1 AND kind = 'html' ORDER BY ordinal LIMIT 1",
-            [message_row],
-            |row| row.get(0),
-        )
-        .optional()
-        .unwrap_or_else(|e| {
-            warn!("[store] reading the html hash of message {message_row}: {e:#}");
-            None
-        });
-    if let Some(hash) = hash {
-        if let Some(bytes) = read_blob(blobs, message_row, &hash) {
-            return Some(String::from_utf8_lossy(&bytes).into_owned());
-        }
+    let html = blob_hash_of_kind(store, message_row, "html");
+    let raw = blob_hash_of_kind(store, message_row, "raw");
+    html_of(blobs, message_row, html.as_deref(), raw.as_deref())
+}
+
+/// [`load_html`] from the row's `html` and `raw` blob hashes, for a caller
+/// that looked them up already.
+///
+/// Only the HTML part of the raw message is taken out of it
+/// ([`crate::parse::html_body_of`]): the attachments, the calendar part and
+/// the plain text of the whole parse are not wanted here, and on a message
+/// with attachments they are most of its cost.
+pub fn html_of(
+    blobs: &BlobStore,
+    message_row: i64,
+    html: Option<&str>,
+    raw: Option<&str>,
+) -> Option<String> {
+    if let Some(bytes) = html.and_then(|hash| read_blob(blobs, message_row, hash)) {
+        return Some(String::from_utf8_lossy(&bytes).into_owned());
     }
-    let raw_hash: Option<String> = store
-        .cached_row(
-            "SELECT hash FROM message_blobs
-             WHERE message_row = ?1 AND kind = 'raw' ORDER BY ordinal LIMIT 1",
-            [message_row],
-            |row| row.get(0),
-        )
-        .optional()
-        .unwrap_or_else(|e| {
-            warn!("[store] reading the raw hash of message {message_row}: {e:#}");
-            None
-        });
-    let raw = read_blob(blobs, message_row, raw_hash.as_deref()?)?;
-    crate::parse::parse_rfc822_to_fetched_email(&raw).and_then(|email| email.html_body)
+    let raw = read_blob(blobs, message_row, raw?)?;
+    crate::parse::html_body_of(&raw)
 }
 
 /// The raw RFC822 bytes of one message, or `None` when it has none.

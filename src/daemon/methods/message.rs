@@ -2608,7 +2608,7 @@ pub(super) fn materialise(
 
     let (filename, bytes, pinned) = match kind {
         HandleKind::Attachment => attachment_file(params, &store, &blobs, row.id)?,
-        HandleKind::Html => html_file(&store, &blobs, row.id, remote_images)?,
+        HandleKind::Html => html_file(&name, &store, &blobs, row.id, remote_images)?,
         HandleKind::Markdown => markdown_file(&store, &blobs, &row),
         // `message.materialise_eml` has a server leg and its own method
         // (`super::message_eml`); no instance of this one is registered for it.
@@ -2752,12 +2752,13 @@ fn attachment_file(
 /// The bytes are [`html_rendition`]'s, unchanged: this adds the file name and
 /// nothing else, so the file and `message.html`'s inline string cannot drift.
 fn html_file(
+    account: &str,
     store: &Store,
     blobs: &BlobStore,
     row: i64,
     remote_images: bool,
 ) -> Result<(String, Vec<u8>, Vec<String>), RpcError> {
-    let (rendition, pinned) = html_rendition(store, blobs, row, remote_images)?;
+    let (rendition, pinned) = html_rendition(account, store, blobs, row, remote_images)?;
     Ok(("message.html".to_string(), rendition.into_bytes(), pinned))
 }
 
@@ -2778,20 +2779,20 @@ fn html_file(
 /// The pinned hashes matter only to a caller that holds the rendition past the
 /// call, which is the file path's handle; the inline path drops them.
 fn html_rendition(
+    account: &str,
     store: &Store,
     blobs: &BlobStore,
     row: i64,
     remote_images: bool,
 ) -> Result<(String, Vec<String>), RpcError> {
-    let markup = read::load_html(store, blobs, row)
-        .ok_or_else(|| invalid_params("this message carries no HTML to render"))?;
-    let raw_hash = read::blob_hash_of_kind(store, row, "raw");
+    // The markup comes out of the cache when the same blobs made it last
+    // time (D4); the CSP below follows the live configuration on every call.
+    let (markup, html_hash, raw_hash) =
+        super::markup_cache::markup_of_row(account, store, blobs, row);
+    let markup = markup.ok_or_else(|| invalid_params("this message carries no HTML to render"))?;
     // The `html` blob when there is one; otherwise the markup came out of the
     // raw message and it is the raw blob that must stay.
-    let mut pinned: Vec<String> = read::blob_hash_of_kind(store, row, "html")
-        .or_else(|| raw_hash.clone())
-        .into_iter()
-        .collect();
+    let mut pinned: Vec<String> = html_hash.or_else(|| raw_hash.clone()).into_iter().collect();
     // The inline images come out of the stored attachment blobs, by the
     // `Content-ID` ingest recorded (PERSO-165): a Graph row has no raw message
     // to find them in. The raw is re-parsed only when the blobs gave nothing:
@@ -2860,7 +2861,7 @@ pub fn html(
         .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
     let blobs = BlobStore::new(crate::config::blobs_dir(&name));
     let row = address(params, &store, &name)?;
-    let (rendition, _pinned) = html_rendition(&store, &blobs, row.id, remote_images)?;
+    let (rendition, _pinned) = html_rendition(&name, &store, &blobs, row.id, remote_images)?;
     inline_html(&name, row.id, rendition, remote_images)
 }
 
@@ -5112,35 +5113,77 @@ JVBERi0xLjQKJcfsj6IK\r\n\
             stored_raw(RAW)
         }
 
+        /// A plain-text message under `id`, bytes of its own for each test.
+        fn plain_raw(id: &str) -> Vec<u8> {
+            format!(
+                "From: Alice <alice@example.com>\r\n\
+Subject: Plain\r\n\
+Message-ID: <{id}@example.com>\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+Only the text of {id}.\r\n"
+            )
+            .into_bytes()
+        }
+
         /// [`stored`] with `raw` as the one message.
         fn stored_raw(raw: &[u8]) -> Stored {
             let root = tempfile::tempdir().expect("tempdir");
             let data = crate::config::test_env::DataDirOverride::set(root.path());
-            crate::config::create_private_dir_all(crate::config::account_dir("tum")).expect("dir");
-            let store = Store::open_account("tum").expect("the store");
-            let blobs = BlobStore::new(crate::config::blobs_dir("tum"));
+            let row_id = ingest("tum", raw, 7);
+            Stored {
+                _data: data,
+                _root: root,
+                accounts: vec![account("tum")],
+                row_id,
+            }
+        }
+
+        fn account(name: &str) -> AccountConfig {
+            AccountConfig {
+                name: name.to_string(),
+                ..Default::default()
+            }
+        }
+
+        /// Store `raw` in the inbox of `account` under `uid`, with its raw
+        /// message as an IMAP sync stores it, under the data root in force;
+        /// its row id.
+        fn ingest(account: &str, raw: &[u8], uid: i64) -> i64 {
+            crate::config::create_private_dir_all(crate::config::account_dir(account))
+                .expect("dir");
+            let store = Store::open_account(account).expect("the store");
+            let blobs = BlobStore::new(crate::config::blobs_dir(account));
             let email = crate::parse::parse_rfc822_to_fetched_email(raw).expect("parses");
-            let outcome = ingest_message(
+            ingest_message(
                 &store,
                 &blobs,
                 &IngestInput {
-                    account: "tum",
+                    account,
                     mailbox: "inbox",
-                    uid: 7,
+                    uid,
                     email: &email,
                     raw: Some(raw),
                 },
             )
-            .expect("ingests");
-            Stored {
-                _data: data,
-                _root: root,
-                accounts: vec![AccountConfig {
-                    name: "tum".to_string(),
-                    ..Default::default()
-                }],
-                row_id: outcome.row_id,
-            }
+            .expect("ingests")
+            .row_id
+        }
+
+        /// `message.html` of `row_id` in `account`, and the blobs it read.
+        fn html_of(
+            accounts: &[AccountConfig],
+            account: &str,
+            row_id: i64,
+        ) -> (Result<String, super::super::RpcError>, usize) {
+            let before = reads::on_this_thread();
+            let answer = super::super::html(
+                &json!({"account": account, "row_id": row_id}),
+                accounts,
+                false,
+            )
+            .map(|answer| answer["html"].as_str().expect("the markup").to_string());
+            (answer, reads::on_this_thread() - before)
         }
 
         impl Stored {
@@ -5194,6 +5237,110 @@ JVBERi0xLjQKJcfsj6IK\r\n\
             ] {
                 assert_eq!(headers[key], whole[key], "{key}");
             }
+        }
+
+        /// Asking for the same message's HTML again reads no blob, so it
+        /// parses nothing, and answers the same rendition.
+        #[test]
+        fn a_repeat_html_request_reads_no_blob() {
+            let fx = stored_raw(&html_raw("repeat"));
+            let (first, read) = html_of(&fx.accounts, "tum", fx.row_id);
+            let first = first.expect("the rendition");
+            assert!(first.contains("The markup of repeat."), "{first}");
+            assert_eq!(read, 1, "the first request reads the raw message");
+
+            let (again, read) = html_of(&fx.accounts, "tum", fx.row_id);
+            assert_eq!(again.expect("the rendition"), first);
+            assert_eq!(read, 0, "blobs read by the repeat request");
+        }
+
+        /// A plain-text message asked for its HTML again is refused again,
+        /// without a second read of its raw message.
+        #[test]
+        fn a_plain_message_refused_again_reads_no_blob() {
+            let fx = stored_raw(&plain_raw("refused-again"));
+            for (attempt, reads) in [("first", 1), ("repeat", 0)] {
+                let (answer, read) = html_of(&fx.accounts, "tum", fx.row_id);
+                let refusal = answer.expect_err("no HTML to render");
+                assert_eq!(refusal.code, -32602, "{attempt}: {}", refusal.message);
+                assert_eq!(read, reads, "{attempt}: blobs read");
+            }
+        }
+
+        /// A row deleted and its id given to another message answers the
+        /// other message's markup, not the one kept for the id.
+        #[test]
+        fn a_row_id_given_to_another_message_answers_its_own_markup() {
+            let fx = stored_raw(&html_raw("deleted-first"));
+            let (first, _) = html_of(&fx.accounts, "tum", fx.row_id);
+            assert!(first.expect("the rendition").contains("deleted-first"));
+
+            let store = Store::open_account("tum").expect("the store");
+            let blobs = BlobStore::new(crate::config::blobs_dir("tum"));
+            crate::store::write::delete_row(&store, &blobs, fx.row_id)
+                .expect("deletes")
+                .expect("the row was there");
+            let reused = ingest("tum", &html_raw("deleted-second"), 8);
+            assert_eq!(reused, fx.row_id, "the store gave the id again");
+
+            let (second, read) = html_of(&fx.accounts, "tum", reused);
+            let second = second.expect("the rendition");
+            assert!(second.contains("The markup of deleted-second."), "{second}");
+            assert!(!second.contains("deleted-first"), "{second}");
+            assert_eq!(read, 1, "the new message's raw is read");
+        }
+
+        /// Another account's row under the same id answers its own markup.
+        #[test]
+        fn another_account_under_the_same_row_answers_its_own_markup() {
+            let fx = stored_raw(&html_raw("account-tum"));
+            let lmu = ingest("lmu", &html_raw("account-lmu"), 7);
+            assert_eq!(lmu, fx.row_id, "both stores number from one");
+            let accounts = vec![account("tum"), account("lmu")];
+
+            let (tum, _) = html_of(&accounts, "tum", fx.row_id);
+            assert!(tum.expect("the rendition").contains("account-tum"));
+            let (lmu, read) = html_of(&accounts, "lmu", lmu);
+            let lmu = lmu.expect("the rendition");
+            assert!(lmu.contains("The markup of account-lmu."), "{lmu}");
+            assert!(!lmu.contains("account-tum"), "{lmu}");
+            assert_eq!(read, 1);
+        }
+
+        /// A store replaced under the same account name, as a reload that
+        /// points the account at other data leaves it, answers its own
+        /// markup for the same row id.
+        #[test]
+        fn a_replaced_store_answers_its_own_markup() {
+            let before = stored_raw(&html_raw("reload-before"));
+            let row = before.row_id;
+            let (first, _) = html_of(&before.accounts, "tum", row);
+            assert!(first.expect("the rendition").contains("reload-before"));
+            drop(before);
+
+            let after = stored_raw(&html_raw("reload-after"));
+            assert_eq!(after.row_id, row);
+            let (second, read) = html_of(&after.accounts, "tum", row);
+            let second = second.expect("the rendition");
+            assert!(second.contains("The markup of reload-after."), "{second}");
+            assert!(!second.contains("reload-before"), "{second}");
+            assert_eq!(read, 1);
+        }
+
+        /// A moved row keeps its id and its blobs, so its markup, which a
+        /// repeat request answers from the cache, is still its own.
+        #[test]
+        fn a_moved_row_answers_its_own_markup() {
+            let fx = stored_raw(&html_raw("moved"));
+            let (first, _) = html_of(&fx.accounts, "tum", fx.row_id);
+            let first = first.expect("the rendition");
+
+            let store = Store::open_account("tum").expect("the store");
+            crate::store::write::move_row(&store, fx.row_id, "Archive")
+                .expect("moves")
+                .expect("the row was there");
+            let (moved, _) = html_of(&fx.accounts, "tum", fx.row_id);
+            assert_eq!(moved.expect("the rendition"), first);
         }
     }
 }

@@ -1446,6 +1446,17 @@ pub fn extract_body_text(parsed: &mailparse::ParsedMail) -> (String, Option<Stri
     }
 }
 
+/// The HTML body of a raw message, the `html_body` that
+/// [`parse_rfc822_to_fetched_email`] answers, without the rest of its work.
+///
+/// A reader asking for the markup needs neither the attachments decoded, nor
+/// the calendar part parsed, nor an HTML-only message flattened to text, and
+/// on a newsletter with a few attachments those are most of the parse.
+pub fn html_body_of(raw: &[u8]) -> Option<String> {
+    let parsed = parse_mail(raw).ok()?;
+    extract_body_parts(&parsed).1
+}
+
 /// Check whether a MIME part should be treated as an attachment.
 /// Matches: explicit `Content-Disposition: attachment`, inline images,
 /// inline non-text parts that carry a filename (e.g. inline PDFs), and any
@@ -4850,6 +4861,27 @@ mod tests {
         let raw = b"From: a@x.com\r\nTo: b@x.com\r\nSubject: Empty\r\nDate: Mon, 01 Jan 2024 12:00:00 +0000\r\n\r\n";
         let email = parse_rfc822_to_fetched_email(raw).expect("should parse");
         assert!(email.body_text.is_empty() || email.body_text.trim().is_empty());
+    }
+
+    /// [`html_body_of`] answers the `html_body` of the whole parse for each
+    /// shape a message comes in: plain, HTML alone, an alternative, HTML
+    /// beside a text attachment, a calendar invite, no body, and bytes that
+    /// are no message.
+    #[test]
+    fn html_body_of_is_the_html_body_of_the_whole_parse() {
+        let raws: [&[u8]; 7] = [
+            b"From: a@x.com\r\nSubject: Plain\r\n\r\nJust text.\r\n",
+            b"From: a@x.com\r\nContent-Type: text/html\r\n\r\n<p>Hello</p>",
+            b"From: a@x.com\r\nContent-Type: multipart/alternative; boundary=\"A\"\r\n\r\n--A\r\nContent-Type: text/plain\r\n\r\ntext\r\n--A\r\nContent-Type: text/html\r\n\r\n<b>markup</b>\r\n--A--\r\n",
+            b"From: a@x.com\r\nContent-Type: multipart/mixed; boundary=\"B\"\r\n\r\n--B\r\nContent-Type: text/html; charset=\"utf-8\"\r\n\r\n<p>See the script attached.</p>\r\n--B\r\nContent-Type: text/html; name=\"page.html\"\r\nContent-Disposition: attachment; filename=\"page.html\"\r\n\r\n<p>attached page</p>\r\n--B--\r\n",
+            b"From: a@x.com\r\nContent-Type: multipart/mixed; boundary=\"C\"\r\n\r\n--C\r\nContent-Type: text/html\r\n\r\n<p>Invite</p>\r\n--C\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n--C--\r\n",
+            b"From: a@x.com\r\nSubject: Empty\r\n\r\n",
+            b"",
+        ];
+        for raw in raws {
+            let whole = parse_rfc822_to_fetched_email(raw).and_then(|email| email.html_body);
+            assert_eq!(html_body_of(raw), whole, "{}", String::from_utf8_lossy(raw));
+        }
     }
 
     // -----------------------------------------------------------------------

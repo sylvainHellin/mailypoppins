@@ -32,6 +32,7 @@ mod draft_home_tests;
 pub mod freebusy;
 pub mod hook;
 pub mod mailbox;
+mod markup_cache;
 pub mod message;
 pub mod message_body;
 pub mod message_eml;
