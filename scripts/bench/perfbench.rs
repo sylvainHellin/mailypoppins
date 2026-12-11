@@ -1801,6 +1801,7 @@ mod tui {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use mp_client::{ClientInfo, ClientKind, Connection, Identity};
     use mp_tui::app::{mailbox_key, Action, App, BgResult, EntryKey, Message};
+    use mp_tui::events::Subscription;
     use mp_tui::queries;
     use mp_tui::session::{Connector, Session};
     use ratatui::backend::TestBackend;
@@ -1853,11 +1854,12 @@ mod tui {
                 kind: ClientKind::Tui,
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
             };
-            match Connection::open_requiring(
+            match Connection::open_with(
                 &socket,
                 info,
                 identity(),
                 &["message.list_stream", "message.list_conversations"],
+                mp_tui::patch::OPTIONAL_CAPABILITIES,
                 Duration::from_secs(30),
             )
             .await
@@ -1894,8 +1896,9 @@ mod tui {
     /// the executor calls first, and a mailbox load inline (the executor's
     /// background thread, joined). What is left needs a terminal or a mail
     /// server; its name goes to `skipped`, so a step that queues one fails
-    /// instead of being timed without its work.
-    fn pump(app: &mut App, skipped: &mut Vec<String>) -> Result<()> {
+    /// instead of being timed without its work. Answers the list reads run.
+    fn pump(app: &mut App, skipped: &mut Vec<String>) -> Result<usize> {
+        let mut reads = 0;
         while let Some(action) = app.pending_actions.pop_front() {
             let handle = app
                 .session
@@ -1924,6 +1927,7 @@ mod tui {
                 .mailbox_lists_conversations(mailbox_idx)
                 .then(|| app.expanded_threads());
             let entries = queries::list_mailbox(&handle, &account, &mailbox, expanded.as_deref())?;
+            reads += 1;
             app.bg_count += 1;
             let account_index = app.active_account;
             mp_tui::bg::handle_bg_result(
@@ -1936,7 +1940,7 @@ mod tui {
                 },
             );
         }
-        Ok(())
+        Ok(reads)
     }
 
     /// The test backend's screen as text, one line per row.
@@ -2086,6 +2090,215 @@ mod tui {
         }
     }
 
+    /// The `Bulk` rows the change pass stars, marks read and unread, and
+    /// moves, which no other step of the TUI's run reads. A star moves no
+    /// count; a read moves the unread count, whose invalidate re-streams a
+    /// conversation list on today's path.
+    const CHANGE_FLAGGED: &str = "Bulk/7";
+    const CHANGE_READ: &str = "Bulk/8";
+    const CHANGE_MOVED: &str = "Bulk/9";
+
+    /// Changes of each kind per list mode and promise: even, so the starred
+    /// row ends unstarred, the read row read and the moved one back in
+    /// `Bulk`; half the moves leave `Bulk` (`move_out`), half come back
+    /// (`move_in`).
+    const CHANGES: usize = 6;
+
+    /// How long the TUI hears nothing before one change is all in: the counts
+    /// invalidate comes from a debounced pass after the write.
+    const CHANGE_QUIET: Duration = Duration::from_millis(1500);
+
+    /// How long one change may take to go quiet before the run fails.
+    const CHANGE_BUDGET: Duration = Duration::from_secs(120);
+
+    /// Drain the daemon's events, the background results and the queued work,
+    /// drawing as the run loop does, until nothing came for [`CHANGE_QUIET`]:
+    /// the list reads it ran.
+    fn settle(app: &mut App, rig: &mut Rig, events: &Subscription) -> Result<usize> {
+        let door = app
+            .session
+            .as_ref()
+            .map(Session::handle)
+            .ok_or_else(|| anyhow!("no session"))?;
+        let (began, mut heard) = (Instant::now(), Instant::now());
+        let (mut reads, mut skipped) = (0, Vec::new());
+        loop {
+            let mut busy = mp_tui::events::drain(app, &door, events) > 0;
+            while let Ok(result) = rig.bg_rx.try_recv() {
+                mp_tui::bg::handle_bg_result(app, result);
+                busy = true;
+            }
+            busy |= !app.pending_actions.is_empty();
+            reads += pump(app, &mut skipped)?;
+            if !skipped.is_empty() {
+                bail!("a change queued {skipped:?}, which the driver cannot run");
+            }
+            if busy {
+                mp_tui::ui::prepare(app);
+                rig.terminal.draw(|f| mp_tui::ui::view(app, f))?;
+                heard = Instant::now();
+            } else if heard.elapsed() >= CHANGE_QUIET {
+                return Ok(reads);
+            }
+            if began.elapsed() > CHANGE_BUDGET {
+                bail!("a change was still arriving after {CHANGE_BUDGET:?}");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// What changes another client made cost this TUI, one sample per change.
+    #[derive(Default)]
+    struct Costs {
+        list_reads: Vec<f64>,
+        requests: Vec<f64>,
+        bytes: Vec<f64>,
+    }
+
+    /// Make one change on the checker's session, `method` with `params`, and
+    /// count what the TUI read and sent until it went quiet: its answer.
+    fn change(
+        app: &mut App,
+        rig: &mut Rig,
+        events: &Subscription,
+        costs: &mut Costs,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        let proxy = rig
+            .proxy
+            .ok_or_else(|| anyhow!("the change pass counts, so runs under --count only"))?;
+        let (r0, b0, _) = proxy.counters.snapshot();
+        let answer = rig
+            .direct
+            .call(method, params)
+            .map_err(|e| anyhow!("{method} refused: {e}"))?;
+        let reads = settle(app, rig, events)?;
+        let (r1, b1, _) = proxy.counters.snapshot();
+        costs.list_reads.push(reads as f64);
+        costs.requests.push((r1 - r0) as f64);
+        costs.bytes.push((b1 - b0) as f64);
+        Ok(answer)
+    }
+
+    /// What a flag change and a move another client made cost this TUI
+    /// (T3), in the flat and the conversation list, with today's re-reads
+    /// (`today`) and with the daemon's promise that a patch carries every
+    /// change of the list (`patched`). No daemon names the promise yet, so the
+    /// driver takes it as named; the tests pin that without it the requests
+    /// are today's. With it, the held list must stay a fresh read's.
+    fn changes(
+        app: &mut App,
+        rig: &mut Rig,
+        events: &Subscription,
+        metrics: &mut Vec<Metric>,
+    ) -> Result<()> {
+        let mut moving: Option<String> = None;
+        // The read row starts read, so each measured `message.set_read`
+        // changes it and moves the unread count.
+        rig.direct
+            .call(
+                "message.set_read",
+                json!({"account": "alpha", "id": CHANGE_READ, "read": true, "settle": false}),
+            )
+            .map_err(|e| anyhow!("message.set_read refused: {e}"))?;
+        for conversations in [false, true] {
+            app.set_conversation_mode(conversations);
+            for promised in [false, true] {
+                app.patches.list = promised;
+                app.patches.conversations = promised;
+                settle(app, rig, events)?;
+                let (mut flag, mut read) = (Costs::default(), Costs::default());
+                let (mut move_out, mut move_in) = (Costs::default(), Costs::default());
+                for i in 0..CHANGES {
+                    change(
+                        app,
+                        rig,
+                        events,
+                        &mut flag,
+                        "message.set_flag",
+                        json!({"account": "alpha", "id": CHANGE_FLAGGED, "flagged": i % 2 == 0, "settle": false}),
+                    )?;
+                    change(
+                        app,
+                        rig,
+                        events,
+                        &mut read,
+                        "message.set_read",
+                        json!({"account": "alpha", "id": CHANGE_READ, "read": i % 2 == 1, "settle": false}),
+                    )?;
+                    let (destination, moved) = if i % 2 == 0 {
+                        ("archive", &mut move_out)
+                    } else {
+                        ("Bulk", &mut move_in)
+                    };
+                    let mut params =
+                        json!({"account": "alpha", "destination": destination, "settle": false});
+                    match &moving {
+                        Some(selector) => params["selector"] = json!(selector),
+                        None => params["id"] = json!(CHANGE_MOVED),
+                    }
+                    let result = change(app, rig, events, moved, "message.move", params)?;
+                    let selector = result["moved_to"]["selector"].as_str().ok_or_else(|| {
+                        anyhow!("message.move answered no moved_to.selector: {result}")
+                    })?;
+                    moving = Some(selector.to_string());
+                }
+                if promised {
+                    held_is_fresh(app, rig)?;
+                }
+                let mode = if conversations {
+                    "conversations"
+                } else {
+                    "flat"
+                };
+                let promise = if promised { "patched" } else { "today" };
+                for (kind, costs) in [
+                    ("flag", flag),
+                    ("read", read),
+                    ("move_out", move_out),
+                    ("move_in", move_in),
+                ] {
+                    let name = format!("tui.change.{kind}.{mode}.{promise}");
+                    for (what, unit, samples) in [
+                        ("list_reads", "requests", &costs.list_reads),
+                        ("requests", "requests", &costs.requests),
+                        ("bytes", "B", &costs.bytes),
+                    ] {
+                        metrics.push(dist(&format!("{name}.{what}"), "?", unit, samples));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The rows the TUI holds are a fresh read's, by key and in order, read
+    /// on the checker's session.
+    fn held_is_fresh(app: &App, rig: &Rig) -> Result<()> {
+        let mailbox = app
+            .current_local_mailbox_key()
+            .ok_or_else(|| anyhow!("no open mailbox"))?;
+        let expanded = app.conversation_mode().then(|| app.expanded_threads());
+        let fresh = queries::list_mailbox(
+            &rig.direct,
+            &app.account_config.name,
+            &mailbox,
+            expanded.as_deref(),
+        )?;
+        let keys = |rows: &[mp_tui::app::EmailEntry]| -> Vec<Option<EntryKey>> {
+            rows.iter().map(|e| e.key()).collect()
+        };
+        if keys(&app.emails) != keys(&fresh) {
+            bail!(
+                "after the patched changes the TUI holds {} rows of {mailbox}, a fresh read {}, or another order",
+                app.emails.len(),
+                fresh.len()
+            );
+        }
+        Ok(())
+    }
+
     pub fn main(socket: &Path, count: bool, down: usize, up: usize, samples: bool) -> Result<()> {
         let began = Instant::now();
         if let Some(pid) = std::env::var("PERFBENCH_DAEMON_PID")
@@ -2112,7 +2325,10 @@ mod tui {
             })
         };
 
-        let session = Session::connect(Connector { open, reopen })?;
+        let mut session = Session::connect(Connector { open, reopen })?;
+        // The daemon's events, drained by the change pass only; until then
+        // they wait in the stream, as a frame's worth does in the run loop.
+        let events = session.events();
         let mut app = App::new();
         app.session = Some(session);
         app.terminal_width = WIDTH;
@@ -2413,6 +2629,12 @@ mod tui {
                 "the cursor is at {} after {down} down, {up} up and {BURSTS} bursts of {BURST}, not at {want}: a key did not move it",
                 app.list_index
             );
+        }
+        if count {
+            let events = events
+                .as_ref()
+                .ok_or_else(|| anyhow!("the TUI's session gave no event stream"))?;
+            changes(&mut app, &mut rig, events, &mut metrics)?;
         }
         println!("{}", serde_json::to_string(&metrics)?);
         drop(rig);
