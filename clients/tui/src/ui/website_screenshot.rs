@@ -1002,7 +1002,7 @@ fn the_contacts_frame_at_100_columns_hints_compose() {
 #[test]
 fn the_conversation_frame_hints_esc_back_beside_its_place() {
     let row = status_line_of("conversation", 160);
-    assert!(row.contains("[ 2 of 3 ]"), "{row}");
+    assert!(row.contains("[ 2/3 ]"), "{row}");
     assert!(row.contains("Esc Back"), "{row}");
 }
 

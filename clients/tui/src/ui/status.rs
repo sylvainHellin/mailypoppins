@@ -281,9 +281,10 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
             pills.push(StatusPill::new(text, t.soft, t.text, 4));
         }
         // The open message's place in its conversation (PERSO-429), beside
-        // the mailbox as the cards mockup has it; the first to give way.
+        // the mailbox as the cards mockup has it; the first to give way. It
+        // counts as the list position and the list card's foot do, `i/n`.
         if let Some((at, total)) = app.conversation_position() {
-            let text = format!(" {at} of {total} ");
+            let text = format!(" {at}/{total} ");
             pills.push(StatusPill::new(text, t.soft, t.text, 6));
         }
         // The list position, which the list card's foot shows too: it gives
@@ -831,10 +832,10 @@ mod tests {
     }
 
     /// The open message's place in its conversation stands after the
-    /// mailbox pill, oldest first, and so does the reader title's
+    /// mailbox pill, oldest first, and the reader title says it in words
     /// (PERSO-429): the third of five, whatever their row ids.
     #[test]
-    fn the_third_of_five_reads_3_of_5_in_the_title_and_the_pill() {
+    fn the_third_of_five_reads_3_of_5_in_the_title_and_3_5_in_the_pill() {
         let mut app = gf::mail_fixture();
         app.prime_thread_position(1, &[40, 12, 1, 50, 3]);
         let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
@@ -845,7 +846,7 @@ mod tests {
         );
         let row = gf::row_text(&buffer, gf::HEIGHT - 1);
         let mailbox = row.find(" Inbox ]").expect(&row);
-        let pill = row.find("[ 3 of 5 ]").expect(&row);
+        let pill = row.find("[ 3/5 ]").expect(&row);
         assert!(mailbox < pill, "{row}");
     }
 
@@ -872,9 +873,23 @@ mod tests {
         let mut app = gf::conversation_app();
         // The members are listed newest first: rows 21, 22, 23.
         app.list_index = 3;
-        assert!(hint_row(&mut app).contains("[ 2 of 3 ]"));
+        assert!(hint_row(&mut app).contains("[ 2/3 ]"));
         app.list_index = 2;
-        assert!(hint_row(&mut app).contains("[ 3 of 3 ]"));
+        assert!(hint_row(&mut app).contains("[ 3/3 ]"));
+    }
+
+    /// The status line counts in one notation, the list card's foot's
+    /// `i/n`: the place in the conversation (the second of three) and the
+    /// list position (the fourth of eight rows) both read with a slash, and
+    /// no pill spells `of`.
+    #[test]
+    fn the_status_line_counts_as_the_list_foot_does() {
+        let mut app = gf::conversation_app();
+        app.list_index = 3;
+        let row = hint_row_at(&mut app, 220);
+        assert!(row.contains("[ 2/3 ]"), "the place: {row}");
+        assert!(row.contains("[ 4/8 ]"), "the list position: {row}");
+        assert!(!row.contains(" of "), "one notation: {row}");
     }
 
     /// The conversation pill gives way before the mailbox. The list
@@ -884,7 +899,7 @@ mod tests {
         let mut app = gf::mail_fixture();
         app.prime_thread_position(1, &[40, 12, 1, 50, 3]);
         let full = hint_row_at(&mut app, 160);
-        assert!(full.contains("[ 3 of 5 ]"), "{full}");
+        assert!(full.contains("[ 3/5 ]"), "{full}");
         // A long profile name crowds the line on the medium tier, the
         // narrowest that shows the mailbox at all.
         app.profile = Some("a-profile-name-long-enough-to-crowd-the-line".to_string());
@@ -894,11 +909,11 @@ mod tests {
             .collect();
         assert!(
             rows.iter()
-                .any(|row| !row.contains("[ 3 of 5 ]") && row.contains(" Inbox ]")),
+                .any(|row| !row.contains("[ 3/5 ]") && row.contains(" Inbox ]")),
             "the pill gives way while the mailbox stays"
         );
         for row in &rows {
-            if row.contains("[ 3 of 5 ]") {
+            if row.contains("[ 3/5 ]") {
                 assert!(row.contains(" Inbox ]"), "{row}");
             }
         }
@@ -1540,15 +1555,15 @@ mod tests {
 
     /// The list position repeats the list card's foot, so it gives way
     /// before any key hint: at 160 columns the open conversation keeps its
-    /// `3 of 3` pill without it, and one column more brings `Esc Back` back.
+    /// `3/3` pill without it, and one column more brings `Esc Back` back.
     #[test]
     fn the_list_position_gives_way_before_a_hint() {
         let mut app = gf::conversation_app();
         let row = hint_row_at(&mut app, 160);
-        assert!(row.contains("[ 3 of 3 ]"), "{row}");
+        assert!(row.contains("[ 3/3 ]"), "{row}");
         assert!(!row.contains("/8 ]"), "the position gives way: {row}");
         let row = hint_row_at(&mut app, 161);
-        assert!(row.contains("[ 3 of 3 ]"), "{row}");
+        assert!(row.contains("[ 3/3 ]"), "{row}");
         assert!(hints_of(&row).contains("Esc Back  : Palette"), "{row}");
         assert!(!row.contains("/8 ]"), "{row}");
     }
