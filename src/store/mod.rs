@@ -170,6 +170,7 @@ impl Store {
             salvaged.calendar_prefs = rebuild::salvage_calendar_prefs(&path);
             salvaged.calendar_reminders = rebuild::salvage_calendar_reminders(&path);
             salvaged.deleted_addresses = rebuild::salvage_deleted_addresses(&path);
+            salvaged.mailboxes = rebuild::salvage_mailboxes(&path);
             // The file about to be created is a different file, so the
             // "already checked this incarnation" note must go with the
             // one being deleted.
@@ -186,7 +187,8 @@ impl Store {
         );
         span.mark("created");
 
-        if let Some((reason, salvaged)) = dropped {
+        if let Some((reason, mut salvaged)) = dropped {
+            let emptied = std::mem::take(&mut salvaged.mailboxes);
             let report = rebuild::finish(&conn, &path, salvaged);
             let notice = rebuild::write_notice(&path, &reason, &report);
             warn!(
@@ -211,11 +213,24 @@ impl Store {
             }
             span.mark("salvaged");
             let store = Self { conn, path };
+            // Every listed row of the dropped file is gone and none is
+            // named, so each mailbox it listed gets a `reset` from the
+            // daemon's `list.patch` (D3i), before the refile below records
+            // the copies it files again.
+            if !emptied.is_empty() {
+                crate::sync::listeners::record(
+                    &store.path,
+                    crate::sync::ListedChanges {
+                        rows: Vec::new(),
+                        resets: emptied,
+                    },
+                );
+            }
             // A discarded invitation row carried across keeps the version an
             // attendee may hold only while its local Sent copy is there, and
             // that copy was a `messages` row of the file just dropped
-            // (PERSO-304). The one call up from the store layer, since the
-            // copy is an ingest, and only on a rebuild.
+            // (PERSO-304). A call up from the store layer, as the record
+            // above is, since the copy is an ingest, and only on a rebuild.
             if let Some(root) = rebuild::blobs_root(&store.path) {
                 crate::outbox::refile_discarded(&store, &BlobStore::new(root));
                 span.mark("refiled");

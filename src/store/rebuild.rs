@@ -211,6 +211,9 @@ pub(super) struct Salvage {
     pub calendar_reminders: Vec<SalvagedReminder>,
     /// The deleted rows' address headers ([`salvage_deleted_addresses`]).
     pub deleted_addresses: Vec<SalvagedDeletedAddresses>,
+    /// The mailboxes the dropped file listed rows in ([`salvage_mailboxes`]),
+    /// each of which the rebuild empties.
+    pub mailboxes: Vec<String>,
     /// What the read itself could not get, in the shape
     /// [`RebuildReport::lost`] carries: a damaged page that ended the scan, a
     /// row that would not come back, a table too big to read in full. These
@@ -350,6 +353,27 @@ pub(super) fn salvage_outbox(path: &Path) -> Salvage {
         }
     }
     salvage
+}
+
+/// The mailboxes the file at `path` lists rows in, sorted, read defensively:
+/// a file that cannot be read gives none.
+///
+/// The rebuild empties each of them without naming a row, so the store
+/// records a `reset` of each for the daemon's `list.patch` (D3i).
+pub(super) fn salvage_mailboxes(path: &Path) -> Vec<String> {
+    let Ok(conn) = Connection::open(path) else {
+        return Vec::new();
+    };
+    let Ok(mut stmt) = conn.prepare("SELECT DISTINCT mailbox FROM messages ORDER BY mailbox")
+    else {
+        return Vec::new();
+    };
+    stmt.query_map([], |r| r.get::<_, String>(0))
+        .map(|rows| rows.map_while(Result::ok).collect())
+        .unwrap_or_else(|e| {
+            warn!("[store] could not read the mailboxes of the store being rebuilt: {e:#}");
+            Vec::new()
+        })
 }
 
 /// Read the Graph server cleanups out of a store that failed validation
@@ -1641,6 +1665,43 @@ mod tests {
                 count("messages")
             ),
             (0, 0, 0)
+        );
+    }
+
+    /// A rebuild drops every listed row without naming one, so it records a
+    /// reset of each mailbox the dropped file listed, for the daemon's
+    /// `list.patch` (D3i); an open that rebuilds nothing records nothing.
+    #[test]
+    fn a_rebuild_records_a_reset_of_every_mailbox_it_dropped() {
+        let (dir, path, _blobs) = account_dir();
+        {
+            let store = Store::open(&path).unwrap();
+            store
+                .conn()
+                .execute_batch(
+                    "INSERT INTO messages (account, mailbox, uid, message_id)
+                     VALUES ('alice', 'inbox', 6, '<a@example.com>'),
+                            ('alice', 'Archive', 7, '<b@example.com>'),
+                            ('alice', 'inbox', 8, '<c@example.com>');",
+                )
+                .unwrap();
+        }
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&heard);
+        let listener: std::sync::Arc<crate::sync::listeners::Listener> =
+            std::sync::Arc::new(move |_: &Path, changes| sink.lock().unwrap().push(changes));
+        crate::sync::listeners::listen(dir.path(), &listener);
+        drop(Store::open(&path).unwrap());
+        assert!(heard.lock().unwrap().is_empty(), "nothing rebuilt yet");
+
+        stamp_a_wrong_version(&path);
+        drop(Store::open(&path).unwrap());
+        assert_eq!(
+            *heard.lock().unwrap(),
+            vec![crate::sync::ListedChanges {
+                rows: Vec::new(),
+                resets: vec!["Archive".to_string(), "inbox".to_string()],
+            }]
         );
     }
 
