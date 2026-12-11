@@ -5,7 +5,7 @@ expression: frame
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                     󰀒 alice  alice@example.com
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ conversation · 4 messages · 1 draft ──────────────────────────────────────╮
+02 |╭ mailboxes ─────────────────────────────╮ ╭ conversation · 4 messages · 1 draft ──────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
 04 |│ 󰚇 Inbox                                │ │ Re: Frage zum Bericht                                                     │
 05 |│ 󰏫 Drafts                               │ │ Ivana Petrova and me  ·  2 Inbox · 2 Sent · 1 Drafts                      │
@@ -33,7 +33,7 @@ expression: frame
 27 |│                                        │ │                                                                           │
 28 |╰─────────────────────────────────── 3/7 ╯ │                                                                           │
 29 |                                           │                                                                           │
-30 |╭ Activity ──────────────────────────────╮ │                                                                           │
+30 |╭ activity ──────────────────────────────╮ │                                                                           │
 31 |│                                        │ │                                                                           │
 32 |│ No activity yet                        │ │                                                                           │
 33 |│                                        │ ├───────────────────────────────────────────────────────────────────────────┤

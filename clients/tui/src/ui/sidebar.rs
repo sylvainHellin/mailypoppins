@@ -207,7 +207,7 @@ pub(super) fn render_sidebar(app: &App, frame: &mut Frame, area: Rect) {
     let sidebar_title = if app.accounts.len() > 1 {
         app.account_config.name.to_uppercase()
     } else {
-        "Mail".to_string()
+        "mailboxes".to_string()
     };
     let focused = app.focus == Focus::Sidebar;
     let block = card(&sidebar_title, focused, None);
@@ -527,7 +527,7 @@ pub(super) fn render_activity_log(app: &App, frame: &mut Frame, area: Rect) {
     // Never focused, so always the plain card: an `accent_alt` frame read
     // as the focused pane in the terminal theme, where it and
     // `border_focused` are both Cyan.
-    let block = card("Activity", false, None);
+    let block = card("activity", false, None);
 
     let inner = block.inner(area);
     frame.render_widget(block, area);

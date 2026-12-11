@@ -1222,7 +1222,7 @@ fn render_selected_strip(app: &App, frame: &mut Frame, area: Rect) {
         return;
     }
     // A small card: one line, no padding rows, so it fits its three rows.
-    let block = card("Event", false, None).padding(Padding::horizontal(1));
+    let block = card("event", false, None).padding(Padding::horizontal(1));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let cv = &app.calendar_view;
@@ -1282,7 +1282,7 @@ fn render_selected_strip(app: &App, frame: &mut Frame, area: Rect) {
 
 /// The card beside the agenda and the day grid.
 fn render_detail(app: &App, frame: &mut Frame, area: Rect) {
-    let block = card("Event", false, None);
+    let block = card("event", false, None);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(event) = app.selected_event() else {

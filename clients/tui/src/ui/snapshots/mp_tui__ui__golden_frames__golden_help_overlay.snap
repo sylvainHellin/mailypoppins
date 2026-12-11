@@ -5,7 +5,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ Mai     Help                                                                                                   ────╮
+02 |╭ mai     Help                                                                                                   ────╮
 03 |│                                                                                                                      │
 04 |│ 󰚇 I    global ───────────────────────────────────────────────────────────────────────────────────────────────        │
 05 |│ 󰏫 D    Quit                                                                                                 q        │
@@ -33,7 +33,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 27 |│        Activity log overlay                                                                                sl        │
 28 |╰────    Open config.toml in $EDITOR                                                                         sc        │
 29 |         Open log file in $EDITOR                                                                            sf        │
-30 |╭ Act    Blocked senders (unblock one)                                                                       sb        │
+30 |╭ act    Blocked senders (unblock one)                                                                       sb        │
 31 |│        Switch to Mail view                                                                            Space m        │
 32 |│ No     Switch to Contacts view                                                                        Space c        │
 33 |│        Switch to Calendar view                                                                        Space a        │

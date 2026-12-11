@@ -5,7 +5,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 == text 160x44 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                        󰀒 fixture  2 
 01 |
-02 |╭ Mail ────────────────╮      Help                                                                                                   ────────────────────────╮
+02 |╭ mailboxes ───────────╮      Help                                                                                                   ────────────────────────╮
 03 |│                      │                                                                                                                                       │
 04 |│ 󰚇 Inbox            2 │     global ───────────────────────────────────────────────────────────────────────────────────────────────                            │
 05 |│ 󰏫 Drafts           2 │     Quit                                                                                                 q                            │
@@ -25,7 +25,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 19 |│                      │     Go to mailboxes (sidebar)                                                                           gm                            │
 20 |╰──────────────────────╯     Go to message list                                                                                  gl    hange (no Graph in      │
 21 |                             Go to reader (body)                                                                                 gr                            │
-22 |╭ Activity ────────────╮     Go to mailbox (fuzzy picker)                                                                        gf                            │
+22 |╭ activity ────────────╮     Go to mailbox (fuzzy picker)                                                                        gf                            │
 23 |│                      │     Switch account                                                                                      ga                            │
 24 |│ No activity yet      │     Quick sync                                                                                          ss                            │
 25 |│                      │     Full sync                                                                                           sS                            │
@@ -88,7 +88,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 40 |bold@130..131
 43 |bold@2..8 bold@128..131 bold@140..141 bold@150..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..24 fg:border+bg:bg@135..160
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..11 fg:border+bg:bg@11..24 fg:border+bg:bg@135..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160
 04 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:#2e4d7c+bg:panel_bg@36..131 fg:border+bg:bg@159..160
 05 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border+bg:bg@159..160

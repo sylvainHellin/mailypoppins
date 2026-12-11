@@ -5,7 +5,7 @@ expression: snapshot
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
+02 |╭ mailboxes ─────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
 04 |│ 󰚇 Inbox                              2 │ │ Einladung: Baustellenübergabe — 会 議  ✓                                    │
 05 |│ 󰏫 Drafts                             2 │ │                                                                           │
@@ -33,7 +33,7 @@ expression: snapshot
 27 |│                                        │ │                                                                           │
 28 |╰─────────────────────────────────── 1/5 ╯ │ │ Bitte bis Freitag bestätigen.                                           │
 29 |                                           │                                                                           │
-30 |╭ Activity ──────────────────────────────╮ │ Grüße                                                                     │
+30 |╭ activity ──────────────────────────────╮ │ Grüße                                                                     │
 31 |│                                        │ │                                                                           │
 32 |│ No activity yet                        │ │                                                                           │
 33 |│                                        │ │                                                                           │
@@ -67,7 +67,7 @@ expression: snapshot
 28 |fg:border_focused@0..37 fg:border_focused@40..42 fg:border_focused@45..47
 39 |fg:border_focused@1..2 bg:border_focused+bold@2..8 fg:border_focused@8..9 bg:idx237@11..20 bold@31..34 bold@45..46 bold@55..60 bold@67..68 bold@76..77 bold@87..88 bold@97..98 bold@108..113
 == chrome runs (fg and bg of border and title cells, by theme slot) ==
-02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..42 fg:border+bg:bg@43..45 fg:text_muted+bg:bg@45..52 fg:border+bg:bg@52..120
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..11 fg:border+bg:bg@11..42 fg:border+bg:bg@43..45 fg:text_muted+bg:bg@45..52 fg:border+bg:bg@52..120
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@41..42 fg:border+bg:bg@43..44 fg:border+bg:bg@119..120
 04 |fg:border+bg:bg@0..1 fg:border+bg:bg@41..42 fg:border+bg:bg@43..44 fg:border+bg:bg@119..120
 05 |fg:border+bg:bg@0..1 fg:border+bg:bg@41..42 fg:border+bg:bg@43..44 fg:border+bg:bg@119..120

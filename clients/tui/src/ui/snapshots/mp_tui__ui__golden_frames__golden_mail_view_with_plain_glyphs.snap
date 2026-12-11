@@ -5,7 +5,7 @@ expression: "frame_snapshot(&mut mail_fixture(), width, height)"
 == text 160x44 (trailing spaces trimmed) ==
 00 |   mail     contacts     calendar                                                                                                                 fixture   2
 01 |
-02 |╭ Mail ────────────────╮ ╭   Inbox   2 unread ────────────────────────────────╮ ╭ message ─────────────────────────────────────────────────────────────────────╮
+02 |╭ mailboxes ───────────╮ ╭   Inbox   2 unread ────────────────────────────────╮ ╭ message ─────────────────────────────────────────────────────────────────────╮
 03 |│                      │ │                                                    │ │                                                                              │
 04 |│ Inbox              2 │ │ this week ──────────────────────────────────────── │ │ Einladung: Baustellenübergabe — 会 議  ✓                                       │
 05 |│ Drafts             2 │ │▎● Planung Muller     Einladung: Bau… ◇ +       Tue │ │                                                                              │
@@ -25,7 +25,7 @@ expression: "frame_snapshot(&mut mail_fixture(), width, height)"
 19 |│                      │ │                                                    │ │   Your RSVP: No response yet                                                 │
 20 |╰──────────────────────╯ │                                                    │ │   RSVP is emailed to the organizer; not synced to Exchange (no Graph in      │
 21 |                         │                                                    │ │   v1). Press V to respond.                                                   │
-22 |╭ Activity ────────────╮ │                                                    │ │                                                                              │
+22 |╭ activity ────────────╮ │                                                    │ │                                                                              │
 23 |│                      │ │                                                    │ │                                                                              │
 24 |│ No activity yet      │ │                                                    │ │ Hallo Sylvain,                                                               │
 25 |│                      │ │                                                    │ │                                                                              │

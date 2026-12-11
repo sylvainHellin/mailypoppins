@@ -796,10 +796,10 @@ fn activity_pane(app: &mut App) -> String {
             let cells = row(y);
             cells
                 .windows(9)
-                .position(|w| w.concat() == "╭ Activit")
+                .position(|w| w.concat() == "╭ activit")
                 .map(|x| (y, x))
         })
-        .expect("an Activity pane in the frame");
+        .expect("the activity card in the frame");
     let cells = row(top);
     let right = (left + 1..WIDTH as usize)
         .find(|&x| cells[x] == "╮")

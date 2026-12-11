@@ -5,7 +5,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ M                                                                                                                  ──╮
+02 |╭ m                                                                                                                  ──╮
 03 |│       Server Search (All)                                                                                          │
 04 |│ 󰚇     Search In: Current Mailbox                                                                                     │
 05 |│ 󰏫          From: boss@corp.com                                                                                       │
@@ -33,7 +33,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 27 |│                                                                                                                      │
 28 |╰──                                                                                                                    │
 29 |                                                                                                                       │
-30 |╭ A                                                                                                                    │
+30 |╭ a                                                                                                                    │
 31 |│                                                                                                                      │
 32 |│ N                                                                                                                    │
 33 |│                                                                                                                      │

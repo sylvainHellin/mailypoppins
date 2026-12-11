@@ -5,7 +5,7 @@ expression: frame
 == text 120x40 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                󰀒 fixture  2 
 01 |
-02 |╭ Mail ──────────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
+02 |╭ mailboxes ─────────────────────────────╮ ╭ message ──────────────────────────────────────────────────────────────────╮
 03 |│                                        │ │                                                                           │
 04 |│ 󰚇 Inbox                             ·· │ │ Einladung: Baustellenübergabe — 会 議  ✓                                    │
 05 |│ 󰏫 Drafts                            ·· │ │                                                                           │
@@ -33,7 +33,7 @@ expression: frame
 27 |│                                        │ │                                                                           │
 28 |╰─────────────────────────────────── 1/5 ╯ │ │ Bitte bis Freitag bestätigen.                                           │
 29 |                                           │                                                                           │
-30 |╭ Activity ──────────────────────────────╮ │ Grüße                                                                     │
+30 |╭ activity ──────────────────────────────╮ │ Grüße                                                                     │
 31 |│                                        │ │                                                                           │
 32 |│ No activity yet                        │ │                                                                           │
 33 |│                                        │ │                                                                           │

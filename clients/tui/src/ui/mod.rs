@@ -530,6 +530,42 @@ mod tests {
     /// The row the cards start on: under the top line and its gap row.
     const CARDS_TOP: u16 = super::topline::TOP_LINE_HEIGHT;
 
+    /// The top border of every card on the screen, one string per card row.
+    fn card_title_rows(buffer: &Buffer) -> Vec<String> {
+        (0..buffer.area().height)
+            .map(|y| row_text(buffer, y))
+            .filter(|row| row.contains('╭'))
+            .collect()
+    }
+
+    /// Every card names itself in lower case, as the cards design does and
+    /// as `message`, `agenda` and `calendars` already do (PERSO-429): the
+    /// sidebar of one account is `mailboxes`, then the `activity` card, and
+    /// the calendar's event card and event strip are `event`.
+    #[test]
+    fn the_cards_name_themselves_in_lower_case() {
+        let (w, h) = gf::CARDS_WIDE;
+        let mut mail = gf::mail_fixture();
+        mail.show_activity_log = true;
+        let mail = card_title_rows(&render_buffer(&mut mail, w, h)).join("\n");
+        assert!(mail.contains(" mailboxes "), "{mail}");
+        assert!(mail.contains(" activity "), "{mail}");
+        assert!(
+            !mail.contains("Mail") && !mail.contains("Activity"),
+            "{mail}"
+        );
+
+        let (nw, nh) = gf::CARDS_NARROW;
+        for (mut app, w, h) in [
+            (gf::calendar_fixture(), gf::WIDTH, gf::HEIGHT),
+            (gf::calendar_week_app(), nw, nh),
+        ] {
+            let rows = card_title_rows(&render_buffer(&mut app, w, h)).join("\n");
+            assert!(rows.contains(" event "), "{w}: {rows}");
+            assert!(!rows.contains("Event"), "{w}: {rows}");
+        }
+    }
+
     /// The cards start at the terminal's left edge, under the top line and
     /// its gap row, with no frame around the whole screen, and stand one
     /// cell apart, the gap on the canvas.
@@ -540,7 +576,7 @@ mod tests {
         let ground = theme::active().bg;
         let y = CARDS_TOP;
         assert_eq!(buffer[(0, y)].symbol(), "╭", "the sidebar card's corner");
-        assert!(row_text(&buffer, y).contains(" Mail "));
+        assert!(row_text(&buffer, y).contains(" mailboxes "));
         let left_edge = (1..gf::WIDTH)
             .find(|&x| buffer[(x, y)].symbol() == "╮")
             .expect("the sidebar card's right corner");
@@ -646,7 +682,7 @@ mod tests {
         app.recompute_calendar_entries(None);
         let buffer = render_buffer(&mut app, gf::WIDTH, gf::HEIGHT);
         let top = row_text(&buffer, gf::HEIGHT - 5);
-        assert!(top.starts_with("╭ Event "), "the strip's title: {top}");
+        assert!(top.starts_with("╭ event "), "the strip's title: {top}");
         assert_eq!(buffer[(gf::WIDTH - 1, gf::HEIGHT - 5)].symbol(), "╮");
         let line = row_text(&buffer, gf::HEIGHT - 4);
         assert!(line.contains("Enter for the card"), "{line}");
@@ -675,7 +711,7 @@ mod tests {
     /// The width tiers stay keyed on the terminal's own width: 100 columns
     /// keep the split with the reader, and 99 show one card, the list card
     /// across the whole width, as on the narrow figure (cards-05), with no
-    /// sidebar and no Activity card.
+    /// sidebar and no activity card.
     #[test]
     fn the_width_tiers_hold_at_100_columns() {
         let mut app = gf::mail_fixture();
@@ -688,8 +724,8 @@ mod tests {
             let buffer = render_buffer(&mut app, w, h);
             let text: String = (0..h).map(|y| row_text(&buffer, y)).collect();
             assert!(!text.contains(" message "), "{w}: no reader");
-            assert!(!text.contains(" Mail "), "{w}: no sidebar");
-            assert!(!text.contains("Activity"), "{w}: no Activity card");
+            assert!(!text.contains("mailboxes"), "{w}: no sidebar");
+            assert!(!text.contains("activity"), "{w}: no activity card");
             assert!(text.contains("Inbox"), "{w}: the list card");
             assert_eq!(
                 corners(&buffer, CARDS_TOP),
@@ -750,7 +786,7 @@ mod tests {
             );
             assert_eq!(w - (list_right + 2), 80, "{w}: the reader is 80 wide");
             let top = row_text(&buffer, CARDS_TOP);
-            assert!(top[..top.find('╮').unwrap()].contains("Mail"), "{top}");
+            assert!(top[..top.find('╮').unwrap()].contains("mailboxes"), "{top}");
             assert!(top.contains("Inbox"), "{top}");
             // Each card runs down to the gap row over the status line.
             for x in [0, 25, list_right + 2] {
@@ -782,7 +818,7 @@ mod tests {
         );
     }
 
-    /// In the wide layout the Activity card takes the lower half of the
+    /// In the wide layout the activity card takes the lower half of the
     /// sidebar column, under the sidebar card, and the list keeps the full
     /// height.
     #[test]
@@ -792,8 +828,8 @@ mod tests {
         app.show_activity_log = true;
         let buffer = render_buffer(&mut app, w, h);
         let title = (CARDS_TOP..h)
-            .find(|&y| buffer[(0, y)].symbol() == "╭" && row_text(&buffer, y).contains("Activity"))
-            .expect("the Activity card");
+            .find(|&y| buffer[(0, y)].symbol() == "╭" && row_text(&buffer, y).contains("activity"))
+            .expect("the activity card");
         // The content area runs from row 2 to row h - 3: half its rows.
         let column = h - 4;
         assert_eq!(
@@ -802,7 +838,7 @@ mod tests {
             "half the column, closing on the gap row"
         );
         let left: String = row_text(&buffer, title).chars().take(24).collect();
-        assert!(left.contains("Activity"), "in the sidebar column: {left}");
+        assert!(left.contains("activity"), "in the sidebar column: {left}");
         assert_eq!(
             buffer[(0, title - 2)].symbol(),
             "╰",

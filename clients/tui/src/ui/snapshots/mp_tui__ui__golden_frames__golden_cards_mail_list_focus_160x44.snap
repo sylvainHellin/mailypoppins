@@ -5,7 +5,7 @@ expression: "cards_frame_snapshot(&mut mail_fixture(), w, h)"
 == text 160x44 (trailing spaces trimmed) ==
 00 |  󰇰 mail   󰀖 contacts   󰃭 calendar                                                                                                        󰀒 fixture  2 
 01 |
-02 |╭ Mail ────────────────╮ ╭  Inbox  2 unread ────────────────────────────────╮ ╭ message ─────────────────────────────────────────────────────────────────────╮
+02 |╭ mailboxes ───────────╮ ╭  Inbox  2 unread ────────────────────────────────╮ ╭ message ─────────────────────────────────────────────────────────────────────╮
 03 |│                      │ │                                                    │ │                                                                              │
 04 |│ 󰚇 Inbox            2 │ │ this week ──────────────────────────────────────── │ │ Einladung: Baustellenübergabe — 会 議  ✓                                       │
 05 |│ 󰏫 Drafts           2 │ │▎ Planung Muller     Einladung: Bau… 󰃭        Tue │ │                                                                              │
@@ -25,7 +25,7 @@ expression: "cards_frame_snapshot(&mut mail_fixture(), w, h)"
 19 |│                      │ │                                                    │ │   Your RSVP: No response yet                                                 │
 20 |╰──────────────────────╯ │                                                    │ │   RSVP is emailed to the organizer; not synced to Exchange (no Graph in      │
 21 |                         │                                                    │ │   v1). Press V to respond.                                                   │
-22 |╭ Activity ────────────╮ │                                                    │ │                                                                              │
+22 |╭ activity ────────────╮ │                                                    │ │                                                                              │
 23 |│                      │ │                                                    │ │                                                                              │
 24 |│ No activity yet      │ │                                                    │ │ Hallo Sylvain,                                                               │
 25 |│                      │ │                                                    │ │                                                                              │
@@ -62,7 +62,7 @@ expression: "cards_frame_snapshot(&mut mail_fixture(), w, h)"
 19 |bold@84..95
 43 |bold@2..8 bold@36..39 bold@50..51 bold@60..63 bold@75..80 bold@87..88 bold@97..98 bold@106..107 bold@117..118 bold@127..130 bold@137..138 bold@148..153
 == chrome runs (fg and bg of border and title cells, by theme slot; col ranges are half-open) ==
-02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..6 fg:border+bg:bg@6..24 fg:border_focused+bg:bg@25..28 fg:bg+bg:border_focused@28..35 fg:border_focused+bg:bg@35..37 fg:unread+bg:bg@37..38 fg:text_muted+bg:bg@38..45 fg:border_focused+bg:bg@45..79 fg:border+bg:bg@80..82 fg:text_muted+bg:bg@82..89 fg:border+bg:bg@89..160
+02 |fg:border+bg:bg@0..2 fg:text_muted+bg:bg@2..11 fg:border+bg:bg@11..24 fg:border_focused+bg:bg@25..28 fg:bg+bg:border_focused@28..35 fg:border_focused+bg:bg@35..37 fg:unread+bg:bg@37..38 fg:text_muted+bg:bg@38..45 fg:border_focused+bg:bg@45..79 fg:border+bg:bg@80..82 fg:text_muted+bg:bg@82..89 fg:border+bg:bg@89..160
 03 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@78..79 fg:border+bg:bg@80..81 fg:border+bg:bg@159..160
 04 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border+bg:bg@37..77 fg:border_focused+bg:bg@78..79 fg:border+bg:bg@80..81 fg:border+bg:bg@159..160
 05 |fg:border+bg:bg@0..1 fg:border+bg:bg@23..24 fg:border_focused+bg:bg@25..26 fg:border_focused+bg:bg@78..79 fg:border+bg:bg@80..81 fg:border+bg:bg@159..160

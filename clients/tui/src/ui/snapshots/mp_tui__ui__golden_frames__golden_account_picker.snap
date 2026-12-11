@@ -33,7 +33,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 27 |│                                        │ │                                                                           │
 28 |╰─────────────────────────────────── 1/5 ╯ │ │ Bitte bis Freitag bestätigen.                                           │
 29 |                                           │                                                                           │
-30 |╭ Activity ──────────────────────────────╮ │ Grüße                                                                     │
+30 |╭ activity ──────────────────────────────╮ │ Grüße                                                                     │
 31 |│                                        │ │                                                                           │
 32 |│ No activity yet                        │ │                                                                           │
 33 |│                                        │ │                                                                           │
