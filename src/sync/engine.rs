@@ -4138,6 +4138,54 @@ mod tests {
         assert!(gathered, "the stored reply is recorded as rethreaded");
     }
 
+    /// D3h: a pruned row is recorded with its conversation, so the pass's
+    /// `conversation.patch` sets or removes that conversation alone and
+    /// resets no mailbox.
+    #[test]
+    fn a_pass_that_prunes_patches_the_pruned_conversation_without_a_reset() {
+        use crate::daemon::list_patch::{
+            listed_jobs, read_conversations, tests::apply_conversations,
+        };
+        let fx = Fixture::new();
+        let targets = targets();
+        let mailboxes = ["inbox", "archive"];
+        let reply = format!(
+            "From: c@example.com\r\nTo: a@example.com\r\nSubject: Re: root\r\n\
+             Message-ID: <reply@example.com>\r\nIn-Reply-To: <root@example.com>\r\n\
+             References: <root@example.com>\r\nDate: Fri, 8 Aug 2025 10:00:00 +0000\r\n\r\n\
+             reply body\r\n"
+        );
+        let mut backend = FakeBackend::default();
+        backend.script(
+            "INBOX",
+            vec![Ok(fetch(vec![
+                (101, raw("root")),
+                (102, reply.into_bytes()),
+                (103, raw("lone")),
+            ]))],
+        );
+        backend.script("Archive", vec![Ok(fetch(vec![(55, raw("other"))]))]);
+        fx.run(&mut backend, &targets);
+        let mut held = fresh_conversations(&fx, &mailboxes);
+
+        let mut pruning = fetch(vec![]);
+        pruning.vanished = vec![102, 103];
+        backend.script("INBOX", vec![Ok(pruning)]);
+        backend.script("Archive", vec![Ok(fetch(vec![]))]);
+        let result = fx.run(&mut backend, &targets);
+        assert_eq!(result.pruned, 2);
+        let jobs = listed_jobs(
+            fx._tmp.path().join("store.sqlite3"),
+            fx._tmp.path().join("notes"),
+            "acct",
+            result.fresh_observations.take_listed(),
+        );
+        let patches = read_conversations(&fx.store, &jobs).unwrap();
+        assert_eq!(apply_conversations(&mut held, patches), 0, "no reset");
+        assert_eq!(held, fresh_conversations(&fx, &mailboxes));
+        assert_eq!(held["inbox"].len(), 1, "{held:#?}");
+    }
+
     /// #0041, end to end through the engine: the CONDSTORE resume point
     /// survives the passes that know nothing about it, and dies with a
     /// UIDVALIDITY reset.
