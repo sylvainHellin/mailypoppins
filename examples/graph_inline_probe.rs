@@ -293,9 +293,10 @@ fn check_row(store_path: &str, blobs_dir: &str, row: i64) -> Result<()> {
         .collect();
     println!("attachments: {listed:?}");
     let html = read::load_html(&store, &blobs, row).unwrap_or_default();
-    match read::stored_inline_images(&store, &blobs, row)? {
+    match read::inline_references(&store, row)? {
         None => println!("inline images: not classified yet"),
-        Some((images, _)) => {
+        Some(references) => {
+            let (images, _, _) = read::inline_images_of(&blobs, row, &references);
             let page = mailypoppins::parse::embed_inline_images(&html, &images);
             println!(
                 "inline images: {:?}; the rendition carries {} data: image(s) and {} cid: \
