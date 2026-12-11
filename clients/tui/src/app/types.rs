@@ -2339,8 +2339,9 @@ pub enum Action {
     CopyMessageRef,
     /// Open the newest log file from `logs_dir()` in `$EDITOR` (#0025).
     OpenLogFile,
-    /// Open the global config file (`config_path()`) in `$EDITOR`. Changes
-    /// apply on restart (theme is `OnceLock`; no hot-reload).
+    /// Open the global config file (`config_path()`) in `$EDITOR`. A
+    /// hand-edited `theme` shows when the TUI restarts; the command palette's
+    /// `Theme: <name>` rows switch it live (PERSO-440).
     OpenConfigFile,
     OpenAttachment(PathBuf),
     SaveAttachments {

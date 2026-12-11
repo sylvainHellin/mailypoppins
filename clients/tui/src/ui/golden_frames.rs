@@ -65,9 +65,9 @@ pub const HEIGHT: u16 = 40;
 
 /// Pin the process-wide theme to the default palette.
 ///
-/// `theme::init` is a `OnceLock`, so whichever test wins the race sets it for
-/// the whole binary; every path in the test binary resolves to the default
-/// palette, and the assertion below turns a future divergence into a failure
+/// `theme::init` takes effect once, so whichever test wins the race sets it
+/// for the whole binary, and a test that switches the theme holds a pin; every
+/// path in the test binary resolves to the default palette, and the assertion below turns a future divergence into a failure
 /// here instead of an unexplained snapshot diff.
 pub fn pin_theme() {
     let _ = theme::init(theme::DEFAULT_THEME_NAME);

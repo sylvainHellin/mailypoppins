@@ -1,9 +1,11 @@
 //! The TUI's own presentation preferences, `tui.json` beside `config.toml`
 //! (#0142).
 //!
-//! `config.toml` is the user's file, read once at startup and never written by
-//! a client; a choice the TUI makes for the user with a key (today only the
-//! per-account conversation list, `tc`) lives here instead, as the desktop
+//! `config.toml` is the user's file, read once at startup; the one key a
+//! client writes there is the TUI's `theme`, which the user picks from the
+//! command palette and expects to find in the file (PERSO-440). Any other
+//! choice the TUI makes for the user with a key (today only the per-account
+//! conversation list, `tc`) lives here instead, as the desktop
 //! keeps its own in localStorage. The daemon never sees either: they are
 //! presentation, not domain state.
 //!

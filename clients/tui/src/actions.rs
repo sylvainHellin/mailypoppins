@@ -1090,7 +1090,8 @@ pub(super) fn handle_action(
                         let mut outcome = config_edit_outcome(&door, &path, &before);
                         // The TUI's own keys (notifications, the signature
                         // default, the agent) follow the reload at once;
-                        // the theme is painted once at startup.
+                        // a hand-edited theme shows at restart, and the
+                        // palette's theme rows switch it live (PERSO-440).
                         if outcome.reloaded {
                             if let Ok(next) = mp_core::config::load_global_config() {
                                 let note =
@@ -1771,8 +1772,8 @@ pub(super) fn config_edit_outcome(
     }
 }
 
-/// What the outcome line adds when a reload changed the theme, which the TUI
-/// paints once at startup.
+/// What the outcome line adds when a reload changed the theme: a hand edit
+/// shows when the TUI restarts, only the palette's theme rows switch it live.
 pub(super) fn theme_restart_note(held: &str, next: &str) -> Option<&'static str> {
     (held != next).then_some("; the theme changes when the TUI restarts")
 }
@@ -3881,7 +3882,7 @@ mod config_edit_tests {
         assert!(!outcome.reloaded);
     }
 
-    /// The theme is painted once at startup, so a reload that changed it says
+    /// A hand-edited theme shows at restart, so a reload that changed it says
     /// when it shows; any other key needs no word.
     #[test]
     fn only_a_changed_theme_waits_for_the_tui_to_restart() {
