@@ -2004,6 +2004,37 @@ mod tests {
         assert_eq!(fill, Some(crate::theme::active().warning), "{row}");
     }
 
+    /// The oldest entry the activity card takes counts as seen only when the
+    /// card drew it whole: a warning that wraps over several rows and lost
+    /// its first ones off the card's top still raises the pill once the
+    /// terminal narrows, while the same warning drawn whole does not
+    /// (PERSO-429).
+    #[test]
+    fn a_warning_cut_off_the_activity_cards_top_still_raises_the_pill() {
+        use crate::app::StatusLevel;
+        // Two rows on the card's four at 120 by 30, its first naming the
+        // theme, its last ending in "colours".
+        let warning = "Theme 'dusk' not found, using the default colours";
+        let shown = |infos: usize| {
+            let mut app = synced(gf::mail_fixture());
+            app.show_activity_log = true;
+            app.push_status(warning.to_string(), StatusLevel::Warning);
+            for n in 0..infos {
+                app.push_status(format!("Synced {n} messages"), StatusLevel::Info);
+            }
+            let text = gf::text_rows(&render_buffer(&mut app, 120, 30));
+            let (_, fill) = alert_pill(&mut app);
+            (text, fill)
+        };
+        let (text, fill) = shown(3);
+        assert!(text.contains("colours"), "its last row is drawn: {text}");
+        assert!(!text.contains("dusk"), "its first row is not: {text}");
+        assert_eq!(fill, Some(crate::theme::active().warning), "{text}");
+        let (text, fill) = shown(2);
+        assert!(text.contains("dusk") && text.contains("colours"), "{text}");
+        assert_eq!(fill, None, "drawn whole: {text}");
+    }
+
     /// An unseen error turns the pill to the theme's error colour, and it
     /// counts the warnings beside it.
     #[test]
