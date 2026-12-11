@@ -4099,12 +4099,11 @@ mod tests {
         let fx = Fixture::new();
         let targets = targets();
         let mailboxes = ["inbox", "archive"];
-        let reply = format!(
-            "From: c@example.com\r\nTo: a@example.com\r\nSubject: Re: root\r\n\
+        let reply = "From: c@example.com\r\nTo: a@example.com\r\nSubject: Re: root\r\n\
              Message-ID: <reply@example.com>\r\nIn-Reply-To: <root@example.com>\r\n\
              References: <root@example.com>\r\nDate: Fri, 8 Aug 2025 10:00:00 +0000\r\n\r\n\
              reply body\r\n"
-        );
+            .to_string();
         let mut backend = FakeBackend::default();
         backend.script("INBOX", vec![Ok(fetch(vec![]))]);
         backend.script(
@@ -4149,12 +4148,11 @@ mod tests {
         let fx = Fixture::new();
         let targets = targets();
         let mailboxes = ["inbox", "archive"];
-        let reply = format!(
-            "From: c@example.com\r\nTo: a@example.com\r\nSubject: Re: root\r\n\
+        let reply = "From: c@example.com\r\nTo: a@example.com\r\nSubject: Re: root\r\n\
              Message-ID: <reply@example.com>\r\nIn-Reply-To: <root@example.com>\r\n\
              References: <root@example.com>\r\nDate: Fri, 8 Aug 2025 10:00:00 +0000\r\n\r\n\
              reply body\r\n"
-        );
+            .to_string();
         let mut backend = FakeBackend::default();
         backend.script(
             "INBOX",

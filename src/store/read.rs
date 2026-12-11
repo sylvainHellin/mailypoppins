@@ -2858,9 +2858,13 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>html inside the raw</p>\r\n";
                     "{conv:#?}"
                 );
                 flagged += usize::from(conv.latest.0.is_invite);
-                let one =
-                    list_conversations_of(&fx.store, "alice", mailbox, &[conv.thread_id.clone()])
-                        .unwrap();
+                let one = list_conversations_of(
+                    &fx.store,
+                    "alice",
+                    mailbox,
+                    std::slice::from_ref(&conv.thread_id),
+                )
+                .unwrap();
                 assert_eq!(one, vec![conv.clone()], "{mailbox} {}", conv.thread_id);
             }
             let keys: Vec<String> = full.iter().map(|c| c.thread_id.clone()).collect();
