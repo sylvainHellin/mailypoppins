@@ -1001,14 +1001,17 @@ to `Vec<Line<'static>>`, no ownership rework.
 Two more traps for that cache. (1) Key it in O(1) or the compare is the cost you
 were removing: comparing the whole body `String` every frame is itself O(body
 length), so `PreviewBody` got a content `epoch` that bumps only on a real
-change, and the cache keys on `(epoch, width)` (it also carried an image-set
-element until #0109 retired inline images). The skip-draft and
+change, and the cache keys on that epoch and the width (it also carried an
+image-set element until #0109 retired inline images). The skip-draft and
 primed paths refill the same text every frame, so the bump has to be gated on an
 actual `(key, text)` change or the epoch churns and the cache never hits. (2)
-Theme is not a cache key: it is set once at startup through a `OnceLock`
-(`theme::init`) with no in-session switch, so the colors baked into the cached
-lines can never go stale. If a runtime theme toggle is ever added, it must
-invalidate this cache (and the invite memo, which also bakes theme colors).
+The theme is a key too: the command palette switches it in session
+(PERSO-440), and the cached lines carry its colours, so the key is
+`(epoch, width, theme::revision())` and every switch moves the revision. A key
+rather than an invalidation in the switch, so a later switch path cannot forget
+it; anything else that keeps theme colours across frames keys on the revision
+the same way. The invite memo holds the parsed event and no styles, so it needs
+none.
 
 The dirty-flag redraw (same ticket) has one non-obvious safety point: the
 `watch_rx` `Disconnected` arm re-runs every iteration once it fires (the

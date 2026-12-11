@@ -132,7 +132,8 @@ pub struct App {
     /// (PERSO-429). See [`PreviewAttachments`].
     pub preview_attachments: PreviewAttachments,
     /// The wrapped/styled lines behind the preview pane, memoised by
-    /// `(body epoch, body width)` (#0093, narrowed in #0109). Rebuilt from
+    /// `(body epoch, body width, theme revision)` (#0093, narrowed in #0109,
+    /// the theme added in PERSO-440). Rebuilt from
     /// [`App::preview_body`] only when one of those moves, so a scroll or an
     /// unrelated keypress reuses the parse instead of redoing it. Refreshed
     /// inside [`crate::ui::preview::render_reader`], the one place that

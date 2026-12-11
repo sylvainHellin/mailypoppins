@@ -1070,9 +1070,11 @@ User-owned config:
 
 - The config file is `~/.config/mailypoppins/config.toml`, a multi-account `[[accounts]]` array.
   It is user-edited and holds connection and account-level settings.
-  Two writers besides the user: the daemon appends an account for `config.init` and `config.add_account`, and the TUI rewrites the top-level `theme` key when the user picks a theme in its command palette (PERSO-440), keeping every other line and comment.
+  Two writers besides the user, the daemon and the TUI.
+  The daemon's `config.add_account` reads the file and appends an account block to it; `config.init` builds a new document from its parameters (an optional `theme`, `notifications` and `secrets_backend`, then the account), written only when no file exists or when the caller sends `replace: true`, which deliberately supersedes the whole file, an earlier theme save included.
+  The TUI rewrites the top-level `theme` key when the user picks a theme in its command palette (PERSO-440), keeping every other line and comment.
   The theme is client-side presentation the daemon never reads (`OBS-07`), so the TUI writes it itself rather than through a daemon method; `mp config show` reports the theme the daemon loaded until its next reload.
-  Both writers replace the file atomically while holding an exclusive lock on `config.toml.lock` beside it (`ConfigFileLock`), and the daemon reads the file it extends inside that lock, so neither loses the other's write; an editor (`mp config open`, `sc`) takes no lock.
+  Every write replaces the file atomically while holding an exclusive lock on `config.toml.lock` beside it (`ConfigFileLock`): `config.add_account` takes it before it reads the file it extends, `config.init` before it writes, and the TUI before its read, so an append and a theme save never lose each other's change; an editor (`mp config open`, `sc`) takes no lock.
 - The secrets file is `~/.config/mailypoppins/secrets.enc`, machine-bound encrypted (see [secrets.md](secrets.md)).
 - The signatures directory is `~/.config/mailypoppins/signatures/`, one `<name>.md` per signature (#0107).
   App-managed rather than user-owned, but it sits under the config dir because a signature is something the user also edits by hand; the selection of a default is app state and lives in the data dir instead.
