@@ -1981,7 +1981,7 @@ impl App {
             return;
         }
         if self.active_kind() == MailboxKind::Sent {
-            self.set_status("You are the organizer of this invite — nothing to RSVP".to_string());
+            self.set_status("You are the organizer of this invite: nothing to RSVP".to_string());
             return;
         }
         let subject = email.subject.clone();
@@ -3801,14 +3801,11 @@ fn rsvp_refusal(event: Option<&mp_core::types::EventFrontmatter>) -> Option<Stri
         return Some("Only received invitations (REQUEST) can be RSVP'd".to_string());
     }
     if event.is_some_and(|e| e.cancelled) {
-        return Some(
-            "This event was cancelled by the organizer \u{2014} nothing to RSVP".to_string(),
-        );
+        return Some("This event was cancelled by the organizer; nothing to RSVP".to_string());
     }
     if event.is_some_and(|e| e.superseded) {
         return Some(
-            "A newer version of this invitation has arrived \u{2014} RSVP from that one"
-                .to_string(),
+            "A newer version of this invitation has arrived; RSVP from that one".to_string(),
         );
     }
     None

@@ -270,6 +270,7 @@ pub const FOLDED: Glyph = Glyph::unicode("\u{25B8}");
 pub const UNFOLDED: Glyph = Glyph::unicode("\u{25BE}");
 /// The head of the now line.
 pub const NOW: Glyph = Glyph::unicode("\u{25CF}");
+/// The mark between the items of one line (`Inbox · 3 unread`).
 pub const SEPARATOR: Glyph = Glyph::unicode("\u{B7}");
 /// An event that runs past the last row of the week grid.
 pub const RUNS_ON: Glyph = Glyph::unicode("\u{2193}");
@@ -574,12 +575,9 @@ mod tests {
         test_only
     }
 
-    /// No code outside this table holds a Nerd Font icon, so `glyphs =
-    /// "plain"` reaches every mark the client draws: a private-use code
-    /// point, written as it is or as a `\u{...}` escape, in a source file
-    /// under `src/` other than this one fails here, test code aside.
-    #[test]
-    fn no_source_outside_the_table_holds_a_private_use_glyph() {
+    /// The `src/` directory of this crate and every `.rs` file under it,
+    /// with its source.
+    fn source_files() -> (std::path::PathBuf, Vec<(std::path::PathBuf, String)>) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut stack = vec![root.clone()];
         let mut files = Vec::new();
@@ -594,6 +592,142 @@ mod tests {
                 }
             }
         }
+        (root, files)
+    }
+
+    /// An em dash or an en dash, which the house style keeps out of text.
+    fn is_dash(c: char) -> bool {
+        matches!(c, '\u{2014}' | '\u{2013}')
+    }
+
+    /// The dash a `\u{...}` escape at the head of `chars` spells, if any.
+    fn escaped_dash(chars: &[char]) -> Option<char> {
+        let hex: String = chars
+            .strip_prefix(&['\\', 'u', '{'])?
+            .iter()
+            .take_while(|c| **c != '}')
+            .collect();
+        u32::from_str_radix(&hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .filter(|c| is_dash(*c))
+    }
+
+    /// The dashes in the string literals of `lines`, written as they are or
+    /// as `\u{...}` escapes, with the 1-based line each sits on. Comments
+    /// are skipped; a string literal may span lines.
+    fn dashes_in_literals(lines: &[&str]) -> Vec<(usize, char)> {
+        let mut found = Vec::new();
+        let mut in_string = false;
+        for (n, line) in lines.iter().enumerate() {
+            let chars: Vec<char> = line.chars().collect();
+            let mut at = 0;
+            while at < chars.len() {
+                let c = chars[at];
+                if in_string {
+                    match c {
+                        '\\' if chars.get(at + 1) == Some(&'u') => {
+                            found.extend(escaped_dash(&chars[at..]).map(|c| (n + 1, c)));
+                            at += 2;
+                        }
+                        '\\' => at += 2,
+                        '"' => {
+                            in_string = false;
+                            at += 1;
+                        }
+                        _ => {
+                            if is_dash(c) {
+                                found.push((n + 1, c));
+                            }
+                            at += 1;
+                        }
+                    }
+                    continue;
+                }
+                match c {
+                    '/' if chars.get(at + 1) == Some(&'/') => break,
+                    '"' => {
+                        in_string = true;
+                        at += 1;
+                    }
+                    '\'' if chars.get(at + 1) == Some(&'\\') => {
+                        found.extend(escaped_dash(&chars[at + 1..]).map(|c| (n + 1, c)));
+                        let close = chars[at + 2..].iter().position(|c| *c == '\'');
+                        at = close.map_or(chars.len(), |close| at + 3 + close);
+                    }
+                    '\'' if chars.get(at + 2) == Some(&'\'') => {
+                        if is_dash(chars[at + 1]) {
+                            found.push((n + 1, chars[at + 1]));
+                        }
+                        at += 3;
+                    }
+                    _ => at += 1,
+                }
+            }
+        }
+        found
+    }
+
+    /// No text the client shows carries an em or en dash (PERSO-429): a
+    /// U+2014 or U+2013, written as it is or as a `\u{...}` escape, in a
+    /// string or char literal of a source file under `src/` fails here,
+    /// comments and test code aside.
+    #[test]
+    fn no_source_string_holds_an_em_or_en_dash() {
+        let (root, files) = source_files();
+        let test_only = test_only_files(&files);
+        let mut failures = Vec::new();
+        for (path, source) in &files {
+            if test_only.contains(path) {
+                continue;
+            }
+            for (line, dash) in dashes_in_literals(&outside_test_modules(source)) {
+                failures.push(format!(
+                    "{}:{line}: U+{:04X}",
+                    path.strip_prefix(&root).unwrap_or(path).display(),
+                    dash as u32
+                ));
+            }
+        }
+        assert!(files.len() > 40, "the walk found {} files", files.len());
+        assert!(
+            test_only.iter().any(|p| p.ends_with("preview_tests.rs")),
+            "the test-only modules are found"
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The dash scan reads written and escaped dashes in literals, and
+    /// leaves comments and other text alone.
+    #[test]
+    fn the_dash_scan_finds_literals_and_skips_comments() {
+        let source = "let a = \"x \u{2014} y\"; // a \u{2014} comment\n\
+                      /// doc \u{2013} line\n\
+                      let b = \"x \\u{2013} y\"; let f = '\\u{2014}';\n\
+                      let c = '\u{2014}';\n\
+                      let d = \"a \\\" \u{2014}\n\
+                      still a string\";\n\
+                      let e: &'static str = \"\u{B7}\";\n";
+        let lines: Vec<&str> = source.lines().collect();
+        assert_eq!(
+            dashes_in_literals(&lines),
+            vec![
+                (1, '\u{2014}'),
+                (3, '\u{2013}'),
+                (3, '\u{2014}'),
+                (4, '\u{2014}'),
+                (5, '\u{2014}')
+            ]
+        );
+    }
+
+    /// No code outside this table holds a Nerd Font icon, so `glyphs =
+    /// "plain"` reaches every mark the client draws: a private-use code
+    /// point, written as it is or as a `\u{...}` escape, in a source file
+    /// under `src/` other than this one fails here, test code aside.
+    #[test]
+    fn no_source_outside_the_table_holds_a_private_use_glyph() {
+        let (root, files) = source_files();
         let test_only = test_only_files(&files);
         let table = root.join("glyphs.rs");
         let mut failures = Vec::new();

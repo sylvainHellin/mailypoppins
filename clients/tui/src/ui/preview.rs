@@ -558,7 +558,10 @@ pub fn event_card_lines(event: &EventFrontmatter, is_sent: bool) -> Vec<Line<'st
         )));
         for att in &event.attendees {
             lines.push(Line::from(vec![
-                Span::styled(format!("  {} — ", att.address), value_style),
+                Span::styled(
+                    format!("  {} {} ", att.address, glyphs::SEPARATOR.get()),
+                    value_style,
+                ),
                 Span::styled(humanize_status(&att.status), rsvp_style(&att.status)),
             ]));
         }

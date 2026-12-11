@@ -121,7 +121,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     }
     if cv.index.is_none() {
         let msg = Paragraph::new(Line::from(Span::styled(
-            "No contact cache yet — press r to build the index.",
+            "No contact cache yet. Press r to build the index.",
             Style::default().fg(theme::active().text_muted),
         )))
         .style(Style::default().bg(theme::active().bg));

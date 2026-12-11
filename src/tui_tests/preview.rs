@@ -62,7 +62,7 @@ fn the_card_shows_the_rsvp_derived_from_the_sent_reply() {
         .join("\n");
     assert!(text.contains("Your RSVP: Declined"), "text=\n{text}");
     assert!(
-        text.contains("me@example.com \u{2014} Declined"),
+        text.contains("me@example.com \u{B7} Declined"),
         "text=\n{text}"
     );
 }
