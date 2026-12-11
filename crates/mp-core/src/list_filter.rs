@@ -52,8 +52,9 @@ pub fn text_matches(text: &ListText<'_>, needle_lower: &str) -> bool {
 
 /// Whether a stored row, its fields as `message.list` spells them, matches
 /// `needle_lower`: [`text_matches`] on the row's [`ShownText`], each shown
-/// form built only when the ones before it did not match, the date's parse
-/// last.
+/// form built only when the ones before it did not match, the names borrowed
+/// from the fields where they can be, the date's parse last and only when
+/// the needle could be in it ([`date_can_hold`]).
 pub fn row_matches(
     subject: &str,
     from: &str,
@@ -62,14 +63,48 @@ pub fn row_matches(
     needle_lower: &str,
 ) -> bool {
     contains(shown_subject(subject), needle_lower)
-        || contains(&shown_sender(from), needle_lower)
-        || contains(&shown_recipient(to), needle_lower)
-        || contains(&shown_date(date_display), needle_lower)
+        || contains(
+            &crate::parse::sender_display_name_borrowed(from),
+            needle_lower,
+        )
+        || crate::addresses::first_address(to).map_or(needle_lower.is_empty(), |first| {
+            contains(
+                &crate::parse::sender_display_name_borrowed(first),
+                needle_lower,
+            )
+        })
+        || (date_can_hold(needle_lower) && contains(&shown_date(date_display), needle_lower))
 }
 
-/// Whether `haystack`, lowercased, contains `needle_lower`.
+/// Whether `needle_lower` could be in a [`shown_date`]: that is empty or
+/// chrono's `%Y-%m-%d`, digits and `-`, with a `+` before a year past 9999,
+/// so a needle holding any other character is in none and the date's parse
+/// can be skipped. The empty needle is in every text.
+fn date_can_hold(needle_lower: &str) -> bool {
+    needle_lower
+        .bytes()
+        .all(|b| b.is_ascii_digit() || b == b'-' || b == b'+')
+}
+
+/// Whether `haystack`, lowercased, contains `needle_lower`. An ASCII
+/// haystack lowercases byte for byte to ASCII, so it is searched in place:
+/// a needle holding any other character is in none of it, and an ASCII one
+/// is compared with each window lowercased. Any other haystack is lowercased
+/// whole, Unicode's lowercase being able to change a text's length and to
+/// depend on context (a final `Σ`).
 fn contains(haystack: &str, needle_lower: &str) -> bool {
-    haystack.to_lowercase().contains(needle_lower)
+    if !haystack.is_ascii() {
+        return haystack.to_lowercase().contains(needle_lower);
+    }
+    let (haystack, needle) = (haystack.as_bytes(), needle_lower.as_bytes());
+    needle.is_empty()
+        || (needle_lower.is_ascii()
+            && haystack.windows(needle.len()).any(|window| {
+                window
+                    .iter()
+                    .zip(needle)
+                    .all(|(h, n)| h.to_ascii_lowercase() == *n)
+            }))
 }
 
 /// The shown forms of a stored row's texts.
@@ -261,5 +296,232 @@ mod tests {
         for miss in ["x.example", "carol", "dec", "2025-01-01"] {
             assert!(!matches(miss), "{miss}");
         }
+    }
+
+    /// The rule as it is defined: every shown form built whole, lowercased
+    /// whole and searched. [`row_matches`] must keep exactly the rows this
+    /// keeps.
+    fn reference_row_matches(
+        subject: &str,
+        from: &str,
+        to: &str,
+        date_display: &str,
+        needle_lower: &str,
+    ) -> bool {
+        let contains = |haystack: &str| haystack.to_lowercase().contains(needle_lower);
+        contains(shown_subject(subject))
+            || contains(&shown_sender(from))
+            || contains(&shown_recipient(to))
+            || contains(&shown_date(date_display))
+    }
+
+    /// A fixed-seed generator (Knuth's MMIX LCG), so the differential test
+    /// draws the same rows on every run and needs no dependency.
+    struct Draw(u64);
+
+    impl Draw {
+        fn next(&mut self) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) as usize
+        }
+
+        fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+            from[self.next() % from.len()]
+        }
+
+        /// A piece of `text` between two char boundaries, at most 6 chars.
+        fn slice(&mut self, text: &str) -> String {
+            let chars: Vec<char> = text.chars().collect();
+            if chars.is_empty() {
+                return String::new();
+            }
+            let start = self.next() % chars.len();
+            let len = 1 + self.next() % 6;
+            chars[start..(start + len).min(chars.len())]
+                .iter()
+                .collect()
+        }
+
+        fn mailbox(&mut self) -> String {
+            const NAMES: &[&str] = &[
+                "Ada",
+                "Ada Lovelace",
+                "\"Doe, Jane\"",
+                "\"ACME \\\"Billing\\\"\"",
+                "Élodie Müller",
+                "Μαρία ΘΕΟΣ",
+                "İnci",
+                "\"a@x.example\"",
+                "",
+                "  ",
+                "Bob (Team, B)",
+                "\"Unclosed",
+                "Team:",
+                "ẞtraße",
+                "\"<odd>; x\"",
+                "Al\\ice",
+                "Zoë)",
+            ];
+            const ADDRESSES: &[&str] = &[
+                "ada@x.example",
+                "ADA@X.EXAMPLE",
+                "jane@y.example",
+                "\"john doe\"@z.example",
+                "",
+                " ",
+                "bad",
+                "a@b@c",
+                "élodie@exemple.fr",
+            ];
+            let name = self.pick(NAMES);
+            let address = self.pick(ADDRESSES);
+            match self.next() % 8 {
+                0 => address.to_string(),
+                1 => format!("<{address}>"),
+                2 => name.to_string(),
+                3 => format!("{name} <{address}"),
+                4 => format!("{address} (comment, \"x)"),
+                5 => format!("(c) {name} <{address}>"),
+                _ => format!("{name} <{address}>"),
+            }
+        }
+
+        fn mailboxes(&mut self) -> String {
+            match self.next() % 7 {
+                0 => String::new(),
+                1 => "undisclosed-recipients:;".to_string(),
+                2 => format!("Team: {}, {};", self.mailbox(), self.mailbox()),
+                3 => format!("{}; {}", self.mailbox(), self.mailbox()),
+                4 => format!(", {},, {}", self.mailbox(), self.mailbox()),
+                5 => format!("{}, {}, {}", self.mailbox(), self.mailbox(), self.mailbox()),
+                _ => self.mailbox(),
+            }
+        }
+    }
+
+    /// The fast [`row_matches`] keeps exactly what [`reference_row_matches`]
+    /// keeps, over a few thousand drawn rows and needles: quoted, commented
+    /// and non-ASCII names, groups, malformed and empty fields, needles with
+    /// spaces, date characters and letters whose lowercase changes length.
+    #[test]
+    fn window_filter_fast_rule_agrees_with_the_reference() {
+        const SUBJECTS: &[&str] = &[
+            "Invoice March",
+            "weekly REPORT",
+            "Θέμα ΘΕΟΣ",
+            "",
+            "re: x",
+            "Straße",
+            "İstanbul",
+            "2024-12-31 call",
+            "(no subject)",
+            "  spaced  out ",
+        ];
+        const DATES: &[&str] = &[
+            "Tue, 31 Dec 2024 23:30:00 -0500",
+            "Mon, 1 Jan 2024 00:30:00 +0200",
+            "",
+            "not a date",
+            "Sat, 29 Feb 2025 10:00:00 +0000",
+            "1 Jan 2024 10:00 GMT",
+            "Wed, 02 Oct 2002 08:00:00 EST",
+            "Fri, 13 Mar 2026 25:00:00 +0000",
+        ];
+        const NEEDLES: &[&str] = &[
+            "",
+            " ",
+            "a",
+            "ada",
+            "ADA L",
+            "doe, j",
+            "\"",
+            ",",
+            ";",
+            "<",
+            ">",
+            "@",
+            "(",
+            ")",
+            "\\",
+            "team",
+            "x.example",
+            "élodie",
+            "ÉLO",
+            "μαρία",
+            "θεος",
+            "ς",
+            "σ",
+            "İ",
+            "i̇",
+            "ß",
+            "ss",
+            "ẞ",
+            "straße",
+            "istanbul",
+            "no subject",
+            "(no",
+            "2024",
+            "2024-12",
+            "2024-12-31",
+            "2025-01-01",
+            "2023-12-31",
+            "-",
+            "+",
+            "0",
+            "12-3",
+            "1-0",
+            "02",
+            "zqxv",
+            "bad",
+            "undisclosed",
+            "billing\"",
+            "john doe",
+        ];
+        let mut draw = Draw(0x0D3C);
+        let (mut hits, mut tests) = (0, 0);
+        for _ in 0..3000 {
+            let subject = draw.pick(SUBJECTS);
+            let from = draw.mailboxes();
+            let to = draw.mailboxes();
+            let date = draw.pick(DATES);
+            for field in [from.as_str(), to.as_str()] {
+                assert_eq!(
+                    crate::parse::sender_display_name_borrowed(field),
+                    shown_sender(field),
+                    "{field:?}"
+                );
+                assert_eq!(
+                    crate::addresses::first_address(field),
+                    crate::addresses::split_addresses(field)
+                        .first()
+                        .map(String::as_str),
+                    "{field:?}"
+                );
+            }
+            let mut texts: Vec<String> = (0..8).map(|_| draw.pick(NEEDLES).to_string()).collect();
+            for field in [subject, from.as_str(), to.as_str(), date] {
+                let piece = draw.slice(field);
+                texts.push(piece.to_uppercase());
+                texts.push(piece);
+            }
+            for text in texts {
+                let needle = needle(&text);
+                let expected = reference_row_matches(subject, &from, &to, date, &needle);
+                assert_eq!(
+                    row_matches(subject, &from, &to, date, &needle),
+                    expected,
+                    "{subject:?} / {from:?} / {to:?} / {date:?} on {text:?}"
+                );
+                hits += usize::from(expected);
+                tests += 1;
+            }
+        }
+        assert!(
+            hits > tests / 10 && hits < tests * 9 / 10,
+            "{hits} of {tests}"
+        );
     }
 }

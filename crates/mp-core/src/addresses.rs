@@ -185,6 +185,39 @@ pub fn split_addresses(s: &str) -> Vec<String> {
     parts
 }
 
+/// The first entry [`split_addresses`] answers, borrowed from `s`; `None`
+/// when it answers none. A plain list ([`crate::parse::plain_mailboxes`]) is
+/// cut by a scan of `s` itself, any other on the same characters
+/// [`split_addresses`] reads.
+pub fn first_address(s: &str) -> Option<&str> {
+    let mut start = 0;
+    let mut cut = |at: usize| {
+        let part = s[start..at].trim();
+        start = at + 1;
+        (!part.is_empty()).then_some(part)
+    };
+    if crate::parse::plain_mailboxes(s) {
+        let mut quoted = false;
+        for (at, b) in s.bytes().enumerate() {
+            quoted ^= b == b'"';
+            if b == b',' && !quoted {
+                if let Some(part) = cut(at) {
+                    return Some(part);
+                }
+            }
+        }
+    } else {
+        for (at, c, quoted) in crate::parse::uncommented_chars(s) {
+            if c == ',' && !quoted {
+                if let Some(part) = cut(at) {
+                    return Some(part);
+                }
+            }
+        }
+    }
+    cut(s.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2754,6 +2754,73 @@ pub fn sender_display_name(raw: &str) -> String {
     }
 }
 
+/// [`sender_display_name`], borrowed from `raw` when it is one plain mailbox
+/// ([`plain_mailboxes`], no `,` or `;` outside a quoted string): then
+/// [`display_mailbox`]'s reading is a scan of `raw` itself, its last `<`
+/// outside a quoted string, the first `>` outside one after it, and the name
+/// before it, with no character list built. Any other header, and a name
+/// holding a quoted string, goes through the same functions
+/// [`sender_display_name`] does. The list filter reads one per row
+/// ([`crate::list_filter::row_matches`]), which is why it avoids the parse's
+/// allocations.
+pub fn sender_display_name_borrowed(raw: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !plain_mailboxes(raw) {
+        return Cow::Owned(sender_display_name(raw));
+    }
+    // Every byte tested is ASCII, which no byte of a multi-byte character is.
+    let bytes = raw.as_bytes();
+    let mut quoted = false;
+    let mut open = None;
+    for (at, &b) in bytes.iter().enumerate() {
+        match b {
+            b'"' => quoted = !quoted,
+            b',' | b';' if !quoted => return Cow::Owned(sender_display_name(raw)),
+            b'<' if !quoted => open = Some(at),
+            _ => {}
+        }
+    }
+    // The `<` is outside a quoted string, so the scan after it starts outside.
+    let Some(open) = open else {
+        return Cow::Borrowed(raw.trim());
+    };
+    let mut quoted = false;
+    let close = bytes[open + 1..].iter().position(|&b| {
+        quoted ^= b == b'"';
+        b == b'>' && !quoted
+    });
+    let Some(close) = close.map(|at| open + 1 + at) else {
+        return Cow::Borrowed(raw.trim());
+    };
+    let address = raw[open + 1..close].trim();
+    if address.is_empty() {
+        return Cow::Borrowed(raw.trim());
+    }
+    let name = &raw[..open];
+    let name = if name.contains('"') {
+        Cow::Owned(unquoted_display_name(name))
+    } else {
+        Cow::Borrowed(name.trim())
+    };
+    let repeats_address = if name.is_ascii() && address.is_ascii() {
+        name.eq_ignore_ascii_case(address)
+    } else {
+        name.to_lowercase() == address.to_lowercase()
+    };
+    if name.is_empty() || repeats_address {
+        Cow::Borrowed(address)
+    } else {
+        name
+    }
+}
+
+/// Whether [`uncommented_chars`] reads `raw` as `raw` itself, every `"`
+/// toggling a quoted string: it holds no `(`, so no comment, no `\`, so no
+/// escape, and its quoted strings are all closed, so none is a literal.
+pub(crate) fn plain_mailboxes(raw: &str) -> bool {
+    !raw.contains(['(', '\\']) && raw.bytes().filter(|&b| b == b'"').count() % 2 == 0
+}
+
 /// A `From` as a reader is shown it, whole: `Name <address>` with the
 /// address the header's last `<...>` holds and the name everything before
 /// it, unquoted and unescaped (`A <a@x>, B <b@y>` is shown as it is), the
