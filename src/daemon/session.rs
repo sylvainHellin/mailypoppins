@@ -616,6 +616,7 @@ mod tests {
                 "message.set_flag".to_string(),
                 "message.set_read".to_string(),
                 "message.thread".to_string(),
+                "message.window_ids".to_string(),
                 "note.clear".to_string(),
                 "note.clear_done".to_string(),
                 "note.done".to_string(),

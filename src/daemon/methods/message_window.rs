@@ -17,8 +17,16 @@
 //! Every parameter is bounded before the store is touched: `before + after`
 //! is cut to [`LIST_WINDOW_MAX_ROWS`], a cursor is at most
 //! [`MAX_CURSOR_CHARS`] characters, and a position past the end is the end.
-//! `filter` and `view: "conversations"` are refused until the units that add
-//! them.
+//! `view: "conversations"` is refused until the unit that adds it.
+//!
+//! A `filter {text, flagged, noted}` (D3c) keeps the rows the TUI's in-list
+//! filter keeps: [`mp_core::list_filter::row_matches`] on the row's shown
+//! subject, sender, recipient and date, the `\Flagged` flag, a note. The rule
+//! is Rust (case folding beyond ASCII, display names, the date as shown), so
+//! a filtered read walks the mailbox once on `messages_list`, every text
+//! bound, none of it in the SQL; the window's places then count the kept rows
+//! and the answer adds `filtered_total`. `message.window_ids` answers every
+//! kept id, what select all acts on.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,8 +36,10 @@ use base64::Engine as _;
 use futures::future::BoxFuture;
 use serde_json::{Map, Value};
 
+use mp_core::list_filter::{needle, row_matches};
 use mp_protocol::listing::{
-    ListRow, MessageListWindow, LIST_WINDOW_MAX_ROWS, METHOD_MESSAGE_LIST_WINDOW,
+    ListRow, MessageListWindow, MessageWindowIds, LIST_FILTER_MAX_CHARS, LIST_WINDOW_MAX_ROWS,
+    METHOD_MESSAGE_LIST_WINDOW, METHOD_MESSAGE_WINDOW_IDS,
 };
 use mp_protocol::RpcError;
 
@@ -37,7 +47,7 @@ use crate::config::AccountConfig;
 use crate::selector::Selector;
 use crate::store::pool::read_store;
 use crate::store::read;
-use crate::store::window::{self, Anchor, ListKey, Window};
+use crate::store::window::{self, Anchor, FilterRow, ListKey, Window};
 
 use super::super::config::ConfigStore;
 use super::super::dispatch::{
@@ -48,13 +58,12 @@ use super::super::notes::NoteMarks;
 use super::super::state::CanonicalState;
 use super::{internal, invalid_params, only_params, string_param};
 
-/// The windowed listing, a query: it reads the store and changes nothing.
-/// Durable, as every read is.
-pub const MESSAGE_WINDOW_METHOD_SPECS: [MethodSpec; 1] = [MethodSpec::new(
-    METHOD_MESSAGE_LIST_WINDOW,
-    MethodKind::Query,
-    1,
-)];
+/// The windowed listing and the ids of a filtered listing, queries: they
+/// read the store and change nothing. Durable, as every read is.
+pub const MESSAGE_WINDOW_METHOD_SPECS: [MethodSpec; 2] = [
+    MethodSpec::new(METHOD_MESSAGE_LIST_WINDOW, MethodKind::Query, 1),
+    MethodSpec::new(METHOD_MESSAGE_WINDOW_IDS, MethodKind::Query, 1),
+];
 
 /// The longest cursor accepted. A daemon-issued one is about sixty
 /// characters plus the account and mailbox names; anything near this is not
@@ -77,13 +86,170 @@ pub struct MessageListWindowMethod {
     canonical: Arc<CanonicalState>,
 }
 
-/// Register `message.list_window` on `dispatcher`.
+/// The parameters `message.window_ids` takes.
+const IDS_PARAMS: [&str; 3] = ["account", "mailbox", "filter"];
+
+/// The members a `filter` object takes.
+const FILTER_MEMBERS: [&str; 3] = ["text", "flagged", "noted"];
+
+/// `message.window_ids`.
+pub struct MessageWindowIdsMethod {
+    config: Arc<ConfigStore>,
+    canonical: Arc<CanonicalState>,
+}
+
+/// Register `message.list_window` and `message.window_ids` on `dispatcher`.
 pub fn register(
     dispatcher: &mut Dispatcher,
     config: Arc<ConfigStore>,
     canonical: Arc<CanonicalState>,
 ) {
-    dispatcher.register(Arc::new(MessageListWindowMethod { config, canonical }));
+    dispatcher.register(Arc::new(MessageListWindowMethod {
+        config: Arc::clone(&config),
+        canonical: Arc::clone(&canonical),
+    }));
+    dispatcher.register(Arc::new(MessageWindowIdsMethod { config, canonical }));
+}
+
+impl Method for MessageWindowIdsMethod {
+    fn spec(&self) -> MethodSpec {
+        MESSAGE_WINDOW_METHOD_SPECS[1]
+    }
+
+    fn call<'a>(
+        &'a self,
+        _ctx: &'a ClientCtx,
+        params: Value,
+        _cancel: CancelToken,
+    ) -> BoxFuture<'a, Result<Outcome, DomainError>> {
+        Box::pin(async move {
+            let result = async {
+                only_params(METHOD_MESSAGE_WINDOW_IDS, &params, &IDS_PARAMS)?;
+                let filter = filter_param(&params)?;
+                let name = string_param(&params, "account")?;
+                let wanted = string_param(&params, "mailbox")?;
+                let accounts = self.config.accounts();
+                let account = super::account::ready_account(&accounts, &name)?;
+                let mailbox = super::message::resolve_mailbox(account, &wanted)?;
+                let path = crate::config::store_path(&name);
+                let notes = super::super::notes::path();
+                // Read before the ids: an event at or below it is in them.
+                let as_of = self.canonical.revision().get();
+                tokio::task::spawn_blocking(move || {
+                    let store = read_store(&path)
+                        .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
+                    let filter = filter.unwrap_or_default();
+                    let marks = filter.marks(&notes);
+                    let (ids, total) = window::filtered_ids(
+                        &store,
+                        &name,
+                        &mailbox,
+                        &mut filter.keep(&name, &marks),
+                    )
+                    .map_err(|e| internal(format!("listing the ids of {name}/{mailbox}: {e:#}")))?;
+                    let answer = MessageWindowIds {
+                        account: name,
+                        as_of,
+                        ids,
+                        mailbox,
+                        total: total as u64,
+                    };
+                    serde_json::to_value(answer)
+                        .map_err(|e| internal(format!("serialising the ids: {e}")))
+                })
+                .await
+                .map_err(|e| internal(format!("the window ids worker did not finish: {e}")))?
+            }
+            .await;
+            result.map(Outcome::query).map_err(DomainError::from)
+        })
+    }
+}
+
+/// A list filter, validated: the rows it keeps match its text and carry each
+/// mark it asks for.
+#[derive(Clone, Debug, Default)]
+struct Filter {
+    /// The typed text as [`needle`] folds it; empty keeps every text.
+    needle: String,
+    flagged: bool,
+    noted: bool,
+}
+
+impl Filter {
+    /// Whether the filter keeps every row.
+    fn keeps_all(&self) -> bool {
+        self.needle.is_empty() && !self.flagged && !self.noted
+    }
+
+    /// The note marks the filter tests, read only when it asks for notes.
+    fn marks(&self, notes: &std::path::Path) -> NoteMarks {
+        if self.noted {
+            NoteMarks::load(notes)
+        } else {
+            NoteMarks::default()
+        }
+    }
+
+    /// The predicate of the rows of `account` the filter keeps, the marks
+    /// cheapest first and the text last.
+    fn keep<'f>(
+        &'f self,
+        account: &'f str,
+        marks: &'f NoteMarks,
+    ) -> impl FnMut(&FilterRow<'_>) -> bool + 'f {
+        move |row| {
+            (!self.flagged || row.flags().flagged)
+                && (!self.noted || marks.of_message_id(account, row.message_id).is_some())
+                && (self.needle.is_empty()
+                    || row_matches(
+                        row.subject,
+                        row.from,
+                        row.to,
+                        row.date_display,
+                        &self.needle,
+                    ))
+        }
+    }
+}
+
+/// The `filter` object, `None` when absent or `null`: `text` a string of at
+/// most [`LIST_FILTER_MAX_CHARS`] characters, `flagged` and `noted` booleans,
+/// nothing else.
+fn filter_param(params: &Value) -> Result<Option<Filter>, RpcError> {
+    let shape = "filter is an object of text (a string), flagged and noted (booleans)";
+    let object = match params.get("filter") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(object)) => object,
+        Some(_) => return Err(invalid_params(shape)),
+    };
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !FILTER_MEMBERS.contains(&key.as_str()))
+    {
+        return Err(invalid_params(format!("filter has no {unknown}; {shape}")));
+    }
+    let text = match object.get("text") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(text)) => text.as_str(),
+        Some(_) => return Err(invalid_params(shape)),
+    };
+    let chars = text.chars().count();
+    if chars > LIST_FILTER_MAX_CHARS {
+        return Err(invalid_params(format!(
+            "filter text is {chars} characters, over the {LIST_FILTER_MAX_CHARS} accepted"
+        )));
+    }
+    let mark = |member: &str| match object.get(member) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(invalid_params(shape)),
+    };
+    Ok(Some(Filter {
+        needle: needle(text),
+        flagged: mark("flagged")?,
+        noted: mark("noted")?,
+    }))
 }
 
 impl Method for MessageListWindowMethod {
@@ -132,17 +298,15 @@ struct WindowRead {
     path: PathBuf,
     /// The notes file the rows' `note` is read from.
     notes: PathBuf,
+    /// The list filter, `None` when the request gave none.
+    filter: Option<Filter>,
 }
 
 impl WindowRead {
     /// Validate every parameter, gate the account and resolve the mailbox.
     fn resolve(params: &Value, accounts: &[AccountConfig]) -> Result<WindowRead, RpcError> {
         only_params(METHOD_MESSAGE_LIST_WINDOW, params, &PARAMS)?;
-        if params.get("filter").is_some_and(|filter| !filter.is_null()) {
-            return Err(invalid_params(
-                "message.list_window takes no filter yet: this build windows a whole mailbox",
-            ));
-        }
+        let filter = filter_param(params)?;
         match params.get("view") {
             None | Some(Value::Null) => {}
             Some(Value::String(view)) if view == "messages" => {}
@@ -183,6 +347,7 @@ impl WindowRead {
             // Both are at most LIST_WINDOW_MAX_ROWS, which every usize holds.
             before: before as usize,
             after: after as usize,
+            filter,
         })
     }
 
@@ -196,23 +361,53 @@ impl WindowRead {
             after,
             path,
             notes,
+            filter,
         } = self;
         let store = read_store(&path)
             .map_err(|e| internal(format!("opening the store of {name}: {e:#}")))?;
-        let window = window::list_window(&store, &name, &mailbox, anchor, before, after)
-            .map_err(|e| internal(format!("windowing {name}/{mailbox}: {e:#}")))?;
+        let windowing = |e: anyhow::Error| internal(format!("windowing {name}/{mailbox}: {e:#}"));
+        // A filter that keeps every row reads as no filter, and only counts.
+        // A filtered window's places (`position`, the edges, its `total`) are
+        // in the kept rows; the answer's `total` stays the mailbox's.
+        let (window, marks, mailbox_total) =
+            match filter.as_ref().filter(|filter| !filter.keeps_all()) {
+                None => {
+                    let window =
+                        window::list_window(&store, &name, &mailbox, anchor, before, after)
+                            .map_err(windowing)?;
+                    let total = window.total;
+                    (window, NoteMarks::load(&notes), total)
+                }
+                Some(filter) => {
+                    let marks = NoteMarks::load(&notes);
+                    let filtered = window::filtered_window(
+                        &store,
+                        &name,
+                        &mailbox,
+                        anchor,
+                        before,
+                        after,
+                        &mut filter.keep(&name, &marks),
+                    )
+                    .map_err(windowing)?;
+                    (filtered.window, marks, filtered.mailbox_total)
+                }
+            };
         // The twins of the rows (PERSO-244) are read from the whole mailbox,
         // after the window's snapshot, as a limited `message.list` reads them.
         let twins = read::twins_of(&store, &name, window.rows.iter().map(|(row, _)| row))
-            .map_err(|e| internal(format!("windowing {name}/{mailbox}: {e:#}")))?;
-        let marks = NoteMarks::load(&notes);
+            .map_err(windowing)?;
 
         let rows = window
             .rows
             .iter()
             .map(|dated| list_row(&name, dated, &twins, &marks))
             .collect();
-        let answer = answer(&name, &mailbox, &window, rows, as_of);
+        let mut answer = answer(&name, &mailbox, &window, rows, as_of);
+        if filter.is_some() {
+            answer.filtered_total = Some(window.total as u64);
+            answer.total = mailbox_total as u64;
+        }
         serde_json::to_value(answer)
             .map_err(|e| internal(format!("serialising {name}/{mailbox}: {e}")))
     }
