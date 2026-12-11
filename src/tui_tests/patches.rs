@@ -848,6 +848,45 @@ fn patches_behind_a_read_in_flight_go_over_its_answer() {
     }
 }
 
+/// A queued load of a mailbox the sidebar no longer lists reads nothing and
+/// lands nothing, and still closes the patch log its request opened, so the
+/// next patch is folded instead of logged behind a read that never comes.
+#[test]
+fn a_load_of_a_vanished_mailbox_closes_the_patch_log() {
+    for conversations in [false, true] {
+        let mode = if conversations {
+            "conversations"
+        } else {
+            "flat"
+        };
+        let mut fx = Fixture::new("inbox", conversations, promise(conversations));
+        fx.app.reload_current_mailbox();
+        let at = fx
+            .app
+            .pending_actions
+            .iter()
+            .position(|a| matches!(a, Action::LoadMailbox { .. }))
+            .expect("a queued load");
+        let Some(Action::LoadMailbox { generation, .. }) = fx.app.pending_actions.remove(at) else {
+            unreachable!("the position was a load");
+        };
+        let past_the_end = fx.app.mailboxes.len();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        crate::tui::actions::load_mailbox(&mut fx.app, past_the_end, generation, &tx);
+        fx.act(
+            "message.set_flag",
+            "s1@x",
+            "inbox",
+            &json!({"flagged": true}),
+        );
+        assert!(fx.pump() > 0, "{mode}: a patch came");
+        while run_load(&mut fx.app).is_some() {}
+        assert_eq!(fx.list_reads(), 0, "{mode}: no list read");
+        assert_same(&fx.held(), &fx.fresh(), mode);
+        assert_eq!(fx.app.patches.reading(), None, "{mode}: the log is closed");
+    }
+}
+
 /// More than 64 patches behind one read give up the log and read the list
 /// again.
 #[test]

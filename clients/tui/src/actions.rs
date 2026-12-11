@@ -887,6 +887,73 @@ fn selected_selector(app: &App) -> Option<String> {
     app.selected_email()?.selector.clone()
 }
 
+/// Run a queued `Action::LoadMailbox`: read the mailbox at `mailbox_idx` on a
+/// thread of its own and hand the rows back as `BgResult::MailboxLoaded`.
+pub fn load_mailbox(
+    app: &mut App,
+    mailbox_idx: usize,
+    generation: u64,
+    bg_tx: &mpsc::Sender<BgResult>,
+) {
+    // Background mailbox load (P1 step 2, daemon-backed since P5-U4).
+    // Queued by `App::request_mailbox_load` on cache-miss
+    // switches/reloads so the load (seconds on large mailboxes) never
+    // blocks the UI thread. Follows the `BgResult::IndexReady` pattern:
+    // bump `bg_count` (spinner), spawn, deliver via `bg_tx`. The
+    // handler in `tui/bg.rs` drops the result if the generation
+    // or account/mailbox indices went stale meanwhile.
+    //
+    // The thread stays: what changed is that it blocks on one
+    // `message.list_stream` (or `draft.list`) through a `QueryHandle`
+    // instead of on a store open, so the wait is still off the draw
+    // thread and the whole-list transfer is paid once per mailbox
+    // open, as `docs/baselines/decisions/list-transfer.md` chose. The
+    // stream is collected on the session thread (#0138), so the rows
+    // still arrive here as one list.
+    let mailbox = match app.mailboxes.get(mailbox_idx) {
+        Some(mb) => super::app::mailbox_key(mb),
+        // No load runs, so none lands to end the stream in flight or to
+        // close the patch log `request_mailbox_load` opened: both end here,
+        // or the log would hold every later patch until it overflowed.
+        None => {
+            app.restream_landed(generation);
+            app.patch_read_landed(generation);
+            return;
+        }
+    };
+    let account = app.account_config.name.clone();
+    let account_index = app.active_account;
+    let queries = app.session.as_ref().map(|session| session.handle());
+    // A conversation list (#0142) re-expands what the list on screen
+    // has open, so a re-stream does not fold the user's view.
+    let expanded = app
+        .mailbox_lists_conversations(mailbox_idx)
+        .then(|| app.expanded_threads());
+    app.bg_count += 1;
+    let tx = bg_tx.clone();
+    std::thread::spawn(move || {
+        let entries = match queries {
+            Some(queries) => {
+                super::queries::list_mailbox(&queries, &account, &mailbox, expanded.as_deref())
+                    .unwrap_or_else(|e| {
+                        log::warn!("[queries] listing {account}/{mailbox}: {e:#}");
+                        Vec::new()
+                    })
+            }
+            None => {
+                log::warn!("[queries] no daemon session: {account}/{mailbox} lists empty");
+                Vec::new()
+            }
+        };
+        let _ = tx.send(BgResult::MailboxLoaded {
+            account_index,
+            mailbox_idx,
+            generation,
+            entries,
+        });
+    });
+}
+
 // The server half of a mutation is no longer fired from here (#0039): a
 // mutation enqueues its op through `mutations::queue_*` and the durable
 // `pending_ops` drain retires it, which the daemon runs about 1.5 s after the
@@ -1115,65 +1182,7 @@ pub(super) fn handle_action(
         Action::LoadMailbox {
             mailbox_idx,
             generation,
-        } => {
-            // Background mailbox load (P1 step 2, daemon-backed since P5-U4).
-            // Queued by `App::request_mailbox_load` on cache-miss
-            // switches/reloads so the load (seconds on large mailboxes) never
-            // blocks the UI thread. Follows the `BgResult::IndexReady` pattern:
-            // bump `bg_count` (spinner), spawn, deliver via `bg_tx`. The
-            // handler in `tui/bg.rs` drops the result if the generation
-            // or account/mailbox indices went stale meanwhile.
-            //
-            // The thread stays: what changed is that it blocks on one
-            // `message.list_stream` (or `draft.list`) through a `QueryHandle`
-            // instead of on a store open, so the wait is still off the draw
-            // thread and the whole-list transfer is paid once per mailbox
-            // open, as `docs/baselines/decisions/list-transfer.md` chose. The
-            // stream is collected on the session thread (#0138), so the rows
-            // still arrive here as one list.
-            let mailbox = match app.mailboxes.get(mailbox_idx) {
-                Some(mb) => super::app::mailbox_key(mb),
-                // No load runs, so none lands to end the stream in flight.
-                None => {
-                    app.restream_landed(generation);
-                    return Ok(());
-                }
-            };
-            let account = app.account_config.name.clone();
-            let account_index = app.active_account;
-            let queries = app.session.as_ref().map(|session| session.handle());
-            // A conversation list (#0142) re-expands what the list on screen
-            // has open, so a re-stream does not fold the user's view.
-            let expanded = app
-                .mailbox_lists_conversations(mailbox_idx)
-                .then(|| app.expanded_threads());
-            app.bg_count += 1;
-            let tx = bg_tx.clone();
-            std::thread::spawn(move || {
-                let entries = match queries {
-                    Some(queries) => super::queries::list_mailbox(
-                        &queries,
-                        &account,
-                        &mailbox,
-                        expanded.as_deref(),
-                    )
-                    .unwrap_or_else(|e| {
-                        log::warn!("[queries] listing {account}/{mailbox}: {e:#}");
-                        Vec::new()
-                    }),
-                    None => {
-                        log::warn!("[queries] no daemon session: {account}/{mailbox} lists empty");
-                        Vec::new()
-                    }
-                };
-                let _ = tx.send(BgResult::MailboxLoaded {
-                    account_index,
-                    mailbox_idx,
-                    generation,
-                    entries,
-                });
-            });
-        }
+        } => load_mailbox(app, mailbox_idx, generation, bg_tx),
 
         Action::LoadContacts { generation } => {
             // The active account's whole index, off the UI thread: a search
