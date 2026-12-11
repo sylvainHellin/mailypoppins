@@ -653,7 +653,9 @@ pub async fn reconcile(
     // would otherwise be served before its start has reseeded it and moved
     // the mail owed to a block. The reseed below reads a changed account's
     // catalogue from the store its old runtime has open, as it does an
-    // untouched account's. Each start lifts its mark before it commits; a
+    // untouched account's; one whose last start failed has no runtime and
+    // no store open, and is read as an untouched blocked account's is. Each
+    // start lifts its mark before it commits; a
     // mark dropped unlifted covers a start that never ran.
     let _added: Vec<super::opening::Mark> = plan
         .added
@@ -1286,6 +1288,62 @@ mod tests {
             RuntimeHealth::Failed(reason) if reason.contains("no local store")
         ));
         assert!(!super::super::opening::is_starting("zz-startup-kept"));
+    }
+
+    /// The startup's mark is dropped while its start still holds the swap
+    /// lock shared, on each of its returns, so a swap queued on the lock
+    /// cannot take its own mark on the account before the startup's ends it
+    /// (the marks are names, not counts). The drop is observed on this
+    /// thread: the default current-thread runtime runs `start_configured`
+    /// here, and the observer is keyed by an account no other test marks.
+    #[tokio::test]
+    async fn a_startup_mark_is_dropped_under_the_shared_swap_lock() {
+        use super::super::opening::{begin, drop_observer};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let canonical = Arc::new(CanonicalState::new(
+            super::super::state::InstanceId::new("test"),
+            Vec::new(),
+        ));
+        let runtimes = Arc::new(RuntimeTable::default());
+        let store = Rc::new(ConfigStore::new(
+            PathBuf::from("/c/config.toml"),
+            ConfigState::Ok,
+            parse(
+                "[[accounts]]\nname = \"zz-order-kept\"\n\n\
+                 [[accounts]]\nname = \"zz-order-swapped\"\n",
+            ),
+            true,
+        ));
+        runtimes.insert_failure("zz-order-swapped", "the swap's own start".to_string());
+
+        // Left the configuration, started by a swap, started here.
+        for (account, started) in [
+            ("zz-order-gone", false),
+            ("zz-order-swapped", false),
+            ("zz-order-kept", true),
+        ] {
+            let locked_at_drop = Rc::new(RefCell::new(Vec::new()));
+            let _observing = drop_observer::observe(account, {
+                let store = Rc::clone(&store);
+                let locked_at_drop = Rc::clone(&locked_at_drop);
+                move || {
+                    let locked = store.swap.try_write().is_err();
+                    locked_at_drop.borrow_mut().push(locked);
+                }
+            });
+            assert_eq!(
+                start_configured(&store, &runtimes, &canonical, account, begin(account)).await,
+                started,
+                "{account}"
+            );
+            assert_eq!(
+                *locked_at_drop.borrow(),
+                vec![true],
+                "{account}: the mark is dropped once, with the swap lock still held"
+            );
+        }
     }
 
     /// A swap that restarts an account while its first sync runs: the first

@@ -82,7 +82,56 @@ impl Drop for Mark {
         // A mark dropped before its start ended it belongs to an account
         // that left the configuration or a start that panicked: an owed
         // block move stays in its file for the account's next start.
+        #[cfg(test)]
+        drop_observer::notify(&self.0);
         committed(&self.0);
+    }
+}
+
+/// Test-only: run a closure at the moment one account's [`Mark`] is dropped,
+/// so a test can ask what else holds at that instant (the swap lock, for
+/// [`crate::daemon::config::start_configured`]).
+///
+/// Thread-local and keyed by account name: the lib tests run in parallel in
+/// one process and drop marks of their own, and none of them can trip an
+/// observer another test installed, or be tripped by it. A test that uses it
+/// runs on a current-thread runtime, so the drop it watches happens on the
+/// thread that installed the observer.
+#[cfg(test)]
+pub(crate) mod drop_observer {
+    use std::cell::RefCell;
+
+    type Observer = (String, Box<dyn FnMut()>);
+
+    thread_local! {
+        static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
+    }
+
+    /// The installed observer, removed when this is dropped.
+    #[must_use = "dropping it removes the observer at once"]
+    pub(crate) struct Observing(());
+
+    impl Drop for Observing {
+        fn drop(&mut self) {
+            let _ = OBSERVER.try_with(|slot| slot.borrow_mut().take());
+        }
+    }
+
+    /// Call `on_drop` each time a mark on `account` is dropped on this
+    /// thread, until the returned [`Observing`] is dropped.
+    pub(crate) fn observe(account: &str, on_drop: impl FnMut() + 'static) -> Observing {
+        OBSERVER.with(|slot| *slot.borrow_mut() = Some((account.to_string(), Box::new(on_drop))));
+        Observing(())
+    }
+
+    pub(super) fn notify(account: &str) {
+        let _ = OBSERVER.try_with(|slot| {
+            if let Some((name, on_drop)) = slot.borrow_mut().as_mut() {
+                if name == account {
+                    on_drop();
+                }
+            }
+        });
     }
 }
 
