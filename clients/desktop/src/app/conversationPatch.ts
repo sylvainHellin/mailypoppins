@@ -57,16 +57,25 @@ export function touchedThreads(patch: ConversationPatch): Set<string> {
 }
 
 /**
- * `patch`'s ops over `list`, in order, or `"reset"` when one of them is a
- * `reset`, an op this build does not know, or a row without the `ord` it is
- * placed by. A `set` drops every held row of its conversation and places each
- * of its rows; a `remove` drops them. Both name the conversation's state
- * after the change, so a patch laid twice over one list leaves what it left
- * once: the in-flight replay relies on it. The patch carries no total, and a
- * listing's counts its rows, so the list's `total` is its row count.
+ * Whether `patch` asks for the list to be read again: one of its ops is a
+ * `reset`, an op this build does not know, or a `set` with a row without the
+ * `ord` it is placed by.
+ */
+export function resetsConversations(patch: ConversationPatch): boolean {
+  return patch.ops.some((op) => op.op === "reset" || op.op === "unknown" || (op.op === "set" && op.rows.some((r) => r.ord === undefined)));
+}
+
+/**
+ * `patch`'s ops over `list`, in order, or `"reset"` when it resets the list
+ * (`resetsConversations`). A `set` drops every held row of its conversation
+ * and places each of its rows; a `remove` drops them. Both name the
+ * conversation's state after the change, so a patch laid twice over one list
+ * leaves what it left once: the in-flight replay relies on it. The patch
+ * carries no total, and a listing's counts its rows, so the list's `total` is
+ * its row count.
  */
 export function applyConversationPatch(list: ConversationList, patch: ConversationPatch): ConversationList | "reset" {
-  if (patch.ops.some((op) => op.op === "reset" || op.op === "unknown" || (op.op === "set" && op.rows.some((r) => r.ord === undefined)))) return "reset";
+  if (resetsConversations(patch)) return "reset";
   let rows = list.rows.slice();
   for (const op of patch.ops) {
     if (op.op !== "set" && op.op !== "remove") continue;

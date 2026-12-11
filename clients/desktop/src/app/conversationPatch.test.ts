@@ -250,6 +250,16 @@ describe("conversation.patch in the reducer", () => {
     expect([s.selection.conversation, s.selection.message]).toEqual([null, null]);
   });
 
+  it("lays a change still pending over the rows it sets, which may predate its commit", () => {
+    let s = shown(store, true);
+    s = run(s, { type: "mutation_apply", batch: 1, kind: "flag", targets: [{ account: "work", row_id: 2 }], value: true });
+    expect(rows(s).find((r) => r.thread_id === "b")?.flagged).toBe(true);
+    // The daemon's row of `b`, read before the star committed, with a new subject.
+    s = run(s, envelope("conversation.patch", patch([opOf(storeOf(conv("b", 2, { unread: 1, subject: "Re: S2" })), "b")])));
+    const b = rows(s).find((r) => r.thread_id === "b");
+    expect([b?.latest.subject, b?.flagged, b?.latest.flags.flagged]).toEqual(["Re: S2", true, true]);
+  });
+
   it("drops the marks of the conversations it removed and keeps the others", () => {
     let s = shown(store, true);
     s = run(s, { type: "mark_set", keys: [threadKey("work", "a"), threadKey("work", "c")], on: true });
@@ -321,6 +331,15 @@ describe("a conversation patch during a list read", () => {
       const next = answered(run(start, envelope("conversation.patch", patch([{ op: "reset" }]))), gen, lgen, read(before));
       expect(isStale(next.messages)).toBe(true);
     }
+  });
+
+  it("takes a row without its ord for a reset while nothing is held, as it does over a held list", () => {
+    const { s, gen, lgen } = reading();
+    const empty = { ...s, messages: { ...s.messages, data: null } };
+    const { ord: _ord, ...bare } = row(conv("d", 4));
+    const next = answered(run(empty, envelope("conversation.patch", patch([{ op: "set", thread_id: "d", rows: [bare] }]))), gen, lgen, read(before));
+    expect(isStale(next.messages)).toBe(true);
+    expect(next.listPatchLog).toBeNull();
   });
 });
 

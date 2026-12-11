@@ -165,7 +165,7 @@ import {
 import type { CalendarInfo, CalendarReminder, MessageListRow, OutboxListing } from "@/protocol/types";
 import type { ConversationPatch, ConversationPatchOp, ConversationRow, ListPatch, ListPatchOp } from "@/protocol/generated";
 import { applyListPatch, LIST_PATCH_CAPABILITY, PATCH_LOG_CAP, type FlatList } from "@/app/listPatch";
-import { applyConversationPatch, CONVERSATION_PATCH_CAPABILITY, touchedThreads, type ConversationList } from "@/app/conversationPatch";
+import { applyConversationPatch, CONVERSATION_PATCH_CAPABILITY, resetsConversations, touchedThreads, type ConversationList } from "@/app/conversationPatch";
 import { openReminderEvent, reminderDecided, reminderFired, remindersFailed, remindersLoaded, staleReminders } from "@/app/reminders";
 import {
   calendarFailed,
@@ -1251,7 +1251,7 @@ function conversationPatched(s: AppState, payload: unknown): AppState {
   const held = data !== null && data.account === patch.account && data.mailbox === patch.mailbox ? data : null;
   const r = held === null ? null : applyConversationPatch(held, patch);
   // A reset while the first read is out too: that read may predate it.
-  if (r === "reset" || (held === null && patch.ops.some((op) => op.op === "reset" || op.op === "unknown"))) {
+  if (r === "reset" || (held === null && resetsConversations(patch))) {
     return { ...staleListIf(s, (a, m) => a === patch.account && m === patch.mailbox), listPatchLog: null };
   }
   s = logPatch(s, key, patch);
