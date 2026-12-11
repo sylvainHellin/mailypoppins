@@ -13,7 +13,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 07 |│ la    Cycle focus forward                                           Tab    ─ │
 08 |│      Cycle focus backward                                    Shift+Tab    n │
 09 |│       Toggle this help                                                ?    l │
-10 |│       Command palette (run an action by name)                : / Ctrl+p    l │
+10 |│       Command palette (actions and themes by name)           : / Ctrl+p    l │
 11 |│       Zoom / unzoom the focused pane                                  z      │
 12 |│       Toggle activity log                                             !      │
 13 |│       Calendar reminders (snooze, dismiss, open)                      R      │

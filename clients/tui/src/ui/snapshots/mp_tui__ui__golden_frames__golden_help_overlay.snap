@@ -13,7 +13,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 07 |│ 󰄼 Archive                 Cycle focus forward                                           Tab                          │
 08 |│                           Cycle focus backward                                    Shift+Tab                          │
 09 |│                           Toggle this help                                                ?                          │
-10 |╰───────────────────────    Command palette (run an action by name)                : / Ctrl+p                          │
+10 |╰───────────────────────    Command palette (actions and themes by name)           : / Ctrl+p                          │
 11 |                            Zoom / unzoom the focused pane                                  z    ──────────────────────┤
 12 |╭  Inbox  2 unread ───    Toggle activity log                                             !                          │
 13 |│                           Calendar reminders (snooze, dismiss, open)                      R                          │

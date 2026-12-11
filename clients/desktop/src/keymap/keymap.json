@@ -24,11 +24,11 @@
       },
       {
         "key": ":",
-        "action": "Command palette (run an action by name)"
+        "action": "Command palette (actions and themes by name)"
       },
       {
         "key": "Ctrl+p",
-        "action": "Command palette (run an action by name)"
+        "action": "Command palette (actions and themes by name)"
       },
       {
         "key": "z",

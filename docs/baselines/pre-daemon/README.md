@@ -147,6 +147,7 @@ The sync and send slices (`tests/daemon_sync_slice.rs`, `tests/daemon_send_slice
 - The EMAIL LIST rows `ce`, `cA` and `cD` dropped their "(Drafts only)" label for "(in Drafts or a conversation)" (PERSO-146), since they also act on a draft member of an expanded conversation; the three captured labels are in `RETIRED_BINDINGS`.
 - Four CALENDAR rows changed with the server calendar (PERSO-200): `Enter / e` split into `Enter`, the event card, and `e`, the invitation's `.ics`; `t` goes to today, since the view shows a date range rather than a past / upcoming scope; `V` answers with a comment and a send-response choice; and `r` reads the daemon rather than the disk. The four captured labels are in `RETIRED_BINDINGS`.
 - The MESSAGE row `J / K` is spelt `J/K` (PERSO-429), like its neighbour `j/k` on the status line; the captured spelling is in `RETIRED_BINDINGS`.
+- The GLOBAL rows `:` and `Ctrl+p` read "Command palette (actions and themes by name)" (PERSO-440), since the TUI palette also switches the colour theme; the two captured labels are in `RETIRED_BINDINGS`.
 - `mp outbox list` and `mp list-mailboxes` gained `--json`.
 - `mp completions <shell>` is new: it prints a clap_complete script and is on the no-daemon list.
 - `mp daemon` and `mp account` are listed in `mp --help` (both carried `hide = true` in the capture); the debug `--daemon` flag stays hidden.

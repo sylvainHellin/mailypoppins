@@ -188,7 +188,7 @@ export const BY_ACTION: Record<string, Binding> = {
   "Cycle focus forward": { id: "focus_next" },
   "Cycle focus backward": { id: "focus_prev" },
   "Toggle this help": { id: "toggle_help" },
-  "Command palette (run an action by name)": { badge: "key" },
+  "Command palette (actions and themes by name)": { badge: "key" },
   "Zoom / unzoom the focused pane": { id: "toggle_zoom" },
   // The desktop has no bottom log pane: `!` hides or shows the activity
   // area's notices, never a live hold card (D12).
@@ -395,7 +395,7 @@ export const SECTION_OVERRIDES: Record<string, Record<string, Binding>> = {
  */
 export const DESKTOP_KEYS: Record<string, string[]> = {
   // The macOS habit (useKeymap.ts); no menu item claims it.
-  "Command palette (run an action by name)": ["Cmd+p"],
+  "Command palette (actions and themes by name)": ["Cmd+p"],
 };
 
 export function bindingFor(section: string, action: string): Binding {

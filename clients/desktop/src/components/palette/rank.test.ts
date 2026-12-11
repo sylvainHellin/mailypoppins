@@ -96,7 +96,7 @@ describe("the palette's ranking", () => {
     expect(labels("x")[0]).toBe("Send current draft (approve + send)");
     // `X` is the case-exact key of the dismiss.
     expect(labels("X")[0]).toBe("Dismiss the newest notice");
-    expect(labels(":")).toEqual(["Command palette (run an action by name)"]);
+    expect(labels(":")).toEqual(["Command palette (actions and themes by name)"]);
     const go = labels("go");
     expect(go.indexOf("Open outbox")).toBeGreaterThan(go.indexOf("Go to message list"));
     const byKey = entry("Send", ["x"]);

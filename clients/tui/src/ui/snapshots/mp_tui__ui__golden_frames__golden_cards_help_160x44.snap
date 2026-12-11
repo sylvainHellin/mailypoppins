@@ -13,7 +13,7 @@ expression: "cards_frame_snapshot(&mut help_overlay_app(), w, h)"
 07 |│ 󰄼 Archive            │ │ last week ───────    Cycle focus forward                                           Tab                                              │
 08 |│                      │ │  scanner@example    Cycle focus backward                                    Shift+Tab                                              │
 09 |│                      │ │   TUM Newsletter     Toggle this help                                                ?                                              │
-10 |│                      │ │   buchhaltung@exa    Command palette (run an action by name)                : / Ctrl+p                                              │
+10 |│                      │ │   buchhaltung@exa    Command palette (actions and themes by name)           : / Ctrl+p                                              │
 11 |│                      │ │                      Zoom / unzoom the focused pane                                  z    ──────────────────────────────────────────┤
 12 |│                      │ │                      Toggle activity log                                             !                                              │
 13 |│                      │ │                      Calendar reminders (snooze, dismiss, open)                      R                                              │

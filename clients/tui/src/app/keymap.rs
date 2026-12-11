@@ -735,7 +735,7 @@ pub static KEYMAP: &[KeyBinding] = &[
             Chord::Char(':'),
             KeyCtx::Global,
             KeyAction::OpenPalette,
-            "Command palette (run an action by name)",
+            "Command palette (actions and themes by name)",
             true,
         ),
         "Palette",
@@ -745,7 +745,7 @@ pub static KEYMAP: &[KeyBinding] = &[
         Chord::CtrlChar('p'),
         KeyCtx::Global,
         KeyAction::OpenPalette,
-        "Command palette (run an action by name)",
+        "Command palette (actions and themes by name)",
         false,
     ),
     // Zoom is Global by context but Mail-only by action: `is_view_agnostic`
