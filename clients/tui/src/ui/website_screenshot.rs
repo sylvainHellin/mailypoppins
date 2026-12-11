@@ -958,6 +958,18 @@ fn sample_frame(frame: &str) -> App {
             }
             app
         }
+        // The week grid after an event failed to save behind another
+        // overlay: the Calendar view says no status message, so its narrow
+        // status line raises the error pill (PERSO-429).
+        "calendar-alert" => {
+            let mut app = poppins_calendar_week();
+            app.set_status_level(
+                "Could not create the event: calendar unreachable; n reopens the event form"
+                    .to_string(),
+                crate::app::StatusLevel::Error,
+            );
+            app
+        }
         // The contacts view with the `g` leader pending.
         "contacts-leader" => {
             let mut app = poppins_contacts();

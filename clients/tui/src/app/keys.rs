@@ -290,11 +290,10 @@ impl App {
             }
             A::ToggleActivityLog => {
                 self.pending_prefix = None;
-                // One card below 100 columns draws no activity card
-                // (PERSO-429), so `!` opens the activity log there and
-                // leaves the card's flag for the wider tiers.
-                if self.view == super::View::Mail && width_tier(self.terminal_width) == Tier::Narrow
-                {
+                // No view draws an activity card below 100 columns
+                // (PERSO-429), so `!` opens the activity log there, from
+                // every view, and leaves the card's flag for the wider tiers.
+                if width_tier(self.terminal_width) == Tier::Narrow {
                     return self.execute(A::OpenActivityOverlay, key);
                 }
                 self.show_activity_log = !self.show_activity_log;

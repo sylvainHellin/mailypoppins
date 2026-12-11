@@ -110,7 +110,10 @@ impl StatusPill {
 /// and neither does a text input that holds the keyboard (the mail filter,
 /// a prompt of the list, the contacts search). The line ends on the leader
 /// that changes the view ([`view_hint`]), whose own list names the views.
-pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
+///
+/// Returns the activity log's entry the line said as its message, if it
+/// drew one, so the caller marks it seen (PERSO-429).
+pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) -> Option<usize> {
     let t = theme::active();
     let bg = t.bg;
     // The panes' background, so the bottom of the screen does not read as a
@@ -124,7 +127,7 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         ..area
     };
     if inner.width == 0 || inner.height == 0 {
-        return;
+        return None;
     }
 
     // The profile the TUI runs on (PERSO-176), in every context, so the demo
@@ -176,7 +179,7 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         }
         let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
         frame.render_widget(bar, inner);
-        return;
+        return None;
     }
 
     // Only the profile, or an empty line, when there is nothing contextual
@@ -187,7 +190,7 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
             let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
             frame.render_widget(bar, inner);
         }
-        return;
+        return None;
     };
 
     // A reading pane (List / Headers / Body) shares the promoted MESSAGE
@@ -277,8 +280,10 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     let mut pills = vec![StatusPill::new(format!(" {badge} "), t.accent, t.ink, 0)];
     // On one card the activity log is off screen, so its unseen warnings
     // and errors stand in a pill beside the mode, with the key that reads
-    // them (PERSO-429); a running message is cut before it gives way.
-    let alert = alert_pill(app);
+    // them (PERSO-429), all but the one the line says as its message; a
+    // running message is cut before the pill gives way.
+    let notice = narrow_notice(app);
+    let alert = alert_pill(app, notice.as_ref().and_then(|(_, _, at)| *at));
     let alert_width = alert.as_ref().map_or(0, |pill| 1 + pill.width());
     pills.extend(alert);
     pills.extend(profile);
@@ -345,16 +350,16 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
     // status message stands after the mode pill while it lasts, cut to the
     // room the view keys leave; the other pills and the hints give way to
     // it in their usual order. `reserved` is its cells and the space before.
-    let notice = narrow_notice(app).map(|(message, colour)| {
+    let notice = notice.map(|(message, colour, at)| {
         let room = total.saturating_sub(
             pills[0].width() + alert_width + 1 + view_width.saturating_sub(2) + PILL_GAP,
         );
-        (truncate(&message, room), colour)
+        (truncate(&message, room), colour, at)
     });
     let reserved = notice
         .as_ref()
-        .filter(|(text, _)| !text.is_empty())
-        .map_or(0, |(text, _)| 1 + display_width(text));
+        .filter(|(text, _, _)| !text.is_empty())
+        .map_or(0, |(text, _, _)| 1 + display_width(text));
 
     // The pills that fit beside the view keys, taken by rank until one
     // does not: the mode pill always.
@@ -396,9 +401,11 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
         }
         spans.extend(widgets::pill(pill.text, pill.fill, pill.fg, pill.bold));
     }
-    if let Some((text, colour)) = notice.filter(|_| reserved > 0) {
+    let mut said = None;
+    if let Some((text, colour, at)) = notice.filter(|_| reserved > 0) {
         spans.push(Span::raw(" "));
         spans.push(Span::styled(text, Style::default().fg(colour)));
+        said = at;
     }
 
     let mut right: Vec<Span> = Vec::with_capacity(hints.len() * 4 + 4);
@@ -438,12 +445,14 @@ pub(super) fn render_hint_bar(app: &App, frame: &mut Frame, area: Rect) {
 
     let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));
     frame.render_widget(bar, inner);
+    said
 }
 
 /// The status message the Mail view's one card (below 100 columns) says on
-/// the status line, with its level's colour, while its ticks run: the
-/// wider tiers draw it in the activity card.
-fn narrow_notice(app: &App) -> Option<(String, Color)> {
+/// the status line, with its level's colour, while its ticks run, and its
+/// entry in the activity log, the latest with its text: the wider tiers
+/// draw it in the activity card.
+fn narrow_notice(app: &App) -> Option<(String, Color, Option<usize>)> {
     if app.view != View::Mail
         || width_tier(app.terminal_width) != Tier::Narrow
         || app.status_ticks == 0
@@ -451,23 +460,26 @@ fn narrow_notice(app: &App) -> Option<(String, Color)> {
         return None;
     }
     let message = app.status_message.as_deref()?;
-    let colour = app
+    let at = app
         .status_log
-        .back()
-        .filter(|entry| entry.message == message)
+        .iter()
+        .rposition(|entry| entry.message == message);
+    let colour = at
+        .and_then(|at| app.status_log.get(at))
         .map_or(theme::active().info, |entry| level_color(&entry.level));
-    Some((message.to_string(), colour))
+    Some((message.to_string(), colour, at))
 }
 
-/// The Mail view's one card (below 100 columns) draws no activity card, so
-/// the warnings and errors of the log not yet seen stand in a pill: their
+/// Below 100 columns no view draws an activity card, so the warnings and
+/// errors of the log not yet seen stand in a pill, in every view: their
 /// count and `(!)`, the key that opens the log, in the warning colour, the
-/// error colour while an error is among them. Rank 1, beside the mode pill.
-fn alert_pill(app: &App) -> Option<StatusPill> {
-    if app.view != View::Mail || width_tier(app.terminal_width) != Tier::Narrow {
+/// error colour while an error is among them. `said` is the entry the line
+/// says as its message, which needs no pill. Rank 1, beside the mode pill.
+fn alert_pill(app: &App, said: Option<usize>) -> Option<StatusPill> {
+    if width_tier(app.terminal_width) != Tier::Narrow {
         return None;
     }
-    let (count, error) = app.unseen_alerts();
+    let (count, error) = app.unseen_alerts(said);
     if count == 0 {
         return None;
     }
@@ -1806,6 +1818,96 @@ mod tests {
         }
         let (row, fill) = alert_pill(&mut app);
         assert_eq!(fill, None, "{row}");
+        app.push_status("Sync is slow".to_string(), StatusLevel::Warning);
+        let (row, fill) = alert_pill(&mut app);
+        assert!(row.contains("1 (!)"), "a warning raises it: {row}");
+        assert_eq!(fill, Some(crate::theme::active().warning), "{row}");
+    }
+
+    /// Below 100 columns the Calendar view says no status message, so an
+    /// action that failed there raises the pill at once, in the error
+    /// colour, and it still stands back in Mail once the message's time is
+    /// up: the line never said it (PERSO-429).
+    #[test]
+    fn a_failed_calendar_action_on_one_card_raises_the_pill_there_and_in_mail() {
+        use crate::app::StatusLevel;
+        let t = crate::theme::active();
+        let mut app = synced(gf::calendar_fixture());
+        app.set_status_level(
+            "Could not create the event; n reopens the event form".to_string(),
+            StatusLevel::Error,
+        );
+        let (row, fill) = alert_pill(&mut app);
+        assert!(row.contains("1 (!)"), "calendar: {row}");
+        assert_eq!(fill, Some(t.error), "calendar: {row}");
+        assert!(!row.contains("reopens"), "calendar says no message: {row}");
+        app.status_ticks = 0;
+        app.switch_view(View::Mail);
+        let (row, fill) = alert_pill(&mut app);
+        assert!(row.contains("1 (!)"), "mail: {row}");
+        assert_eq!(fill, Some(t.error), "mail: {row}");
+    }
+
+    /// In the Mail view below 100 columns an error of the user's own action
+    /// is said on the status line, with no pill beside it, and once the
+    /// line has said it no pill follows when it fades.
+    #[test]
+    fn an_error_the_narrow_line_said_raises_no_pill_when_it_fades() {
+        use crate::app::StatusLevel;
+        let mut app = synced(gf::mail_fixture());
+        app.set_status_level(
+            "Could not archive: daemon unreachable".to_string(),
+            StatusLevel::Error,
+        );
+        let (row, fill) = alert_pill(&mut app);
+        assert!(row.contains("Could not archive"), "said: {row}");
+        assert_eq!(fill, None, "no pill beside the message: {row}");
+        app.status_ticks = 0;
+        let (row, fill) = alert_pill(&mut app);
+        assert!(!row.contains("Could not archive"), "faded: {row}");
+        assert_eq!(fill, None, "seen on the line: {row}");
+    }
+
+    /// The pill stands in every view below 100 columns: a health check
+    /// warning raises it in Contacts and Calendar as in Mail.
+    #[test]
+    fn a_health_warning_raises_the_pill_in_contacts_and_calendar() {
+        use mp_protocol::diagnostic::CheckStatus;
+        let t = crate::theme::active();
+        for fixture in [gf::contacts_fixture(), gf::calendar_fixture()] {
+            let mut app = synced(fixture);
+            let view = app.view;
+            land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+            let (row, fill) = alert_pill(&mut app);
+            assert!(row.contains("1 (!)"), "{view:?}: {row}");
+            assert_eq!(fill, Some(t.warning), "{view:?}: {row}");
+        }
+    }
+
+    /// `!` opens the activity log from each view below 100 columns, and the
+    /// pill is gone once it closes.
+    #[test]
+    fn bang_clears_the_pill_in_every_view() {
+        use mp_protocol::diagnostic::CheckStatus;
+        for fixture in [
+            gf::mail_fixture(),
+            gf::contacts_fixture(),
+            gf::calendar_fixture(),
+        ] {
+            let mut app = synced(fixture);
+            let view = app.view;
+            land(&mut app, CheckStatus::Warn, "calendar needs a re-login");
+            let (row, _) = alert_pill(&mut app);
+            assert!(row.contains("1 (!)"), "{view:?}: {row}");
+            app.handle_key(KeyEvent::from(KeyCode::Char('!')));
+            assert!(matches!(app.overlay, Overlay::Activity), "{view:?}");
+            let text = gf::text_rows(&render_buffer(&mut app, 80, 24));
+            assert!(text.contains("re-login"), "{view:?}: {text}");
+            app.handle_key(KeyEvent::from(KeyCode::Esc));
+            assert!(matches!(app.overlay, Overlay::None), "{view:?}");
+            let (row, fill) = alert_pill(&mut app);
+            assert_eq!(fill, None, "{view:?} seen: {row}");
+        }
     }
 
     /// From 100 columns up the activity card shows the log, so no pill is

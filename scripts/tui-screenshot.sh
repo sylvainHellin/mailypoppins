@@ -15,8 +15,9 @@
 # conversation, palette for the command palette with a query typed, help
 # for the help overlay, leader and contacts-leader for the mail and the
 # contacts view with the g leader pending, quoted and quoted-open for a
-# reply whose quoted letter is folded or shown, or alert for two health
-# check warnings in the activity log only), MP_TUI_SCREENSHOT_DEPTH a reduced
+# reply whose quoted letter is folded or shown, alert for two health check
+# warnings in the activity log only, or calendar-alert for the week grid
+# after an event failed to save), MP_TUI_SCREENSHOT_DEPTH a reduced
 # colour depth (256, or none for NO_COLOR), MP_TUI_SCREENSHOT_GLYPHS=plain the
 # plain glyphs of `glyphs = "plain"` for a terminal without a Nerd Font.
 set -euo pipefail

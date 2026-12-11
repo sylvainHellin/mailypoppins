@@ -1340,8 +1340,8 @@ impl App {
         });
     }
 
-    /// Log `message` as a line the screen says as it lands, so it counts as
-    /// seen and raises no pill.
+    /// Log `message` as a line the server-search overlay says as it lands,
+    /// so it counts as seen and raises no pill.
     fn push_shown_status(&mut self, message: String, level: StatusLevel) {
         self.push_status(message, level);
         if let Some(entry) = self.status_log.back_mut() {
@@ -1351,16 +1351,26 @@ impl App {
 
     /// How many warnings and errors of the activity log have not been on
     /// screen, and whether an error is among them (PERSO-429): the narrow
-    /// status line's pill, since one card draws no activity card.
-    pub fn unseen_alerts(&self) -> (usize, bool) {
-        self.status_log.iter().filter(|entry| !entry.seen).fold(
-            (0, false),
-            |(count, error), entry| match entry.level {
+    /// status line's pill, since one card draws no activity card. `said`
+    /// is the entry the same line says as its message, left out.
+    pub fn unseen_alerts(&self, said: Option<usize>) -> (usize, bool) {
+        self.status_log
+            .iter()
+            .enumerate()
+            .filter(|&(at, entry)| !entry.seen && Some(at) != said)
+            .fold((0, false), |(count, error), (_, entry)| match entry.level {
                 StatusLevel::Error => (count + 1, true),
                 StatusLevel::Warning => (count + 1, error),
                 _ => (count, error),
-            },
-        )
+            })
+    }
+
+    /// The activity log's entry at `at` was on screen, said as the narrow
+    /// status line's message.
+    pub fn mark_status_seen(&mut self, at: usize) {
+        if let Some(entry) = self.status_log.get_mut(at) {
+            entry.seen = true;
+        }
     }
 
     /// The activity log is on screen, the card or the overlay: every entry
@@ -1419,13 +1429,13 @@ impl App {
     }
 
     pub fn set_status(&mut self, msg: String) {
-        self.push_shown_status(msg.clone(), StatusLevel::Info);
+        self.push_status(msg.clone(), StatusLevel::Info);
         self.status_message = Some(msg);
         self.status_ticks = 12;
     }
 
     pub fn set_status_level(&mut self, msg: String, level: StatusLevel) {
-        self.push_shown_status(msg.clone(), level);
+        self.push_status(msg.clone(), level);
         self.status_message = Some(msg);
         self.status_ticks = 12;
     }

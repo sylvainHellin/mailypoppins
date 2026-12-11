@@ -226,7 +226,7 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
     // zoom for free.
     if let Some(pane) = app.zoomed_pane() {
         render_zoomed_pane(app, frame, main_area, pane);
-        status::render_hint_bar(app, frame, hint_area);
+        render_status_line(app, frame, hint_area);
         render_overlays(app, frame, area);
         return;
     }
@@ -298,9 +298,17 @@ fn draw_view(app: &mut App, frame: &mut Frame) {
         calendar::render_calendar(app, frame, main_area);
     }
 
-    status::render_hint_bar(app, frame, hint_area);
+    render_status_line(app, frame, hint_area);
 
     render_overlays(app, frame, area);
+}
+
+/// The status line, and the activity log's entry it said as its message
+/// counts as seen from this frame on (PERSO-429).
+fn render_status_line(app: &mut App, frame: &mut Frame, area: ratatui::layout::Rect) {
+    if let Some(at) = status::render_hint_bar(app, frame, area) {
+        app.mark_status_seen(at);
+    }
 }
 
 /// Draw one pane over the whole content area (#TKT-0044).
