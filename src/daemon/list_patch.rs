@@ -1245,6 +1245,43 @@ mod tests {
         assert_eq!(sink.take_listed().rows.len(), 1);
     }
 
+    /// The bound's edge: a pass naming exactly [`LIST_PATCH_MAX_OPS`] rows of
+    /// a mailbox keeps every one of them and records no reset, and the row
+    /// after them turns the mailbox into a reset holding none.
+    #[test]
+    fn list_patch_a_pass_at_the_limit_keeps_its_rows_and_the_next_row_resets() {
+        use crate::sync::{ListedChange, ObservationSink};
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("store.sqlite3")).unwrap();
+        let ids: Vec<i64> = (0..=LIST_PATCH_MAX_OPS as i64)
+            .map(|uid| insert_row(&store, "inbox", uid, "edge"))
+            .collect();
+        let (at_limit, past) = ids.split_at(LIST_PATCH_MAX_OPS);
+
+        let sink = ObservationSink::default();
+        for &id in at_limit {
+            sink.push_listed(listed(&store, id, "inbox", ListedChange::Inserted));
+        }
+        let changes = sink.take_listed();
+        assert!(changes.resets.is_empty(), "{:?}", changes.resets);
+        assert_eq!(
+            changes.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+            at_limit,
+            "every row at the limit is kept"
+        );
+
+        for &id in at_limit.iter().chain(past) {
+            sink.push_listed(listed(&store, id, "inbox", ListedChange::Inserted));
+        }
+        let changes = sink.take_listed();
+        assert_eq!(changes.resets, vec!["inbox".to_string()]);
+        assert!(
+            changes.rows.is_empty(),
+            "one row past the limit keeps none: {} rows",
+            changes.rows.len()
+        );
+    }
+
     /// D3e: a pass that lands more rows in a mailbox than a patch carries, or
     /// rows whose JSON passes 64 kB, publishes one `reset` for that mailbox
     /// and no event per row; a mailbox under both limits keeps its inserts.
