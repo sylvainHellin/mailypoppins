@@ -4069,6 +4069,75 @@ mod tests {
         assert!(result.fresh_observations.take_listed().is_empty());
     }
 
+    /// The conversations of `mailboxes` as `message.list_conversations`
+    /// lists them for the fixture's account.
+    fn fresh_conversations(
+        fx: &Fixture,
+        mailboxes: &[&str],
+    ) -> crate::daemon::list_patch::tests::Held {
+        let marks = crate::daemon::notes::NoteMarks::load(&fx._tmp.path().join("notes"));
+        mailboxes
+            .iter()
+            .map(|mb| {
+                let rows = crate::daemon::methods::message::listed_conversation_rows(
+                    &fx.store, "acct", mb, &marks,
+                );
+                (mb.to_string(), rows)
+            })
+            .collect()
+    }
+
+    /// D3h: a pass whose parent gathers a reply the store already holds
+    /// records the gathered reply as rethreaded, so a held conversation list
+    /// with the pass's `conversation.patch` applied drops the reply's old
+    /// conversation and equals a fresh listing, in every mailbox.
+    #[test]
+    fn a_pass_whose_parent_gathers_a_stored_reply_patches_every_conversation_list() {
+        use crate::daemon::list_patch::{
+            listed_jobs, read_conversations, tests::apply_conversations,
+        };
+        let fx = Fixture::new();
+        let targets = targets();
+        let mailboxes = ["inbox", "archive"];
+        let reply = format!(
+            "From: c@example.com\r\nTo: a@example.com\r\nSubject: Re: root\r\n\
+             Message-ID: <reply@example.com>\r\nIn-Reply-To: <root@example.com>\r\n\
+             References: <root@example.com>\r\nDate: Fri, 8 Aug 2025 10:00:00 +0000\r\n\r\n\
+             reply body\r\n"
+        );
+        let mut backend = FakeBackend::default();
+        backend.script("INBOX", vec![Ok(fetch(vec![]))]);
+        backend.script(
+            "Archive",
+            vec![Ok(fetch(vec![
+                (55, raw("other")),
+                (56, reply.into_bytes()),
+            ]))],
+        );
+        fx.run(&mut backend, &targets);
+        let mut held = fresh_conversations(&fx, &mailboxes);
+
+        backend.script("INBOX", vec![Ok(fetch(vec![(101, raw("root"))]))]);
+        backend.script("Archive", vec![Ok(fetch(vec![]))]);
+        let result = fx.run(&mut backend, &targets);
+        let changes = result.fresh_observations.take_listed();
+        let gathered = changes
+            .rows
+            .iter()
+            .any(|c| c.mailbox == "archive" && c.change == super::super::ListedChange::Rethreaded);
+        let jobs = listed_jobs(
+            fx._tmp.path().join("store.sqlite3"),
+            fx._tmp.path().join("notes"),
+            "acct",
+            changes,
+        );
+        let patches = read_conversations(&fx.store, &jobs).unwrap();
+        assert_eq!(apply_conversations(&mut held, patches), 0);
+        assert_eq!(held, fresh_conversations(&fx, &mailboxes));
+        assert_eq!(held["inbox"][0].count, 2, "{held:#?}");
+        assert!(gathered, "the stored reply is recorded as rethreaded");
+    }
+
     /// #0041, end to end through the engine: the CONDSTORE resume point
     /// survives the passes that know nothing about it, and dies with a
     /// UIDVALIDITY reset.
