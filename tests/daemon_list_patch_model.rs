@@ -398,8 +398,12 @@ async fn step(
             );
             std::fs::write(&path, text).unwrap();
             assert_ok(
-                &mp(wire, vec!["send".into(), selector, "-y".into()]).await,
-                "mp send",
+                &mp(
+                    wire,
+                    vec!["draft".into(), "send".into(), selector, "-y".into()],
+                )
+                .await,
+                "mp draft send",
             );
             let settled = Arc::clone(wire);
             tokio::task::spawn_blocking(move || settled.sent_once_settled())

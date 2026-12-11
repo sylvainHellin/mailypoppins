@@ -163,7 +163,7 @@ fn a_relative_attachment_beside_the_draft_sends_from_any_working_directory() {
     let slice = Slice::start(ENTRY, Some(ENTRY));
     let selector = fixture::selector(fixture::ACCOUNT, ATTACHING);
 
-    let out = slice.routed_elsewhere(&["send", &selector, "-y"]);
+    let out = slice.routed_elsewhere(&["draft", "send", &selector, "-y"]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -199,7 +199,7 @@ fn an_empty_attachment_entry_refuses_the_send_naming_it() {
         let slice = Slice::start(entry, None);
         let selector = fixture::selector(fixture::ACCOUNT, ATTACHING);
 
-        let out = slice.routed_elsewhere(&["send", &selector, "-y"]);
+        let out = slice.routed_elsewhere(&["draft", "send", &selector, "-y"]);
         let text = format!("{}{}", stdout(&out), stderr(&out));
         assert_ne!(
             out.status.code(),
@@ -226,7 +226,7 @@ fn a_relative_attachment_that_is_nowhere_fails_naming_the_drafts_directory() {
     let slice = Slice::start(MISSING_ENTRY, None);
     let selector = fixture::selector(fixture::ACCOUNT, ATTACHING);
 
-    let out = slice.routed_elsewhere(&["send", &selector, "-y"]);
+    let out = slice.routed_elsewhere(&["draft", "send", &selector, "-y"]);
     assert_ne!(
         out.status.code(),
         Some(0),

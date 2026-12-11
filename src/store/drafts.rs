@@ -6,7 +6,7 @@
 //! claimed to own them would be wrong within a second. What the table buys is
 //! the *lookup*: `(account, id)` is the primary key, so a selector resolves in
 //! one indexed read instead of a parse loop over the directory, and the TUI
-//! and `mp list` read the same rows.
+//! and `mp draft list` read the same rows.
 //!
 //! Identity is the `id:` frontmatter field (decision C of the DAL plan), not
 //! the filename, so renaming a draft keeps its selector working. A file
@@ -110,7 +110,7 @@ impl fmt::Display for IdCollision {
 /// A `.md` file whose frontmatter will not deserialize (a mistyped YAML list,
 /// a frontmatter block that parses to null) has no `id:` to index under and no
 /// row to list, so before this it left the index and the file simply vanished
-/// from `mp list` and the TUI Drafts view while sitting on disk: the user's
+/// from `mp draft list` and the TUI Drafts view while sitting on disk: the user's
 /// draft "disappeared" (#0080). The scan reports it instead, carrying the path
 /// and a one-line parse error so the CLI and the TUI can put the broken file
 /// back in front of the user, unopenable but named.
@@ -988,7 +988,7 @@ mod tests {
     /// skeleton produced and what an agent writing YAML by hand produces, is
     /// indexed with an empty subject rather than skipped (#0050). The index
     /// making it invisible is precisely the failure this ticket exists to end;
-    /// `mp validate` is where the missing subject is reported.
+    /// `mp draft validate` is where the missing subject is reported.
     #[test]
     fn a_draft_with_a_bare_subject_key_is_indexed_not_skipped() {
         let (tmp, store) = store();

@@ -298,7 +298,7 @@ fn the_same_fixture_records_a_send_when_a_client_really_sends() {
     let (wire, daemon) = start_wired(root);
 
     let selector = fixture::selector(fixture::ACCOUNT, fixture::APPROVED);
-    let out = daemon.mp_routed(&["send", &selector, "-y"]);
+    let out = daemon.mp_routed(&["draft", "send", &selector, "-y"]);
     assert_eq!(
         out.status.code(),
         Some(0),

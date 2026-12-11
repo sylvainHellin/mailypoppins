@@ -44,7 +44,7 @@ impl MessageRowRef for MessageRow {
 ///
 /// The selector answered names the copy resolved: a row whose mailbox holds a
 /// twin keeps its UID, as a listing prints it, so a client that resolves first
-/// and addresses the row again by the answered selector (`mp export`, `mp
+/// and addresses the row again by the answered selector (`mp mail export`, `mp
 /// save`) reaches the same copy instead of an ambiguity.
 pub fn resolve_received(store: &Store, query: &SelectorQuery) -> Result<(MessageRow, Selector)> {
     debug_assert_eq!(query.namespace, Namespace::Received);

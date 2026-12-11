@@ -26,8 +26,8 @@
 //! canonical form stays UID-free, since a UID changes when the message moves.
 //!
 //! The parser never inspects the string to decide *what kind of thing* it is.
-//! The [`Namespace`] is fixed by the command that called it: `mp archive` is
-//! always received mail, `mp send` is always a draft. That is the whole reason
+//! The [`Namespace`] is fixed by the command that called it: `mp mail archive` is
+//! always received mail, `mp draft send` is always a draft. That is the whole reason
 //! the two namespaces can share one grammar without a sniffing rule that would
 //! silently reinterpret a key the day a Message-ID happens to look like a
 //! draft id.
@@ -50,9 +50,9 @@
 //! Opening the default account's store first and resolving against it turns a
 //! valid cross-account selector into a wrong-store miss whose error even prints
 //! the selector's account as the scope it searched, which is actively
-//! misleading (the #0073 follow-up bug: `mp delete mp://tum/drafts/<id>` under a
+//! misleading (the #0073 follow-up bug: `mp draft delete mp://tum/drafts/<id>` under a
 //! `perso` default). A command whose transport is bound before the selector is
-//! parsed (`mp send`, `mp invite`) cannot honour a cross-account selector
+//! parsed (`mp draft send`, `mp event respond`) cannot honour a cross-account selector
 //! cheaply; it fails loudly with "selector names account X but this command is
 //! bound to Y" rather than operate on the wrong account. No command silently
 //! resolves a selector against an account the selector did not name.
@@ -336,7 +336,7 @@ pub fn parse(input: &str) -> Result<SelectorParts> {
     if !qualified && looks_like_path(trimmed) {
         bail!(
             "{trimmed} looks like a filesystem path; commands take a selector \
-             ({SCHEME}<account>/<mailbox>/<key>), and `mp path <selector>` is the only \
+             ({SCHEME}<account>/<mailbox>/<key>), and `mp draft path <selector>` is the only \
              way back to a path"
         );
     }
@@ -437,14 +437,14 @@ pub fn parse_in(
                         bail!(
                             "{input} names the mailbox {mb}, but a draft selector's mailbox \
                              segment is the reserved name `{DRAFTS_MAILBOX}`; to read received \
-                             mail, run `mp show {input}`"
+                             mail, run `mp mail show {input}`"
                         );
                     }
                     let received = Selector::new(&account, mb, &parts.key);
                     bail!(
                         "--mailbox {mb} names a received-mail mailbox, but a draft's mailbox is \
                          the reserved name `{DRAFTS_MAILBOX}`; to read received mail, run \
-                         `mp show {received}`"
+                         `mp mail show {received}`"
                     );
                 }
             }
@@ -574,8 +574,9 @@ fn non_empty(s: &str) -> Option<String> {
 
 /// True for strings that are obviously filesystem paths, so the decline names
 /// the real mistake instead of "no match for ./drafts/foo.md". Only ever
-/// applied to unqualified input: see [`parse`].
-fn looks_like_path(s: &str) -> bool {
+/// applied to unqualified input: see [`parse`]. `mp event respond` asks it
+/// too, so a path given for its invitation mail gets the same refusal.
+pub fn looks_like_path(s: &str) -> bool {
     s.starts_with('/')
         || s.starts_with("./")
         || s.starts_with("../")
@@ -776,20 +777,20 @@ mod tests {
         let err = parse_in("inbox/some-id", Namespace::Drafts, "work", None).unwrap_err();
         assert!(err.to_string().contains("reserved name"), "{err}");
         assert!(
-            err.to_string().contains("run `mp show inbox/some-id`"),
+            err.to_string().contains("run `mp mail show inbox/some-id`"),
             "the refusal names the command that reads received mail: {err}"
         );
     }
 
     /// A mailbox given beside the selector rather than in it is carried into
-    /// the suggested `mp show`, with the account, as one qualified selector.
+    /// the suggested `mp mail show`, with the account, as one qualified selector.
     #[test]
     fn a_draft_selector_refusal_carries_a_mailbox_given_beside_it() {
         let err = parse_in("some-id", Namespace::Drafts, "work", Some("Sent Items")).unwrap_err();
         let err = err.to_string();
         assert!(err.contains("--mailbox Sent Items"), "{err}");
         assert!(
-            err.contains("run `mp show mp://work/Sent%20Items/some-id`"),
+            err.contains("run `mp mail show mp://work/Sent%20Items/some-id`"),
             "the suggestion reads the message in the mailbox it was given: {err}"
         );
 
@@ -802,12 +803,12 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(
-            err.contains("run `mp show mp://home/inbox/some-id`"),
+            err.contains("run `mp mail show mp://home/inbox/some-id`"),
             "the selector's own account wins over the default: {err}"
         );
         let suggested = err.split('`').rev().nth(1).unwrap();
         let query = parse_in(
-            suggested.strip_prefix("mp show ").unwrap(),
+            suggested.strip_prefix("mp mail show ").unwrap(),
             Namespace::Received,
             "work",
             None,

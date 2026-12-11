@@ -1099,13 +1099,13 @@ pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
         n => format!("I have notes on {n} emails.\n"),
     });
     out.push_str(
-        "Read each with `mp show <selector>` (a draft: `mp path <selector>` gives its file), \
+        "Read each with `mp mail show <selector>` (a draft: `mp draft path <selector>` gives its file), \
          carry out the instruction, and close it with \
          `mp notes done <selector> --result \"...\"`.\n\
-         To answer an email, write the draft with `mp reply <selector> --body-file -` \
+         To answer an email, write the draft with `mp draft reply <selector> --body-file -` \
          (`--all` to reply to all); to pass one on, with \
-         `mp forward <selector> --body-file -`, then add the recipients in the file \
-         `mp path` gives for the draft it prints.\n\
+         `mp draft forward <selector> --body-file -`, then add the recipients in the file \
+         `mp draft path` gives for the draft it prints.\n\
          A note without a selector asks for a new email: write it as its item says, then \
          close it with `mp notes done --id <id> --result \"...\"`.\n\
          Never send or approve anything.\n\n",
@@ -1118,7 +1118,7 @@ pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
                 lines.push(headline(note));
                 if note.orphaned {
                     lines.push(
-                        "This selector names nothing any more; find the mail with `mp search`, \
+                        "This selector names nothing any more; find the mail with `mp mail search`, \
                          or report that as the result."
                             .to_string(),
                     );

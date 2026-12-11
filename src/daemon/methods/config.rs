@@ -68,7 +68,7 @@ pub const REDACTED: &str = "<redacted>";
 /// ([`super::config_probe`]).
 ///
 /// The admin slice (P4-U14) added the last three: `config.cutover`, because
-/// `docs/parity-matrix.md` MIG-01 offers exactly two homes for `mp cutover` and
+/// `docs/parity-matrix.md` MIG-01 offers exactly two homes for `mp util cutover` and
 /// the client-side one is gone once the daemon owns the data directory and the
 /// drafts index the import writes into; `config.oauth2_login`, because a
 /// device-code flow is authentication against the configured account; and

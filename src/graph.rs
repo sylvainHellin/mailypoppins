@@ -3394,7 +3394,7 @@ impl GraphClient {
     /// `/messages/{id}/$value` (PERSO-174).
     ///
     /// A Graph row is stored without a raw message, so this is the only place
-    /// the `.eml` of `mp export` can come from for one.
+    /// the `.eml` of `mp mail export` can come from for one.
     pub async fn fetch_mime(&self, message_id: &str) -> Result<Vec<u8>> {
         let resp = self
             .client

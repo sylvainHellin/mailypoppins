@@ -148,7 +148,7 @@ pub enum FolderPolicy {
 }
 
 impl FolderPolicy {
-    /// The spelling `config.toml`, the wire and `mp list-mailboxes` use.
+    /// The spelling `config.toml`, the wire and `mp mailbox list` use.
     pub fn as_str(self) -> &'static str {
         match self {
             FolderPolicy::Sync => "sync",

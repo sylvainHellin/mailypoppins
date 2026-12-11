@@ -1,7 +1,7 @@
 //! The seeded root the Phase 4 sync/watch slice is measured against (plan
 //! P4-U9).
 //!
-//! `mp sync`, `mp list-mailboxes` and `mp watch` all need a
+//! `mp sync`, `mp mailbox list` and `mp watch` all need a
 //! *server*, and this fixture has none. That is not a gap to apologise for: it
 //! is what makes the slice testable at all. Every one of those commands walks a
 //! fixed prefix before it opens a socket - resolve the account, resolve its

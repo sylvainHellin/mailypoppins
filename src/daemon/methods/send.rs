@@ -53,8 +53,8 @@
 //! that read the file itself and passed a number would leave the policy where
 //! #0090 put it.
 //!
-//! `ANO-7` therefore stays true without a line of client code. `mp send` and
-//! `mp send-approved` pass no `hold` at all, so they bypass the window by
+//! `ANO-7` therefore stays true without a line of client code. `mp draft send` and
+//! `mp draft send-approved` pass no `hold` at all, so they bypass the window by
 //! construction, and `send.invite` takes no `hold` in any form: an invitation
 //! has no undo key behind it. `hold_secs` and `countdown` are refused on all
 //! three, because the window is not the caller's to name.
@@ -1270,7 +1270,7 @@ async fn send_approved(
         outcome.results.push(result);
     }
     // One refresh for the whole batch rather than one per draft, which is what
-    // `mp send-approved` has always paid.
+    // `mp draft send-approved` has always paid.
     if let Err(e) = crate::store::drafts::refresh_account(&name) {
         log::warn!("could not refresh the drafts index of {name}: {e:#}");
     }

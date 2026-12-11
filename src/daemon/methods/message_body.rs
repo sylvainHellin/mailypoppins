@@ -3,7 +3,7 @@
 //!
 //! The retention sweep evicts body blobs and keeps every row, on the promise
 //! that the store is a cache and an evicted body comes back when its message
-//! is opened. It comes back here, in the daemon, so `mp show`, `mp read`, the
+//! is opened. It comes back here, in the daemon, so `mp mail show`, `mp read`, the
 //! TUI preview and the desktop reader all get it through the one
 //! `message.get`, from the first source that has it:
 //!
@@ -32,7 +32,7 @@
 //! reads it again. Its outcome is remembered for [`REMEMBERED_FOR`], so that
 //! re-read is answered at once, and so is every selection of the row in that
 //! time: moving the cursor back and forth offline asks the server once, not
-//! once per move. `mp show` is a one-shot command with nothing else to do,
+//! once per move. `mp mail show` is a one-shot command with nothing else to do,
 //! so it asks with `wait_for_body` and the answer waits for the fetch.
 //!
 //! # Two downloads at a time per account
@@ -706,7 +706,7 @@ The body the retention sweep evicts.\r\n";
         assert_eq!(again.load(Ordering::SeqCst), 0);
     }
 
-    /// `wait_for_body`, which `mp show` sends, answers the body the server
+    /// `wait_for_body`, which `mp mail show` sends, answers the body the server
     /// sent once it is in, with nothing pending.
     #[tokio::test]
     async fn waiting_for_the_body_answers_it() {

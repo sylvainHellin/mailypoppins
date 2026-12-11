@@ -103,7 +103,7 @@ fn cursor_message_for_files(app: &mut App, what: &str) -> Option<MessageRef> {
 /// The attachments of the row under the cursor, materialised into files
 /// (#0052 scope item 8).
 ///
-/// This is `mp open` / `mp save`'s own read: [`materialise_attachments`]
+/// This is `mp attachment open` / `mp attachment save`'s own read: [`materialise_attachments`]
 /// writes the row's blobs into the temp directory keyed by the row and hands
 /// back the paths. The picker and the save pipeline above it still address
 /// files, which they always did; what changed is where the bytes come from.
@@ -143,7 +143,7 @@ pub fn cursor_attachment_files(app: &mut App) -> Option<crate::app::AttachmentFi
 /// a draft that opens the very files it sends.
 /// An entry with no file to send is named rather than skipped silently: a
 /// stale entry is precisely what `o` is being pressed to find out about, and
-/// it is the failure `mp send` would hit later (see the forwarded-attachment
+/// it is the failure `mp draft send` would hit later (see the forwarded-attachment
 /// note in `docs/lessons-learned.md`).
 fn draft_attachment_files(app: &mut App) -> Option<Vec<PathBuf>> {
     let (id, _path) = cursor_draft(
@@ -642,7 +642,7 @@ fn cursor_message(app: &mut App, what: &str) -> Option<MessageRef> {
 /// `draft.reply` / `draft.forward`, addressed by `row_id` (P5-U6): the row
 /// read, the `SourceMessage` build and `create_draft_from_source` are one call
 /// now, run by the process that owns the blobs, through the very same library
-/// functions `mp reply` and `mp forward` run. `headers` is the compose
+/// functions `mp draft reply` and `mp draft forward` run. `headers` is the compose
 /// wizard's override of the recipients and the subject it collected before the
 /// draft existed.
 ///
@@ -989,7 +989,7 @@ pub(super) fn handle_action(
             // The store stays truth, so the copy is 0444 and discarded on the
             // way back.
             //
-            // A drafts row is `mp edit <selector>` done in-process (#0052
+            // A drafts row is `mp draft edit <selector>` done in-process (#0052
             // scope item 7): resolved through the index and handed to
             // `$EDITOR` writable, with the index refreshed afterwards so the
             // list shows what the user just typed.

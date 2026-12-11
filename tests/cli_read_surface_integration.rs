@@ -1,6 +1,6 @@
-//! Contract for `mp show`, `mp list-messages` and `mp list --json`, the CLI
-//! read surface (#0062), and for the `--json` of `mp list-messages`,
-//! `mp search --local` and `mp contacts search`.
+//! Contract for `mp mail show`, `mp mail list` and `mp draft list --json`, the CLI
+//! read surface (#0062), and for the `--json` of `mp mail list`,
+//! `mp mail search --local` and `mp contacts search`.
 //!
 //! The rendering is unit-tested in `src/read_cmd.rs`; what this pins is the
 //! wiring the unit tests cannot see -- that the commands resolve a selector
@@ -169,13 +169,13 @@ fn run(tmp: &SandboxRoot, args: &[&str]) -> (bool, String, String) {
     )
 }
 
-/// `mp show` prints the stored body, the headers around it and the canonical
+/// `mp mail show` prints the stored body, the headers around it and the canonical
 /// selector, from a bare Message-ID key.
 #[test]
 fn show_prints_one_message_from_a_bare_key() {
     let tmp = fixture_tree();
-    let (ok, stdout, stderr) = run(&tmp, &["show", "Bericht@example.com"]);
-    assert!(ok, "mp show failed: {stderr}");
+    let (ok, stdout, stderr) = run(&tmp, &["mail", "show", "Bericht@example.com"]);
+    assert!(ok, "mp mail show failed: {stderr}");
 
     assert!(
         stdout.contains("From: Ivana <ivana@example.com>"),
@@ -200,8 +200,11 @@ fn show_prints_one_message_from_a_bare_key() {
 #[test]
 fn show_json_carries_the_envelope_and_the_body() {
     let tmp = fixture_tree();
-    let (ok, stdout, stderr) = run(&tmp, &["show", "--json", "inbox/Bericht@example.com"]);
-    assert!(ok, "mp show --json failed: {stderr}");
+    let (ok, stdout, stderr) = run(
+        &tmp,
+        &["mail", "show", "--json", "inbox/Bericht@example.com"],
+    );
+    assert!(ok, "mp mail show --json failed: {stderr}");
 
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
     assert_eq!(value["selector"], "mp://alpha/inbox/Bericht@example.com");
@@ -219,8 +222,11 @@ fn show_json_carries_the_envelope_and_the_body() {
 #[test]
 fn a_selector_naming_another_account_reads_that_accounts_store() {
     let tmp = fixture_tree();
-    let (ok, stdout, stderr) = run(&tmp, &["show", "mp://beta/inbox/Only-In-Beta@example.com"]);
-    assert!(ok, "mp show across accounts failed: {stderr}");
+    let (ok, stdout, stderr) = run(
+        &tmp,
+        &["mail", "show", "mp://beta/inbox/Only-In-Beta@example.com"],
+    );
+    assert!(ok, "mp mail show across accounts failed: {stderr}");
     assert!(
         stdout.contains("Selector: mp://beta/inbox/Only-In-Beta@example.com"),
         "{stdout}"
@@ -232,22 +238,19 @@ fn a_selector_naming_another_account_reads_that_accounts_store() {
 #[test]
 fn a_missing_message_is_a_clear_error() {
     let tmp = fixture_tree();
-    let (ok, _, stderr) = run(&tmp, &["show", "nothing-here@example.com"]);
+    let (ok, _, stderr) = run(&tmp, &["mail", "show", "nothing-here@example.com"]);
     assert!(!ok, "a miss must exit non-zero");
     assert!(stderr.contains("nothing-here@example.com"), "{stderr}");
     assert!(!stderr.contains("panicked"), "{stderr}");
 }
 
-/// `mp list-messages -A alpha --mailbox inbox` lists that mailbox and nothing
+/// `mp mail list -A alpha --mailbox inbox` lists that mailbox and nothing
 /// else, in the store's own order, which is the order the TUI list shows.
 #[test]
 fn list_messages_lists_one_mailbox_of_one_account() {
     let tmp = fixture_tree();
-    let (ok, stdout, stderr) = run(
-        &tmp,
-        &["list-messages", "-A", "alpha", "--mailbox", "inbox"],
-    );
-    assert!(ok, "mp list-messages failed: {stderr}");
+    let (ok, stdout, stderr) = run(&tmp, &["mail", "list", "-A", "alpha", "--mailbox", "inbox"]);
+    assert!(ok, "mp mail list failed: {stderr}");
 
     assert!(stdout.contains("Inbox (2 of 2):"), "{stdout}");
     assert!(
@@ -288,8 +291,8 @@ fn list_messages_lists_one_mailbox_of_one_account() {
 #[test]
 fn list_messages_groups_every_mailbox_and_limits_per_group() {
     let tmp = fixture_tree();
-    let (ok, stdout, stderr) = run(&tmp, &["list-messages", "-n", "1"]);
-    assert!(ok, "mp list-messages failed: {stderr}");
+    let (ok, stdout, stderr) = run(&tmp, &["mail", "list", "-n", "1"]);
+    assert!(ok, "mp mail list failed: {stderr}");
 
     assert!(stdout.contains("Inbox (1 of 2):"), "{stdout}");
     assert!(
@@ -304,7 +307,7 @@ fn list_messages_groups_every_mailbox_and_limits_per_group() {
 #[test]
 fn an_unknown_mailbox_is_an_error_that_names_the_known_ones() {
     let tmp = fixture_tree();
-    let (ok, _, stderr) = run(&tmp, &["list-messages", "--mailbox", "nope"]);
+    let (ok, _, stderr) = run(&tmp, &["mail", "list", "--mailbox", "nope"]);
     assert!(!ok);
     assert!(stderr.contains("not a mailbox of alpha"), "{stderr}");
     assert!(stderr.contains("inbox"), "{stderr}");
@@ -315,11 +318,11 @@ fn an_unknown_mailbox_is_an_error_that_names_the_known_ones() {
 #[test]
 fn an_empty_mailbox_is_not_an_error() {
     let tmp = fixture_tree();
-    let (ok, _, stderr) = run(&tmp, &["list-messages", "-A", "beta", "--mailbox", "sent"]);
+    let (ok, _, stderr) = run(&tmp, &["mail", "list", "-A", "beta", "--mailbox", "sent"]);
     assert!(ok, "an empty mailbox is not an error: {stderr}");
 }
 
-/// `mp list --json` prints the draft listing as JSON and nothing else on
+/// `mp draft list --json` prints the draft listing as JSON and nothing else on
 /// stdout: a file the refresh skips is still reported, on stderr, so a script
 /// can pipe stdout straight into a JSON parser.
 #[test]
@@ -334,8 +337,8 @@ fn list_json_prints_the_draft_listing_as_json_on_a_clean_stdout() {
     .expect("write draft");
     fs::write(drafts.join("broken.md"), "---\nto: [unclosed\n---\n").expect("write broken draft");
 
-    let (ok, stdout, stderr) = run(&tmp, &["list", "--json"]);
-    assert!(ok, "mp list --json failed: {stderr}");
+    let (ok, stdout, stderr) = run(&tmp, &["draft", "list", "--json"]);
+    assert!(ok, "mp draft list --json failed: {stderr}");
     let listing: serde_json::Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {stdout}"));
     assert_eq!(listing["account"], "alpha");
@@ -352,14 +355,14 @@ fn list_json_prints_the_draft_listing_as_json_on_a_clean_stdout() {
     );
 }
 
-/// `mp list-messages --json` is one object on a clean stdout: the mailboxes it
+/// `mp mail list --json` is one object on a clean stdout: the mailboxes it
 /// covered with their counts, and every listed message with the selector the
 /// next command takes and the date as a UTC ISO 8601 instant.
 #[test]
 fn list_messages_json_is_one_object_with_selectors_and_iso_dates() {
     let tmp = fixture_tree();
-    let (ok, stdout, stderr) = run(&tmp, &["list-messages", "--json", "-n", "1"]);
-    assert!(ok, "mp list-messages --json failed: {stderr}");
+    let (ok, stdout, stderr) = run(&tmp, &["mail", "list", "--json", "-n", "1"]);
+    assert!(ok, "mp mail list --json failed: {stderr}");
     let listing: serde_json::Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {stdout}"));
 
@@ -392,13 +395,13 @@ fn list_messages_json_is_one_object_with_selectors_and_iso_dates() {
     );
 }
 
-/// `mp search --local --json` prints the ranked hits as one object, each
+/// `mp mail search --local --json` prints the ranked hits as one object, each
 /// addressable by its selector, with the body only under `--full`.
 #[test]
 fn search_local_json_prints_the_hits_as_one_object() {
     let tmp = fixture_tree();
-    let (ok, stdout, stderr) = run(&tmp, &["search", "--local", "--json", "Bericht"]);
-    assert!(ok, "mp search --local --json failed: {stderr}");
+    let (ok, stdout, stderr) = run(&tmp, &["mail", "search", "--local", "--json", "Bericht"]);
+    assert!(ok, "mp mail search --local --json failed: {stderr}");
     let results: serde_json::Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {stdout}"));
     assert_eq!(results["account"], "alpha");
@@ -418,15 +421,22 @@ fn search_local_json_prints_the_hits_as_one_object() {
 
     let (ok, stdout, stderr) = run(
         &tmp,
-        &["search", "--local", "--json", "--full", "subject:Kickoff"],
+        &[
+            "mail",
+            "search",
+            "--local",
+            "--json",
+            "--full",
+            "subject:Kickoff",
+        ],
     );
-    assert!(ok, "mp search --local --json --full failed: {stderr}");
+    assert!(ok, "mp mail search --local --json --full failed: {stderr}");
     let results: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
     assert_eq!(results["messages"][0]["subject"], "Kickoff", "{stdout}");
     assert_eq!(results["messages"][0]["body"], "kickoff\n", "{stdout}");
 }
 
-/// `mp search --local --json` says when `--limit` cut the answer, and only
+/// `mp mail search --local --json` says when `--limit` cut the answer, and only
 /// then (PERSO-175): alpha holds three messages after the date.
 #[test]
 fn search_local_json_says_when_the_limit_cut_the_answer() {
@@ -435,6 +445,7 @@ fn search_local_json_says_when_the_limit_cut_the_answer() {
         let (ok, stdout, stderr) = run(
             &tmp,
             &[
+                "mail",
                 "search",
                 "--local",
                 "--json",
@@ -443,7 +454,10 @@ fn search_local_json_says_when_the_limit_cut_the_answer() {
                 "after:2026-06-01",
             ],
         );
-        assert!(ok, "mp search --local --json -n {limit} failed: {stderr}");
+        assert!(
+            ok,
+            "mp mail search --local --json -n {limit} failed: {stderr}"
+        );
         let results: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
         assert_eq!(
             results["messages"].as_array().map(Vec::len),
@@ -454,14 +468,14 @@ fn search_local_json_says_when_the_limit_cut_the_answer() {
     }
 }
 
-/// `mp search --local` answers `filename:` and `--filename` from the stored
+/// `mp mail search --local` answers `filename:` and `--filename` from the stored
 /// attachment names (PERSO-130), case-insensitively, instead of refusing them.
 #[test]
 fn search_local_json_matches_an_attachment_filename() {
     let tmp = fixture_tree();
     for args in [
-        &["search", "--local", "--json", "filename:NOTES.pdf"][..],
-        &["search", "--local", "--json", "--filename", "notes"][..],
+        &["mail", "search", "--local", "--json", "filename:NOTES.pdf"][..],
+        &["mail", "search", "--local", "--json", "--filename", "notes"][..],
     ] {
         let (ok, stdout, stderr) = run(&tmp, args);
         assert!(ok, "{args:?} failed: {stderr}");
@@ -481,7 +495,10 @@ fn search_local_json_matches_an_attachment_filename() {
         );
     }
 
-    let (ok, stdout, stderr) = run(&tmp, &["search", "--local", "--json", "filename:agenda"]);
+    let (ok, stdout, stderr) = run(
+        &tmp,
+        &["mail", "search", "--local", "--json", "filename:agenda"],
+    );
     assert!(ok, "a filename with no match is not an error: {stderr}");
     let results: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
     assert_eq!(results["messages"], serde_json::json!([]), "{stdout}");

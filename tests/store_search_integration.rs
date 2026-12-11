@@ -1006,7 +1006,7 @@ fn a_pruned_message_leaves_the_index() {
     assert_eq!(index_drift(&f.store).unwrap(), (0, 0));
 }
 
-/// The same for an explicit delete (`mp delete`, the TUI's `d`).
+/// The same for an explicit delete (`mp mail delete`, the TUI's `d`).
 #[test]
 fn a_deleted_row_leaves_the_index() {
     let f = Fixture::new();

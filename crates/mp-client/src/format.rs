@@ -151,7 +151,7 @@ pub fn sync_cancel_too_late_line(account: &str) -> String {
 
 /// The line under a server search the limit cut (PERSO-175): more matched
 /// than the `shown` hits, and `remedy`, the client's own way to see them
-/// (`raise -n to see them` in `mp search`, a narrower search in the TUI and
+/// (`raise -n to see them` in `mp mail search`, a narrower search in the TUI and
 /// the desktop, which take no limit).
 pub fn more_results_line(shown: usize, remedy: &str) -> String {
     format!("More results than the {shown} shown: {remedy}.")
@@ -700,7 +700,7 @@ pub fn outbox_retry_lines(outcome: &OutboxRetryOutcome) -> Vec<String> {
     lines
 }
 
-/// Every line `mp send` prints about an outcome, in order.
+/// Every line `mp draft send` prints about an outcome, in order.
 ///
 /// A send nobody received produces the recipient lines and nothing else: the
 /// sentence that names it a failure is the command's exit code talking, and
@@ -742,7 +742,7 @@ pub fn send_cli_lines(outcome: &SendOutcome) -> Vec<String> {
     lines
 }
 
-/// One recipient's own line, as `mp send` and `mp event` print it.
+/// One recipient's own line, as `mp draft send` and `mp event` print it.
 pub fn recipient_line(recipient: &mp_protocol::send::RecipientOutcome) -> String {
     if recipient.delivered {
         format!("  \u{2713} {} ({})", recipient.address, recipient.role)
@@ -810,7 +810,7 @@ pub fn change_recipient_lines(
         .collect()
 }
 
-/// The one line `mp send-approved` prints per draft, after the
+/// The one line `mp draft send-approved` prints per draft, after the
 /// `Sending to …` prefix it is appended to.
 ///
 /// A send that never reached the transport at all carries no recipients, and
@@ -1696,8 +1696,8 @@ mod tests {
     }
 
     /// PERSO-330: a send that reached no server says it is not sent yet and
-    /// that the outbox retries it, until when, in `mp send` and in a batch
-    /// of `mp send-approved`.
+    /// that the outbox retries it, until when, in `mp draft send` and in a batch
+    /// of `mp draft send-approved`.
     #[test]
     fn a_send_the_outbox_retries_says_it_is_not_sent_yet() {
         use super::{local_minute, send_approved_line, send_cli_lines};

@@ -319,7 +319,7 @@ impl EventPatch {
 /// The [`EventInput`] a client's `event.create` names, or the sentence that
 /// says what is wrong with it.
 ///
-/// The times take the forms `mp send --invite` reads
+/// The times take the forms `mp draft send --invite` reads
 /// ([`crate::invite::resolve_span`]): a time with or without an offset, read
 /// in the event's zone (`params.zone`, else `host`), or a bare date for an
 /// all-day event whose `end` is its last day, included. The input carries

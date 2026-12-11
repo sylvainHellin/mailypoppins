@@ -461,7 +461,7 @@ fn plain_multipart_email_is_unchanged() {
 // ---------------------------------------------------------------------------
 // Send-side round-trip (ticket #0028)
 //
-// Build a METHOD:REQUEST invite the way `mp send --invite` does, assemble the
+// Build a METHOD:REQUEST invite the way `mp draft send --invite` does, assemble the
 // exact iMIP MIME tree via the shared `build_invite_mime_body`, then feed the
 // formatted bytes back through the #0027 receive path. This proves the sent
 // invite is picked up as an event (frontmatter + sidecar) -- the anchor #0030

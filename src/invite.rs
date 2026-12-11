@@ -22,11 +22,11 @@ pub use mp_core::invite::*;
 /// One sentence, refused in two places: the client, which must not preview an
 /// invitation it is going to refuse, and `send.invite`, which refuses it before
 /// it looks at anything else so a GUI can disable the action with its reason.
-pub const GRAPH_REFUSAL: &str = "`mp send --invite` is not supported for Graph accounts yet \
+pub const GRAPH_REFUSAL: &str = "`mp draft send --invite` is not supported for Graph accounts yet \
                                 (Graph calendar send is tracked by #0036, blocked on #0035). \
                                 Use an SMTP-configured account.";
 
-/// The flags `mp send --invite` takes, unresolved.
+/// The flags `mp draft send --invite` takes, unresolved.
 #[derive(Debug, Clone, Default)]
 pub struct InviteRequest {
     pub to: Option<String>,
@@ -68,7 +68,7 @@ pub struct InvitePlan {
 ///
 /// `uid` is the client's when it has already previewed one, so the UID the user
 /// read is the UID that goes out, or the earlier invitation's when the user is
-/// sending an update (`mp send --invite --uid`), and minted here otherwise.
+/// sending an update (`mp draft send --invite --uid`), and minted here otherwise.
 pub fn plan_invite(
     account: &crate::config::AccountConfig,
     request: &InviteRequest,

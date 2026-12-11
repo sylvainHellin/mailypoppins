@@ -630,7 +630,7 @@ async fn a_json_send_that_never_took_sends_the_same_draft() {
 }
 
 /// A resume that sends the message retires the draft file it was built
-/// from, as the live send does, so `mp send-approved` cannot send it again.
+/// from, as the live send does, so `mp draft send-approved` cannot send it again.
 #[tokio::test]
 async fn a_resumed_send_retires_its_draft_file() {
     let outbox = Outbox::new();

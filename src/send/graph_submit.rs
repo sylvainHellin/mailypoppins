@@ -59,7 +59,7 @@
 //! [`resume_rows`] carries it out first ([`clear_server_cleanups`]).
 //!
 //! A resume that records the message as sent also retires the draft file it
-//! was built from, as the live send does, so `mp send-approved` cannot send
+//! was built from, as the live send does, so `mp draft send-approved` cannot send
 //! it a second time ([`super::retire_draft_of_row`]).
 
 use std::future::Future;

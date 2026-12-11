@@ -68,13 +68,13 @@ pub const COALESCE_BUDGET: Duration = Duration::from_millis(50);
 /// long as the read is out.
 const PREVIEW_POLL: Duration = Duration::from_millis(4);
 
-/// Machine-readable dump of the TUI keymap (`mp dump-keys`), used to
+/// Machine-readable dump of the TUI keymap (`mp util dump-keys`), used to
 /// regenerate the website key table from the single `KEYMAP` source.
 pub fn dump_keys() -> String {
     app::dump_markdown()
 }
 
-/// JSON dump of the TUI keymap grouped by section (`mp dump-keys --json`), for
+/// JSON dump of the TUI keymap grouped by section (`mp util dump-keys --json`), for
 /// regenerating the website data file.
 pub fn dump_keys_json() -> String {
     app::dump_json()

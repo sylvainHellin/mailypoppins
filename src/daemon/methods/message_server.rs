@@ -5,12 +5,12 @@
 //! They were the TUI search overlay's server leg, moved off the client's own
 //! background thread: `src/tui/helpers.rs`'s `lib_do_multi_search` and the
 //! `f` key of `src/tui/actions.rs`, which asked the server for the uid of one
-//! Message-ID and ingested the bytes it got back. The search is `mp search`'s
+//! Message-ID and ingested the bytes it got back. The search is `mp mail search`'s
 //! and the desktop's server leg too (`LST-06`).
 //!
 //! The search leg is `message.search_server` rather than `message.list_server`
 //! because P4-U10 had given that name to `mp fetch`'s one-mailbox query; both
-//! were retired on 2026-10-22 as a duplicate of `mp search --mailbox`, which
+//! were retired on 2026-10-22 as a duplicate of `mp mail search --mailbox`, which
 //! runs here.
 //!
 //! # Why operations rather than queries
@@ -48,7 +48,7 @@
 //! `limit`, and only the survivors are downloaded whole, mailbox by mailbox
 //! ([`crate::server_search`]). The settle says when the answer is cut,
 //! `truncated`, and when Microsoft Graph's `$search` cap cut it, `capped`.
-//! `mp search`, the TUI overlay and the desktop search bar all read the
+//! `mp mail search`, the TUI overlay and the desktop search bar all read the
 //! answer from this one call.
 //!
 //! # What order the hits are in
@@ -66,7 +66,7 @@
 //! A plain IMAP server has no search key for `has:attachment`, so the leg
 //! keeps the hits the local store marks as carrying an attachment and the
 //! settle names the term in `local_terms` with `coverage: "local"`
-//! (PERSO-131), the two fields `mp search --json` carries (PERSO-122): an
+//! (PERSO-131), the two fields `mp mail search --json` carries (PERSO-122): an
 //! un-synced message cannot be among those hits, and a client says so beside
 //! its count.
 //!
@@ -832,7 +832,7 @@ struct SearchRequest {
 /// `query` is the grammar a user types rather than an engine enum: the overlay
 /// holds a parsed `search::Query` and renders it back with
 /// `search::to_query_string`, so one parser serves every backend, which is
-/// `LST-06`'s whole point. The field filters `mp search` takes as flags travel
+/// `LST-06`'s whole point. The field filters `mp mail search` takes as flags travel
 /// under `message.search`'s names and build the same query.
 fn search_request(
     params: &Value,
@@ -995,7 +995,7 @@ fn hit_keys(
 /// What a search runs against, from its `mailboxes` param, the query's own
 /// `in:` directive, and whether the account is on Graph.
 ///
-/// `mailboxes` first, then `in:`, which is the precedence `mp search` gives
+/// `mailboxes` first, then `in:`, which is the precedence `mp mail search` gives
 /// `--mailbox` over `in:`. Naming neither searches every `sync` folder
 /// on IMAP, which has no query across mailboxes, and every folder at once on
 /// Graph (PERSO-175).
@@ -1169,7 +1169,7 @@ async fn search_imap(
     // this renders it for *this* server. Gmail runs has:attachment through
     // X-GM-RAW; a plain server has no attachment key, so the residue is
     // post-filtered against the store, and the settle names it in
-    // `local_terms` (PERSO-131) as `mp search --json` does (PERSO-122).
+    // `local_terms` (PERSO-131) as `mp mail search --json` does (PERSO-122).
     let imap = crate::config::ImapConfig::load(&request.account)?;
     let gmail = crate::imap_client::is_gmail(&imap);
     let (imap_search, attachment_postfilter, local_terms) = imap_lowering(&request.parsed, gmail)?;
@@ -1563,7 +1563,7 @@ fn admission(
 ///
 /// `body_text` is the body as a reader sees it
 /// ([`mp_core::body::for_reading`], PERSO-291): every client renders a hit
-/// out of it, and the 300-character preview of `mp search` and a reply to a
+/// out of it, and the 300-character preview of `mp mail search` and a reply to a
 /// server-only hit are cut from it.
 ///
 /// `label` is the mailbox the hit is listed under, the sidebar's label, and
@@ -1694,7 +1694,7 @@ mod tests {
 
     /// A target is named by its label or by its server name, and any other
     /// name is a folder on the server, searched under that name (PERSO-175):
-    /// `mp search --mailbox Spesen` reaches a folder the account does not
+    /// `mp mail search --mailbox Spesen` reaches a folder the account does not
     /// configure. Only an empty name and the notes folder (PERSO-373), at
     /// any depth under the server's own delimiter, are refused.
     #[test]
@@ -2045,7 +2045,7 @@ mod tests {
     }
 
     /// PERSO-291: a hit carries its body as a reader sees it, so every
-    /// client's preview pane and the 300-character preview of `mp search`
+    /// client's preview pane and the 300-character preview of `mp mail search`
     /// open on the text rather than on the blank lines above it.
     #[test]
     fn a_hit_carries_its_body_without_the_blank_lines_above_it() {

@@ -86,7 +86,7 @@ fn test_create_reply_draft() {
 }
 
 /// A reply and a forward write `date:` with the moment they were created, in
-/// the RFC 2822 form `mp new` writes, so the drafts listing orders them by
+/// the RFC 2822 form `mp draft new` writes, so the drafts listing orders them by
 /// creation without reading the file name.
 #[test]
 fn reply_and_forward_drafts_carry_their_creation_date() {

@@ -1,8 +1,8 @@
 //! The seeded drafts directory the Phase 4 draft slice is measured against
 //! (plan P4-U5).
 //!
-//! `mp new`, `mp list`, `mp validate`, `mp mark-approved`, `mp mark-draft`,
-//! `mp path`, `mp edit`, `mp reply`, `mp forward` and the bare-selector dry run
+//! `mp draft new`, `mp draft list`, `mp draft validate`, `mp draft approve`, `mp draft unapprove`,
+//! `mp draft path`, `mp draft edit`, `mp draft reply`, `mp draft forward` and the bare-selector dry run
 //! all answer from one account directory, so they are all compared against one
 //! fixture. It is [`read_fixture`] plus a drafts directory: the messages a
 //! reply or a forward is built from are store rows, and seeding them twice
@@ -36,8 +36,8 @@
 //!
 //! # Pristine runs
 //!
-//! Half the slice writes: `mp new`, `mp reply` and `mp forward` create files,
-//! `mp mark-approved` and `mp mark-draft` rewrite one line. A parity
+//! Half the slice writes: `mp draft new`, `mp draft reply` and `mp draft forward` create files,
+//! `mp draft approve` and `mp draft unapprove` rewrite one line. A parity
 //! comparison of a writing command therefore cannot simply run the two
 //! binaries one after the other over one root -- the second would see the
 //! first one's work. [`Stash`] takes a copy of every drafts directory before a

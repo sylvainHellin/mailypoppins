@@ -2,7 +2,7 @@
 //! and `$EDITOR` names it, how an editor value splits into a program and its
 //! arguments, and which editors need a terminal.
 //!
-//! One resolver for the three clients. The CLI (`mp edit`, `mp signature
+//! One resolver for the three clients. The CLI (`mp draft edit`, `mp signature
 //! edit`, `mp config open`) and the TUI run [`template`] in their own
 //! terminal through [`command`]; the desktop app
 //! (`clients/desktop/src-tauri/src/editor.rs`) puts its own choices before

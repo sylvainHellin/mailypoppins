@@ -293,7 +293,7 @@ export function renderBatch(notes: Note[], presets: NotePreset[]): string {
   if (notes.length === 0) return "";
   let out = notes.length === 1 ? "I have a note on one email.\n" : `I have notes on ${notes.length} emails.\n`;
   out +=
-    "Read each with `mp show <selector>` (a draft: `mp path <selector>` gives its file), carry out the instruction, and close it with `mp notes done <selector> --result \"...\"`.\n" +
+    "Read each with `mp mail show <selector>` (a draft: `mp draft path <selector>` gives its file), carry out the instruction, and close it with `mp notes done <selector> --result \"...\"`.\n" +
     "A note without a selector asks for a new email: write it as its item says, then close it with `mp notes done --id <id> --result \"...\"`.\n" +
     "Never send or approve anything.\n\n";
   notes.forEach((note, index) => {

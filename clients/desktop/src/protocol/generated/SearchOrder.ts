@@ -2,7 +2,7 @@
 
 /**
  * The order a search's hits come back in: the `order` param of
- * `message.search` and `message.search_server`, and `mp search --sort`
+ * `message.search` and `message.search_server`, and `mp mail search --sort`
  * (PERSO-273).
  *
  * Absent means [`SearchOrder::Newest`], so a client that sends nothing lists

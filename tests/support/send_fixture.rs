@@ -1,6 +1,6 @@
 //! The seeded root the Phase 4 send slice is measured against (plan P4-U11).
 //!
-//! `mp send [-y]`, `mp send --invite …`, `mp send-approved [-y]
+//! `mp draft send [-y]`, `mp draft send --invite …`, `mp draft send-approved [-y]
 //! [--all-accounts]` and `mp outbox list|retry|discard` all answer about one
 //! account's drafts and one account's outbox table, so they are all compared
 //! against one fixture. It is [`draft_fixture`] - itself [`read_fixture`] plus
@@ -72,8 +72,8 @@ pub const OTHER_ACCOUNT: &str = read_fixture::OTHER_ACCOUNT;
 /// existed.
 pub const STORELESS_ACCOUNT: &str = read_fixture::STORELESS_ACCOUNT;
 
-/// The account whose transport is Microsoft Graph: the one `mp send --invite`
-/// refuses outright (`ANO-4`) and the one whose `mp send` preview is the
+/// The account whose transport is Microsoft Graph: the one `mp draft send --invite`
+/// refuses outright (`ANO-4`) and the one whose `mp draft send` preview is the
 /// simplified block rather than the draft preview.
 pub const GRAPH_ACCOUNT: &str = "graph";
 
@@ -85,7 +85,7 @@ pub const SMTP_ACCOUNT: &str = "gamma";
 pub const UNKNOWN_ACCOUNT: &str = read_fixture::UNKNOWN_ACCOUNT;
 
 /// Every configured account, in configuration order, which is the order
-/// `mp send-approved --all-accounts` walks them in.
+/// `mp draft send-approved --all-accounts` walks them in.
 pub const ALL_ACCOUNTS: [&str; 5] = [
     ACCOUNT,
     OTHER_ACCOUNT,
@@ -104,7 +104,7 @@ pub const SEEDED_ACCOUNTS: [&str; 3] = [ACCOUNT, OTHER_ACCOUNT, GRAPH_ACCOUNT];
 /// A valid `draft`-status draft: recipient, subject and body all present.
 pub const VALID: &str = draft_fixture::VALID;
 
-/// The one draft in `approved` status, which is what `mp send-approved` picks
+/// The one draft in `approved` status, which is what `mp draft send-approved` picks
 /// up.
 pub const APPROVED: &str = draft_fixture::APPROVED;
 
@@ -124,7 +124,7 @@ pub const UNKNOWN_DRAFT: &str = draft_fixture::UNKNOWN_ID;
 /// to preview.
 pub const GRAPH_DRAFT: &str = "a1000000000000c1";
 
-/// The canonical selector of a draft, which is the line `mp send` echoes.
+/// The canonical selector of a draft, which is the line `mp draft send` echoes.
 pub fn selector(account: &str, id: &str) -> String {
     draft_fixture::selector(account, id)
 }
@@ -327,7 +327,7 @@ pub fn seed(root: &Path) {
 /// recipients makes it reachable.
 ///
 /// The address goes on `cc:`, so the `to:` line stays `ivana@example.com` and
-/// the one row that prints it verbatim - `mp send-approved`'s
+/// the one row that prints it verbatim - `mp draft send-approved`'s
 /// `freigabe.md -> ivana@example.com` - does not move. The rewrite happens
 /// here rather than in `draft_fixture` so no other slice sees it, and the
 /// modification time is put back afterwards because the fixture's drafts carry
@@ -359,8 +359,8 @@ fn widen_approved_draft(root: &Path) {
         .unwrap_or_else(|e| panic!("restore the mtime of {}: {e}", path.display()));
 }
 
-/// One approved draft for [`GRAPH_ACCOUNT`], so `mp send` over a Graph
-/// transport has a draft to preview and `mp send-approved` has a batch.
+/// One approved draft for [`GRAPH_ACCOUNT`], so `mp draft send` over a Graph
+/// transport has a draft to preview and `mp draft send-approved` has a batch.
 fn seed_graph_draft(root: &Path) {
     let dir = drafts_dir(root, GRAPH_ACCOUNT);
     fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
@@ -709,30 +709,31 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 // The refusals, verbatim
 // ---------------------------------------------------------------------------
 
-/// `mp send` with neither a selector nor `--invite`.
-pub const SEND_NEEDS_A_SELECTOR: &str = "`mp send` needs a draft selector, or use `--invite` to \
+/// `mp draft send` with neither a selector nor `--invite`.
+pub const SEND_NEEDS_A_SELECTOR: &str =
+    "`mp draft send` needs a draft selector, or use `--invite` to \
                                          send a calendar invitation";
 
-/// `mp send --invite` on a Graph account: the refusal `ANO-4` records, made
+/// `mp draft send --invite` on a Graph account: the refusal `ANO-4` records, made
 /// before anything else about the invitation is looked at.
 pub const GRAPH_INVITE_REFUSAL: &str =
-    "`mp send --invite` is not supported for Graph accounts yet (Graph calendar send is tracked \
+    "`mp draft send --invite` is not supported for Graph accounts yet (Graph calendar send is tracked \
      by #0036, blocked on #0035). Use an SMTP-configured account.";
 
-/// `mp send --invite` with no `--subject`.
+/// `mp draft send --invite` with no `--subject`.
 pub const INVITE_NEEDS_A_SUBJECT: &str = "--invite requires --subject (used as the event summary)";
 
-/// `mp send --invite` with no `--start`.
+/// `mp draft send --invite` with no `--start`.
 pub const INVITE_NEEDS_A_START: &str = "--invite requires --start";
 
-/// `mp send --invite` with neither `--to` nor `--cc`.
+/// `mp draft send --invite` with neither `--to` nor `--cc`.
 pub const INVITE_NEEDS_A_RECIPIENT: &str = "--invite requires at least one recipient via --to/--cc";
 
-/// The prompt `mp send` and `mp send-approved` print, and the answer a closed
+/// The prompt `mp draft send` and `mp draft send-approved` print, and the answer a closed
 /// stdin gives.
 pub const SEND_PROMPT: &str = "Send this email? [y/N] ";
 
-/// The prompt `mp send --invite` prints.
+/// The prompt `mp draft send --invite` prints.
 pub const INVITE_PROMPT: &str = "Send this invitation? [y/N] ";
 
 /// What either of them prints when the answer is not yes.
@@ -753,12 +754,12 @@ pub fn no_such_row(id: i64) -> String {
     format!("no outbox row {id}")
 }
 
-/// `mp send-approved` for an account with no approved draft.
+/// `mp draft send-approved` for an account with no approved draft.
 pub fn no_approved_drafts(account: &str) -> String {
     format!("No approved drafts for {account}")
 }
 
-/// The summary line `mp send-approved` ends each account with.
+/// The summary line `mp draft send-approved` ends each account with.
 pub fn approved_summary(account: &str, sent: usize, failed: usize) -> String {
     format!("Summary {account}: {sent} sent, {failed} failed")
 }

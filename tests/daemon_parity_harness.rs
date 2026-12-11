@@ -31,12 +31,12 @@
 //!
 //! # Why these three commands
 //!
-//! The plan (P4-U2) fixes a no-daemon list - `mp daemon *`, `mp dump-keys`,
+//! The plan (P4-U2) fixes a no-daemon list - `mp daemon *`, `mp util dump-keys`,
 //! `mp --help`, `mp --version`, `mp config path` - and both agreement rows are
 //! drawn from it, so both stay oracle-comparable for the whole migration
 //! without ever becoming a tautology about routing. The list started with a
 //! store-reading command sampled while it still ran in process
-//! (`mp list-mailboxes`, then `mp outbox list`, then `mp contacts stats`), and
+//! (`mp mailbox list`, then `mp outbox list`, then `mp contacts stats`), and
 //! every one of those was routed by a later slice; `mp config path` is where
 //! that walk ends, because it is the only command left in the product that a
 //! client answers in process.
@@ -46,7 +46,7 @@
 //! same root, so every path in it is the same string on both sides. The version
 //! string is `mailypoppins 0.9.0` on both, because the tag and the working tree
 //! carry the same `version` in `Cargo.toml`; the two commands that would embed
-//! a build-specific string, `mp --help` and `mp dump-keys`, are covered by
+//! a build-specific string, `mp --help` and `mp util dump-keys`, are covered by
 //! `tests/cli_help_snapshot.rs` and `docs/baselines/pre-daemon/tui-keys.json`
 //! instead and are not duplicated here.
 
@@ -241,12 +241,12 @@ fn an_injected_stderr_difference_is_reported_separately_from_stdout() {
 fn an_injected_exit_code_difference_is_reported_even_when_both_streams_match() {
     let tmp = root();
     let zero = oracle(&["--version"], tmp.path());
-    let nonzero = oracle(&["list-mailboxes"], tmp.path());
+    let nonzero = oracle(&["mailbox", "list"], tmp.path());
     assert_eq!(zero.status.code(), Some(0));
     assert_eq!(
         nonzero.status.code(),
         Some(1),
-        "`mp list-mailboxes` on an empty sandbox fails, which is what gives this test a real \
+        "`mp mailbox list` on an empty sandbox fails, which is what gives this test a real \
          nonzero status rather than a synthesised one"
     );
 
@@ -271,7 +271,7 @@ fn an_injected_exit_code_difference_is_reported_even_when_both_streams_match() {
 fn all_three_streams_differing_are_reported_together() {
     let tmp = root();
     let real = oracle(&["--version"], tmp.path());
-    let other = oracle(&["list-mailboxes"], tmp.path());
+    let other = oracle(&["mailbox", "list"], tmp.path());
     let message = expect_mismatch(&real, &other);
     assert!(
         message.contains("(3 of 3 differ)"),

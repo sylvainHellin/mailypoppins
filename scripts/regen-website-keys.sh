@@ -9,5 +9,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 out="website/src/data/tui-keys.json"
-cargo run -q -- dump-keys --json > "$out"
+cargo run -q -- util dump-keys --json > "$out"
 echo "Wrote $out ($(grep -c '"key"' "$out") bindings across $(grep -c '"title"' "$out") sections)"

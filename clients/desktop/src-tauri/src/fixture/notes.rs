@@ -491,7 +491,7 @@ pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
         n => format!("I have notes on {n} emails.\n"),
     };
     out.push_str(
-        "Read each with `mp show <selector>` (a draft: `mp path <selector>` gives its file), \
+        "Read each with `mp mail show <selector>` (a draft: `mp draft path <selector>` gives its file), \
          carry out the instruction, and close it with `mp notes done <selector> --result \"...\"`.\n\
          A note without a selector asks for a new email: write it as its item says, then close it \
          with `mp notes done --id <id> --result \"...\"`.\n\

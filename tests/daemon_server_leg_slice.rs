@@ -26,10 +26,10 @@
 //!
 //! `coverage` and `local_terms` joined the settle in PERSO-131: on a plain IMAP
 //! server `has:attachment` is answered from the local store, and the settle
-//! names it as `mp search --json` does. PERSO-175 made `limit` the number of
+//! names it as `mp mail search --json` does. PERSO-175 made `limit` the number of
 //! hits the whole search answers with, added `truncated` and `capped`, the
-//! field filters `mp search` takes as flags, and took any folder the server
-//! lists as a mailbox, when `mp search` moved onto this method.
+//! field filters `mp mail search` takes as flags, and took any folder the server
+//! lists as a mailbox, when `mp mail search` moved onto this method.
 //!
 //! # Why `message.search_server` and not `message.list_server`
 //!
@@ -39,7 +39,7 @@
 //! mailbox. It was not the search leg, and redefining a live method would have
 //! been a protocol break for a command that had nothing to do with this one.
 //! `mp fetch` and its method were retired on 2026-10-22 as a duplicate of
-//! `mp search --mailbox`, which runs on this method.
+//! `mp mail search --mailbox`, which runs on this method.
 //!
 //! `LST-06`'s own note in the same document already names the method this
 //! wants: `message.search_server`, "the twin of `message.list_server`". That is
@@ -149,7 +149,7 @@ const SETTLE_DEADLINE: Duration = Duration::from_secs(30);
 /// `LST-09`.
 const FETCH: &str = "message.fetch";
 
-/// `LST-08`, and since PERSO-175 `LST-06`, the server leg of `mp search`.
+/// `LST-08`, and since PERSO-175 `LST-06`, the server leg of `mp mail search`.
 const SEARCH_SERVER: &str = "message.search_server";
 
 /// The keys a settled `message.fetch` answers with.
@@ -906,6 +906,7 @@ fn a_search_the_server_cannot_run_for_its_charset_is_answered_from_the_store() {
     };
 
     let out = daemon.mp(&[
+        "mail",
         "search",
         "-A",
         "alpha",
@@ -941,6 +942,7 @@ fn a_search_the_server_cannot_run_for_its_charset_is_answered_from_the_store() {
     );
 
     let out = daemon.mp(&[
+        "mail",
         "search",
         "-A",
         "alpha",
@@ -984,6 +986,7 @@ fn proton_bridge_answers_non_ascii_header_words_from_the_store() {
     };
 
     let out = daemon.mp(&[
+        "mail",
         "search",
         "-A",
         "alpha",
@@ -1018,6 +1021,7 @@ fn proton_bridge_answers_non_ascii_header_words_from_the_store() {
     // server.
     for query in ["subject:Bericht", "body:über"] {
         let out = daemon.mp(&[
+            "mail",
             "search",
             "-A",
             "alpha",
@@ -1039,7 +1043,7 @@ fn proton_bridge_answers_non_ascii_header_words_from_the_store() {
 /// A search every mailbox refused, and the store answered none of, has no
 /// answer to give: "No results found" with exit 0 read as "no such mail"
 /// (PERSO-214). The operation fails instead, naming each mailbox and why, and
-/// `mp search` exits non-zero with it.
+/// `mp mail search` exits non-zero with it.
 #[test]
 fn a_search_every_mailbox_refused_fails_naming_why() {
     use support::fake_imap::{LoginPolicy, RejectingImapServer};
@@ -1050,7 +1054,7 @@ fn a_search_every_mailbox_refused_fails_naming_why() {
         return;
     };
 
-    let out = daemon.mp(&["search", "-A", "alpha", "from:ivana"]);
+    let out = daemon.mp(&["mail", "search", "-A", "alpha", "from:ivana"]);
     let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
     assert_ne!(
         out.status.code(),
@@ -1071,7 +1075,15 @@ fn a_search_every_mailbox_refused_fails_naming_why() {
     // One mailbox that answers keeps the search a success, the refusals
     // reported beside it.
     server.refuse_searches(None);
-    let out = daemon.mp(&["search", "-A", "alpha", "--mailbox", "Inbox", "from:ivana"]);
+    let out = daemon.mp(&[
+        "mail",
+        "search",
+        "-A",
+        "alpha",
+        "--mailbox",
+        "Inbox",
+        "from:ivana",
+    ]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }
 
@@ -1150,17 +1162,17 @@ mod wire {
     }
 
     /// The server search finds the hit the store lacks, and drops the one
-    /// the client already shows, counting it; `mp search --local` does not
-    /// see it, and `mp search` does.
+    /// the client already shows, counting it; `mp mail search --local` does not
+    /// see it, and `mp mail search` does.
     #[tokio::test]
     async fn a_server_search_finds_a_message_the_store_does_not_hold() {
         let wire = root();
-        let local = stdout(&wire.mp(&["search", "--local", "subject:ledger"]));
+        let local = stdout(&wire.mp(&["mail", "search", "--local", "subject:ledger"]));
         assert!(
             local.contains("known@example.org") && !local.contains("lonely@example.org"),
             "{local}"
         );
-        let both = stdout(&wire.mp(&["search", "subject:ledger"]));
+        let both = stdout(&wire.mp(&["mail", "search", "subject:ledger"]));
         assert!(
             both.contains("Selector: mp://wire/archive/lonely@example.org")
                 && both.contains("only on the server"),
@@ -1205,7 +1217,14 @@ mod wire {
         assert_eq!(wire.local("sent").len(), 1, "the store holds the sent copy");
 
         for mailbox in ["sent", "Sent"] {
-            let out = wire.mp(&["search", "--mailbox", mailbox, "--json", "subject:ledger"]);
+            let out = wire.mp(&[
+                "mail",
+                "search",
+                "--mailbox",
+                mailbox,
+                "--json",
+                "subject:ledger",
+            ]);
             assert!(out.status.success(), "{out:?}");
             let answer: serde_json::Value =
                 serde_json::from_slice(&out.stdout).expect("search --json");

@@ -1,4 +1,4 @@
-//! `mp cutover`: end the transition period off the file-era `.md` mailstore
+//! `mp util cutover`: end the transition period off the file-era `.md` mailstore
 //! (#0040, Stage 4 of the
 //! data-access-layer plan).
 //!
@@ -316,7 +316,7 @@ impl From<&AccountCutover> for CutoverReport {
     }
 }
 
-/// A byte count the way `mp cutover` reports directory sizes.
+/// A byte count the way `mp util cutover` reports directory sizes.
 pub fn human_bytes(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
     let mut value = bytes as f64;
@@ -420,7 +420,7 @@ pub fn print_footer(remnants: &[&LegacyRemnant]) {
         println!();
         println!(
             "  {} deletes nothing itself, by design; re-run it afterwards to confirm.",
-            "mp cutover".bold()
+            "mp util cutover".bold()
         );
     }
 }

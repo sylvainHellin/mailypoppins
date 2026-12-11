@@ -1,8 +1,8 @@
 //! The message-mutation slice, moved onto the daemon (#0123, plan unit P4-U7).
 //!
 //! Four commands change something today and must change the same thing from
-//! the daemon tomorrow without a byte moving: `mp archive`,
-//! `mp delete [--force|--sent]`, `mp open` and `mp save [-o]`. Four methods
+//! the daemon tomorrow without a byte moving: `mp mail archive`,
+//! `mp mail delete`, `mp draft delete [--force|--sent]`, `mp attachment open` and `mp attachment save [-o]`. Four methods
 //! carry them - `message.archive`, `message.delete`, `draft.discard` and the
 //! already-shipped `message.materialise_attachment` - plus a save that stays
 //! in the client, because the destination is a directory only the client's
@@ -110,7 +110,7 @@
 //! disk. Saving the same message twice therefore writes the same two names
 //! twice rather than growing a `_1` copy per run.
 //!
-//! **`mp save` prints the destination the user spelled.** The client
+//! **`mp attachment save` prints the destination the user spelled.** The client
 //! absolutises `-o` (and its default `.`) before the call, because the daemon's
 //! working directory means nothing (ANO-15), and prints `dest.join(name)` with
 //! `dest` as it was typed: `✓ ./notes.pdf`, `✓ out/notes.pdf`. Today's binary
@@ -118,7 +118,7 @@
 //! break P4-U2 introduced and this slice's assertions are the gate on: the
 //! absolute path is what crosses the socket, not what reaches the user.
 //!
-//! **`mp open` launches the opener in the client.** `parse::open_file_with_system`
+//! **`mp attachment open` launches the opener in the client.** `parse::open_file_with_system`
 //! spawns the bare command `open` (macOS) or `xdg-open`, resolved through
 //! `PATH`, and that resolution is the hook this file tests through:
 //! [`fixture::opener_env`] puts a recording script under both names first on
@@ -142,7 +142,7 @@
 //! the case that variable cannot: with nothing listening and auto-start off, a
 //! command with no in-process path left exits 4.
 //!
-//! **The one row that is not byte-identical is `mp open`'s success line**, and
+//! **The one row that is not byte-identical is `mp attachment open`'s success line**, and
 //! it cannot be: the pre-daemon binary prints a path under its own
 //! `$TMPDIR/mailypoppins-<row>/`, and a daemon-materialised file lives under
 //! `<data_dir>/runtime/handles/<handle>/` with a lifetime attached (ATT-01 is
@@ -152,8 +152,8 @@
 //! the routed path is under the daemon's runtime directory and holds the
 //! stored bytes. Nothing else is masked; every other row is literal.
 //!
-//! **Two routed runs agree byte for byte** for `mp save` and for every
-//! refusal. `mp open` is deliberately excluded: a handle id is minted per
+//! **Two routed runs agree byte for byte** for `mp attachment save` and for every
+//! refusal. `mp attachment open` is deliberately excluded: a handle id is minted per
 //! call, so two successful runs print two different paths, which is the same
 //! fact the masking above records.
 //!
@@ -183,14 +183,14 @@
 //!
 //! - `a_path_is_refused_where_a_selector_is_expected` and
 //!   `printed_selectors_round_trip_and_mp_path_lands_on_a_real_file` are about
-//!   `mp path` and clap-level argument shapes, which the draft slice (P4-U5)
+//!   `mp draft path` and clap-level argument shapes, which the draft slice (P4-U5)
 //!   owns and which never reach a mutation method.
 //! - `renaming_a_draft_keeps_its_selector_working` and
 //!   `an_externally_written_draft_shows_up_within_one_second` are about the
 //!   drafts index and the watcher (P3b-U9, P4-U5), not about discarding.
 //! - `a_send_bound_to_another_account_fails_loudly_on_a_cross_account_selector`
-//!   is `mp send`, which belongs to the send slice (P4-U11).
-//! - `tests/draft_integration.rs` asserts nothing about `mp delete`, so it has
+//!   is `mp draft send`, which belongs to the send slice (P4-U11).
+//! - `tests/draft_integration.rs` asserts nothing about `mp draft delete`, so it has
 //!   nothing to twin here.
 //!
 //! # `tests/daemon_autostart.rs`
@@ -228,9 +228,9 @@ use mailypoppins::store::read;
 use support::draft_fixture::{self, Stash};
 use support::mutation_fixture as fixture;
 use support::parity::{
-    assert_byte_identical, graph_without_smtp_warning, mp_command, mp_no_daemon, oracle_command,
-    piped_since_0144, socket_path, todays_password_refusals, DaemonFixture, EXIT_UNAVAILABLE,
-    REQUIRE_ENV,
+    assert_byte_identical, graph_without_smtp_warning, mp_command, mp_no_daemon, oracle_argv,
+    oracle_command, piped_since_0144, socket_path, todays_command_names, todays_password_refusals,
+    DaemonFixture, EXIT_UNAVAILABLE, REQUIRE_ENV,
 };
 
 /// Upper bound on any single wait: a connection, a handshake, one call.
@@ -286,7 +286,7 @@ const DRAFT_NOT_FOUND: &str = "no match for f0000000000000ff in the drafts index
 /// Deleting a queued send needs `--force`, and the sentence says why.
 const APPROVED_NEEDS_FORCE: &str = "mp://alpha/drafts/b0000000000000a1 is approved, a queued \
      send; deleting it drops that send. Re-run with --force, or demote it first with \
-     `mp mark-draft`.";
+     `mp draft unapprove`.";
 
 /// A message that resolved and has nothing to open or save.
 const NO_ATTACHMENTS_REFUSAL: &str = "mp://alpha/inbox/kickoff@example.com has no attachments";
@@ -359,15 +359,21 @@ impl Slice {
     }
 
     /// The pre-daemon binary, standing in `cwd`.
-    fn oracle_in(&self, cwd: &Path, args: &[&str]) -> Output {
-        todays_password_refusals(graph_without_smtp_warning(piped_since_0144(
-            args,
-            oracle_command(self.root())
-                .current_dir(cwd)
-                .args(args)
-                .output()
-                .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
-        )))
+    fn oracle_in(&self, cwd: &Path, today: &[&str]) -> Output {
+        let args = oracle_argv(today);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let args = args.as_slice();
+        todays_command_names(
+            today,
+            todays_password_refusals(graph_without_smtp_warning(piped_since_0144(
+                args,
+                oracle_command(self.root())
+                    .current_dir(cwd)
+                    .args(args)
+                    .output()
+                    .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
+            ))),
+        )
     }
 
     /// Run a command that hands files to the opener, with the recording `open`
@@ -384,10 +390,15 @@ impl Slice {
         } else {
             oracle_command(self.root())
         };
+        let args = if routed {
+            args.iter().map(|arg| arg.to_string()).collect()
+        } else {
+            oracle_argv(args)
+        };
         let out = cmd
             .env("PATH", path)
             .env("MP_OPEN_LOG", log)
-            .args(args)
+            .args(&args)
             .output()
             .unwrap_or_else(|e| panic!("run `mp {}` with a recording opener: {e}", args.join(" ")));
         if routed {
@@ -1323,17 +1334,17 @@ async fn materialising_refuses_a_part_that_is_not_there() {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Parity: `mp archive` and `mp delete`
+// 5. Parity: `mp mail archive`, `mp mail delete` and `mp draft delete`
 // ---------------------------------------------------------------------------
 
-/// Every way `mp archive` can refuse over this fixture, byte for byte, with
+/// Every way `mp mail archive` can refuse over this fixture, byte for byte, with
 /// the store untouched on both sides.
 #[test]
 fn mp_archive_refuses_exactly_as_the_pre_daemon_binary_did() {
     let slice = Slice::start();
     let before = slice.mailboxes();
 
-    let (routed, _) = slice.both_from_pristine(&["archive", fixture::WITH_ATTACHMENTS]);
+    let (routed, _) = slice.both_from_pristine(&["mail", "archive", fixture::WITH_ATTACHMENTS]);
     assert_refused(&routed, fixture::CREDENTIALS_REFUSAL);
     assert_eq!(
         slice.mailboxes(),
@@ -1341,18 +1352,20 @@ fn mp_archive_refuses_exactly_as_the_pre_daemon_binary_did() {
         "a credential-less archive moves nothing"
     );
 
-    let (routed, _) = slice.both_from_pristine(&["archive", fixture::UNKNOWN_MESSAGE]);
+    let (routed, _) = slice.both_from_pristine(&["mail", "archive", fixture::UNKNOWN_MESSAGE]);
     assert_refused(&routed, RECEIVED_NOT_FOUND);
 
-    let (routed, _) = slice.both_from_pristine(&["archive", fixture::SHARED]);
+    let (routed, _) = slice.both_from_pristine(&["mail", "archive", fixture::SHARED]);
     assert_refused(&routed, AMBIGUOUS_REFUSAL);
 
-    let (routed, _) = slice.both_from_pristine(&["archive", "--mailbox", "inbox", fixture::SHARED]);
+    let (routed, _) =
+        slice.both_from_pristine(&["mail", "archive", "--mailbox", "inbox", fixture::SHARED]);
     assert_refused(&routed, fixture::CREDENTIALS_REFUSAL);
 
     let (routed, _) = slice.both_from_pristine(&[
         "-A",
         fixture::STORELESS_ACCOUNT,
+        "mail",
         "archive",
         fixture::UNKNOWN_MESSAGE,
     ]);
@@ -1361,20 +1374,20 @@ fn mp_archive_refuses_exactly_as_the_pre_daemon_binary_did() {
     assert_eq!(slice.mailboxes(), before, "no row moved anywhere");
 }
 
-/// `mp delete` of a received message: the same refusals, and the same
+/// `mp mail delete` of a received message: the same refusals, and the same
 /// untouched store.
 #[test]
 fn mp_delete_of_received_mail_refuses_exactly_as_before() {
     let slice = Slice::start();
     let before = slice.mailboxes();
 
-    let (routed, _) = slice.both_from_pristine(&["delete", fixture::WITH_ATTACHMENTS]);
+    let (routed, _) = slice.both_from_pristine(&["mail", "delete", fixture::WITH_ATTACHMENTS]);
     assert_refused(&routed, fixture::CREDENTIALS_REFUSAL);
 
-    let (routed, _) = slice.both_from_pristine(&["delete", fixture::UNKNOWN_MESSAGE]);
+    let (routed, _) = slice.both_from_pristine(&["mail", "delete", fixture::UNKNOWN_MESSAGE]);
     assert_refused(&routed, RECEIVED_NOT_FOUND);
 
-    let (routed, _) = slice.both_from_pristine(&["delete", fixture::SHARED]);
+    let (routed, _) = slice.both_from_pristine(&["mail", "delete", fixture::SHARED]);
     assert_refused(&routed, AMBIGUOUS_REFUSAL);
 
     assert_eq!(
@@ -1384,14 +1397,14 @@ fn mp_delete_of_received_mail_refuses_exactly_as_before() {
     );
 }
 
-/// `mp delete` of a draft: the successes and the refusal, with the drafts
+/// `mp draft delete` of a draft: the successes and the refusal, with the drafts
 /// directory both binaries left behind compared file by file.
 #[test]
 fn mp_delete_of_a_draft_matches_byte_for_byte_and_file_for_file() {
     let slice = Slice::start();
 
     let id = fixture::VALID_DRAFT;
-    let (routed, _) = slice.both_from_pristine(&["delete", &format!("drafts/{id}")]);
+    let (routed, _) = slice.both_from_pristine(&["draft", "delete", &format!("drafts/{id}")]);
     assert_eq!(routed.status.code(), Some(0));
     assert_eq!(
         stdout(&routed),
@@ -1402,15 +1415,15 @@ fn mp_delete_of_a_draft_matches_byte_for_byte_and_file_for_file() {
     );
 
     let approved = fixture::APPROVED_DRAFT;
-    let (routed, _) = slice.both_from_pristine(&["delete", &format!("drafts/{approved}")]);
+    let (routed, _) = slice.both_from_pristine(&["draft", "delete", &format!("drafts/{approved}")]);
     assert_refused(&routed, APPROVED_NEEDS_FORCE);
 
     let (routed, _) =
-        slice.both_from_pristine(&["delete", "--force", &format!("drafts/{approved}")]);
+        slice.both_from_pristine(&["draft", "delete", "--force", &format!("drafts/{approved}")]);
     assert_eq!(routed.status.code(), Some(0));
 
     let sent = fixture::SENT_DRAFT;
-    let (routed, _) = slice.both_from_pristine(&["delete", &format!("drafts/{sent}")]);
+    let (routed, _) = slice.both_from_pristine(&["draft", "delete", &format!("drafts/{sent}")]);
     assert_eq!(
         routed.status.code(),
         Some(0),
@@ -1418,11 +1431,11 @@ fn mp_delete_of_a_draft_matches_byte_for_byte_and_file_for_file() {
     );
 
     let unknown = format!("drafts/{}", fixture::UNKNOWN_DRAFT);
-    let (routed, _) = slice.both_from_pristine(&["delete", &unknown]);
+    let (routed, _) = slice.both_from_pristine(&["draft", "delete", &unknown]);
     assert_refused(&routed, DRAFT_NOT_FOUND);
 }
 
-/// `mp delete` of a draft that does not parse, named by the stem the listing
+/// `mp draft delete` of a draft that does not parse, named by the stem the listing
 /// gives it: routed only, because the pre-daemon binary never could, and the
 /// file leaves the drafts directory.
 #[test]
@@ -1432,11 +1445,11 @@ fn mp_delete_takes_a_draft_that_does_not_parse_by_its_stem() {
     let stem = file.trim_end_matches(".md");
     let selector = fixture::draft_selector(fixture::ACCOUNT, stem);
 
-    let routed = slice.routed(&["-A", fixture::ACCOUNT, "delete", &selector]);
+    let routed = slice.routed(&["-A", fixture::ACCOUNT, "draft", "delete", &selector]);
     assert_eq!(
         routed.status.code(),
         Some(0),
-        "`mp delete {selector}` succeeds: {}",
+        "`mp draft delete {selector}` succeeds: {}",
         stderr(&routed)
     );
     assert_eq!(stdout(&routed), format!("\u{2713} deleted {selector}\n"));
@@ -1454,13 +1467,14 @@ fn mp_delete_takes_a_draft_that_does_not_parse_by_its_stem() {
 fn mp_delete_sent_sweeps_identically() {
     let slice = Slice::start();
 
-    let (routed, _) = slice.both_from_pristine(&["delete", "--sent"]);
+    let (routed, _) = slice.both_from_pristine(&["draft", "delete", "--sent"]);
     assert_eq!(
         stdout(&routed),
         format!("\u{2713} cleared 1 sent draft on {}\n", fixture::ACCOUNT)
     );
 
-    let (routed, _) = slice.both_from_pristine(&["-A", fixture::OTHER_ACCOUNT, "delete", "--sent"]);
+    let (routed, _) =
+        slice.both_from_pristine(&["-A", fixture::OTHER_ACCOUNT, "draft", "delete", "--sent"]);
     assert_eq!(
         stdout(&routed),
         format!("No sent drafts to clear on {}\n", fixture::OTHER_ACCOUNT)
@@ -1468,7 +1482,7 @@ fn mp_delete_sent_sweeps_identically() {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Parity: `mp save`
+// 6. Parity: `mp attachment save`
 // ---------------------------------------------------------------------------
 
 /// The default destination is the directory the client is standing in, and the
@@ -1479,7 +1493,7 @@ fn mp_delete_sent_sweeps_identically() {
 fn mp_save_writes_the_clients_directory_and_prints_the_users_spelling() {
     let slice = Slice::start();
 
-    let (routed, cwd) = slice.both_saving(&["save", fixture::WITH_ATTACHMENTS]);
+    let (routed, cwd) = slice.both_saving(&["attachment", "save", fixture::WITH_ATTACHMENTS]);
     assert_eq!(routed.status.code(), Some(0));
     assert_eq!(
         stdout(&routed),
@@ -1501,7 +1515,8 @@ fn mp_save_writes_the_clients_directory_and_prints_the_users_spelling() {
 fn mp_save_into_a_relative_output_directory() {
     let slice = Slice::start();
 
-    let (routed, cwd) = slice.both_saving(&["save", "-o", "out", fixture::WITH_ATTACHMENTS]);
+    let (routed, cwd) =
+        slice.both_saving(&["attachment", "save", "-o", "out", fixture::WITH_ATTACHMENTS]);
     assert_eq!(stdout(&routed), "out/notes.pdf\nout/agenda.txt\n");
     assert!(
         cwd.path().join("out").join("notes.pdf").is_file(),
@@ -1517,9 +1532,9 @@ fn mp_save_into_an_absolute_output_directory() {
     let dest = TempDir::new().expect("a destination");
     let arg = dest.path().display().to_string();
 
-    let routed = slice.routed(&["save", "-o", &arg, fixture::WITH_ATTACHMENTS]);
+    let routed = slice.routed(&["attachment", "save", "-o", &arg, fixture::WITH_ATTACHMENTS]);
     let after_routed = tree(dest.path());
-    let direct = slice.oracle(&["save", "-o", &arg, fixture::WITH_ATTACHMENTS]);
+    let direct = slice.oracle(&["attachment", "save", "-o", &arg, fixture::WITH_ATTACHMENTS]);
     assert_byte_identical(&routed, &direct);
     assert_eq!(
         after_routed,
@@ -1539,7 +1554,7 @@ fn mp_save_into_an_absolute_output_directory() {
 fn mp_save_disambiguates_two_parts_that_share_a_name() {
     let slice = Slice::start();
 
-    let (routed, cwd) = slice.both_saving(&["save", fixture::TWO_PARTS]);
+    let (routed, cwd) = slice.both_saving(&["attachment", "save", fixture::TWO_PARTS]);
     assert_eq!(stdout(&routed), "./report.pdf\n./report_1.pdf\n");
     for (name, bytes) in fixture::TWO_PARTS_FILES {
         assert_eq!(
@@ -1550,7 +1565,7 @@ fn mp_save_disambiguates_two_parts_that_share_a_name() {
 
     // Again, into a directory that already holds both: the same two names, not
     // `report_2.pdf`.
-    let second = slice.routed_in(cwd.path(), &["save", fixture::TWO_PARTS]);
+    let second = slice.routed_in(cwd.path(), &["attachment", "save", fixture::TWO_PARTS]);
     assert_eq!(stdout(&second), stdout(&routed));
     assert_eq!(
         tree(cwd.path()).keys().cloned().collect::<Vec<_>>(),
@@ -1559,15 +1574,15 @@ fn mp_save_disambiguates_two_parts_that_share_a_name() {
     );
 }
 
-/// A phone photo is an inline image of the body and `mp save` still writes
-/// it (PERSO-165): `mp show` lists it under "Inline images" and the paperclip
+/// A phone photo is an inline image of the body and `mp attachment save` still writes
+/// it (PERSO-165): `mp mail show` lists it under "Inline images" and the paperclip
 /// stays off, but the file is reachable.
 #[test]
 fn mp_save_writes_an_inline_image() {
     let slice = Slice::start();
     let cwd = TempDir::new().expect("a temporary client directory");
 
-    let saved = slice.routed_in(cwd.path(), &["save", fixture::INLINE_PHOTO]);
+    let saved = slice.routed_in(cwd.path(), &["attachment", "save", fixture::INLINE_PHOTO]);
     assert_eq!(saved.status.code(), Some(0), "{saved:?}");
     let (name, bytes) = fixture::INLINE_PHOTO_FILE;
     assert_eq!(stdout(&saved), format!("./{name}\n"));
@@ -1576,28 +1591,28 @@ fn mp_save_writes_an_inline_image() {
         bytes.to_vec()
     );
 
-    let shown = slice.routed(&["show", "--json", fixture::INLINE_PHOTO]);
+    let shown = slice.routed(&["mail", "show", "--json", fixture::INLINE_PHOTO]);
     let value: serde_json::Value =
-        serde_json::from_slice(&shown.stdout).expect("mp show --json is JSON");
+        serde_json::from_slice(&shown.stdout).expect("mp mail show --json is JSON");
     assert_eq!(
         value["attachments"],
         serde_json::json!([{"name": name, "size": bytes.len(), "inline": true}])
     );
 }
 
-/// The refusals of `mp save`, which are the resolution's own and the
+/// The refusals of `mp attachment save`, which are the resolution's own and the
 /// message's.
 #[test]
 fn mp_save_refuses_exactly_as_before() {
     let slice = Slice::start();
 
-    let (routed, _) = slice.both_saving(&["save", fixture::NO_ATTACHMENTS]);
+    let (routed, _) = slice.both_saving(&["attachment", "save", fixture::NO_ATTACHMENTS]);
     assert_refused(&routed, NO_ATTACHMENTS_REFUSAL);
 
-    let (routed, _) = slice.both_saving(&["save", fixture::UNKNOWN_MESSAGE]);
+    let (routed, _) = slice.both_saving(&["attachment", "save", fixture::UNKNOWN_MESSAGE]);
     assert_refused(&routed, RECEIVED_NOT_FOUND);
 
-    let (routed, _) = slice.both_saving(&["save", fixture::SHARED]);
+    let (routed, _) = slice.both_saving(&["attachment", "save", fixture::SHARED]);
     assert_refused(&routed, AMBIGUOUS_REFUSAL);
 }
 
@@ -1612,7 +1627,10 @@ fn mp_save_writes_into_the_clients_directory_not_the_daemons() {
     let slice = Slice::start_from(Some(Path::new("/")));
     let standing_in = TempDir::new().expect("a client directory");
 
-    let out = slice.routed_in(standing_in.path(), &["save", fixture::WITH_ATTACHMENTS]);
+    let out = slice.routed_in(
+        standing_in.path(),
+        &["attachment", "save", fixture::WITH_ATTACHMENTS],
+    );
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         tree(standing_in.path()).keys().cloned().collect::<Vec<_>>(),
@@ -1622,21 +1640,27 @@ fn mp_save_writes_into_the_clients_directory_not_the_daemons() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Parity: `mp open`
+// 7. Parity: `mp attachment open`
 // ---------------------------------------------------------------------------
 
-/// The refusals of `mp open` never reach an opener, so they are literal.
+/// The refusals of `mp attachment open` never reach an opener, so they are literal.
 #[test]
 fn mp_open_refuses_exactly_as_before() {
     let slice = Slice::start();
 
     for (args, sentence) in [
         (
-            vec!["open", fixture::NO_ATTACHMENTS],
+            vec!["attachment", "open", fixture::NO_ATTACHMENTS],
             NO_ATTACHMENTS_REFUSAL,
         ),
-        (vec!["open", fixture::UNKNOWN_MESSAGE], RECEIVED_NOT_FOUND),
-        (vec!["open", fixture::SHARED], AMBIGUOUS_REFUSAL),
+        (
+            vec!["attachment", "open", fixture::UNKNOWN_MESSAGE],
+            RECEIVED_NOT_FOUND,
+        ),
+        (
+            vec!["attachment", "open", fixture::SHARED],
+            AMBIGUOUS_REFUSAL,
+        ),
     ] {
         let routed = slice.opening(true, &args);
         let direct = slice.opening(false, &args);
@@ -1659,7 +1683,7 @@ fn mp_open_refuses_exactly_as_before() {
 #[test]
 fn mp_open_hands_the_same_files_to_the_client_side_opener() {
     let slice = Slice::start();
-    let args = ["open", fixture::WITH_ATTACHMENTS];
+    let args = ["attachment", "open", fixture::WITH_ATTACHMENTS];
 
     fixture::clear_opened(slice.root());
     let routed = slice.opening(true, &args);
@@ -1736,7 +1760,7 @@ fn mask_paths(text: &str) -> String {
 
 /// Two routed runs of the same command produce the same bytes.
 ///
-/// `mp open` is not here: a handle id is minted per call, so two successful
+/// `mp attachment open` is not here: a handle id is minted per call, so two successful
 /// runs print two different paths, which is what
 /// [`mp_open_hands_the_same_files_to_the_client_side_opener`] records instead.
 #[test]
@@ -1746,12 +1770,12 @@ fn two_routed_runs_agree() {
     let unknown_draft = format!("drafts/{}", fixture::UNKNOWN_DRAFT);
 
     for args in [
-        vec!["save", fixture::WITH_ATTACHMENTS],
-        vec!["save", "-o", "out", fixture::TWO_PARTS],
-        vec!["archive", fixture::WITH_ATTACHMENTS],
-        vec!["delete", fixture::UNKNOWN_MESSAGE],
-        vec!["delete", &unknown_draft],
-        vec!["-A", fixture::OTHER_ACCOUNT, "delete", "--sent"],
+        vec!["attachment", "save", fixture::WITH_ATTACHMENTS],
+        vec!["attachment", "save", "-o", "out", fixture::TWO_PARTS],
+        vec!["mail", "archive", fixture::WITH_ATTACHMENTS],
+        vec!["mail", "delete", fixture::UNKNOWN_MESSAGE],
+        vec!["draft", "delete", &unknown_draft],
+        vec!["-A", fixture::OTHER_ACCOUNT, "draft", "delete", "--sent"],
     ] {
         let first = slice.routed_in(cwd.path(), &args);
         let second = slice.routed_in(cwd.path(), &args);
@@ -1774,12 +1798,12 @@ fn no_mutation_command_can_still_answer_without_a_daemon() {
     let valid_draft = format!("drafts/{}", fixture::VALID_DRAFT);
 
     for args in [
-        vec!["archive", fixture::WITH_ATTACHMENTS],
-        vec!["delete", fixture::WITH_ATTACHMENTS],
-        vec!["delete", "--sent"],
-        vec!["delete", &valid_draft],
-        vec!["open", fixture::WITH_ATTACHMENTS],
-        vec!["save", fixture::WITH_ATTACHMENTS],
+        vec!["mail", "archive", fixture::WITH_ATTACHMENTS],
+        vec!["mail", "delete", fixture::WITH_ATTACHMENTS],
+        vec!["draft", "delete", "--sent"],
+        vec!["draft", "delete", &valid_draft],
+        vec!["attachment", "open", fixture::WITH_ATTACHMENTS],
+        vec!["attachment", "save", fixture::WITH_ATTACHMENTS],
     ] {
         let out = mp_no_daemon(&args, tmp.path());
         assert_eq!(
@@ -1811,7 +1835,7 @@ fn no_mutation_command_can_still_answer_without_a_daemon() {
 fn twin_an_ambiguous_key_lists_both_selectors_and_mailbox_resolves_it() {
     let slice = Slice::start();
 
-    slice.for_each_binary(&["save", fixture::SHARED], |which, out| {
+    slice.for_each_binary(&["attachment", "save", fixture::SHARED], |which, out| {
         let text = stderr(out);
         assert!(
             text.contains("--mailbox"),
@@ -1827,7 +1851,7 @@ fn twin_an_ambiguous_key_lists_both_selectors_and_mailbox_resolves_it() {
     });
 
     slice.for_each_binary(
-        &["save", "--mailbox", "inbox", fixture::SHARED],
+        &["attachment", "save", "--mailbox", "inbox", fixture::SHARED],
         |which, out| {
             let text = stderr(out);
             assert!(
@@ -1846,7 +1870,7 @@ fn twin_an_ambiguous_key_lists_both_selectors_and_mailbox_resolves_it() {
     );
 
     let qualified = format!("archive/{}", fixture::SHARED);
-    slice.for_each_binary(&["save", &qualified], |which, out| {
+    slice.for_each_binary(&["attachment", "save", &qualified], |which, out| {
         let text = stderr(out);
         assert!(text.contains("has no attachments"), "{which}: {text}");
         assert!(
@@ -1867,15 +1891,18 @@ fn twin_an_ambiguous_key_lists_both_selectors_and_mailbox_resolves_it() {
 fn twin_an_unknown_key_names_the_namespace_it_searched() {
     let slice = Slice::start();
 
-    slice.for_each_binary(&["save", fixture::UNKNOWN_MESSAGE], |which, out| {
-        assert!(
-            stderr(out).contains("received mail"),
-            "{which}: {}",
-            stderr(out)
-        );
-    });
+    slice.for_each_binary(
+        &["attachment", "save", fixture::UNKNOWN_MESSAGE],
+        |which, out| {
+            assert!(
+                stderr(out).contains("received mail"),
+                "{which}: {}",
+                stderr(out)
+            );
+        },
+    );
     let unknown_draft = format!("drafts/{}", fixture::UNKNOWN_DRAFT);
-    slice.for_each_binary(&["delete", &unknown_draft], |which, out| {
+    slice.for_each_binary(&["draft", "delete", &unknown_draft], |which, out| {
         assert!(stderr(out).contains("drafts"), "{which}: {}", stderr(out));
     });
 }
@@ -1889,10 +1916,10 @@ fn twin_a_cross_account_drafts_selector_deletes_from_its_own_account() {
     let selector = fixture::draft_selector(fixture::OTHER_ACCOUNT, fixture::SHARED_DRAFT);
 
     let stash = Stash::take(slice.root());
-    let routed = slice.routed(&["delete", &selector]);
+    let routed = slice.routed(&["draft", "delete", &selector]);
     let after_routed = slice.state();
     stash.restore();
-    let direct = slice.oracle(&["delete", &selector]);
+    let direct = slice.oracle(&["draft", "delete", &selector]);
     let after_direct = slice.state();
     stash.restore();
 
@@ -1925,7 +1952,7 @@ fn twin_a_cross_account_received_selector_reads_from_its_own_account() {
     let selector =
         fixture::message_selector(fixture::OTHER_ACCOUNT, "inbox", fixture::ONLY_IN_BETA);
 
-    slice.for_each_binary(&["save", &selector], |which, out| {
+    slice.for_each_binary(&["attachment", "save", &selector], |which, out| {
         let text = stderr(out);
         assert!(text.contains("has no attachments"), "{which}: {text}");
         assert!(text.contains(&selector), "{which}: {text}");
@@ -1939,15 +1966,18 @@ fn twin_a_cross_account_received_selector_reads_from_its_own_account() {
 fn twin_a_selector_naming_an_unconfigured_account_fails_with_that_account_named() {
     let slice = Slice::start();
 
-    slice.for_each_binary(&["delete", "mp://ghost/drafts/whatever"], |which, out| {
-        let text = stderr(out);
-        assert!(text.contains("ghost"), "{which}: {text}");
-        assert!(text.contains("not configured"), "{which}: {text}");
-        assert!(
-            text.contains(&format!("Error: {UNCONFIGURED_ACCOUNT}")),
-            "{which}: {text}"
-        );
-    });
+    slice.for_each_binary(
+        &["draft", "delete", "mp://ghost/drafts/whatever"],
+        |which, out| {
+            let text = stderr(out);
+            assert!(text.contains("ghost"), "{which}: {text}");
+            assert!(text.contains("not configured"), "{which}: {text}");
+            assert!(
+                text.contains(&format!("Error: {UNCONFIGURED_ACCOUNT}")),
+                "{which}: {text}"
+            );
+        },
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2011,7 +2041,7 @@ mod wire {
     const FIRST: &str = "mp://wire/inbox/<first@example.org>";
     const SECOND: &str = "mp://wire/inbox/<second@example.org>";
 
-    /// `mp archive` commits the move locally, drains the owed op at once and
+    /// `mp mail archive` commits the move locally, drains the owed op at once and
     /// answers once the server has it: the server copy is in Archive with its
     /// flags, the INBOX one gone, the local row in `archive` under a
     /// placeholder UID until the next sync reads the server's, and nothing
@@ -2020,15 +2050,15 @@ mod wire {
     fn an_archive_commits_locally_then_moves_the_message_on_the_server() {
         let wire = synced();
 
-        let out = wire.mp(&["archive", FIRST]);
-        assert_ok(&out, "mp archive");
+        let out = wire.mp(&["mail", "archive", FIRST]);
+        assert_ok(&out, "mp mail archive");
         assert_eq!(
             stdout(&out),
             "mp://wire/archive/first@example.org\n",
-            "the selector mp show takes and mp delete prints, brackets dropped"
+            "the selector mp mail show takes and mp mail delete prints, brackets dropped"
         );
-        let read = wire.mp(&["show", "mp://wire/archive/first@example.org"]);
-        assert_ok(&read, "mp show <the printed selector>");
+        let read = wire.mp(&["mail", "show", "mp://wire/archive/first@example.org"]);
+        assert_ok(&read, "mp mail show <the printed selector>");
         assert!(stdout(&read).contains("First"), "{}", stdout(&read));
 
         assert_eq!(
@@ -2075,7 +2105,7 @@ mod wire {
         wire.imap
             .refuse("COPY", Some("NO [OVERQUOTA] Quota exceeded"));
 
-        let out = wire.mp(&["archive", SECOND]);
+        let out = wire.mp(&["mail", "archive", SECOND]);
         assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
         assert_eq!(
             stderr(&out),
@@ -2096,7 +2126,7 @@ mod wire {
         assert!(owed(&wire).is_empty(), "{:?}", owed(&wire));
     }
 
-    /// `mp delete` flags the server copy `\Deleted` and expunges it, and
+    /// `mp mail delete` flags the server copy `\Deleted` and expunges it, and
     /// only it: a message another client flagged `\Deleted` stays, which
     /// is what `UID EXPUNGE` under UIDPLUS is for (RFC 4315 2.1).
     #[test]
@@ -2104,8 +2134,8 @@ mod wire {
         let wire = synced();
         wire.imap.set_flags(INBOX, 1, &["\\Seen", "\\Deleted"]);
 
-        let out = wire.mp(&["delete", SECOND]);
-        assert_ok(&out, "mp delete");
+        let out = wire.mp(&["mail", "delete", SECOND]);
+        assert_ok(&out, "mp mail delete");
         assert_eq!(
             stdout(&out),
             "✓ deleted mp://wire/inbox/second@example.org\n"
@@ -2144,7 +2174,7 @@ mod wire {
         wire.imap
             .refuse("STORE", Some("NO [CANNOT] Mailbox is locked"));
 
-        let out = wire.mp(&["delete", SECOND]);
+        let out = wire.mp(&["mail", "delete", SECOND]);
         assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
         assert_eq!(stdout(&out), "");
         assert_eq!(
@@ -2206,7 +2236,7 @@ mod wire {
 
         wire.imap
             .refuse("STORE", Some("NO [CANNOT] Mailbox is locked"));
-        let out = wire.mp(&["delete", SECOND]);
+        let out = wire.mp(&["mail", "delete", SECOND]);
         assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
         assert_eq!(wire.local("inbox").len(), 2, "the row is back");
         assert_eq!(thread_of(&wire, "<second@example.org>"), conversation);
@@ -2237,7 +2267,7 @@ mod wire {
 
         wire.imap
             .refuse("STORE", Some("NO [CANNOT] Mailbox is locked"));
-        let out = wire.mp(&["delete", "mp://wire/inbox/<m1@example.org>"]);
+        let out = wire.mp(&["mail", "delete", "mp://wire/inbox/<m1@example.org>"]);
         assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
         assert_eq!(server(&wire, INBOX).len(), 120, "the server still holds it");
 
@@ -2268,7 +2298,7 @@ mod wire {
 
         wire.imap
             .refuse("STORE", Some("NO [CANNOT] Mailbox is locked"));
-        let out = wire.mp(&["delete", "mp://wire/inbox/<own@example.org>"]);
+        let out = wire.mp(&["mail", "delete", "mp://wire/inbox/<own@example.org>"]);
         assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
 
         assert_eq!(
@@ -2302,7 +2332,7 @@ mod wire {
 
         wire.imap
             .refuse("STORE", Some("NO [CANNOT] Mailbox is locked"));
-        let out = wire.mp(&["delete", "mp://wire/inbox/twin@example.org/2"]);
+        let out = wire.mp(&["mail", "delete", "mp://wire/inbox/twin@example.org/2"]);
         assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
 
         assert_eq!(
@@ -2326,7 +2356,7 @@ mod wire {
 
         wire.imap
             .refuse("STORE", Some("NO [CANNOT] Mailbox is locked"));
-        let out = wire.mp(&["delete", "mp://wire/inbox/twin@example.org/2"]);
+        let out = wire.mp(&["mail", "delete", "mp://wire/inbox/twin@example.org/2"]);
         assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
 
         let restored =
@@ -2362,7 +2392,7 @@ mod wire {
         wire.imap
             .refuse("STORE", Some("NO [CANNOT] Mailbox is locked"));
 
-        let out = wire.mp(&["delete", SECOND]);
+        let out = wire.mp(&["mail", "delete", SECOND]);
         assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
 
         assert_eq!(

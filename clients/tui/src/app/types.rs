@@ -1643,7 +1643,7 @@ impl ComposeField {
 ///
 /// Both non-blank modes name their subject on the substrate that owns it
 /// (#0052): a forward carries the [`MessageRef`] of the row it quotes, the way
-/// `mp forward <selector>` names a row, and an edit carries the draft's `id:`,
+/// `mp draft forward <selector>` names a row, and an edit carries the draft's `id:`,
 /// which the drafts index turns into a path at the moment it is needed. A
 /// cached path would be a second copy of an answer the index already owns, and
 /// `$EDITOR` can rename the file between opening the wizard and submitting it.
@@ -1651,7 +1651,7 @@ impl ComposeField {
 pub enum ComposeMode {
     New,
     /// `as_attachment` is `cF`: the forward carries the message as its `.eml`
-    /// instead of its parts (`mp forward --as-attachment`, PERSO-174).
+    /// instead of its parts (`mp draft forward --as-attachment`, PERSO-174).
     Forward {
         msg: MessageRef,
         as_attachment: bool,
@@ -2270,7 +2270,7 @@ pub enum Action {
     /// It replaced `CopyPath`, which copied the `.md` file the store stopped
     /// writing with #0038. A selector is the better thing to hold anyway: it
     /// survives a restart, a re-sync and a draft rename, and it pastes
-    /// straight into `mp archive`, `mp reply` or `mp send`.
+    /// straight into `mp mail archive`, `mp draft reply` or `mp draft send`.
     CopyMessageRef,
     /// Open the newest log file from `logs_dir()` in `$EDITOR` (#0025).
     OpenLogFile,
@@ -2305,7 +2305,7 @@ pub enum Action {
         /// The mailboxes the server leg names, or `None` for the whole
         /// account: the daemon then runs its own account-wide search, one
         /// query across every folder on Graph, which is the call the desktop
-        /// and `mp search` make for the same scope.
+        /// and `mp mail search` make for the same scope.
         targets: Option<Vec<SearchTarget>>,
         /// Scope for the immediate local FTS pass (#0105): a `messages.mailbox`
         /// key to restrict to, or `None` for the whole account.
@@ -2609,7 +2609,7 @@ impl RsvpChoice {
         }
     }
 
-    /// The word `event.respond` takes, `mp invite`'s own subcommand name.
+    /// The word `event.respond` takes, the RESPONSE of `mp event respond`.
     pub fn wire(self) -> &'static str {
         match self {
             RsvpChoice::Accept => "accept",

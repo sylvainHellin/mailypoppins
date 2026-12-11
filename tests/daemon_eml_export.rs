@@ -1,7 +1,7 @@
 //! PERSO-174: a stored message as an `.eml` file, through the daemon
-//! (`message.materialise_eml`) and through the CLI (`mp export`), and as the
+//! (`message.materialise_eml`) and through the CLI (`mp mail export`), and as the
 //! one attachment of a forward (`draft.forward` with `as_attachment`,
-//! `mp forward --as-attachment`).
+//! `mp draft forward --as-attachment`).
 //!
 //! The fixture is the read slice's, plus one message ingested with its raw
 //! RFC 822 bytes, which is what an IMAP sync stores. The read fixture's own
@@ -615,11 +615,12 @@ async fn a_forward_as_attachment_that_cannot_get_the_eml_writes_no_draft() {
     assert_eq!(before, after, "no draft was written");
 }
 
-/// `mp forward --as-attachment` prints the new draft's selector.
+/// `mp draft forward --as-attachment` prints the new draft's selector.
 #[test]
 fn mp_forward_as_attachment_prints_the_draft() {
     let (_tmp, daemon) = seeded();
     let out = daemon.mp(&[
+        "draft",
         "forward",
         "--as-attachment",
         "mp://alpha/inbox/deal@example.com",
@@ -632,7 +633,7 @@ fn mp_forward_as_attachment_prints_the_draft() {
     );
     let selector = String::from_utf8_lossy(&out.stdout).trim().to_string();
     assert!(selector.starts_with("mp://alpha/drafts/"), "{selector}");
-    let path = daemon.mp(&["path", &selector]);
+    let path = daemon.mp(&["draft", "path", &selector]);
     let path = String::from_utf8_lossy(&path.stdout).trim().to_string();
     let draft = fs::read_to_string(&path).expect("the draft");
     let attachments = attachments_of(&draft);
@@ -640,7 +641,7 @@ fn mp_forward_as_attachment_prints_the_draft() {
     assert!(attachments[0].ends_with(EXPECTED_NAME), "{draft}");
 }
 
-/// `mp export` writes the file into the directory it is given, and prints the
+/// `mp mail export` writes the file into the directory it is given, and prints the
 /// path it wrote into a pipe.
 #[test]
 fn mp_export_writes_the_eml_into_the_output_directory() {
@@ -648,6 +649,7 @@ fn mp_export_writes_the_eml_into_the_output_directory() {
     let out_dir = TempDir::new().expect("an output directory");
     let target = out_dir.path().join("exports");
     let out = daemon.mp(&[
+        "mail",
         "export",
         "mp://alpha/inbox/deal@example.com",
         "-o",

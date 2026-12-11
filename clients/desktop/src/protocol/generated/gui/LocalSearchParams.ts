@@ -2,7 +2,7 @@
 import type { SearchOrder } from "../SearchOrder";
 
 /**
- * `message.search`'s params, mirroring `mp search --local`.
+ * `message.search`'s params, mirroring `mp mail search --local`.
  */
 export type LocalSearchParams = { account: string, query: string, mailbox?: string | null, limit?: number | null,
 /**

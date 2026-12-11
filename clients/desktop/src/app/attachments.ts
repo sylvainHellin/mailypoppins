@@ -84,7 +84,7 @@ function cursorSubject(s: AppState, dispatch: Dispatch<Action>): Subject | null 
 
 /**
  * A message's parts as `to` and `ts` list them: `message.attachments`, the
- * call `mp open`, `mp save` and the TUI make (PERSO-222), in the daemon's
+ * call `mp attachment open`, `mp attachment save` and the TUI make (PERSO-222), in the daemon's
  * reading order and each with its own `part`; for a server-only hit, the
  * server copy's.
  */

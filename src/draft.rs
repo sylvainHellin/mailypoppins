@@ -18,14 +18,14 @@ use std::path::PathBuf;
 use crate::parse::stable_attachments_dir;
 use crate::types::EmailDraft;
 
-/// Frontmatter skeleton for a brand-new empty draft (CLI `mp new` and TUI `n`).
+/// Frontmatter skeleton for a brand-new empty draft (CLI `mp draft new` and TUI `n`).
 /// `attachments:` is intentionally a bare key: it deserializes to `None` via the
 /// serde default, unlike `attachments: []` which yields `Some(vec![])`.
 ///
 /// `subject: ""` is explicit rather than bare, because a file this build writes
 /// has to be readable by this build: a bare key is YAML null, and the draft
-/// `mp new` had just created was skipped by the index and unreachable through
-/// the selector `mp new` printed (#0050). The parser tolerates the bare form
+/// `mp draft new` had just created was skipped by the index and unreachable through
+/// the selector `mp draft new` printed (#0050). The parser tolerates the bare form
 /// too (see [`crate::types::EmailFrontmatter`]), so an agent's draft still
 /// indexes; the file we write does not lean on that tolerance.
 pub fn new_draft_skeleton(from: &str, date: &str, signature: Option<&str>) -> String {
@@ -34,7 +34,7 @@ pub fn new_draft_skeleton(from: &str, date: &str, signature: Option<&str>) -> St
 
 /// Build the source of a reply or a forward out of a store row.
 ///
-/// The one assembler both stacks use: `mp reply` / `mp forward` and the TUI's
+/// The one assembler both stacks use: `mp draft reply` / `mp draft forward` and the TUI's
 /// `r` / `R` / `w` all reach a message the same way, so a draft written from
 /// the list is the draft the CLI writes for the same selector (#0052).
 ///
@@ -92,7 +92,7 @@ fn account_name_of(store: &crate::store::Store) -> String {
 /// mint its `id:`, refresh the index, and hand back the file and the selector
 /// that names it.
 ///
-/// The one sequence behind `mp reply`, `mp forward` and the TUI's `r` / `R` /
+/// The one sequence behind `mp draft reply`, `mp draft forward` and the TUI's `r` / `R` /
 /// `w` (#0058): build, optional header rewrite, `set_draft_id`, reindex, name
 /// the draft. The index is refreshed before the selector is handed out
 /// because that selector has to resolve the moment it is printed or shown
@@ -106,7 +106,7 @@ fn account_name_of(store: &crate::store::Store) -> String {
 /// reply area above the quoted text so it is visible and editable; `None`
 /// leaves no signature block.
 ///
-/// `body` is text the caller wrote before the draft existed (`mp reply
+/// `body` is text the caller wrote before the draft existed (`mp draft reply
 /// --body-file`), put first in the reply area above the signature, where a
 /// person types it ([`prepend_draft_body_text`]); `None` leaves the area
 /// empty.
@@ -155,7 +155,7 @@ pub fn create_draft_from_source(
 /// from then on is the server's, which the durable outbox APPENDs to Sent and
 /// ingest reads back into the store, so a file left behind in `drafts/` is a
 /// second, staler copy of a message that is no longer a draft: it kept showing
-/// up in the TUI's Drafts list and in `mp list` with nothing left to do to it.
+/// up in the TUI's Drafts list and in `mp draft list` with nothing left to do to it.
 /// It goes.
 ///
 /// That argument rests entirely on the outbox row existing. A
@@ -229,7 +229,7 @@ pub fn settle_sent_draft(
 /// of `force`: while the row is in `pending_send`/`sent_pending_append` the file
 /// is that send's local anchor, and removing it would not stop the send. Refuses
 /// an `approved` draft unless `force`, because approved is the queued-send state
-/// and dropping it silently loses a message `mp send-approved` would deliver.
+/// and dropping it silently loses a message `mp draft send-approved` would deliver.
 ///
 /// On success the file and its HTML companion have left the drafts directory
 /// for `drafts/.retired/` (#0143), where the drafts mirror reads them as a
@@ -260,7 +260,7 @@ pub fn delete_indexed_draft(
     if row.status == "approved" && !force {
         anyhow::bail!(
             "{selector} is approved, a queued send; deleting it drops that send. \
-             Re-run with --force, or demote it first with `mp mark-draft`."
+             Re-run with --force, or demote it first with `mp draft unapprove`."
         );
     }
     crate::draft::retire_draft_files(&row.path).map(|_| ())
@@ -483,8 +483,8 @@ mod tests {
 
     /// The skeleton parses as written, with no edit first (#0050). It used to
     /// need `subject:` filled in before it could be read at all, which meant
-    /// the drafts index skipped the draft `mp new` had just created and the
-    /// selector `mp new` printed resolved to nothing.
+    /// the drafts index skipped the draft `mp draft new` had just created and the
+    /// selector `mp draft new` printed resolved to nothing.
     #[test]
     fn the_new_draft_skeleton_parses_without_being_edited_first() {
         let tmp = tempfile::tempdir().unwrap();
@@ -608,7 +608,7 @@ mod tests {
     }
 
     /// A send every recipient took retires the draft: the file leaves
-    /// `drafts/`, so it stops showing up in the Drafts list and in `mp list`
+    /// `drafts/`, so it stops showing up in the Drafts list and in `mp draft list`
     /// with nothing left to do to it. The Sent copy is the server's.
     #[test]
     fn a_fully_sent_draft_is_retired_from_the_drafts_directory() {

@@ -1,4 +1,4 @@
-//! Path-free envelope dump of the message store (`mp dump-mailbox --json`).
+//! Path-free envelope dump of the message store (`mp util dump-mailbox --json`).
 //!
 //! Written for #0049 unit 0c as the parity harness for the data-access-layer
 //! redesign: it recorded one normalised record per message from the file-based
@@ -85,7 +85,7 @@ pub struct AttachmentRecord {
 /// One message envelope, normalised and free of filesystem paths.
 ///
 /// It deserialises because it is also the `records` of `message.list`'s
-/// envelope projection (P4-U4): a routed `mp dump-mailbox --json` re-serialises
+/// envelope projection (P4-U4): a routed `mp util dump-mailbox --json` re-serialises
 /// the records the daemon read with [`to_ndjson`], so the ordering contract, the
 /// field order and the null handling stay in this module.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

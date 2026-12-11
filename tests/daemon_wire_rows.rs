@@ -264,7 +264,7 @@ async fn every_listed_row_carries_the_selector_the_cli_would_print() {
         );
         assert!(
             wire.selector.starts_with("mp://"),
-            "a selector is an absolute one: a client pastes it into `mp show`"
+            "a selector is an absolute one: a client pastes it into `mp mail show`"
         );
     }
 }

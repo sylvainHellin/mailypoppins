@@ -1503,7 +1503,8 @@ fn cli_commands() -> Vec<(&'static str, Vec<&'static str>)> {
         (
             "list.20",
             vec![
-                "list-messages",
+                "mail",
+                "list",
                 "-A",
                 "alpha",
                 "--mailbox",
@@ -1515,7 +1516,8 @@ fn cli_commands() -> Vec<(&'static str, Vec<&'static str>)> {
         (
             "list.5000",
             vec![
-                "list-messages",
+                "mail",
+                "list",
                 "-A",
                 "alpha",
                 "--mailbox",
@@ -1524,17 +1526,15 @@ fn cli_commands() -> Vec<(&'static str, Vec<&'static str>)> {
                 "5000",
             ],
         ),
-        ("list.all_mailboxes", vec!["list-messages", "-A", "alpha"]),
-        (
-            "list.count",
-            vec!["list-messages", "-A", "alpha", "-n", "0"],
-        ),
-        ("drafts", vec!["list", "-A", "alpha"]),
+        ("list.all_mailboxes", vec!["mail", "list", "-A", "alpha"]),
+        ("list.count", vec!["mail", "list", "-A", "alpha", "-n", "0"]),
+        ("drafts", vec!["draft", "list", "-A", "alpha"]),
         ("notes", vec!["notes", "list"]),
         ("calendar", vec!["calendar", "list"]),
         (
             "search.local",
             vec![
+                "mail",
                 "search",
                 "--local",
                 "body:zolvertrix",
@@ -1547,6 +1547,7 @@ fn cli_commands() -> Vec<(&'static str, Vec<&'static str>)> {
         (
             "show",
             vec![
+                "mail",
                 "show",
                 "-A",
                 "alpha",
@@ -1554,6 +1555,33 @@ fn cli_commands() -> Vec<(&'static str, Vec<&'static str>)> {
             ],
         ),
     ]
+}
+
+/// `args` of [`cli_commands`] as a binary from before 0.14 spells them, when
+/// `flat` says the side's `mp` predates the nested commands (PERSO-436).
+fn spelled_for(args: &[&'static str], flat: bool) -> Vec<&'static str> {
+    if !flat {
+        return args.to_vec();
+    }
+    let old: &[&'static str] = match args {
+        ["mail", "list", ..] => &["list-messages"],
+        ["draft", "list", ..] => &["list"],
+        ["mail", "search", ..] => &["search"],
+        ["mail", "show", ..] => &["show"],
+        _ => return args.to_vec(),
+    };
+    old.iter().chain(&args[2..]).copied().collect()
+}
+
+/// Whether `mp` predates 0.14's nested commands: it knows no `mail` noun.
+fn flat_commands(mp: &Path) -> bool {
+    !Command::new(mp)
+        .args(["mail", "--help"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 // ---------------------------------------------------------------------------
@@ -2655,7 +2683,7 @@ mod tui {
 // ---------------------------------------------------------------------------
 
 /// Concurrent clients per kind in a parallel round, and the rounds: the
-/// `mp show` / `mp list-messages` bursts that left a daemon holding a parked
+/// `mp mail show` / `mp mail list` bursts that left a daemon holding a parked
 /// descriptor per connection it had ever opened at once.
 const PARALLEL: usize = 16;
 const PARALLEL_ROUNDS: usize = 3;
@@ -2789,7 +2817,7 @@ mod counts {
         vec![
             Case::new("message.thread", "message.thread", None, at.clone()),
             Case::new("message.attachments", "message.attachments", None, at),
-            // The combined listing `mp list-messages` asks for: every
+            // The combined listing `mp mail list` asks for: every
             // mailbox of the account, then one of them.
             Case::new(
                 "mailbox.list.messages",
@@ -3223,6 +3251,8 @@ struct Side {
     /// The `perfbench` whose TUI driver runs this side's TUI: this one,
     /// unless `--old-tui` names the old side's.
     tui: PathBuf,
+    /// Whether this side's `mp` predates the nested commands of 0.14.
+    flat: bool,
 }
 
 impl Side {
@@ -3237,6 +3267,7 @@ impl Side {
             wire,
             fds,
             tui: std::env::current_exe()?,
+            flat: flat_commands(mp),
         })
     }
 }
@@ -3476,13 +3507,13 @@ fn ab(
             .collect();
         for (_, args) in &commands {
             for side in &sides {
-                invoke(&side.mp, &side.paths, args, true)?;
+                invoke(&side.mp, &side.paths, &spelled_for(args, side.flat), true)?;
             }
         }
         for run in 0..CLI_RUNS {
             for (i, (_, args)) in commands.iter().enumerate() {
                 let (a, b) = both(run + i, &mut sides, |s| {
-                    invoke(&s.mp, &s.paths, args, false).map(ms)
+                    invoke(&s.mp, &s.paths, &spelled_for(args, s.flat), false).map(ms)
                 })?;
                 wall[i].push(a, b);
             }

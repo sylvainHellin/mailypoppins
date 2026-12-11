@@ -48,7 +48,7 @@ pub struct MessageHtmlParams {
     /// The selector grammar a user types.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selector: Option<String>,
-    /// Narrows a `selector`, as `mp show --mailbox` does.
+    /// Narrows a `selector`, as `mp mail show --mailbox` does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mailbox: Option<String>,
     /// Asks a message with no markup for its text rather than the `-32602`

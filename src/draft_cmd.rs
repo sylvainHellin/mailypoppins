@@ -1,4 +1,4 @@
-//! Rendering for the draft slice: the bytes `mp list`, `mp validate` and the
+//! Rendering for the draft slice: the bytes `mp draft list`, `mp draft validate` and the
 //! bare-selector dry run print, built from what the daemon answered (P4-U6).
 //!
 //! The daemon decides *what* a draft command says about a draft and this module
@@ -16,10 +16,10 @@ use colored::*;
 
 use mp_protocol::draft::{DraftCollision, DraftListing, DraftPreview, DraftSkip, DraftValidation};
 
-/// The width of the rules `mp list` draws.
+/// The width of the rules `mp draft list` draws.
 const RULE: usize = 72;
 
-/// `mp list`, from the account's listing.
+/// `mp draft list`, from the account's listing.
 ///
 /// The rows arrive in the index's order (newest created first, ties by id)
 /// and are printed without re-sorting. An empty listing says so and says
@@ -123,11 +123,11 @@ pub fn render_collisions(collisions: &[DraftCollision]) -> String {
         .collect()
 }
 
-/// `mp validate`, from the account's reports and the files that would not
+/// `mp draft validate`, from the account's reports and the files that would not
 /// parse.
 ///
 /// A file that would not parse is an invalid draft named by its path, after
-/// the reports as `mp list` names it after the listing (PERSO-298), so a
+/// the reports as `mp draft list` names it after the listing (PERSO-298), so a
 /// directory of broken drafts is never "no drafts".
 ///
 /// The exit code is the caller's: this returns the lines and
@@ -174,7 +174,7 @@ pub fn render_validation(validation: &DraftValidation) -> String {
 }
 
 /// How many reports failed, and how many files would not parse, which is
-/// what makes `mp validate` exit 1.
+/// what makes `mp draft validate` exit 1.
 pub fn invalid_count(validation: &DraftValidation) -> usize {
     validation
         .reports
@@ -200,7 +200,7 @@ pub fn render_preview(preview: &DraftPreview) -> String {
     out
 }
 
-/// The same block without the dry-run trailer, which is the preview `mp send`
+/// The same block without the dry-run trailer, which is the preview `mp draft send`
 /// prints before it asks (`preview_draft` with `is_dry_run = false`).
 pub fn render_send_preview(preview: &DraftPreview) -> String {
     let mut out = format!(
@@ -285,7 +285,7 @@ mod tests {
     }
 
     /// A drafts directory whose every file is broken is no empty directory:
-    /// `mp validate` names each file with the line that stops it and counts
+    /// `mp draft validate` names each file with the line that stops it and counts
     /// it invalid, so the command exits 1 (PERSO-298).
     #[test]
     fn validation_names_each_file_that_does_not_parse_as_invalid() {

@@ -115,7 +115,7 @@ export function KeyHelp({ open, onOpenChange }: KeyHelpProps) {
         <DialogHeader>
           <DialogTitle>Keys</DialogTitle>
           <DialogDescription>
-            The TUI's bindings, from <code>mp dump-keys</code>, then the desktop client's own. A badge names the
+            The TUI's bindings, from <code>mp util dump-keys</code>, then the desktop client's own. A badge names the
             milestone that brings an action to the desktop client.
           </DialogDescription>
         </DialogHeader>

@@ -1,7 +1,7 @@
-//! The CLI read surface over the store: `mp show` and `mp list-messages` (#0062).
+//! The CLI read surface over the store: `mp mail show` and `mp mail list` (#0062).
 //!
 //! After `mp sync`, received mail was reachable only through the TUI or through
-//! `mp dump-mailbox`, which exists as the parity oracle and emits NDJSON for a
+//! `mp util dump-mailbox`, which exists as the parity oracle and emits NDJSON for a
 //! diff, not for a person. These two commands close that gap with the queries
 //! `src/store/read.rs` already has; nothing here adds a query, and nothing here
 //! touches the network. What the store holds is what they print.
@@ -18,10 +18,10 @@ use crate::selector::Selector;
 use crate::store::read::{self, MessageRow};
 use crate::store::{BlobStore, Store};
 
-/// Width of the rules `mp list` draws, so the two listings line up.
+/// Width of the rules `mp draft list` draws, so the two listings line up.
 const RULE: usize = 72;
 
-/// What `mp show --json` emits: one object, the message and its body.
+/// What `mp mail show --json` emits: one object, the message and its body.
 ///
 /// Deliberately not [`crate::dump::EnvelopeRecord`]: the dump is a *parity
 /// oracle* whose shape is pinned against the file era and must stay
@@ -29,7 +29,7 @@ const RULE: usize = 72;
 /// masters. This record is free to carry what a reader of one message wants.
 ///
 /// It is also the `result` of `message.get` (P4-U4), which is why it
-/// deserialises: a routed `mp show` renders either answer from the payload
+/// deserialises: a routed `mp mail show` renders either answer from the payload
 /// alone, and the JSON answer is that payload re-serialised rather than a
 /// second projection that could drift from it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -93,7 +93,7 @@ fn is_false(flag: &bool) -> bool {
 }
 
 /// The `part` indexes of `attachments` in the order a reader shows them: the
-/// real attachments, then the inline images, each in stored order. `mp save`
+/// real attachments, then the inline images, each in stored order. `mp attachment save`
 /// writes them in this order, so a real attachment that shares its name with
 /// an inline image keeps the plain name.
 pub fn parts_in_reading_order(attachments: &[ShownAttachment]) -> Vec<usize> {
@@ -154,7 +154,7 @@ pub fn fetched_attachments(email: &crate::parse::FetchedEmail) -> Vec<ShownAttac
         .collect()
 }
 
-/// The `part` indexes `mp open` opens out of a `message.attachments`
+/// The `part` indexes `mp attachment open` opens out of a `message.attachments`
 /// listing: the real attachments, or the inline images when the message has
 /// none, so a mail whose one photo is inline (an iPhone picture) still opens
 /// it and a signed PDF does not open its logos. The listing's order is kept.
@@ -182,7 +182,7 @@ fn flag_names(row: &MessageRow) -> Vec<String> {
     flag_tokens(row.flags())
 }
 
-/// The flag tokens `--json` prints, `mp show`'s spelling and order.
+/// The flag tokens `--json` prints, `mp mail show`'s spelling and order.
 fn flag_tokens(flags: crate::types::MessageFlags) -> Vec<String> {
     let mut out = Vec::new();
     for (on, name) in [
@@ -239,7 +239,7 @@ pub fn shown_fetched(
     }
 }
 
-/// Collect one message for `mp show`, body included.
+/// Collect one message for `mp mail show`, body included.
 ///
 /// The body is read through [`read::load_body`], which degrades: a row whose
 /// blob is gone answers `Some("")` rather than failing, and a reference to a
@@ -249,7 +249,7 @@ pub fn shown_fetched(
 ///
 /// A body the store holds is read through [`mp_core::body::for_reading`]
 /// (PERSO-291), which is what `message.get` serves the TUI and the desktop
-/// as well as `mp show`. The emptiness test comes first, so a body of
+/// as well as `mp mail show`. The emptiness test comes first, so a body of
 /// nothing but blank lines reads as an empty body and not as an evicted one.
 pub fn shown_message(
     store: &Store,
@@ -306,7 +306,7 @@ pub fn shown_message_with(
     }
 }
 
-/// `mp show <selector>`: one message, headers then body.
+/// `mp mail show <selector>`: one message, headers then body.
 ///
 /// The layout is the headers block a server search's `--full` listing prints, with the selector
 /// and mailbox added because this command is addressed by selector and the
@@ -357,7 +357,7 @@ pub fn render_show(message: &ShownMessage) -> String {
     // The real attachments first, then the body's inline images in a group
     // of their own (PERSO-165): a signature logo is not a file the sender
     // attached, but a pasted screenshot or a phone photo is sent the same
-    // way and `mp save` writes both groups.
+    // way and `mp attachment save` writes both groups.
     for (inline, label) in [(false, "Attachments"), (true, "Inline images")] {
         let group: Vec<&ShownAttachment> = message
             .attachments
@@ -380,7 +380,7 @@ pub fn render_show(message: &ShownMessage) -> String {
         // row is still real and everything above this line is still true.
         // The daemon names why when it had lost the body and could not get
         // it back, or says it is still fetching it (PERSO-205, never for
-        // `mp show`, which waits for it); otherwise the message has no text
+        // `mp mail show`, which waits for it); otherwise the message has no text
         // to show.
         None => line(
             match message
@@ -403,7 +403,7 @@ pub fn render_show(message: &ShownMessage) -> String {
 /// row the rest of the line is read from.
 pub type SelectedRow = (String, MessageRow);
 
-/// `mp list-messages`: one line per message, plus its subject, per mailbox.
+/// `mp mail list`: one line per message, plus its subject, per mailbox.
 ///
 /// `rows` is one `(mailbox label, messages)` group per mailbox in listing
 /// order, already truncated to the limit by the caller, and `total` is how many
@@ -412,7 +412,7 @@ pub type SelectedRow = (String, MessageRow);
 /// rendered here from the row, which could not know of a twin the limit left
 /// out.
 ///
-/// The shape follows `mp list` (the drafts listing) deliberately: the same
+/// The shape follows `mp draft list` (the drafts listing) deliberately: the same
 /// rules, the same `[status] selector -> counterpart` line and the same dimmed
 /// subject underneath, because a user who has read one has read both.
 pub fn render_list(account: &str, groups: &[(String, usize, Vec<SelectedRow>)]) -> String {
@@ -465,13 +465,13 @@ pub fn render_list(account: &str, groups: &[(String, usize, Vec<SelectedRow>)]) 
     out
 }
 
-/// `mp search --local`: the hits of the FTS5 index (#0043), in the `order`
+/// `mp mail search --local`: the hits of the FTS5 index (#0043), in the `order`
 /// the daemon answered them in (PERSO-273), which the footer names.
 ///
 /// Flat rather than grouped by mailbox, because the order is the answer: a
 /// full-tree search that regrouped its hits would hide which of them is the
 /// newest, or which the index thought was the closest. Each hit prints the
-/// two lines `mp list-messages` prints, with the mailbox in front of the
+/// two lines `mp mail list` prints, with the mailbox in front of the
 /// sender so the scope of a hit is readable without parsing the selector,
 /// plus the body when `bodies` carries one (`--full`).
 pub fn render_search(
@@ -549,10 +549,10 @@ pub fn to_json(message: &ShownMessage) -> Result<String> {
     Ok(serde_json::to_string_pretty(message)?)
 }
 
-/// One message of `mp list-messages --json` and `mp search --json`.
+/// One message of `mp mail list --json` and `mp mail search --json`.
 ///
 /// The keys are [`ShownMessage`]'s where the two overlap, so a script that
-/// reads a listing reads `mp show --json` too, with two deliberate
+/// reads a listing reads `mp mail show --json` too, with two deliberate
 /// differences: `date` is the UTC instant in ISO 8601 (`2026-07-02T11:57:30Z`)
 /// that a script can compare, the stored `Date:` header travelling beside it
 /// as `date_header`; and a listing knows only whether attachments exist, not
@@ -560,7 +560,7 @@ pub fn to_json(message: &ShownMessage) -> Result<String> {
 ///
 /// `selector` and `mailbox` are `null` only for a server search hit from a
 /// folder the account does not configure (`--mailbox Spesen`); `message_id`
-/// then still addresses it, since `mp show` and friends take a bare key.
+/// then still addresses it, since `mp mail show` and friends take a bare key.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ListedMessage {
     pub selector: Option<String>,
@@ -637,7 +637,7 @@ impl ListedMessage {
     ///
     /// The selector is the daemon's when the hit resolved to a stored row,
     /// which is the row the TUI and the desktop act on for the same hit, so it
-    /// resolves in `mp show` without a fetch even when the store holds the
+    /// resolves in `mp mail show` without a fetch even when the store holds the
     /// message in another mailbox than the one the server found it in; a
     /// server-only hit gets the one a fetch of it would land under (PERSO-155).
     pub fn from_server_hit(
@@ -717,7 +717,7 @@ pub fn wire_selector(
     }
 }
 
-/// One mailbox of `mp list-messages --json`: how many rows it holds and how
+/// One mailbox of `mp mail list --json`: how many rows it holds and how
 /// many of them the limit let through.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ListedMailbox {
@@ -727,7 +727,7 @@ pub struct ListedMailbox {
     pub shown: usize,
 }
 
-/// `mp list-messages --json`: one object, the mailboxes it covered and every
+/// `mp mail list --json`: one object, the mailboxes it covered and every
 /// listed message in one flat array, mailbox by mailbox in listing order and
 /// newest first within each, as the text layout prints them.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -737,7 +737,7 @@ pub struct MessageListingJson {
     pub messages: Vec<ListedMessage>,
 }
 
-/// `mp search --json`: one object, the hits in `--sort` order, newest first
+/// `mp mail search --json`: one object, the hits in `--sort` order, newest first
 /// by default. `source` is `"local"` or `"server"`.
 ///
 /// `coverage` says whether un-synced mail can be among the hits: `"server"`
@@ -847,10 +847,10 @@ pub fn fetched_from_hit(hit: &mp_protocol::listing::ServerSearchHit) -> crate::p
     }
 }
 
-/// `mp search` without `--local` or `--json`: the hits listed with their
+/// `mp mail search` without `--local` or `--json`: the hits listed with their
 /// headers, each with the selector [`server_hit_selector`] builds from its
 /// `mailbox`, the store's id for the mailbox it came from, so a hit can be
-/// handed to `mp show` as it is.
+/// handed to `mp mail show` as it is.
 pub fn render_server_hits(
     account: &str,
     hits: &[(&mp_protocol::listing::ServerSearchHit, Option<String>)],
@@ -980,7 +980,7 @@ fn local_mailbox_lines(local: &[mp_protocol::listing::LocalMailbox]) -> Vec<Stri
         .collect()
 }
 
-/// The lines `mp list-mailboxes` prints for a `mailbox.list_server` answer
+/// The lines `mp mailbox list` prints for a `mailbox.list_server` answer
 /// (#0141): one per folder, its name, the policy the daemon keeps it by, and
 /// its role or, for an ignored folder, why; Graph's counts after them.
 pub fn server_mailbox_lines(answer: &serde_json::Value) -> Vec<String> {
@@ -1078,7 +1078,7 @@ mod tests {
             .unwrap()
     }
 
-    /// PERSO-247: `mp show` of a copy whose mailbox holds a twin prints the
+    /// PERSO-247: `mp mail show` of a copy whose mailbox holds a twin prints the
     /// copy's own UID selector, also when one copy stores its Message-ID with
     /// angle brackets and the other without.
     #[test]
@@ -1118,7 +1118,7 @@ mod tests {
     }
 
     /// The WZT shape (PERSO-165): a real PDF and an Outlook signature logo.
-    /// `mp show` lists the PDF under "Attachments" and the logo under
+    /// `mp mail show` lists the PDF under "Attachments" and the logo under
     /// "Inline images" after it; the JSON keeps the stored order with the
     /// flag, which is the `part` order.
     #[test]
@@ -1174,7 +1174,7 @@ mod tests {
     }
 
     /// A mail whose one photo is inline (an iPhone picture) lists it under
-    /// "Inline images" alone, and `mp open` falls back to it.
+    /// "Inline images" alone, and `mp attachment open` falls back to it.
     #[test]
     fn an_inline_only_message_opens_its_inline_images() {
         let only = |inline: bool| ShownAttachment {
@@ -1182,7 +1182,7 @@ mod tests {
             size: 3,
             inline,
         };
-        // `mp open` reads a `message.attachments` listing, in reading order,
+        // `mp attachment open` reads a `message.attachments` listing, in reading order,
         // and opens by the `part` each entry carries (PERSO-222).
         let listed = |part: u32, inline: bool| MessageAttachment {
             part,
@@ -1222,7 +1222,7 @@ mod tests {
         );
     }
 
-    /// The acceptance criterion: `mp show` prints the body the TUI shows, which
+    /// The acceptance criterion: `mp mail show` prints the body the TUI shows, which
     /// is the same `read::load_body` the preview pane reads.
     #[test]
     fn show_prints_the_stored_body_and_the_canonical_selector() {
@@ -1243,7 +1243,7 @@ mod tests {
 
     /// PERSO-291: a Thunderbird plain-text mail (`format=flowed`,
     /// quoted-printable) whose body opens with hundreds of blank lines read as
-    /// empty, the text sitting off-screen below them. `mp show` prints the
+    /// empty, the text sitting off-screen below them. `mp mail show` prints the
     /// body the TUI and the desktop read from the store, without its leading
     /// and trailing whitespace-only lines and with a run of blank lines inside
     /// it collapsed to one; the stored raw message keeps every line.
@@ -1437,7 +1437,7 @@ mod tests {
         assert!(text.contains("Shown: 2 | In the store: 3"));
     }
 
-    /// `mp search --local` prints its hits in the order they came, says which
+    /// `mp mail search --local` prints its hits in the order they came, says which
     /// order that is, each addressable by the selector the next command
     /// takes, and shows the body only with `--full`.
     #[test]
@@ -1490,7 +1490,7 @@ mod tests {
     }
 
     /// A `--json` listing entry carries the selector the next command takes,
-    /// the date as a UTC ISO 8601 instant, and `mp show`'s flag tokens.
+    /// the date as a UTC ISO 8601 instant, and `mp mail show`'s flag tokens.
     #[test]
     fn a_listed_message_carries_its_selector_and_an_iso_date() {
         let row = mp_protocol::listing::MessageListRow {
@@ -1623,9 +1623,9 @@ mod tests {
         hit
     }
 
-    /// `mp search` without `--json` prints each hit's selector in its header
-    /// block, as the `Selector:` line `mp show` prints, so a hit can be handed
-    /// to `mp show` without rerunning the search with `--json`; a hit the
+    /// `mp mail search` without `--json` prints each hit's selector in its header
+    /// block, as the `Selector:` line `mp mail show` prints, so a hit can be handed
+    /// to `mp mail show` without rerunning the search with `--json`; a hit the
     /// store holds prints the daemon's selector, the one `--json` reports.
     #[test]
     fn a_server_hit_prints_its_selector_in_the_header() {
@@ -1648,7 +1648,7 @@ mod tests {
         let wanted = format!("Selector: {selector}");
         assert!(
             header.contains(&wanted.as_str()),
-            "the hit's header carries `{wanted}`, the line `mp show` prints: {header:#?}"
+            "the hit's header carries `{wanted}`, the line `mp mail show` prints: {header:#?}"
         );
         let json = ListedMessage::from_server_hit("tum", Some("sent"), &hit, false);
         assert_eq!(json.selector.as_deref(), Some(selector.as_str()));
@@ -1796,7 +1796,7 @@ mod tests {
     }
 
     /// A mailbox the server refused is reported after the answer, in the
-    /// words `mp search` always used, from the settle's `unreachable`.
+    /// words `mp mail search` always used, from the settle's `unreachable`.
     #[test]
     fn a_failed_mailbox_is_reported_after_the_answer() {
         let mut settled = settle(false, false, false);
@@ -1815,7 +1815,7 @@ mod tests {
 
     /// The cut line names the hits listed above it, which the dedup, the
     /// attachment post-filter or a short download leave below the limit, down
-    /// to none: `mp search -n 50` that lists three says three (PERSO-175).
+    /// to none: `mp mail search -n 50` that lists three says three (PERSO-175).
     #[test]
     fn the_cut_line_names_the_hits_listed_not_the_limit() {
         let hits = vec![server_hit("a", "", ""); 3];
@@ -1864,7 +1864,7 @@ mod tests {
         assert_eq!(no_server_results(&server), "No results found");
     }
 
-    /// `mp search --json` carries the coverage a script tests before trusting
+    /// `mp mail search --json` carries the coverage a script tests before trusting
     /// an empty or short answer (PERSO-122).
     #[test]
     fn the_search_json_carries_its_coverage() {
@@ -1924,7 +1924,7 @@ mod tests {
         assert_eq!(json["local_terms"], serde_json::json!([]));
         assert_eq!(json["truncated"], false);
     }
-    /// `mp list-mailboxes` says, per folder, how the daemon keeps it and why
+    /// `mp mailbox list` says, per folder, how the daemon keeps it and why
     /// (#0141).
     #[test]
     fn server_mailbox_lines_name_the_policy_and_the_role_or_reason() {

@@ -43,8 +43,8 @@ const COPIES: usize = 4;
 /// run beside others must print what a lone run prints.
 const COMMANDS: [&[&str]; 3] = [
     &["account", "list"],
-    &["list-messages"],
-    &["list-messages", "--mailbox", "Team/Reports"],
+    &["mail", "list"],
+    &["mail", "list", "--mailbox", "Team/Reports"],
 ];
 
 /// Spawn `mp args` against `root` with its output piped, without waiting.

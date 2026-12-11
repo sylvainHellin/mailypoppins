@@ -10,7 +10,7 @@
 //! |---|---|
 //! | (a) the eight integration suites, rerun through a live daemon and byte-diffed against `pre-daemon` | [`the_eight_legacy_suites_answer_through_a_live_daemon`], [`the_roll_up_names_every_suite_the_phase_four_gate_named`] |
 //! | (b) the daemon-backed golden frames | [`the_daemon_golden_frames_module_carries_at_least_twenty_two_tests`], [`every_store_backed_golden_frame_has_a_daemon_twin_pinned_to_its_snapshot`], [`the_daemon_only_snapshots_are_the_two_scenes_that_have_no_hand_built_pair`] |
-//! | (c) `mp dump-keys --json`, from a binary of this run | [`dump_keys_json_of_this_runs_binary_keeps_the_phase_zero_capture`] |
+//! | (c) `mp util dump-keys --json`, from a binary of this run | [`dump_keys_json_of_this_runs_binary_keeps_the_phase_zero_capture`] |
 //! | (d) the `KeyAction::Manual` checklist | [`every_manual_key_has_a_row_in_the_pre_daemon_checklist`], [`the_phase_five_manual_checklist_is_complete_and_carries_no_failure`] |
 //!
 //! # (a) Why a roll-up rather than eight new comparisons
@@ -90,7 +90,7 @@
 //!
 //! # (d) Where the Manual keys come from
 //!
-//! `KeyAction::Manual` rows are catalogued but hand-dispatched: `mp dump-keys`
+//! `KeyAction::Manual` rows are catalogued but hand-dispatched: `mp util dump-keys`
 //! prints them, the resolver never returns them, and no automated test can
 //! press them, which is why the plan asks for a *checklist* rather than a test.
 //! The set is taken from `KEYMAP` itself (`mailypoppins::tui::app::KEYMAP`,
@@ -157,17 +157,18 @@ fn suites() -> Vec<Suite> {
     vec![
         parity(
             "cli_read_surface_integration",
-            &["list-messages", "-A", "alpha", "--mailbox", "inbox"],
+            &["mail", "list", "-A", "alpha", "--mailbox", "inbox"],
         ),
-        parity("cli_selector_contract", &["path", &draft]),
-        parity("draft_integration", &["list"]),
+        parity("cli_selector_contract", &["draft", "path", &draft]),
+        parity("draft_integration", &["draft", "list"]),
         parity(
             "dump_mailbox_integration",
-            &["-A", "alpha", "dump-mailbox", "--json"],
+            &["-A", "alpha", "util", "dump-mailbox", "--json"],
         ),
         parity(
             "store_search_integration",
             &[
+                "mail",
                 "search",
                 "--local",
                 "ledger",
@@ -641,12 +642,12 @@ fn quiet_sandbox(root: &Path) -> Command {
 fn dump_keys_json_of_this_runs_binary_keeps_the_phase_zero_capture() {
     let tmp = tempfile::tempdir().expect("a temporary keys root");
     let out = quiet_sandbox(tmp.path())
-        .args(["dump-keys", "--json"])
+        .args(["util", "dump-keys", "--json"])
         .output()
-        .expect("run `mp dump-keys --json`");
+        .expect("run `mp util dump-keys --json`");
     assert!(
         out.status.success(),
-        "`mp dump-keys --json` failed with {}:\n{}",
+        "`mp util dump-keys --json` failed with {}:\n{}",
         out.status,
         String::from_utf8_lossy(&out.stderr)
     );
@@ -663,7 +664,7 @@ fn dump_keys_json_of_this_runs_binary_keeps_the_phase_zero_capture() {
         &fs::read(&baseline).unwrap_or_else(|e| panic!("read {}: {e}", baseline.display())),
         &baseline,
     );
-    let live = parse(&out.stdout, Path::new("`mp dump-keys --json`"));
+    let live = parse(&out.stdout, Path::new("`mp util dump-keys --json`"));
     for section in frozen.as_array().expect("a section array") {
         let title = &section["title"];
         let bindings = live
@@ -720,7 +721,7 @@ fn dump_keys_json_of_this_runs_binary_keeps_the_phase_zero_capture() {
     );
     assert!(
         committed == live,
-        "{} is not this run's `mp dump-keys --json`; regenerate it with \
+        "{} is not this run's `mp util dump-keys --json`; regenerate it with \
          `MP_BIN=<this build's mp> pnpm gen:keymap` in clients/desktop",
         desktop.display()
     );
@@ -760,7 +761,7 @@ fn assert_bytes_equal(got: &[u8], want: &[u8], baseline: &Path) {
 // (d) The KeyAction::Manual checklist
 // ---------------------------------------------------------------------------
 
-/// One catalogued hand-dispatched key: the section `mp dump-keys` files it
+/// One catalogued hand-dispatched key: the section `mp util dump-keys` files it
 /// under, and the spelling it prints.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ManualKey {
@@ -769,7 +770,7 @@ struct ManualKey {
 }
 
 /// Every `KeyAction::Manual` row that reaches the help overlay, the website and
-/// `mp dump-keys`.
+/// `mp util dump-keys`.
 ///
 /// Rows with an empty `keys` are the dispatch-only leader rows (`Space`, the
 /// `g` prefixes), which `help_sections` skips and which no one can press on
@@ -840,11 +841,11 @@ fn the_manual_rows_are_exactly_what_this_runs_binary_dumps() {
 
     let tmp = tempfile::tempdir().expect("a temporary keys root");
     let out = quiet_sandbox(tmp.path())
-        .args(["dump-keys", "--json"])
+        .args(["util", "dump-keys", "--json"])
         .output()
-        .expect("run `mp dump-keys --json`");
+        .expect("run `mp util dump-keys --json`");
     let dumped: serde_json::Value =
-        serde_json::from_slice(&out.stdout).expect("`mp dump-keys --json` is JSON");
+        serde_json::from_slice(&out.stdout).expect("`mp util dump-keys --json` is JSON");
 
     let mut printed = BTreeSet::new();
     for section in dumped.as_array().expect("dump-keys prints an array") {
@@ -869,7 +870,7 @@ fn the_manual_rows_are_exactly_what_this_runs_binary_dumps() {
     assert_eq!(
         derived, printed,
         "the `KeyAction::Manual` rows of `KEYMAP` and the four hand-dispatched sections of \
-         `mp dump-keys --json` must be the same set: the checklist below is built from the first \
+         `mp util dump-keys --json` must be the same set: the checklist below is built from the first \
          and the gate is stated over the second"
     );
     assert_eq!(
@@ -916,7 +917,7 @@ fn every_manual_key_has_a_row_in_the_pre_daemon_checklist() {
     }
     assert!(
         missing.is_empty(),
-        "{} hand-dispatched key(s) reach `mp dump-keys` and no row of {} describes them:\n{}",
+        "{} hand-dispatched key(s) reach `mp util dump-keys` and no row of {} describes them:\n{}",
         missing.len(),
         path.display(),
         missing.join("\n")
@@ -936,14 +937,14 @@ fn the_phase_five_manual_checklist_is_complete_and_carries_no_failure() {
     let path = repo().join(PHASE5_CHECKLIST);
     let expected = manual_keys();
     let format = format!(
-        "Expected format: one Markdown table row per key, in `mp dump-keys --json` order,\n\
+        "Expected format: one Markdown table row per key, in `mp util dump-keys --json` order,\n\
          \n\
          | surface | key | status | evidence |\n\
          |---|---|---|---|\n\
          | SERVER SEARCH | j/k | {PASS} | … |\n\
          \n\
          with `status` exactly `{PASS}` or `{NOT_TAKEN}`, and the {} (surface, key) pairs of \
-         `mp dump-keys --json` each present exactly once. `fail` is not a status a gate document \
+         `mp util dump-keys --json` each present exactly once. `fail` is not a status a gate document \
          may carry: a failed key is a bug to fix before the gate closes.",
         expected.len()
     );

@@ -1033,7 +1033,7 @@ const ENGINE_SYMBOLS: [&str; 23] = [
 /// `(file, symbol, reason)`, sorted by file then symbol. Read it as the answer
 /// to "why is the Phase 4 gate not at literal zero": one group, the startup
 /// preamble, with a cause that outlives the migration. The server leg of
-/// `mp search` (`LST-06`) went when it moved onto `message.search_server`
+/// `mp mail search` (`LST-06`) went when it moved onto `message.search_server`
 /// (PERSO-175); `mp config show`'s secret column and token line when they
 /// moved onto `account.credentials`, and the two setup wizards when they moved
 /// onto `config.probe`, `config.oauth2_login`, `config.init`,
@@ -1046,7 +1046,7 @@ const CLI_ENGINE_RESIDUE: [(&str, &str, &str); 3] = [
     (
         "src/main.rs",
         "SmtpConfig::load",
-        "the preamble's `Could not load SMTP config` pair, and mp send-approved's, print before any daemon call",
+        "the preamble's `Could not load SMTP config` pair, and mp draft send-approved's, print before any daemon call",
     ),
     (
         "src/main.rs",
@@ -1279,7 +1279,7 @@ const FOR_MESSAGE_SITES: [(&str, &str, &str); 16] = [
     (
         "src/read_cmd.rs",
         "shown_message_with",
-        "fallback after a failed twins probe, so mp show still prints a selector",
+        "fallback after a failed twins probe, so mp mail show still prints a selector",
     ),
     (
         "src/read_cmd.rs",

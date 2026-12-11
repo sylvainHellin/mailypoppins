@@ -3,7 +3,7 @@
 //! A sender's client can put hundreds of blank lines above the text (a
 //! Thunderbird `format=flowed` mail opened with 314), and a body shown
 //! verbatim then reads as empty, its text sitting off-screen. Every surface
-//! that shows a body (`mp show`, the search output, the TUI preview, the
+//! that shows a body (`mp mail show`, the search output, the TUI preview, the
 //! desktop reader) and the quote of a reply or a forward read it through
 //! [`for_reading`]; the stored body and the raw message stay as sent, so a
 //! mail stored before the rule existed reads cleaned too.

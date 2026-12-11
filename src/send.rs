@@ -500,7 +500,7 @@ mod tests {
         assert_snapshot!(html);
     }
 
-    /// `mp forward --as-attachment` attaches the source as `<name>.eml`, and
+    /// `mp draft forward --as-attachment` attaches the source as `<name>.eml`, and
     /// the extension is what labels the part `message/rfc822` (PERSO-174).
     #[test]
     fn an_eml_attachment_is_sent_as_message_rfc822() {
@@ -847,7 +847,7 @@ mod tests {
         assert_eq!(absolute, vec![file]);
     }
 
-    /// `mp validate` and the send path read one entry through one resolver
+    /// `mp draft validate` and the send path read one entry through one resolver
     /// (PERSO-215): a quoted entry with a trailing space beside a real file is
     /// found by both, rather than passing validation and failing at send with
     /// "Failed to read attachment".
@@ -3020,7 +3020,7 @@ pub struct SendReport {
 }
 
 impl SendReport {
-    /// One honest line about where the message actually is, for `mp send` and
+    /// One honest line about where the message actually is, for `mp draft send` and
     /// the TUI status bar.
     pub fn status_line(&self) -> String {
         use crate::outbox::OutboxState;
@@ -3535,7 +3535,7 @@ pub async fn send_durably_graph<A: graph_submit::GraphSendApi>(
 /// Everything one durable send needs that does not come out of the draft.
 ///
 /// `graph` being `Some` is what picks the Graph submission over SMTP, the same
-/// test `mp send` makes on `AuthMethod::Graph`; `smtp` is what the SMTP path
+/// test `mp draft send` makes on `AuthMethod::Graph`; `smtp` is what the SMTP path
 /// submits through and where its `from` fallback comes from.
 pub struct SendContext {
     pub graph: Option<crate::config::GraphConfig>,
@@ -3622,7 +3622,7 @@ impl SendAdmission {
 /// when its own submission succeeds. A submission the resume completes (an
 /// interrupted send, a clean failure resent later, an unconfirmed Graph send
 /// found in Sent Items) never reaches that code, and a file left `approved` is
-/// one `mp send-approved` sends again under a fresh `Message-ID`. The same
+/// one `mp draft send-approved` sends again under a fresh `Message-ID`. The same
 /// rule applies here: the file is marked sent once any recipient has the
 /// message, and removed once the row is through with every recipient taking
 /// it.
@@ -3816,7 +3816,7 @@ pub(crate) fn attachment_anchor(draft: &EmailDraft) -> &Path {
 /// neither a readable directory nor an existing file is passed through, so
 /// the later `fs::read` reports the missing path the same way it always has.
 /// An entry that is empty after trimming names no file and is an error in
-/// the words `mp validate` warns with
+/// the words `mp draft validate` warns with
 /// ([`crate::draft::empty_attachment_entry`]): the send refuses the draft,
 /// and the drafts mirror's server copy leaves the entry out.
 ///
@@ -4027,8 +4027,8 @@ fn seven_bit_fallback(raw: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Send one draft: the single orchestration behind `mp send`,
-/// `mp send-approved` and the TUI's send key (#0058).
+/// Send one draft: the single orchestration behind `mp draft send`,
+/// `mp draft send-approved` and the TUI's send key (#0058).
 ///
 /// The order is the durable one (#0037 item 5): the bytes are built first
 /// (which is where the approved-status requirement is enforced, by

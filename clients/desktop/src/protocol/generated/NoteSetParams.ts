@@ -13,7 +13,7 @@ export type NoteSetParams = {
  */
 account?: string,
 /**
- * The message or draft, in the grammar `mp show` takes.
+ * The message or draft, in the grammar `mp mail show` takes.
  */
 selector?: string,
 /**

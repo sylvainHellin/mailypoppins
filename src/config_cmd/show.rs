@@ -368,14 +368,14 @@ pub fn cmd_config_show(
         }
 
         // Retention is enforced as of #0060: the sweep runs after every sync
-        // and via `mp store gc`. This block used to (and must no longer) label
+        // and via `mp util gc`. This block used to (and must no longer) label
         // it unenforced.
         match retention_for(config, account) {
             Ok(policy) => {
                 println!("\n  {}", "[retention]".bold());
                 println!(
                     "    enforced             = {}",
-                    "yes (sweep after sync + `mp store gc`)".green()
+                    "yes (sweep after sync + `mp util gc`)".green()
                 );
                 println!(
                     "    max_disk_bytes       = {}",

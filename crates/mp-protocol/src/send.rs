@@ -9,7 +9,7 @@
 //! **Nothing here carries a path.** A Sent copy lives on a server and a queued
 //! message lives in a blob the client has no business opening, so a send reports
 //! who has the message, where the copy went and what the row is now, and never
-//! where any of it is on disk. The one file name `mp send-approved` prints comes
+//! where any of it is on disk. The one file name `mp draft send-approved` prints comes
 //! from `draft.list`, which is the family whose subject *is* the drafts
 //! directory.
 

@@ -1,7 +1,7 @@
 //! The guard a send of a mirrored draft passes before it submits (#0143).
 //!
 //! Since an approval travels, mp on the Mac and mp on the home server can
-//! both hold the same approved draft, and `mp send-approved` on each would
+//! both hold the same approved draft, and `mp draft send-approved` on each would
 //! send it twice. The draft's server copy is the token: a send first takes it
 //! out of the Drafts folder, and goes ahead only when this session is the one
 //! that removed it.

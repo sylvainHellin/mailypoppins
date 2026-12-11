@@ -510,7 +510,7 @@ async fn the_account_refusals_are_the_read_family_s() {
 /// refusal.
 ///
 /// The fixture's `alpha inbox/4` is the row with no readable body, which is
-/// the same row `mp show` prints its "no text body" line for.
+/// the same row `mp mail show` prints its "no text body" line for.
 ///
 /// **Fails at HEAD**: `-32601`.
 #[tokio::test]

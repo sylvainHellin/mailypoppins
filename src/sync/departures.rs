@@ -7,7 +7,7 @@
 //! row has left. A sync pass whose listing of that folder is taken inside the
 //! window sees the UID, finds no row for it (the row is already elsewhere, or
 //! gone), and ingest would write a second row for a copy the server is about
-//! to drop: in the case that found this, two back-to-back `mp move` legs, a
+//! to drop: in the case that found this, two back-to-back `mp mail move` legs, a
 //! stale inbox row next to the moved one, which made the next move of the
 //! message ambiguous until a later sync pruned it.
 //!

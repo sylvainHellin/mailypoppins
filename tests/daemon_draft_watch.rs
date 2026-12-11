@@ -206,7 +206,7 @@
 //!   a lifecycle event.** A broken draft is a fact about a resource that stays
 //!   true until somebody fixes the file, so it belongs in the snapshot: #0080
 //!   is the ticket where a draft that would not parse simply vanished from
-//!   `mp list` and the TUI, and the snapshot's draft row already carries a
+//!   `mp draft list` and the TUI, and the snapshot's draft row already carries a
 //!   `valid` flag for exactly this. A lifecycle event would be discarded by no
 //!   overflow, but it would also be in no snapshot, so a client that connected
 //!   after the breakage would never learn about it.
@@ -702,7 +702,7 @@ fn unit_config() -> WatchConfig {
     }
 }
 
-/// A draft as `mp new` writes one, with the fields this file asserts on.
+/// A draft as `mp draft new` writes one, with the fields this file asserts on.
 fn draft_document(id: &str, to: &str, subject: &str, status: &str, body: &str) -> String {
     format!(
         "---\n\

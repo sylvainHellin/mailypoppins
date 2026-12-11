@@ -1,8 +1,8 @@
 //! The read slice, moved onto the daemon (#0123, plan unit P4-U3).
 //!
 //! Four commands answer from the store today and must answer from the daemon
-//! tomorrow without a byte moving: `mp show` (and `mp show --json`),
-//! `mp list-messages`, `mp dump-mailbox --json` and `mp search --local`. Three
+//! tomorrow without a byte moving: `mp mail show` (and `mp mail show --json`),
+//! `mp mail list`, `mp util dump-mailbox --json` and `mp mail search --local`. Three
 //! methods carry them: `message.get`, `message.list` and `message.search`.
 //!
 //! This file is a **contract test**. It is written before the methods exist,
@@ -27,7 +27,7 @@
 //!
 //! ## `message.get`
 //!
-//! **The result is the record `mp show --json` prints**, field for field:
+//! **The result is the record `mp mail show --json` prints**, field for field:
 //! `mailypoppins::read_cmd::ShownMessage`. That is the whole point of the
 //! shape. The text rendering is `read_cmd::render_show` over the same record,
 //! so a client that received the payload can print either answer without
@@ -39,10 +39,10 @@
 //! **A message is addressed either by `id` or by `selector`, never by both and
 //! never by neither.** `id` is `"<mailbox>/<uid>"`, the addressing
 //! `message.materialise_attachment` already uses, taken literally. `selector`
-//! is the grammar `mp show` takes from a user (`<message-id>`,
+//! is the grammar `mp mail show` takes from a user (`<message-id>`,
 //! `<mailbox>/<message-id>`, `mp://<account>/<mailbox>/<message-id>`), resolved
 //! the way `resolve_received_arg` resolves it, with the optional `mailbox`
-//! narrowing it exactly as `mp show --mailbox` does. The selector form exists
+//! narrowing it exactly as `mp mail show --mailbox` does. The selector form exists
 //! because the resolution needs the store and the client no longer has one;
 //! the id form exists because every other `message.*` method addresses a
 //! message that way and a GUI holding a listed row has no selector to spell.
@@ -52,19 +52,19 @@
 //! **`body` defaults to `true` and its absence is not its nullity.** With
 //! `body: false` the key is absent from the result; with the default it is
 //! present and is `null` when the row has no text body.
-//! `mp show` prints its "no text body" line for exactly that `null`, so
+//! `mp mail show` prints its "no text body" line for exactly that `null`, so
 //! collapsing the two would make a bodyless answer indistinguishable from a
 //! message whose record was asked for without one. The asymmetry with `message.search` below (which defaults to
-//! `false`) is deliberate: `mp show` always prints a body and `mp search`
+//! `false`) is deliberate: `mp mail show` always prints a body and `mp mail search`
 //! prints one only under `--full`.
 //!
 //! ## `message.list`
 //!
 //! **The single-mailbox shape does not move.** `docs/daemon-protocol.md` and
-//! `tests/daemon_read_only_methods.rs` pin it, `mp list-messages` already
+//! `tests/daemon_read_only_methods.rs` pin it, `mp mail list` already
 //! routes through it, and this slice adds to it rather than reshaping it.
 //!
-//! **`projection: "envelope"` is how `mp dump-mailbox --json` is served.** The
+//! **`projection: "envelope"` is how `mp util dump-mailbox --json` is served.** The
 //! records are `mailypoppins::dump::EnvelopeRecord`, so the client re-serialises
 //! them with `dump::to_ndjson` and the NDJSON ordering contract, the field
 //! order and the null handling stay in the one place that already owns them.
@@ -89,14 +89,14 @@
 //!
 //! ## `message.search`
 //!
-//! **The params mirror `mp search --local`'s flags** and the daemon builds the
+//! **The params mirror `mp mail search --local`'s flags** and the daemon builds the
 //! query with `search::from_cli`, so one parser serves every backend and the
 //! client sends what the user typed. `body_query` is the wire name of the
 //! `--body` flag, because `body` is already the "send me the bodies" switch
 //! (`--full`); one key may not mean two things.
 //!
 //! **Hits come back in the store's ranking order** (`store::search`), which is
-//! what `mp search --local` prints under "best match first", and each hit is a
+//! what `mp mail search --local` prints under "best match first", and each hit is a
 //! `message.list` row plus the `mailbox` it was found in, which is what
 //! `Selector::for_message` needs to render the line.
 //!
@@ -114,7 +114,7 @@
 //! fails instead of passing for the daemon's work.
 //!
 //! `MAILYPOPPINS_DAEMON_REQUIRE` is checked at the end of `main`, so a command
-//! that returns early escapes it (`mp search --local` does today). The proof
+//! that returns early escapes it (`mp mail search --local` does today). The proof
 //! that survives that is
 //! [`no_read_command_can_still_answer_without_a_daemon`]: with nothing
 //! listening and auto-start off, a command with no in-process path left cannot
@@ -143,7 +143,7 @@
 //!   ids, which never appear on any CLI surface. Its CLI-visible half (subject
 //!   ranking over body ranking, the limit taking the best hits, mailbox
 //!   scoping, a unicode round trip, punctuation that is not FTS5 syntax, and
-//!   an empty result) is twinned through `mp search --local`. Its index-health
+//!   an empty result) is twinned through `mp mail search --local`. Its index-health
 //!   half (`index_drift` after a re-ingest, a UIDVALIDITY rebind, a delete, a
 //!   prune, a move) has no command that shows it and stays where it is.
 //! - `dump_mailbox_integration.rs`'s `EXPECTED` constant belongs to that
@@ -424,7 +424,7 @@ async fn the_daemon_advertises_the_three_read_methods() {
 // 2. `message.get`
 // ---------------------------------------------------------------------------
 
-/// The result *is* the record `mp show --json` prints: deserialise it into
+/// The result *is* the record `mp mail show --json` prints: deserialise it into
 /// `ShownMessage`, serialise it back through the command's own writer, and the
 /// bytes are the command's.
 ///
@@ -471,16 +471,16 @@ async fn message_get_returns_the_record_mp_show_prints() {
     );
     assert!(!shown.invite, "this one carries no invitation");
 
-    let printed = slice.agreed_stdout(&["show", "--json", fixture::BERICHT]);
+    let printed = slice.agreed_stdout(&["mail", "show", "--json", fixture::BERICHT]);
     assert_eq!(
         format!("{}\n", to_json(&shown).expect("serialise")),
         printed,
-        "`mp show --json` prints this payload and nothing else"
+        "`mp mail show --json` prints this payload and nothing else"
     );
 }
 
 /// A selector is resolved by the daemon, because resolving one needs the store
-/// the client no longer has. All four spellings `mp show` accepts land on the
+/// the client no longer has. All four spellings `mp mail show` accepts land on the
 /// same message as the id form.
 #[tokio::test]
 async fn message_get_resolves_every_selector_spelling_to_one_message() {
@@ -520,7 +520,7 @@ async fn message_get_resolves_every_selector_spelling_to_one_message() {
 }
 
 /// `body` is a switch with three outcomes, and the difference between two of
-/// them is what `mp show` prints.
+/// them is what `mp mail show` prints.
 #[tokio::test]
 async fn message_get_tells_an_unasked_body_from_an_unreadable_one() {
     let slice = Slice::start();
@@ -549,7 +549,7 @@ async fn message_get_tells_an_unasked_body_from_an_unreadable_one() {
         "body: false omits the key rather than nulling it: {headers_only}"
     );
 
-    // The row with nothing to read: `null`, which is the sentinel `mp show`
+    // The row with nothing to read: `null`, which is the sentinel `mp mail show`
     // turns into its "no text body" line.
     let empty = call(
         &mut conn,
@@ -621,7 +621,7 @@ async fn message_get_refuses_what_it_cannot_address() {
 // ---------------------------------------------------------------------------
 
 /// The shape P2-U10 pinned is still exactly the shape: an extension that
-/// reshaped the answer would break `mp list-messages`, which already routes.
+/// reshaped the answer would break `mp mail list`, which already routes.
 #[tokio::test]
 async fn message_list_keeps_its_single_mailbox_shape() {
     let slice = Slice::start();
@@ -661,7 +661,7 @@ async fn message_list_keeps_its_single_mailbox_shape() {
     assert_eq!(refused.code, -32602, "an unknown projection is a bad param");
 }
 
-/// The envelope projection is `mp dump-mailbox --json` on the wire: the
+/// The envelope projection is `mp util dump-mailbox --json` on the wire: the
 /// records the client re-serialises are the command's own output, line for
 /// line, in the dump's order.
 #[tokio::test]
@@ -680,7 +680,7 @@ async fn message_list_envelope_projection_reproduces_the_dump() {
 
     let records: Vec<EnvelopeRecord> =
         serde_json::from_value(result["records"].clone()).expect("records are EnvelopeRecords");
-    let printed = slice.agreed_stdout(&["-A", fixture::ACCOUNT, "dump-mailbox", "--json"]);
+    let printed = slice.agreed_stdout(&["-A", fixture::ACCOUNT, "util", "dump-mailbox", "--json"]);
     assert_eq!(
         to_ndjson(&records),
         printed,
@@ -907,7 +907,7 @@ async fn message_search_answers_in_the_stores_order() {
     );
 }
 
-/// The flags of `mp search --local`, on the wire: the scope, the cap, the
+/// The flags of `mp mail search --local`, on the wire: the scope, the cap, the
 /// bodies, the field filters and a query that matches nothing.
 #[tokio::test]
 async fn message_search_mirrors_the_local_search_flags() {
@@ -1062,40 +1062,46 @@ async fn message_search_refuses_a_query_it_cannot_run() {
 // 5. Parity with the pre-daemon binary
 // ---------------------------------------------------------------------------
 
-/// `mp show`, every spelling and every refusal.
+/// `mp mail show`, every spelling and every refusal.
 const SHOW_PARITY: &[&[&str]] = &[
-    &["show", fixture::BERICHT],
-    &["show", "--json", fixture::BERICHT],
-    &["show", "--mailbox", "inbox", fixture::KICKOFF],
-    &["show", fixture::MARKUP],
-    &["show", "--json", fixture::MARKUP],
-    &["show", "mp://beta/inbox/only-in-beta@example.com"],
-    &["show", "--json", "mp://beta/inbox/only-in-beta@example.com"],
-    &["show", "nothing-here@example.com"],
-    &["-A", "delta", "show", fixture::BERICHT],
+    &["mail", "show", fixture::BERICHT],
+    &["mail", "show", "--json", fixture::BERICHT],
+    &["mail", "show", "--mailbox", "inbox", fixture::KICKOFF],
+    &["mail", "show", fixture::MARKUP],
+    &["mail", "show", "--json", fixture::MARKUP],
+    &["mail", "show", "mp://beta/inbox/only-in-beta@example.com"],
+    &[
+        "mail",
+        "show",
+        "--json",
+        "mp://beta/inbox/only-in-beta@example.com",
+    ],
+    &["mail", "show", "nothing-here@example.com"],
+    &["-A", "delta", "mail", "show", fixture::BERICHT],
 ];
 
-/// `mp list-messages`, grouped and scoped, plus the empty and refused cases.
+/// `mp mail list`, grouped and scoped, plus the empty and refused cases.
 const LIST_PARITY: &[&[&str]] = &[
-    &["list-messages"],
-    &["list-messages", "-n", "1"],
-    &["list-messages", "-n", "0"],
-    &["list-messages", "--mailbox", "inbox"],
-    &["list-messages", "--mailbox", "Team/Reports"],
-    &["-A", "beta", "list-messages"],
-    &["-A", "beta", "list-messages", "--mailbox", "sent"],
-    &["list-messages", "--mailbox", "nope"],
-    &["-A", "delta", "list-messages"],
+    &["mail", "list"],
+    &["mail", "list", "-n", "1"],
+    &["mail", "list", "-n", "0"],
+    &["mail", "list", "--mailbox", "inbox"],
+    &["mail", "list", "--mailbox", "Team/Reports"],
+    &["-A", "beta", "mail", "list"],
+    &["-A", "beta", "mail", "list", "--mailbox", "sent"],
+    &["mail", "list", "--mailbox", "nope"],
+    &["-A", "delta", "mail", "list"],
 ];
 
-/// `mp dump-mailbox`, including the missing `--json` and the account with no
+/// `mp util dump-mailbox`, including the missing `--json` and the account with no
 /// store.
 const DUMP_PARITY: &[&[&str]] = &[
-    &["dump-mailbox", "--json"],
-    &["-A", "alpha", "dump-mailbox", "--json"],
+    &["util", "dump-mailbox", "--json"],
+    &["-A", "alpha", "util", "dump-mailbox", "--json"],
     &[
         "-A",
         "alpha",
+        "util",
         "dump-mailbox",
         "--json",
         "--mailbox",
@@ -1104,6 +1110,7 @@ const DUMP_PARITY: &[&[&str]] = &[
     &[
         "-A",
         "alpha",
+        "util",
         "dump-mailbox",
         "--json",
         "--mailbox",
@@ -1112,6 +1119,7 @@ const DUMP_PARITY: &[&[&str]] = &[
     &[
         "-A",
         "alpha",
+        "util",
         "dump-mailbox",
         "--json",
         "--mailbox",
@@ -1119,18 +1127,27 @@ const DUMP_PARITY: &[&[&str]] = &[
         "--mailbox",
         "drafts",
     ],
-    &["-A", "alpha", "dump-mailbox", "--json", "--mailbox", "nope"],
-    &["-A", "beta", "dump-mailbox", "--json"],
-    &["-A", "delta", "dump-mailbox", "--json"],
-    &["dump-mailbox"],
+    &[
+        "-A",
+        "alpha",
+        "util",
+        "dump-mailbox",
+        "--json",
+        "--mailbox",
+        "nope",
+    ],
+    &["-A", "beta", "util", "dump-mailbox", "--json"],
+    &["-A", "delta", "util", "dump-mailbox", "--json"],
+    &["util", "dump-mailbox"],
 ];
 
-/// `mp search --local`, the grammar, the flags and the refusals, under
+/// `mp mail search --local`, the grammar, the flags and the refusals, under
 /// `--sort relevance`: the pre-daemon order, which the oracle runs without the
 /// flag it never had (`support::parity::without_sort_relevance`, PERSO-273).
 const SEARCH_PARITY: &[&[&str]] = &[
-    &["search", "--local", "ledger", "--sort", "relevance"],
+    &["mail", "search", "--local", "ledger", "--sort", "relevance"],
     &[
+        "mail",
         "search",
         "--local",
         "ledger",
@@ -1139,6 +1156,7 @@ const SEARCH_PARITY: &[&[&str]] = &[
         "relevance",
     ],
     &[
+        "mail",
         "search",
         "--local",
         "ledger",
@@ -1148,6 +1166,7 @@ const SEARCH_PARITY: &[&[&str]] = &[
         "relevance",
     ],
     &[
+        "mail",
         "search",
         "--local",
         "ledger",
@@ -1157,16 +1176,39 @@ const SEARCH_PARITY: &[&[&str]] = &[
         "relevance",
     ],
     &[
+        "mail",
         "search",
         "--local",
         "\"quarterly summary\"",
         "--sort",
         "relevance",
     ],
-    &["search", "--local", "quarter*", "--sort", "relevance"],
-    &["search", "--local", "Anträge", "--sort", "relevance"],
-    &["search", "--local", "aardvark", "--sort", "relevance"],
     &[
+        "mail",
+        "search",
+        "--local",
+        "quarter*",
+        "--sort",
+        "relevance",
+    ],
+    &[
+        "mail",
+        "search",
+        "--local",
+        "Anträge",
+        "--sort",
+        "relevance",
+    ],
+    &[
+        "mail",
+        "search",
+        "--local",
+        "aardvark",
+        "--sort",
+        "relevance",
+    ],
+    &[
+        "mail",
         "search",
         "--local",
         "--subject",
@@ -1175,6 +1217,7 @@ const SEARCH_PARITY: &[&[&str]] = &[
         "relevance",
     ],
     &[
+        "mail",
         "search",
         "--local",
         "--has-attachment",
@@ -1182,8 +1225,9 @@ const SEARCH_PARITY: &[&[&str]] = &[
         "--sort",
         "relevance",
     ],
-    &["search", "--local", "  ??  ", "--sort", "relevance"],
+    &["mail", "search", "--local", "  ??  ", "--sort", "relevance"],
     &[
+        "mail",
         "search",
         "--local",
         "ledger",
@@ -1195,6 +1239,7 @@ const SEARCH_PARITY: &[&[&str]] = &[
     &[
         "-A",
         "delta",
+        "mail",
         "search",
         "--local",
         "ledger",
@@ -1224,7 +1269,7 @@ fn every_read_command_answers_byte_identically_to_the_pre_daemon_binary() {
     }
 }
 
-/// `mp show --mailbox nope`: the one sanctioned deviation of the show rows
+/// `mp mail show --mailbox nope`: the one sanctioned deviation of the show rows
 /// (#0141). The pre-daemon binary answered a miss in a mailbox the account
 /// did not configure with the plain "no match"; the CLI now hands the miss to
 /// `message.fetch`, which may fetch from any folder the server lists, and the
@@ -1233,7 +1278,7 @@ fn every_read_command_answers_byte_identically_to_the_pre_daemon_binary() {
 #[test]
 fn a_show_in_a_mailbox_the_server_never_listed_appends_the_daemons_refusal() {
     let slice = Slice::start();
-    let args = ["show", "--mailbox", "nope", fixture::BERICHT];
+    let args = ["mail", "show", "--mailbox", "nope", fixture::BERICHT];
     let routed = slice.routed(&args);
     let direct = slice.oracle(&args);
     assert_eq!(routed.status.code(), direct.status.code());
@@ -1249,7 +1294,7 @@ fn a_show_in_a_mailbox_the_server_never_listed_appends_the_daemons_refusal() {
 /// ingest gave it, which the fixture cannot spell but the store can.
 ///
 /// It is the one row whose body the store cannot produce, so it is the one
-/// invocation that exercises `mp show`'s degrade over the wire.
+/// invocation that exercises `mp mail show`'s degrade over the wire.
 #[test]
 fn the_bodyless_message_shows_identically_through_the_daemon() {
     let slice = Slice::start();
@@ -1267,8 +1312,8 @@ fn the_bodyless_message_shows_identically_through_the_daemon() {
     );
 
     for args in [
-        vec!["show", selector.as_str()],
-        vec!["show", "--json", selector.as_str()],
+        vec!["mail", "show", selector.as_str()],
+        vec!["mail", "show", "--json", selector.as_str()],
     ] {
         assert_byte_identical(&slice.routed(&args), &slice.oracle(&args));
     }
@@ -1281,10 +1326,10 @@ fn the_bodyless_message_shows_identically_through_the_daemon() {
 fn two_routed_runs_agree_with_each_other() {
     let slice = Slice::start();
     for args in [
-        ["dump-mailbox", "--json"].as_slice(),
-        ["list-messages"].as_slice(),
-        ["show", "--json", fixture::BERICHT].as_slice(),
-        ["search", "--local", "ledger"].as_slice(),
+        ["util", "dump-mailbox", "--json"].as_slice(),
+        ["mail", "list"].as_slice(),
+        ["mail", "show", "--json", fixture::BERICHT].as_slice(),
+        ["mail", "search", "--local", "ledger"].as_slice(),
     ] {
         let first = slice.routed(args);
         let second = slice.routed(args);
@@ -1302,7 +1347,7 @@ fn two_routed_runs_agree_with_each_other() {
 ///
 /// This is the routing proof that does not depend on the client noticing:
 /// `MAILYPOPPINS_DAEMON_REQUIRE` is checked at the end of `main`, and a
-/// command that returns early (`mp search --local` does, at `src/main.rs`'s
+/// command that returns early (`mp mail search --local` does, at `src/main.rs`'s
 /// `if local` branch) never reaches the check. A command with no in-process
 /// path left cannot answer at all when nothing is listening, which is a fact
 /// about the command rather than about a guard it might have skipped.
@@ -1314,10 +1359,10 @@ fn no_read_command_can_still_answer_without_a_daemon() {
     fixture::seed(tmp.path());
 
     for args in [
-        ["show", fixture::BERICHT].as_slice(),
-        ["list-messages"].as_slice(),
-        ["dump-mailbox", "--json"].as_slice(),
-        ["search", "--local", "ledger"].as_slice(),
+        ["mail", "show", fixture::BERICHT].as_slice(),
+        ["mail", "list"].as_slice(),
+        ["util", "dump-mailbox", "--json"].as_slice(),
+        ["mail", "search", "--local", "ledger"].as_slice(),
     ] {
         let out = mp_no_daemon(args, tmp.path());
         assert_eq!(
@@ -1338,10 +1383,10 @@ fn no_read_command_can_still_answer_without_a_daemon() {
 fn the_read_commands_are_answered_by_the_daemon() {
     let slice = Slice::start();
     for args in [
-        ["show", fixture::BERICHT].as_slice(),
-        ["list-messages"].as_slice(),
-        ["dump-mailbox", "--json"].as_slice(),
-        ["search", "--local", "ledger"].as_slice(),
+        ["mail", "show", fixture::BERICHT].as_slice(),
+        ["mail", "list"].as_slice(),
+        ["util", "dump-mailbox", "--json"].as_slice(),
+        ["mail", "search", "--local", "ledger"].as_slice(),
     ] {
         let out = slice.routed(args);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1374,7 +1419,7 @@ fn the_cli_read_surface_contract_holds_on_both_routes() {
     let beta_selector = format!("mp://beta/inbox/{}", fixture::ONLY_IN_BETA);
 
     // show_prints_one_message_from_a_bare_key
-    slice.for_each_binary(&["show", fixture::BERICHT], |route, out| {
+    slice.for_each_binary(&["mail", "show", fixture::BERICHT], |route, out| {
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{route}: {out:?}");
         assert!(
@@ -1406,23 +1451,26 @@ fn the_cli_read_surface_contract_holds_on_both_routes() {
     });
 
     // show_json_carries_the_envelope_and_the_body
-    slice.for_each_binary(&["show", "--json", scoped.as_str()], |route, out| {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let value: Value = serde_json::from_str(&stdout).expect("valid JSON");
-        assert_eq!(value["selector"], bericht_selector.as_str(), "{route}");
-        assert_eq!(value["account"], "alpha", "{route}");
-        assert_eq!(value["mailbox"], "inbox", "{route}");
-        assert_eq!(value["subject"], "Bericht über Anträge", "{route}");
-        assert_eq!(value["flags"][0], "read", "{route}");
-        assert_eq!(value["attachments"][0]["name"], "notes.pdf", "{route}");
-        assert_eq!(
-            value["body"], "der quarterly ledger ist beigefügt\n",
-            "{route}"
-        );
-    });
+    slice.for_each_binary(
+        &["mail", "show", "--json", scoped.as_str()],
+        |route, out| {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let value: Value = serde_json::from_str(&stdout).expect("valid JSON");
+            assert_eq!(value["selector"], bericht_selector.as_str(), "{route}");
+            assert_eq!(value["account"], "alpha", "{route}");
+            assert_eq!(value["mailbox"], "inbox", "{route}");
+            assert_eq!(value["subject"], "Bericht über Anträge", "{route}");
+            assert_eq!(value["flags"][0], "read", "{route}");
+            assert_eq!(value["attachments"][0]["name"], "notes.pdf", "{route}");
+            assert_eq!(
+                value["body"], "der quarterly ledger ist beigefügt\n",
+                "{route}"
+            );
+        },
+    );
 
     // a_selector_naming_another_account_reads_that_accounts_store
-    slice.for_each_binary(&["show", beta_selector.as_str()], |route, out| {
+    slice.for_each_binary(&["mail", "show", beta_selector.as_str()], |route, out| {
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{route}: {out:?}");
         assert!(
@@ -1436,15 +1484,18 @@ fn the_cli_read_surface_contract_holds_on_both_routes() {
     });
 
     // a_missing_message_is_a_clear_error
-    slice.for_each_binary(&["show", "nothing-here@example.com"], |route, out| {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "{route}: a miss must exit non-zero");
-        assert!(
-            stderr.contains("nothing-here@example.com"),
-            "{route}: {stderr}"
-        );
-        assert!(!stderr.contains("panicked"), "{route}: {stderr}");
-    });
+    slice.for_each_binary(
+        &["mail", "show", "nothing-here@example.com"],
+        |route, out| {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{route}: a miss must exit non-zero");
+            assert!(
+                stderr.contains("nothing-here@example.com"),
+                "{route}: {stderr}"
+            );
+            assert!(!stderr.contains("panicked"), "{route}: {stderr}");
+        },
+    );
 
     // list_messages_lists_one_mailbox_of_one_account, order included
     let store = fixture::store(slice.root(), fixture::ACCOUNT);
@@ -1455,7 +1506,7 @@ fn the_cli_read_surface_contract_holds_on_both_routes() {
         .collect();
     drop(store);
     slice.for_each_binary(
-        &["list-messages", "-A", "alpha", "--mailbox", "inbox"],
+        &["mail", "list", "-A", "alpha", "--mailbox", "inbox"],
         |route, out| {
             let stdout = String::from_utf8_lossy(&out.stdout);
             assert!(out.status.success(), "{route}: {out:?}");
@@ -1485,7 +1536,7 @@ fn the_cli_read_surface_contract_holds_on_both_routes() {
     );
 
     // list_messages_groups_every_mailbox_and_limits_per_group
-    slice.for_each_binary(&["list-messages", "-n", "1"], |route, out| {
+    slice.for_each_binary(&["mail", "list", "-n", "1"], |route, out| {
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(stdout.contains("Inbox (1 of 4):"), "{route}: {stdout}");
         assert!(
@@ -1499,7 +1550,7 @@ fn the_cli_read_surface_contract_holds_on_both_routes() {
     });
 
     // an_unknown_mailbox_is_an_error_that_names_the_known_ones
-    slice.for_each_binary(&["list-messages", "--mailbox", "nope"], |route, out| {
+    slice.for_each_binary(&["mail", "list", "--mailbox", "nope"], |route, out| {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{route}");
         assert!(
@@ -1511,7 +1562,7 @@ fn the_cli_read_surface_contract_holds_on_both_routes() {
 
     // an_empty_mailbox_is_not_an_error
     slice.for_each_binary(
-        &["list-messages", "-A", "beta", "--mailbox", "sent"],
+        &["mail", "list", "-A", "beta", "--mailbox", "sent"],
         |route, out| {
             assert!(
                 out.status.success(),
@@ -1532,7 +1583,7 @@ fn the_dump_contract_holds_on_both_routes() {
     // absence of any filesystem path, over this fixture rather than the other
     // file's literal.
     let root = slice.root().display().to_string();
-    slice.for_each_binary(&["dump-mailbox", "--json"], |route, out| {
+    slice.for_each_binary(&["util", "dump-mailbox", "--json"], |route, out| {
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert_eq!(stdout.lines().count(), 7, "{route}: every fixture message");
         assert!(
@@ -1561,20 +1612,24 @@ fn the_dump_contract_holds_on_both_routes() {
     });
 
     // dump_mailbox_is_deterministic_across_runs
-    let first = slice.agreed_stdout(&["dump-mailbox", "--json"]);
-    let second = slice.agreed_stdout(&["dump-mailbox", "--json"]);
+    let first = slice.agreed_stdout(&["util", "dump-mailbox", "--json"]);
+    let second = slice.agreed_stdout(&["util", "dump-mailbox", "--json"]);
     assert_eq!(first, second, "two runs over an unchanged store agree");
 
     // dump_mailbox_honours_account_and_mailbox_selectors
-    slice.for_each_binary(&["-A", "beta", "dump-mailbox", "--json"], |route, out| {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(stdout.lines().count(), 1, "{route}: {stdout}");
-        assert!(stdout.contains(r#""account":"beta""#), "{route}: {stdout}");
-    });
+    slice.for_each_binary(
+        &["-A", "beta", "util", "dump-mailbox", "--json"],
+        |route, out| {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(stdout.lines().count(), 1, "{route}: {stdout}");
+            assert!(stdout.contains(r#""account":"beta""#), "{route}: {stdout}");
+        },
+    );
     slice.for_each_binary(
         &[
             "-A",
             "alpha",
+            "util",
             "dump-mailbox",
             "--json",
             "--mailbox",
@@ -1593,6 +1648,7 @@ fn the_dump_contract_holds_on_both_routes() {
         &[
             "-A",
             "alpha",
+            "util",
             "dump-mailbox",
             "--json",
             "--mailbox",
@@ -1607,20 +1663,23 @@ fn the_dump_contract_holds_on_both_routes() {
     );
 
     // dump_mailbox_reports_the_answered_and_forwarded_flags
-    slice.for_each_binary(&["-A", "alpha", "dump-mailbox", "--json"], |route, out| {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let line = stdout
-            .lines()
-            .find(|l| l.contains(fixture::BERICHT))
-            .unwrap_or_else(|| panic!("{route}: the flagged message is dumped"));
-        assert!(
-            line.contains(r#""flags":["answered","flagged","forwarded","seen"]"#),
-            "{route}: the dump carries all four axes, sorted: {line}"
-        );
-    });
+    slice.for_each_binary(
+        &["-A", "alpha", "util", "dump-mailbox", "--json"],
+        |route, out| {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let line = stdout
+                .lines()
+                .find(|l| l.contains(fixture::BERICHT))
+                .unwrap_or_else(|| panic!("{route}: the flagged message is dumped"));
+            assert!(
+                line.contains(r#""flags":["answered","flagged","forwarded","seen"]"#),
+                "{route}: the dump carries all four axes, sorted: {line}"
+            );
+        },
+    );
 
     // dump_mailbox_requires_the_json_flag
-    slice.for_each_binary(&["dump-mailbox"], |route, out| {
+    slice.for_each_binary(&["util", "dump-mailbox"], |route, out| {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{route}");
         assert!(stderr.contains("--json"), "{route}: {stderr}");
@@ -1652,12 +1711,12 @@ fn the_local_search_contract_holds_on_both_routes() {
     let newest = [bericht_id.clone(), markup_id.clone(), sent_id.clone()];
     for (args, order, footer) in [
         (
-            &["search", "--local", "ledger"][..],
+            &["mail", "search", "--local", "ledger"][..],
             newest.to_vec(),
             "newest first",
         ),
         (
-            &["search", "--local", "ledger", "--sort", "oldest"][..],
+            &["mail", "search", "--local", "ledger", "--sort", "oldest"][..],
             newest.iter().rev().cloned().collect(),
             "oldest first",
         ),
@@ -1669,14 +1728,14 @@ fn the_local_search_contract_holds_on_both_routes() {
         assert!(stdout.contains(&format!("Shown: 3 ({footer})")), "{stdout}");
     }
     // The limit keeps the first of the order: the newest by default.
-    let out = slice.routed(&["search", "--local", "ledger", "-n", "1"]);
+    let out = slice.routed(&["mail", "search", "--local", "ledger", "-n", "1"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
         selectors(&stdout),
         std::slice::from_ref(&bericht_id),
         "{stdout}"
     );
-    let out = slice.routed(&["search", "--local", "ledger", "--sort", "date"]);
+    let out = slice.routed(&["mail", "search", "--local", "ledger", "--sort", "date"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
     assert!(stderr.contains("newest, oldest, relevance"), "{stderr}");
@@ -1685,7 +1744,7 @@ fn the_local_search_contract_holds_on_both_routes() {
     // match first: `--sort relevance`, which the oracle runs without.
     // a_subject_hit_outranks_a_body_hit, and the flat "best match first" order
     slice.for_each_binary(
-        &["search", "--local", "ledger", "--sort", "relevance"],
+        &["mail", "search", "--local", "ledger", "--sort", "relevance"],
         |route, out| {
             let stdout = String::from_utf8_lossy(&out.stdout);
             assert!(out.status.success(), "{route}: {out:?}");
@@ -1704,6 +1763,7 @@ fn the_local_search_contract_holds_on_both_routes() {
     // the_limit_caps_the_ranked_hits
     slice.for_each_binary(
         &[
+            "mail",
             "search",
             "--local",
             "ledger",
@@ -1728,6 +1788,7 @@ fn the_local_search_contract_holds_on_both_routes() {
     // search_spans_mailboxes_and_can_be_scoped_to_one
     slice.for_each_binary(
         &[
+            "mail",
             "search",
             "--local",
             "ledger",
@@ -1748,7 +1809,14 @@ fn the_local_search_contract_holds_on_both_routes() {
 
     // unicode_terms_round_trip
     slice.for_each_binary(
-        &["search", "--local", "anträge", "--sort", "relevance"],
+        &[
+            "mail",
+            "search",
+            "--local",
+            "anträge",
+            "--sort",
+            "relevance",
+        ],
         |route, out| {
             let stdout = String::from_utf8_lossy(&out.stdout);
             assert!(
@@ -1761,6 +1829,7 @@ fn the_local_search_contract_holds_on_both_routes() {
     // a_phrase_matches_adjacent_words_only, and a_trailing_star_matches_a_prefix
     slice.for_each_binary(
         &[
+            "mail",
             "search",
             "--local",
             "\"quarterly summary\"",
@@ -1773,7 +1842,14 @@ fn the_local_search_contract_holds_on_both_routes() {
         },
     );
     slice.for_each_binary(
-        &["search", "--local", "quarter*", "--sort", "relevance"],
+        &[
+            "mail",
+            "search",
+            "--local",
+            "quarter*",
+            "--sort",
+            "relevance",
+        ],
         |route, out| {
             let stdout = String::from_utf8_lossy(&out.stdout);
             assert!(
@@ -1785,7 +1861,14 @@ fn the_local_search_contract_holds_on_both_routes() {
 
     // an empty result is a sentence, not an error
     slice.for_each_binary(
-        &["search", "--local", "aardvark", "--sort", "relevance"],
+        &[
+            "mail",
+            "search",
+            "--local",
+            "aardvark",
+            "--sort",
+            "relevance",
+        ],
         |route, out| {
             let stdout = String::from_utf8_lossy(&out.stdout);
             assert!(out.status.success(), "{route}: {out:?}");
@@ -1796,7 +1879,7 @@ fn the_local_search_contract_holds_on_both_routes() {
     // punctuation_in_a_query_is_not_a_syntax_error: the refusal, which the
     // parity table also compares byte for byte.
     slice.for_each_binary(
-        &["search", "--local", "  ??  ", "--sort", "relevance"],
+        &["mail", "search", "--local", "  ??  ", "--sort", "relevance"],
         |route, out| {
             assert!(
                 !out.status.success(),

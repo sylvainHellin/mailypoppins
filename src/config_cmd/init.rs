@@ -247,7 +247,7 @@ fn with_mailboxes(mut candidate: Value, m: &Mailboxes) -> Value {
 /// The daemon creates the account directory when it starts the account's
 /// runtime, which `config.init` and `config.add_account` do before they
 /// answer; the store and its blobs are made by the first sync and the drafts
-/// directory by the first `mp new`, and each line says so.
+/// directory by the first `mp draft new`, and each line says so.
 pub(super) fn print_account_data_paths(account_name: &str) {
     println!("{}", "Local data for this account:".bold());
     println!("  Directory: {}", account_dir(account_name).display());
@@ -260,7 +260,7 @@ pub(super) fn print_account_data_paths(account_name: &str) {
         blobs_dir(account_name).display()
     );
     println!(
-        "  Drafts:    {} (Markdown files, created by `mp new`)",
+        "  Drafts:    {} (Markdown files, created by `mp draft new`)",
         drafts_dir(account_name).display()
     );
 }

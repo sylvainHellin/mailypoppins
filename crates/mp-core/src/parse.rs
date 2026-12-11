@@ -1781,7 +1781,7 @@ pub fn stable_attachments_dir(account_dir: &Path, message_id: &str) -> PathBuf {
 /// The temp directory a message's files are materialised into, created
 /// private to the current user.
 ///
-/// One function for both halves of the product: `mp open` and the list's `o`
+/// One function for both halves of the product: `mp attachment open` and the list's `o`
 /// put the same message's files in the same place, and the bytes are
 /// rewritten before every open, so a directory two accounts share (row ids
 /// are per-account) never hands the opener a stale file -- only the paths
@@ -1806,7 +1806,7 @@ pub fn materialisation_dir(stem: &str) -> Result<PathBuf> {
 /// The test seam is here rather than in `$TMPDIR` (#0077): overriding the
 /// variable is a process-global write that every parallel `tempfile::tempdir()`
 /// reads, and the per-row directory name is otherwise the very path a live
-/// `mp open` of that row uses. Keying the root on the test thread also keeps
+/// `mp attachment open` of that row uses. Keying the root on the test thread also keeps
 /// two tests that materialise the same row id off each other's files.
 fn materialisation_root() -> PathBuf {
     #[cfg(any(test, feature = "test-support"))]
@@ -2973,7 +2973,7 @@ fn char_at(raw: &str, at: usize) -> char {
 /// timezones on the same calendar day order by actual instant, not by
 /// sender-local wallclock (#0024). Display stays in the sender's local time
 /// so dates match what the user sees in other clients. The daemon's listings,
-/// `mp dump-mailbox` and the TUI's rows all derive their `date_sort` here, so
+/// `mp util dump-mailbox` and the TUI's rows all derive their `date_sort` here, so
 /// every stack orders by one rule.
 pub fn resolve_date(
     date_field: &Option<String>,
@@ -3035,7 +3035,7 @@ pub fn resolve_date(
 }
 
 /// The parenthesis after `Fetched Emails`: the count, then `note` when there
-/// is one (`mp search` names the terms the local store answered there).
+/// is one (`mp mail search` names the terms the local store answered there).
 pub fn fetched_emails_count(count: usize, note: Option<&str>) -> String {
     let plural = if count == 1 { "" } else { "s" };
     match note {
@@ -3048,7 +3048,7 @@ pub fn fetched_emails_count(count: usize, note: Option<&str>) -> String {
 /// header, which goes to stdout and so survives a caller that drops stderr.
 ///
 /// Each hit comes with the selector to print in its header, as the
-/// `Selector:` line `mp show` prints, or none when no selector could be built
+/// `Selector:` line `mp mail show` prints, or none when no selector could be built
 /// for it.
 pub fn render_fetched_emails(
     emails: &[(FetchedEmail, Option<String>)],

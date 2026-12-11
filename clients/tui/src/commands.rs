@@ -32,7 +32,7 @@
 //!
 //! # A TUI mutation queues, it does not settle
 //!
-//! Every call below sends `settle: false`. `mp archive` resolves the backend,
+//! Every call below sends `settle: false`. `mp mail archive` resolves the backend,
 //! commits the row and drains the owed op before it answers, which is its
 //! blocking UX; the TUI has never done either (#0039). It commits the row
 //! change and the owed op in one transaction and answers, which is why `u` over
@@ -1378,7 +1378,7 @@ pub(super) fn attachment_files(
     Ok(crate::app::AttachmentFiles { files, inline_from })
 }
 
-/// One message as the RFC 822 file `mp export` writes, `<date>_<subject>.eml`,
+/// One message as the RFC 822 file `mp mail export` writes, `<date>_<subject>.eml`,
 /// materialised for the directory picker `te` opens (PERSO-174).
 ///
 /// `message.materialise_eml` answers the stored raw message, or the server's
@@ -1572,11 +1572,11 @@ pub(super) fn locate_draft(
 /// `draft.reply` and `draft.forward` are the whole of what the client used to
 /// do in three steps (read the row, build the `SourceMessage`, run
 /// `create_draft_from_source`), and the daemon runs them through the very same
-/// library functions, so the file is byte-identical to the one `mp reply` and
-/// `mp forward` write. `headers` is the compose wizard's override of the
+/// library functions, so the file is byte-identical to the one `mp draft reply` and
+/// `mp draft forward` write. `headers` is the compose wizard's override of the
 /// recipients and the subject it asked for before the draft existed, and a
 /// forward as attachment (`cF`) is `draft.forward`'s `as_attachment`, the
-/// call `mp forward --as-attachment` makes (PERSO-174).
+/// call `mp draft forward --as-attachment` makes (PERSO-174).
 ///
 /// A forward takes a server-only hit as its source too, inline or as
 /// attachment, which the daemon builds from the server's copy (PERSO-155);
@@ -2447,7 +2447,7 @@ mod tests {
         assert_eq!(pass.order, Some(SearchOrder::Relevance));
     }
 
-    /// `cF` makes the call `mp forward --as-attachment` makes: `draft.forward`
+    /// `cF` makes the call `mp draft forward --as-attachment` makes: `draft.forward`
     /// with `as_attachment`, which `cf` leaves out (PERSO-174).
     #[test]
     fn a_forward_as_attachment_is_draft_forward_with_as_attachment() {
@@ -2621,7 +2621,7 @@ mod tests {
         assert_eq!(parts, [&json!(1), &json!(0)]);
     }
 
-    /// `te` reads the file `message.materialise_eml` wrote, as `mp export`.
+    /// `te` reads the file `message.materialise_eml` wrote, as `mp mail export`.
     #[test]
     fn the_eml_is_the_file_message_materialise_eml_wrote() {
         let door = Recorder::answering(json!({

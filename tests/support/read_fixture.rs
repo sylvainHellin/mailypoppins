@@ -1,7 +1,7 @@
 //! The seeded store the Phase 4 read slice is measured against (plan P4-U3).
 //!
-//! `mp show`, `mp list-messages`, `mp dump-mailbox --json` and
-//! `mp search --local` all answer from one store, so they are all compared
+//! `mp mail show`, `mp mail list`, `mp util dump-mailbox --json` and
+//! `mp mail search --local` all answer from one store, so they are all compared
 //! against one fixture. It is built here rather than in the test file so the
 //! parity assertions, the raw JSON-RPC assertions and the routed twins of the
 //! three legacy suites read the same rows.
@@ -32,25 +32,25 @@
 //! | a calendar invitation | `alpha inbox/2` |
 //! | HTML-only mail, read as flattened text | `alpha inbox/3` |
 //! | no `Message-ID:` and no usable `Date:` | `alpha inbox/4` |
-//! | no text body (the `mp show` degrade) | `alpha inbox/4` |
+//! | no text body (the `mp mail show` degrade) | `alpha inbox/4` |
 //! | a second mailbox | `alpha sent/1` |
 //! | a third mailbox whose id sorts before the others | `alpha Team/Reports/1` |
 //! | a second account | `beta inbox/1` |
 //! | a configured account with no store at all | `delta` |
 //!
-//! `delta` is the account `mp dump-mailbox` must skip in silence and every
+//! `delta` is the account `mp util dump-mailbox` must skip in silence and every
 //! `message.*` method must refuse with `account_not_ready`; it has no
 //! `accounts/delta` directory, which is the only way to produce that state
 //! without a runtime.
 //!
 //! The `Team/Reports` mailbox earns its place twice: the mailbox id is not a
 //! role, and `"Team/Reports" < "inbox" < "sent"` in byte order, which is the
-//! order `mp dump-mailbox` emits its records in and the one a per-mailbox
+//! order `mp util dump-mailbox` emits its records in and the one a per-mailbox
 //! query has to reproduce.
 //!
 //! # Search
 //!
-//! The bodies are written so `mp search --local ledger` has a determined
+//! The bodies are written so `mp mail search --local ledger` has a determined
 //! ranking: `alpha inbox/3` carries "Ledger" in its *subject* and
 //! `alpha inbox/1` and `alpha sent/1` carry "ledger" in their *bodies*, so the
 //! subject hit outranks both (`src/store/search.rs`'s bm25 weights) and
@@ -79,7 +79,7 @@ pub const STORELESS_ACCOUNT: &str = "delta";
 pub const UNKNOWN_ACCOUNT: &str = "zeta";
 
 /// The mailboxes of [`ACCOUNT`] that hold rows, in the byte order
-/// `mp dump-mailbox` sorts them by.
+/// `mp util dump-mailbox` sorts them by.
 pub const MAILBOXES: [&str; 3] = ["Team/Reports", "inbox", "sent"];
 
 /// The `Message-ID` of the message with attachments, flags, a `Cc:` and a
@@ -214,7 +214,7 @@ fn seed_alpha(root: &Path) {
 
     // No `Message-ID:`, no usable `Date:` and no body: three degrades in one
     // row. Ingest synthesises the id, `date_sort` is the empty string, and
-    // `mp show` prints the "no text body" line rather than an error.
+    // `mp mail show` prints the "no text body" line rather than an error.
     let undated = email(
         "undated@example.com",
         "sylvain@example.com",

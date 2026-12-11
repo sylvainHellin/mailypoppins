@@ -12,8 +12,8 @@
 //! P3b-U10 and are pinned by `tests/daemon_draft_watch.rs`.
 //!
 //! Every `path` here is absolute and under `<data>/accounts/<account>/drafts/`.
-//! The family is otherwise path-free: `mp path` is the one selector-to-path
-//! edge in the product (DFT-06) and `mp edit` is a client-side editor session
+//! The family is otherwise path-free: `mp draft path` is the one selector-to-path
+//! edge in the product (DFT-06) and `mp draft edit` is a client-side editor session
 //! on the file it names, so the fields whose whole point is a path carry one
 //! and nothing else does.
 
@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 pub struct DraftSource {
     /// `"<mailbox>/<uid>"`, the way the read slice addresses a message.
     pub id: String,
-    /// Its canonical selector, which is what `mp reply` prints first.
+    /// Its canonical selector, which is what `mp draft reply` prints first.
     pub selector: String,
 }
 
@@ -51,11 +51,11 @@ pub struct DraftCreated {
     pub subject: String,
 }
 
-/// One row of `draft.list`, which is the index projection `mp list` prints.
+/// One row of `draft.list`, which is the index projection `mp draft list` prints.
 ///
 /// `to` and `subject` stay optional, which is where this row differs from the
 /// snapshot row [`crate::events::DraftChanged`]: the snapshot flattens a
-/// missing subject to `""`, and `mp list` prints the dimmed subject line only
+/// missing subject to `""`, and `mp draft list` prints the dimmed subject line only
 /// when the file has one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -149,7 +149,7 @@ pub struct DraftListing {
     pub collisions: Vec<DraftCollision>,
 }
 
-/// One draft's diagnostics, as `mp validate` prints them.
+/// One draft's diagnostics, as `mp draft validate` prints them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DraftReport {
@@ -190,7 +190,7 @@ pub struct DraftValidation {
 /// answered as the canonical selector, the canonical path and the current
 /// status.
 ///
-/// The status is here because `mp mark-approved` needs the *previous* one to
+/// The status is here because `mp draft approve` needs the *previous* one to
 /// decide between `✓ approved …` and `ℹ … is already approved`, and the
 /// approval's own four keys are frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

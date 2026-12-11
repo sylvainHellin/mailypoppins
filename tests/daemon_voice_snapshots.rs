@@ -154,7 +154,7 @@ impl Root {
     }
 
     fn draft_path(&self, selector: &str) -> PathBuf {
-        let out = self.mp(&["path", selector]);
+        let out = self.mp(&["draft", "path", selector]);
         PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
     }
 
@@ -174,7 +174,7 @@ impl Root {
 }
 
 /// Give a draft the recipient, subject and body a person would, and approve
-/// it, so `mp send` takes it.
+/// it, so `mp draft send` takes it.
 fn fill_in_and_approve(root: &Root, selector: &str, path: &Path, text: &str) {
     mailypoppins::draft::rewrite_draft_recipients(
         path,
@@ -189,14 +189,14 @@ fn fill_in_and_approve(root: &Root, selector: &str, path: &Path, text: &str) {
     let file = std::fs::read_to_string(path).unwrap();
     let end = file[3..].find("\n---\n").expect("a frontmatter block") + 3 + "\n---\n".len();
     std::fs::write(path, format!("{}\n{text}\n{}", &file[..end], &file[end..])).unwrap();
-    root.mp(&["mark-approved", selector]);
+    root.mp(&["draft", "approve", selector]);
 }
 
-/// `mp new` on a listed account writes the snapshot of the draft as created.
+/// `mp draft new` on a listed account writes the snapshot of the draft as created.
 #[test]
 fn mp_new_snapshots_a_draft_of_a_listed_account() {
     let root = Root::start(Some(&[ACCOUNT]), |_| {});
-    let (selector, id) = root.create(&["-A", ACCOUNT, "new", "voice-note"]);
+    let (selector, id) = root.create(&["-A", ACCOUNT, "draft", "new", "voice-note"]);
     let path = root.draft_path(&selector);
     let draft = mailypoppins::draft::parse_email_draft(&path).unwrap();
 
@@ -212,7 +212,7 @@ fn mp_new_snapshots_a_draft_of_a_listed_account() {
     assert!(snapshot.get("sent_message_id").is_none());
 }
 
-/// `mp new` with `--to`, `--cc`, `--subject` and `--body-file` writes the
+/// `mp draft new` with `--to`, `--cc`, `--subject` and `--body-file` writes the
 /// agent's draft whole at creation, the text above the signature, so the
 /// snapshot holds the agent's text rather than an empty scaffold.
 #[test]
@@ -222,6 +222,7 @@ fn mp_new_with_its_flags_snapshots_the_agents_text() {
     let (selector, id) = root.create(&[
         "-A",
         ACCOUNT,
+        "draft",
         "new",
         "agent-note",
         "--to",
@@ -266,7 +267,7 @@ fn mp_new_with_its_flags_snapshots_the_agents_text() {
 fn mp_new_reads_its_body_from_stdin() {
     let root = Root::start(Some(&[ACCOUNT]), |_| {});
     let (selector, id) = root.create_with_stdin(
-        &["-A", ACCOUNT, "new", "piped", "--body-file", "-"],
+        &["-A", ACCOUNT, "draft", "new", "piped", "--body-file", "-"],
         AGENT_TEXT,
     );
     let draft = mailypoppins::draft::parse_email_draft(&root.draft_path(&selector)).unwrap();
@@ -278,7 +279,7 @@ fn mp_new_reads_its_body_from_stdin() {
     assert_eq!(root.snapshot(&id)["body"], draft.body_markdown.as_str());
 }
 
-/// `mp reply --body-file` and `mp forward --body-file` put the text where a
+/// `mp draft reply --body-file` and `mp draft forward --body-file` put the text where a
 /// person types it: above the signature, which stays above the quote, and
 /// the rest of the draft is the one the command writes without the flag.
 #[test]
@@ -287,7 +288,7 @@ fn reply_and_forward_with_a_body_file_carry_the_text_above_signature_and_quote()
     let body = root.body_file(AGENT_TEXT);
     let source = support::read_fixture::BERICHT;
     for command in ["reply", "forward"] {
-        let base = ["-A", ACCOUNT, command, source, "-s", SIGNATURE];
+        let base = ["-A", ACCOUNT, "draft", command, source, "-s", SIGNATURE];
         let (plain, _) = root.create(&base);
         let plain = mailypoppins::draft::parse_email_draft(&root.draft_path(&plain)).unwrap();
         let mut args = base.to_vec();
@@ -329,6 +330,7 @@ fn a_reply_or_forward_snapshot_holds_no_address_and_no_quote() {
         let (selector, id) = root.create(&[
             "-A",
             ACCOUNT,
+            "draft",
             command,
             support::read_fixture::BERICHT,
             "-s",
@@ -358,7 +360,7 @@ fn a_reply_or_forward_snapshot_holds_no_address_and_no_quote() {
         check("created");
 
         fill_in_and_approve(&root, &selector, &path, "Edited by hand before sending.");
-        root.mp(&["send", &selector, "-y"]);
+        root.mp(&["draft", "send", &selector, "-y"]);
         let sent = check("sent");
         assert!(sent["sent_body"]
             .as_str()
@@ -367,12 +369,18 @@ fn a_reply_or_forward_snapshot_holds_no_address_and_no_quote() {
     }
 }
 
-/// `mp reply` creates a draft through another method, and it is snapshotted
+/// `mp draft reply` creates a draft through another method, and it is snapshotted
 /// too, with the domain of the message it answers.
 #[test]
 fn mp_reply_snapshots_its_draft_too() {
     let root = Root::start(Some(&[ACCOUNT]), |_| {});
-    let (_, id) = root.create(&["-A", ACCOUNT, "reply", support::read_fixture::BERICHT]);
+    let (_, id) = root.create(&[
+        "-A",
+        ACCOUNT,
+        "draft",
+        "reply",
+        support::read_fixture::BERICHT,
+    ]);
     let snapshot = root.snapshot(&id);
     assert_eq!(snapshot["draft_id"], id.as_str());
     let domain = snapshot["to_domain"]
@@ -434,7 +442,7 @@ async fn a_vcard_draft_is_snapshotted_too() {
 fn an_unlisted_account_gets_no_snapshot() {
     for accounts in [Some(&[fixture::OTHER_ACCOUNT][..]), None] {
         let root = Root::start(accounts, |_| {});
-        let (_, id) = root.create(&["-A", ACCOUNT, "new", "voice-note"]);
+        let (_, id) = root.create(&["-A", ACCOUNT, "draft", "new", "voice-note"]);
         assert!(
             !root.snapshot_file(&id).exists(),
             "{accounts:?}: {} was written",
@@ -443,12 +451,12 @@ fn an_unlisted_account_gets_no_snapshot() {
     }
 }
 
-/// `mp send` adds the Message-ID, the time and the body that went out to the
+/// `mp draft send` adds the Message-ID, the time and the body that went out to the
 /// snapshot, and keeps the body as created, though the draft file is retired.
 #[test]
 fn mp_send_completes_the_snapshot_before_the_draft_is_retired() {
     let root = Root::start(Some(&[ACCOUNT]), |_| {});
-    let (selector, id) = root.create(&["-A", ACCOUNT, "new", "voice-note"]);
+    let (selector, id) = root.create(&["-A", ACCOUNT, "draft", "new", "voice-note"]);
     let path = root.draft_path(&selector);
     let created = root.snapshot(&id);
 
@@ -456,7 +464,7 @@ fn mp_send_completes_the_snapshot_before_the_draft_is_retired() {
     let sent_body = mailypoppins::draft::parse_email_draft(&path)
         .unwrap()
         .body_markdown;
-    root.mp(&["send", &selector, "-y"]);
+    root.mp(&["draft", "send", &selector, "-y"]);
     assert!(!path.exists(), "the fully delivered draft was retired");
 
     let snapshot = root.snapshot(&id);
@@ -486,10 +494,10 @@ fn a_snapshot_that_cannot_be_written_blocks_neither_draft_nor_send() {
     let root = Root::start(Some(&[ACCOUNT]), |root| {
         std::fs::write(root.join("voice-snapshots"), "not a directory").unwrap();
     });
-    let (selector, _) = root.create(&["-A", ACCOUNT, "new", "voice-note"]);
+    let (selector, _) = root.create(&["-A", ACCOUNT, "draft", "new", "voice-note"]);
     let path = root.draft_path(&selector);
     fill_in_and_approve(&root, &selector, &path, "Sent anyway.");
-    root.mp(&["send", &selector, "-y"]);
+    root.mp(&["draft", "send", &selector, "-y"]);
     assert!(!path.exists(), "the send went out and retired the draft");
     assert!(root.root().join("voice-snapshots").is_file());
 }

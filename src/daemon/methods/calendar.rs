@@ -150,7 +150,7 @@
 //! ## The refusals, and their order
 //!
 //! `ANO-4` first on the iMIP path: a Graph account is refused in the sentence
-//! `mp invite` has always printed, **before** anything about the selector is
+//! the invitation answer has always printed, **before** anything about the selector is
 //! examined, so a GUI can show the RSVP buttons disabled with their reason
 //! without naming a resolvable message. Then the response word, then the
 //! selector's account, then the row, then the invitation on it. Every one of
@@ -1468,7 +1468,7 @@ fn plan_create(
         Ok(BackendChoice::None) => {
             return Err(invalid_params(format!(
                 "{name} has no calendar backend, so it has no server calendar to create the \
-                 event in; an invitation from it goes out by mail (mp send --invite)"
+                 event in; an invitation from it goes out by mail (mp draft send --invite)"
             )))
         }
         Ok(_) => {}

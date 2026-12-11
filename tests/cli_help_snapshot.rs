@@ -13,7 +13,7 @@
 //! The help is captured by running the real binary rather than by rendering the
 //! clap `Command` in-process, because the two are not the same: `--help` maps
 //! to clap's short help for commands with no long help and to the long help for
-//! the ones that have it (`mp dump-keys`), and an in-process `render_long_help`
+//! the ones that have it (`mp util dump-keys`), and an in-process `render_long_help`
 //! would record a layout no user ever sees. `CARGO_BIN_EXE_mp` makes cargo
 //! build the binary for this test, so no extra dependency is involved.
 //! Deterministic: the `wrap_help` clap feature is off, so the width is fixed,
@@ -109,8 +109,8 @@ fn cli_help_surface_snapshot() {
     insta::assert_snapshot!(out);
 }
 
-/// The top-level help sorts its forty-odd commands into topic groups, each
-/// under its own heading, rather than one flat `Commands:` list.
+/// The top-level help sorts its commands into topic groups, each under its
+/// own heading, rather than one flat `Commands:` list.
 #[test]
 fn top_level_help_groups_commands_by_topic() {
     let help = help_for(&[]);
@@ -118,25 +118,20 @@ fn top_level_help_groups_commands_by_topic() {
     assert_eq!(
         headings,
         [
-            "Draft commands:",
             "Mail commands:",
-            "Filing commands:",
             "Calendar commands:",
             "Setup commands:",
             "Maintenance commands:",
         ]
     );
-    // A command sits under its own topic: `archive` after the filing
-    // heading and before the calendar one, `send` among the drafts.
+    // A command sits under its own topic: `draft` after the mail heading
+    // and before the calendar one, `util` among the maintenance commands.
     let at = |needle: &str| {
         help.find(needle)
             .unwrap_or_else(|| panic!("{needle:?} missing"))
     };
-    assert!(
-        at("Filing commands:") < at("\n  archive ")
-            && at("\n  archive ") < at("Calendar commands:")
-    );
-    assert!(at("Draft commands:") < at("\n  send ") && at("\n  send ") < at("Mail commands:"));
+    assert!(at("Mail commands:") < at("\n  draft ") && at("\n  draft ") < at("Calendar commands:"));
+    assert!(at("Maintenance commands:") < at("\n  util "));
 }
 
 /// clap prints an argument's `default_value` itself, so prose repeating it

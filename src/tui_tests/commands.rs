@@ -246,8 +246,8 @@ fn only_a_mutation_that_touches_an_invite_asks_for_an_agenda_rebuild() {
     assert!(!any_invite(&app, &[MessageRef::new(404)]));
 }
 
-/// Approve and mark-draft flip the file `mp mark-approved` /
-/// `mp mark-draft` flip, name the draft by its selector, and leave the file
+/// Approve and mark-draft flip the file `mp draft approve` /
+/// `mp draft unapprove` flip, name the draft by its selector, and leave the file
 /// holding the new status.
 ///
 /// "Already approved" is read off the row the user is looking at rather
@@ -289,7 +289,7 @@ fn approve_and_mark_draft_flip_the_indexed_status() {
 }
 
 /// An illegal transition fails with the daemon's own error text, which is
-/// the sentence `mp mark-draft` prints: a sent email has left the draft
+/// the sentence `mp draft unapprove` prints: a sent email has left the draft
 /// pipeline and is not rewritten back into it.
 #[test]
 fn marking_a_sent_draft_back_to_draft_fails_like_the_cli() {

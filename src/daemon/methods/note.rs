@@ -14,7 +14,7 @@
 //! ```
 //!
 //! The file, its order and the batch prompt are [`crate::daemon::notes`].
-//! A selector is read in the grammar `mp show` takes, its account from its
+//! A selector is read in the grammar `mp mail show` takes, its account from its
 //! own `mp://<account>/` segment or else from `account`, and a selector whose
 //! mailbox is `drafts` names a draft. `note.set` resolves it against the
 //! store, or the drafts directory for a draft, so a note is only ever set on

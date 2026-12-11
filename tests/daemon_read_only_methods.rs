@@ -60,22 +60,22 @@
 //!   (angle brackets included), `from` and `subject` as stored with an absent
 //!   header travelling as `""` (the shape says `str`, not `str|null`),
 //!   `has_attachments`, and `date_sort` from the same
-//!   `mailypoppins::parse::resolve_date` the TUI and `mp dump-mailbox` use.
+//!   `mailypoppins::parse::resolve_date` the TUI and `mp util dump-mailbox` use.
 //! - **Order is the store's order**, `date_sort DESC, id DESC`, which is both
 //!   the "newest first" the plan asks for and the order
 //!   `tests/cli_read_surface_integration.rs` already pins for
-//!   `mp list-messages`. The tie-break on `id` is why the assertion compares
+//!   `mp mail list`. The tie-break on `id` is why the assertion compares
 //!   against `list_mailbox` instead of only checking that `date_sort` never
 //!   increases.
 //! - **`flags` carries exactly three bits.** The store's fourth axis,
 //!   `\Flagged`, is not in the protocol shape, so a flagged message must not
 //!   grow a fourth key; one fixture message sets all four flags to catch that.
 //! - **`total` ignores `limit`**: it is how many messages the mailbox holds,
-//!   the "In the store: N" of `mp list-messages`. `limit: null` and an omitted
+//!   the "In the store: N" of `mp mail list`. `limit: null` and an omitted
 //!   `limit` both mean "all"; `limit: 0` means none, because `null` is how
 //!   "all" is spelled and a number may not mean the opposite of itself.
 //! - **An empty mailbox of a ready account is not an error**, matching
-//!   `mp list-messages` on the same store.
+//!   `mp mail list` on the same store.
 //! - **`--daemon` does not fall back.** With no daemon listening, `mp account
 //!   list --daemon` exits `4` (the "daemon unavailable" code of section 3.0)
 //!   rather than quietly running the in-process path. Without that, "the
@@ -103,10 +103,9 @@
 //! different half of it, and a shared module would have to be built into every
 //! explicit `[[test]]` target.
 //! The readiness wait is the exception: every daemon suite needs all of it,
-//! so it is the one small file `tests/support/readiness.rs`, included by path.
-
-#[path = "support/readiness.rs"]
-mod readiness;
+//! so it comes from `tests/support/readiness.rs`, beside the renamed-command
+//! table of `tests/support/parity.rs` that the frozen help capture is read
+//! through.
 
 use std::fs;
 use std::future::Future;
@@ -116,6 +115,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
+
+mod support;
+use support::parity::todays_command;
+use support::readiness;
 
 use mailypoppins::engine_lock::EngineLock;
 use mailypoppins::ingest::{ingest_message, IngestInput};
@@ -864,7 +867,7 @@ async fn message_list_reports_the_store_rows_newest_first() {
     );
 
     // Field for field against the store, in the store's order
-    // (`date_sort DESC, id DESC`), which is what `mp list-messages` prints.
+    // (`date_sort DESC, id DESC`), which is what `mp mail list` prints.
     for (index, (message, row)) in listed.iter().zip(rows.iter()).enumerate() {
         assert_keys(
             message,
@@ -1004,7 +1007,7 @@ async fn message_list_honours_limit_and_null_means_all() {
     );
 
     // A mailbox of a ready account that holds nothing is an empty listing, not
-    // an error, exactly as `mp list-messages -A beta --mailbox sent` is.
+    // an error, exactly as `mp mail list -A beta --mailbox sent` is.
     let empty = call(
         &mut conn,
         "message.list",
@@ -1096,7 +1099,7 @@ async fn a_configured_account_without_a_store_is_account_not_ready() {
 // ---------------------------------------------------------------------------
 
 /// `mp account list --daemon` prints exactly what `mp account list` prints on
-/// the same fixture store, and `mp list-messages`, which reaches the daemon
+/// the same fixture store, and `mp mail list`, which reaches the daemon
 /// without a flag, lists the fixture and honours `-A`.
 #[tokio::test]
 async fn the_routed_cli_prints_what_the_direct_cli_prints() {
@@ -1118,8 +1121,8 @@ async fn the_routed_cli_prints_what_the_direct_cli_prints() {
         );
     }
 
-    // `mp list-messages --mailbox inbox`, on the default account.
-    let inbox = sandbox.run_ok(&["list-messages", "--mailbox", "inbox"]);
+    // `mp mail list --mailbox inbox`, on the default account.
+    let inbox = sandbox.run_ok(&["mail", "list", "--mailbox", "inbox"]);
     assert!(
         inbox.contains("Bericht") && inbox.contains("Kickoff"),
         "the listing is the fixture's inbox: {inbox}"
@@ -1127,7 +1130,7 @@ async fn the_routed_cli_prints_what_the_direct_cli_prints() {
 
     // And `-A` selects the account on the routed path, so a router that
     // ignored it and always answered for the default account is caught.
-    let beta = sandbox.run_ok(&["list-messages", "-A", "beta", "--mailbox", "inbox"]);
+    let beta = sandbox.run_ok(&["mail", "list", "-A", "beta", "--mailbox", "inbox"]);
     assert!(
         beta.contains("Only-In-Beta"),
         "the beta listing is beta's: {beta}"
@@ -1148,7 +1151,7 @@ async fn the_daemon_flag_does_not_fall_back_to_the_direct_path() {
 
     for args in [
         vec!["account", "list", "--daemon"],
-        vec!["list-messages", "--mailbox", "inbox"],
+        vec!["mail", "list", "--mailbox", "inbox"],
     ] {
         let out = sandbox.run(&args);
         assert_eq!(
@@ -1203,8 +1206,22 @@ fn the_help_surface_still_offers_every_pre_daemon_command() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/baselines/pre-daemon/cli-help.txt");
     let baseline = fs::read_to_string(&baseline_path)
         .unwrap_or_else(|e| panic!("read {}: {e}", baseline_path.display()));
-    let theirs = screens(&baseline);
-    // `mp fetch` was retired on 2026-10-22, a duplicate of `mp search
+    // 0.14 nested the flat commands under nouns (PERSO-436): a screen the
+    // capture recorded under an old name is held to its new one.
+    let theirs: std::collections::BTreeSet<String> = screens(&baseline)
+        .into_iter()
+        .map(|screen| {
+            let Some(path) = screen
+                .strip_prefix("$ mp ")
+                .and_then(|rest| rest.strip_suffix(" --help"))
+            else {
+                return screen;
+            };
+            let old: Vec<&str> = path.split(' ').collect();
+            format!("$ mp {} --help", todays_command(&old).join(" "))
+        })
+        .collect();
+    // `mp fetch` was retired on 2026-10-22, a duplicate of `mp mail search
     // --mailbox`; every other command the capture records is still offered.
     let retired: Vec<String> = theirs
         .iter()
@@ -1314,7 +1331,7 @@ fn subcommand_names(help: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 /// A daemon that serves `message.list` takes no engine lock, and neither does a
-/// routed `mp list-messages`: `<account_dir>/store.lock` stays free for
+/// routed `mp mail list`: `<account_dir>/store.lock` stays free for
 /// whoever wants to be the account's engine.
 ///
 /// This is the Phase 2 invariant that keeps the daemon out of the way of a
@@ -1376,7 +1393,7 @@ async fn serving_reads_holds_no_engine_lock() {
         "the daemon serves reads while another process is the engine, got {again}"
     );
 
-    let routed = sandbox.run_ok(&["list-messages", "--mailbox", "inbox"]);
+    let routed = sandbox.run_ok(&["mail", "list", "--mailbox", "inbox"]);
     assert!(
         routed.contains("Bericht"),
         "a routed listing works while another process holds the engine lock: {routed}"

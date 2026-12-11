@@ -251,7 +251,7 @@ const CONTACT_SEARCH_LIMIT: usize = 20;
 
 /// The daemon's `GRAPH_REFUSAL` for `send.invite` (`ANO-4`), word for word.
 pub const GRAPH_INVITE_REFUSAL: &str =
-    "`mp send --invite` is not supported for Graph accounts yet \
+    "`mp draft send --invite` is not supported for Graph accounts yet \
      (Graph calendar send is tracked by #0036, blocked on #0035). Use an SMTP-configured account.";
 
 /// The daemon's `GRAPH_RSVP_REFUSAL` (`ANO-4`), word for word.
@@ -5200,7 +5200,7 @@ impl Fixture {
                 drop(s);
                 let account = answer["account"].as_str().unwrap_or_default().to_string();
                 // `settle: false` asks for the debounced drain; any other
-                // value is `mp archive`'s blocking contract, drained before
+                // value is `mp mail archive`'s blocking contract, drained before
                 // the answer.
                 if params["settle"] == false {
                     self.request_drain(&account);
@@ -5223,7 +5223,7 @@ impl Fixture {
                         -32602,
                         &format!(
                             "{selector} is approved, a queued send; deleting it drops that send. \
-                             Re-run with --force, or demote it first with `mp mark-draft`."
+                             Re-run with --force, or demote it first with `mp draft unapprove`."
                         ),
                     ));
                 }

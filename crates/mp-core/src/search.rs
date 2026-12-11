@@ -389,7 +389,7 @@ pub fn parse(input: &str) -> Result<Query, ParseError> {
     Ok(query)
 }
 
-/// The `mp search` flags that build the same AST as the positional grammar.
+/// The `mp mail search` flags that build the same AST as the positional grammar.
 /// Each set field appends an AND-ed clause, so
 /// `--from x --has-attachment "invoice OR receipt"` is the identical [`Query`]
 /// as `from:x (invoice OR receipt) has:attachment`.
@@ -757,7 +757,7 @@ pub struct ImapRender {
 
 impl ImapRender {
     /// The terms this render leaves to the local store, in the grammar's own
-    /// spelling: what `mp search` names in its warning, its result header and
+    /// spelling: what `mp mail search` names in its warning, its result header and
     /// its `--json` `local_terms`, so a reader knows un-synced mail is not
     /// covered. Empty when the server answers every term.
     pub fn local_terms(&self) -> Vec<String> {

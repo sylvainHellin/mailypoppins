@@ -27,7 +27,7 @@
 //! half-written bundle directory is worse than none. What each one answers is
 //! assembled by [`crate::daemon::diagnostics`]; this module is the routing.
 //!
-//! `mp store gc` is served here rather than under a `store.*` family because
+//! `mp util gc` is served here rather than under a `store.*` family because
 //! plan section 3.0 declares no such family and `docs/parity-matrix.md` SYN-08
 //! already writes this name down. The sweep is diagnostics-and-maintenance by
 //! its own classification: it reports what a cache holds and evicts from it,
@@ -289,7 +289,7 @@ async fn bundle(diagnostics: Arc<Diagnostics>, plan: BundlePlan, handle: Operati
 /// Validate one call: the account, its store, and the policy the sweep acts on.
 ///
 /// An unresolvable retention policy is `-32602` naming what is wrong with it,
-/// which is what `mp store gc` has always reported it as.
+/// which is what `mp util gc` has always reported it as.
 fn plan(params: &Value, snapshot: &super::super::config::Snapshot) -> Result<Pass, RpcError> {
     only_params(
         "diagnostic.store_gc",

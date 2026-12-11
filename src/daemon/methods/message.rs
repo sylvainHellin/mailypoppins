@@ -8,9 +8,9 @@
 //! are built by one function, [`html_rendition`], so their bytes are the same.
 //!
 //! `message.get`: one message, addressed by `id` (`"<mailbox>/<uid>"`) or by the
-//! selector grammar `mp show` takes from a user, which the daemon resolves
+//! selector grammar `mp mail show` takes from a user, which the daemon resolves
 //! because resolving one needs the store the client no longer has. The result is
-//! the record `mp show --json` prints ([`crate::read_cmd::ShownMessage`]), so the
+//! the record `mp mail show --json` prints ([`crate::read_cmd::ShownMessage`]), so the
 //! client renders either answer from the payload alone.
 //!
 //! `message.attachments`: the parts of one message in reading order, each with
@@ -18,23 +18,23 @@
 //! `message.get` is, a server-search hit included.
 //!
 //! `message.search`: the ranked hits of the local index, with the params of
-//! `mp search --local`'s flags. `body_query` is the wire name of `--body`,
+//! `mp mail search --local`'s flags. `body_query` is the wire name of `--body`,
 //! because `body` is already the "send me the bodies" switch (`--full`).
 //!
 //! `message.list`: one mailbox of one account, newest first, or - under
 //! `projection: "envelope"` - the whole account as the envelope records
-//! `mp dump-mailbox --json` prints.
+//! `mp util dump-mailbox --json` prints.
 //!
 //! The rows are [`crate::store::read::list_mailbox`]'s, so the daemon answers
 //! from the same query, in the same order (`date_sort DESC, id DESC`), as
-//! `mp list-messages` and the TUI list. `date_sort` is
+//! `mp mail list` and the TUI list. `date_sort` is
 //! [`crate::parse::resolve_date`]'s sort key, so all three stacks derive a
 //! date the same way rather than each parsing the header again, and
 //! `date_display` is the `Date:` header as the store holds it, which is the
 //! column a listing prints.
 //!
 //! `total` is how many messages the mailbox holds and ignores `limit`, which is
-//! the "In the store: N" of `mp list-messages`. `limit: null` and an absent
+//! the "In the store: N" of `mp mail list`. `limit: null` and an absent
 //! `limit` both mean "all"; `0` means none, since `null` already spells "all"
 //! and a number may not mean the opposite of itself.
 
@@ -1229,7 +1229,7 @@ impl ChunkEncoder {
     }
 }
 
-/// The `envelope` projection: `mp dump-mailbox --json` for one account.
+/// The `envelope` projection: `mp util dump-mailbox --json` for one account.
 ///
 /// Per account and across every selected mailbox in one answer, because the
 /// dump's sort key is `(account, mailbox, date_sort, message_id, subject, uid)`
@@ -1250,11 +1250,11 @@ fn envelopes(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErr
     Ok(json!({"account": name, "records": records}))
 }
 
-/// The `result` of `message.get`: the record `mp show --json` prints.
+/// The `result` of `message.get`: the record `mp mail show --json` prints.
 ///
 /// `body` defaults to `true` and its absence is not its nullity: with
 /// `body: false` the key is gone, and with the default it is present and `null`
-/// when the row has no text body. `mp show` prints its "no text body" line
+/// when the row has no text body. `mp mail show` prints its "no text body" line
 /// for exactly that `null`.
 ///
 /// A row whose body blob the retention sweep evicted gets its body back here
@@ -1415,8 +1415,8 @@ fn body_limit_param(params: &Value) -> Result<Option<usize>, RpcError> {
 /// received mail, naming the commands that read a draft (PERSO-316).
 ///
 /// The sentence is [`drafts_selector`]'s; the way forward is added here alone,
-/// because `message.get` is the read of one message, which `mp show` and
-/// `mp export` both go through, and reading the draft is the right advice for
+/// because `message.get` is the read of one message, which `mp mail show` and
+/// `mp mail export` both go through, and reading the draft is the right advice for
 /// a command that reads a message and not for a move, a flag or a reply.
 /// `Ok` for anything that is not a drafts selector, which [`address`] then
 /// resolves or refuses in its own words.
@@ -1424,8 +1424,8 @@ fn refuse_a_draft(params: &Value, account: &str) -> Result<(), RpcError> {
     match drafts_selector(params, account) {
         None => Ok(()),
         Some((refused, draft)) => Err(invalid_params(format!(
-            "{refused}. To read the draft, run `mp {draft}`, or `mp path {draft}` for its file; \
-             `mp list` lists the drafts"
+            "{refused}. To read the draft, run `mp {draft}`, or `mp draft path {draft}` for its file; \
+             `mp draft list` lists the drafts"
         ))),
     }
 }
@@ -1557,10 +1557,10 @@ pub(super) fn address(
                 })
         }
         (false, true) => {
-            // The grammar `mp show` takes from a user, resolved the way
+            // The grammar `mp mail show` takes from a user, resolved the way
             // `resolve_received_arg` resolves it, with `mailbox` narrowing it
-            // exactly as `mp show --mailbox` does. The refusals are that
-            // resolution's own sentences, so a routed `mp show` reports what the
+            // exactly as `mp mail show --mailbox` does. The refusals are that
+            // resolution's own sentences, so a routed `mp mail show` reports what the
             // pre-daemon one reported.
             let selector = string_param(params, "selector")?;
             let mailbox = params.get("mailbox").and_then(Value::as_str);
@@ -1760,7 +1760,7 @@ fn join_drafts(
 }
 
 /// The field filters `message.search` and `message.search_server` take beside
-/// `query`, which are `mp search`'s flags under their wire names.
+/// `query`, which are `mp mail search`'s flags under their wire names.
 ///
 /// `body_query` is the wire name of `--body`: `body` is already the "send me
 /// the bodies" switch, and one key may not mean two things.
@@ -1804,7 +1804,7 @@ pub(super) const SEARCH_FLAG_PARAMS: [&str; 9] = [
 /// The `result` of `message.search`: the hits of the local index, in the
 /// `order` asked for, newest first when it names none (PERSO-273).
 ///
-/// The params mirror `mp search --local`'s flags and the query is built with
+/// The params mirror `mp mail search --local`'s flags and the query is built with
 /// [`crate::search::from_cli`], so one parser serves every backend and the
 /// client sends what the user typed. A query the search layer cannot use is
 /// `-32602`, not `-32603`: the parameter is wrong, not the store.
@@ -1815,7 +1815,7 @@ pub fn search(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcEr
     let ast = crate::search::from_cli(&query, &search_flags(params)?).map_err(invalid_params)?;
 
     // `--mailbox` first, then the query's own `in:` directive, which is the
-    // precedence `mp search` applies.
+    // precedence `mp mail search` applies.
     let wanted = opt_string_param(params, "mailbox")?.or_else(|| ast.in_mailbox.clone());
     let mailbox = match wanted {
         Some(wanted) => Some(resolve_mailbox(account, &wanted)?),
@@ -1847,7 +1847,7 @@ pub fn search(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcEr
             wire["mailbox"] = json!(hit.row.mailbox);
             if wants_body {
                 // The body as every surface reads it (PERSO-291): the
-                // search overlay's preview and `mp search --local --full`.
+                // search overlay's preview and `mp mail search --local --full`.
                 wire["body"] = json!(read::load_body(&store, &blobs, hit.row.id)
                     .map(|body| mp_core::body::for_reading(&body)));
             }
@@ -2000,7 +2000,7 @@ pub fn invite(params: &Value, accounts: &[AccountConfig], folded: bool) -> Resul
 // The mutations
 // ---------------------------------------------------------------------------
 
-/// The mailbox an archive moves a message into, the role id `mp archive` has
+/// The mailbox an archive moves a message into, the role id `mp mail archive` has
 /// always moved to. Named here rather than imported from the binary, because
 /// the daemon is the process that performs the move from P4-U8 on.
 const ARCHIVE_MAILBOX: &str = "archive";
@@ -2176,7 +2176,7 @@ impl Kind {
 /// # `settle`
 ///
 /// That third step is what `settle: false` skips (P5-U6). It defaults to
-/// `true`, which is `mp archive`'s blocking UX unchanged, and a client that
+/// `true`, which is `mp mail archive`'s blocking UX unchanged, and a client that
 /// sends `false` gets the interactive contract instead: the row change and the
 /// owed server op commit in one transaction (#0039), and the method asks the
 /// account's runtime for a drain, which runs once the account's mutations have
@@ -2836,11 +2836,11 @@ pub(super) fn materialise(
 
 /// The store's own Markdown view of one message, and the blob it read.
 ///
-/// [`read::render_markdown`] verbatim, which is the rendition `mp show` and
+/// [`read::render_markdown`] verbatim, which is the rendition `mp mail show` and
 /// the pre-daemon `$EDITOR` view were both built from: YAML frontmatter folded
 /// out of the `messages` row, then the stored plain text. It cannot fail - a
 /// message with no readable body renders with an empty one, exactly as
-/// `mp show` prints its "no text body" line for the same row - so a
+/// `mp mail show` prints its "no text body" line for the same row - so a
 /// bodyless message is a rendition and not a refusal.
 ///
 /// The pinned blob is the row's own `body_blob`, so a retention sweep running
@@ -3339,7 +3339,7 @@ pub(super) fn limit_param(params: &Value) -> Result<Option<usize>, RpcError> {
 
 /// The mailbox id behind what the caller asked for.
 ///
-/// Role, slug or sidebar label, exactly as `mp list-messages --mailbox` accepts
+/// Role, slug or sidebar label, exactly as `mp mail list --mailbox` accepts
 /// them, and the answer echoes the resolved id rather than the spelling. An
 /// unknown one is `-32602` naming the mailboxes this account has, because the
 /// caller asked for something that does not exist rather than for something the
@@ -4659,10 +4659,10 @@ mod tests {
             panic!("settle: false resolved a server")
         }
 
-        /// `mp archive`: the op is committed `settling`, run by the caller
+        /// `mp mail archive`: the op is committed `settling`, run by the caller
         /// once, and retired, and the row lands in the archive. Committed
         /// for the drain instead, the settle would refuse it as the drain's
-        /// and every `mp move`, `mp archive` and `mp delete` would fail
+        /// and every `mp mail move`, `mp mail archive` and `mp mail delete` would fail
         /// with the op left queued (PERSO-242).
         #[tokio::test]
         async fn a_settled_mutation_runs_its_op_as_the_caller_and_lands() {
@@ -4703,7 +4703,7 @@ mod tests {
             assert_eq!(daemon.ops(), [("move".to_string(), "queued".to_string())]);
         }
 
-        /// A star the TUI queues while `mp archive` is on the server is held
+        /// A star the TUI queues while `mp mail archive` is on the server is held
         /// back behind the archive (PERSO-236). The settle asks for the drain
         /// once the archive is done, so the star runs after the debounce and
         /// not at the next periodic tick (PERSO-242).
@@ -5193,7 +5193,7 @@ mod tests {
         }
 
         /// PERSO-241 through the daemon: the TUI stars a message
-        /// (`settle: false`) and an agent's `mp archive` follows inside the
+        /// (`settle: false`) and an agent's `mp mail archive` follows inside the
         /// drainer's debounce. The archive asks for the drain, waits for it,
         /// and reaches the server after the star, each op once.
         #[tokio::test]
@@ -5415,7 +5415,7 @@ mod tests {
         }
 
         /// PERSO-296: a star the TUI queued is held behind a refused login,
-        /// with no attempt spent, and `mp archive` follows on the message.
+        /// with no attempt spent, and `mp mail archive` follows on the message.
         /// No drain can run the star until the password is set, so the
         /// archive fails at once, naming the refused login and its fix, and
         /// leaves the star queued. It used to wait out its whole patience for

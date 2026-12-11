@@ -560,7 +560,7 @@ mod tests {
         assert_eq!(mailbox.ids_in("Inbox"), ["first"]);
     }
 
-    /// A caller's settle (`mp delete`, `mp move`) over the in-memory mailbox:
+    /// A caller's settle (`mp mail delete`, `mp mail move`) over the in-memory mailbox:
     /// the op the queue builds off the store row, run by
     /// [`crate::pending_ops::run_and_settle`] against the real resolution, and
     /// what the settle does with its answer (PERSO-245).

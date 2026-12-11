@@ -5,7 +5,7 @@
  * answered as the canonical selector, the canonical path and the current
  * status.
  *
- * The status is here because `mp mark-approved` needs the *previous* one to
+ * The status is here because `mp draft approve` needs the *previous* one to
  * decide between `✓ approved …` and `ℹ … is already approved`, and the
  * approval's own four keys are frozen.
  */

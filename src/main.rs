@@ -43,8 +43,8 @@ struct Cli {
 }
 
 /// The signature a draft writer splices into the new draft: `-s/--signature`
-/// and `--no-signature`, on the four commands that write one (`mp new`,
-/// `mp reply`, `mp forward`, and `mp send --invite`, whose invitation has no
+/// and `--no-signature`, on the four commands that write one (`mp draft new`,
+/// `mp draft reply`, `mp draft forward`, and `mp draft send --invite`, whose invitation has no
 /// draft body to carry it).
 #[derive(clap::Args, Clone, Debug, Default)]
 struct SignatureFlags {
@@ -99,7 +99,7 @@ struct NoAccount {
     account: Option<String>,
 }
 
-/// The long help for `mp search`: one grammar, every backend, with examples.
+/// The long help for `mp mail search`: one grammar, every backend, with examples.
 const SEARCH_LONG_ABOUT: &str = "\
 Search emails with one grammar that every backend speaks.
 
@@ -116,10 +116,10 @@ Operators:
   (a OR b)          a parenthesised OR group, AND-ed with the rest
 
 Examples:
-  mp search 'from:boss@corp.com (invoice OR receipt) has:attachment'
-  mp search --from boss@corp.com --has-attachment 'invoice OR receipt'
-  mp search 'subject:\"quarterly report\" after:2026-01-01 before:2026-07-01'
-  mp search --local 'from:ada ledger'
+  mp mail search 'from:boss@corp.com (invoice OR receipt) has:attachment'
+  mp mail search --from boss@corp.com --has-attachment 'invoice OR receipt'
+  mp mail search 'subject:\"quarterly report\" after:2026-01-01 before:2026-07-01'
+  mp mail search --local 'from:ada ledger'
 
 Backend honesty: on Gmail and Exchange every term runs server-side. On plain
 IMAP has:attachment has no server key, so it is answered from the local store
@@ -144,6 +144,309 @@ search lists them newest first.";
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Write, check, approve and send drafts
+    Draft {
+        #[command(subcommand)]
+        action: DraftAction,
+    },
+    /// Inspect and unblock the durable send queue
+    Outbox {
+        #[command(subcommand)]
+        action: OutboxAction,
+    },
+    /// Read, search, export, file and delete received mail
+    Mail {
+        #[command(subcommand)]
+        action: MailAction,
+    },
+    /// Open or save a received email's attachments
+    Attachment {
+        #[command(subcommand)]
+        action: AttachmentAction,
+    },
+    /// Leave notes on mail for a coding agent, and send them to it as one prompt
+    #[command(after_help = "\
+A note is a short instruction on a received email or a draft, or on nothing
+for a new email. The daemon keeps every note, and its batch prompt tells an
+agent to read each mail with mp, carry the note out, and close it with
+`mp notes done`; the agent never sends or approves anything. A preset is a
+letter from `mp notes presets` ([notes] presets in config.toml), and a note
+has a preset, a text, or both. Setting a note on a mail that has one replaces
+it and opens it again. A note whose mail is gone stays, marked orphaned, until
+it is cleared.
+
+Examples:
+  mp notes add mp://tum/inbox/abc@tum.de --preset r --text \"Yes, Thursday works\"
+  mp notes add inbox/abc@tum.de inbox/def@tum.de --preset s
+  mp -A tum notes new --text \"Ask Ada whether the review moves to Friday\"
+  mp notes export --handoff > /tmp/notes.md
+  mp notes send
+  mp notes done mp://tum/inbox/abc@tum.de --result \"Drafted the reply\"
+  mp notes clear --done")]
+    Notes {
+        #[command(subcommand)]
+        action: NotesAction,
+    },
+    /// The account's folders on the server
+    Mailbox {
+        #[command(subcommand)]
+        action: MailboxAction,
+    },
+    /// Sync mailboxes from the server into the local store
+    Sync {
+        /// Max messages per mailbox, newest first
+        #[arg(
+            short = 'n',
+            long,
+            default_value_t = mailypoppins::daemon::runtime::account::QUICK_TICK_LIMIT,
+            conflicts_with = "full"
+        )]
+        limit: usize,
+        /// Sync every message of each mailbox instead of the newest --limit
+        /// (the full sync of the TUI and the desktop app)
+        #[arg(long)]
+        full: bool,
+        /// Mailboxes to sync, by role, label or server name; any folder the
+        /// server lists is accepted (default: every folder the account syncs)
+        #[arg(long)]
+        mailbox: Option<Vec<String>>,
+        /// Show what would be ingested without writing anything
+        #[arg(long)]
+        dry_run: bool,
+        /// Sync every configured account (failures are named at the end;
+        /// exit code 1 if any account failed)
+        //
+        // Conflicts with `-A/--account`: the two answer the same question, and
+        // silently ignoring the selector is how a cron line ends up syncing
+        // accounts it never named. A second doc-comment paragraph would turn
+        // this into clap's long help and reformat the whole subcommand's
+        // `--help`, so the rationale stays a plain comment.
+        #[arg(long, conflicts_with = "account")]
+        all_accounts: bool,
+    },
+    /// Watch a mailbox for changes using IMAP IDLE
+    Watch {
+        /// Mailbox to watch
+        #[arg(long, default_value = "INBOX")]
+        mailbox: String,
+        /// Timeout in seconds (exits with code 2 on timeout)
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// Block senders: move their mail from every Inbox to Junk, now and as it arrives
+    Block {
+        #[command(subcommand)]
+        action: BlockAction,
+    },
+    /// The calendar: list, view, show and hide calendars, free/busy, reminders, rebuild
+    Calendar {
+        #[command(subcommand)]
+        action: CalendarAction,
+    },
+    /// One calendar event: create, change, cancel, delete, show or answer it
+    #[command(after_help = "\
+Examples:
+  mp event create -A evoqs --summary \"Project review\" --start 2026-11-18T14:00 --duration 1h --to ada@example.com --teams
+  mp event create -A evoqs --summary Away --start 2026-12-24 --end 2026-12-31 --no-reminder
+  mp event show AAMkADev2 -A evoqs
+  mp event respond AAMkADev2 accept --comment \"See you there\" -A evoqs
+  mp event respond imip:42 decline -A perso")]
+    Event {
+        #[command(subcommand)]
+        action: EventAction,
+    },
+    /// Inspect the configured accounts
+    Account {
+        #[command(subcommand)]
+        action: AccountAction,
+        #[command(flatten)]
+        no_account: NoAccount,
+    },
+    /// Manage configuration
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+    /// Manage the signatures drafts carry, and each account's default
+    #[command(after_help = "\
+A signature is one Markdown file the daemon keeps under the configuration
+directory; `mp draft new -s <name>` and the TUI's and the desktop app's compose
+dialogs splice it into a draft. The default is per account: `-A` names the
+account, the first configured one otherwise.
+
+Examples:
+  mp signature list
+  mp signature new work && mp signature edit work
+  mp -A tum signature default work")]
+    Signature {
+        #[command(subcommand)]
+        action: SignatureAction,
+    },
+    /// Contact index operations
+    #[command(after_help = "\
+The index is a cache per account, `contacts-cache.json` in the account's data
+directory, ranked from the From, To, Cc and Bcc headers of the stored mail.
+Every sync and every send folds the mail it saw into it. The first search or
+stats of an account builds it before answering, and rebuilds it first when
+another mp version's extractor built it, so a reinstall never keeps an index
+the current rules would not produce; the CLI, the TUI and the desktop app
+read it the same way. `mp contacts rebuild` rebuilds it on demand.")]
+    Contacts {
+        #[command(subcommand)]
+        action: ContactsAction,
+    },
+    /// Inspect, dry-run and replay the mail hooks of `[[accounts.hooks]]`
+    #[command(after_help = "\
+The daemon runs a hook's command once for every message that arrives after
+the hook was first seen and passes its `match` table. See
+docs/daemon-operations.md for the configuration and the JSON on stdin.
+
+Examples:
+  mp hooks list
+  mp hooks test pi-remote 'mp://assistant/inbox/abc@example.com'
+  mp hooks replay pi-remote 'mp://assistant/inbox/abc@example.com'")]
+    Hooks {
+        #[command(subcommand)]
+        action: HooksAction,
+    },
+    /// Manage the local mailypoppins daemon (run, start, status, stop, restart)
+    Daemon {
+        #[command(subcommand)]
+        action: mailypoppins::daemon::lifecycle::DaemonAction,
+        #[command(flatten)]
+        no_account: NoAccount,
+    },
+    /// Print a shell completion script (eval or save under the shell's completion dir)
+    #[command(after_help = "\
+Examples:
+  mp completions zsh > \"${fpath[1]}/_mp\"
+  eval \"$(mp completions bash)\"")]
+    Completions {
+        /// Shell to generate the script for
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+        #[command(flatten)]
+        no_account: NoAccount,
+    },
+    /// Store garbage collection, the file-era cutover, and the mailbox and key dumps
+    Util {
+        #[command(subcommand)]
+        action: UtilAction,
+    },
+}
+
+/// `mp draft <action>`: the drafts on disk, from creation to sending, and the
+/// drafts-mirror conflict a sync left (PERSO-395).
+#[derive(Subcommand)]
+enum DraftAction {
+    /// Create a new email draft from template and print its selector
+    New {
+        /// Name for the new draft file
+        name: String,
+        /// A recipient (repeatable)
+        #[arg(long = "to", value_name = "ADDR")]
+        to: Vec<String>,
+        /// A Cc recipient (repeatable)
+        #[arg(long = "cc", value_name = "ADDR")]
+        cc: Vec<String>,
+        /// The subject
+        #[arg(long, value_name = "TEXT")]
+        subject: Option<String>,
+        #[command(flatten)]
+        body: BodyFileFlag,
+        #[command(flatten)]
+        signature: SignatureFlags,
+    },
+    /// Create a reply draft from a received email
+    Reply {
+        /// Received selector: mp://<account>/<mailbox>/<message-id>,
+        /// <mailbox>/<message-id> or <message-id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+        /// Reply to all recipients
+        #[arg(long)]
+        all: bool,
+        /// Mailbox to resolve the selector in
+        #[arg(long)]
+        mailbox: Option<String>,
+        #[command(flatten)]
+        body: BodyFileFlag,
+        #[command(flatten)]
+        signature: SignatureFlags,
+    },
+    /// Forward an email to new recipients
+    Forward {
+        /// Received selector: mp://<account>/<mailbox>/<message-id>,
+        /// <mailbox>/<message-id> or <message-id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+        /// Mailbox to resolve the selector in
+        #[arg(long)]
+        mailbox: Option<String>,
+        /// Attach the original as an .eml (message/rfc822) instead of its attachments
+        #[arg(long)]
+        as_attachment: bool,
+        #[command(flatten)]
+        body: BodyFileFlag,
+        #[command(flatten)]
+        signature: SignatureFlags,
+    },
+    /// Open a draft in your editor
+    #[command(
+        after_help = "The editor is the first of $VISUAL and $EDITOR naming a terminal editor, else the first one set."
+    )]
+    Edit {
+        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+    },
+    /// List the account's drafts from the drafts index
+    List {
+        /// Only list drafts with this status
+        #[arg(long, value_name = "STATUS")]
+        status: Option<DraftStatusFilter>,
+        /// Print the listing as JSON on stdout (warnings stay on stderr)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the filesystem path of a draft
+    //
+    // The only selector-to-path edge, the handle external editors and agents use.
+    Path {
+        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+    },
+    /// Validate a draft's frontmatter (default: every draft of the account)
+    Validate {
+        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
+        #[arg(value_name = "SELECTOR")]
+        selector: Option<String>,
+    },
+    /// Delete local drafts, or with --sent every sent draft of the account
+    Delete {
+        /// Draft selectors, one or more: mp://<account>/drafts/<id>, drafts/<id> or <id>; omit with --sent
+        #[arg(value_name = "SELECTOR", required_unless_present = "sent")]
+        selectors: Vec<String>,
+        /// Delete an approved draft (a queued send) anyway
+        #[arg(long)]
+        force: bool,
+        /// Clear every sent draft of the account (takes no selector)
+        #[arg(long, conflicts_with_all = ["selectors", "force"])]
+        sent: bool,
+    },
+    /// Mark a draft as approved
+    Approve {
+        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+    },
+    /// Demote an approved draft back to `draft` status (reverse of `mp draft approve`)
+    Unapprove {
+        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+    },
     /// Send a single approved email, or (with --invite) a calendar invitation
     Send {
         /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
@@ -218,322 +521,23 @@ enum Commands {
         #[arg(short = 'y', long)]
         yes: bool,
     },
-    /// List the account's drafts from the drafts index
-    List {
-        /// Only list drafts with this status
-        #[arg(long, value_name = "STATUS")]
-        status: Option<DraftStatusFilter>,
-        /// Print the listing as JSON on stdout (warnings stay on stderr)
-        #[arg(long)]
-        json: bool,
-    },
-    /// Validate a draft's frontmatter (default: every draft of the account)
-    Validate {
-        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
-        #[arg(value_name = "SELECTOR")]
-        selector: Option<String>,
-    },
-    /// Mark a draft as approved
-    MarkApproved {
-        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
+    /// Keep one text of a drafts-mirror conflict and retire the other
+    Resolve {
+        /// The conflict copy, or its draft when it has exactly one: mp://<account>/drafts/<id>, drafts/<id> or <id>
         #[arg(value_name = "SELECTOR")]
         selector: String,
+        /// The text that stays: local (the conflict copy) or server (the draft)
+        #[arg(long, value_enum)]
+        keep: KeepSide,
     },
-    /// Demote an approved draft back to `draft` status (reverse of `mark-approved`)
-    MarkDraft {
-        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-    },
-    /// Settle a draft the drafts mirror found edited on both sides
-    Draft {
-        #[command(subcommand)]
-        action: DraftAction,
-    },
-    /// Create a new email draft from template and print its selector
-    New {
-        /// Name for the new draft file
-        name: String,
-        /// A recipient (repeatable)
-        #[arg(long = "to", value_name = "ADDR")]
-        to: Vec<String>,
-        /// A Cc recipient (repeatable)
-        #[arg(long = "cc", value_name = "ADDR")]
-        cc: Vec<String>,
-        /// The subject
-        #[arg(long, value_name = "TEXT")]
-        subject: Option<String>,
-        #[command(flatten)]
-        body: BodyFileFlag,
-        #[command(flatten)]
-        signature: SignatureFlags,
-    },
-    /// Print the filesystem path of a draft
-    //
-    // The only selector-to-path edge, the handle external editors and agents use.
-    Path {
-        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-    },
-    /// Open a draft in your editor
-    #[command(
-        after_help = "The editor is the first of $VISUAL and $EDITOR naming a terminal editor, else the first one set."
-    )]
-    Edit {
-        /// Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-    },
-    /// Create a reply draft from a received email
-    Reply {
-        /// Received selector: mp://<account>/<mailbox>/<message-id>,
-        /// <mailbox>/<message-id> or <message-id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-        /// Reply to all recipients
-        #[arg(long)]
-        all: bool,
-        /// Mailbox to resolve the selector in
-        #[arg(long)]
-        mailbox: Option<String>,
-        #[command(flatten)]
-        body: BodyFileFlag,
-        #[command(flatten)]
-        signature: SignatureFlags,
-    },
-    /// Forward an email to new recipients
-    Forward {
-        /// Received selector: mp://<account>/<mailbox>/<message-id>,
-        /// <mailbox>/<message-id> or <message-id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-        /// Mailbox to resolve the selector in
-        #[arg(long)]
-        mailbox: Option<String>,
-        /// Attach the original as an .eml (message/rfc822) instead of its attachments
-        #[arg(long)]
-        as_attachment: bool,
-        #[command(flatten)]
-        body: BodyFileFlag,
-        #[command(flatten)]
-        signature: SignatureFlags,
-    },
-    /// Answer a received calendar invitation
-    #[command(
-        after_help = "The answer goes through the server when the account's server calendar holds the event, else by iMIP reply."
-    )]
-    Invite {
-        #[command(subcommand)]
-        action: InviteAction,
-    },
-    /// List every folder on the server with its sync policy and role
-    ///
-    /// The policy is how the daemon keeps the folder: sync, status-only or
-    /// ignore; an ignored folder says why.
-    ListMailboxes {
-        /// Print the listing as JSON on stdout
-        #[arg(long)]
-        json: bool,
-    },
+}
 
-    /// Sync mailboxes from the server into the local store
-    Sync {
-        /// Max messages per mailbox, newest first
-        #[arg(
-            short = 'n',
-            long,
-            default_value_t = mailypoppins::daemon::runtime::account::QUICK_TICK_LIMIT,
-            conflicts_with = "full"
-        )]
-        limit: usize,
-        /// Sync every message of each mailbox instead of the newest --limit
-        /// (the full sync of the TUI and the desktop app)
-        #[arg(long)]
-        full: bool,
-        /// Mailboxes to sync, by role, label or server name; any folder the
-        /// server lists is accepted (default: every folder the account syncs)
-        #[arg(long)]
-        mailbox: Option<Vec<String>>,
-        /// Show what would be ingested without writing anything
-        #[arg(long)]
-        dry_run: bool,
-        /// Sync every configured account (failures are named at the end;
-        /// exit code 1 if any account failed)
-        //
-        // Conflicts with `-A/--account`: the two answer the same question, and
-        // silently ignoring the selector is how a cron line ends up syncing
-        // accounts it never named. A second doc-comment paragraph would turn
-        // this into clap's long help and reformat the whole subcommand's
-        // `--help`, so the rationale stays a plain comment.
-        #[arg(long, conflicts_with = "account")]
-        all_accounts: bool,
-    },
-    /// Watch a mailbox for changes using IMAP IDLE
-    Watch {
-        /// Mailbox to watch
-        #[arg(long, default_value = "INBOX")]
-        mailbox: String,
-        /// Timeout in seconds (exits with code 2 on timeout)
-        #[arg(long)]
-        timeout: Option<u64>,
-    },
-    /// Archive received emails (server + local)
-    Archive {
-        /// Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
-        #[arg(value_name = "SELECTOR", required = true)]
-        selectors: Vec<String>,
-        /// Mailbox to resolve the selectors in
-        #[arg(long)]
-        mailbox: Option<String>,
-    },
-    /// Move received emails to another mailbox (server + local)
-    Move {
-        /// Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
-        #[arg(value_name = "SELECTOR", required = true)]
-        selectors: Vec<String>,
-        /// Destination mailbox: role, slug or label (inbox, Junk, archive, ...)
-        #[arg(value_name = "MAILBOX")]
-        destination: String,
-        /// Mailbox to resolve the selectors in
-        #[arg(long)]
-        mailbox: Option<String>,
-    },
-    /// Block a sender: move its mail from every Inbox to Junk, now and as it arrives
-    #[command(after_help = "\
-The daemon keeps one block list for every account. A sender is a full address
-or a domain written @example.com, which leaves its subdomains out, matched
-against the From address in any case. Blocking moves the sender's mail in each
-account's Inbox to that account's Junk folder, on the server too, and after
-every sync the daemon moves what arrived from a blocked sender since. A message
-moved back to the Inbox stays there. An account with no Junk folder keeps the
-mail, and the command says so. Nothing is set on the server, so mail moves only
-while the daemon runs. An account's own address (its default_from) and its
-domain are refused, since blocking them would move your own mail to Junk.
-
-Examples:
-  mp block offers@shop.example
-  mp block @spam.example
-  mp block @spam.example --keep-existing")]
-    Block {
-        /// A full address (spam@example.com) or a domain (@example.com)
-        #[arg(value_name = "ADDRESS")]
-        address: String,
-        /// Leave the sender's mail already in the Inbox; only new mail moves
-        #[arg(long)]
-        keep_existing: bool,
-        /// Emit the daemon's answer as one JSON object {entry, added, entries,
-        /// moved: [{account, mailbox, count}], skipped: [{account, reason}]}
-        #[arg(long)]
-        json: bool,
-    },
-    /// Remove a sender from the block list; nothing moves back from Junk
-    Unblock {
-        /// The address or @domain as it was blocked, in any case
-        #[arg(value_name = "ADDRESS")]
-        address: String,
-        /// Emit the daemon's answer as one JSON object {entry, removed, entries}
-        #[arg(long)]
-        json: bool,
-    },
-    /// List the blocked senders
-    Blocked {
-        /// Emit one JSON object {entries}
-        #[arg(long)]
-        json: bool,
-    },
-    /// Leave notes on mail for a coding agent, and send them to it as one prompt
-    #[command(after_help = "\
-A note is a short instruction on a received email or a draft, or on nothing
-for a new email. The daemon keeps every note, and its batch prompt tells an
-agent to read each mail with mp, carry the note out, and close it with
-`mp notes done`; the agent never sends or approves anything. A preset is a
-letter from `mp notes presets` ([notes] presets in config.toml), and a note
-has a preset, a text, or both. Setting a note on a mail that has one replaces
-it and opens it again. A note whose mail is gone stays, marked orphaned, until
-it is cleared.
-
-Examples:
-  mp notes add mp://tum/inbox/abc@tum.de --preset r --text \"Yes, Thursday works\"
-  mp notes add inbox/abc@tum.de inbox/def@tum.de --preset s
-  mp -A tum notes new --text \"Ask Ada whether the review moves to Friday\"
-  mp notes export --handoff > /tmp/notes.md
-  mp notes send
-  mp notes done mp://tum/inbox/abc@tum.de --result \"Drafted the reply\"
-  mp notes clear --done")]
-    Notes {
-        #[command(subcommand)]
-        action: NotesAction,
-    },
-    /// Delete received emails (server + local) or local drafts
-    //
-    // Kept to one doc line on purpose: a second paragraph flips clap into its
-    // long-help layout and reformats the whole subcommand's `--help`, the same
-    // footgun `Sync` guards against. The drafts vs received split and the
-    // --force/--sent rules are carried by the argument help below.
-    Delete {
-        /// Received (mp://<acct>/<mbox>/<id>[/<uid>]) or drafts (mp://<acct>/drafts/<id>) selectors, one or more; omit with --sent
-        #[arg(value_name = "SELECTOR", required_unless_present = "sent")]
-        selectors: Vec<String>,
-        /// Mailbox to resolve the selectors in
-        #[arg(long)]
-        mailbox: Option<String>,
-        /// Delete an approved draft (a queued send) anyway
-        #[arg(long)]
-        force: bool,
-        /// Clear every sent draft of the account (takes no selector)
-        #[arg(long, conflicts_with_all = ["selectors", "mailbox", "force"])]
-        sent: bool,
-    },
-    /// Open a received email's attachment in the default application
-    Open {
-        /// Received selector: mp://<account>/<mailbox>/<message-id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-        /// Mailbox to resolve the selector in
-        #[arg(long)]
-        mailbox: Option<String>,
-    },
-    /// Save a received email's attachment(s) to a directory
-    Save {
-        /// Received selector: mp://<account>/<mailbox>/<message-id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-        /// Output directory (default: current directory)
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-        /// Mailbox to resolve the selector in
-        #[arg(long)]
-        mailbox: Option<String>,
-    },
-    /// Write a received email's raw RFC 822 message to <date>_<subject>.eml
-    Export {
-        /// Received selector: mp://<account>/<mailbox>/<message-id>,
-        /// <mailbox>/<message-id> or <message-id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-        /// Output directory (default: current directory)
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-        /// Mailbox to resolve the selector in
-        #[arg(long)]
-        mailbox: Option<String>,
-    },
-    /// Print one received message from the local store, fetched first if missing
-    Show {
-        /// Received selector: mp://<account>/<mailbox>/<message-id>,
-        /// <mailbox>/<message-id> or <message-id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-        /// Mailbox to resolve the selector in
-        #[arg(long)]
-        mailbox: Option<String>,
-        /// Emit one JSON object (headers, attachments and body) instead
-        #[arg(long)]
-        json: bool,
-    },
+/// `mp mail <action>`: received mail, read from the local store and filed on
+/// the server.
+#[derive(Subcommand)]
+enum MailAction {
     /// List received messages from the local store (offline)
-    ListMessages {
+    List {
         /// Mailbox to list (role, slug or sidebar label).
         /// Default: every mailbox of the account, grouped.
         #[arg(long)]
@@ -546,6 +550,19 @@ Examples:
         /// (ending in /<uid> for one of two copies its mailbox holds), mailbox,
         /// message_id, from, to, cc, subject, date (ISO 8601, UTC),
         /// date_header, flags, has_attachments, invite
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print one received message from the local store, fetched first if missing
+    Show {
+        /// Received selector: mp://<account>/<mailbox>/<message-id>,
+        /// <mailbox>/<message-id> or <message-id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+        /// Mailbox to resolve the selector in
+        #[arg(long)]
+        mailbox: Option<String>,
+        /// Emit one JSON object (headers, attachments and body) instead
         #[arg(long)]
         json: bool,
     },
@@ -619,7 +636,7 @@ Examples:
         /// Emit one JSON object {account, query, source: local|server,
         /// coverage: server|local, local_terms: [...], local_mailboxes:
         /// [{mailbox, reason}], truncated: bool, messages: [...]} on stdout,
-        /// messages as in `mp list-messages --json` plus body (--full) or
+        /// messages as in `mp mail list --json` plus body (--full) or
         /// preview (server hit); coverage is local when the store answered
         /// any term, which local_terms names, or searched a mailbox the server
         /// could not, which local_mailboxes names with why (both empty under
@@ -629,79 +646,162 @@ Examples:
         #[arg(long)]
         json: bool,
     },
-    /// Manage configuration
-    Config {
-        #[command(subcommand)]
-        action: ConfigAction,
+    /// Write a received email's raw RFC 822 message to <date>_<subject>.eml
+    Export {
+        /// Received selector: mp://<account>/<mailbox>/<message-id>,
+        /// <mailbox>/<message-id> or <message-id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+        /// Output directory (default: current directory)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Mailbox to resolve the selector in
+        #[arg(long)]
+        mailbox: Option<String>,
     },
-    /// Contact index operations
-    #[command(after_help = "\
-The index is a cache per account, `contacts-cache.json` in the account's data
-directory, ranked from the From, To, Cc and Bcc headers of the stored mail.
-Every sync and every send folds the mail it saw into it. The first search or
-stats of an account builds it before answering, and rebuilds it first when
-another mp version's extractor built it, so a reinstall never keeps an index
-the current rules would not produce; the CLI, the TUI and the desktop app
-read it the same way. `mp contacts rebuild` rebuilds it on demand.")]
-    Contacts {
-        #[command(subcommand)]
-        action: ContactsAction,
+    /// Archive received emails (server + local)
+    Archive {
+        /// Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
+        #[arg(value_name = "SELECTOR", required = true)]
+        selectors: Vec<String>,
+        /// Mailbox to resolve the selectors in
+        #[arg(long)]
+        mailbox: Option<String>,
     },
-    /// Manage the signatures drafts carry, and each account's default
+    /// Move received emails to another mailbox (server + local)
+    Move {
+        /// Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
+        #[arg(value_name = "SELECTOR", required = true)]
+        selectors: Vec<String>,
+        /// Destination mailbox: role, slug or label (inbox, Junk, archive, ...)
+        #[arg(value_name = "MAILBOX")]
+        destination: String,
+        /// Mailbox to resolve the selectors in
+        #[arg(long)]
+        mailbox: Option<String>,
+    },
+    /// Delete received emails (server + local)
+    Delete {
+        /// Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
+        #[arg(value_name = "SELECTOR", required = true)]
+        selectors: Vec<String>,
+        /// Mailbox to resolve the selectors in
+        #[arg(long)]
+        mailbox: Option<String>,
+    },
+}
+
+/// `mp attachment <action>`: a received email's attachments.
+#[derive(Subcommand)]
+enum AttachmentAction {
+    /// Open a received email's attachment in the default application
+    Open {
+        /// Received selector: mp://<account>/<mailbox>/<message-id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+        /// Mailbox to resolve the selector in
+        #[arg(long)]
+        mailbox: Option<String>,
+    },
+    /// Save a received email's attachment(s) to a directory
+    Save {
+        /// Received selector: mp://<account>/<mailbox>/<message-id>
+        #[arg(value_name = "SELECTOR")]
+        selector: String,
+        /// Output directory (default: current directory)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Mailbox to resolve the selector in
+        #[arg(long)]
+        mailbox: Option<String>,
+    },
+}
+
+/// `mp mailbox <action>`: the account's folders on the server.
+#[derive(Subcommand)]
+enum MailboxAction {
+    /// List every folder on the server with its sync policy and role
+    ///
+    /// The policy is how the daemon keeps the folder: sync, status-only or
+    /// ignore; an ignored folder says why.
+    List {
+        /// Print the listing as JSON on stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// `mp block add <action>`: the one block list the daemon keeps for every account
+/// (PERSO-261).
+#[derive(Subcommand)]
+enum BlockAction {
+    /// Block a sender: move its mail from every Inbox to Junk, now and as it arrives
     #[command(after_help = "\
-A signature is one Markdown file the daemon keeps under the configuration
-directory; `mp new -s <name>` and the TUI's and the desktop app's compose
-dialogs splice it into a draft. The default is per account: `-A` names the
-account, the first configured one otherwise.
+The daemon keeps one block list for every account. A sender is a full address
+or a domain written @example.com, which leaves its subdomains out, matched
+against the From address in any case. Blocking moves the sender's mail in each
+account's Inbox to that account's Junk folder, on the server too, and after
+every sync the daemon moves what arrived from a blocked sender since. A message
+moved back to the Inbox stays there. An account with no Junk folder keeps the
+mail, and the command says so. Nothing is set on the server, so mail moves only
+while the daemon runs. An account's own address (its default_from) and its
+domain are refused, since blocking them would move your own mail to Junk.
 
 Examples:
-  mp signature list
-  mp signature new work && mp signature edit work
-  mp -A tum signature default work")]
-    Signature {
-        #[command(subcommand)]
-        action: SignatureAction,
+  mp block add offers@shop.example
+  mp block add @spam.example
+  mp block add @spam.example --keep-existing")]
+    Add {
+        /// A full address (spam@example.com) or a domain (@example.com)
+        #[arg(value_name = "ADDRESS")]
+        address: String,
+        /// Leave the sender's mail already in the Inbox; only new mail moves
+        #[arg(long)]
+        keep_existing: bool,
+        /// Emit the daemon's answer as one JSON object {entry, added, entries,
+        /// moved: [{account, mailbox, count}], skipped: [{account, reason}]}
+        #[arg(long)]
+        json: bool,
     },
-    /// The calendar: list, view, show and hide calendars, free/busy, reminders, rebuild
-    Calendar {
-        #[command(subcommand)]
-        action: CalendarAction,
+    /// Remove a sender from the block list; nothing moves back from Junk
+    Remove {
+        /// The address or @domain as it was blocked, in any case
+        #[arg(value_name = "ADDRESS")]
+        address: String,
+        /// Emit the daemon's answer as one JSON object {entry, removed, entries}
+        #[arg(long)]
+        json: bool,
     },
-    /// One calendar event: create, change, cancel, delete, show or answer it
-    #[command(after_help = "\
-Examples:
-  mp event create -A evoqs --summary \"Project review\" --start 2026-11-18T14:00 --duration 1h --to ada@example.com --teams
-  mp event create -A evoqs --summary Away --start 2026-12-24 --end 2026-12-31 --no-reminder
-  mp event show AAMkADev2 -A evoqs
-  mp event respond AAMkADev2 accept --comment \"See you there\" -A evoqs
-  mp event respond imip:42 decline -A perso")]
-    Event {
-        #[command(subcommand)]
-        action: EventAction,
+    /// List the blocked senders
+    List {
+        /// Emit one JSON object {entries}
+        #[arg(long)]
+        json: bool,
     },
-    /// Inspect, dry-run and replay the mail hooks of `[[accounts.hooks]]`
-    #[command(after_help = "\
-The daemon runs a hook's command once for every message that arrives after
-the hook was first seen and passes its `match` table. See
-docs/daemon-operations.md for the configuration and the JSON on stdin.
+}
 
-Examples:
-  mp hooks list
-  mp hooks test pi-remote 'mp://assistant/inbox/abc@example.com'
-  mp hooks replay pi-remote 'mp://assistant/inbox/abc@example.com'")]
-    Hooks {
-        #[command(subcommand)]
-        action: HooksAction,
-    },
-    /// Inspect and unblock the durable send queue
-    Outbox {
-        #[command(subcommand)]
-        action: OutboxAction,
-    },
-    /// Local store maintenance (retention garbage collection)
-    Store {
-        #[command(subcommand)]
-        action: StoreAction,
+/// `mp util <action>`: maintenance and diagnostics. `gc` is the retention
+/// garbage collector (#0060), the sweep that also runs automatically after
+/// every sync.
+#[derive(Subcommand)]
+enum UtilAction {
+    /// Run the retention sweep now: evict cached blobs over the disk cap.
+    ///
+    /// The first over-cap run only warns and records a marker; run it again to
+    /// evict. `--dry-run` prints what would go without touching anything. A run
+    /// that would reclaim more than half the store's blob bytes is refused
+    /// without `--force`. An evicted body comes back when its message is
+    /// opened.
+    Gc {
+        /// Print what would be evicted and stop; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Evict even when the plan would reclaim more than half the store.
+        #[arg(long)]
+        force: bool,
+        /// Sweep every configured account rather than just the default / `-A`.
+        #[arg(long, conflicts_with = "account")]
+        all_accounts: bool,
     },
     /// Report what is left of the file-era `.md` tree, and import its drafts.
     ///
@@ -715,19 +815,6 @@ Examples:
         /// Report only; write nothing at all
         #[arg(long)]
         dry_run: bool,
-    },
-    /// Dump the TUI key bindings, as Markdown or JSON
-    ///
-    /// Read from the single KEYMAP source of truth. Markdown by default; `--json` emits the section-grouped shape the
-    /// website consumes. Regenerate the site data with:
-    /// `mp dump-keys --json > website/src/data/tui-keys.json`
-    /// (see scripts/regen-website-keys.sh).
-    DumpKeys {
-        /// Emit JSON grouped by section instead of Markdown.
-        #[arg(long)]
-        json: bool,
-        #[command(flatten)]
-        no_account: NoAccount,
     },
     /// Dump message envelopes from the local message store as NDJSON.
     ///
@@ -752,29 +839,16 @@ Examples:
         #[arg(long)]
         mailbox: Option<Vec<String>>,
     },
-    /// Print a shell completion script (eval or save under the shell's completion dir)
-    #[command(after_help = "\
-Examples:
-  mp completions zsh > \"${fpath[1]}/_mp\"
-  eval \"$(mp completions bash)\"")]
-    Completions {
-        /// Shell to generate the script for
-        #[arg(value_enum)]
-        shell: clap_complete::Shell,
-        #[command(flatten)]
-        no_account: NoAccount,
-    },
-    /// Inspect the configured accounts
-    Account {
-        #[command(subcommand)]
-        action: AccountAction,
-        #[command(flatten)]
-        no_account: NoAccount,
-    },
-    /// Manage the local mailypoppins daemon (run, start, status, stop, restart)
-    Daemon {
-        #[command(subcommand)]
-        action: mailypoppins::daemon::lifecycle::DaemonAction,
+    /// Dump the TUI key bindings, as Markdown or JSON
+    ///
+    /// Read from the single KEYMAP source of truth. Markdown by default; `--json` emits the section-grouped shape the
+    /// website consumes. Regenerate the site data with:
+    /// `mp util dump-keys --json > website/src/data/tui-keys.json`
+    /// (see scripts/regen-website-keys.sh).
+    DumpKeys {
+        /// Emit JSON grouped by section instead of Markdown.
+        #[arg(long)]
+        json: bool,
         #[command(flatten)]
         no_account: NoAccount,
     },
@@ -828,30 +902,6 @@ enum OutboxAction {
     Discard {
         /// Outbox row id, as shown by `mp outbox list`
         id: i64,
-    },
-}
-
-/// Local store maintenance (#0060). Today just the retention garbage
-/// collector; the sweep that also runs automatically after every sync.
-#[derive(Subcommand)]
-enum StoreAction {
-    /// Run the retention sweep now: evict cached blobs over the disk cap.
-    ///
-    /// The first over-cap run only warns and records a marker; run it again to
-    /// evict. `--dry-run` prints what would go without touching anything. A run
-    /// that would reclaim more than half the store's blob bytes is refused
-    /// without `--force`. An evicted body comes back when its message is
-    /// opened.
-    Gc {
-        /// Print what would be evicted and stop; change nothing.
-        #[arg(long)]
-        dry_run: bool,
-        /// Evict even when the plan would reclaim more than half the store.
-        #[arg(long)]
-        force: bool,
-        /// Sweep every configured account rather than just the default / `-A`.
-        #[arg(long, conflicts_with = "account")]
-        all_accounts: bool,
     },
 }
 
@@ -1240,12 +1290,23 @@ organizer, so it is refused with --no-send-response, as a --comment is, and
 an invitation mail's event (imip:<row_id>) takes none: mp builds no
 iCalendar COUNTER.
 
-Example:
-  mp event respond AAMkADev1 tentative --propose 2026-11-18T15:00 -A evoqs")]
+EVENT may also be the received invitation mail itself, by its selector
+(mp://<account>/<mailbox>/<message-id>, or its message-id with --mailbox):
+the answer then goes to the event the mail carries, through the server when
+the account's server calendar holds it, else by iMIP reply.
+
+Examples:
+  mp event respond AAMkADev1 tentative --propose 2026-11-18T15:00 -A evoqs
+  mp event respond mp://perso/inbox/abc@example.com accept")]
     Respond {
-        /// The event id: a server id, or imip:<row_id> for an invitation mail's event
+        /// The event id: a server id, imip:<row_id> for an invitation mail's
+        /// event, or the invitation mail's selector mp://<account>/<mailbox>/<message-id>
         #[arg(value_name = "EVENT")]
         event: String,
+        /// Mailbox to resolve an invitation mail's selector in; EVENT is then
+        /// read as the mail's selector
+        #[arg(long)]
+        mailbox: Option<String>,
         /// The answer
         #[arg(value_enum)]
         response: EventResponse,
@@ -1256,20 +1317,6 @@ Example:
         /// Print the settled `event.respond` result as JSON on stdout
         #[arg(long)]
         json: bool,
-    },
-}
-
-/// `mp draft`: the drafts-mirror conflict a sync left (PERSO-395).
-#[derive(Subcommand)]
-enum DraftAction {
-    /// Keep one text of a drafts-mirror conflict and retire the other
-    Resolve {
-        /// The conflict copy, or its draft when it has exactly one: mp://<account>/drafts/<id>, drafts/<id> or <id>
-        #[arg(value_name = "SELECTOR")]
-        selector: String,
-        /// The text that stays: local (the conflict copy) or server (the draft)
-        #[arg(long, value_enum)]
-        keep: KeepSide,
     },
 }
 
@@ -1402,8 +1449,8 @@ impl EventResponse {
     }
 }
 
-/// What an answer carries besides its word, on `mp event respond` and
-/// `mp invite`.
+/// What an answer carries besides its word, on `mp event respond`,
+/// whether it names an event or an invitation mail.
 #[derive(clap::Args, Clone, Debug, Default)]
 struct AnswerFlags {
     /// A comment for the organizer
@@ -1754,34 +1801,6 @@ fn attendee_inputs(
         .collect()
 }
 
-/// RSVP actions for `mp invite <accept|tentative|decline> <selector>`.
-/// Whole-series only (v1); the target is a received message whose store row
-/// carries an `invite.ics` blob. The answer is `event.respond`'s: through the
-/// server when the account's calendar holds the invitation's event, else the
-/// iMIP reply.
-#[derive(Subcommand)]
-enum InviteAction {
-    /// Accept the invitation (PARTSTAT=ACCEPTED)
-    Accept(InviteAnswer),
-    /// Tentatively accept the invitation (PARTSTAT=TENTATIVE)
-    Tentative(InviteAnswer),
-    /// Decline the invitation (PARTSTAT=DECLINED)
-    Decline(InviteAnswer),
-}
-
-/// The invitation `mp invite` answers, and how.
-#[derive(clap::Args)]
-struct InviteAnswer {
-    /// Received selector of the invitation: mp://<account>/<mailbox>/<message-id>
-    #[arg(value_name = "SELECTOR")]
-    selector: String,
-    /// Mailbox to resolve the selector in
-    #[arg(long)]
-    mailbox: Option<String>,
-    #[command(flatten)]
-    answer: AnswerFlags,
-}
-
 #[derive(Subcommand)]
 enum ContactsAction {
     /// Search the contact index
@@ -1811,7 +1830,7 @@ enum ContactsAction {
 enum NotesAction {
     /// Set a note on one or more received emails or drafts
     Add {
-        /// The emails or drafts, as `mp show` and `mp path` take them
+        /// The emails or drafts, as `mp mail show` and `mp draft path` take them
         #[arg(required = true, value_name = "SELECTOR")]
         selectors: Vec<String>,
         /// The letter of a preset (`mp notes presets`)
@@ -2039,7 +2058,7 @@ fn prompt_confirmation(message: &str) -> bool {
     matches!(input.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
-/// CLI arguments for `mp send --invite`.
+/// CLI arguments for `mp draft send --invite`.
 struct InviteArgs {
     to: Option<String>,
     cc: Option<String>,
@@ -2149,8 +2168,8 @@ fn print_lines(lines: &[String]) {
 /// (`✓ <selector>`, possibly over several lines) on a terminal, and only the
 /// bare `value` when stdout is a pipe or a file (#0144).
 ///
-/// The bare form is what makes `sel=$(mp new x) && mp path "$sel"` work: a
-/// captured check mark is not part of any selector, and `mp path` refused the
+/// The bare form is what makes `sel=$(mp draft new x) && mp draft path "$sel"` work: a
+/// captured check mark is not part of any selector, and `mp draft path` refused the
 /// whole string as one with an empty segment.
 fn hand_back(decorated: &str, value: &str) {
     println!(
@@ -2168,7 +2187,7 @@ fn handed_back<'a>(terminal: bool, decorated: &'a str, value: &'a str) -> &'a st
     }
 }
 
-/// `mp send --invite`: an iMIP calendar invitation (`METHOD:REQUEST`).
+/// `mp draft send --invite`: an iMIP calendar invitation (`METHOD:REQUEST`).
 ///
 /// The preview, the `UID` in it and the confirmation are the client's, because
 /// a daemon has no stdin and a user who reads `UID: x` must be sent `UID: x`;
@@ -2300,7 +2319,7 @@ async fn run_send_invite(
     Ok(())
 }
 
-/// `mp send <selector>`: the preview and the prompt here, the send there.
+/// `mp draft send <selector>`: the preview and the prompt here, the send there.
 ///
 /// `draft.preview` is what resolves the selector, so the echoed line and the
 /// refusal of a draft that does not validate are the daemon's answers rendered
@@ -2426,7 +2445,7 @@ async fn routed_send(
     Ok(())
 }
 
-/// `mp send-approved`: the batch listing and the prompt here, the sends there.
+/// `mp draft send-approved`: the batch listing and the prompt here, the sends there.
 ///
 /// The listing comes from `draft.list`, which is the family whose subject is
 /// the drafts directory, and the file name it prints is the one field of that
@@ -2527,7 +2546,7 @@ async fn routed_send_approved(
     Ok(())
 }
 
-/// One thing [`BatchLines`] has `mp send-approved` print.
+/// One thing [`BatchLines`] has `mp draft send-approved` print.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum BatchPiece {
     /// `Sending to <to>... `, left open while the draft is sent.
@@ -2538,7 +2557,7 @@ enum BatchPiece {
     Whole(String, String),
 }
 
-/// The per-draft lines of `mp send-approved`, printed as the batch goes
+/// The per-draft lines of `mp draft send-approved`, printed as the batch goes
 /// (PERSO-223) rather than once it has settled.
 ///
 /// The daemon reports each draft twice: phase `draft` with its selector before
@@ -2716,7 +2735,7 @@ impl<'a, W: Write> BatchLines<'a, W> {
 // The selector edge (#0050)
 // ---------------------------------------------------------------------------
 
-/// `--status` values for `mp list`. A closed set rather than a free string, so
+/// `--status` values for `mp draft list`. A closed set rather than a free string, so
 /// a typo is a clap error instead of an empty listing.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 enum DraftStatusFilter {
@@ -2744,7 +2763,7 @@ fn no_received_store(account: &str) -> anyhow::Error {
     )
 }
 
-/// Whether a `mp delete` argument names a draft rather than received mail.
+/// Whether a `mp mail delete` argument names a draft rather than received mail.
 ///
 /// Dispatch is on the selector shape (#0073 scope item 1), not a second
 /// command: a fully qualified drafts selector carries the reserved `drafts`
@@ -2824,8 +2843,8 @@ const DAEMON_TIMEOUT: std::time::Duration = mailypoppins::daemon::client::CONNEC
 /// finish, which is the one answer a mutation may never give.
 const DAEMON_MUTATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// How long a routed *server query* waits for the daemon: `mp list-mailboxes`
-/// and `mp search`, whose work is a session on the mail server rather than a
+/// How long a routed *server query* waits for the daemon: `mp mailbox list`
+/// and `mp mail search`, whose work is a session on the mail server rather than a
 /// store read (P4-U10). The pre-daemon binary waited as long as the server
 /// took; this is the same order of magnitude as a mutation's round trip.
 const DAEMON_SERVER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
@@ -3033,7 +3052,7 @@ async fn routed_account_list() -> Vec<mailypoppins::daemon::methods::account::Ac
         .unwrap_or_default()
 }
 
-/// `mp list-messages`: which messages, in which order, and how many the mailbox
+/// `mp mail list`: which messages, in which order, and how many the mailbox
 /// holds all come from the daemon.
 ///
 /// One request after the handshake: `mailbox.list` with `messages` answers
@@ -3220,7 +3239,7 @@ fn store_row(
     }
 }
 
-/// `mp show`: the record the daemon read, which is the record `--json` prints
+/// `mp mail show`: the record the daemon read, which is the record `--json` prints
 /// and the record the text layout renders.
 ///
 /// The selector crosses the socket unresolved, because resolving one needs the
@@ -3293,7 +3312,7 @@ enum StandIn {
 /// server and run the command once more on the row the fetch settled on
 /// (PERSO-155).
 ///
-/// `mp search` without `--local` lists what the server holds, so the
+/// `mp mail search` without `--local` lists what the server holds, so the
 /// selectors it prints include messages no sync stored (the reported case was
 /// a sent message eleven months old), and every command that takes a received
 /// selector refused exactly those with "no match". A miss is recognised by
@@ -3419,7 +3438,7 @@ fn missing_from_store(
     Some((mailbox, format!("<{key}>")))
 }
 
-/// `mp dump-mailbox --json`: every selected account's envelope records, in the
+/// `mp util dump-mailbox --json`: every selected account's envelope records, in the
 /// dump's own order.
 ///
 /// The accounts are called in ascending name order, which is the client's only
@@ -3461,7 +3480,7 @@ async fn routed_dump(
     Ok(records)
 }
 
-/// `mp search --local`: the hits of the daemon's index read in `order`, which
+/// `mp mail search --local`: the hits of the daemon's index read in `order`, which
 /// the text listing maps onto store rows and `--json` prints as they came,
 /// and the order the daemon answered in, which the listing names: a daemon
 /// from before PERSO-273 ignores `order` and ranks by bm25.
@@ -3498,12 +3517,12 @@ async fn routed_search(
 }
 
 /// The parameters `message.search` and `message.search_server` share: the
-/// query as typed, `mp search`'s flags under their wire names, the limit and
+/// query as typed, `mp mail search`'s flags under their wire names, the limit and
 /// the order.
 ///
 /// A flag the user did not give is left out rather than sent empty or
 /// `false`: a daemon older than the field filters on `message.search_server`
-/// refuses a key it does not know, so an `mp search` with no filter keeps
+/// refuses a key it does not know, so an `mp mail search` with no filter keeps
 /// working against it until it restarts. The default order, newest, is the
 /// daemon's own default and travels the same way.
 fn search_params(
@@ -3564,7 +3583,7 @@ fn server_search_params(
 /// The event kind one hit of a `message.search_server` streams as.
 const KIND_SERVER_SEARCH_HIT: &str = "message.server_hit";
 
-/// `mp search` without `--local`: the daemon's `message.search_server`, which
+/// `mp mail search` without `--local`: the daemon's `message.search_server`, which
 /// the TUI overlay and the desktop search bar call too (`LST-06`, PERSO-175).
 ///
 /// `params` is [`server_search_params`]' answer. `--limit` is the number of
@@ -3744,7 +3763,7 @@ fn with_params(mut params: serde_json::Value, extra: serde_json::Value) -> serde
     params
 }
 
-/// `mp mark-approved` and `mp mark-draft`: resolve, then rewrite.
+/// `mp draft approve` and `mp draft unapprove`: resolve, then rewrite.
 ///
 /// Two calls on one connection, because `draft.path` is what tells the client
 /// the *previous* status and the rewrite's own four keys are frozen. A draft
@@ -3822,10 +3841,10 @@ async fn routed_resolve(account: &str, selector: &str, keep: KeepSide) -> Result
     Ok(())
 }
 
-/// `mp reply` and `mp forward`: the draft the daemon built from a stored
+/// `mp draft reply` and `mp draft forward`: the draft the daemon built from a stored
 /// message, and the message it names.
 ///
-/// `as_attachment` is `mp forward --as-attachment` (PERSO-174): the daemon
+/// `as_attachment` is `mp draft forward --as-attachment` (PERSO-174): the daemon
 /// attaches the source's `.eml`, which for a Graph row is a round trip to the
 /// server, so that call waits as long as a server query does.
 ///
@@ -3867,7 +3886,7 @@ fn wire_str(value: &serde_json::Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-/// `mp archive`, `mp move` and `mp delete` of received mail.
+/// `mp mail archive`, `mp mail move` and `mp mail delete` of received mail.
 ///
 /// One call: the daemon resolves the selector, refuses in the command's own
 /// words when it cannot, loads the account's credentials *before* it touches
@@ -3897,11 +3916,19 @@ async fn routed_received_mutation(
         .map_err(|e| refusal(account, e))
 }
 
-/// What `mp archive`, `mp move` and `mp delete` do to each of their selectors.
+/// What `mp mail archive`, `mp mail move`, `mp mail delete` and
+/// `mp draft delete` do to each of their selectors.
 enum MessageAction<'a> {
     Archive,
-    Move { destination: &'a str },
-    Delete { force: bool },
+    Move {
+        destination: &'a str,
+    },
+    /// `mp mail delete`: received mail, server and store.
+    Delete,
+    /// `mp draft delete`: a local draft, file and index row.
+    Discard {
+        force: bool,
+    },
 }
 
 impl MessageAction<'_> {
@@ -3910,7 +3937,7 @@ impl MessageAction<'_> {
         match self {
             Self::Archive => "archive",
             Self::Move { .. } => "move",
-            Self::Delete { .. } => "delete",
+            Self::Delete | Self::Discard { .. } => "delete",
         }
     }
 }
@@ -3964,18 +3991,39 @@ async fn act_on_one(
     let account_config = account_for_selector(selector, default, global)?;
     let (method, extra): (&str, Vec<(&str, &str)>) = match action {
         MessageAction::Archive => ("message.archive", vec![]),
-        // `mp archive` with a destination of the user's choosing (PERSO-235):
+        // `mp mail archive` with a destination of the user's choosing (PERSO-235):
         // the same daemon call the TUI's `M` makes. The daemon resolves the
         // destination as a role, slug or label, so an unknown name is refused
         // there with the account's mailboxes listed.
         MessageAction::Move { destination } => {
             ("message.move", vec![("destination", *destination)])
         }
-        MessageAction::Delete { force } => {
+        MessageAction::Discard { force } => {
+            // A received selector names its mailbox; a draft's is the
+            // reserved one, or none at all for a bare draft id.
+            let parts = mailypoppins::selector::parse(selector)?;
+            if parts
+                .mailbox
+                .as_deref()
+                .is_some_and(|mailbox| mailbox != mailypoppins::selector::DRAFTS_MAILBOX)
+            {
+                bail!(
+                    "{selector} names received mail, not a draft; delete it with \
+                     `mp mail delete {selector}`"
+                );
+            }
+            // Drafts are local-only: no server op, just the file and the
+            // index row the rescan drops (#0073).
+            return routed_discard(&account_config.name, selector, *force).await;
+        }
+        MessageAction::Delete => {
+            // A bare id is a draft's under `mp draft delete`, so the hint
+            // needs no `drafts/` in front of one named by `--mailbox drafts`.
             if is_drafts_selector(selector, mailbox)? {
-                // Drafts are local-only: no server op, just the file and the
-                // index row the rescan drops (#0073).
-                return routed_discard(&account_config.name, selector, *force).await;
+                bail!(
+                    "{selector} names a draft, not received mail; delete it with \
+                     `mp draft delete {selector}`"
+                );
             }
             // The durable queue again (#0039): the daemon commits the row
             // delete and the owed server delete together, then drains it. A
@@ -4007,7 +4055,7 @@ fn report_acted(action: &MessageAction<'_>, done: &serde_json::Value) {
     let (verb, moved) = match action {
         MessageAction::Archive => ("archived", true),
         MessageAction::Move { .. } => ("moved", true),
-        MessageAction::Delete { .. } => ("deleted", false),
+        MessageAction::Delete | MessageAction::Discard { .. } => ("deleted", false),
     };
     if moved {
         hand_back(
@@ -4029,7 +4077,7 @@ fn report_acted(action: &MessageAction<'_>, done: &serde_json::Value) {
     }
 }
 
-/// `mp delete <drafts selector>`: local-only, so one call and no backend.
+/// `mp draft delete <selector>`: local-only, so one call and no backend.
 async fn routed_discard(account: &str, selector: &str, force: bool) -> Result<serde_json::Value> {
     let mut connection = daemon_connection().await;
     daemon_try_call(
@@ -4041,7 +4089,7 @@ async fn routed_discard(account: &str, selector: &str, force: bool) -> Result<se
     .map_err(|e| refusal(account, e))
 }
 
-/// `mp delete --sent`: the sweep, and the two lines it prints.
+/// `mp draft delete --sent`: the sweep, and the two lines it prints.
 ///
 /// The sweep keeps going past a draft it cannot remove, so the answer counts
 /// what went and lists what stayed; one `⚠ keeping …` line per survivor, then
@@ -4079,7 +4127,7 @@ async fn routed_sweep(account: &str) -> Result<()> {
     Ok(())
 }
 
-/// The message `mp export` was pointed at.
+/// The message `mp mail export` was pointed at.
 ///
 /// One `message.get` with no body: it resolves the selector, so the client
 /// learns the canonical selector its refusals and its export call are phrased
@@ -4094,14 +4142,14 @@ async fn routed_message_target(
     serde_json::from_value(result).context("reading the daemon's message.get answer")
 }
 
-/// The parts of the message `mp open` and `mp save` were pointed at.
+/// The parts of the message `mp attachment open` and `mp attachment save` were pointed at.
 ///
 /// One `message.attachments` (PERSO-222), the call the TUI's and the desktop
 /// app's attachment keys make: it resolves the selector, so the client learns
 /// the canonical selector its refusals and its materialisation calls are
 /// phrased in, and lists the parts in reading order, each with the `part` that
 /// materialises it. A selector the store lacks is fetched first
-/// ([`fetch_on_miss`]), as `mp show`'s is.
+/// ([`fetch_on_miss`]), as `mp mail show`'s is.
 async fn routed_attachments(
     connection: &mut mp_client::Connection,
     account_config: &AccountConfig,
@@ -4242,7 +4290,7 @@ fn account_for_selector(
 }
 
 /// Guard for a command whose transport is loaded before the selector is parsed
-/// (`mp send`, `mp invite`): the SMTP/Graph credentials and the signature
+/// (`mp draft send`, `mp event respond`): the SMTP/Graph credentials and the signature
 /// already belong to `bound`, so a cross-account selector cannot be honoured
 /// without reloading them. Rather than send from the wrong account silently, or
 /// widen the send path to rebind mid-command, fail loudly and point at `-A`.
@@ -4866,7 +4914,7 @@ async fn routed_watch(account: &AccountConfig, mailbox: &str, timeout: Option<u6
     }
 }
 
-/// `mp list-mailboxes`: what the server says it holds.
+/// `mp mailbox list`: what the server says it holds.
 ///
 /// The two transports report different things about a mailbox, so `source` says
 /// which answered: Graph carries the item counts this listing prints and IMAP's
@@ -4935,7 +4983,7 @@ async fn retention_sweep_after_sync(
     }
 }
 
-/// Print a retention sweep outcome. `manual` distinguishes `mp store gc` (which
+/// Print a retention sweep outcome. `manual` distinguishes `mp util gc` (which
 /// speaks even when there is nothing to do) from the post-sync sweep (which
 /// stays quiet unless it warned, evicted, or cleared a stale marker).
 fn report_sweep_outcome(
@@ -4972,7 +5020,7 @@ fn report_sweep_outcome(
         SweepDecision::RefusedTooMuch { would_evict_bytes } => {
             println!(
                 "{} {}: pruning would reclaim {} ({} > half of {at}); refusing. \
-                 Re-run `mp store gc --force` to proceed.",
+                 Re-run `mp util gc --force` to proceed.",
                 "\u{26a0}".yellow(),
                 account,
                 human_bytes(*would_evict_bytes),
@@ -5459,10 +5507,18 @@ async fn routed_hooks_replay(
     Ok(())
 }
 
-/// `mp invite accept|tentative|decline`: the answer is `event.respond`'s,
-/// through the server when the account's calendar holds the invitation's
-/// event (`message.invite`'s `event_id`, PERSO-200), else the iMIP reply the
-/// daemon builds, submits and files; the one line it prints is this
+/// The invitation mail `mp event respond` answers when its EVENT is a
+/// received selector rather than an event id.
+struct InvitationMail<'a> {
+    selector: &'a str,
+    mailbox: Option<&'a str>,
+}
+
+/// `mp event respond <invitation mail> accept|tentative|decline`: the mail
+/// resolves to its event (`message.invite`'s `event_id`, PERSO-200, else the
+/// invitation row's `imip:` id), and the answer is `event.respond`'s, through
+/// the server when the account's calendar holds the event, else the iMIP
+/// reply the daemon builds, submits and files; the one line it prints is this
 /// process's.
 ///
 /// The selector resolves first: a Graph account answers through its server
@@ -5470,15 +5526,18 @@ async fn routed_hooks_replay(
 /// with no server event to answer, which `event.respond` raises.
 async fn routed_rsvp(
     account_config: &AccountConfig,
-    invite: &InviteAnswer,
+    invite: InvitationMail<'_>,
     response: EventResponse,
+    answer: &AnswerFlags,
+    propose: &ProposeFlags,
+    json: bool,
 ) -> Result<()> {
     let account = account_config.name.as_str();
     let mut connection = operation_session().await;
     let (selector, card) = fetch_on_miss(
         account_config,
-        &invite.selector,
-        invite.mailbox.as_deref(),
+        invite.selector,
+        invite.mailbox,
         StandIn::Allowed,
         async |selector: &str, mailbox: Option<&str>| {
             let mut params = serde_json::json!({"account": account, "selector": selector});
@@ -5501,13 +5560,14 @@ async fn routed_rsvp(
         (false, None, Some(row_id)) => mailypoppins::calendar_view::imip_event_id(row_id),
     };
     let shown = event_get(&mut connection, account, &event).await?;
+    let proposed = propose.proposed();
     let settled = respond(
         &mut connection,
         account,
         &event,
         response,
-        &invite.answer,
-        None,
+        answer,
+        proposed.as_ref(),
     )
     .await?;
     let organizer = shown
@@ -5515,6 +5575,16 @@ async fn routed_rsvp(
         .as_ref()
         .map(|organizer| organizer.email.clone())
         .unwrap_or_else(|| "the organizer".to_string());
+    // `--json` prints the settled answer as `mp event respond` does for an
+    // event id, a failed one included, so a script reads `"delivered": false`
+    // beside exit status 1.
+    if json {
+        println!("{}", serde_json::to_string_pretty(&settled)?);
+        if settled.failed() {
+            return Err(anyhow!("Failed to send the RSVP to {organizer}"));
+        }
+        return Ok(());
+    }
     // Whom the reply did not reach yet, as `mp event update` names them.
     let unreached = mp_client::format::change_recipient_lines(
         account,
@@ -6214,7 +6284,7 @@ async fn routed_event_respond(
     Ok(())
 }
 
-/// `mp store gc`: the sweep is the daemon's, the report is
+/// `mp util gc`: the sweep is the daemon's, the report is
 /// [`report_sweep_outcome`]'s, and an account with no store is a note.
 async fn routed_store_gc(account: &str, dry_run: bool, force: bool) -> Result<()> {
     let mut connection = operation_session().await;
@@ -6283,7 +6353,7 @@ fn sweep_outcome(
     }
 }
 
-/// `mp cutover`: the drafts import and the file-era scan are the daemon's, and
+/// `mp util cutover`: the drafts import and the file-era scan are the daemon's, and
 /// the `rm -rf` block is printed once for every account that named a remnant.
 async fn routed_cutover(accounts: &[String], dry_run: bool) -> Result<()> {
     use mailypoppins::cutover::{CutoverReport, LegacyRemnant};
@@ -6443,7 +6513,7 @@ async fn signature_call(
         .map_err(|error| anyhow!("{}", error.message))
 }
 
-/// `mp block`: the daemon's `sender.block`, the call the TUI and the desktop
+/// `mp block add`: the daemon's `sender.block`, the call the TUI and the desktop
 /// make too (PERSO-261); this process only prints.
 async fn routed_block(address: &str, keep_existing: bool, json: bool) -> Result<()> {
     let mut connection = daemon_connection().await;
@@ -6464,7 +6534,7 @@ async fn routed_block(address: &str, keep_existing: bool, json: bool) -> Result<
     Ok(())
 }
 
-/// What `mp block` prints: the entry, then a line per account whose mail
+/// What `mp block add` prints: the entry, then a line per account whose mail
 /// moved and per account that has no Junk folder.
 fn render_blocked(blocked: &mp_protocol::sender::SenderBlocked) -> String {
     let mut out = if blocked.added {
@@ -6484,7 +6554,7 @@ fn render_blocked(blocked: &mp_protocol::sender::SenderBlocked) -> String {
     out
 }
 
-/// `mp unblock`: the daemon's `sender.unblock`.
+/// `mp block remove`: the daemon's `sender.unblock`.
 async fn routed_unblock(address: &str, json: bool) -> Result<()> {
     let mut connection = daemon_connection().await;
     let answer = daemon_try_call(
@@ -6512,7 +6582,7 @@ async fn routed_unblock(address: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// `mp blocked`: the daemon's `sender.list`, one entry per line.
+/// `mp block list`: the daemon's `sender.list`, one entry per line.
 async fn routed_blocked(json: bool) -> Result<()> {
     let mut connection = daemon_connection().await;
     let answer = daemon_try_call(
@@ -6975,7 +7045,7 @@ async fn routed_signature(account: &str, action: SignatureAction) -> Result<()> 
         }
         SignatureAction::Edit { name } => {
             // The daemon names the file and this process runs the editor on
-            // it, as `mp edit` does for a draft.
+            // it, as `mp draft edit` does for a draft.
             let read = file(
                 signature_call(
                     &mut connection,
@@ -7553,10 +7623,12 @@ fn invocation(matches: &clap::ArgMatches) -> (Option<&str>, Option<&str>) {
 /// every account's drafts.
 fn refuse_all_accounts_with_selector(cli: &Cli) -> std::result::Result<(), clap::Error> {
     let all_accounts = match &cli.command {
-        Some(Commands::SendApproved { all_accounts, .. }) => *all_accounts,
+        Some(Commands::Draft {
+            action: DraftAction::SendApproved { all_accounts, .. },
+        }) => *all_accounts,
         Some(Commands::Sync { all_accounts, .. }) => *all_accounts,
-        Some(Commands::Store {
-            action: StoreAction::Gc { all_accounts, .. },
+        Some(Commands::Util {
+            action: UtilAction::Gc { all_accounts, .. },
         }) => *all_accounts,
         _ => false,
     };
@@ -7575,43 +7647,20 @@ fn refuse_all_accounts_with_selector(cli: &Cli) -> std::result::Result<(), clap:
 /// commands:", and fails `every_command_sits_in_one_help_group`.
 const COMMAND_GROUPS: &[(&str, &[&str])] = &[
     (
-        "Draft",
-        &[
-            "new",
-            "reply",
-            "forward",
-            "edit",
-            "list",
-            "path",
-            "validate",
-            "mark-approved",
-            "mark-draft",
-            "draft",
-            "send",
-            "send-approved",
-            "outbox",
-        ],
-    ),
-    (
         "Mail",
         &[
+            "draft",
+            "outbox",
+            "mail",
+            "attachment",
+            "notes",
+            "mailbox",
             "sync",
             "watch",
-            "list-mailboxes",
-            "list-messages",
-            "show",
-            "search",
-            "open",
-            "save",
-            "export",
-            "notes",
+            "block",
         ],
     ),
-    (
-        "Filing",
-        &["archive", "move", "delete", "block", "unblock", "blocked"],
-    ),
-    ("Calendar", &["calendar", "event", "invite"]),
+    ("Calendar", &["calendar", "event"]),
     (
         "Setup",
         &[
@@ -7624,11 +7673,129 @@ const COMMAND_GROUPS: &[(&str, &[&str])] = &[
             "completions",
         ],
     ),
-    (
-        "Maintenance",
-        &["store", "cutover", "dump-mailbox", "dump-keys", "help"],
-    ),
+    ("Maintenance", &["util", "help"]),
 ];
+
+/// The flat command names 0.14 replaced with nouns and verbs (PERSO-436),
+/// each with what to type now. An old name runs nothing: it fails as a usage
+/// error naming its replacement ([`renamed_command`]).
+//
+// Remove in 0.16, with `renamed_command` and its call in `main`: the old
+// names are refused this way for 0.14 and 0.15 only.
+const RENAMED_COMMANDS: &[(&str, &str)] = &[
+    ("new", "`mp draft new`"),
+    ("reply", "`mp draft reply`"),
+    ("forward", "`mp draft forward`"),
+    ("edit", "`mp draft edit`"),
+    ("list", "`mp draft list`"),
+    ("path", "`mp draft path`"),
+    ("validate", "`mp draft validate`"),
+    ("mark-approved", "`mp draft approve`"),
+    ("mark-draft", "`mp draft unapprove`"),
+    ("send", "`mp draft send`"),
+    ("send-approved", "`mp draft send-approved`"),
+    ("list-mailboxes", "`mp mailbox list`"),
+    ("list-messages", "`mp mail list`"),
+    ("show", "`mp mail show`"),
+    ("search", "`mp mail search`"),
+    ("open", "`mp attachment open`"),
+    ("save", "`mp attachment save`"),
+    ("export", "`mp mail export`"),
+    ("archive", "`mp mail archive`"),
+    ("move", "`mp mail move`"),
+    (
+        "delete",
+        "`mp draft delete` for a draft or `mp mail delete` for received mail",
+    ),
+    ("block", "`mp block add`"),
+    ("unblock", "`mp block remove`"),
+    ("blocked", "`mp block list`"),
+    (
+        "invite",
+        "`mp event respond <selector> accept|tentative|decline`",
+    ),
+    ("store", "`mp util gc`"),
+    ("cutover", "`mp util cutover`"),
+    ("dump-mailbox", "`mp util dump-mailbox`"),
+    ("dump-keys", "`mp util dump-keys`"),
+];
+
+/// The usage error for an old flat command name, read off `args` (the whole
+/// argv, program name first) before clap parses it.
+///
+/// The command is the first word that is neither an option nor the value of
+/// one, which skips the global options written before it (`-A work`,
+/// `--profile=dev`) whatever clap defines them as; nothing after `--` is a
+/// command. Only that first word is read (and for `block`, both an old
+/// command and a new noun, the one after it), so `mp draft list` or a
+/// selector further on never matches.
+///
+/// The one word it shares with something else is the bare `mp <SELECTOR>`
+/// draft preview: a draft whose id is an old name. Before 0.14 clap took that
+/// word as the command (a subcommand wins over the positional), so such a
+/// draft was never previewable by its bare id; refusing it here takes nothing
+/// away, and `mp drafts/<id>` previews it as before.
+fn renamed_command<I, S>(args: I) -> Option<clap::Error>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let cmd = <Cli as clap::CommandFactory>::command();
+    let takes_value = |arg: &clap::Arg| !arg.is_positional() && arg.get_action().takes_values();
+    let long_takes_value = |name: &str| {
+        cmd.get_arguments()
+            .any(|arg| takes_value(arg) && arg.get_long() == Some(name))
+    };
+    let short_takes_value = |short: char| {
+        cmd.get_arguments()
+            .any(|arg| takes_value(arg) && arg.get_short() == Some(short))
+    };
+    let mut words = args.into_iter().skip(1);
+    let command = loop {
+        let word = words.next()?;
+        let word = word.as_ref().to_string_lossy().into_owned();
+        if word == "--" {
+            return None;
+        }
+        if let Some(long) = word.strip_prefix("--") {
+            if !long.contains('=') && long_takes_value(long) {
+                words.next();
+            }
+            continue;
+        }
+        if let Some(shorts) = word.strip_prefix('-').filter(|s| !s.is_empty()) {
+            // `-A work` takes the next word; `-Awork` carries its value.
+            let mut chars = shorts.chars();
+            if let (Some(short), None) = (chars.next(), chars.next()) {
+                if short_takes_value(short) {
+                    words.next();
+                }
+            }
+            continue;
+        }
+        break word;
+    };
+    let (old, new) = RENAMED_COMMANDS
+        .iter()
+        .find(|(old, _)| *old == command.as_str())?;
+    // `block` is an old command and a new noun: `mp block add` is today's,
+    // `mp block add someone@example.com` yesterday's. The word after it decides,
+    // and an option or nothing at all is left to clap.
+    if let Some(noun) = cmd.find_subcommand(old) {
+        let next = words.next();
+        let next = next.as_ref().map(|word| word.as_ref().to_string_lossy());
+        match next.as_deref() {
+            None => return None,
+            Some(word) if word.starts_with('-') => return None,
+            Some(word) if noun.find_subcommand(word).is_some() || word == "help" => return None,
+            Some(_) => {}
+        }
+    }
+    Some(cli_command().bin_name("mp").error(
+        clap::error::ErrorKind::InvalidSubcommand,
+        format!("`mp {old}` was renamed in 0.14: use {new}. `mp --help` lists the commands."),
+    ))
+}
 
 /// The clap command of `mp`, its top-level help grouped by [`COMMAND_GROUPS`].
 fn cli_command() -> clap::Command {
@@ -7711,7 +7878,9 @@ fn refuse_account_where_meaningless(
     let shadowed = match &cli.command {
         Some(Commands::Daemon { no_account, .. })
         | Some(Commands::Completions { no_account, .. })
-        | Some(Commands::DumpKeys { no_account, .. })
+        | Some(Commands::Util {
+            action: UtilAction::DumpKeys { no_account, .. },
+        })
         | Some(Commands::Account { no_account, .. }) => no_account,
         Some(Commands::Config { action }) => match action {
             ConfigAction::Init { no_account }
@@ -7748,6 +7917,9 @@ fn main() -> Result<()> {
     // carry the typed command name that the daemon policy is written in.
     // `get_matches` answers `--help` and `--version` and exits, exactly as
     // `parse` does, so the help surface does not move.
+    if let Some(error) = renamed_command(std::env::args_os()) {
+        error.exit();
+    }
     let matches = cli_command().get_matches();
     let cli =
         <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
@@ -7780,17 +7952,21 @@ fn main() -> Result<()> {
     let one_connection_read = matches!(
         &cli.command,
         Some(
-            Commands::ListMessages { .. }
-                | Commands::Show { .. }
-                | Commands::Search { .. }
-                | Commands::List { .. }
-                | Commands::Blocked { .. }
-                | Commands::Notes {
-                    action: NotesAction::List { .. }
-                }
-                | Commands::Calendar {
-                    action: CalendarAction::List { .. }
-                }
+            Commands::Mail {
+                action: MailAction::List { .. }
+            } | Commands::Mail {
+                action: MailAction::Show { .. }
+            } | Commands::Mail {
+                action: MailAction::Search { .. }
+            } | Commands::Draft {
+                action: DraftAction::List { .. }
+            } | Commands::Block {
+                action: BlockAction::List { .. }
+            } | Commands::Notes {
+                action: NotesAction::List { .. }
+            } | Commands::Calendar {
+                action: CalendarAction::List { .. }
+            }
         )
     );
     let mut runtime = if one_connection_read {
@@ -7806,7 +7982,7 @@ fn main() -> Result<()> {
 }
 
 /// A closed stdout ends the command the way it ends `cat`, with nothing on
-/// stderr: `mp list-messages --json | head` stops once `head` has its lines.
+/// stderr: `mp mail list --json | head` stops once `head` has its lines.
 ///
 /// Rust ignores SIGPIPE, so a print to a closed pipe is a panic in `println!`
 /// rather than the end of the process. The disposition stays ignored, since a
@@ -7991,7 +8167,7 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
 
     // Load SMTP config from account config + keyring.
     //
-    // Unused from P4-U14, when `mp invite` started submitting its reply through
+    // Unused from P4-U14, when the invitation answer (then `mp invite`) started submitting its reply through
     // the daemon (`event.respond` since PERSO-200), and deleted with the rest of the direct engine paths by
     // P4-U15. The call itself stays: the two warning lines it prints when there
     // are no credentials are part of what every command has always printed.
@@ -8024,22 +8200,25 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
     };
 
     match cli.command {
-        Some(Commands::Send {
-            selector,
-            yes,
-            invite,
-            to,
-            cc,
-            subject,
-            start,
-            end,
-            duration,
-            location,
-            description,
-            uid,
-            sequence,
-            signature,
-            no_signature,
+        Some(Commands::Draft {
+            action:
+                DraftAction::Send {
+                    selector,
+                    yes,
+                    invite,
+                    to,
+                    cc,
+                    subject,
+                    start,
+                    end,
+                    duration,
+                    location,
+                    description,
+                    uid,
+                    sequence,
+                    signature,
+                    no_signature,
+                },
         }) => {
             if invite {
                 // The daemon resolves and splices the signature, since an
@@ -8068,7 +8247,7 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
 
             let selector = selector.ok_or_else(|| {
                 anyhow!(
-                    "`mp send` needs a draft selector, or use `--invite` to send a calendar \
+                    "`mp draft send` needs a draft selector, or use `--invite` to send a calendar \
                      invitation"
                 )
             })?;
@@ -8082,7 +8261,9 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
         // `--all-accounts` is a loop over the same body rather than a second
         // code path, in configuration order, and it keeps going past an account
         // with nothing to send (#0071).
-        Some(Commands::SendApproved { all_accounts, yes }) => {
+        Some(Commands::Draft {
+            action: DraftAction::SendApproved { all_accounts, yes },
+        }) => {
             let accounts: Vec<mailypoppins::config::AccountConfig> = if all_accounts {
                 global_config.accounts.clone()
             } else {
@@ -8096,7 +8277,9 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             }
         }
 
-        Some(Commands::List { status, json }) => {
+        Some(Commands::Draft {
+            action: DraftAction::List { status, json },
+        }) => {
             let listing: mp_protocol::draft::DraftListing = draft_call(
                 &account_config.name,
                 "draft.list",
@@ -8124,7 +8307,9 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             );
         }
 
-        Some(Commands::Validate { selector }) => {
+        Some(Commands::Draft {
+            action: DraftAction::Validate { selector },
+        }) => {
             let account_config = match &selector {
                 Some(sel) => account_for_selector(sel, &account_config, &global_config)?,
                 None => account_config.clone(),
@@ -8147,12 +8332,16 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             }
         }
 
-        Some(Commands::MarkApproved { selector }) => {
+        Some(Commands::Draft {
+            action: DraftAction::Approve { selector },
+        }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             routed_mark(&account_config.name, &selector, true).await?;
         }
 
-        Some(Commands::MarkDraft { selector }) => {
+        Some(Commands::Draft {
+            action: DraftAction::Unapprove { selector },
+        }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             routed_mark(&account_config.name, &selector, false).await?;
         }
@@ -8164,13 +8353,16 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             routed_resolve(&account_config.name, &selector, keep).await?;
         }
 
-        Some(Commands::New {
-            name,
-            to,
-            cc,
-            subject,
-            body,
-            signature,
+        Some(Commands::Draft {
+            action:
+                DraftAction::New {
+                    name,
+                    to,
+                    cc,
+                    subject,
+                    body,
+                    signature,
+                },
         }) => {
             // The `.md` suffixing rule is the daemon's, because the daemon owns
             // the directory the file lands in. Recipients, subject and body go
@@ -8195,7 +8387,9 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             );
         }
 
-        Some(Commands::Path { selector }) => {
+        Some(Commands::Draft {
+            action: DraftAction::Path { selector },
+        }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             let location: mp_protocol::draft::DraftLocation = draft_call(
                 &account_config.name,
@@ -8206,7 +8400,9 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             println!("{}", location.path);
         }
 
-        Some(Commands::Edit { selector }) => {
+        Some(Commands::Draft {
+            action: DraftAction::Edit { selector },
+        }) => {
             // The daemon names the file and this process runs the editor on it:
             // an editor is a terminal session, which only the client has.
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
@@ -8223,12 +8419,15 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             );
         }
 
-        Some(Commands::Reply {
-            selector,
-            all,
-            mailbox,
-            body,
-            signature,
+        Some(Commands::Draft {
+            action:
+                DraftAction::Reply {
+                    selector,
+                    all,
+                    mailbox,
+                    body,
+                    signature,
+                },
         }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             // Read once: a miss fetches the message and asks again.
@@ -8263,12 +8462,15 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             );
         }
 
-        Some(Commands::Forward {
-            selector,
-            mailbox,
-            as_attachment,
-            body,
-            signature,
+        Some(Commands::Draft {
+            action:
+                DraftAction::Forward {
+                    selector,
+                    mailbox,
+                    as_attachment,
+                    body,
+                    signature,
+                },
         }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             // Read once: a miss fetches the message and asks again.
@@ -8303,23 +8505,9 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             );
         }
 
-        // The invitation, the reply it builds and the submission are the
-        // daemon's from P4-U14, `ANO-4`'s refusal included; the one line the
-        // command prints is still this process's.
-        Some(Commands::Invite { action }) => {
-            let (invite, response) = match action {
-                InviteAction::Accept(invite) => (invite, EventResponse::Accept),
-                InviteAction::Tentative(invite) => (invite, EventResponse::Tentative),
-                InviteAction::Decline(invite) => (invite, EventResponse::Decline),
-            };
-            // The invitation's own account answers, as for every other
-            // received selector: a cross-account selector names its account.
-            let account_config =
-                account_for_selector(&invite.selector, &account_config, &global_config)?;
-            routed_rsvp(&account_config, &invite, response).await?;
-        }
-
-        Some(Commands::ListMailboxes { json }) => {
+        Some(Commands::Mailbox {
+            action: MailboxAction::List { json },
+        }) => {
             // Which transport answers, the credentials it needs and the session
             // it opens are all the daemon's (P4-U10); what stays here is the
             // wording of the listing.
@@ -8334,7 +8522,7 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             all_accounts,
         }) => {
             // `--all-accounts` is a loop over the same body rather than a
-            // second code path, like `send-approved --all-accounts`: each
+            // second code path, like `draft send-approved --all-accounts`: each
             // account resolves its own transport and targets, so the
             // per-account sync is exactly what the single-account form does.
             let accounts: Vec<AccountConfig> = if all_accounts {
@@ -8360,7 +8548,9 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             routed_watch(&account_config, &mailbox, timeout).await?;
         }
 
-        Some(Commands::Archive { selectors, mailbox }) => {
+        Some(Commands::Mail {
+            action: MailAction::Archive { selectors, mailbox },
+        }) => {
             act_on_selectors(
                 &MessageAction::Archive,
                 &selectors,
@@ -8371,10 +8561,13 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             .await?;
         }
 
-        Some(Commands::Move {
-            selectors,
-            destination,
-            mailbox,
+        Some(Commands::Mail {
+            action:
+                MailAction::Move {
+                    selectors,
+                    destination,
+                    mailbox,
+                },
         }) => {
             act_on_selectors(
                 &MessageAction::Move {
@@ -8389,18 +8582,25 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
         }
 
         Some(Commands::Block {
-            address,
-            keep_existing,
-            json,
+            action:
+                BlockAction::Add {
+                    address,
+                    keep_existing,
+                    json,
+                },
         }) => {
             routed_block(&address, keep_existing, json).await?;
         }
 
-        Some(Commands::Unblock { address, json }) => {
+        Some(Commands::Block {
+            action: BlockAction::Remove { address, json },
+        }) => {
             routed_unblock(&address, json).await?;
         }
 
-        Some(Commands::Blocked { json }) => {
+        Some(Commands::Block {
+            action: BlockAction::List { json },
+        }) => {
             routed_blocked(json).await?;
         }
 
@@ -8414,11 +8614,13 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             routed_notes(&account_config.name, action).await?;
         }
 
-        Some(Commands::Delete {
-            selectors,
-            mailbox,
-            force,
-            sent,
+        Some(Commands::Draft {
+            action:
+                DraftAction::Delete {
+                    selectors,
+                    force,
+                    sent,
+                },
         }) => {
             if sent {
                 // The upgrade path (#0073): a version that did not retire a
@@ -8428,9 +8630,9 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
                 routed_sweep(&account_config.name).await?;
             } else {
                 act_on_selectors(
-                    &MessageAction::Delete { force },
+                    &MessageAction::Discard { force },
                     &selectors,
-                    mailbox.as_deref(),
+                    None,
                     &account_config,
                     &global_config,
                 )
@@ -8438,7 +8640,22 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             }
         }
 
-        Some(Commands::Open { selector, mailbox }) => {
+        Some(Commands::Mail {
+            action: MailAction::Delete { selectors, mailbox },
+        }) => {
+            act_on_selectors(
+                &MessageAction::Delete,
+                &selectors,
+                mailbox.as_deref(),
+                &account_config,
+                &global_config,
+            )
+            .await?;
+        }
+
+        Some(Commands::Attachment {
+            action: AttachmentAction::Open { selector, mailbox },
+        }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             let mut connection = daemon_connection().await;
             let message = routed_attachments(
@@ -8472,10 +8689,13 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             }
         }
 
-        Some(Commands::Save {
-            selector,
-            output,
-            mailbox,
+        Some(Commands::Attachment {
+            action:
+                AttachmentAction::Save {
+                    selector,
+                    output,
+                    mailbox,
+                },
         }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             // The destination is the user's, so this process resolves it twice
@@ -8532,15 +8752,18 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             }
         }
 
-        // The `.eml` export (PERSO-174): `mp save`'s shape with one file, the
+        // The `.eml` export (PERSO-174): `mp attachment save`'s shape with one file, the
         // message itself. The daemon reads the stored raw message, or asks
         // the server for it when the row has none (every Graph row), and the
         // copy into the user's directory is this process's, for the reason
-        // `mp save` gives.
-        Some(Commands::Export {
-            selector,
-            output,
-            mailbox,
+        // `mp attachment save` gives.
+        Some(Commands::Mail {
+            action:
+                MailAction::Export {
+                    selector,
+                    output,
+                    mailbox,
+                },
         }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             let spelled = output.unwrap_or_else(|| PathBuf::from("."));
@@ -8568,14 +8791,17 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
         }
 
         // The read surface over the store (#0062): both offline, both reusing
-        // the queries `store::read` already had. `mp show` is the single-message
+        // the queries `store::read` already had. `mp mail show` is the single-message
         // half, addressed by the same selector grammar every other received
         // command takes, and resolved through `account_for_selector` first so a
         // cross-account selector opens the right store (the #0073 follow-up).
-        Some(Commands::Show {
-            selector,
-            mailbox,
-            json,
+        Some(Commands::Mail {
+            action:
+                MailAction::Show {
+                    selector,
+                    mailbox,
+                    json,
+                },
         }) => {
             let account_config = account_for_selector(&selector, &account_config, &global_config)?;
             let message = routed_show(&account_config, &selector, mailbox.as_deref()).await?;
@@ -8586,31 +8812,37 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             }
         }
 
-        Some(Commands::ListMessages {
-            mailbox,
-            limit,
-            json,
+        Some(Commands::Mail {
+            action:
+                MailAction::List {
+                    mailbox,
+                    limit,
+                    json,
+                },
         }) => {
             routed_list_messages(&account_config, mailbox.as_deref(), limit, json).await?;
         }
 
-        Some(Commands::Search {
-            query,
-            mailbox,
-            from,
-            to,
-            cc,
-            subject,
-            body,
-            filename,
-            has_attachment,
-            after,
-            before,
-            limit,
-            sort,
-            full,
-            local,
-            json,
+        Some(Commands::Mail {
+            action:
+                MailAction::Search {
+                    query,
+                    mailbox,
+                    from,
+                    to,
+                    cc,
+                    subject,
+                    body,
+                    filename,
+                    has_attachment,
+                    after,
+                    before,
+                    limit,
+                    sort,
+                    full,
+                    local,
+                    json,
+                },
         }) => {
             // One parser, one AST (#0086a): the positional grammar and the
             // flags build the identical query. A malformed query is an error
@@ -8834,6 +9066,33 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             }
         },
 
+        // The invitation mail rather than its event: the mail's own account
+        // answers, as for every other received selector, so a cross-account
+        // selector names its account. The invitation, the reply it builds and
+        // the submission are the daemon's, `ANO-4`'s refusal included; the
+        // one line the command prints is this process's.
+        Some(Commands::Event {
+            action:
+                EventAction::Respond {
+                    event,
+                    mailbox,
+                    response,
+                    answer,
+                    propose,
+                    json,
+                },
+        }) if mailbox.is_some()
+            || event.starts_with(mailypoppins::selector::SCHEME)
+            || mailypoppins::selector::looks_like_path(&event) =>
+        {
+            let account_config = account_for_selector(&event, &account_config, &global_config)?;
+            let invite = InvitationMail {
+                selector: &event,
+                mailbox: mailbox.as_deref(),
+            };
+            routed_rsvp(&account_config, invite, response, &answer, &propose, json).await?;
+        }
+
         Some(Commands::Event { action }) => {
             let account = pick_account_named(&global_config, cli.account.as_deref())?
                 .name
@@ -8874,6 +9133,7 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
                 }
                 EventAction::Respond {
                     event,
+                    mailbox: _,
                     response,
                     answer,
                     propose,
@@ -8916,12 +9176,14 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             cmd_outbox(&account_config, action).await?;
         }
 
-        Some(Commands::Store { action }) => {
-            let StoreAction::Gc {
-                dry_run,
-                force,
-                all_accounts,
-            } = action;
+        Some(Commands::Util {
+            action:
+                UtilAction::Gc {
+                    dry_run,
+                    force,
+                    all_accounts,
+                },
+        }) => {
             let accounts: Vec<AccountConfig> = if all_accounts {
                 global_config.accounts.clone()
             } else {
@@ -8941,12 +9203,16 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             }
         }
 
-        Some(Commands::Cutover { dry_run }) => {
+        Some(Commands::Util {
+            action: UtilAction::Cutover { dry_run },
+        }) => {
             let acct = cli.account.clone();
             routed_cutover(&accounts_for(&global_config, acct.as_deref())?, dry_run).await?;
         }
 
-        Some(Commands::DumpKeys { json, .. }) => {
+        Some(Commands::Util {
+            action: UtilAction::DumpKeys { json, .. },
+        }) => {
             if json {
                 print!("{}", mailypoppins::tui::dump_keys_json());
             } else {
@@ -8954,7 +9220,9 @@ async fn run(matches: clap::ArgMatches, cli: Cli) -> Result<()> {
             }
         }
 
-        Some(Commands::DumpMailbox { json: _, mailbox }) => {
+        Some(Commands::Util {
+            action: UtilAction::DumpMailbox { json: _, mailbox },
+        }) => {
             // `--json` is `required = true`, so the format is already pinned.
             let accounts: Vec<mailypoppins::config::AccountConfig> = match cli.account {
                 Some(ref name) => global_config
@@ -10081,9 +10349,10 @@ mod tests {
         );
     }
 
-    /// `mp delete` dispatches on the selector shape, not a second command
-    /// (#0073): the reserved `drafts` mailbox segment, or `--mailbox drafts`
-    /// beside an elided selector, names a draft; anything else is received.
+    /// `mp draft delete` and `mp mail delete` each refuse the other kind of
+    /// selector by its shape (#0073): the reserved `drafts` mailbox segment,
+    /// or `--mailbox drafts` beside an elided selector, names a draft;
+    /// anything else is received.
     #[test]
     fn a_drafts_selector_is_recognised_by_its_mailbox_segment() {
         assert!(is_drafts_selector("mp://tum/drafts/abc123", None).unwrap());
@@ -10106,12 +10375,28 @@ mod tests {
     fn all_accounts_conflicts_with_an_account_selector() {
         use clap::Parser;
         for args in [
-            &["mp", "send-approved", "--all-accounts", "-A", "work", "-y"][..],
-            &["mp", "store", "gc", "--all-accounts", "-A", "work"][..],
+            &[
+                "mp",
+                "draft",
+                "send-approved",
+                "--all-accounts",
+                "-A",
+                "work",
+                "-y",
+            ][..],
+            &["mp", "util", "gc", "--all-accounts", "-A", "work"][..],
             &["mp", "sync", "--all-accounts", "--account", "work"][..],
             &["mp", "-A", "work", "sync", "--all-accounts"][..],
-            &["mp", "-A", "work", "send-approved", "--all-accounts", "-y"][..],
-            &["mp", "--account", "work", "store", "gc", "--all-accounts"][..],
+            &[
+                "mp",
+                "-A",
+                "work",
+                "draft",
+                "send-approved",
+                "--all-accounts",
+                "-y",
+            ][..],
+            &["mp", "--account", "work", "util", "gc", "--all-accounts"][..],
         ] {
             let err = super::Cli::try_parse_from(args)
                 .and_then(|cli| super::refuse_all_accounts_with_selector(&cli))
@@ -10122,9 +10407,14 @@ mod tests {
                 "{args:?} must be refused"
             );
         }
-        assert!(
-            super::Cli::try_parse_from(["mp", "send-approved", "--all-accounts", "-y"]).is_ok()
-        );
+        assert!(super::Cli::try_parse_from([
+            "mp",
+            "draft",
+            "send-approved",
+            "--all-accounts",
+            "-y"
+        ])
+        .is_ok());
     }
 
     /// `-A` on a command that acts on no account is refused, written before or
@@ -10138,7 +10428,10 @@ mod tests {
             (&["mp", "-A", "x", "daemon", "stop"][..], "daemon stop"),
             (&["mp", "daemon", "-A", "x", "status"][..], "daemon status"),
             (&["mp", "completions", "zsh", "-A", "x"][..], "completions"),
-            (&["mp", "--account", "x", "dump-keys"][..], "dump-keys"),
+            (
+                &["mp", "--account", "x", "util", "dump-keys"][..],
+                "util dump-keys",
+            ),
             (&["mp", "account", "list", "-A", "x"][..], "account list"),
             (&["mp", "config", "path", "-A", "x"][..], "config path"),
             (&["mp", "-A", "x", "config", "show"][..], "config show"),
@@ -10184,23 +10477,31 @@ mod tests {
     }
 
     /// `-s` and `--no-signature` belong to the commands that write a
-    /// signature: `new`, `reply`, `forward`, and `send` with `--invite`.
+    /// signature: `draft new`, `draft reply`, `draft forward`, and
+    /// `draft send` with `--invite`.
     #[test]
     fn the_signature_flags_are_only_on_the_draft_writers() {
         use clap::Parser;
         for args in [
-            &["mp", "new", "memo", "-s", "work"][..],
-            &["mp", "reply", "msg@example.com", "--no-signature"][..],
-            &["mp", "forward", "msg@example.com", "--signature", "work"][..],
-            &["mp", "send", "--invite", "-s", "work"][..],
+            &["mp", "draft", "new", "memo", "-s", "work"][..],
+            &["mp", "draft", "reply", "msg@example.com", "--no-signature"][..],
+            &[
+                "mp",
+                "draft",
+                "forward",
+                "msg@example.com",
+                "--signature",
+                "work",
+            ][..],
+            &["mp", "draft", "send", "--invite", "-s", "work"][..],
         ] {
             assert!(super::Cli::try_parse_from(args).is_ok(), "{args:?} parses");
         }
         for args in [
-            &["mp", "-s", "work", "new", "memo"][..],
-            &["mp", "list", "--no-signature"][..],
+            &["mp", "-s", "work", "draft", "new", "memo"][..],
+            &["mp", "draft", "list", "--no-signature"][..],
             &["mp", "sync", "-s", "work"][..],
-            &["mp", "send", "memo", "-s", "work"][..],
+            &["mp", "draft", "send", "memo", "-s", "work"][..],
         ] {
             assert!(
                 super::Cli::try_parse_from(args).is_err(),
@@ -10256,7 +10557,7 @@ mod tests {
                 "x",
             ][..],
             &["mp", "event", "respond", "ev-1", "accept", "-A", "x"][..],
-            &["mp", "cutover", "--dry-run", "-A", "x"][..],
+            &["mp", "util", "cutover", "--dry-run", "-A", "x"][..],
             &["mp", "config", "set-password", "smtp", "-A", "x"][..],
             &["mp", "config", "oauth2-login", "--account", "x"][..],
         ] {
@@ -10264,6 +10565,130 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{args:?} must parse: {e}"));
             assert_eq!(cli.account.as_deref(), Some("x"), "{args:?}");
         }
+    }
+
+    /// Every flat name 0.14 retired fails as a usage error naming its
+    /// replacement, written alone or after the global options (PERSO-436).
+    #[test]
+    fn every_old_command_name_is_refused_with_its_replacement() {
+        let message = |args: &[&str]| {
+            super::renamed_command(args).map(|error| {
+                assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+                assert_eq!(error.exit_code(), 2, "{args:?} is a usage error");
+                error.to_string()
+            })
+        };
+        for (old, new) in super::RENAMED_COMMANDS {
+            for args in [
+                vec!["mp", old, "x"],
+                vec!["mp", "-A", "work", old, "x"],
+                vec!["mp", "--account", "work", old, "x"],
+                vec!["mp", "--account=work", old, "x"],
+                vec!["mp", "-Awork", old, "x"],
+                vec!["mp", "--profile", "dev", "-A", "work", old, "x"],
+                vec!["mp", "--profile=dev", old, "x"],
+            ] {
+                let text = message(&args).unwrap_or_else(|| panic!("{args:?} must be refused"));
+                assert!(
+                    text.contains(&format!("`mp {old}` was renamed in 0.14: use {new}.")),
+                    "{text}"
+                );
+                assert!(text.contains("`mp --help` lists the commands"), "{text}");
+            }
+        }
+        let delete = message(&["mp", "delete", "x"]).unwrap();
+        assert!(
+            delete.contains("`mp draft delete`") && delete.contains("`mp mail delete`"),
+            "{delete}"
+        );
+        let invite = message(&["mp", "-A", "work", "invite", "accept", "x"]).unwrap();
+        assert!(
+            invite.contains("`mp event respond <selector> accept|tentative|decline`"),
+            "{invite}"
+        );
+        let store = message(&["mp", "store", "gc"]).unwrap();
+        assert!(store.contains("`mp util gc`"), "{store}");
+    }
+
+    /// The table reads the command word only: a new command, an option's
+    /// value or a word after `--` that spells an old name runs as typed.
+    #[test]
+    fn a_new_command_or_an_option_value_is_not_an_old_name() {
+        for args in [
+            &["mp"][..],
+            &["mp", "--help"][..],
+            &["mp", "draft", "list"][..],
+            &["mp", "mail", "archive", "send"][..],
+            &["mp", "-A", "list", "draft", "list"][..],
+            &["mp", "--account", "archive", "mail", "list"][..],
+            &["mp", "--profile", "send", "sync"][..],
+            &["mp", "--", "archive"][..],
+            &["mp", "block", "add", "spam@example.com"][..],
+            &["mp", "-A", "work", "block", "list"][..],
+            &["mp", "block", "--help"][..],
+            &["mp", "block"][..],
+            &["mp", "drafts/a3f9c2e1b4d5f607"][..],
+        ] {
+            assert!(
+                super::renamed_command(args).is_none(),
+                "{args:?} is no old command"
+            );
+        }
+        // The old `mp block <address>` is still caught past the noun.
+        assert!(super::renamed_command(["mp", "block", "spam@example.com"]).is_some());
+        // No old name is a command of today but `block`, which the word after
+        // it tells apart.
+        let cmd = super::cli_command();
+        for (old, _) in super::RENAMED_COMMANDS {
+            assert!(
+                *old == "block" || cmd.find_subcommand(old).is_none(),
+                "`mp {old}` is both refused and a command"
+            );
+        }
+    }
+
+    /// `mp event respond` takes an event id or the received invitation mail,
+    /// by selector or by key with `--mailbox` (PERSO-436).
+    #[test]
+    fn event_respond_takes_an_event_id_or_an_invitation_mail() {
+        use clap::Parser;
+        let respond = |args: &[&str]| match super::Cli::try_parse_from(args)
+            .unwrap_or_else(|e| panic!("{args:?} must parse: {e}"))
+            .command
+        {
+            Some(super::Commands::Event {
+                action: super::EventAction::Respond { event, mailbox, .. },
+            }) => (event, mailbox),
+            _ => panic!("{args:?} is `mp event respond`"),
+        };
+        assert_eq!(
+            respond(&["mp", "event", "respond", "AAMkAG", "accept"]),
+            ("AAMkAG".to_string(), None)
+        );
+        assert_eq!(
+            respond(&[
+                "mp",
+                "event",
+                "respond",
+                "mp://tum/INBOX/inv@example.com",
+                "decline",
+                "--comment",
+                "away",
+            ]),
+            ("mp://tum/INBOX/inv@example.com".to_string(), None)
+        );
+        assert_eq!(
+            respond(&[
+                "mp",
+                "event",
+                "respond",
+                "inv@example.com",
+                "tentative",
+                "--mailbox",
+                "INBOX",
+            ]),
+            ("inv@example.com".to_string(), Some("INBOX".to_string()))
+        );
     }
 
     /// `mp calendar view` takes `-A` more than once, before or after the

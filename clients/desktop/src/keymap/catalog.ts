@@ -1,5 +1,5 @@
 // The GUI's view of the TUI KEYMAP: src/keymap/keymap.json is generated from
-// `mp dump-keys --json` (pnpm gen:keymap), and the key help and the command
+// `mp util dump-keys --json` (pnpm gen:keymap), and the key help and the command
 // palette both render from it. What this file adds is only the binding from
 // a KEYMAP row to a GUI action, or the milestone that will bring it.
 
@@ -512,7 +512,7 @@ export const GUI_ENTRIES: PaletteEntry[] = [
   { section: "ACTIVITY", label: "Dismiss all notices", keys: [], id: "dismiss_all_notices", badge: null },
   // The TUI has no outbox view: `go` is free in its `g` go family, and `R`
   // in every context; `d` is the view's own reading of Delete.
-  // The TUI has no invitation form (the CLI's `mp send --invite`) and no key
+  // The TUI has no invitation form (the CLI's `mp draft send --invite`) and no key
   // for one: the palette and the Calendar view's toolbar.
   { section: "CALENDAR", label: "New invitation", keys: [], id: "new_invitation", badge: null },
   // The second and third actions of the CALENDAR rows `h/l` and `a/d/w`.

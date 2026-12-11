@@ -1,5 +1,5 @@
-//! The blocked senders over a real socket, and `mp block`, `mp unblock` and
-//! `mp blocked` in front of them (PERSO-261).
+//! The blocked senders over a real socket, and `mp block add`, `mp block remove` and
+//! `mp block list` in front of them (PERSO-261).
 //!
 //! The list, the matching, the judged mark and the moved memory are
 //! unit-tested beside their code (`src/daemon/senders.rs`); this file pins
@@ -719,7 +719,7 @@ fn mp_block_unblock_and_blocked_round_trip() {
     let slice = Slice::start(|root| {
         ingest(root, ALPHA, 1, "spam1@x", "spam@x.com");
     });
-    let out = slice.daemon.mp_routed(&["block", "Spam@X.com"]);
+    let out = slice.daemon.mp_routed(&["block", "add", "Spam@X.com"]);
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(
         out.status.success(),
@@ -735,35 +735,37 @@ fn mp_block_unblock_and_blocked_round_trip() {
 
     let out = slice
         .daemon
-        .mp_routed(&["block", "@bulk.example", "--keep-existing"]);
+        .mp_routed(&["block", "add", "@bulk.example", "--keep-existing"]);
     assert!(out.status.success());
-    let out = slice.daemon.mp_routed(&["blocked"]);
+    let out = slice.daemon.mp_routed(&["block", "list"]);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "@bulk.example\nspam@x.com\n"
     );
-    let out = slice.daemon.mp_routed(&["blocked", "--json"]);
+    let out = slice.daemon.mp_routed(&["block", "list", "--json"]);
     let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(listed, json!({"entries": ["@bulk.example", "spam@x.com"]}));
 
-    let out = slice.daemon.mp_routed(&["unblock", "spam@x.com"]);
+    let out = slice.daemon.mp_routed(&["block", "remove", "spam@x.com"]);
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(stdout.contains("Unblocked spam@x.com"), "{stdout}");
-    let out = slice.daemon.mp_routed(&["unblock", "spam@x.com"]);
+    let out = slice.daemon.mp_routed(&["block", "remove", "spam@x.com"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("spam@x.com was not blocked"));
-    let out = slice.daemon.mp_routed(&["unblock", "@bulk.example"]);
+    let out = slice
+        .daemon
+        .mp_routed(&["block", "remove", "@bulk.example"]);
     assert!(out.status.success());
-    let out = slice.daemon.mp_routed(&["blocked"]);
+    let out = slice.daemon.mp_routed(&["block", "list"]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "No blocked senders\n");
 
-    let out = slice.daemon.mp_routed(&["block", "example.com"]);
+    let out = slice.daemon.mp_routed(&["block", "add", "example.com"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("give a full address"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let out = slice.daemon.mp_routed(&["block", "@example.com"]);
+    let out = slice.daemon.mp_routed(&["block", "add", "@example.com"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&out.stderr).contains(
@@ -772,7 +774,7 @@ fn mp_block_unblock_and_blocked_round_trip() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let out = slice.daemon.mp_routed(&["blocked"]);
+    let out = slice.daemon.mp_routed(&["block", "list"]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "No blocked senders\n");
     assert_eq!(slice.mailbox_of(ALPHA, "spam1@x"), "Junk");
 }

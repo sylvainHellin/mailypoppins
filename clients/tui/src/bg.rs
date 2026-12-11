@@ -1199,7 +1199,7 @@ mod tests {
     /// and no `hit_order`: the hits are appended and stay in the order they
     /// arrived, the cursor stays on the hit it was on rather than jumping to
     /// the first server hit (every one carries the same `seq`), and the footer
-    /// reads them as relevance, as `mp search` does, rather than naming the
+    /// reads them as relevance, as `mp mail search` does, rather than naming the
     /// order the overlay asked for.
     #[test]
     fn an_older_daemons_settle_keeps_the_arrival_order_and_the_cursor() {

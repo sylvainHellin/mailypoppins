@@ -205,7 +205,201 @@ pub fn mp_command(root: &Path) -> Command {
     cmd
 }
 
+/// The commands 0.14 nested under nouns (PERSO-436), today's path first and
+/// the pre-daemon binary's after it.
+const RENAMED: &[(&[&str], &[&str])] = &[
+    (&["draft", "new"], &["new"]),
+    (&["draft", "reply"], &["reply"]),
+    (&["draft", "forward"], &["forward"]),
+    (&["draft", "edit"], &["edit"]),
+    (&["draft", "list"], &["list"]),
+    (&["draft", "path"], &["path"]),
+    (&["draft", "validate"], &["validate"]),
+    (&["draft", "approve"], &["mark-approved"]),
+    (&["draft", "unapprove"], &["mark-draft"]),
+    (&["draft", "send-approved"], &["send-approved"]),
+    (&["draft", "send"], &["send"]),
+    (&["draft", "delete"], &["delete"]),
+    (&["mailbox", "list"], &["list-mailboxes"]),
+    (&["mail", "list"], &["list-messages"]),
+    (&["mail", "show"], &["show"]),
+    (&["mail", "search"], &["search"]),
+    (&["mail", "export"], &["export"]),
+    (&["mail", "archive"], &["archive"]),
+    (&["mail", "move"], &["move"]),
+    (&["mail", "delete"], &["delete"]),
+    (&["attachment", "open"], &["open"]),
+    (&["attachment", "save"], &["save"]),
+    (&["block", "add"], &["block"]),
+    (&["block", "remove"], &["unblock"]),
+    (&["block", "list"], &["blocked"]),
+    (&["event", "respond"], &["invite"]),
+    (&["util", "gc"], &["store", "gc"]),
+    (&["util", "cutover"], &["cutover"]),
+    (&["util", "dump-mailbox"], &["dump-mailbox"]),
+    (&["util", "dump-keys"], &["dump-keys"]),
+];
+
+/// Where the command starts in `args`: past the global options before it.
+fn command_at(args: &[String]) -> usize {
+    let mut at = 0;
+    while at < args.len() {
+        match args[at].as_str() {
+            "-A" | "--account" | "--profile" => at += 2,
+            word if word.starts_with('-') => at += 1,
+            _ => break,
+        }
+    }
+    at.min(args.len())
+}
+
+/// The [`RENAMED`] row today's `args` start with, and where its command is.
+fn renamed_row(
+    args: &[String],
+) -> Option<(usize, &'static [&'static str], &'static [&'static str])> {
+    let at = command_at(args);
+    let rest = &args[at..];
+    RENAMED
+        .iter()
+        .find(|(today, _)| {
+            rest.len() >= today.len() && rest.iter().zip(*today).all(|(a, b)| a == b)
+        })
+        // `event respond` on an event id is today's and the oracle's alike:
+        // only an invitation mail was `mp invite`.
+        .filter(|(today, _)| *today != ["event", "respond"] || respond_names_mail(&rest[2..]))
+        .map(|(today, old)| (at, *today, *old))
+}
+
+/// Today's argv as the pre-daemon oracle spells it.
+///
+/// 0.14 nested the flat commands under nouns (PERSO-436); the oracle knows
+/// the flat names only, so a parity row hands it the same request under its
+/// old name ([`RENAMED`]): `mail archive` becomes `archive`, `draft approve`
+/// becomes `mark-approved`, `util gc` becomes `store gc`, and `event respond`
+/// on an invitation mail becomes `invite <answer> <selector>`. The global
+/// options before the command keep their place; a command the rename left
+/// alone, or an argv with none, passes through unchanged.
+pub fn oracle_argv<S: AsRef<str>>(args: &[S]) -> Vec<String> {
+    let args: Vec<String> = args.iter().map(|arg| arg.as_ref().to_string()).collect();
+    let Some((at, today, old)) = renamed_row(&args) else {
+        return args;
+    };
+    let tail = &args[at + today.len()..];
+    let mut renamed: Vec<String> = args[..at].to_vec();
+    renamed.extend(old.iter().map(|word| word.to_string()));
+    match today {
+        // The old `delete` told a draft by its `drafts` mailbox, which
+        // `mp draft delete` lets a bare id leave out.
+        ["draft", "delete"] => renamed.extend(tail.iter().map(|arg| {
+            if arg.starts_with('-') || arg.contains('/') {
+                arg.clone()
+            } else {
+                format!("drafts/{arg}")
+            }
+        })),
+        // `invite <answer> <selector>` was `event respond <selector> <answer>`.
+        ["event", "respond"] => {
+            renamed.extend([tail[1].clone(), tail[0].clone()]);
+            renamed.extend(tail[2..].iter().cloned());
+        }
+        _ => renamed.extend(tail.iter().cloned()),
+    }
+    renamed
+}
+
+/// The pre-daemon command path `old` (`["store", "gc"]`, `["invite",
+/// "accept"]`) as today's binary names it, for a help screen recorded under
+/// the old name.
+pub fn todays_command(old: &[&str]) -> Vec<String> {
+    let row = RENAMED.iter().find(|(_, before)| {
+        old.len() >= before.len() && old.iter().zip(*before).all(|(a, b)| a == b)
+    });
+    match row {
+        // The `store` noun went with its one verb.
+        None if old == ["store"] => vec!["util".to_string()],
+        // `invite accept` and its siblings are all `event respond`.
+        Some((today, ["invite"])) => today.iter().map(|word| word.to_string()).collect(),
+        Some((today, before)) => today
+            .iter()
+            .chain(&old[before.len()..])
+            .map(|word| word.to_string())
+            .collect(),
+        None => old.iter().map(|word| word.to_string()).collect(),
+    }
+}
+
+/// The oracle's output naming commands as today's binary names them.
+///
+/// A usage error prints the command's path (`Usage: mp dump-mailbox --json`)
+/// and a hint names the command to run next (`mp mark-draft`, `mp path
+/// <selector>`), both renamed in 0.14 (PERSO-436), so this takes that
+/// deliberate change out of a parity row the way
+/// [`graph_without_smtp_warning`] does. The command the row ran names its
+/// own path; any other old name is rewritten by [`RENAMED`] except the two
+/// it cannot decide alone: `delete`, today's `draft delete` or `mail delete`,
+/// and `invite`, whose arguments moved.
+pub fn todays_command_names(args: &[&str], mut out: Output) -> Output {
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let ran = renamed_row(&args).map(|(_, today, old)| (today, old));
+    out.stdout = todays_names_in(&String::from_utf8_lossy(&out.stdout), ran).into_bytes();
+    out.stderr = todays_names_in(&String::from_utf8_lossy(&out.stderr), ran).into_bytes();
+    out
+}
+
+/// `text` with each `mp <old name>` spelled as today's binary names it; see
+/// [`todays_command_names`].
+fn todays_names_in(
+    text: &str,
+    ran: Option<(&'static [&'static str], &'static [&'static str])>,
+) -> String {
+    let rows = ran.into_iter().chain(
+        RENAMED
+            .iter()
+            .filter(|(_, old)| !matches!(old, ["delete"] | ["invite"]))
+            .copied(),
+    );
+    let mut text = text.to_string();
+    for (today, old) in rows {
+        let (before, after) = (
+            format!("mp {}", old.join(" ")),
+            format!("mp {}", today.join(" ")),
+        );
+        let mut renamed = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(found) = rest.find(&before) {
+            let end = found + before.len();
+            let opens = rest[..found]
+                .chars()
+                .next_back()
+                .is_none_or(|prev| matches!(prev, ' ' | '\n' | '`' | '(' | '\''));
+            let closes = rest[end..]
+                .chars()
+                .next()
+                .is_none_or(|next| matches!(next, ' ' | '\n' | '\'' | '`' | ')' | ',' | '.' | ':'));
+            renamed.push_str(&rest[..found]);
+            renamed.push_str(if opens && closes { &after } else { &before });
+            rest = &rest[end..];
+        }
+        renamed.push_str(rest);
+        text = renamed;
+    }
+    text
+}
+
+/// Whether `mp event respond`'s arguments name an invitation mail (a
+/// selector, or a key beside `--mailbox`) rather than an event.
+fn respond_names_mail(tail: &[String]) -> bool {
+    tail.len() >= 2
+        && (tail[0].starts_with("mp://")
+            || tail
+                .iter()
+                .any(|arg| arg == "--mailbox" || arg.starts_with("--mailbox=")))
+}
+
 /// A sandboxed invocation of the pre-daemon oracle, with its stdio piped.
+///
+/// A caller with today's command names passes them through [`oracle_argv`]
+/// first, as [`oracle`] does.
 pub fn oracle_command(root: &Path) -> Command {
     let mut cmd = Command::new(oracle_bin());
     sandbox_env(&mut cmd, root);
@@ -618,17 +812,22 @@ pub fn pin_theme(root: &Path) {
 /// Run the pre-daemon binary against `tmp` and collect its output.
 pub fn oracle(args: &[&str], tmp: &Path) -> Output {
     fs::create_dir_all(tmp).unwrap_or_else(|e| panic!("create {}: {e}", tmp.display()));
-    let args = without_sort_relevance(args);
+    let today = without_sort_relevance(args);
+    let args = oracle_argv(&today);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let args = args.as_slice();
-    todays_frontmatter_refusals(without_retired_body_sentence(todays_password_refusals(
-        graph_without_smtp_warning(piped_since_0144(
-            args,
-            oracle_command(tmp)
-                .args(args)
-                .output()
-                .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
-        )),
-    )))
+    todays_command_names(
+        &today,
+        todays_frontmatter_refusals(without_retired_body_sentence(todays_password_refusals(
+            graph_without_smtp_warning(piped_since_0144(
+                args,
+                oracle_command(tmp)
+                    .args(args)
+                    .output()
+                    .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
+            )),
+        ))),
+    )
 }
 
 /// The oracle's output with a draft whose frontmatter is not YAML refused as

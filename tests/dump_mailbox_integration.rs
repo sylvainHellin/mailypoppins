@@ -1,4 +1,4 @@
-//! Contract for `mp dump-mailbox --json`, the envelope oracle (#0049 unit 0c,
+//! Contract for `mp util dump-mailbox --json`, the envelope oracle (#0049 unit 0c,
 //! flipped onto the store by #0038 unit A).
 //!
 //! parity, all of it. The dump is the only oracle that survives the nuke of
@@ -20,7 +20,7 @@
 //! temporary tree, so the test never reads the real mailstore or the real
 //! config and never touches the network.
 //!
-//! Since P4-U2 `mp dump-mailbox` starts a daemon on demand, and that daemon
+//! Since P4-U2 `mp util dump-mailbox` starts a daemon on demand, and that daemon
 //! outlives the temp tree it was reading. The fixture is therefore a
 //! [`support::parity::SandboxRoot`], which stops it when the test ends;
 //! everything else about the suite is unchanged.
@@ -301,7 +301,7 @@ const EXPECTED: &str = concat!(
 #[test]
 fn dump_mailbox_emits_the_recorded_envelope_shape() {
     let tmp = fixture_tree();
-    let out = dump(&tmp, &["dump-mailbox", "--json"]);
+    let out = dump(&tmp, &["util", "dump-mailbox", "--json"]);
     assert_eq!(out, EXPECTED);
     assert!(
         !out.contains(&tmp.path().to_string_lossy().to_string()),
@@ -314,8 +314,8 @@ fn dump_mailbox_emits_the_recorded_envelope_shape() {
 #[test]
 fn dump_mailbox_is_deterministic_across_runs() {
     let tmp = fixture_tree();
-    let first = dump(&tmp, &["dump-mailbox", "--json"]);
-    let second = dump(&tmp, &["dump-mailbox", "--json"]);
+    let first = dump(&tmp, &["util", "dump-mailbox", "--json"]);
+    let second = dump(&tmp, &["util", "dump-mailbox", "--json"]);
     assert_eq!(first, second);
 }
 
@@ -325,7 +325,7 @@ fn dump_mailbox_is_deterministic_across_runs() {
 fn dump_mailbox_honours_account_and_mailbox_selectors() {
     let tmp = fixture_tree();
 
-    let beta = dump(&tmp, &["-A", "beta", "dump-mailbox", "--json"]);
+    let beta = dump(&tmp, &["-A", "beta", "util", "dump-mailbox", "--json"]);
     assert_eq!(beta.lines().count(), 1);
     assert!(beta.contains(r#""account":"beta""#));
 
@@ -334,6 +334,7 @@ fn dump_mailbox_honours_account_and_mailbox_selectors() {
         &[
             "-A",
             "alpha",
+            "util",
             "dump-mailbox",
             "--json",
             "--mailbox",
@@ -348,6 +349,7 @@ fn dump_mailbox_honours_account_and_mailbox_selectors() {
         &[
             "-A",
             "alpha",
+            "util",
             "dump-mailbox",
             "--json",
             "--mailbox",
@@ -362,6 +364,7 @@ fn dump_mailbox_honours_account_and_mailbox_selectors() {
         &[
             "-A",
             "alpha",
+            "util",
             "dump-mailbox",
             "--json",
             "--mailbox",
@@ -397,7 +400,7 @@ fn dump_mailbox_reports_the_answered_and_forwarded_flags() {
     mailypoppins::store::write::set_forwarded(&store, forwarded.id).expect("set forwarded");
     drop(store);
 
-    let out = dump(&tmp, &["-A", "alpha", "dump-mailbox", "--json"]);
+    let out = dump(&tmp, &["-A", "alpha", "util", "dump-mailbox", "--json"]);
     let answered_line = out
         .lines()
         .find(|l| l.contains("<f7ef260c@example.com>"))
@@ -422,7 +425,7 @@ fn dump_mailbox_reports_the_answered_and_forwarded_flags() {
 fn dump_mailbox_requires_the_json_flag() {
     let tmp = fixture_tree();
     let out = Command::new(MP)
-        .args(["dump-mailbox"])
+        .args(["util", "dump-mailbox"])
         .env("HOME", tmp.path())
         .env("MAILYPOPPINS_CONFIG_DIR", tmp.path().join("config"))
         .env("MAILYPOPPINS_DATA_DIR", tmp.path().join("data"))

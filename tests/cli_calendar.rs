@@ -15,7 +15,7 @@
 //!   views and back;
 //! - `mp event show` renders the card, and `mp event respond` reaches the fake
 //!   with each answer, its comment and its send choice;
-//! - `mp invite` answers through `event.respond`: through the server on an
+//! - `mp event respond` on an invitation mail answers through `event.respond`: through the server on an
 //!   account whose calendar holds the invitation's event, by iMIP reply on an
 //!   account without a backend.
 //!
@@ -563,7 +563,7 @@ fn calendar_list_view_hide_and_show_through_the_cli() {
     assert!(bad_date.contains("YYYY-MM-DD"), "{bad_date}");
 }
 
-/// `mp event show` and `mp event respond`, and `mp invite` on an account
+/// `mp event show` and `mp event respond`, on the event and on its invitation mail, on an account
 /// whose calendar holds the invitation's event.
 #[test]
 fn event_show_and_respond_through_the_cli() {
@@ -640,8 +640,15 @@ fn event_show_and_respond_through_the_cli() {
     );
     slice.ok(&["event", "respond", "ev-meeting", "decline", "-A", SERVER]);
 
-    // `mp invite` on the meeting's invitation mail answers the server event.
-    let invited = slice.ok(&["invite", "accept", SERVER_INVITE, "--comment", "on my way"]);
+    // `mp event respond` on the meeting's invitation mail answers the server event.
+    let invited = slice.ok(&[
+        "event",
+        "respond",
+        SERVER_INVITE,
+        "accept",
+        "--comment",
+        "on my way",
+    ]);
     assert!(
         invited.contains("Accepted: Project review \u{2014} replied to ada@example.com"),
         "{invited}"
@@ -885,7 +892,7 @@ fn a_new_time_is_proposed_and_taken_through_the_cli() {
     assert_eq!((moved("start"), moved("end")), (at(23, 8), at(23, 9)));
 }
 
-/// `mp invite` on an account without a backend still sends the iMIP reply,
+/// `mp event respond` on an invitation mail of an account without a backend still sends the iMIP reply,
 /// now through `event.respond`, and refuses `--no-send-response` there.
 #[test]
 fn mp_invite_still_answers_an_imip_invitation() {
@@ -896,19 +903,21 @@ fn mp_invite_still_answers_an_imip_invitation() {
     let silent = slice.err(&[
         "-A",
         IMIP,
-        "invite",
+        "event",
+        "respond",
+        IMIP_INVITE,
         "decline",
         "--no-send-response",
-        IMIP_INVITE,
     ]);
     assert!(silent.contains("send_response"), "{silent}");
 
     let replied = slice.ok(&[
         "-A",
         IMIP,
-        "invite",
-        "accept",
+        "event",
+        "respond",
         IMIP_INVITE,
+        "accept",
         "--comment",
         "gladly",
     ]);
@@ -940,7 +949,7 @@ fn mp_invite_still_answers_an_imip_invitation() {
 
     // A Graph account sends no iMIP reply: without a server calendar to answer
     // through, its invitation is refused once the selector has resolved.
-    let graph = slice.err(&["-A", OUTLOOK, "invite", "accept", OUTLOOK_INVITE]);
+    let graph = slice.err(&["-A", OUTLOOK, "event", "respond", OUTLOOK_INVITE, "accept"]);
     assert!(
         graph.contains("RSVP is not supported for Graph accounts yet"),
         "{graph}"
@@ -968,7 +977,7 @@ fn an_undelivered_imip_reply_fails_with_and_without_json() {
 }
 
 /// An answer whose reply the organizer's server deferred waits in the
-/// outbox, which is no failure: `mp invite` and `mp event respond` exit 0,
+/// outbox, which is no failure: `mp event respond` exits 0 on an event and on its invitation mail alike,
 /// print the answer with the organizer as waiting in the outbox, and
 /// `--json` names them under `queued` (PERSO-348, review).
 #[test]
@@ -976,7 +985,7 @@ fn a_deferred_reply_waits_in_the_outbox_and_exits_zero() {
     let slice = Slice::start_refusing(&[("chair@tum.de", "451 4.3.0 try again later")]);
     let event = format!("imip:{}", row_of(slice.root(), IMIP));
     let waits = "chair@tum.de (To): ";
-    let invited = slice.ok(&["-A", IMIP, "invite", "accept", IMIP_INVITE]);
+    let invited = slice.ok(&["-A", IMIP, "event", "respond", IMIP_INVITE, "accept"]);
     assert!(
         invited.contains(waits) && invited.contains("waits in the outbox"),
         "{invited}"
@@ -994,7 +1003,7 @@ fn a_deferred_reply_waits_in_the_outbox_and_exits_zero() {
 /// On a CalDAV server that does not schedule, the answer is on the server
 /// whatever became of the reply mp mailed: one the organizer's server
 /// refused for good exits 0 and names the organizer with the reason, in
-/// `mp event respond` and `mp invite` alike, and neither says the reply
+/// `mp event respond` on an event and on its invitation mail alike, and neither says the reply
 /// has not reached the organizer "yet", as nothing will send it again
 /// (PERSO-348, review).
 #[test]
@@ -1008,7 +1017,7 @@ fn a_refused_reply_on_a_server_that_does_not_schedule_keeps_the_answer() {
         printed.contains(": the iMIP reply did not reach the organizer\n"),
         "{printed}"
     );
-    let invited = slice.ok(&["invite", "decline", SERVER_INVITE]);
+    let invited = slice.ok(&["event", "respond", SERVER_INVITE, "decline"]);
     assert!(invited.contains(refused), "{invited}");
     assert!(
         invited.contains(" \u{2014} the reply to ada@example.com did not reach them\n"),
@@ -1634,7 +1643,7 @@ fn a_graph_account_cancels_no_invitation_by_mail() {
 }
 
 /// `mp event update` on an invitation mail prints the attendees the server
-/// refused it for, as `mp send` prints a refused recipient.
+/// refused it for, as `mp draft send` prints a refused recipient.
 #[test]
 fn an_invitation_update_names_the_attendees_the_server_refused() {
     let slice = Slice::start_organised_refusing(&[("cy@example.com", "550 no such user")]);

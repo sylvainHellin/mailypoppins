@@ -242,7 +242,7 @@ describe("server search", () => {
     expect(within(list).getAllByRole("option")).toHaveLength(2);
   });
 
-  it("names the terms the local store answered beside the count, as mp search does (PERSO-131)", async () => {
+  it("names the terms the local store answered beside the count, as mp mail search does (PERSO-131)", async () => {
     const { user } = renderApp();
     await shellReady();
     await searchServer(user, "has:attachment");
@@ -315,7 +315,7 @@ describe("server search", () => {
     expect(status()).toHaveTextContent(/^0 results on the server$/);
   });
 
-  it("says when the limit cut the answer, in mp search's words with the search bar's remedy (PERSO-175)", async () => {
+  it("says when the limit cut the answer, in mp mail search's words with the search bar's remedy (PERSO-175)", async () => {
     const { user } = renderApp();
     await shellReady();
     await searchServer(user, "handover");

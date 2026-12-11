@@ -9,6 +9,6 @@ export type DraftSource = {
  */
 id: string,
 /**
- * Its canonical selector, which is what `mp reply` prints first.
+ * Its canonical selector, which is what `mp draft reply` prints first.
  */
 selector: string, };

@@ -1,9 +1,9 @@
 //! The draft slice, moved onto the daemon (#0123, plan unit P4-U5).
 //!
 //! Ten commands answer from the drafts directory and the drafts index today
-//! and must answer from the daemon tomorrow without a byte moving: `mp new`,
-//! `mp list`, `mp validate`, `mp mark-approved`, `mp mark-draft`, `mp path`,
-//! `mp edit`, `mp reply [--all]`, `mp forward`, and the bare-selector dry run
+//! and must answer from the daemon tomorrow without a byte moving: `mp draft new`,
+//! `mp draft list`, `mp draft validate`, `mp draft approve`, `mp draft unapprove`, `mp draft path`,
+//! `mp draft edit`, `mp draft reply [--all]`, `mp draft forward`, and the bare-selector dry run
 //! (`mp <selector>`). Nine methods carry them, and `docs/parity-matrix.md`
 //! rows DFT-01 to DFT-09 name every one of them.
 //!
@@ -104,8 +104,8 @@
 //!
 //! **The resolver must see a draft that was written a moment ago.** The
 //! pre-daemon binary rebuilds the drafts index from the directory at the start
-//! of every command, so `mp new` then `mp path`, or an agent writing a file
-//! and `mp list` reading it, work with no delay
+//! of every command, so `mp draft new` then `mp draft path`, or an agent writing a file
+//! and `mp draft list` reading it, work with no delay
 //! (`tests/cli_selector_contract.rs` pins both). A resolution that waited for
 //! the watcher's settled inventory would answer "no such draft" for up to a
 //! poll plus a debounce, so `draft.approve`'s watcher lookup (P3b-U10) becomes
@@ -119,8 +119,8 @@
 //! approve/demote results, and `path` on `DraftSkip` and `DraftCollision`.
 //! Each of them is **absolute** and **under `<data>/accounts/<account>/drafts/`**,
 //! which [`every_path_a_draft_method_returns_is_a_draft_path`] checks for all
-//! of them at once. `mp path` is the one selector-to-path edge in the product
-//! (DFT-06) and `mp edit` is a client-side editor session on the file it names,
+//! of them at once. `mp draft path` is the one selector-to-path edge in the product
+//! (DFT-06) and `mp draft edit` is a client-side editor session on the file it names,
 //! so a path-free draft family would delete a documented feature.
 //!
 //! `DraftSkip` carries a path because a draft that will not parse has no id to
@@ -130,7 +130,7 @@
 //! ## `draft.create`
 //!
 //! `name` is the user's argument verbatim; the `.md` suffixing rule
-//! (`mp new note` -> `note.md`, `mp new note.txt` -> `note.txt`) is the
+//! (`mp draft new note` -> `note.md`, `mp draft new note.txt` -> `note.txt`) is the
 //! daemon's, because the daemon owns the directory the file lands in. The id
 //! is minted by `store::drafts::new_id` and written into the file before the
 //! selector is handed out, so a printed selector always resolves
@@ -146,7 +146,7 @@
 //! ties by id), which the client prints without re-sorting. `to` and `subject` stay
 //! `Option`, which is where this row differs from the snapshot row
 //! `mp_protocol::events::DraftChanged`: the snapshot flattens a missing
-//! subject to `""`, and `mp list` prints the dimmed subject line only when the
+//! subject to `""`, and `mp draft list` prints the dimmed subject line only when the
 //! file has one, so the two would not render the same.
 //!
 //! `skipped` and `collisions` are what the refresh reported, in the order the
@@ -156,7 +156,7 @@
 //! ## `draft.validate`
 //!
 //! One `DraftReport` per draft, in listing order, or one for the draft a
-//! selector names. `error` is the single line `mp validate` prints after the
+//! selector names. `error` is the single line `mp draft validate` prints after the
 //! dash and `warnings` are the strings it joins with `", "`; the exit code
 //! stays the client's decision (1 when any report is invalid), because the
 //! daemon refuses nothing here -- an invalid draft is an answer, not an error.
@@ -179,7 +179,7 @@
 //! `signature` mirror the two global flags, and the daemon resolves the
 //! account's signature from configuration exactly as the client used to.
 //! The result is a `DraftCreated` whose `source` names the message the draft
-//! answers, because `mp reply` prints that selector before the new one.
+//! answers, because `mp draft reply` prints that selector before the new one.
 //!
 //! # Parity, and what proves routing
 //!
@@ -204,9 +204,9 @@
 //! ([`mask_minted_ids`]) and is byte-identical after that; the id itself is
 //! pinned by shape, and the file it names is asserted to exist.
 //!
-//! `mp edit` runs `$EDITOR` **in the client** on the path the daemon named.
+//! `mp draft edit` runs `$EDITOR` **in the client** on the path the daemon named.
 //! [`mp_edit_hands_the_editor_the_path_mp_path_prints`] proves it with a stub
-//! editor that records its argument: the recorded path is `mp path`'s output,
+//! editor that records its argument: the recorded path is `mp draft path`'s output,
 //! it exists, and both binaries record the same one.
 //!
 //! # The two legacy suites, twinned
@@ -225,21 +225,21 @@
 //!   `draft::mark_as_approved` and friends directly, over a `SourceMessage`
 //!   built by hand, and assert on the bytes of the file they wrote. No CLI
 //!   surface shows most of that. What is twinned here is the half a command
-//!   can reach: the reply and forward *files* `mp reply` and `mp forward`
+//!   can reach: the reply and forward *files* `mp draft reply` and `mp draft forward`
 //!   write (subject prefixing, the recorded `in-reply-to`, the carried
 //!   attachments), and the approve/demote state machine including its two
 //!   refusals.
 //! - `test_forward_then_archive_source_keeps_attachment_resolvable` needs
-//!   `mp archive`, which is the message-mutation slice (P4-U7). It stays where
+//!   `mp mail archive`, which is the message-mutation slice (P4-U7). It stays where
 //!   it is until then.
 //! - `cli_selector_contract.rs`'s `an_externally_written_draft_shows_up_within_one_second`
-//!   has two halves. The `mp list` half is twinned; the other half polls
+//!   has two halves. The `mp draft list` half is twinned; the other half polls
 //!   `store::drafts::fingerprint` in process, which is the TUI's reader and
 //!   not a command.
 //! - The same file's `a_cross_account_drafts_selector_deletes_from_its_own_account`
-//!   and `a_send_bound_to_another_account_fails_loudly_…` need `mp delete` and
-//!   `mp send`, which are P4-U7 and P4-U11. The cross-account *resolution*
-//!   they rest on is twinned here through `mp path`.
+//!   and `a_send_bound_to_another_account_fails_loudly_…` need `mp draft delete` and
+//!   `mp draft send`, which are P4-U7 and P4-U11. The cross-account *resolution*
+//!   they rest on is twinned here through `mp draft path`.
 
 mod support;
 
@@ -269,9 +269,9 @@ const INVALID_PARAMS: i32 = -32602;
 use support::draft_fixture as fixture;
 use support::draft_fixture::Stash;
 use support::parity::{
-    assert_byte_identical, mp_command, mp_no_daemon, oracle, oracle_command, pin_font_size,
-    socket_path, todays_password_refusals, DaemonFixture, SandboxRoot, EXIT_UNAVAILABLE,
-    REQUIRE_ENV,
+    assert_byte_identical, mp_command, mp_no_daemon, oracle, oracle_argv, oracle_command,
+    pin_font_size, socket_path, todays_password_refusals, DaemonFixture, SandboxRoot,
+    EXIT_UNAVAILABLE, REQUIRE_ENV,
 };
 
 /// Upper bound on any single wait: a connection, a handshake, one call.
@@ -308,16 +308,16 @@ const DRAFT_COMMANDS: [&str; 6] = [
     "draft.reply",
 ];
 
-/// Every field of a listed draft row: the whole of what `mp list` and a GUI
+/// Every field of a listed draft row: the whole of what `mp draft list` and a GUI
 /// draft list may say about a draft.
 ///
 /// `cc` and `date` joined it in P5-U4 (#0124), for a TUI drafts list that
 /// renders the same row a mailbox listing renders: it prints the Cc line and
-/// sorts by the `date:` field. `mp list` reads neither, so its output did not
+/// sorts by the `date:` field. `mp draft list` reads neither, so its output did not
 /// move; the protocol changelog carries the entry.
 ///
 /// `bcc` joined it in #0131, for a client's recipients dialog that edits all
-/// three recipient fields from the listed row; `mp list` reads it neither.
+/// three recipient fields from the listed row; `mp draft list` reads it neither.
 const ENTRY_FIELDS: [&str; 11] = [
     "bcc", "cc", "date", "id", "path", "ready", "selector", "status", "subject", "to", "valid",
 ];
@@ -364,8 +364,8 @@ impl Run<'_> {
         String::from_utf8_lossy(&self.out.stderr).into_owned()
     }
 
-    /// The one file this run created, which is what `mp new`, `mp reply` and
-    /// `mp forward` each leave behind.
+    /// The one file this run created, which is what `mp draft new`, `mp draft reply` and
+    /// `mp draft forward` each leave behind.
     fn only_created(&self) -> &Path {
         assert_eq!(
             self.created.len(),
@@ -496,10 +496,10 @@ impl Slice {
     }
 }
 
-/// The oracle's `mp validate` of a whole account with each draft file that
+/// The oracle's `mp draft validate` of a whole account with each draft file that
 /// does not parse named as today's binary names it.
 ///
-/// The pre-daemon binary left such a file out of `mp validate`, and answered
+/// The pre-daemon binary left such a file out of `mp draft validate`, and answered
 /// "No drafts to validate" when it was the only one; since PERSO-298 the run
 /// prints `✗ <path> - <parse error>` for each after the reports, counts it
 /// as invalid and exits 1. This takes that deliberate change out of a parity
@@ -509,7 +509,7 @@ fn validate_names_skipped_files(args: &[&str], root: &Path, mut out: Output) -> 
         ["-A", account, rest @ ..] => (*account, rest),
         rest => (fixture::ACCOUNT, rest),
     };
-    if rest != ["validate"] {
+    if rest != ["draft", "validate"] {
         return out;
     }
     let (_, _, skipped) =
@@ -537,7 +537,7 @@ fn validate_names_skipped_files(args: &[&str], root: &Path, mut out: Output) -> 
         assert_eq!(
             stdout,
             format!("No drafts to validate for {account}\n"),
-            "the oracle's `mp validate` ends in its summary or names no draft"
+            "the oracle's `mp draft validate` ends in its summary or names no draft"
         );
         format!(
             "{named}\nValidation complete: 0 valid, {} invalid\n",
@@ -660,7 +660,7 @@ fn assert_identical_modulo_ids(left: &Output, right: &Output) {
 
 /// Nothing a draft method answers may name a file that is not a draft.
 ///
-/// A `path` field is the exception the family is allowed (`mp path` is the one
+/// A `path` field is the exception the family is allowed (`mp draft path` is the one
 /// selector-to-path edge), and this is the shape of that exception: absolute,
 /// and under the account's own drafts directory. Everything else - the store,
 /// the blobs, the runtime directory - stays invisible.
@@ -825,7 +825,7 @@ async fn draft_create_writes_a_skeleton_and_names_it() {
             .join("quartalsbericht.md")
             .display()
             .to_string(),
-        "`mp new note` writes note.md, and the daemon owns that rule because it owns the directory"
+        "`mp draft new note` writes note.md, and the daemon owns that rule because it owns the directory"
     );
     assert!(
         created.source.is_none(),
@@ -949,7 +949,7 @@ async fn a_minted_id_has_the_shape_the_index_mints() {
 // 3. `draft.list`
 // ---------------------------------------------------------------------------
 
-/// Every row `mp list` prints, with the fields it prints them from and no
+/// Every row `mp draft list` prints, with the fields it prints them from and no
 /// others.
 #[tokio::test]
 async fn draft_list_carries_every_row_the_listing_prints() {
@@ -1139,7 +1139,7 @@ async fn draft_list_refuses_an_unknown_account_and_an_unknown_status() {
 // ---------------------------------------------------------------------------
 
 /// One report per draft, or one for the draft a selector names, with the
-/// diagnostics `mp validate` prints.
+/// diagnostics `mp draft validate` prints.
 #[tokio::test]
 async fn draft_validate_reports_every_draft_or_the_one_asked_for() {
     let slice = Slice::start();
@@ -1227,7 +1227,7 @@ async fn draft_validate_refuses_only_what_it_cannot_address() {
 
 /// A relative `attachments:` entry is checked where the send path looks for
 /// it, beside the draft file (ATT-03), not against the daemon's cwd: a file
-/// sitting next to the draft draws no warning in `mp validate` or in the
+/// sitting next to the draft draws no warning in `mp draft validate` or in the
 /// send preview, and a missing one still does (PERSO-215).
 #[tokio::test]
 async fn validate_and_preview_find_a_relative_attachment_beside_the_draft() {
@@ -1254,7 +1254,7 @@ async fn validate_and_preview_find_a_relative_attachment_beside_the_draft() {
     .await;
     assert_eq!(
         validation.reports[0].warnings, wanted,
-        "mp validate warns only about the entry missing beside the draft"
+        "mp draft validate warns only about the entry missing beside the draft"
     );
 
     let preview: DraftPreview = call_typed(
@@ -1266,7 +1266,7 @@ async fn validate_and_preview_find_a_relative_attachment_beside_the_draft() {
     assert_eq!(preview.warnings, wanted, "and so does the send preview");
 }
 
-/// An entry that is empty after trimming names no file: `mp validate` and
+/// An entry that is empty after trimming names no file: `mp draft validate` and
 /// the send preview warn about it in the words a refused send uses, rather
 /// than reading it as the drafts directory, which holds files (PERSO-215).
 #[tokio::test]
@@ -1293,7 +1293,7 @@ async fn validate_and_preview_warn_about_an_empty_attachment_entry() {
         .await;
         assert_eq!(
             validation.reports[0].warnings, wanted,
-            "mp validate warns about the empty entry {entry:?}"
+            "mp draft validate warns about the empty entry {entry:?}"
         );
 
         let preview: DraftPreview = call_typed(
@@ -1347,7 +1347,7 @@ async fn draft_path_resolves_every_spelling_to_the_canonical_answer() {
         );
         assert_eq!(
             location.status, "draft",
-            "the status is here because `mp mark-approved` needs the previous one"
+            "the status is here because `mp draft approve` needs the previous one"
         );
     }
 
@@ -1517,7 +1517,7 @@ async fn approving_an_approved_draft_is_a_no_op_with_an_answer() {
 /// ago is addressable, without waiting for a watcher poll.
 ///
 /// The pre-daemon binary rebuilds the index at the start of every command, so
-/// `mp new … && mp mark-approved …` works. A resolution that only consulted
+/// `mp draft new … && mp draft approve …` works. A resolution that only consulted
 /// the watcher's settled inventory would answer "no such draft" for up to a
 /// poll plus a debounce, and that would be a regression no parity table would
 /// catch, because the oracle would fail the same way if it were slow.
@@ -1770,7 +1770,7 @@ async fn draft_reply_builds_a_draft_from_a_stored_message() {
             fixture::ACCOUNT,
             support::read_fixture::BERICHT
         ),
-        "the canonical selector of the source, which is what `mp reply` prints first"
+        "the canonical selector of the source, which is what `mp draft reply` prints first"
     );
     assert_eq!(source.id, "inbox/1", "and its <mailbox>/<uid> id");
 
@@ -1973,34 +1973,34 @@ async fn every_path_a_draft_method_returns_is_a_draft_path() {
 // 10. Parity with the pre-daemon binary
 // ---------------------------------------------------------------------------
 
-/// `mp list`, filtered and unfiltered, on both accounts and on the one with no
+/// `mp draft list`, filtered and unfiltered, on both accounts and on the one with no
 /// store.
 const LIST_PARITY: &[&[&str]] = &[
-    &["list"],
-    &["list", "--status", "draft"],
-    &["list", "--status", "approved"],
-    &["list", "--status", "sent"],
-    &["-A", "beta", "list"],
-    &["-A", "delta", "list"],
+    &["draft", "list"],
+    &["draft", "list", "--status", "draft"],
+    &["draft", "list", "--status", "approved"],
+    &["draft", "list", "--status", "sent"],
+    &["-A", "beta", "draft", "list"],
+    &["-A", "delta", "draft", "list"],
 ];
 
-/// `mp validate`, the whole account and one draft of it, valid and not.
+/// `mp draft validate`, the whole account and one draft of it, valid and not.
 const VALIDATE_PARITY: &[&[&str]] = &[
-    &["validate"],
-    &["validate", fixture::VALID],
-    &["validate", fixture::NO_SUBJECT],
-    &["validate", fixture::UNKNOWN_ID],
-    &["-A", "beta", "validate"],
+    &["draft", "validate"],
+    &["draft", "validate", fixture::VALID],
+    &["draft", "validate", fixture::NO_SUBJECT],
+    &["draft", "validate", fixture::UNKNOWN_ID],
+    &["-A", "beta", "draft", "validate"],
 ];
 
-/// `mp path`, every spelling and every refusal.
+/// `mp draft path`, every spelling and every refusal.
 const PATH_PARITY: &[&[&str]] = &[
-    &["path", fixture::VALID],
-    &["path", fixture::APPROVED],
-    &["path", fixture::UNKNOWN_ID],
-    &["path", "mp://beta/drafts/e0000000000000b1"],
-    &["path", "mp://zeta/drafts/a0000000000000d1"],
-    &["path", "./drafts/angebot.md"],
+    &["draft", "path", fixture::VALID],
+    &["draft", "path", fixture::APPROVED],
+    &["draft", "path", fixture::UNKNOWN_ID],
+    &["draft", "path", "mp://beta/drafts/e0000000000000b1"],
+    &["draft", "path", "mp://zeta/drafts/a0000000000000d1"],
+    &["draft", "path", "./drafts/angebot.md"],
 ];
 
 /// The bare-selector dry run, which is a preview and never a path.
@@ -2013,38 +2013,45 @@ const PREVIEW_PARITY: &[&[&str]] = &[
 
 /// The state machine, including both no-ops and both refusals.
 const MARK_PARITY: &[&[&str]] = &[
-    &["mark-approved", fixture::VALID],
-    &["mark-approved", fixture::APPROVED],
-    &["mark-approved", fixture::SENT],
-    &["mark-approved", fixture::UNKNOWN_ID],
-    &["mark-draft", fixture::APPROVED],
-    &["mark-draft", fixture::VALID],
-    &["mark-draft", fixture::SENT],
-    &["mark-approved", "./drafts/angebot.md"],
+    &["draft", "approve", fixture::VALID],
+    &["draft", "approve", fixture::APPROVED],
+    &["draft", "approve", fixture::SENT],
+    &["draft", "approve", fixture::UNKNOWN_ID],
+    &["draft", "unapprove", fixture::APPROVED],
+    &["draft", "unapprove", fixture::VALID],
+    &["draft", "unapprove", fixture::SENT],
+    &["draft", "approve", "./drafts/angebot.md"],
 ];
 
 /// The three commands that mint an id, compared with the id masked.
 const MINTING_PARITY: &[&[&str]] = &[
-    &["new", "quartalsbericht"],
-    &["reply", support::read_fixture::BERICHT],
-    &["reply", "--all", support::read_fixture::BERICHT],
+    &["draft", "new", "quartalsbericht"],
+    &["draft", "reply", support::read_fixture::BERICHT],
+    &["draft", "reply", "--all", support::read_fixture::BERICHT],
     &[
+        "draft",
         "reply",
         "--mailbox",
         "inbox",
         support::read_fixture::KICKOFF,
     ],
-    &["forward", support::read_fixture::BERICHT],
+    &["draft", "forward", support::read_fixture::BERICHT],
 ];
 
 /// The refusals of the minting commands, which mint nothing and are therefore
 /// compared literally.
 const MINTING_REFUSAL_PARITY: &[&[&str]] = &[
-    &["new", "angebot"],
-    &["reply", "nothing-here@example.com"],
-    &["forward", "nothing-here@example.com"],
-    &["reply", "./inbox/message.md"],
-    &["-A", "delta", "reply", support::read_fixture::BERICHT],
+    &["draft", "new", "angebot"],
+    &["draft", "reply", "nothing-here@example.com"],
+    &["draft", "forward", "nothing-here@example.com"],
+    &["draft", "reply", "./inbox/message.md"],
+    &[
+        "-A",
+        "delta",
+        "draft",
+        "reply",
+        support::read_fixture::BERICHT,
+    ],
 ];
 
 /// The gate of the whole slice: stdout, stderr and exit code, against the
@@ -2113,43 +2120,52 @@ fn the_minting_commands_agree_once_the_minted_id_is_masked() {
     }
 }
 
-/// `mp edit` asks the daemon for the path and runs `$EDITOR` **in the client**,
+/// `mp draft edit` asks the daemon for the path and runs `$EDITOR` **in the client**,
 /// which is what a stub editor recording its argument proves.
 ///
-/// The recorded path is `mp path`'s output and it exists, on both routes: a
+/// The recorded path is `mp draft path`'s output and it exists, on both routes: a
 /// client that ran the editor on a path of its own invention, or a daemon that
 /// ran an editor of its own, would fail here.
 #[test]
 fn mp_edit_hands_the_editor_the_path_mp_path_prints() {
     let slice = Slice::start();
-    let expected = slice.agreed_stdout(&["path", fixture::VALID]);
+    let expected = slice.agreed_stdout(&["draft", "path", fixture::VALID]);
     let expected = expected.trim().to_string();
     assert!(
         Path::new(&expected).is_file(),
-        "`mp path` names a file that exists: {expected}"
+        "`mp draft path` names a file that exists: {expected}"
     );
 
     let editor = stub_editor(slice.root(), 0);
     let log = slice.root().join("editor.log");
 
-    for (route, mut command) in [
-        ("routed", {
-            let mut cmd = mp_command(slice.root());
-            cmd.env(REQUIRE_ENV, "1");
-            cmd
-        }),
-        ("pre-daemon", oracle_command(slice.root())),
+    let edit = ["draft", "edit", fixture::VALID];
+    for (route, mut command, args) in [
+        (
+            "routed",
+            {
+                let mut cmd = mp_command(slice.root());
+                cmd.env(REQUIRE_ENV, "1");
+                cmd
+            },
+            edit.map(String::from).to_vec(),
+        ),
+        (
+            "pre-daemon",
+            oracle_command(slice.root()),
+            oracle_argv(&edit),
+        ),
     ] {
         let _ = fs::remove_file(&log);
         let out = command
             .env("EDITOR", &editor)
             .env("MP_EDITOR_LOG", &log)
-            .args(["edit", fixture::VALID])
+            .args(args)
             .output()
-            .expect("run mp edit");
+            .expect("run mp draft edit");
         assert!(
             out.status.success(),
-            "{route}: `mp edit` failed: {}",
+            "{route}: `mp draft edit` failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         let recorded = fs::read_to_string(&log)
@@ -2157,12 +2173,12 @@ fn mp_edit_hands_the_editor_the_path_mp_path_prints() {
         assert_eq!(
             recorded.trim(),
             expected,
-            "{route}: the editor was handed the path `mp path` prints"
+            "{route}: the editor was handed the path `mp draft path` prints"
         );
         assert!(
             String::from_utf8_lossy(&out.stdout)
                 .contains(&fixture::selector(fixture::ACCOUNT, fixture::VALID)),
-            "{route}: `mp edit` prints the canonical selector when the editor exits cleanly"
+            "{route}: `mp draft edit` prints the canonical selector when the editor exits cleanly"
         );
     }
 }
@@ -2170,11 +2186,11 @@ fn mp_edit_hands_the_editor_the_path_mp_path_prints() {
 /// Of two editors neither of which needs a terminal, `$VISUAL` runs before
 /// `$EDITOR`, by the one resolver `mp config open`, the TUI and the desktop
 /// take too (`mp_core::editor`, PERSO-320): with a failing `$EDITOR` beside
-/// it, `mp edit` runs `$VISUAL` and succeeds.
+/// it, `mp draft edit` runs `$VISUAL` and succeeds.
 #[test]
 fn mp_edit_runs_visual_before_editor() {
     let slice = Slice::start();
-    let expected = slice.agreed_stdout(&["path", fixture::VALID]);
+    let expected = slice.agreed_stdout(&["draft", "path", fixture::VALID]);
     let visual = stub_editor(slice.root(), 0);
     let editor = stub_editor(slice.root(), 3);
     let log = slice.root().join("visual-editor.log");
@@ -2183,12 +2199,12 @@ fn mp_edit_runs_visual_before_editor() {
         .env("VISUAL", &visual)
         .env("EDITOR", &editor)
         .env("MP_EDITOR_LOG", &log)
-        .args(["edit", fixture::VALID])
+        .args(["draft", "edit", fixture::VALID])
         .output()
-        .expect("run mp edit");
+        .expect("run mp draft edit");
     assert!(
         out.status.success(),
-        "`mp edit` ran $VISUAL, not the failing $EDITOR: {}",
+        "`mp draft edit` ran $VISUAL, not the failing $EDITOR: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
@@ -2212,16 +2228,16 @@ fn mp_edit_reports_an_editor_that_failed_identically() {
     let routed = routed
         .env("EDITOR", &editor)
         .env("MP_EDITOR_LOG", &log)
-        .args(["edit", fixture::VALID])
+        .args(["draft", "edit", fixture::VALID])
         .output()
-        .expect("run mp edit");
+        .expect("run mp draft edit");
     let direct = todays_password_refusals(
         oracle_command(slice.root())
             .env("EDITOR", &editor)
             .env("MP_EDITOR_LOG", &log)
-            .args(["edit", fixture::VALID])
+            .args(oracle_argv(&["draft", "edit", fixture::VALID]))
             .output()
-            .expect("run mp edit"),
+            .expect("run mp draft edit"),
     );
     assert!(!routed.status.success(), "the stub editor exits 3");
     assert_byte_identical(&routed, &direct);
@@ -2251,9 +2267,9 @@ fn stub_editor(root: &Path, code: i32) -> PathBuf {
 fn two_routed_runs_agree_with_each_other() {
     let slice = Slice::start();
     for args in [
-        ["list"].as_slice(),
-        ["validate", fixture::VALID].as_slice(),
-        ["path", fixture::VALID].as_slice(),
+        ["draft", "list"].as_slice(),
+        ["draft", "validate", fixture::VALID].as_slice(),
+        ["draft", "path", fixture::VALID].as_slice(),
         [fixture::VALID].as_slice(),
     ] {
         let first = slice.routed(args);
@@ -2281,15 +2297,15 @@ fn no_draft_command_can_still_answer_without_a_daemon() {
     fixture::seed(root.path());
 
     for args in [
-        ["new", "irgendwas"].as_slice(),
-        ["list"].as_slice(),
-        ["validate"].as_slice(),
-        ["mark-approved", fixture::VALID].as_slice(),
-        ["mark-draft", fixture::APPROVED].as_slice(),
-        ["path", fixture::VALID].as_slice(),
-        ["edit", fixture::VALID].as_slice(),
-        ["reply", support::read_fixture::BERICHT].as_slice(),
-        ["forward", support::read_fixture::BERICHT].as_slice(),
+        ["draft", "new", "irgendwas"].as_slice(),
+        ["draft", "list"].as_slice(),
+        ["draft", "validate"].as_slice(),
+        ["draft", "approve", fixture::VALID].as_slice(),
+        ["draft", "unapprove", fixture::APPROVED].as_slice(),
+        ["draft", "path", fixture::VALID].as_slice(),
+        ["draft", "edit", fixture::VALID].as_slice(),
+        ["draft", "reply", support::read_fixture::BERICHT].as_slice(),
+        ["draft", "forward", support::read_fixture::BERICHT].as_slice(),
         [fixture::VALID].as_slice(),
     ] {
         let out = mp_no_daemon(args, root.path());
@@ -2312,14 +2328,14 @@ fn the_draft_commands_are_answered_by_the_daemon() {
     let slice = Slice::start();
     let stash = Stash::take(slice.root());
     for args in [
-        ["new", "geroutet"].as_slice(),
-        ["list"].as_slice(),
-        ["validate", fixture::VALID].as_slice(),
-        ["mark-approved", fixture::VALID].as_slice(),
-        ["mark-draft", fixture::VALID].as_slice(),
-        ["path", fixture::VALID].as_slice(),
-        ["reply", support::read_fixture::BERICHT].as_slice(),
-        ["forward", support::read_fixture::BERICHT].as_slice(),
+        ["draft", "new", "geroutet"].as_slice(),
+        ["draft", "list"].as_slice(),
+        ["draft", "validate", fixture::VALID].as_slice(),
+        ["draft", "approve", fixture::VALID].as_slice(),
+        ["draft", "unapprove", fixture::VALID].as_slice(),
+        ["draft", "path", fixture::VALID].as_slice(),
+        ["draft", "reply", support::read_fixture::BERICHT].as_slice(),
+        ["draft", "forward", support::read_fixture::BERICHT].as_slice(),
         [fixture::VALID].as_slice(),
     ] {
         let out = slice.routed(args);
@@ -2356,24 +2372,24 @@ fn the_selector_contract_holds_on_both_routes() {
         .join("angebot.md")
         .display()
         .to_string();
-    for command in [
-        "mark-approved",
-        "mark-draft",
+    for verb in [
+        "approve",
+        "unapprove",
         "validate",
         "path",
         "edit",
         "reply",
         "forward",
     ] {
-        slice.for_each_binary(&[command, path.as_str()], |run| {
+        slice.for_each_binary(&["draft", verb, path.as_str()], |run| {
             assert!(
                 !run.out.status.success(),
-                "{}: `mp {command} <path>` must fail",
+                "{}: `mp draft {verb} <path>` must fail",
                 run.route
             );
             assert!(
                 run.stderr().contains("looks like a filesystem path"),
-                "{}: `mp {command} <path>` must name the mistake: {}",
+                "{}: `mp draft {verb} <path>` must name the mistake: {}",
                 run.route,
                 run.stderr()
             );
@@ -2387,15 +2403,20 @@ fn the_selector_contract_holds_on_both_routes() {
     }
 
     // printed_selectors_round_trip_and_mp_path_lands_on_a_real_file: the
-    // printed selector resolves, and `mp path` lands on the file that was
+    // printed selector resolves, and `mp draft path` lands on the file that was
     // written. The id is minted, so the round trip is asserted rather than the
     // bytes.
-    slice.for_each_binary_modulo_ids(&["new", "quartalsbericht"], |run| {
+    slice.for_each_binary_modulo_ids(&["draft", "new", "quartalsbericht"], |run| {
         let printed = run.stdout();
         let selector = printed
             .split_whitespace()
             .find(|word| word.starts_with("mp://"))
-            .unwrap_or_else(|| panic!("{}: `mp new` prints one selector: {printed}", run.route))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}: `mp draft new` prints one selector: {printed}",
+                    run.route
+                )
+            })
             .to_string();
         let created = run.only_created().to_path_buf();
 
@@ -2404,11 +2425,11 @@ fn the_selector_contract_holds_on_both_routes() {
             selector.rsplit('/').next().expect("an id").to_string(),
             format!("drafts/{}", selector.rsplit('/').next().expect("an id")),
         ] {
-            let out = resolve_with(run, &["path", &spelling]);
+            let out = resolve_with(run, &["draft", "path", &spelling]);
             assert_eq!(
                 out.trim(),
                 created.display().to_string(),
-                "{}: {spelling} resolves to the file `mp new` wrote",
+                "{}: {spelling} resolves to the file `mp draft new` wrote",
                 run.route
             );
         }
@@ -2417,11 +2438,11 @@ fn the_selector_contract_holds_on_both_routes() {
     // renaming_a_draft_keeps_its_selector_working: identity is the `id:`
     // field, not the filename, which is what makes it safe for an agent to
     // reorganise the directory.
-    slice.for_each_binary(&["path", fixture::VALID], |run| {
+    slice.for_each_binary(&["draft", "path", fixture::VALID], |run| {
         let before = PathBuf::from(run.stdout().trim());
         let after = before.with_file_name("ganz-anders.md");
         fs::rename(&before, &after).expect("rename the draft");
-        let out = resolve_with(run, &["path", fixture::VALID]);
+        let out = resolve_with(run, &["draft", "path", fixture::VALID]);
         assert_eq!(
             out.trim(),
             after.display().to_string(),
@@ -2431,7 +2452,7 @@ fn the_selector_contract_holds_on_both_routes() {
         fs::rename(&after, &before).expect("rename it back");
     });
 
-    // an_externally_written_draft_shows_up_within_one_second, the `mp list`
+    // an_externally_written_draft_shows_up_within_one_second, the `mp draft list`
     // half: a fresh process refreshes the index at startup, so the draft an
     // agent wrote is listed by the next command.
     let external = slice.drafts_dir(fixture::ACCOUNT).join("von-aussen.md");
@@ -2446,7 +2467,7 @@ fn the_selector_contract_holds_on_both_routes() {
         ),
     )
     .expect("write the agent's draft");
-    slice.for_each_binary(&["list"], |run| {
+    slice.for_each_binary(&["draft", "list"], |run| {
         assert!(
             run.stdout().contains("Von aussen"),
             "{}: the draft another process wrote is listed: {}",
@@ -2457,7 +2478,7 @@ fn the_selector_contract_holds_on_both_routes() {
     fs::remove_file(&external).expect("remove the agent's draft");
 
     // an_unknown_key_names_the_namespace_it_searched.
-    slice.for_each_binary(&["path", fixture::UNKNOWN_ID], |run| {
+    slice.for_each_binary(&["draft", "path", fixture::UNKNOWN_ID], |run| {
         assert!(
             !run.out.status.success(),
             "{}: an unknown id fails",
@@ -2474,6 +2495,7 @@ fn the_selector_contract_holds_on_both_routes() {
     // a_selector_naming_an_unconfigured_account_fails_with_that_account_named.
     slice.for_each_binary(
         &[
+            "draft",
             "path",
             &format!(
                 "mp://{}/drafts/{}",
@@ -2492,10 +2514,11 @@ fn the_selector_contract_holds_on_both_routes() {
         },
     );
 
-    // The cross-account rule the `mp delete` test rests on: a selector naming
+    // The cross-account rule the `mp draft delete` test rests on: a selector naming
     // the second account resolves in that account, without `-A`.
     slice.for_each_binary(
         &[
+            "draft",
             "path",
             &fixture::selector(fixture::OTHER_ACCOUNT, fixture::BETA_DRAFT),
         ],
@@ -2520,7 +2543,7 @@ fn resolve_with(run: &Run, args: &[&str]) -> String {
             cmd.args(args).output().expect("run mp")
         }
         _ => oracle_command(run.root)
-            .args(args)
+            .args(oracle_argv(args))
             .output()
             .expect("run mp"),
     };
@@ -2544,7 +2567,7 @@ fn the_draft_lifecycle_contract_holds_on_both_routes() {
     let verschickt = slice.drafts_dir(fixture::ACCOUNT).join("verschickt.md");
 
     // test_mark_as_approved.
-    slice.for_each_binary(&["mark-approved", fixture::VALID], |run| {
+    slice.for_each_binary(&["draft", "approve", fixture::VALID], |run| {
         assert!(run.out.status.success(), "{}: {}", run.route, run.stderr());
         assert!(
             fs::read_to_string(&angebot)
@@ -2558,7 +2581,7 @@ fn the_draft_lifecycle_contract_holds_on_both_routes() {
     // test_mark_as_approved_already_approved: exit 0, and a pipe gets the
     // bare selector where a terminal gets the `ℹ … is already approved`
     // line (#0144).
-    slice.for_each_binary(&["mark-approved", fixture::APPROVED], |run| {
+    slice.for_each_binary(&["draft", "approve", fixture::APPROVED], |run| {
         assert!(run.out.status.success(), "{}: {}", run.route, run.stderr());
         assert!(
             run.stdout().starts_with("mp://alpha/drafts/") && run.stdout().lines().count() == 1,
@@ -2570,8 +2593,8 @@ fn the_draft_lifecycle_contract_holds_on_both_routes() {
 
     // test_mark_as_approved_sent_fails, and its demotion twin.
     for args in [
-        ["mark-approved", fixture::SENT],
-        ["mark-draft", fixture::SENT],
+        ["draft", "approve", fixture::SENT],
+        ["draft", "unapprove", fixture::SENT],
     ] {
         slice.for_each_binary(&args, |run| {
             assert!(
@@ -2590,7 +2613,7 @@ fn the_draft_lifecycle_contract_holds_on_both_routes() {
     }
 
     // test_mark_as_draft_demotes_approved and test_mark_as_draft_already_draft.
-    slice.for_each_binary(&["mark-draft", fixture::APPROVED], |run| {
+    slice.for_each_binary(&["draft", "unapprove", fixture::APPROVED], |run| {
         assert!(run.out.status.success(), "{}: {}", run.route, run.stderr());
         assert!(
             fs::read_to_string(slice.drafts_dir(fixture::ACCOUNT).join("freigabe.md"))
@@ -2600,7 +2623,7 @@ fn the_draft_lifecycle_contract_holds_on_both_routes() {
             run.route
         );
     });
-    slice.for_each_binary(&["mark-draft", fixture::VALID], |run| {
+    slice.for_each_binary(&["draft", "unapprove", fixture::VALID], |run| {
         assert!(run.out.status.success(), "{}: {}", run.route, run.stderr());
         assert!(
             run.stdout().starts_with("mp://alpha/drafts/") && run.stdout().lines().count() == 1,
@@ -2612,7 +2635,7 @@ fn the_draft_lifecycle_contract_holds_on_both_routes() {
 
     // test_parse_and_validate_draft, through the command that shows it: the
     // invalid draft is reported and the exit code says so.
-    slice.for_each_binary(&["validate"], |run| {
+    slice.for_each_binary(&["draft", "validate"], |run| {
         assert_eq!(
             run.out.status.code(),
             Some(1),
@@ -2635,7 +2658,7 @@ fn the_reply_and_forward_contract_holds_on_both_routes() {
     let slice = Slice::start();
 
     // test_create_reply_draft, a_reply_draft_records_the_message_it_answers.
-    slice.for_each_binary_modulo_ids(&["reply", support::read_fixture::BERICHT], |run| {
+    slice.for_each_binary_modulo_ids(&["draft", "reply", support::read_fixture::BERICHT], |run| {
         let document = fs::read_to_string(run.only_created()).expect("the reply file");
         assert!(
             document.contains("subject: \"Re: Bericht über Anträge\""),
@@ -2671,45 +2694,51 @@ fn the_reply_and_forward_contract_holds_on_both_routes() {
     });
 
     // test_create_reply_all_draft.
-    slice.for_each_binary_modulo_ids(&["reply", "--all", support::read_fixture::BERICHT], |run| {
-        let document = fs::read_to_string(run.only_created()).expect("the reply-all file");
-        assert!(
-            document.contains("petzold@example.com"),
-            "{}: reply-all keeps the Cc list: {document}",
-            run.route
-        );
-    });
-
-    // test_create_forward_draft, test_forward_with_attachments.
-    slice.for_each_binary_modulo_ids(&["forward", support::read_fixture::BERICHT], |run| {
-        let document = fs::read_to_string(run.only_created()).expect("the forward file");
-        // The frozen pre-daemon oracle still writes Gmail's `Fwd:`; mp writes
-        // Outlook's `FW:` since the forward follows Outlook.
-        let prefix = if run.route == "routed" { "FW" } else { "Fwd" };
-        assert!(
-            document.contains(&format!("subject: \"{prefix}: Bericht über Anträge\"")),
-            "{}: {document}",
-            run.route
-        );
-        for attachment in ["agenda.txt", "notes.pdf"] {
+    slice.for_each_binary_modulo_ids(
+        &["draft", "reply", "--all", support::read_fixture::BERICHT],
+        |run| {
+            let document = fs::read_to_string(run.only_created()).expect("the reply-all file");
             assert!(
-                document.contains(attachment),
-                "{}: the forward carries {attachment}: {document}",
+                document.contains("petzold@example.com"),
+                "{}: reply-all keeps the Cc list: {document}",
                 run.route
             );
-        }
-        assert!(
-            run.stdout().starts_with("mp://alpha/drafts/") && run.stdout().lines().count() == 1,
-            "{}: a pipe gets the draft's selector alone (#0144): {}",
-            run.route,
-            run.stdout()
-        );
-    });
+        },
+    );
+
+    // test_create_forward_draft, test_forward_with_attachments.
+    slice.for_each_binary_modulo_ids(
+        &["draft", "forward", support::read_fixture::BERICHT],
+        |run| {
+            let document = fs::read_to_string(run.only_created()).expect("the forward file");
+            // The frozen pre-daemon oracle still writes Gmail's `Fwd:`; mp writes
+            // Outlook's `FW:` since the forward follows Outlook.
+            let prefix = if run.route == "routed" { "FW" } else { "Fwd" };
+            assert!(
+                document.contains(&format!("subject: \"{prefix}: Bericht über Anträge\"")),
+                "{}: {document}",
+                run.route
+            );
+            for attachment in ["agenda.txt", "notes.pdf"] {
+                assert!(
+                    document.contains(attachment),
+                    "{}: the forward carries {attachment}: {document}",
+                    run.route
+                );
+            }
+            assert!(
+                run.stdout().starts_with("mp://alpha/drafts/") && run.stdout().lines().count() == 1,
+                "{}: a pipe gets the draft's selector alone (#0144): {}",
+                run.route,
+                run.stdout()
+            );
+        },
+    );
 
     // A reply to a message the account does not hold fails the same way on
     // both routes, which the parity table also covers; here it is asserted as
     // a property rather than as bytes.
-    slice.for_each_binary(&["reply", "nothing-here@example.com"], |run| {
+    slice.for_each_binary(&["draft", "reply", "nothing-here@example.com"], |run| {
         assert!(!run.out.status.success(), "{}", run.route);
         assert_eq!(
             run.created.len(),

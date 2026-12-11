@@ -1279,7 +1279,7 @@ pub struct SignatureEntry {
 //
 // This is the parsing and defaults surface. The eviction sweep that acts on
 // these values lives in `crate::store::sweep` (#0060): it runs after every sync
-// and via `mp store gc`. An evicted body comes back when its message is opened
+// and via `mp util gc`. An evicted body comes back when its message is opened
 // (PERSO-205, the daemon's `message.get`), and the sweep still guards against
 // reclaiming more than half a store at once without `--force`.
 
@@ -5449,7 +5449,7 @@ pub fn resolve_signature_markdown(
 ///
 /// `None` means no signature block: the user opted out, or nothing is
 /// configured. One owner for the rule, because both ends of the socket apply
-/// it now - the CLI for `mp send` and `mp invite`, the daemon for the drafts
+/// it now - the CLI for `mp draft send` and `mp event respond`, the daemon for the drafts
 /// `draft.create`, `draft.reply` and `draft.forward` write (P4-U6) - and two
 /// copies would drift the day a flag gains a meaning.
 pub fn body_signature(

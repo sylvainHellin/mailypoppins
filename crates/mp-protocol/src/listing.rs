@@ -1002,7 +1002,7 @@ pub struct ServerSearchHitEvent {
 }
 
 /// Whether un-synced mail can be missing from a server search's hits, the
-/// `coverage` of [`ServerSearchSettled`] and of `mp search --json` (PERSO-122,
+/// `coverage` of [`ServerSearchSettled`] and of `mp mail search --json` (PERSO-122,
 /// PERSO-131, PERSO-214).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -1018,7 +1018,7 @@ pub enum SearchCoverage {
 }
 
 /// The order a search's hits come back in: the `order` param of
-/// `message.search` and `message.search_server`, and `mp search --sort`
+/// `message.search` and `message.search_server`, and `mp mail search --sort`
 /// (PERSO-273).
 ///
 /// Absent means [`SearchOrder::Newest`], so a client that sends nothing lists
@@ -1187,7 +1187,7 @@ pub const GRAPH_SEARCH_CAP: usize = 1000;
 /// coverage (PERSO-131): on a plain IMAP server `has:attachment` has no search
 /// key, so the daemon keeps only the hits the local store marks as carrying an
 /// attachment, and an un-synced message cannot be among them; the two fields
-/// mean what `mp search --json`'s do (PERSO-122). A mailbox whose server
+/// mean what `mp mail search --json`'s do (PERSO-122). A mailbox whose server
 /// cannot run the search for its charset is searched in the store instead,
 /// and `local_mailboxes` names it and why (PERSO-214). Last, whether the
 /// limit cut the answer and whether Graph's cap did (PERSO-175).
@@ -1313,7 +1313,7 @@ impl ServerSearchSettled {
     }
 
     /// The caveat a client appends to its hit count, or `None` when the
-    /// server answered every term in every mailbox: the words `mp search`
+    /// server answered every term in every mailbox: the words `mp mail search`
     /// prints in its result header. It names the terms the store answered
     /// (`local store only: has:attachment`), then why it searched a mailbox
     /// in the server's stead, each reason once (`local store only: the server

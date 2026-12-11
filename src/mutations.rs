@@ -18,7 +18,7 @@
 //! same pairing. Now the five message mutations are daemon methods
 //! (`src/daemon/methods/message.rs`) and this is the one place that pairs a row
 //! change with the [`ServerOp`] it owes, for a client that queues and for
-//! `mp archive`, which queues and then drains.
+//! `mp mail archive`, which queues and then drains.
 //!
 //! Rows are named by `messages.id`, the store's own key, rather than by the
 //! TUI's `MessageRef` wrapper around it: the daemon addresses a row by that id

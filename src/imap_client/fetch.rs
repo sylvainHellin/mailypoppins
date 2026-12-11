@@ -2335,7 +2335,7 @@ mod tests {
         assert_eq!(mark_left(fetched), Some(mark(1_200, 3)));
     }
 
-    /// The search pass of `mp search <query> --server` on a plain IMAP server,
+    /// The search pass of `mp mail search <query> --server` on a plain IMAP server,
     /// against `replies` (the first answers the `LOGIN`): its result, and
     /// what the client wrote before each read, the `LOGIN` turn dropped.
     async fn server_search(

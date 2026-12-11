@@ -1007,7 +1007,7 @@ fn refuse_a_second_submission(
 /// The second guard behind retiring the file when a resume finishes a send
 /// ([`crate::send::retire_draft_of_row`]): a file that could not be retired is
 /// still `approved`, [`refuse_a_second_submission`] sees only rows in flight,
-/// and `mp send-approved` would send the message again under a fresh
+/// and `mp draft send-approved` would send the message again under a fresh
 /// `Message-ID`.
 ///
 /// A deliberate re-send stays possible. The documented one, after a partial

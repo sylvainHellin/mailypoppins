@@ -92,7 +92,7 @@ impl Method for MailboxList {
 /// The `messages` member of `mailbox.list`, resolved and not yet read: the
 /// listing of each selected mailbox, in sidebar order, under its label.
 ///
-/// What `mp list-messages` needs in one request rather than a `mailbox.list`
+/// What `mp mail list` needs in one request rather than a `mailbox.list`
 /// and then a `message.list` per mailbox. The account gate, the catalogue and
 /// the mailbox name are resolved before any listing is read, so a refusal
 /// reads no store.
@@ -247,7 +247,7 @@ pub fn list(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcErro
 
 /// `mailbox.list_server`: what the account's server says it holds (P4-U10).
 ///
-/// `mp list-mailboxes`' method, and the answer a `mp config init` run against a
+/// `mp mailbox list`' method, and the answer a `mp config init` run against a
 /// live server needs. It reads no store and takes no engine lock: what it needs
 /// is credentials, so an account with no local store is served and an account
 /// with no credentials is refused in the secret store's own sentence.
@@ -284,7 +284,7 @@ impl Method for MailboxListServer {
 ///
 /// `source` says which server answered, because the two transports report
 /// different things about a mailbox: Graph's folder list carries the item counts
-/// `mp list-mailboxes` prints, and IMAP's `LIST` carries the attributes and the
+/// `mp mailbox list` prints, and IMAP's `LIST` carries the attributes and the
 /// hierarchy delimiter but no counts at all. Every member is present on both
 /// paths, `null` where the server said nothing, so a client renders from the
 /// shape rather than from a transport it has to know about.

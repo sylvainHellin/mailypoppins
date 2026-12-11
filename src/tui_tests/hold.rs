@@ -57,8 +57,8 @@
 //! configuration it already owns and already serves through `config.get`. Two
 //! consequences, and both are wanted:
 //!
-//! - **The CLI bypasses the hold by construction.** `mp send` and
-//!   `mp send-approved` pass no `hold` at all, so `ANO-7` stays true without a
+//! - **The CLI bypasses the hold by construction.** `mp draft send` and
+//!   `mp draft send-approved` pass no `hold` at all, so `ANO-7` stays true without a
 //!   line of client code, and so does every other caller that exists today -
 //!   `tests/daemon_send_slice.rs` calls both methods directly and must not
 //!   start waiting out a twenty-second window because a parameter's default

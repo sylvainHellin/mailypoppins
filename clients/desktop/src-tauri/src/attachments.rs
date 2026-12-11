@@ -7,7 +7,7 @@
 //! handle unreleased, because the viewer just launched holds the file. A save
 //! copies each part into a directory the user names, with the `_1` rule for a
 //! name already taken, then releases the handle; an export does the same with
-//! the message itself, its `.eml` (`message.materialise_eml`, `mp export`,
+//! the message itself, its `.eml` (`message.materialise_eml`, `mp mail export`,
 //! PERSO-174).
 //!
 //! A draft's attachments are the paths its `attachments:` frontmatter lists.
@@ -322,8 +322,8 @@ fn release(door: &Door, handle: &str) {
     }
 }
 
-/// The parts of `source` through `message.attachments`, the call `mp open`,
-/// `mp save` and the TUI make (PERSO-222): in reading order, each with the
+/// The parts of `source` through `message.attachments`, the call `mp attachment open`,
+/// `mp attachment save` and the TUI make (PERSO-222): in reading order, each with the
 /// `part` that addresses it, and for a server-only hit the server copy's
 /// parts (PERSO-155).
 pub fn message_attachments_on(
@@ -427,7 +427,7 @@ pub fn attachment_save_on(
 }
 
 /// Export `source` into `dest_dir` as its RFC 822 file, `<date>_<subject>.eml`
-/// (the TUI's `te`, `mp export`, PERSO-174): the daemon materialises it, from
+/// (the TUI's `te`, `mp mail export`, PERSO-174): the daemon materialises it, from
 /// the server's raw copy for a server-only hit, which it ingests nothing for;
 /// the copy takes the `_1` rule of a save, and the handle is released once
 /// copied.

@@ -1,6 +1,6 @@
 //! The read path: mailbox listings, per-mailbox counts and Message-ID lookups.
 //!
-//! Everything the TUI and `mp dump-mailbox` show comes from here, and nothing
+//! Everything the TUI and `mp util dump-mailbox` show comes from here, and nothing
 //! here touches the filesystem tree. There is deliberately no fallback to a
 //! directory walk: after #0037
 //! nothing writes `.md`, so a row that is missing is a bug in ingest, and a
@@ -1433,7 +1433,7 @@ pub fn read_blob(blobs: &BlobStore, message_row: i64, hash: &str) -> Option<Vec<
 /// written.
 ///
 /// Attachments are blobs in the account's content-addressed store (#0037), so
-/// this is the one place that turns them back into files: `mp save`, `mp open`
+/// this is the one place that turns them back into files: `mp attachment save`, `mp attachment open`
 /// and the forward path that needs real paths in a draft's `attachments:`
 /// list (through [`materialise_forward_attachments`], which leaves the body's
 /// inline images out) all come through here.
@@ -1572,7 +1572,7 @@ pub fn load_body(store: &Store, blobs: &BlobStore, id: i64) -> Option<String> {
 ///
 /// This is what the quoted companion of a reply or a forward is built from:
 /// the pre-store build wrote a `.html` file beside every received `.md` and
-/// `mp reply` copied it, so without this the store build would send a
+/// `mp draft reply` copied it, so without this the store build would send a
 /// plain-text-only quote where the file build sent the sender's own markup.
 ///
 /// Two shapes carry it, because ingest stores whichever it was given: the
@@ -1726,7 +1726,7 @@ struct ViewFrontmatter {
 
 /// A stored header value with the empty string read as absent.
 ///
-/// The rule `mp dump-mailbox` applies to the same columns: ingest writes
+/// The rule `mp util dump-mailbox` applies to the same columns: ingest writes
 /// whatever the parser produced, and an absent header arrives as an empty
 /// string rather than as SQL `NULL`, while the file era could only ever write
 /// the key or omit it.

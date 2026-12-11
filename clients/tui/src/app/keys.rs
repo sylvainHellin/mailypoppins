@@ -1399,7 +1399,7 @@ impl App {
         // `in:` inside the Advanced line still resolves a mailbox; otherwise the
         // scope toggle decides the targets (Q3: mailbox or account, never all
         // accounts). The account names no mailbox at all, so the daemon runs
-        // its account-wide search, the call the desktop and `mp search` make.
+        // its account-wide search, the call the desktop and `mp mail search` make.
         let (targets, scope_label) = if let Some(ref name) = query.in_mailbox {
             match self.search_target_by_name(name) {
                 Some(target) => {
@@ -3351,7 +3351,7 @@ impl App {
     ///
     /// The files come out of `message_blobs` (#0052 scope item 8): the row
     /// under the cursor is materialised into a temp directory the way
-    /// `mp open` and `mp save` do it, and the picker and the save pipeline
+    /// `mp attachment open` and `mp attachment save` do it, and the picker and the save pipeline
     /// below it address those files, as they always did.
     fn open_attachment_picker(&mut self, mode: AttachmentPickerMode) {
         let Some(files) = crate::actions::cursor_attachment_files(self) else {
@@ -3378,7 +3378,7 @@ impl App {
     /// straight to the directory picker), several open the picker.
     ///
     /// The pre-store build's own branching, kept: only the origin of the files
-    /// changed. `mp open`'s CLI shortcut of opening every attachment at once
+    /// changed. `mp attachment open`'s CLI shortcut of opening every attachment at once
     /// stays CLI-only, because a TUI that opened six windows on one keypress
     /// would be the surprising half of the two.
     ///
@@ -4650,8 +4650,8 @@ mod tests {
 
     // The batch approve / mark-draft keys (`A` / `D`) were removed by the
     // #0092 keymap redesign: sending a single draft with `x` approves it, and
-    // batch approve / send-all now live on the CLI (`mp mark-approved`,
-    // `mp send-approved`). The batch-approve confirm path is therefore no
+    // batch approve / send-all now live on the CLI (`mp draft approve`,
+    // `mp draft send-approved`). The batch-approve confirm path is therefore no
     // longer reachable from the TUI; the batch delete over `d` is, and still
     // takes only the messages half of a mixed selection.
     #[test]

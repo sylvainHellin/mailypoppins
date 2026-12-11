@@ -1,5 +1,5 @@
 //! A closed stdout ends any `mp` command quietly, the way it ends `cat`:
-//! `mp list-messages --json | head` stops when `head` has read its lines,
+//! `mp mail list --json | head` stops when `head` has read its lines,
 //! with no panic message on stderr and the SIGPIPE status a shell reports as
 //! 141. One rule in `main`, so every subcommand gets it.
 
@@ -55,9 +55,10 @@ fn a_closed_stdout_ends_a_command_quietly() {
     fixture::seed(tmp.path());
     let _daemon = DaemonFixture::start(tmp.path());
     for args in [
-        &["list-messages", "--json"][..],
-        &["list-messages"][..],
+        &["mail", "list", "--json"][..],
+        &["mail", "list"][..],
         &[
+            "mail",
             "show",
             &fixture::message_selector(fixture::ACCOUNT, "inbox", fixture::SHARED),
         ][..],

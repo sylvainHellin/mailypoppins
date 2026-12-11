@@ -164,7 +164,7 @@ fn order_by(order: SearchOrder) -> &'static str {
 }
 
 /// The same search over an already-parsed [`crate::search::Query`], so the
-/// `mp search --local` flags (`--from`, `--has-attachment`, ...) reach the FTS
+/// `mp mail search --local` flags (`--from`, `--has-attachment`, ...) reach the FTS
 /// index through the same AST the positional grammar builds.
 pub fn search_ast(
     store: &Store,

@@ -319,11 +319,11 @@ fn a_listing_is_one_request_after_the_handshake() {
     let root = start();
     let proxy = Proxy::start(root.daemon.root(), Plays::Current);
     for args in [
-        &["list-messages", "--mailbox", "sent"][..],
-        &["list-messages", "--mailbox", "Team/Reports", "--json"],
-        &["list-messages"],
-        &["list-messages", "--json", "-n", "1"],
-        &["list-messages", "-n", "0"],
+        &["mail", "list", "--mailbox", "sent"][..],
+        &["mail", "list", "--mailbox", "Team/Reports", "--json"],
+        &["mail", "list"],
+        &["mail", "list", "--json", "-n", "1"],
+        &["mail", "list", "-n", "0"],
     ] {
         let (out, trace) = proxy.run(&root.daemon, args);
         assert!(out.status.success(), "mp {args:?}: {out:?}");
@@ -341,7 +341,7 @@ fn a_listing_is_one_request_after_the_handshake() {
 fn an_unknown_mailbox_is_refused_in_the_same_request() {
     let root = start();
     let proxy = Proxy::start(root.daemon.root(), Plays::Current);
-    let (out, trace) = proxy.run(&root.daemon, &["list-messages", "--mailbox", "nope"]);
+    let (out, trace) = proxy.run(&root.daemon, &["mail", "list", "--mailbox", "nope"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -361,11 +361,11 @@ fn a_listing_against_an_older_daemon_prints_the_same_bytes() {
     let root = start();
     let cases: [(&[&str], &[&str]); 3] = [
         (
-            &["list-messages", "--mailbox", "sent"],
+            &["mail", "list", "--mailbox", "sent"],
             &["initialize", "mailbox.list", "message.list"],
         ),
         (
-            &["list-messages", "--json"],
+            &["mail", "list", "--json"],
             &[
                 "initialize",
                 "mailbox.list",
@@ -376,7 +376,7 @@ fn a_listing_against_an_older_daemon_prints_the_same_bytes() {
             ],
         ),
         (
-            &["list-messages", "--mailbox", "nope"],
+            &["mail", "list", "--mailbox", "nope"],
             &["initialize", "mailbox.list"],
         ),
     ];
@@ -401,7 +401,7 @@ fn a_listing_over_the_response_cap_falls_back_to_one_request_per_mailbox() {
     let root = start();
     let cases: [(&[&str], &[&str]); 3] = [
         (
-            &["list-messages", "--json"],
+            &["mail", "list", "--json"],
             &[
                 "initialize",
                 "mailbox.list",
@@ -413,7 +413,7 @@ fn a_listing_over_the_response_cap_falls_back_to_one_request_per_mailbox() {
             ],
         ),
         (
-            &["list-messages", "-n", "2"],
+            &["mail", "list", "-n", "2"],
             &[
                 "initialize",
                 "mailbox.list",
@@ -425,7 +425,7 @@ fn a_listing_over_the_response_cap_falls_back_to_one_request_per_mailbox() {
             ],
         ),
         (
-            &["list-messages", "--mailbox", "sent"],
+            &["mail", "list", "--mailbox", "sent"],
             &["initialize", "mailbox.list", "mailbox.list", "message.list"],
         ),
     ];
@@ -443,15 +443,15 @@ fn a_listing_over_the_response_cap_falls_back_to_one_request_per_mailbox() {
     }
 }
 
-/// `mp show` of a stored message and `mp search --local` are the handshake
+/// `mp mail show` of a stored message and `mp mail search --local` are the handshake
 /// and the one read.
 #[test]
 fn a_show_and_a_local_search_are_one_request_after_the_handshake() {
     let root = start();
     let proxy = Proxy::start(root.daemon.root(), Plays::Current);
     for (args, method) in [
-        (&["show", fixture::BERICHT][..], "message.get"),
-        (&["search", "--local", "ledger"], "message.search"),
+        (&["mail", "show", fixture::BERICHT][..], "message.get"),
+        (&["mail", "search", "--local", "ledger"], "message.search"),
     ] {
         let (out, trace) = proxy.run(&root.daemon, args);
         assert!(out.status.success(), "mp {args:?}: {out:?}");
@@ -469,13 +469,13 @@ fn a_one_shot_read_starts_no_thread_before_its_first_request() {
     let root = start();
     let proxy = Proxy::start(root.daemon.root(), Plays::Current);
     for args in [
-        &["list-messages", "--mailbox", "sent"][..],
-        &["show", fixture::BERICHT],
-        &["search", "--local", "ledger"],
-        &["list"],
+        &["mail", "list", "--mailbox", "sent"][..],
+        &["mail", "show", fixture::BERICHT],
+        &["mail", "search", "--local", "ledger"],
+        &["draft", "list"],
         &["notes", "list"],
         &["calendar", "list"],
-        &["blocked"],
+        &["block", "list"],
     ] {
         let (out, _) = proxy.run(&root.daemon, args);
         assert!(out.status.success(), "mp {args:?}: {out:?}");

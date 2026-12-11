@@ -16,7 +16,7 @@
 //! under the cap clears the marker, so a store that briefly spikes and recovers
 //! never loses a byte. The marker lives in `meta`, not in process memory, so the
 //! "first breach warns, second evicts" contract holds across separate `mp`
-//! invocations (a sync that warns, then a later `mp store gc` that evicts).
+//! invocations (a sync that warns, then a later `mp util gc` that evicts).
 //!
 //! ## Eviction order
 //!
@@ -210,7 +210,7 @@ fn marker_set(conn: &Connection) -> Result<bool> {
 /// Pure with respect to the network: it reads and (unless `dry_run`) deletes
 /// blobs and the marker, nothing else.
 ///
-/// The sweep with nothing pinned, which is what `mp store gc` and the post-sync
+/// The sweep with nothing pinned, which is what `mp util gc` and the post-sync
 /// sweep run: a borrowed pin set on [`SweepOptions`] would put a lifetime on
 /// every call site for the benefit of the one caller that has pins.
 pub fn sweep(
@@ -840,11 +840,11 @@ mod tests {
     }
 
     // -- a sweep run from a second connection reaps only committed blobs and
-    //    keeps a freshly-ingested one (the mid-sync `mp store gc` case) --------
+    //    keeps a freshly-ingested one (the mid-sync `mp util gc` case) --------
 
     #[test]
     fn sweep_respects_a_committed_concurrent_ingest_across_connections() {
-        // The `mp store gc` mid-sync case: the sweep runs on its own store
+        // The `mp util gc` mid-sync case: the sweep runs on its own store
         // connection while a sync ingests on another. SQLite's single-writer WAL
         // (the store's `BUSY_TIMEOUT_MS`) serialises the two, so a sweep never
         // interleaves mid-statement with an ingest transaction; here we pin the

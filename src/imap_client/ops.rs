@@ -1092,7 +1092,7 @@ mod tests {
             (fx, id)
         }
 
-        /// `mp archive` from the TUI: queued for the drain.
+        /// `mp mail archive` from the TUI: queued for the drain.
         fn archive(fx: &Fixture, id: i64) {
             let queued = queue_move(
                 &fx.store,
@@ -1187,7 +1187,7 @@ mod tests {
             assert!(error.contains("cannot be told apart"), "{error}");
         }
 
-        /// Commit `queue`'s op for the caller, as `mp delete` and `mp move`
+        /// Commit `queue`'s op for the caller, as `mp mail delete` and `mp mail move`
         /// do, and settle it on `server` (PERSO-245).
         async fn settled(
             fx: &Fixture,
@@ -1234,7 +1234,7 @@ mod tests {
                     .is_empty()
         }
 
-        /// `mp delete` of a message another client moved or deleted before
+        /// `mp mail delete` of a message another client moved or deleted before
         /// the next sync: INBOX holds no copy. The delete's goal is reached,
         /// so it succeeds and the local delete stands, where it used to fail
         /// with a not-found; the copy in Archive is not touched.
@@ -1251,7 +1251,7 @@ mod tests {
             assert_eq!(server.folder("Archive"), [40]);
         }
 
-        /// `mp archive` of the same: where the message went is unknown, so
+        /// `mp mail archive` of the same: where the message went is unknown, so
         /// the move fails saying so, and the row goes back to INBOX for the
         /// next sync to place.
         #[tokio::test]

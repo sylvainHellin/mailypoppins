@@ -1,7 +1,7 @@
 //! The seeded root the Phase 4 message-mutation slice is measured against
 //! (plan P4-U7).
 //!
-//! `mp archive`, `mp delete [--force|--sent]`, `mp open` and `mp save [-o]` all
+//! `mp mail archive`, `mp mail delete`, `mp draft delete [--force|--sent]`, `mp attachment open` and `mp attachment save [-o]` all
 //! answer about one account, so they are all compared against one fixture. It
 //! is [`draft_fixture`] - itself [`read_fixture`] plus a drafts directory -
 //! with three additions the mutation slice needs and the two earlier slices do
@@ -21,7 +21,7 @@
 //! # No server, and what that fixes
 //!
 //! No account here has credentials, and nothing listens on any port.
-//! `mp archive` and `mp delete` of a *received* message resolve the account's
+//! `mp mail archive` and `mp mail delete` of a *received* message resolve the account's
 //! backend ([`mailypoppins::ops::Backend::resolve`]) **before** they touch the
 //! store, so over this fixture both refuse with
 //! [`CREDENTIALS_REFUSAL`] and leave the row exactly where it was. That is the
@@ -33,7 +33,7 @@
 //!
 //! # The opener
 //!
-//! `mp open` hands each materialised file to the system opener, which
+//! `mp attachment open` hands each materialised file to the system opener, which
 //! `parse::open_file_with_system` launches as the bare command `open`, resolved
 //! through `PATH`. That resolution *is* the hook: [`opener_env`] puts a
 //! recording `open` first on the client's `PATH` and points it at a log, so a
@@ -69,7 +69,7 @@ pub const UNKNOWN_ACCOUNT: &str = read_fixture::UNKNOWN_ACCOUNT;
 pub const WITH_ATTACHMENTS: &str = read_fixture::BERICHT;
 
 /// The bytes of [`WITH_ATTACHMENTS`]'s attachments, in the message's own
-/// order, which is the order `mp open` and `mp save` walk them in.
+/// order, which is the order `mp attachment open` and `mp attachment save` walk them in.
 pub const ATTACHMENT_FILES: [(&str, &[u8]); 2] =
     [("notes.pdf", b"%PDF-1.4 notes"), ("agenda.txt", b"abc")];
 
@@ -106,7 +106,7 @@ pub const ONLY_IN_BETA: &str = read_fixture::ONLY_IN_BETA;
 /// A valid, deletable draft.
 pub const VALID_DRAFT: &str = draft_fixture::VALID;
 
-/// The approved draft, which `mp delete` refuses without `--force`.
+/// The approved draft, which `mp draft delete` refuses without `--force`.
 pub const APPROVED_DRAFT: &str = draft_fixture::APPROVED;
 
 /// The sent draft, which the `--sent` sweep clears and which needs no
@@ -234,7 +234,7 @@ fn seed_two_parts(root: &Path) {
     read_fixture::ingest(root, ACCOUNT, "inbox", 6, &contracts);
 }
 
-/// One draft id in both accounts, so `mp delete mp://beta/drafts/<id>` under
+/// One draft id in both accounts, so `mp draft delete mp://beta/drafts/<id>` under
 /// the `alpha` default has a wrong file available to delete.
 fn seed_shared_draft(root: &Path) {
     for account in [ACCOUNT, OTHER_ACCOUNT] {
@@ -309,9 +309,9 @@ pub fn opened_paths(root: &Path) -> Vec<PathBuf> {
 /// Wait for `expected` recorded calls and return them in the message's
 /// attachment order.
 ///
-/// The opener is spawned and never waited on, so `mp open` can exit before a
+/// The opener is spawned and never waited on, so `mp attachment open` can exit before a
 /// recording script has written its line, and two scripts race each other for
-/// the log. The order `mp open` handed the files over in is what its stdout
+/// the log. The order `mp attachment open` handed the files over in is what its stdout
 /// shows; the log only says which files arrived.
 pub fn wait_opened(root: &Path, expected: usize) -> Vec<PathBuf> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

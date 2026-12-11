@@ -2,8 +2,8 @@
 //!
 //! `mp config {init,add-account,show,path,set-password,oauth2-login,
 //! reset-secrets}`, `mp contacts {search,rebuild,stats}`, `mp calendar
-//! rebuild`, `mp invite accept|tentative|decline`, `mp store gc` and
-//! `mp cutover` all answer about one root: one `config.toml`, one secrets
+//! rebuild`, `mp event respond <selector> accept|tentative|decline`, `mp util gc` and
+//! `mp util cutover` all answer about one root: one `config.toml`, one secrets
 //! file, one token cache, one contact index per account, one store per account
 //! and one file-era remnant tree. So they are compared against one fixture,
 //! built here rather than in the test file so the parity assertions, the raw
@@ -22,7 +22,7 @@
 //!
 //! Building on `send_fixture` rather than beside it keeps one definition of
 //! "the Graph account" - which `ANO-4` needs twice over, once for
-//! `mp send --invite` and once for `mp invite accept`. A *successful* RSVP
+//! `mp draft send --invite` and once for `mp event respond <selector> accept`. A *successful* RSVP
 //! needs a server to submit to: a routed-side row moves [`ACCOUNT`] onto the
 //! fake SMTP and IMAP servers (`super::wire_fixture::WireServers`, PERSO-331).
 //!
@@ -55,7 +55,7 @@
 //! - an RSVP mints a `Message-ID`, and the only row that sends one is a
 //!   routed-side assertion over the fake servers, never a parity row.
 //!
-//! `mp store gc` reports byte counts of the seeded blobs, which are literals
+//! `mp util gc` reports byte counts of the seeded blobs, which are literals
 //! because the seeded attachments are literals.
 //!
 //! # Why this fixture writes its own `config.toml`
@@ -228,7 +228,7 @@ pub fn drafts_dir(root: &Path, account: &str) -> PathBuf {
     send_fixture::drafts_dir(root, account)
 }
 
-/// The file-era mailstore directory `mp cutover` reports and never deletes.
+/// The file-era mailstore directory `mp util cutover` reports and never deletes.
 pub fn legacy_dir(root: &Path, account: &str) -> PathBuf {
     account_dir(root, account).join(LEGACY_MAILBOX)
 }
@@ -239,8 +239,8 @@ pub const LEGACY_MAILBOX: &str = "INBOX";
 /// The file-era message inside it.
 pub const LEGACY_MESSAGE: &str = "2026-01-02-old-mail.md";
 
-/// The draft with no `id:` field, which `mp cutover` gives one and
-/// `mp cutover --dry-run` leaves alone.
+/// The draft with no `id:` field, which `mp util cutover` gives one and
+/// `mp util cutover --dry-run` leaves alone.
 pub const LEGACY_DRAFT: &str = "ohne-id.md";
 
 /// That draft's path.
@@ -439,7 +439,7 @@ fn reply_ics(uid: &str, summary: &str, organizer: &str, attendee: &str) -> Vec<u
 }
 
 /// One file-era mailbox directory and one draft with no `id:` field, which are
-/// the two halves `mp cutover` reports.
+/// the two halves `mp util cutover` reports.
 fn seed_legacy_tree(root: &Path) {
     let dir = legacy_dir(root, ACCOUNT);
     fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
@@ -460,7 +460,7 @@ date: 2026-01-02T08:00:00+01:00\n\
 ---\n\n\
 this one predates the store\n";
 
-/// A draft with no `id:` field: the one thing `mp cutover` writes.
+/// A draft with no `id:` field: the one thing `mp util cutover` writes.
 const LEGACY_DRAFT_BODY: &str = "---\n\
 to: bob@example.com\n\
 subject: Ohne id\n\
@@ -604,7 +604,7 @@ pub fn legacy_draft_shape(root: &Path, account: &str) -> String {
         .join("\n")
 }
 
-/// Whether the file-era mailstore is still on disk. `mp cutover` deletes
+/// Whether the file-era mailstore is still on disk. `mp util cutover` deletes
 /// nothing, by design (`MIG-01`), so this is `true` after every row.
 pub fn legacy_tree_present(root: &Path, account: &str) -> bool {
     legacy_dir(root, account).join(LEGACY_MESSAGE).is_file()
@@ -638,7 +638,7 @@ fn collect_files(base: &Path, dir: &Path, out: &mut Vec<String>) {
 /// command rather than call a library function.
 pub fn oracle_run(root: &Path, args: &[&str]) -> std::process::Output {
     let mut cmd: Command = oracle_command(root);
-    cmd.args(args)
+    cmd.args(super::parity::oracle_argv(args))
         .output()
         .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" ")))
 }

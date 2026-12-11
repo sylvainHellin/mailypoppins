@@ -216,7 +216,7 @@ export const draftReply = (
 
 /**
  * `signature` names one, `no_signature` asks for none, and neither is the account's default;
- * `as_attachment` carries the message as its `.eml` instead of its parts (`mp forward --as-attachment`).
+ * `as_attachment` carries the message as its `.eml` instead of its parts (`mp draft forward --as-attachment`).
  * A server-only hit is forwarded by the daemon from the server's copy, ingesting nothing (PERSO-155).
  */
 export const draftForward = (
@@ -642,7 +642,7 @@ export const attachmentOpen = (account: string, source: MessageSource, part: num
 export const attachmentSave = (account: string, source: MessageSource, parts: number[], dest_dir: string): Promise<SavedAttachments> =>
   invoke<SavedAttachments>("attachment_save", { account, source, parts, dest_dir });
 
-/** Copy the message's own `<date>_<subject>.eml` into `dest_dir` (absolute or `~`), as `mp export` does. */
+/** Copy the message's own `<date>_<subject>.eml` into `dest_dir` (absolute or `~`), as `mp mail export` does. */
 export const messageExport = (account: string, source: MessageSource, dest_dir: string): Promise<ExportedMessage> =>
   invoke<ExportedMessage>("message_export", { account, source, dest_dir });
 

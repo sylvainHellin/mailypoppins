@@ -1,6 +1,6 @@
-//! `mp move <SELECTOR> <MAILBOX>` (PERSO-235): the CLI side of the TUI's `M`.
+//! `mp mail move <SELECTOR> <MAILBOX>` (PERSO-235): the CLI side of the TUI's `M`.
 //!
-//! The command is `mp archive` with a destination of the user's choosing, so it
+//! The command is `mp mail archive` with a destination of the user's choosing, so it
 //! is measured against the mutation slice's fixture the same way: no account
 //! has credentials and nothing listens on a port, so the settled move refuses
 //! with [`fixture::CREDENTIALS_REFUSAL`] before the store is touched, and every
@@ -8,7 +8,7 @@
 //! message is already in, an ambiguous selector, a drafts selector) is reached
 //! with no server. The successful row move is asserted on `message.move` with
 //! `settle: false`, the TUI's contract, which needs no backend and answers with
-//! the selector `mp move` prints.
+//! the selector `mp mail move` prints.
 //!
 //! There is no pre-daemon oracle to compare against: the command is new, so
 //! these are plain assertions over the routed client rather than parity rows.
@@ -132,12 +132,12 @@ fn an_unknown_destination_is_refused_with_the_known_mailboxes() {
     let slice = Slice::start();
     let before = slice.rows();
 
-    let out = slice.routed(&["move", &kickoff_in_inbox(), "Nowhere"]);
+    let out = slice.routed(&["mail", "move", &kickoff_in_inbox(), "Nowhere"]);
     assert_refused(&out, "'Nowhere' is not a mailbox of alpha (known: ");
     assert!(stderr(&out).contains("inbox"), "{}", stderr(&out));
 
     // Drafts is not a destination for a received message either.
-    let out = slice.routed(&["move", &kickoff_in_inbox(), "drafts"]);
+    let out = slice.routed(&["mail", "move", &kickoff_in_inbox(), "drafts"]);
     assert_refused(&out, "'drafts' is not a mailbox of alpha");
 
     assert_eq!(slice.rows(), before, "a refused move moves nothing");
@@ -151,7 +151,7 @@ fn a_move_into_the_messages_own_mailbox_is_refused() {
     let before = slice.rows();
     let selector = kickoff_in_inbox();
     for spelling in ["inbox", "Inbox", "INBOX"] {
-        let out = slice.routed(&["move", &selector, spelling]);
+        let out = slice.routed(&["mail", "move", &selector, spelling]);
         assert_refused(&out, &format!("{selector} is already in inbox"));
     }
     assert_eq!(slice.rows(), before);
@@ -202,29 +202,36 @@ async fn message_move_by_row_id_into_its_own_mailbox_is_refused() {
 
 /// Past every address check, an account with no credentials refuses with the
 /// secret store's sentence and the row stays where it was: the same ordering
-/// `mp archive` keeps.
+/// `mp mail archive` keeps.
 #[test]
 fn a_move_refuses_before_it_touches_the_store_without_credentials() {
     let slice = Slice::start();
     let before = slice.rows();
-    let out = slice.routed(&["move", &kickoff_in_inbox(), "archive"]);
+    let out = slice.routed(&["mail", "move", &kickoff_in_inbox(), "archive"]);
     assert_refused(&out, fixture::CREDENTIALS_REFUSAL);
     assert_eq!(slice.rows(), before);
 }
 
 /// A bare message-id held in two mailboxes is ambiguous, and `--mailbox`
-/// settles it the way it does for `mp archive`.
+/// settles it the way it does for `mp mail archive`.
 #[test]
 fn mailbox_narrows_an_ambiguous_selector() {
     let slice = Slice::start();
-    let out = slice.routed(&["move", fixture::SHARED, "sent"]);
+    let out = slice.routed(&["mail", "move", fixture::SHARED, "sent"]);
     assert_refused(&out, "shared@example.com matches 2 messages in alpha");
 
-    let out = slice.routed(&["move", "--mailbox", "inbox", fixture::SHARED, "sent"]);
+    let out = slice.routed(&[
+        "mail",
+        "move",
+        "--mailbox",
+        "inbox",
+        fixture::SHARED,
+        "sent",
+    ]);
     assert_refused(&out, fixture::CREDENTIALS_REFUSAL);
 }
 
-/// `mp move` and `mp archive` take several selectors before the destination:
+/// `mp mail move` and `mp mail archive` take several selectors before the destination:
 /// each refusal is reported against its own selector, every selector is tried,
 /// and the run fails naming how many did.
 #[test]
@@ -235,11 +242,11 @@ fn several_selectors_are_each_tried_and_each_refusal_is_reported() {
     let selectors = [kickoff_in_inbox(), shared_in_inbox];
     for (args, summary) in [
         (
-            vec!["move", &selectors[0], &selectors[1], "archive"],
+            vec!["mail", "move", &selectors[0], &selectors[1], "archive"],
             "2 of 2 moves failed",
         ),
         (
-            vec!["archive", &selectors[0], &selectors[1]],
+            vec!["mail", "archive", &selectors[0], &selectors[1]],
             "2 of 2 archives failed",
         ),
     ] {
@@ -291,7 +298,7 @@ async fn two_copies_in_one_mailbox_are_listed_by_uid_and_each_resolves() {
     let slice = Slice::start_with(seed_second_archive_copy);
     let in_archive = fixture::message_selector(fixture::ACCOUNT, "archive", fixture::SHARED);
 
-    let out = slice.routed(&["move", &in_archive, "inbox"]);
+    let out = slice.routed(&["mail", "move", &in_archive, "inbox"]);
     assert_refused(
         &out,
         "shared@example.com matches 2 messages in alpha; name one by its selector:",
@@ -312,14 +319,14 @@ async fn two_copies_in_one_mailbox_are_listed_by_uid_and_each_resolves() {
     // Each listed selector names one row: the CLI gets past the address to the
     // missing credentials, for archive and delete as for move.
     for selector in &listed {
-        let out = slice.routed(&["move", selector, "inbox"]);
+        let out = slice.routed(&["mail", "move", selector, "inbox"]);
         assert_refused(&out, fixture::CREDENTIALS_REFUSAL);
-        let out = slice.routed(&["archive", selector]);
+        let out = slice.routed(&["mail", "archive", selector]);
         assert_refused(&out, fixture::CREDENTIALS_REFUSAL);
-        let out = slice.routed(&["delete", selector]);
+        let out = slice.routed(&["mail", "delete", selector]);
         assert_refused(&out, fixture::CREDENTIALS_REFUSAL);
     }
-    let out = slice.routed(&["move", &format!("{in_archive}/4"), "inbox"]);
+    let out = slice.routed(&["mail", "move", &format!("{in_archive}/4"), "inbox"]);
     assert_refused(
         &out,
         "no match for shared@example.com at UID 4 in the received mail index of alpha/archive",
@@ -366,7 +373,7 @@ async fn two_copies_in_one_mailbox_are_listed_by_uid_and_each_resolves() {
 }
 
 /// Every command that takes a selector resolves a copy's UID-qualified one
-/// the way `mp show` does: `mp export` asks the daemon twice, once to resolve
+/// the way `mp mail show` does: `mp mail export` asks the daemon twice, once to resolve
 /// and once to export, and the second call is phrased in the selector the
 /// first answered with, so that answer keeps the UID that names the copy.
 /// The fixture's rows carry no raw message, so an export that got past the
@@ -379,17 +386,17 @@ fn each_copys_selector_is_taken_by_show_export_and_save() {
         let selector = format!("{in_archive}/{uid}");
         let dest = TempDir::new().expect("an export directory");
         let dir = dest.path().to_str().expect("a UTF-8 path");
-        let out = slice.routed(&["export", &selector, "-o", dir]);
+        let out = slice.routed(&["mail", "export", &selector, "-o", dir]);
         assert_refused(&out, fixture::CREDENTIALS_REFUSAL);
 
-        // The selector `mp show` prints names the copy it showed.
-        let shown = slice.routed(&["show", "--json", &selector]);
+        // The selector `mp mail show` prints names the copy it showed.
+        let shown = slice.routed(&["mail", "show", "--json", &selector]);
         assert_eq!(shown.status.code(), Some(0), "{shown:?}");
         let shown: Value = serde_json::from_slice(&shown.stdout).expect("show --json");
         assert_eq!(shown["selector"], json!(selector), "{shown}");
 
-        // `mp save` resolves the copy, and its refusal names that copy.
-        let out = slice.routed(&["save", &selector, "-o", dir]);
+        // `mp attachment save` resolves the copy, and its refusal names that copy.
+        let out = slice.routed(&["attachment", "save", &selector, "-o", dir]);
         assert_refused(&out, &format!("{selector} has no attachments"));
     }
 }
@@ -424,8 +431,8 @@ fn resolved(slice: &Slice, selector: &str) -> (String, i64) {
 /// A listing of a mailbox that holds two copies of one Message-ID prints each
 /// copy under its own UID-qualified selector, which resolves to that copy's
 /// row, while a message alone in its mailbox keeps the plain selector
-/// (PERSO-244): `mp list-messages` as text and as JSON, a page that shows
-/// one copy of the two, `mp search --local` and `message.thread`.
+/// (PERSO-244): `mp mail list` as text and as JSON, a page that shows
+/// one copy of the two, `mp mail search --local` and `message.thread`.
 #[tokio::test]
 async fn a_listing_names_each_of_two_copies_by_its_own_selector() {
     let slice = Slice::start_with(seed_second_archive_copy);
@@ -437,10 +444,10 @@ async fn a_listing_names_each_of_two_copies_by_its_own_selector() {
         selectors
     };
 
-    let text = slice.routed(&["list-messages", "--mailbox", "archive"]);
+    let text = slice.routed(&["mail", "list", "--mailbox", "archive"]);
     assert!(text.status.success(), "{}", stderr(&text));
     assert_eq!(sorted(shared_selectors(&text)), both, "{}", stdout(&text));
-    let json = slice.routed(&["list-messages", "--mailbox", "archive", "--json"]);
+    let json = slice.routed(&["mail", "list", "--mailbox", "archive", "--json"]);
     assert!(json.status.success(), "{}", stderr(&json));
     assert_eq!(sorted(shared_selectors(&json)), both, "{}", stdout(&json));
     for (selector, uid) in both.iter().zip([1, 9]) {
@@ -449,7 +456,7 @@ async fn a_listing_names_each_of_two_copies_by_its_own_selector() {
 
     // A page that shows one copy still names it, since its plain selector
     // names the copy the limit left out too.
-    let page = slice.routed(&["list-messages", "--mailbox", "archive", "-n", "1"]);
+    let page = slice.routed(&["mail", "list", "--mailbox", "archive", "-n", "1"]);
     assert!(page.status.success(), "{}", stderr(&page));
     let shown = shared_selectors(&page);
     assert!(
@@ -459,12 +466,12 @@ async fn a_listing_names_each_of_two_copies_by_its_own_selector() {
     );
 
     // The inbox holds the message once, and its line is the canonical one.
-    let inbox = slice.routed(&["list-messages", "--mailbox", "inbox", "--json"]);
+    let inbox = slice.routed(&["mail", "list", "--mailbox", "inbox", "--json"]);
     assert!(inbox.status.success(), "{}", stderr(&inbox));
     assert_eq!(shared_selectors(&inbox), std::slice::from_ref(&in_inbox));
     assert_eq!(resolved(&slice, &in_inbox), ("inbox".to_string(), 5));
 
-    let hits = slice.routed(&["search", "--local", "Copied"]);
+    let hits = slice.routed(&["mail", "search", "--local", "Copied"]);
     assert!(hits.status.success(), "{}", stderr(&hits));
     assert_eq!(
         sorted(shared_selectors(&hits)),
@@ -503,7 +510,7 @@ async fn a_listing_names_each_of_two_copies_by_its_own_selector() {
 fn a_drafts_selector_is_refused() {
     let slice = Slice::start();
     let draft = fixture::draft_selector(fixture::ACCOUNT, fixture::VALID_DRAFT);
-    let out = slice.routed(&["move", &draft, "inbox"]);
+    let out = slice.routed(&["mail", "move", &draft, "inbox"]);
     assert_refused(
         &out,
         &format!("{draft} names the reserved mailbox `drafts`, which holds local drafts"),
@@ -516,13 +523,16 @@ fn a_drafts_selector_is_refused() {
 fn mp_move_needs_a_daemon() {
     let tmp = TempDir::new().expect("a temporary root");
     fixture::seed(tmp.path());
-    let out = mp_no_daemon(&["move", &kickoff_in_inbox(), "archive"], tmp.path());
+    let out = mp_no_daemon(
+        &["mail", "move", &kickoff_in_inbox(), "archive"],
+        tmp.path(),
+    );
     assert_eq!(out.status.code(), Some(EXIT_UNAVAILABLE), "{out:?}");
 }
 
-/// The row move itself, through the method `mp move` calls: the row lands in
+/// The row move itself, through the method `mp mail move` calls: the row lands in
 /// the destination, resolved from a label, and the answer carries the new
-/// selector, which is what `mp move` hands back.
+/// selector, which is what `mp mail move` hands back.
 #[tokio::test]
 async fn message_move_lands_the_row_and_answers_the_new_selector() {
     let slice = Slice::start();
@@ -572,13 +582,13 @@ async fn message_move_lands_the_row_and_answers_the_new_selector() {
     );
     drop(store);
 
-    // The selector `mp move` hands back resolves, so a caller can chain
-    // `mp show` or `mp reply` on it.
-    let shown = slice.routed(&["show", &now]);
+    // The selector `mp mail move` hands back resolves, so a caller can chain
+    // `mp mail show` or `mp draft reply` on it.
+    let shown = slice.routed(&["mail", "show", &now]);
     assert_eq!(shown.status.code(), Some(0), "{shown:?}");
 
     // And a second move of the same message out of its new mailbox resolves
     // the moved row, then refuses on the missing credentials, not the address.
-    let out = slice.routed(&["move", &now, "inbox"]);
+    let out = slice.routed(&["mail", "move", &now, "inbox"]);
     assert_refused(&out, fixture::CREDENTIALS_REFUSAL);
 }

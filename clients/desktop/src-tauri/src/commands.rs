@@ -288,7 +288,7 @@ pub struct MessageMeta {
     /// The `Date:` header as stored.
     #[serde(default)]
     pub date: Option<String>,
-    /// `read`, `answered`, `flagged`, ... as `mp show --json` prints them.
+    /// `read`, `answered`, `flagged`, ... as `mp mail show --json` prints them.
     #[serde(default)]
     pub flags: Vec<String>,
     #[serde(default)]
@@ -297,7 +297,7 @@ pub struct MessageMeta {
     pub attachments: Vec<Attachment>,
 }
 
-/// `message.search`'s params, mirroring `mp search --local`.
+/// `message.search`'s params, mirroring `mp mail search --local`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export_to = "gui/"))]
@@ -428,7 +428,7 @@ pub enum SearchPlan {
 /// `mp_core::search::SearchFields::build_query`, the lowering the TUI's
 /// `SearchForm::build_query` calls too, so the two clients cannot drift: a
 /// non-blank Advanced line is parsed on its own, else `keywords` is the
-/// positional grammar and the other fields are `mp search`'s flags. The list
+/// positional grammar and the other fields are `mp mail search`'s flags. The list
 /// header's typed query goes through it as `keywords`.
 pub fn search_plan(form: &SearchForm) -> SearchPlan {
     use mp_core::search;
@@ -1345,7 +1345,7 @@ pub fn draft_reply_on(
 }
 
 /// A forward of `source`, carrying its attachments, or with `as_attachment`
-/// the message itself as its `.eml` (the TUI's `cF`, `mp forward
+/// the message itself as its `.eml` (the TUI's `cF`, `mp draft forward
 /// --as-attachment`, PERSO-174), which may come from the server first and
 /// waits as long as an export does. A server-only hit is forwarded by the
 /// daemon from the server's copy, ingesting nothing, with the forward

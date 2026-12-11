@@ -157,7 +157,7 @@ pub fn generate_uid(organizer: &str) -> String {
 
 /// Parse a user-supplied datetime into an absolute UTC instant.
 ///
-/// Accepted forms (documented in `mp send --help`):
+/// Accepted forms (documented in `mp draft send --help`):
 /// - RFC 3339 with an explicit offset: `2026-07-20T14:00:00+02:00`, `...Z`.
 /// - Local wall-clock (no offset), interpreted in the machine's local zone:
 ///   `2026-07-20T14:00:00`, `2026-07-20T14:00`, `2026-07-20 14:00`.
@@ -947,7 +947,7 @@ fn span_with(
 }
 
 // ---------------------------------------------------------------------------
-// The `mp send --invite` request, shared by the client and the daemon (P4-U12)
+// The `mp draft send --invite` request, shared by the client and the daemon (P4-U12)
 // ---------------------------------------------------------------------------
 
 /// `ANO-4`: Graph accounts cannot send iMIP invitations yet (Graph send is

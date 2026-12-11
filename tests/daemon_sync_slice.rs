@@ -2,7 +2,7 @@
 //!
 //! Four commands need a server today and must need the *daemon's* server
 //! tomorrow without a byte moving: `mp sync [-n|--mailbox|--dry-run|
-//! --all-accounts]`, `mp fetch`, `mp list-mailboxes` and `mp watch
+//! --all-accounts]`, `mp fetch`, `mp mailbox list` and `mp watch
 //! [--mailbox|--timeout]`. Five methods carried them - `sync.quick`,
 //! `sync.full` and `sync.watch` in a new family, `mailbox.list_server` beside
 //! `mailbox.list`, and `message.list_server` beside the read slice's three -
@@ -29,7 +29,7 @@
 //! ```
 //!
 //! `mp fetch` and `message.list_server` were retired on 2026-10-22 as a
-//! duplicate of `mp search --mailbox` (see [`mp_fetch_is_retired`]).
+//! duplicate of `mp mail search --mailbox` (see [`mp_fetch_is_retired`]).
 //!
 //! ## `sync.quick` and `sync.full` are operations, not commands
 //!
@@ -87,7 +87,7 @@
 //!
 //! `mp fetch` printed what one server mailbox held, through
 //! `message.list_server`, and wrote nothing (#0037). It was a duplicate of
-//! `mp search --mailbox` with the same filters, which the daemon serves as
+//! `mp mail search --mailbox` with the same filters, which the daemon serves as
 //! `message.search_server`, so both went on 2026-10-22; the command is now an
 //! unknown subcommand and the method an unknown method.
 //!
@@ -154,7 +154,7 @@
 //!
 //! Nothing in this slice writes anything, so no row needs a pristine restore:
 //! `mp sync` over this fixture never gets far enough to ingest,
-//! `mp list-mailboxes` writes nothing by construction, and `mp watch` refuses.
+//! `mp mailbox list` writes nothing by construction, and `mp watch` refuses.
 //!
 //! The one clap-level row, `--all-accounts` with `-A`, is compared through
 //! `mp_routed` too even though it never reaches a socket: clap exits before
@@ -167,7 +167,7 @@
 //! pin the refusals. The success paths run in the `wire` module at the end of
 //! this file, on an account the fake IMAP server of `tests/support/fake_imap.rs`
 //! serves (PERSO-210): a sync that ingests and then only what is new,
-//! `mp list-mailboxes` over the server's LIST, `mp watch` reaching
+//! `mp mailbox list` over the server's LIST, `mp watch` reaching
 //! `✓ Mailbox changed.` on an IDLE the server fires, and `mp watch --timeout 1`
 //! reaching exit 2. Routed side only: the oracle has no account on that
 //! server. What the parity rows below pin in their place:
@@ -373,12 +373,15 @@ impl Slice {
 
     /// The pre-daemon binary over the same root: the definition of parity.
     fn oracle(&self, args: &[&str]) -> Output {
-        support::parity::todays_password_refusals(support::parity::graph_without_smtp_warning(
-            oracle_command(self.root())
-                .args(args)
-                .output()
-                .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
-        ))
+        support::parity::todays_command_names(
+            args,
+            support::parity::todays_password_refusals(support::parity::graph_without_smtp_warning(
+                oracle_command(self.root())
+                    .args(support::parity::oracle_argv(args))
+                    .output()
+                    .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
+            )),
+        )
     }
 
     /// Assert the two binaries agree byte for byte, and hand the routed output
@@ -1801,9 +1804,11 @@ fn the_subcommand_helps_keep_the_pre_daemon_flag_set() {
     }
 
     let slice = Slice::start();
-    for command in ["sync", "list-mailboxes", "watch"] {
-        let routed = slice.routed(&[command, "--help"]);
-        let direct = slice.oracle(&[command, "--help"]);
+    for command in ["sync", "mailbox list", "watch"] {
+        let mut args: Vec<&str> = command.split(' ').collect();
+        args.push("--help");
+        let routed = slice.routed(&args);
+        let direct = slice.oracle(&args);
         assert_eq!(routed.status.code(), Some(0), "`mp {command} --help`");
         assert_eq!(
             direct.status.code(),
@@ -1831,16 +1836,16 @@ fn the_subcommand_helps_keep_the_pre_daemon_flag_set() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Parity: `mp list-mailboxes`, `mp watch`, and `mp fetch` retired
+// 7. Parity: `mp mailbox list`, `mp watch`, and `mp fetch` retired
 // ---------------------------------------------------------------------------
 
-/// `mp list-mailboxes` needs a server it cannot reach, and refuses in the
+/// `mp mailbox list` needs a server it cannot reach, and refuses in the
 /// secret store's own sentence.
 #[test]
 fn mp_list_mailboxes_refuses_exactly_as_before() {
     let slice = Slice::start();
     for account in [fixture::ACCOUNT, fixture::SERVER_ACCOUNT] {
-        slice.for_each_binary(&["list-mailboxes", "-A", account], |which, out| {
+        slice.for_each_binary(&["mailbox", "list", "-A", account], |which, out| {
             assert_refused(out, &fixture::secret_refusal(account));
             assert!(
                 stdout(out).is_empty(),
@@ -1851,7 +1856,7 @@ fn mp_list_mailboxes_refuses_exactly_as_before() {
     }
 }
 
-/// `mp list-mailboxes --json` refuses the same way and leaves stdout empty, so
+/// `mp mailbox list --json` refuses the same way and leaves stdout empty, so
 /// a script parsing it never reads a half listing. The success shape (the
 /// daemon's `mailbox.list_server` result verbatim) needs a server this
 /// fixture does not have; see the module notes.
@@ -1859,7 +1864,7 @@ fn mp_list_mailboxes_refuses_exactly_as_before() {
 fn mp_list_mailboxes_json_refuses_with_a_clean_stdout() {
     let slice = Slice::start();
     for account in [fixture::ACCOUNT, fixture::SERVER_ACCOUNT] {
-        let out = slice.routed(&["list-mailboxes", "--json", "-A", account]);
+        let out = slice.routed(&["mailbox", "list", "--json", "-A", account]);
         assert_refused(&out, &fixture::secret_refusal(account));
         assert!(
             stdout(&out).is_empty(),
@@ -1869,11 +1874,11 @@ fn mp_list_mailboxes_json_refuses_with_a_clean_stdout() {
     }
 }
 
-/// `mp fetch` is retired (2026-10-22): it duplicated `mp search --mailbox`,
+/// `mp fetch` is retired (2026-10-22): it duplicated `mp mail search --mailbox`,
 /// which takes the same filters. `fetch` is no subcommand any more, so its
 /// filters are refused by clap with the usage exit before any daemon is asked,
 /// the top-level help does not list it, and the daemon no longer serves its
-/// `message.list_server`; the same question asked of `mp search --mailbox`
+/// `message.list_server`; the same question asked of `mp mail search --mailbox`
 /// reaches the server.
 #[test]
 fn mp_fetch_is_retired() {
@@ -1888,6 +1893,7 @@ fn mp_fetch_is_retired() {
     let help = stdout(&slice.routed(&["--help"]));
     assert!(!help.contains("\n  fetch "), "{help}");
     let replacement = slice.routed(&[
+        "mail",
         "search",
         "-A",
         fixture::SERVER_ACCOUNT,
@@ -1991,7 +1997,7 @@ fn two_routed_runs_agree() {
         vec!["sync"],
         vec!["sync", "--all-accounts"],
         vec!["sync", "-A", fixture::SERVER_ACCOUNT],
-        vec!["list-mailboxes", "-A", fixture::SERVER_ACCOUNT],
+        vec!["mailbox", "list", "-A", fixture::SERVER_ACCOUNT],
         vec!["watch", "-A", fixture::SERVER_ACCOUNT, "--timeout", "1"],
         vec![
             "watch",
@@ -2023,7 +2029,7 @@ fn no_sync_command_can_still_answer_without_a_daemon() {
     for args in [
         vec!["sync"],
         vec!["sync", "--all-accounts"],
-        vec!["list-mailboxes"],
+        vec!["mailbox", "list"],
         vec!["watch", "--timeout", "1"],
     ] {
         let out = mp_no_daemon(&args, tmp.path());
@@ -2442,13 +2448,13 @@ mod wire {
         );
     }
 
-    /// `mp list-mailboxes` lists the folders the server's LIST names, each
+    /// `mp mailbox list` lists the folders the server's LIST names, each
     /// with the policy and the role the account gives it.
     #[test]
     fn list_mailboxes_lists_the_servers_folders() {
         let wire = served();
-        let out = wire.mp(&["list-mailboxes"]);
-        assert_ok(&out, "mp list-mailboxes");
+        let out = wire.mp(&["mailbox", "list"]);
+        assert_ok(&out, "mp mailbox list");
         assert_eq!(
             stdout(&out),
             "ℹ Available mailboxes:\n  INBOX    sync         inbox\n  \

@@ -95,7 +95,7 @@
 //! - **A TUI mutation may not wait for the server.** `message.archive` and
 //!   `message.delete` (P4-U8) resolve the backend *before* the store is
 //!   touched and then drain the owed op synchronously, which is what gives
-//!   `mp archive` its blocking UX. The TUI has never done either: it commits
+//!   `mp mail archive` its blocking UX. The TUI has never done either: it commits
 //!   the row change and the owed op in one transaction and lets the next sync
 //!   tick drain it (`src/tui/mutations.rs`, #0039), which is why `u` on a
 //!   thousand-message selection costs no network at all and why the mark-read
@@ -103,7 +103,7 @@
 //!   mutation **succeeded over an account with no credentials**, which is
 //!   reachable only if the call queued rather than settled. How that is
 //!   spelled is P5-U6's: a `settle: false` parameter defaulting to `true` so
-//!   `mp archive` does not move, a separate durability, or a client-scoped
+//!   `mp mail archive` does not move, a separate durability, or a client-scoped
 //!   variant. No row asserts the parameter's name.
 //! - **Addressing.** Every row asserts `row_id`, the address P5-U4 added to
 //!   `message.get` for exactly this reason: the TUI holds a
@@ -1318,7 +1318,7 @@ fn a_settled_rebuild_paints_the_lines_the_synchronous_one_painted() {
 }
 
 /// A settled server search whose `has:attachment` the store answered says so
-/// in the overlay's footer, as `mp search` says it in its header (PERSO-131).
+/// in the overlay's footer, as `mp mail search` says it in its header (PERSO-131).
 #[test]
 fn a_settled_server_search_names_the_terms_the_store_answered() {
     let mut app = App::default_for_tests();

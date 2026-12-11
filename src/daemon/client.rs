@@ -7,7 +7,7 @@
 //!
 //! 1. **Does this command need a daemon at all?** [`needs_daemon`] answers it
 //!    from the command's name alone, and the answer is the no-daemon list the
-//!    plan fixes: `mp daemon *`, `mp dump-keys`, `mp --help`, `mp --version`,
+//!    plan fixes: `mp daemon *`, `mp util dump-keys`, `mp --help`, `mp --version`,
 //!    `mp config path`, plus `mp completions`. Everything else needs one,
 //!    `mp config init` included: the daemon owns configuration and secrets,
 //!    so an init that wrote `config.toml` behind the daemon's back would
@@ -112,7 +112,7 @@ pub fn needs_daemon(command: Option<&str>, subcommand: Option<&str>) -> bool {
         // daemon exists; `mp daemon run` *is* the daemon.
         (Some("daemon"), _) => false,
         // A dump of the TUI key table, built from a compiled-in structure.
-        (Some("dump-keys"), _) => false,
+        (Some("util"), Some("dump-keys")) => false,
         // A completion script, generated from the clap definition alone.
         (Some("completions"), _) => false,
         // clap answers both of these and exits before dispatch.
@@ -172,7 +172,7 @@ pub fn routed() -> bool {
 /// It cannot catch a command that leaves through `std::process::exit` or
 /// through an error, because neither returns here, and a command that failed
 /// proves nothing about routing anyway. A command that returns early from the
-/// dispatch owes this call on its own way out; `mp list-messages` is the one
+/// dispatch owes this call on its own way out; `mp mail list` is the one
 /// that does today.
 pub fn enforce_routing(what: &str) {
     if !routing_required() || routed() {
@@ -200,7 +200,7 @@ pub fn enforce_routing(what: &str) {
 /// and makes the string that crosses the socket unambiguous.
 ///
 /// Nothing is canonicalised: a path that does not exist yet is the normal case
-/// (`mp save -o out/`), and following symlinks would answer a different
+/// (`mp attachment save -o out/`), and following symlinks would answer a different
 /// question than the user asked.
 pub fn absolutise(path: &Path) -> PathBuf {
     match std::env::current_dir() {
@@ -223,7 +223,7 @@ pub fn absolutise(path: &Path) -> PathBuf {
 /// carrying that one name. The `_1` rule that turns them into two files belongs
 /// where the names become paths, which is here - the same rule
 /// [`crate::store::read::materialise_attachments`] applied when the client did
-/// the materialising, so `mp save` writes what it always wrote.
+/// the materialising, so `mp attachment save` writes what it always wrote.
 ///
 /// Within one call only, deliberately: a rule that looked at what is already on
 /// disk would grow a `_1` copy on every run of the same save.
@@ -329,7 +329,7 @@ pub fn tui_connector() -> mp_tui::session::Connector {
 /// also what lets the TUI send `message.thread`'s `prefer_mailbox` and
 /// `include_drafts`, which shipped with it and which an older daemon would
 /// ignore without an error. The one-shot commands go through
-/// [`client_session`], which requires nothing, so `mp list-messages` keeps
+/// [`client_session`], which requires nothing, so `mp mail list` keeps
 /// working against that daemon.
 pub const TUI_REQUIRED_CAPABILITIES: &[&str] =
     &["message.list_stream", "message.list_conversations"];
@@ -533,7 +533,7 @@ mod tests {
             ("daemon", Some("status")),
             ("daemon", Some("stop")),
             ("daemon", Some("restart")),
-            ("dump-keys", None),
+            ("util", Some("dump-keys")),
             ("completions", None),
             ("--help", None),
             ("--version", None),
@@ -558,28 +558,29 @@ mod tests {
 
     #[test]
     fn every_other_command_needs_a_daemon() {
-        for command in [
-            "send",
-            "list",
-            "new",
-            "sync",
-            "watch",
-            "save",
-            "show",
-            "search",
-            "archive",
-            "delete",
-            "outbox",
-            "store",
-            "contacts",
-            "calendar",
-            "account",
-            "cutover",
-            "dump-mailbox",
+        for (command, sub) in [
+            ("draft", Some("send")),
+            ("draft", Some("list")),
+            ("draft", Some("new")),
+            ("draft", Some("delete")),
+            ("sync", None),
+            ("watch", None),
+            ("attachment", Some("save")),
+            ("mail", Some("show")),
+            ("mail", Some("search")),
+            ("mail", Some("archive")),
+            ("mail", Some("delete")),
+            ("outbox", Some("list")),
+            ("contacts", Some("search")),
+            ("calendar", Some("list")),
+            ("account", Some("list")),
+            ("util", Some("gc")),
+            ("util", Some("cutover")),
+            ("util", Some("dump-mailbox")),
         ] {
             assert!(
-                needs_daemon(Some(command), None),
-                "`mp {command}` is not on the no-daemon list, so it needs a daemon"
+                needs_daemon(Some(command), sub),
+                "`mp {command} {sub:?}` is not on the no-daemon list, so it needs a daemon"
             );
         }
         // A bare `mp` is the TUI or a dry-run preview; both need the engine.
@@ -674,7 +675,7 @@ mod tests {
         assert_eq!(
             absolutise_in(Path::new("."), Path::new("/home/user/work")),
             PathBuf::from("/home/user/work/."),
-            "the default `mp save` destination, anchored but not normalised: \
+            "the default `mp attachment save` destination, anchored but not normalised: \
              canonicalising would resolve symlinks the user did not ask about"
         );
     }

@@ -193,7 +193,7 @@ fn the_drafts_mailbox_lists_from_the_drafts_index() {
 }
 
 /// A send that reached every recipient retires the draft, so the row
-/// leaves the Drafts list, the sidebar count and `mp list`'s query with
+/// leaves the Drafts list, the sidebar count and `mp draft list`'s query with
 /// the file. A partial send keeps all three, marked `sent`, so the retry
 /// still has something to name.
 #[test]
@@ -247,7 +247,7 @@ fn a_fully_sent_draft_leaves_the_drafts_list_and_a_partial_one_stays() {
         vec![1]
     );
 
-    // And `mp list` reads the same table the list just refreshed.
+    // And `mp draft list` reads the same table the list just refreshed.
     let store = Store::open(crate::config::store_path("alice")).unwrap();
     let rows = crate::store::drafts::list(&store, "alice", None).unwrap();
     assert_eq!(rows.len(), 1);

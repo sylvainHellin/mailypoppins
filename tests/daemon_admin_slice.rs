@@ -3,8 +3,8 @@
 //! What is left of the CLI after the read, draft, mutation, sync and send
 //! slices is administration: the configuration and the secrets behind it
 //! (`mp config …`), the contact index (`mp contacts …`), the calendar
-//! (`mp calendar rebuild`, `mp invite …`), the retention sweep
-//! (`mp store gc`) and the one migration command (`mp cutover`). Eight
+//! (`mp calendar rebuild`, `mp event respond …`), the retention sweep
+//! (`mp util gc`) and the one migration command (`mp util cutover`). Eight
 //! methods carry them - three new families' worth and three additions to a
 //! family that already ships - plus every prompt, every password read and
 //! every browser launch, which stay in the client because a daemon has no
@@ -73,12 +73,12 @@
 //! send slice put the outbox in `send.outbox_*` rather than opening a
 //! fifteenth family for three methods:
 //!
-//! - **`mp store gc` is `diagnostic.store_gc`.** `docs/parity-matrix.md`
+//! - **`mp util gc` is `diagnostic.store_gc`.** `docs/parity-matrix.md`
 //!   SYN-08 already writes that name down, and the sweep is
 //!   diagnostics-and-maintenance by its own classification: it reports what a
 //!   cache holds and evicts from it, and the daemon runs the same sweep after
 //!   every sync without anybody asking.
-//! - **`mp cutover` is `config.cutover`.** `docs/parity-matrix.md` MIG-01
+//! - **`mp util cutover` is `config.cutover`.** `docs/parity-matrix.md` MIG-01
 //!   writes down "`config.cutover`, or the command stays client-side over the
 //!   filesystem"; client-side is not available, because after the cutover the
 //!   daemon owns the data directory and the drafts index the import writes
@@ -91,12 +91,12 @@
 //!
 //! Not one method of this slice takes an optional `account`, an
 //! `all_accounts` or a "default account" - `mp contacts rebuild` with no flag
-//! walks every configured account, `mp store gc --all-accounts` walks them
-//! too, and `mp calendar rebuild` and `mp cutover` default to all of them -
+//! walks every configured account, `mp util gc --all-accounts` walks them
+//! too, and `mp calendar rebuild` and `mp util cutover` default to all of them -
 //! and every one of those loops is the client's, over `config.get`'s account
 //! list, in **configuration order**, printing its per-account block and
 //! continuing past a refusal. That is what `mp sync --all-accounts` (P4-U9)
-//! and `mp send-approved --all-accounts` (P4-U11) already do, and the reason
+//! and `mp draft send-approved --all-accounts` (P4-U11) already do, and the reason
 //! is the same: the loop is a presentation decision, one account's failure
 //! must not end the pass, and a method that quietly served "the first
 //! configured account" would make the CLI's default and the GUI's default two
@@ -321,9 +321,9 @@ use mailypoppins::daemon::state::FAKE_COMMIT_HOLD_ENV;
 use support::admin_fixture as fixture;
 use support::parity::{
     assert_byte_identical, daemon_is_listening, graph_without_smtp_warning, mp_command,
-    mp_no_daemon, oracle_command, pin_font_size, pin_theme, socket_path,
-    todays_frontmatter_refusals, todays_password_refusals, without_retired_oauth2_mode,
-    DaemonFixture, EXIT_UNAVAILABLE, REQUIRE_ENV,
+    mp_no_daemon, oracle_argv, oracle_command, pin_font_size, pin_theme, socket_path,
+    todays_command_names, todays_frontmatter_refusals, todays_password_refusals,
+    without_retired_oauth2_mode, DaemonFixture, EXIT_UNAVAILABLE, REQUIRE_ENV,
 };
 use support::send_fixture::{all_rows, await_commit_marker, commit_hold_dir};
 use support::wire_fixture::WireServers;
@@ -517,14 +517,17 @@ impl Slice {
 
     /// The pre-daemon binary over the same root: the definition of parity.
     fn oracle(&self, args: &[&str]) -> Output {
-        todays_frontmatter_refusals(without_retired_oauth2_mode(todays_password_refusals(
-            graph_without_smtp_warning(
-                oracle_command(self.root())
-                    .args(args)
-                    .output()
-                    .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
-            ),
-        )))
+        todays_command_names(
+            args,
+            todays_frontmatter_refusals(without_retired_oauth2_mode(todays_password_refusals(
+                graph_without_smtp_warning(
+                    oracle_command(self.root())
+                        .args(oracle_argv(args))
+                        .output()
+                        .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
+                ),
+            ))),
+        )
     }
 
     /// Assert the two binaries agree byte for byte, and hand the routed output
@@ -602,9 +605,11 @@ impl Slice {
 
     /// The same for the oracle.
     fn oracle_with_stdin(&self, args: &[&str], input: &str) -> Output {
+        let args = oracle_argv(args);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         without_retired_oauth2_mode(todays_password_refusals(run_with_stdin(
             &mut oracle_command(self.root()),
-            args,
+            &args,
             input,
         )))
     }
@@ -1794,7 +1799,7 @@ async fn a_routed_rsvp_carries_the_verb_of_each_response() {
         assert_eq!(
             result["subject"],
             format!("{verb}: {}", fixture::INVITATION_SUMMARY),
-            "`mp invite {response}` says {verb}: {result}"
+            "`mp event respond <mail> {response}` says {verb}: {result}"
         );
     }
 }
@@ -1978,7 +1983,7 @@ async fn config_cutover_reports_both_halves_and_writes_nothing_on_a_dry_run() {
 }
 
 /// The pass that does write: the `id:` field lands, and the file-era tree is
-/// still there afterwards, because `mp cutover` deletes nothing by design.
+/// still there afterwards, because `mp util cutover` deletes nothing by design.
 #[tokio::test]
 async fn config_cutover_writes_the_id_field_and_deletes_nothing() {
     let slice = Slice::start();
@@ -2466,12 +2471,12 @@ fn mp_calendar_rebuild_matches_the_oracle() {
 #[test]
 fn mp_store_gc_matches_the_oracle() {
     let mut slice = Slice::start();
-    slice.both(&["store", "gc", "--dry-run"]);
-    slice.both(&["store", "gc", "-A", fixture::STORELESS_ACCOUNT]);
-    slice.both_mutating(&["store", "gc"], |root| {
+    slice.both(&["util", "gc", "--dry-run"]);
+    slice.both(&["util", "gc", "-A", fixture::STORELESS_ACCOUNT]);
+    slice.both_mutating(&["util", "gc"], |root| {
         fixture::blob_files(root, fixture::ACCOUNT)
     });
-    slice.both_mutating(&["store", "gc", "--all-accounts"], |root| {
+    slice.both_mutating(&["util", "gc", "--all-accounts"], |root| {
         (
             fixture::blob_files(root, fixture::ACCOUNT),
             fixture::blob_files(root, fixture::OTHER_ACCOUNT),
@@ -2483,9 +2488,15 @@ fn mp_store_gc_matches_the_oracle() {
 #[test]
 fn mp_cutover_matches_the_oracle() {
     let mut slice = Slice::start();
-    slice.both(&["cutover", "--dry-run"]);
-    slice.both(&["cutover", "--dry-run", "--account", fixture::ACCOUNT]);
-    slice.both_mutating(&["cutover"], |root| {
+    slice.both(&["util", "cutover", "--dry-run"]);
+    slice.both(&[
+        "util",
+        "cutover",
+        "--dry-run",
+        "--account",
+        fixture::ACCOUNT,
+    ]);
+    slice.both_mutating(&["util", "cutover"], |root| {
         fixture::legacy_draft_shape(root, fixture::ACCOUNT)
     });
 }
@@ -2503,9 +2514,9 @@ fn mp_invite_refusals_match_the_oracle() {
     // (PERSO-155), which the oracle predates: the refusal is the oracle's
     // sentence, then why the fetch failed, here an account with no server.
     let selector = fixture::selector(fixture::ACCOUNT, fixture::UNKNOWN_SELECTOR);
-    let unknown = slice.routed(&["invite", "accept", &selector]);
+    let unknown = slice.routed(&["event", "respond", &selector, "accept"]);
     assert_eq!(unknown.status.code(), Some(1), "an unknown selector fails");
-    let oracle = slice.oracle(&["invite", "accept", &selector]);
+    let oracle = slice.oracle(&["event", "respond", &selector, "accept"]);
     let oracle_stderr = String::from_utf8_lossy(&oracle.stderr);
     let refusal = oracle_stderr
         .lines()
@@ -2520,9 +2531,10 @@ fn mp_invite_refusals_match_the_oracle() {
     );
 
     let no_invite = slice.both(&[
-        "invite",
-        "tentative",
+        "event",
+        "respond",
         &fixture::selector(fixture::ACCOUNT, fixture::NOT_AN_INVITATION),
+        "tentative",
     ]);
     assert_refused(
         &no_invite,
@@ -2537,9 +2549,10 @@ fn mp_invite_refusals_match_the_oracle() {
     let graph = slice.routed(&[
         "-A",
         fixture::GRAPH_ACCOUNT,
-        "invite",
-        "decline",
+        "event",
+        "respond",
         &fixture::selector(fixture::GRAPH_ACCOUNT, fixture::INVITATION),
+        "decline",
     ]);
     assert_eq!(graph.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&graph.stderr);
@@ -3033,8 +3046,8 @@ fn two_routed_runs_agree() {
         vec!["contacts", "search", "--parsable"],
         vec!["contacts", "stats"],
         vec!["calendar", "rebuild"],
-        vec!["store", "gc", "--dry-run"],
-        vec!["cutover", "--dry-run"],
+        vec!["util", "gc", "--dry-run"],
+        vec!["util", "cutover", "--dry-run"],
         vec!["config", "show"],
     ] {
         let first = slice.routed(&args);
@@ -3065,14 +3078,15 @@ fn no_admin_command_can_still_answer_without_a_daemon() {
         vec!["contacts", "stats"],
         vec!["contacts", "rebuild"],
         vec!["calendar", "rebuild"],
-        vec!["store", "gc", "--dry-run"],
-        vec!["cutover", "--dry-run"],
+        vec!["util", "gc", "--dry-run"],
+        vec!["util", "cutover", "--dry-run"],
         vec!["config", "show"],
         vec!["config", "reset-secrets"],
         vec![
-            "invite",
-            "accept",
+            "event",
+            "respond",
             &fixture::selector(fixture::ACCOUNT, fixture::INVITATION),
+            "accept",
         ],
     ] {
         let out = mp_no_daemon(&args, tmp.path());

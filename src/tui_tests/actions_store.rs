@@ -24,7 +24,7 @@ use super::daemon::TestDaemon;
 ///
 /// Each test writes its message through the ingest API, builds the source the
 /// way the list flow does ([`crate::draft::source_from_row`]) and then asserts
-/// the three things a user sees: the draft file `mp reply` / `mp forward`
+/// the three things a user sees: the draft file `mp draft reply` / `mp draft forward`
 /// would have written for the same source, the drafts index holding it right
 /// away, and a status-line selector that resolves back to it.
 #[cfg(test)]
@@ -116,7 +116,7 @@ mod store_backed_drafts {
         }
 
         /// The source of a reply or a forward off that row, which is what both
-        /// the list flow and `mp reply` build.
+        /// the list flow and `mp draft reply` build.
         pub(super) fn source(&self, row: &MessageRow, with_attachments: bool) -> SourceMessage {
             let store = self.store();
             let blobs = BlobStore::for_account("alice");
@@ -124,7 +124,7 @@ mod store_backed_drafts {
         }
 
         /// Resolve a selector through the drafts index, exactly as
-        /// `mp send <selector>` would after reading it off the status line.
+        /// `mp draft send <selector>` would after reading it off the status line.
         pub(super) fn resolve(&self, selector: &Selector) -> crate::store::drafts::DraftRow {
             let store = self.store();
             let query =
@@ -156,7 +156,7 @@ mod store_backed_drafts {
     }
 
     /// Reply: the quote comes out of the body blob, the companion HTML out of
-    /// the html blob, and the draft is the one `mp reply` writes for the same
+    /// the html blob, and the draft is the one `mp draft reply` writes for the same
     /// row. It is in the index before the status line names it.
     #[test]
     fn reply_writes_the_cli_draft_and_indexes_it_immediately() {
@@ -698,7 +698,7 @@ Content-Transfer-Encoding: base64\r\n\r\ncGhvdG8tYnl0ZXM=\r\n\
 /// send, approve, mark-draft and the batch forms of the last two.
 ///
 /// The send tests run against [`crate::send::send_draft`], which is the one
-/// implementation `mp send`, `mp send-approved` and this key all reach
+/// implementation `mp draft send`, `mp draft send-approved` and this key all reach
 /// (#0058), so what they pin holds for the CLI too. They are offline by
 /// construction. Three halves of the contract need no server and are exactly
 /// the ones worth pinning: a draft that is not approved is refused before
@@ -875,7 +875,7 @@ mod store_backed_mutations {
         assert_eq!(outbox_counts(&fx).total(), 1);
     }
 
-    /// The approved-status requirement is `mp send`'s, and it lives in
+    /// The approved-status requirement is `mp draft send`'s, and it lives in
     /// [`crate::send::build_draft_message`], which runs before the outbox row
     /// is written: a draft that is not approved is refused with the CLI's own
     /// message and leaves nothing behind.
@@ -1079,7 +1079,7 @@ mod store_backed_files {
     /// (`<data>/runtime/handles/<handle>/<name>`, one directory per handle so
     /// two senders' `report.pdf` cannot collide), where the store-backed
     /// helper wrote them all into `parse::materialisation_dir(<row id>)`
-    /// beside `mp open`'s. Both are 0700 and private; what the picker and the
+    /// beside `mp attachment open`'s. Both are 0700 and private; what the picker and the
     /// save pipeline address is a file either way. The one behavioural
     /// consequence is lifetime: a handle expires (ten minutes by default)
     /// where a materialised copy lived until the temp directory was swept.
@@ -1282,7 +1282,7 @@ mod store_backed_files {
     }
 
     /// A path that is no longer there is named, not skipped: a stale entry is
-    /// exactly what `o` is pressed to find out about before `mp send` hits it.
+    /// exactly what `o` is pressed to find out about before `mp draft send` hits it.
     #[test]
     fn a_missing_draft_attachment_is_named_on_the_status_line() {
         let fx = Fixture::new();

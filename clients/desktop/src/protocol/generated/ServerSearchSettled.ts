@@ -16,7 +16,7 @@ import type { UnreachableMailbox } from "./UnreachableMailbox";
  * coverage (PERSO-131): on a plain IMAP server `has:attachment` has no search
  * key, so the daemon keeps only the hits the local store marks as carrying an
  * attachment, and an un-synced message cannot be among them; the two fields
- * mean what `mp search --json`'s do (PERSO-122). A mailbox whose server
+ * mean what `mp mail search --json`'s do (PERSO-122). A mailbox whose server
  * cannot run the search for its charset is searched in the store instead,
  * and `local_mailboxes` names it and why (PERSO-214). Last, whether the
  * limit cut the answer and whether Graph's cap did (PERSO-175).

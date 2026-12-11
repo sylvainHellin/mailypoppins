@@ -27,7 +27,7 @@ use crate::parse::{
 use crate::types::{EmailDraft, EmailFrontmatter, EmailStatus};
 
 /// [`new_draft_skeleton`] with the `id:` chosen by the caller, which is what
-/// lets `mp new` print the selector of the draft it just wrote without reading
+/// lets `mp draft new` print the selector of the draft it just wrote without reading
 /// the file back.
 ///
 /// `id:` is first so it survives an editor session that reorders nothing and a
@@ -925,7 +925,7 @@ fn others_message_recipients(
 }
 
 /// Reply to a message that is not a file: the #0050 path, used by
-/// `mp reply <selector>` over a store row.
+/// `mp draft reply <selector>` over a store row.
 pub fn create_reply_draft_from(
     source: &SourceMessage,
     reply_all: bool,
@@ -979,7 +979,7 @@ pub fn create_reply_draft_from(
     }
     fm.push_str(&format!("subject: {}\n", yaml_dq_escape(&reply_subject)));
     fm.push_str("status: draft\n");
-    // When the draft was created, as `mp new` writes it: what the drafts
+    // When the draft was created, as `mp draft new` writes it: what the drafts
     // listing orders by, so an edit or an approval never moves it. Nothing
     // in the send path reads it.
     fm.push_str(&format!("date: {}\n", Utc::now().to_rfc2822()));
@@ -1093,14 +1093,14 @@ pub enum ForwardBody {
     Empty,
 }
 
-/// The body a forward as attachment carries (`mp forward --as-attachment`,
+/// The body a forward as attachment carries (`mp draft forward --as-attachment`,
 /// PERSO-174): Outlook's, the signature alone, since the attached `.eml`
 /// already holds the message. The one line that picks the body, for the
 /// daemon and every client's fixture.
 pub const ATTACHED_FORWARD_BODY: ForwardBody = ForwardBody::Empty;
 
 /// Forward a message that is not a file: the #0050 path, used by
-/// `mp forward <selector>` over a store row.
+/// `mp draft forward <selector>` over a store row.
 pub fn create_forward_draft_from(
     source: &SourceMessage,
     default_from: &str,
@@ -1634,7 +1634,7 @@ pub fn resolve_attachment_entry(
     })
 }
 
-/// What `mp validate` and the send preview warn, and a refused send says,
+/// What `mp draft validate` and the send preview warn, and a refused send says,
 /// about an entry [`resolve_attachment_entry`] resolves to no path.
 pub fn empty_attachment_entry(entry: &str) -> String {
     format!("Attachment entry is empty: {entry:?}")
@@ -2364,7 +2364,7 @@ pub fn parse_email_draft_content(path: &Path, content: &str) -> Result<EmailDraf
 /// When a draft was created, in unix seconds: what every draft listing orders
 /// by, newest first, so an edit or a status change never moves a draft.
 ///
-/// The frontmatter `date:` first, which `mp new`, the compose wizards, a reply,
+/// The frontmatter `date:` first, which `mp draft new`, the compose wizards, a reply,
 /// a forward and the draft mirror's import all write (RFC 2822; RFC 3339 is
 /// read too, for a hand-written one). Else the `YYYY-MM-DD-HHMM` UTC prefix
 /// a reply or forward file name carries, which is all an older one has (or a
@@ -2565,7 +2565,7 @@ pub fn preview_draft(
 /// bytes so `date:` and any field `EmailFrontmatter` does not model survive the
 /// send.
 ///
-/// A draft that was never written to disk (the synthetic one `mp invite`
+/// A draft that was never written to disk (the synthetic one `mp event respond`
 /// builds) has nothing to mark, and says so in the log rather than
 /// materialising a file nobody asked for.
 pub fn mark_draft_sent(draft: &EmailDraft, message_id: Option<&str>) -> Result<()> {
@@ -2779,7 +2779,7 @@ mod tests {
     use crate::types::{EmailDraft, EmailFrontmatter, EmailStatus};
     use std::path::PathBuf;
 
-    /// `mp validate` expands `~` in an attachment entry to the test
+    /// `mp draft validate` expands `~` in an attachment entry to the test
     /// process's sandbox home on a thread with no override, never to the
     /// real home (PERSO-410).
     #[test]
@@ -4036,7 +4036,7 @@ mod tests {
         );
     }
 
-    /// `mp invite` builds a synthetic draft that was never written to disk.
+    /// `mp event respond` builds a synthetic draft that was never written to disk.
     /// There is nothing to mark and nothing to write: the sent copy is the
     /// outbox's, not a file this function invents (#0037).
     #[test]
@@ -5022,7 +5022,7 @@ second\r\n\
         );
     }
 
-    /// The creation time is the frontmatter `date:` (RFC 2822 as `mp new`
+    /// The creation time is the frontmatter `date:` (RFC 2822 as `mp draft new`
     /// writes it, or RFC 3339), else the `YYYY-MM-DD-HHMM_` UTC prefix a
     /// reply or forward file name carries, else the file's mtime.
     #[test]

@@ -136,7 +136,7 @@
 //!   are `Copy + Default` and travel through `src/main.rs` and the post-sync
 //!   sweep, and a borrowed set inside them would put a lifetime on every one of
 //!   those call sites for the benefit of the one caller that has pins. The
-//!   daemon calls `sweep_pinned`; `mp store gc` keeps calling `sweep`.
+//!   daemon calls `sweep_pinned`; `mp util gc` keeps calling `sweep`.
 //! - **A pinned blob is dropped from the eviction plan**, not from the store's
 //!   size. `before_bytes` counts it, because it is resident disk and the cap is
 //!   a statement about disk; what the pin changes is only who may be chosen as
@@ -1169,7 +1169,7 @@ fn an_expired_handle_stops_pinning_and_the_next_sweep_reclaims_it() {
 #[test]
 fn sweeping_with_no_pins_is_the_unpinned_sweep() {
     // The delegation seam: `sweep` is `sweep_pinned` with an empty set, so
-    // `mp store gc` keeps its signature and the daemon adds the one argument.
+    // `mp util gc` keeps its signature and the daemon adds the one argument.
     let plain = StoreFixture::new();
     let pinned = StoreFixture::new();
     for uid in 1..=4 {

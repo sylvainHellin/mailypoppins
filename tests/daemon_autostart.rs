@@ -14,7 +14,7 @@
 //!    a daemon that cannot become ready, the run exits 4 and the message
 //!    carries the socket path and the literal `mp daemon run`. An exit code on
 //!    its own would leave the user with nothing to type next.
-//! 3. **It leaves the no-daemon list alone.** `mp daemon *`, `mp dump-keys`,
+//! 3. **It leaves the no-daemon list alone.** `mp daemon *`, `mp util dump-keys`,
 //!    `mp --help`, `mp --version` and `mp config path` run with nothing
 //!    listening and start nothing, because each of them either *is* the
 //!    lifecycle surface or answers from a compiled-in structure.
@@ -43,7 +43,7 @@
 //! any relative path reached it, the answer would depend on that. The client
 //! is the process with a meaningful working directory, so it absolutises every
 //! user-supplied path before the path crosses the socket, and this file
-//! asserts that rule at the seam (`mp save`'s destination) and end to end
+//! asserts that rule at the seam (`mp attachment save`'s destination) and end to end
 //! where it can.
 //!
 //! A draft's `attachments:` entries are the one path that cannot follow that
@@ -304,7 +304,7 @@ fn every_no_daemon_command_runs_with_nothing_listening_and_starts_nothing() {
 
     for (args, expected) in [
         (vec!["daemon", "status"], Some(1)),
-        (vec!["dump-keys"], Some(0)),
+        (vec!["util", "dump-keys"], Some(0)),
         (vec!["--help"], Some(0)),
         (vec!["--version"], Some(0)),
         (vec!["config", "path"], Some(0)),
@@ -368,7 +368,7 @@ fn the_no_daemon_list_is_exactly_the_five_entries_the_plan_fixes() {
         ("daemon", Some("status")),
         ("daemon", Some("stop")),
         ("daemon", Some("restart")),
-        ("dump-keys", None),
+        ("util", Some("dump-keys")),
         ("--help", None),
         ("--version", None),
         ("config", Some("path")),
@@ -403,9 +403,9 @@ fn config_init_is_not_on_the_no_daemon_list() {
 // 4. The client owns path resolution
 // ---------------------------------------------------------------------------
 
-/// `mp save`'s destination default is the current directory, and the current
+/// `mp attachment save`'s destination default is the current directory, and the current
 /// directory that counts is the client's. Asserted on the helper the command
-/// applies, because `mp save` does not route until P4-U8.
+/// applies, because `mp attachment save` does not route until P4-U8.
 #[test]
 fn the_save_destination_is_anchored_to_the_clients_working_directory() {
     let cwd = Path::new("/home/user/mail");
@@ -468,10 +468,10 @@ fn resolve_attachment_paths_yields_absolute_paths_for_relative_entries() {
 }
 
 /// The end-to-end version of the same rule: a daemon started from `/` and a
-/// client standing in a temp directory, with `mp save` writing into the
+/// client standing in a temp directory, with `mp attachment save` writing into the
 /// client's directory rather than into the daemon's.
 ///
-/// Live from P4-U8, which migrated `mp save` onto the daemon and gave this
+/// Live from P4-U8, which migrated `mp attachment save` onto the daemon and gave this
 /// root the seed it was missing: the fixture holds `bericht@example.com` with
 /// two attachments, and the command that fetches them now crosses the socket.
 #[test]
@@ -483,7 +483,7 @@ fn mp_save_writes_into_the_clients_cwd_with_the_daemon_started_from_root() {
 
     let out = fixture.mp_in(
         standing_in.path(),
-        &["save", "mp://alpha/inbox/bericht@example.com"],
+        &["attachment", "save", "mp://alpha/inbox/bericht@example.com"],
     );
     fixture.stop();
 

@@ -7,61 +7,33 @@ A terminal email client: Markdown drafts on disk, received mail in a local store
 
 Usage: mp [OPTIONS] [SELECTOR] [COMMAND]
 
-Draft commands:
-  new             Create a new email draft from template and print its selector
-  reply           Create a reply draft from a received email
-  forward         Forward an email to new recipients
-  edit            Open a draft in your editor
-  list            List the account's drafts from the drafts index
-  path            Print the filesystem path of a draft
-  validate        Validate a draft's frontmatter (default: every draft of the account)
-  mark-approved   Mark a draft as approved
-  mark-draft      Demote an approved draft back to `draft` status (reverse of `mark-approved`)
-  draft           Settle a draft the drafts mirror found edited on both sides
-  send            Send a single approved email, or (with --invite) a calendar invitation
-  send-approved   Send every approved draft of the account
-  outbox          Inspect and unblock the durable send queue
-
 Mail commands:
-  sync            Sync mailboxes from the server into the local store
-  watch           Watch a mailbox for changes using IMAP IDLE
-  list-mailboxes  List every folder on the server with its sync policy and role
-  list-messages   List received messages from the local store (offline)
-  show            Print one received message from the local store, fetched first if missing
-  search          Search emails on the mail server (IMAP or Exchange), or locally with --local
-  open            Open a received email's attachment in the default application
-  save            Save a received email's attachment(s) to a directory
-  export          Write a received email's raw RFC 822 message to <date>_<subject>.eml
-  notes           Leave notes on mail for a coding agent, and send them to it as one prompt
-
-Filing commands:
-  archive         Archive received emails (server + local)
-  move            Move received emails to another mailbox (server + local)
-  delete          Delete received emails (server + local) or local drafts
-  block           Block a sender: move its mail from every Inbox to Junk, now and as it arrives
-  unblock         Remove a sender from the block list; nothing moves back from Junk
-  blocked         List the blocked senders
+  draft        Write, check, approve and send drafts
+  outbox       Inspect and unblock the durable send queue
+  mail         Read, search, export, file and delete received mail
+  attachment   Open or save a received email's attachments
+  notes        Leave notes on mail for a coding agent, and send them to it as one prompt
+  mailbox      The account's folders on the server
+  sync         Sync mailboxes from the server into the local store
+  watch        Watch a mailbox for changes using IMAP IDLE
+  block        Block senders: move their mail from every Inbox to Junk, now and as it arrives
 
 Calendar commands:
-  calendar        The calendar: list, view, show and hide calendars, free/busy, reminders, rebuild
-  event           One calendar event: create, change, cancel, delete, show or answer it
-  invite          Answer a received calendar invitation
+  calendar     The calendar: list, view, show and hide calendars, free/busy, reminders, rebuild
+  event        One calendar event: create, change, cancel, delete, show or answer it
 
 Setup commands:
-  account         Inspect the configured accounts
-  config          Manage configuration
-  signature       Manage the signatures drafts carry, and each account's default
-  contacts        Contact index operations
-  hooks           Inspect, dry-run and replay the mail hooks of `[[accounts.hooks]]`
-  daemon          Manage the local mailypoppins daemon (run, start, status, stop, restart)
-  completions     Print a shell completion script (eval or save under the shell's completion dir)
+  account      Inspect the configured accounts
+  config       Manage configuration
+  signature    Manage the signatures drafts carry, and each account's default
+  contacts     Contact index operations
+  hooks        Inspect, dry-run and replay the mail hooks of `[[accounts.hooks]]`
+  daemon       Manage the local mailypoppins daemon (run, start, status, stop, restart)
+  completions  Print a shell completion script (eval or save under the shell's completion dir)
 
 Maintenance commands:
-  store           Local store maintenance (retention garbage collection)
-  cutover         Report what is left of the file-era `.md` tree, and import its drafts
-  dump-mailbox    Dump message envelopes from the local message store as NDJSON
-  dump-keys       Dump the TUI key bindings, as Markdown or JSON
-  help            Print this message or the help of the given subcommand(s)
+  util         Store garbage collection, the file-era cutover, and the mailbox and key dumps
+  help         Print this message or the help of the given subcommand(s)
 
 Arguments:
   [SELECTOR]  Draft selector to preview (dry-run mode)
@@ -72,10 +44,36 @@ Options:
   -h, --help               Print help
   -V, --version            Print version
 
-$ mp new --help
+$ mp draft --help
+Write, check, approve and send drafts
+
+Usage: mp draft [OPTIONS] <COMMAND>
+
+Commands:
+  new            Create a new email draft from template and print its selector
+  reply          Create a reply draft from a received email
+  forward        Forward an email to new recipients
+  edit           Open a draft in your editor
+  list           List the account's drafts from the drafts index
+  path           Print the filesystem path of a draft
+  validate       Validate a draft's frontmatter (default: every draft of the account)
+  delete         Delete local drafts, or with --sent every sent draft of the account
+  approve        Mark a draft as approved
+  unapprove      Demote an approved draft back to `draft` status (reverse of `mp draft approve`)
+  send           Send a single approved email, or (with --invite) a calendar invitation
+  send-approved  Send every approved draft of the account
+  resolve        Keep one text of a drafts-mirror conflict and retire the other
+  help           Print this message or the help of the given subcommand(s)
+
+Options:
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp draft new --help
 Create a new email draft from template and print its selector
 
-Usage: mp new [OPTIONS] <NAME>
+Usage: mp draft new [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  Name for the new draft file
@@ -91,10 +89,10 @@ Options:
       --profile <NAME>         Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help                   Print help
 
-$ mp reply --help
+$ mp draft reply --help
 Create a reply draft from a received email
 
-Usage: mp reply [OPTIONS] <SELECTOR>
+Usage: mp draft reply [OPTIONS] <SELECTOR>
 
 Arguments:
   <SELECTOR>  Received selector: mp://<account>/<mailbox>/<message-id>, <mailbox>/<message-id> or <message-id>
@@ -109,10 +107,10 @@ Options:
       --profile <NAME>         Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help                   Print help
 
-$ mp forward --help
+$ mp draft forward --help
 Forward an email to new recipients
 
-Usage: mp forward [OPTIONS] <SELECTOR>
+Usage: mp draft forward [OPTIONS] <SELECTOR>
 
 Arguments:
   <SELECTOR>  Received selector: mp://<account>/<mailbox>/<message-id>, <mailbox>/<message-id> or <message-id>
@@ -127,10 +125,10 @@ Options:
       --profile <NAME>         Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help                   Print help
 
-$ mp edit --help
+$ mp draft edit --help
 Open a draft in your editor
 
-Usage: mp edit [OPTIONS] <SELECTOR>
+Usage: mp draft edit [OPTIONS] <SELECTOR>
 
 Arguments:
   <SELECTOR>  Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
@@ -142,10 +140,10 @@ Options:
 
 The editor is the first of $VISUAL and $EDITOR naming a terminal editor, else the first one set.
 
-$ mp list --help
+$ mp draft list --help
 List the account's drafts from the drafts index
 
-Usage: mp list [OPTIONS]
+Usage: mp draft list [OPTIONS]
 
 Options:
       --status <STATUS>    Only list drafts with this status [possible values: draft, approved, sent]
@@ -154,10 +152,10 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp path --help
+$ mp draft path --help
 Print the filesystem path of a draft
 
-Usage: mp path [OPTIONS] <SELECTOR>
+Usage: mp draft path [OPTIONS] <SELECTOR>
 
 Arguments:
   <SELECTOR>  Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
@@ -167,10 +165,10 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp validate --help
+$ mp draft validate --help
 Validate a draft's frontmatter (default: every draft of the account)
 
-Usage: mp validate [OPTIONS] [SELECTOR]
+Usage: mp draft validate [OPTIONS] [SELECTOR]
 
 Arguments:
   [SELECTOR]  Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
@@ -180,10 +178,25 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp mark-approved --help
+$ mp draft delete --help
+Delete local drafts, or with --sent every sent draft of the account
+
+Usage: mp draft delete [OPTIONS] [SELECTOR]...
+
+Arguments:
+  [SELECTOR]...  Draft selectors, one or more: mp://<account>/drafts/<id>, drafts/<id> or <id>; omit with --sent
+
+Options:
+      --force              Delete an approved draft (a queued send) anyway
+      --sent               Clear every sent draft of the account (takes no selector)
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp draft approve --help
 Mark a draft as approved
 
-Usage: mp mark-approved [OPTIONS] <SELECTOR>
+Usage: mp draft approve [OPTIONS] <SELECTOR>
 
 Arguments:
   <SELECTOR>  Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
@@ -193,10 +206,10 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp mark-draft --help
-Demote an approved draft back to `draft` status (reverse of `mark-approved`)
+$ mp draft unapprove --help
+Demote an approved draft back to `draft` status (reverse of `mp draft approve`)
 
-Usage: mp mark-draft [OPTIONS] <SELECTOR>
+Usage: mp draft unapprove [OPTIONS] <SELECTOR>
 
 Arguments:
   <SELECTOR>  Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id>
@@ -206,38 +219,10 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp draft --help
-Settle a draft the drafts mirror found edited on both sides
-
-Usage: mp draft [OPTIONS] <COMMAND>
-
-Commands:
-  resolve  Keep one text of a drafts-mirror conflict and retire the other
-  help     Print this message or the help of the given subcommand(s)
-
-Options:
-  -A, --account <ACCOUNT>  Account to use
-      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-  -h, --help               Print help
-
-$ mp draft resolve --help
-Keep one text of a drafts-mirror conflict and retire the other
-
-Usage: mp draft resolve [OPTIONS] --keep <KEEP> <SELECTOR>
-
-Arguments:
-  <SELECTOR>  The conflict copy, or its draft when it has exactly one: mp://<account>/drafts/<id>, drafts/<id> or <id>
-
-Options:
-      --keep <KEEP>        The text that stays: local (the conflict copy) or server (the draft) [possible values: local, server]
-  -A, --account <ACCOUNT>  Account to use
-      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-  -h, --help               Print help
-
-$ mp send --help
+$ mp draft send --help
 Send a single approved email, or (with --invite) a calendar invitation
 
-Usage: mp send [OPTIONS] [SELECTOR]
+Usage: mp draft send [OPTIONS] [SELECTOR]
 
 Arguments:
   [SELECTOR]  Draft selector: mp://<account>/drafts/<id>, drafts/<id> or <id> (omit when using --invite)
@@ -261,14 +246,28 @@ Options:
       --profile <NAME>             Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help                       Print help
 
-$ mp send-approved --help
+$ mp draft send-approved --help
 Send every approved draft of the account
 
-Usage: mp send-approved [OPTIONS]
+Usage: mp draft send-approved [OPTIONS]
 
 Options:
       --all-accounts       Send the approved drafts of every configured account
   -y, --yes                Skip confirmation prompt
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp draft resolve --help
+Keep one text of a drafts-mirror conflict and retire the other
+
+Usage: mp draft resolve [OPTIONS] --keep <KEEP> <SELECTOR>
+
+Arguments:
+  <SELECTOR>  The conflict copy, or its draft when it has exactly one: mp://<account>/drafts/<id>, drafts/<id> or <id>
+
+Options:
+      --keep <KEEP>        The text that stays: local (the conflict copy) or server (the draft) [possible values: local, server]
   -A, --account <ACCOUNT>  Account to use
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
@@ -334,57 +333,30 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-$ mp sync --help
-Sync mailboxes from the server into the local store
+$ mp mail --help
+Read, search, export, file and delete received mail
 
-Usage: mp sync [OPTIONS]
+Usage: mp mail [OPTIONS] <COMMAND>
+
+Commands:
+  list     List received messages from the local store (offline)
+  show     Print one received message from the local store, fetched first if missing
+  search   Search emails on the mail server (IMAP or Exchange), or locally with --local
+  export   Write a received email's raw RFC 822 message to <date>_<subject>.eml
+  archive  Archive received emails (server + local)
+  move     Move received emails to another mailbox (server + local)
+  delete   Delete received emails (server + local)
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
-  -n, --limit <LIMIT>      Max messages per mailbox, newest first [default: 100]
-      --full               Sync every message of each mailbox instead of the newest --limit (the full sync of the TUI and the desktop app)
-      --mailbox <MAILBOX>  Mailboxes to sync, by role, label or server name; any folder the server lists is accepted (default: every folder the account syncs)
-      --dry-run            Show what would be ingested without writing anything
-      --all-accounts       Sync every configured account (failures are named at the end; exit code 1 if any account failed)
   -A, --account <ACCOUNT>  Account to use
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp watch --help
-Watch a mailbox for changes using IMAP IDLE
-
-Usage: mp watch [OPTIONS]
-
-Options:
-      --mailbox <MAILBOX>  Mailbox to watch [default: INBOX]
-      --timeout <TIMEOUT>  Timeout in seconds (exits with code 2 on timeout)
-  -A, --account <ACCOUNT>  Account to use
-      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-  -h, --help               Print help
-
-$ mp list-mailboxes --help
-List every folder on the server with its sync policy and role
-
-The policy is how the daemon keeps the folder: sync, status-only or ignore; an ignored folder says why.
-
-Usage: mp list-mailboxes [OPTIONS]
-
-Options:
-      --json
-          Print the listing as JSON on stdout
-
-  -A, --account <ACCOUNT>
-          Account to use
-
-      --profile <NAME>
-          Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-$ mp list-messages --help
+$ mp mail list --help
 List received messages from the local store (offline)
 
-Usage: mp list-messages [OPTIONS]
+Usage: mp mail list [OPTIONS]
 
 Options:
       --mailbox <MAILBOX>  Mailbox to list (role, slug or sidebar label). Default: every mailbox of the account, grouped
@@ -394,10 +366,10 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp show --help
+$ mp mail show --help
 Print one received message from the local store, fetched first if missing
 
-Usage: mp show [OPTIONS] <SELECTOR>
+Usage: mp mail show [OPTIONS] <SELECTOR>
 
 Arguments:
   <SELECTOR>  Received selector: mp://<account>/<mailbox>/<message-id>, <mailbox>/<message-id> or <message-id>
@@ -409,7 +381,7 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp search --help
+$ mp mail search --help
 Search emails with one grammar that every backend speaks.
 
 Fields (combine freely, implicit AND between them):
@@ -425,10 +397,10 @@ Operators:
   (a OR b)          a parenthesised OR group, AND-ed with the rest
 
 Examples:
-  mp search 'from:boss@corp.com (invoice OR receipt) has:attachment'
-  mp search --from boss@corp.com --has-attachment 'invoice OR receipt'
-  mp search 'subject:"quarterly report" after:2026-01-01 before:2026-07-01'
-  mp search --local 'from:ada ledger'
+  mp mail search 'from:boss@corp.com (invoice OR receipt) has:attachment'
+  mp mail search --from boss@corp.com --has-attachment 'invoice OR receipt'
+  mp mail search 'subject:"quarterly report" after:2026-01-01 before:2026-07-01'
+  mp mail search --local 'from:ada ledger'
 
 Backend honesty: on Gmail and Exchange every term runs server-side. On plain
 IMAP has:attachment has no server key, so it is answered from the local store
@@ -451,7 +423,7 @@ and server searches alike. --sort relevance ranks --local hits best match
 first (newest first among equals); a mail server gives no score, so a server
 search lists them newest first.
 
-Usage: mp search [OPTIONS] [QUERY]
+Usage: mp mail search [OPTIONS] [QUERY]
 
 Arguments:
   [QUERY]
@@ -508,7 +480,7 @@ Options:
           Search the local store's full-text index instead of the server (offline, covers every synced mailbox at once; a term of three characters or more matches any part of a word, whatever the case)
 
       --json
-          Emit one JSON object {account, query, source: local|server, coverage: server|local, local_terms: [...], local_mailboxes: [{mailbox, reason}], truncated: bool, messages: [...]} on stdout, messages as in `mp list-messages --json` plus body (--full) or preview (server hit); coverage is local when the store answered any term, which local_terms names, or searched a mailbox the server could not, which local_mailboxes names with why (both empty under --local, where the store answered the whole query); truncated is true when more matched than --limit let through; warnings stay on stderr
+          Emit one JSON object {account, query, source: local|server, coverage: server|local, local_terms: [...], local_mailboxes: [{mailbox, reason}], truncated: bool, messages: [...]} on stdout, messages as in `mp mail list --json` plus body (--full) or preview (server hit); coverage is local when the store answered any term, which local_terms names, or searched a mailbox the server could not, which local_mailboxes names with why (both empty under --local, where the store answered the whole query); truncated is true when more matched than --limit let through; warnings stay on stderr
 
   -A, --account <ACCOUNT>
           Account to use
@@ -519,27 +491,13 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-$ mp open --help
-Open a received email's attachment in the default application
+$ mp mail export --help
+Write a received email's raw RFC 822 message to <date>_<subject>.eml
 
-Usage: mp open [OPTIONS] <SELECTOR>
-
-Arguments:
-  <SELECTOR>  Received selector: mp://<account>/<mailbox>/<message-id>
-
-Options:
-      --mailbox <MAILBOX>  Mailbox to resolve the selector in
-  -A, --account <ACCOUNT>  Account to use
-      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-  -h, --help               Print help
-
-$ mp save --help
-Save a received email's attachment(s) to a directory
-
-Usage: mp save [OPTIONS] <SELECTOR>
+Usage: mp mail export [OPTIONS] <SELECTOR>
 
 Arguments:
-  <SELECTOR>  Received selector: mp://<account>/<mailbox>/<message-id>
+  <SELECTOR>  Received selector: mp://<account>/<mailbox>/<message-id>, <mailbox>/<message-id> or <message-id>
 
 Options:
   -o, --output <OUTPUT>    Output directory (default: current directory)
@@ -548,13 +506,85 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp export --help
-Write a received email's raw RFC 822 message to <date>_<subject>.eml
+$ mp mail archive --help
+Archive received emails (server + local)
 
-Usage: mp export [OPTIONS] <SELECTOR>
+Usage: mp mail archive [OPTIONS] <SELECTOR>...
 
 Arguments:
-  <SELECTOR>  Received selector: mp://<account>/<mailbox>/<message-id>, <mailbox>/<message-id> or <message-id>
+  <SELECTOR>...  Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
+
+Options:
+      --mailbox <MAILBOX>  Mailbox to resolve the selectors in
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp mail move --help
+Move received emails to another mailbox (server + local)
+
+Usage: mp mail move [OPTIONS] <SELECTOR>... <MAILBOX>
+
+Arguments:
+  <SELECTOR>...  Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
+  <MAILBOX>      Destination mailbox: role, slug or label (inbox, Junk, archive, ...)
+
+Options:
+      --mailbox <MAILBOX>  Mailbox to resolve the selectors in
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp mail delete --help
+Delete received emails (server + local)
+
+Usage: mp mail delete [OPTIONS] <SELECTOR>...
+
+Arguments:
+  <SELECTOR>...  Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
+
+Options:
+      --mailbox <MAILBOX>  Mailbox to resolve the selectors in
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp attachment --help
+Open or save a received email's attachments
+
+Usage: mp attachment [OPTIONS] <COMMAND>
+
+Commands:
+  open  Open a received email's attachment in the default application
+  save  Save a received email's attachment(s) to a directory
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp attachment open --help
+Open a received email's attachment in the default application
+
+Usage: mp attachment open [OPTIONS] <SELECTOR>
+
+Arguments:
+  <SELECTOR>  Received selector: mp://<account>/<mailbox>/<message-id>
+
+Options:
+      --mailbox <MAILBOX>  Mailbox to resolve the selector in
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp attachment save --help
+Save a received email's attachment(s) to a directory
+
+Usage: mp attachment save [OPTIONS] <SELECTOR>
+
+Arguments:
+  <SELECTOR>  Received selector: mp://<account>/<mailbox>/<message-id>
 
 Options:
   -o, --output <OUTPUT>    Output directory (default: current directory)
@@ -609,7 +639,7 @@ Set a note on one or more received emails or drafts
 Usage: mp notes add [OPTIONS] <SELECTOR>...
 
 Arguments:
-  <SELECTOR>...  The emails or drafts, as `mp show` and `mp path` take them
+  <SELECTOR>...  The emails or drafts, as `mp mail show` and `mp draft path` take them
 
 Options:
   -p, --preset <PRESET>    The letter of a preset (`mp notes presets`)
@@ -735,55 +765,87 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp archive --help
-Archive received emails (server + local)
+$ mp mailbox --help
+The account's folders on the server
 
-Usage: mp archive [OPTIONS] <SELECTOR>...
+Usage: mp mailbox [OPTIONS] <COMMAND>
 
-Arguments:
-  <SELECTOR>...  Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
+Commands:
+  list  List every folder on the server with its sync policy and role
+  help  Print this message or the help of the given subcommand(s)
 
 Options:
-      --mailbox <MAILBOX>  Mailbox to resolve the selectors in
   -A, --account <ACCOUNT>  Account to use
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp move --help
-Move received emails to another mailbox (server + local)
+$ mp mailbox list --help
+List every folder on the server with its sync policy and role
 
-Usage: mp move [OPTIONS] <SELECTOR>... <MAILBOX>
+The policy is how the daemon keeps the folder: sync, status-only or ignore; an ignored folder says why.
 
-Arguments:
-  <SELECTOR>...  Received selectors, one or more: mp://<account>/<mailbox>/<message-id>[/<uid>]
-  <MAILBOX>      Destination mailbox: role, slug or label (inbox, Junk, archive, ...)
+Usage: mp mailbox list [OPTIONS]
 
 Options:
-      --mailbox <MAILBOX>  Mailbox to resolve the selectors in
+      --json
+          Print the listing as JSON on stdout
+
+  -A, --account <ACCOUNT>
+          Account to use
+
+      --profile <NAME>
+          Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+$ mp sync --help
+Sync mailboxes from the server into the local store
+
+Usage: mp sync [OPTIONS]
+
+Options:
+  -n, --limit <LIMIT>      Max messages per mailbox, newest first [default: 100]
+      --full               Sync every message of each mailbox instead of the newest --limit (the full sync of the TUI and the desktop app)
+      --mailbox <MAILBOX>  Mailboxes to sync, by role, label or server name; any folder the server lists is accepted (default: every folder the account syncs)
+      --dry-run            Show what would be ingested without writing anything
+      --all-accounts       Sync every configured account (failures are named at the end; exit code 1 if any account failed)
   -A, --account <ACCOUNT>  Account to use
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp delete --help
-Delete received emails (server + local) or local drafts
+$ mp watch --help
+Watch a mailbox for changes using IMAP IDLE
 
-Usage: mp delete [OPTIONS] [SELECTOR]...
-
-Arguments:
-  [SELECTOR]...  Received (mp://<acct>/<mbox>/<id>[/<uid>]) or drafts (mp://<acct>/drafts/<id>) selectors, one or more; omit with --sent
+Usage: mp watch [OPTIONS]
 
 Options:
-      --mailbox <MAILBOX>  Mailbox to resolve the selectors in
-      --force              Delete an approved draft (a queued send) anyway
-      --sent               Clear every sent draft of the account (takes no selector)
+      --mailbox <MAILBOX>  Mailbox to watch [default: INBOX]
+      --timeout <TIMEOUT>  Timeout in seconds (exits with code 2 on timeout)
   -A, --account <ACCOUNT>  Account to use
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
 $ mp block --help
+Block senders: move their mail from every Inbox to Junk, now and as it arrives
+
+Usage: mp block [OPTIONS] <COMMAND>
+
+Commands:
+  add     Block a sender: move its mail from every Inbox to Junk, now and as it arrives
+  remove  Remove a sender from the block list; nothing moves back from Junk
+  list    List the blocked senders
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -A, --account <ACCOUNT>  Account to use
+      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
+  -h, --help               Print help
+
+$ mp block add --help
 Block a sender: move its mail from every Inbox to Junk, now and as it arrives
 
-Usage: mp block [OPTIONS] <ADDRESS>
+Usage: mp block add [OPTIONS] <ADDRESS>
 
 Arguments:
   <ADDRESS>  A full address (spam@example.com) or a domain (@example.com)
@@ -806,14 +868,14 @@ while the daemon runs. An account's own address (its default_from) and its
 domain are refused, since blocking them would move your own mail to Junk.
 
 Examples:
-  mp block offers@shop.example
-  mp block @spam.example
-  mp block @spam.example --keep-existing
+  mp block add offers@shop.example
+  mp block add @spam.example
+  mp block add @spam.example --keep-existing
 
-$ mp unblock --help
+$ mp block remove --help
 Remove a sender from the block list; nothing moves back from Junk
 
-Usage: mp unblock [OPTIONS] <ADDRESS>
+Usage: mp block remove [OPTIONS] <ADDRESS>
 
 Arguments:
   <ADDRESS>  The address or @domain as it was blocked, in any case
@@ -824,10 +886,10 @@ Options:
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp blocked --help
+$ mp block list --help
 List the blocked senders
 
-Usage: mp blocked [OPTIONS]
+Usage: mp block list [OPTIONS]
 
 Options:
       --json               Emit one JSON object {entries}
@@ -1122,14 +1184,14 @@ Options:
       --show-as <WORD>       How the time shows to others: free, tentative, busy (the default), oof, working-elsewhere
       --transaction-id <ID>  The id of an earlier run of this create, which the server makes once
       --repeat <FREQ>        Repeat the event as a series [possible values: daily, weekly, monthly, yearly]
+  -A, --account <ACCOUNT>    Account to use
       --every <N>            Every N days, weeks, months or years (default 1)
       --on <DAYS>            The days of a weekly series, or the weekday of a monthly one by weekday (MO,WE; default the start's)
+      --profile <NAME>       Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
       --monthly-by <BY>      What a monthly series falls on: the start's day of the month (date, the default) or its weekday in the same week of the month [possible values: date, weekday]
       --until <DATE>         The series' last day (YYYY-MM-DD)
       --count <N>            How many occurrences the series has
       --json                 Print the settled `event.create` result as JSON on stdout
-  -A, --account <ACCOUNT>    Account to use
-      --profile <NAME>       Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help                 Print help
 
 WHEN is a time read in --zone (2026-11-18T14:00), a time with an offset
@@ -1178,7 +1240,9 @@ Options:
       --teams                Add a Teams meeting link (when the calendar offers Teams); a link once added stays
       --reminder <MIN>       Minutes before the start the reminder fires
       --no-reminder          No reminder
+  -A, --account <ACCOUNT>    Account to use
       --show-as <WORD>       How the time shows to others: free, tentative, busy, oof, working-elsewhere
+      --profile <NAME>       Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
       --repeat <FREQ>        Repeat the event as a series [possible values: daily, weekly, monthly, yearly]
       --every <N>            Every N days, weeks, months or years (default 1)
       --on <DAYS>            The days of a weekly series, or the weekday of a monthly one by weekday (MO,WE; default the start's)
@@ -1187,8 +1251,6 @@ Options:
       --count <N>            How many occurrences the series has
       --use-proposal <ADDR>  Move the meeting to the time the attendee ADDR proposed, as `mp event show` lists it
       --json                 Print the settled `event.update` result as JSON on stdout
-  -A, --account <ACCOUNT>    Account to use
-      --profile <NAME>       Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help                 Print help
 
 WHEN takes the forms of mp event create. A new --start keeps the event's
@@ -1292,10 +1354,11 @@ Answer an invitation: through the server for a server event, by iMIP reply for a
 Usage: mp event respond [OPTIONS] <EVENT> <RESPONSE>
 
 Arguments:
-  <EVENT>     The event id: a server id, or imip:<row_id> for an invitation mail's event
+  <EVENT>     The event id: a server id, imip:<row_id> for an invitation mail's event, or the invitation mail's selector mp://<account>/<mailbox>/<message-id>
   <RESPONSE>  The answer [possible values: accept, tentative, decline]
 
 Options:
+      --mailbox <MAILBOX>     Mailbox to resolve an invitation mail's selector in; EVENT is then read as the mail's selector
       --comment <TEXT>        A comment for the organizer
       --no-send-response      Record the answer without telling the organizer, and so without a comment (server events only: an iMIP reply is the answer itself)
       --propose <WHEN>        Propose a new start to the organizer (tentative or decline)
@@ -1318,74 +1381,14 @@ organizer, so it is refused with --no-send-response, as a --comment is, and
 an invitation mail's event (imip:<row_id>) takes none: mp builds no
 iCalendar COUNTER.
 
-Example:
+EVENT may also be the received invitation mail itself, by its selector
+(mp://<account>/<mailbox>/<message-id>, or its message-id with --mailbox):
+the answer then goes to the event the mail carries, through the server when
+the account's server calendar holds it, else by iMIP reply.
+
+Examples:
   mp event respond AAMkADev1 tentative --propose 2026-11-18T15:00 -A evoqs
-
-$ mp invite --help
-Answer a received calendar invitation
-
-Usage: mp invite [OPTIONS] <COMMAND>
-
-Commands:
-  accept     Accept the invitation (PARTSTAT=ACCEPTED)
-  tentative  Tentatively accept the invitation (PARTSTAT=TENTATIVE)
-  decline    Decline the invitation (PARTSTAT=DECLINED)
-  help       Print this message or the help of the given subcommand(s)
-
-Options:
-  -A, --account <ACCOUNT>  Account to use
-      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-  -h, --help               Print help
-
-The answer goes through the server when the account's server calendar holds the event, else by iMIP reply.
-
-$ mp invite accept --help
-Accept the invitation (PARTSTAT=ACCEPTED)
-
-Usage: mp invite accept [OPTIONS] <SELECTOR>
-
-Arguments:
-  <SELECTOR>  Received selector of the invitation: mp://<account>/<mailbox>/<message-id>
-
-Options:
-      --mailbox <MAILBOX>  Mailbox to resolve the selector in
-      --comment <TEXT>     A comment for the organizer
-      --no-send-response   Record the answer without telling the organizer, and so without a comment (server events only: an iMIP reply is the answer itself)
-  -A, --account <ACCOUNT>  Account to use
-      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-  -h, --help               Print help
-
-$ mp invite tentative --help
-Tentatively accept the invitation (PARTSTAT=TENTATIVE)
-
-Usage: mp invite tentative [OPTIONS] <SELECTOR>
-
-Arguments:
-  <SELECTOR>  Received selector of the invitation: mp://<account>/<mailbox>/<message-id>
-
-Options:
-      --mailbox <MAILBOX>  Mailbox to resolve the selector in
-      --comment <TEXT>     A comment for the organizer
-      --no-send-response   Record the answer without telling the organizer, and so without a comment (server events only: an iMIP reply is the answer itself)
-  -A, --account <ACCOUNT>  Account to use
-      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-  -h, --help               Print help
-
-$ mp invite decline --help
-Decline the invitation (PARTSTAT=DECLINED)
-
-Usage: mp invite decline [OPTIONS] <SELECTOR>
-
-Arguments:
-  <SELECTOR>  Received selector of the invitation: mp://<account>/<mailbox>/<message-id>
-
-Options:
-      --mailbox <MAILBOX>  Mailbox to resolve the selector in
-      --comment <TEXT>     A comment for the organizer
-      --no-send-response   Record the answer without telling the organizer, and so without a comment (server events only: an iMIP reply is the answer itself)
-  -A, --account <ACCOUNT>  Account to use
-      --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
-  -h, --help               Print help
+  mp event respond mp://perso/inbox/abc@example.com accept
 
 $ mp account --help
 Inspect the configured accounts
@@ -1534,7 +1537,7 @@ Options:
   -h, --help               Print help
 
 A signature is one Markdown file the daemon keeps under the configuration
-directory; `mp new -s <name>` and the TUI's and the desktop app's compose
+directory; `mp draft new -s <name>` and the TUI's and the desktop app's compose
 dialogs splice it into a draft. The default is per account: `-A` names the
 account, the first configured one otherwise.
 
@@ -1907,26 +1910,29 @@ Examples:
   mp completions zsh > "${fpath[1]}/_mp"
   eval "$(mp completions bash)"
 
-$ mp store --help
-Local store maintenance (retention garbage collection)
+$ mp util --help
+Store garbage collection, the file-era cutover, and the mailbox and key dumps
 
-Usage: mp store [OPTIONS] <COMMAND>
+Usage: mp util [OPTIONS] <COMMAND>
 
 Commands:
-  gc    Run the retention sweep now: evict cached blobs over the disk cap
-  help  Print this message or the help of the given subcommand(s)
+  gc            Run the retention sweep now: evict cached blobs over the disk cap
+  cutover       Report what is left of the file-era `.md` tree, and import its drafts
+  dump-mailbox  Dump message envelopes from the local message store as NDJSON
+  dump-keys     Dump the TUI key bindings, as Markdown or JSON
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
   -A, --account <ACCOUNT>  Account to use
       --profile <NAME>     Profile to run on, with its own config, data and daemon (default: $MAILYPOPPINS_PROFILE, else the default profile)
   -h, --help               Print help
 
-$ mp store gc --help
+$ mp util gc --help
 Run the retention sweep now: evict cached blobs over the disk cap.
 
 The first over-cap run only warns and records a marker; run it again to evict. `--dry-run` prints what would go without touching anything. A run that would reclaim more than half the store's blob bytes is refused without `--force`. An evicted body comes back when its message is opened.
 
-Usage: mp store gc [OPTIONS]
+Usage: mp util gc [OPTIONS]
 
 Options:
       --dry-run
@@ -1947,12 +1953,12 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-$ mp cutover --help
+$ mp util cutover --help
 Report what is left of the file-era `.md` tree, and import its drafts.
 
 Assigns an `id:` frontmatter field to any draft that has none, so a file-era draft becomes addressable by selector, then names the file-era mailbox directories nothing reads any more and prints the command that removes them. It deletes nothing itself. `--dry-run` writes not even the `id:` field. Covers every configured account unless `-A` names one.
 
-Usage: mp cutover [OPTIONS]
+Usage: mp util cutover [OPTIONS]
 
 Options:
       --dry-run
@@ -1967,7 +1973,7 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-$ mp dump-mailbox --help
+$ mp util dump-mailbox --help
 Dump message envelopes from the local message store as NDJSON.
 
 Offline: reads the local store only, never the network. One compact JSON object per line, with the fields account, mailbox, message_id, from, to, cc, subject, date_sort, flags, attachments (name + size) and invite. No filesystem paths appear in the output.
@@ -1976,7 +1982,7 @@ Records are sorted by account, mailbox, date_sort, message_id and subject (the m
 
 Dumps every configured account by default; `-A/--account` restricts it to one, `--mailbox` to the named mailboxes.
 
-Usage: mp dump-mailbox [OPTIONS] --json
+Usage: mp util dump-mailbox [OPTIONS] --json
 
 Options:
       --json
@@ -1994,12 +2000,12 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-$ mp dump-keys --help
+$ mp util dump-keys --help
 Dump the TUI key bindings, as Markdown or JSON
 
-Read from the single KEYMAP source of truth. Markdown by default; `--json` emits the section-grouped shape the website consumes. Regenerate the site data with: `mp dump-keys --json > website/src/data/tui-keys.json` (see scripts/regen-website-keys.sh).
+Read from the single KEYMAP source of truth. Markdown by default; `--json` emits the section-grouped shape the website consumes. Regenerate the site data with: `mp util dump-keys --json > website/src/data/tui-keys.json` (see scripts/regen-website-keys.sh).
 
-Usage: mp dump-keys [OPTIONS]
+Usage: mp util dump-keys [OPTIONS]
 
 Options:
       --json

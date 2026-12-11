@@ -5116,7 +5116,7 @@ mod tests {
         crate::ops::ServerCopy::of_row(uid, Some(7))
     }
 
-    /// What `mp move` commits locally: the row moves into `dest` and its
+    /// What `mp mail move` commits locally: the row moves into `dest` and its
     /// server move is owed, `queued` for the drain. Returns the op's id.
     fn local_move(store: &Store, row: i64, name: &str, from: (&str, &str), dest: &str) -> i64 {
         let op = crate::ops::ServerOp::Move {
@@ -5155,7 +5155,7 @@ mod tests {
         Store::open(fx.store.path()).unwrap()
     }
 
-    /// The reported case: two `mp move` legs back to back. Leg one took the
+    /// The reported case: two `mp mail move` legs back to back. Leg one took the
     /// message from Archive to INBOX, where the server gave it UID 90; leg two
     /// has moved the row back to archive and its server move is still on the
     /// wire when the pass lists INBOX, which therefore still shows UID 90. The
@@ -5396,7 +5396,7 @@ mod tests {
     // PERSO-246: a departure whose UID went stale
     // -----------------------------------------------------------------------
 
-    /// What `mp move` commits locally for a row whose op names `copy`.
+    /// What `mp mail move` commits locally for a row whose op names `copy`.
     fn local_move_of(store: &Store, row: i64, copy: crate::ops::ServerCopy) {
         let op = crate::ops::ServerOp::Move {
             message_id: mid("m"),

@@ -114,7 +114,7 @@ pub const REQUIRED_COLUMNS: &[(&str, &str)] = &[];
 ///   idempotent re-ingest after cursor loss, cross-mailbox copy detection and
 ///   stale selector resolution, and is never on the hot ingest path.
 /// - `drafts` is keyed by `(account, id)`, where `id` is the frontmatter field
-///   written by `mp new`; the file on disk stays truth and this table is a
+///   written by `mp draft new`; the file on disk stays truth and this table is a
 ///   derived index.
 /// - `outbox` carries the durable send state machine; the four states are
 ///   enforced by a CHECK so a typo in later code fails loudly.

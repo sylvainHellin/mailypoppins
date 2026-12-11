@@ -182,7 +182,7 @@ pub struct NoteSetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub account: Option<String>,
-    /// The message or draft, in the grammar `mp show` takes.
+    /// The message or draft, in the grammar `mp mail show` takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub selector: Option<String>,

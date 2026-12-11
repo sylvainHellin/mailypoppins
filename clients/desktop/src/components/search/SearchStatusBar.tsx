@@ -32,7 +32,7 @@ function describe(search: SearchState): string {
 
 /**
  * The sentence after a server search the limit or Microsoft Graph's cap cut
- * (PERSO-175), in the words of `mp search` and the TUI footer, with a
+ * (PERSO-175), in the words of `mp mail search` and the TUI footer, with a
  * narrower search as the remedy, since the search bar takes no limit.
  */
 function cutNote(search: SearchState): string {

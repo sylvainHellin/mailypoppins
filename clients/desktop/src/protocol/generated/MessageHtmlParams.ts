@@ -23,7 +23,7 @@ id?: string | null,
  */
 selector?: string | null,
 /**
- * Narrows a `selector`, as `mp show --mailbox` does.
+ * Narrows a `selector`, as `mp mail show --mailbox` does.
  */
 mailbox?: string | null,
 /**

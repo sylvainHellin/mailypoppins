@@ -1,4 +1,4 @@
-// Regenerate src/keymap/keymap.json from `mp dump-keys --json`, the same
+// Regenerate src/keymap/keymap.json from `mp util dump-keys --json`, the same
 // KEYMAP data the TUI help overlay and the website read.
 //
 //   pnpm gen:keymap                 MP_BIN, else `mp` on PATH; fails without one
@@ -27,9 +27,9 @@ if (optional && !bin) {
 
 let raw: string;
 try {
-  raw = execFileSync(bin ?? "mp", ["dump-keys", "--json"], { encoding: "utf8" });
+  raw = execFileSync(bin ?? "mp", ["util", "dump-keys", "--json"], { encoding: "utf8" });
 } catch (e) {
-  console.error(`gen-keymap: could not run \`${bin ?? "mp"} dump-keys --json\`: ${String(e)}`);
+  console.error(`gen-keymap: could not run \`${bin ?? "mp"} util dump-keys --json\`: ${String(e)}`);
   process.exit(1);
 }
 
@@ -43,7 +43,7 @@ if (
       s.bindings.every((b) => typeof b.key === "string" && typeof b.action === "string"),
   )
 ) {
-  console.error("gen-keymap: dump-keys did not answer [{title, bindings: [{key, action}]}]");
+  console.error("gen-keymap: util dump-keys did not answer [{title, bindings: [{key, action}]}]");
   process.exit(1);
 }
 

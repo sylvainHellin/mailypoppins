@@ -24,7 +24,7 @@
 //! - `send_hold_secs = 0` is the opt-out: `hold: true` against a zero window
 //!   sends at once, publishes no `send.hold_*` event, and leaves
 //!   `send.hold_status` empty.
-//! - The CLI still bypasses the hold: `mp send-approved -y` against a
+//! - The CLI still bypasses the hold: `mp draft send-approved -y` against a
 //!   configured twenty-second window returns in well under it with the
 //!   submission already on the SMTP server, and prints the line the pre-daemon
 //!   binary printed (`send_fixture::approved_summary`, which is
@@ -71,7 +71,7 @@ use support::wire_fixture::WireServers;
 const HOLD_SECS: u64 = 2;
 
 /// The window the CLI rows configure, which is `email.send_hold_secs`'s own
-/// default: a `mp send-approved` that waited it out would take twenty seconds
+/// default: a `mp draft send-approved` that waited it out would take twenty seconds
 /// and this file would notice.
 const CLI_HOLD_SECS: u64 = 20;
 
@@ -658,7 +658,7 @@ fn a_zero_window_sends_at_once_and_publishes_no_hold_event() {
 // 6. The CLI still bypasses the hold
 // ---------------------------------------------------------------------------
 
-/// `mp send-approved -y` does not wait out a twenty-second window.
+/// `mp draft send-approved -y` does not wait out a twenty-second window.
 ///
 /// `ANO-7` records that the CLI send paths bypass the hold and `SND-04` keeps
 /// it that way: a one-shot command whose whole point is to exit cannot park a
@@ -667,7 +667,7 @@ fn a_zero_window_sends_at_once_and_publishes_no_hold_event() {
 /// defaults to `false` - which is what makes this row a regression test for
 /// the default and not for a code path.
 ///
-/// `tests/daemon_send_slice.rs` has the `mp send` half
+/// `tests/daemon_send_slice.rs` has the `mp draft send` half
 /// (`a_routed_send_delivers_without_waiting_out_a_hold`); this is the
 /// `send-approved` half, and it checks the line as well as the clock, because
 /// the summary wording is `mp_client::format::send_approved_summary`'s and is
@@ -680,7 +680,7 @@ fn the_cli_send_approved_still_bypasses_the_hold() {
     let (wire, daemon) = start_wired(root);
 
     let started = Instant::now();
-    let out = daemon.mp_routed(&["send-approved", "-y"]);
+    let out = daemon.mp_routed(&["draft", "send-approved", "-y"]);
     let elapsed = started.elapsed();
 
     assert_eq!(
@@ -692,7 +692,7 @@ fn the_cli_send_approved_still_bypasses_the_hold() {
     );
     assert!(
         elapsed < BYPASS_CEILING,
-        "`mp send-approved -y` took {elapsed:?} against a {CLI_HOLD_SECS}s window, which is long \
+        "`mp draft send-approved -y` took {elapsed:?} against a {CLI_HOLD_SECS}s window, which is long \
          enough to have waited one out"
     );
     let stdout = String::from_utf8_lossy(&out.stdout);

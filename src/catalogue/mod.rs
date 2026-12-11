@@ -12,7 +12,7 @@
 //!   next read without a new `LIST`.
 //! - [`Catalogue::resolve`], here, turns the stored listing and the account's
 //!   `config.toml` into the catalogue every consumer reads: the sync targets,
-//!   the sidebar rows of both clients, `mp sync --mailbox`, `mp list-mailboxes`
+//!   the sidebar rows of both clients, `mp sync --mailbox`, `mp mailbox list`
 //!   and the `message.fetch` of a server-search hit. It is pure and does no
 //!   I/O, which is what keeps every rule below testable offline.
 //!
@@ -251,7 +251,7 @@ pub struct Folder {
     /// Listed once, and not by the last `LIST`: kept with its rows, never
     /// selected, never shown, until the server lists it again.
     pub missing: bool,
-    /// Why an `ignore` folder is ignored, in words `mp list-mailboxes` prints.
+    /// Why an `ignore` folder is ignored, in words `mp mailbox list` prints.
     pub reason: Option<&'static str>,
     pub delimiter: Option<String>,
     pub attributes: Vec<String>,

@@ -321,7 +321,7 @@ where
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct EmailFrontmatter {
-    /// Stable identity of a draft (#0050, DAL decision C). `mp new` writes it,
+    /// Stable identity of a draft (#0050, DAL decision C). `mp draft new` writes it,
     /// the drafts index assigns one to any agent-written file that lacks it,
     /// and it is the key of every `mp://<account>/drafts/<key>` selector. It
     /// survives a rename, which is exactly what the filename cannot do.
@@ -345,10 +345,10 @@ pub struct EmailFrontmatter {
     ///
     /// Agents write drafts into `drafts/` and the index assigns them ids, so a
     /// field that failed to deserialize made such a draft *invisible*: skipped
-    /// by the index with a log line nobody reads, absent from `mp list` and
+    /// by the index with a log line nobody reads, absent from `mp draft list` and
     /// from the TUI. The empty subject is not thereby accepted as sendable;
     /// `draft::validate_draft` still refuses it, which moves the
-    /// diagnosis from a silent skip to `mp validate` saying what is missing.
+    /// diagnosis from a silent skip to `mp draft validate` saying what is missing.
     /// Tolerance is scoped to this one field: genuinely malformed YAML still
     /// fails to parse and is still skipped with a log line.
     #[serde(default, deserialize_with = "null_as_empty_string")]

@@ -19,6 +19,6 @@ html_url: string, selector: string, account: string, mailbox: string, message_id
  */
 date: string | null,
 /**
- * `read`, `answered`, `flagged`, ... as `mp show --json` prints them.
+ * `read`, `answered`, `flagged`, ... as `mp mail show --json` prints them.
  */
 flags: Array<string>, invite: boolean, attachments: Array<Attachment>, };

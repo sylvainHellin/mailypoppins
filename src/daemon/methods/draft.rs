@@ -1,7 +1,7 @@
 //! The `draft.*` family: the nine methods behind the draft slice (P4-U6).
 //!
-//! `mp new`, `mp list`, `mp validate`, `mp mark-approved`, `mp mark-draft`,
-//! `mp path`, `mp edit`, `mp reply [--all]`, `mp forward` and the bare-selector
+//! `mp draft new`, `mp draft list`, `mp draft validate`, `mp draft approve`, `mp draft unapprove`,
+//! `mp draft path`, `mp draft edit`, `mp draft reply [--all]`, `mp draft forward` and the bare-selector
 //! dry run all answer from here, byte-identically to the pre-daemon binary,
 //! which `tests/daemon_draft_slice.rs` is the gate on.
 //!
@@ -16,8 +16,8 @@
 //! It answers from a **fresh directory scan**
 //! ([`crate::store::drafts::index_dir`]), not from the watcher's settled
 //! inventory. The pre-daemon binary rebuilt the drafts index at the start of
-//! every command, so `mp new … && mp mark-approved …`, and an agent writing a
-//! file that the next `mp list` shows, both work with no delay; a resolution
+//! every command, so `mp draft new … && mp draft approve …`, and an agent writing a
+//! file that the next `mp draft list` shows, both work with no delay; a resolution
 //! that waited for a poll plus a debounce would answer "no such draft" for up
 //! to a second. The scan costs one `stat` plus one parse per file of one
 //! directory, and takes neither an engine lock nor a store.
@@ -514,7 +514,7 @@ fn wire_skips(skipped: &[SkippedDraft]) -> Vec<DraftSkip> {
         .collect()
 }
 
-/// One draft's diagnostics, in the two fields `mp validate` prints: the single
+/// One draft's diagnostics, in the two fields `mp draft validate` prints: the single
 /// line after the dash, and the warnings it joins with `", "`.
 ///
 /// `parsed` is the index scan's parse when there was one (PERSO-223), so a
@@ -679,12 +679,12 @@ fn html(
 /// directory, with the id already in the file.
 ///
 /// The `.md` suffixing rule is the daemon's, because the daemon owns the
-/// directory the file lands in: `mp new note` writes `note.md` and
-/// `mp new note.txt` writes `note.txt`.
+/// directory the file lands in: `mp draft new note` writes `note.md` and
+/// `mp draft new note.txt` writes `note.txt`.
 ///
 /// `body` and `headers` are the compose wizard's (#0131): the text typed
 /// inline, above the signature, and the recipients and subject, with
-/// `draft.forward`'s contract. Both are optional, so `mp new` writes the
+/// `draft.forward`'s contract. Both are optional, so `mp draft new` writes the
 /// skeleton as before; with them the file is complete in one call rather than
 /// rewritten by the client behind the daemon's back.
 ///
@@ -857,8 +857,8 @@ fn create_from_message(
 /// `.eml`, which the draft carries instead of the original's parts (they are
 /// inside it).
 ///
-/// `body` is [`body_param`]'s: the text `mp reply --body-file` and
-/// `mp forward --body-file` hand over, first in the reply area above the
+/// `body` is [`body_param`]'s: the text `mp draft reply --body-file` and
+/// `mp draft forward --body-file` hand over, first in the reply area above the
 /// signature, so the draft is complete when its snapshot is taken.
 fn from_source(
     params: &Value,
@@ -1487,7 +1487,7 @@ fn drafts_store(account: &str) -> Result<Store, RpcError> {
 /// Re-index the drafts directory, best-effort.
 ///
 /// The removal already happened and the watcher would notice on its own; this
-/// is what keeps the next reader that goes through the index - `mp send`, the
+/// is what keeps the next reader that goes through the index - `mp draft send`, the
 /// TUI - from resolving a row whose file is gone.
 fn reindex(store: &Store, account: &str) {
     let dir = crate::config::drafts_dir(account);
@@ -1596,7 +1596,7 @@ fn detach(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcError>
 /// The configured account behind `name`, or `-32005` naming what was asked for.
 ///
 /// Not [`super::account::ready_account`]: a drafts directory is local truth and
-/// an account that has never synced still has one, so `mp list` answers about
+/// an account that has never synced still has one, so `mp draft list` answers about
 /// it rather than refusing.
 fn configured<'a>(
     accounts: &'a [AccountConfig],
@@ -1645,7 +1645,7 @@ pub(super) fn addressed_one(params: &Value, account: &str) -> Result<String, Rpc
 /// `{id}` is `"<mailbox>/<uid>"`, the store's own key; `{row_id}` is the
 /// `messages.id` a `message.list` row carries (P5-U4 added it to `message.get`
 /// and P5-U6 adds it here, for the same reason: the TUI holds a `MessageRef`
-/// and nothing else, #0050); `{selector, mailbox?}` is the grammar `mp reply`
+/// and nothing else, #0050); `{selector, mailbox?}` is the grammar `mp draft reply`
 /// takes from a user, resolved here because resolving one needs the store the
 /// client no longer has. None is a caller who forgot, more than one is a caller
 /// who may disagree with themselves, and every way of naming nothing is the
@@ -1780,7 +1780,7 @@ fn has_id_line(path: &Path, id: &str) -> bool {
 /// the id gets [`already_sent`] instead. A draft the draft mirror retired
 /// because its copy left the server's Drafts folder is not a wrong id either:
 /// with no sent record of the id, it gets [`copy_gone`]. Every draft method
-/// that resolves an id misses through here, so `mp path`, the preview, an
+/// that resolves an id misses through here, so `mp draft path`, the preview, an
 /// edit, a send and a discard all say the same.
 fn not_found(account: &str, id: &str) -> RpcError {
     let retired = retired_records(account, id);
@@ -1839,7 +1839,7 @@ fn retired_records(account: &str, id: &str) -> Vec<(PathBuf, EmailFrontmatter)> 
 fn copy_gone(account: &str, id: &str, record: &EmailFrontmatter) -> RpcError {
     let subject = record.subject.trim();
     let subject_arg = format!("--subject={subject}");
-    let mut args = vec!["search", "-A", account, "--mailbox", "sent"];
+    let mut args = vec!["mail", "search", "-A", account, "--mailbox", "sent"];
     if !subject.is_empty() {
         args.push(&subject_arg);
     }
@@ -1876,7 +1876,7 @@ fn already_sent(account: &str, id: &str, sent: &EmailFrontmatter) -> RpcError {
     let message_id = sent.message_id.as_deref();
     let copy = message_id.and_then(|message_id| sent_copy(account, message_id));
     let found = match (&copy, message_id) {
-        (Some(copy), _) => format!("; its sent copy is {copy}, which `mp show` reads"),
+        (Some(copy), _) => format!("; its sent copy is {copy}, which `mp mail show` reads"),
         (None, Some(message_id)) => format!("; it went out as Message-ID {message_id}"),
         (None, None) => String::new(),
     };
@@ -2089,7 +2089,7 @@ mod tests {
     /// from another machine leaves the server's Drafts folder, and this
     /// machine's mirror retires its file as `drafts/.retired/<stem>.copy-gone.md`
     /// with the frontmatter untouched (`status: draft`, no `sent_at`, no
-    /// `message_id`). `mp path` on its selector must not answer "no match",
+    /// `message_id`). `mp draft path` on its selector must not answer "no match",
     /// which reads as a wrong selector, nor "already sent", which the daemon
     /// cannot know: it says the copy left the Drafts folder, so the draft was
     /// sent or discarded elsewhere.
@@ -2223,7 +2223,7 @@ mod tests {
             gone.message,
             "the copy of aaa111 in tum/drafts left the server's Drafts folder, \
              so it was sent or discarded from another machine or mail client; \
-             `mp search -A tum --mailbox sent '--subject=Robin'\\''s offer'` \
+             `mp mail search -A tum --mailbox sent '--subject=Robin'\\''s offer'` \
              shows whether it went out"
         );
         assert_eq!(
@@ -2235,7 +2235,7 @@ mod tests {
         assert!(
             refusal("bbb222")
                 .message
-                .ends_with("`mp search -A tum --mailbox sent` shows whether it went out"),
+                .ends_with("`mp mail search -A tum --mailbox sent` shows whether it went out"),
             "a draft with no subject names the listing of the sent mail"
         );
 
@@ -2280,7 +2280,7 @@ mod tests {
             .expect_err("a retired draft has no path");
         assert!(
             gone.message
-                .ends_with("`mp search -A tum --mailbox sent '--subject=- Rechnung'` shows whether it went out"),
+                .ends_with("`mp mail search -A tum --mailbox sent '--subject=- Rechnung'` shows whether it went out"),
             "the subject stays one word with its flag:\n{}",
             gone.message
         );
@@ -2294,7 +2294,7 @@ mod tests {
             .expect_err("a retired draft has no path");
         assert!(
             plain.message.ends_with(
-                "`mp search -A tum --mailbox sent '--subject=Angebot'` shows whether it went out"
+                "`mp mail search -A tum --mailbox sent '--subject=Angebot'` shows whether it went out"
             ),
             "every subject takes the one form:\n{}",
             plain.message

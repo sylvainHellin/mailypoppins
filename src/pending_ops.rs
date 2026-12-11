@@ -3528,7 +3528,7 @@ mod tests {
         assert!(queued_ops(&fx.store, "alice").unwrap().is_empty());
     }
 
-    /// PERSO-243: `mp archive` is refused while a star the TUI queued on the
+    /// PERSO-243: `mp mail archive` is refused while a star the TUI queued on the
     /// same message waits behind it. The settle rolled back only the
     /// archive, and the star then searched the archive folder, found nothing
     /// and was retired as a converged not-found, leaving a local star the
@@ -3924,7 +3924,7 @@ mod tests {
 
     /// The ops on one message run in the order they were committed when the
     /// first of them is a caller's (PERSO-236): a star and a second move
-    /// queued while `mp archive` is on the server wait for it, rather than
+    /// queued while `mp mail archive` is on the server wait for it, rather than
     /// running against the folder the message has not reached yet, where the
     /// star finds nothing and is retired as done. Once the archive is
     /// settled they run, in order.
@@ -4851,7 +4851,7 @@ mod tests {
         assert_eq!(failed_ops(&fx.store, "alice").unwrap().len(), 1);
     }
 
-    /// PERSO-241: a star the TUI queued, then `mp archive` on the same
+    /// PERSO-241: a star the TUI queued, then `mp mail archive` on the same
     /// message inside the drainer's debounce. The archive waits for the
     /// drain it asks for and reaches the server after the star, so the star
     /// does not search a folder the message has already left. Each op runs

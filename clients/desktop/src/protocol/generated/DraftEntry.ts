@@ -3,11 +3,11 @@ import type { DraftServer } from "./DraftServer";
 import type { NoteState } from "./NoteState";
 
 /**
- * One row of `draft.list`, which is the index projection `mp list` prints.
+ * One row of `draft.list`, which is the index projection `mp draft list` prints.
  *
  * `to` and `subject` stay optional, which is where this row differs from the
  * snapshot row [`crate::events::DraftChanged`]: the snapshot flattens a
- * missing subject to `""`, and `mp list` prints the dimmed subject line only
+ * missing subject to `""`, and `mp draft list` prints the dimmed subject line only
  * when the file has one.
  */
 export type DraftEntry = {

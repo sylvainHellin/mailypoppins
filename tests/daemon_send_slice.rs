@@ -1,8 +1,8 @@
 //! The send slice, moved onto the daemon (#0123, plan unit P4-U11).
 //!
 //! Four commands put a message on the wire today and must put it there through
-//! the *daemon* tomorrow without a byte moving: `mp send [-y]`,
-//! `mp send --invite …`, `mp send-approved [-y] [--all-accounts]` and
+//! the *daemon* tomorrow without a byte moving: `mp draft send [-y]`,
+//! `mp draft send --invite …`, `mp draft send-approved [-y] [--all-accounts]` and
 //! `mp outbox list|retry|discard`. Six methods carry them, all in the `send.*`
 //! family, plus the `operation.*` methods that already exist, plus a rendering
 //! that stays in the client - because a preview, a `[y/N]` prompt, a per-row
@@ -55,7 +55,7 @@
 //!
 //! ## Why `send.invite` is its own method
 //!
-//! `mp send --invite` takes no draft. It builds a `VEVENT` from flags, wraps
+//! `mp draft send --invite` takes no draft. It builds a `VEVENT` from flags, wraps
 //! it in an iMIP MIME tree and submits it through the outbox; there is no
 //! selector to name and nothing on disk afterwards. Folding it into
 //! `send.draft` as an optional `invite` object would make `selector` optional
@@ -98,10 +98,10 @@
 //! ## The hold is not here
 //!
 //! `SND-04`'s undo-send countdown lives inside the TUI process today and
-//! `mp send` and `mp send-approved` bypass it (`ANO-7`). Phase 6 moves it into
+//! `mp draft send` and `mp draft send-approved` bypass it (`ANO-7`). Phase 6 moves it into
 //! the daemon and *keeps* the CLI bypassing it. So this slice's methods take
 //! no `hold` and no `countdown` parameter - a caller that sends one is
-//! refused, [`the_cli_send_paths_take_no_hold`] - and a routed `mp send -y`
+//! refused, [`the_cli_send_paths_take_no_hold`] - and a routed `mp draft send -y`
 //! finishes without waiting, which is asserted as elapsed time in
 //! [`a_routed_send_delivers_without_waiting_out_a_hold`] rather than left to
 //! be discovered when someone's script hangs for twenty seconds.
@@ -112,7 +112,7 @@
 //! runtime path or an account directory: a Sent copy lives on a server and a
 //! queued message lives in a blob the client has no business opening. The
 //! drafts *path* travels only where the oracle prints something derived from
-//! it - `mp send-approved`'s listing prints a file **name** - and then it is
+//! it - `mp draft send-approved`'s listing prints a file **name** - and then it is
 //! rendered client-side from a `path` field, exactly as the draft slice does.
 //!
 //! # The `-y` prompt stays in the client
@@ -211,7 +211,7 @@
 //!   blob accounting, the envelope encoding - is library behaviour every build
 //!   ships and is not re-run here.
 //! - `imip_integration.rs` is a *receive* suite. The send slice's iMIP half is
-//!   `mp send --invite`, whose deterministic surface is its refusals and its
+//!   `mp draft send --invite`, whose deterministic surface is its refusals and its
 //!   preview, both pinned below; `ANO-4` is
 //!   [`mp_send_invite_refuses_a_graph_account_exactly_as_before`].
 
@@ -413,12 +413,15 @@ impl Slice {
 
     /// The pre-daemon binary over the same root: the definition of parity.
     fn oracle(&self, args: &[&str]) -> Output {
-        support::parity::todays_password_refusals(support::parity::graph_without_smtp_warning(
-            oracle_command(self.root())
-                .args(args)
-                .output()
-                .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
-        ))
+        support::parity::todays_command_names(
+            args,
+            support::parity::todays_password_refusals(support::parity::graph_without_smtp_warning(
+                oracle_command(self.root())
+                    .args(support::parity::oracle_argv(args))
+                    .output()
+                    .unwrap_or_else(|e| panic!("run oracle `mp {}`: {e}", args.join(" "))),
+            )),
+        )
     }
 
     /// Assert the two binaries agree byte for byte, and hand the routed output
@@ -1279,7 +1282,7 @@ async fn send_approved_names_exactly_one_account() {
 
 /// An account with nothing approved is a batch of zero, not a refusal.
 ///
-/// `mp send-approved` prints one line and exits 0 over such an account, and it
+/// `mp draft send-approved` prints one line and exits 0 over such an account, and it
 /// keeps going to the next one under `--all-accounts`; an error would make the
 /// loop's exit code depend on which accounts happened to be empty.
 #[tokio::test]
@@ -1704,7 +1707,7 @@ fn the_discard_wording_names_the_row_and_the_message() {
     );
 }
 
-/// Every line `mp send` prints about an outcome, over a payload that reaches
+/// Every line `mp draft send` prints about an outcome, over a payload that reaches
 /// every clause: two recipients, one refused, and the partly-delivered tail.
 #[test]
 fn the_client_wordings_are_the_lines_mp_send_prints() {
@@ -1747,7 +1750,7 @@ fn the_client_wordings_are_the_lines_mp_send_prints() {
 }
 
 /// The batch's per-draft line and its summary, which are the only two things
-/// `mp send-approved` prints that `mp send` does not.
+/// `mp draft send-approved` prints that `mp draft send` does not.
 #[test]
 fn the_batch_wordings_are_the_lines_mp_send_approved_prints() {
     assert_eq!(send_approved_line(&all_delivered()), "✓ [sent + saved]");
@@ -1757,7 +1760,7 @@ fn the_batch_wordings_are_the_lines_mp_send_approved_prints() {
         "⚠ (partial: 1/2 recipients) [partly delivered, see `mp outbox list`]"
     );
 
-    // The batch's bookkeeping warning is its own sentence, not `mp send`'s.
+    // The batch's bookkeeping warning is its own sentence, not `mp draft send`'s.
     let mut settled = all_delivered();
     settled.settle_error = Some("permission denied".to_string());
     assert_eq!(
@@ -1797,15 +1800,15 @@ fn the_cancelled_wording_is_one_constant() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Parity: `mp send`
+// 7. Parity: `mp draft send`
 // ---------------------------------------------------------------------------
 
-/// `mp send` with neither a selector nor `--invite` has nothing to send, and
+/// `mp draft send` with neither a selector nor `--invite` has nothing to send, and
 /// says which of the two the caller forgot.
 #[test]
 fn mp_send_without_a_selector_refuses_exactly_as_before() {
     let slice = Slice::start();
-    slice.for_each_binary(&["send"], |which, out| {
+    slice.for_each_binary(&["draft", "send"], |which, out| {
         assert_refused(out, fixture::SEND_NEEDS_A_SELECTOR);
         assert!(
             stdout(out).is_empty(),
@@ -1821,9 +1824,16 @@ fn mp_send_without_a_selector_refuses_exactly_as_before() {
 fn mp_send_refuses_what_it_cannot_resolve_exactly_as_before() {
     let slice = Slice::start();
     for args in [
-        vec!["send", fixture::UNKNOWN_DRAFT],
-        vec!["send", "-A", fixture::UNKNOWN_ACCOUNT, fixture::VALID],
+        vec!["draft", "send", fixture::UNKNOWN_DRAFT],
         vec![
+            "draft",
+            "send",
+            "-A",
+            fixture::UNKNOWN_ACCOUNT,
+            fixture::VALID,
+        ],
+        vec![
+            "draft",
             "send",
             &fixture::selector(fixture::OTHER_ACCOUNT, fixture::BETA_DRAFT),
         ],
@@ -1844,7 +1854,7 @@ fn mp_send_refuses_what_it_cannot_resolve_exactly_as_before() {
 #[test]
 fn mp_send_refuses_an_invalid_draft_exactly_as_before() {
     let slice = Slice::start();
-    let args = ["send", fixture::NO_SUBJECT, "-y"];
+    let args = ["draft", "send", fixture::NO_SUBJECT, "-y"];
     slice.for_each_binary(&args, |which, out| {
         assert_eq!(out.status.code(), Some(1), "{which}");
         assert!(
@@ -1871,7 +1881,7 @@ fn mp_send_without_yes_previews_and_cancels_exactly_as_before() {
     let selector = fixture::selector(fixture::ACCOUNT, fixture::VALID);
     let before = fixture::listed_rows(slice.root(), fixture::ACCOUNT);
 
-    slice.for_each_binary(&["send", &selector], |which, out| {
+    slice.for_each_binary(&["draft", "send", &selector], |which, out| {
         assert_cancelled(which, out);
         let text = stdout(out);
         assert!(
@@ -1907,6 +1917,7 @@ fn mp_send_without_yes_previews_and_cancels_exactly_as_before() {
 fn mp_send_over_graph_previews_the_simplified_block_exactly_as_before() {
     let slice = Slice::start();
     let args = [
+        "draft",
         "send",
         "-A",
         fixture::GRAPH_ACCOUNT,
@@ -1926,14 +1937,15 @@ fn mp_send_over_graph_previews_the_simplified_block_exactly_as_before() {
     });
 }
 
-/// `mp send --invite` on a Graph account: `ANO-4`, byte for byte, with nothing
+/// `mp draft send --invite` on a Graph account: `ANO-4`, byte for byte, with nothing
 /// previewed and nothing sent.
 #[test]
 fn mp_send_invite_refuses_a_graph_account_exactly_as_before() {
     let slice = Slice::start();
     for args in [
-        vec!["send", "--invite", "-A", fixture::GRAPH_ACCOUNT],
+        vec!["draft", "send", "--invite", "-A", fixture::GRAPH_ACCOUNT],
         vec![
+            "draft",
             "send",
             "--invite",
             "-A",
@@ -1967,9 +1979,18 @@ fn mp_send_invite_refuses_an_incomplete_invitation_exactly_as_before() {
     let slice = Slice::start();
     let account = fixture::SMTP_ACCOUNT;
     for args in [
-        vec!["send", "--invite", "-A", account],
-        vec!["send", "--invite", "-A", account, "--subject", "Planning"],
+        vec!["draft", "send", "--invite", "-A", account],
         vec![
+            "draft",
+            "send",
+            "--invite",
+            "-A",
+            account,
+            "--subject",
+            "Planning",
+        ],
+        vec![
+            "draft",
             "send",
             "--invite",
             "-A",
@@ -1982,6 +2003,7 @@ fn mp_send_invite_refuses_an_incomplete_invitation_exactly_as_before() {
             "1h",
         ],
         vec![
+            "draft",
             "send",
             "--invite",
             "-A",
@@ -2014,6 +2036,7 @@ fn mp_send_invite_refuses_an_incomplete_invitation_exactly_as_before() {
 fn mp_send_invite_previews_and_cancels_with_the_uid_masked() {
     let slice = Slice::start();
     let args = [
+        "draft",
         "send",
         "--invite",
         "-A",
@@ -2057,6 +2080,7 @@ fn mp_send_invite_previews_and_cancels_with_the_uid_masked() {
 fn mp_send_invite_previews_an_all_day_event_by_its_dates() {
     let slice = Slice::start();
     let base = [
+        "draft",
         "send",
         "--invite",
         "-A",
@@ -2097,6 +2121,7 @@ fn mp_send_invite_previews_an_all_day_event_by_its_dates() {
 fn mp_send_invite_previews_an_update_with_its_uid_and_sequence() {
     let slice = Slice::start();
     let args = [
+        "draft",
         "send",
         "--invite",
         "-A",
@@ -2125,6 +2150,7 @@ fn mp_send_invite_previews_an_update_with_its_uid_and_sequence() {
     );
 
     let without_uid = slice.routed(&[
+        "draft",
         "send",
         "--invite",
         "-A",
@@ -2147,7 +2173,7 @@ fn mp_send_invite_previews_an_update_with_its_uid_and_sequence() {
 }
 
 // ---------------------------------------------------------------------------
-// 8. Parity: `mp send-approved`
+// 8. Parity: `mp draft send-approved`
 // ---------------------------------------------------------------------------
 
 /// An account with nothing approved: one line, exit 0, no summary claiming a
@@ -2156,7 +2182,7 @@ fn mp_send_invite_previews_an_update_with_its_uid_and_sequence() {
 fn mp_send_approved_over_an_empty_batch_matches_exactly() {
     let slice = Slice::start();
     slice.for_each_binary(
-        &["send-approved", "-A", fixture::OTHER_ACCOUNT],
+        &["draft", "send-approved", "-A", fixture::OTHER_ACCOUNT],
         |which, out| {
             assert_eq!(out.status.code(), Some(0), "{which}: nothing to do is fine");
             assert!(
@@ -2178,7 +2204,7 @@ fn mp_send_approved_over_an_empty_batch_matches_exactly() {
 #[test]
 fn mp_send_approved_without_yes_lists_and_cancels_exactly_as_before() {
     let slice = Slice::start();
-    slice.for_each_binary(&["send-approved"], |which, out| {
+    slice.for_each_binary(&["draft", "send-approved"], |which, out| {
         assert_cancelled(which, out);
         let text = stdout(out);
         assert!(
@@ -2203,17 +2229,20 @@ fn mp_send_approved_without_yes_lists_and_cancels_exactly_as_before() {
 #[test]
 fn mp_send_approved_all_accounts_walks_them_in_configuration_order() {
     let slice = Slice::start();
-    slice.for_each_binary(&["send-approved", "--all-accounts"], |which, out| {
-        let text = stdout(out);
-        let mut at = 0usize;
-        for account in [fixture::OTHER_ACCOUNT, fixture::STORELESS_ACCOUNT] {
-            let line = fixture::no_approved_drafts(account);
-            let found = text[at..].find(&line).unwrap_or_else(|| {
-                panic!("{which}: {account} was not walked in configuration order:\n{text}")
-            });
-            at += found + line.len();
-        }
-    });
+    slice.for_each_binary(
+        &["draft", "send-approved", "--all-accounts"],
+        |which, out| {
+            let text = stdout(out);
+            let mut at = 0usize;
+            for account in [fixture::OTHER_ACCOUNT, fixture::STORELESS_ACCOUNT] {
+                let line = fixture::no_approved_drafts(account);
+                let found = text[at..].find(&line).unwrap_or_else(|| {
+                    panic!("{which}: {account} was not walked in configuration order:\n{text}")
+                });
+                at += found + line.len();
+            }
+        },
+    );
 }
 
 /// The pre-daemon global signature flags, offered since 2026-10-22 only by the
@@ -2243,8 +2272,8 @@ fn the_subcommand_helps_keep_the_pre_daemon_flag_set() {
 
     let slice = Slice::start();
     for args in [
-        vec!["send", "--help"],
-        vec!["send-approved", "--help"],
+        vec!["draft", "send", "--help"],
+        vec!["draft", "send-approved", "--help"],
         vec!["outbox", "--help"],
         vec!["outbox", "retry", "--help"],
     ] {
@@ -2260,7 +2289,7 @@ fn the_subcommand_helps_keep_the_pre_daemon_flag_set() {
             "the oracle's `mp {command}` lists its flags"
         );
         // `-s` and `--no-signature` left every command but the four that
-        // write a signature (decided 2026-10-22); `mp send` keeps them for
+        // write a signature (decided 2026-10-22); `mp draft send` keeps them for
         // `--invite`.
         let missing: Vec<&String> = theirs
             .difference(&ours)
@@ -2495,10 +2524,10 @@ fn two_routed_runs_agree() {
     for args in [
         vec!["outbox", "list"],
         vec!["outbox", "list", "-A", fixture::STORELESS_ACCOUNT],
-        vec!["send"],
-        vec!["send", fixture::UNKNOWN_DRAFT],
-        vec!["send-approved"],
-        vec!["send-approved", "-A", fixture::OTHER_ACCOUNT],
+        vec!["draft", "send"],
+        vec!["draft", "send", fixture::UNKNOWN_DRAFT],
+        vec!["draft", "send-approved"],
+        vec!["draft", "send-approved", "-A", fixture::OTHER_ACCOUNT],
     ] {
         let first = slice.routed(&args);
         let second = slice.routed(&args);
@@ -2520,8 +2549,8 @@ fn no_send_command_can_still_answer_without_a_daemon() {
     fixture::seed(tmp.path());
 
     for args in [
-        vec!["send", fixture::VALID, "-y"],
-        vec!["send-approved", "-y"],
+        vec!["draft", "send", fixture::VALID, "-y"],
+        vec!["draft", "send-approved", "-y"],
         vec!["outbox", "list"],
         vec!["outbox", "retry", "2"],
         vec!["outbox", "discard", "2"],
@@ -2570,7 +2599,7 @@ fn the_require_gate_and_the_unavailable_exit_agree() {
 // without them the slice's whole success half - a message that goes out, a
 // draft that is retired, a Sent copy that is filed - would be unpinned.
 
-/// A routed `mp send -y` delivers, retires the draft, files the Sent copy and
+/// A routed `mp draft send -y` delivers, retires the draft, files the Sent copy and
 /// prints the success line.
 ///
 /// Routed side only (fake servers). What it proves is the shape of a
@@ -2584,7 +2613,7 @@ fn the_require_gate_and_the_unavailable_exit_agree() {
 /// and an outbox row is behind it, because from that moment the copy that
 /// matters is the server's: the durable row APPENDs it to Sent and ingest
 /// reads it back, so a file left in `drafts/` would be a second, staler copy
-/// showing up in `mp list` and the TUI with nothing left to do to it. So the
+/// showing up in `mp draft list` and the TUI with nothing left to do to it. So the
 /// assertion is the pair the retirement rests on - no file in `drafts/`, and a
 /// row in the outbox.
 #[test]
@@ -2592,7 +2621,7 @@ fn a_routed_send_delivers_retires_the_draft_and_files_the_copy() {
     let slice = Slice::wired(|_| {});
     let selector = fixture::selector(fixture::ACCOUNT, fixture::APPROVED);
 
-    let out = slice.routed(&["send", &selector, "-y"]);
+    let out = slice.routed(&["draft", "send", &selector, "-y"]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -2649,10 +2678,10 @@ fn a_routed_send_delivers_retires_the_draft_and_files_the_copy() {
     );
 }
 
-/// PERSO-317: `mp path` on the selector of a draft that has gone out says it
+/// PERSO-317: `mp draft path` on the selector of a draft that has gone out says it
 /// was already sent, instead of the "no match" that reads as a wrong selector.
 ///
-/// Routed side only (fake servers). The send is the real one, `mp send -y`
+/// Routed side only (fake servers). The send is the real one, `mp draft send -y`
 /// through the daemon, so the draft ends where a sent draft really ends: marked
 /// `status: sent` with its `sent_at:` and `message_id:`, and retired into
 /// `drafts/.retired/`, out of the directory the drafts index scans. Those
@@ -2664,7 +2693,7 @@ fn mp_path_on_a_sent_draft_says_it_was_already_sent() {
     let slice = Slice::wired(|_| {});
     let selector = fixture::selector(fixture::ACCOUNT, fixture::APPROVED);
 
-    let sent = slice.routed(&["send", &selector, "-y"]);
+    let sent = slice.routed(&["draft", "send", &selector, "-y"]);
     assert_eq!(
         sent.status.code(),
         Some(0),
@@ -2695,7 +2724,7 @@ fn mp_path_on_a_sent_draft_says_it_was_already_sent() {
         );
     }
 
-    let out = slice.routed(&["path", &selector]);
+    let out = slice.routed(&["draft", "path", &selector]);
     let err = stderr(&out);
     assert_ne!(
         out.status.code(),
@@ -2736,7 +2765,7 @@ fn mp_path_on_a_draft_that_never_existed_still_answers_no_match() {
     let slice = Slice::wired(|_| {});
     let selector = fixture::selector(fixture::ACCOUNT, fixture::UNKNOWN_DRAFT);
 
-    let out = slice.routed(&["path", &selector]);
+    let out = slice.routed(&["draft", "path", &selector]);
     let err = stderr(&out);
     assert_eq!(out.status.code(), Some(1), "a miss exits 1: {out:?}");
     assert!(
@@ -2771,11 +2800,11 @@ fn frontmatter_value(record: &str, key: &str) -> String {
         .unwrap_or_else(|| panic!("the record carries {key}:\n{record}"))
 }
 
-/// `mp send -y` of the approved draft, then the record it retired into
+/// `mp draft send -y` of the approved draft, then the record it retired into
 /// `drafts/.retired/`, with the selector that named it.
 fn send_the_approved_draft(slice: &Slice) -> (String, String) {
     let selector = fixture::selector(fixture::ACCOUNT, fixture::APPROVED);
-    let sent = slice.routed(&["send", &selector, "-y"]);
+    let sent = slice.routed(&["draft", "send", &selector, "-y"]);
     assert_eq!(
         sent.status.code(),
         Some(0),
@@ -2806,7 +2835,7 @@ fn stored_sent_copies(root: &Path, message_id: &str) -> Vec<String> {
 /// PERSO-317, the copy found: a send whose APPEND the server took finishes its
 /// outbox row, and finishing it ingests the sent copy into the store's `sent`
 /// mailbox (`outbox::finish_done`). So the refusal names that copy by its
-/// selector, and `mp show` reads it; the daemon's `-32602` carries the same
+/// selector, and `mp mail show` reads it; the daemon's `-32602` carries the same
 /// facts as fields.
 ///
 /// Routed side only (fake servers, APPEND acknowledged).
@@ -2822,7 +2851,7 @@ async fn a_sent_draft_whose_copy_is_stored_names_the_copy_mp_show_reads() {
         "the send ingested its copy into the store's sent mailbox"
     );
 
-    let out = slice.routed(&["path", &selector]);
+    let out = slice.routed(&["draft", "path", &selector]);
     let err = stderr(&out);
     assert_eq!(
         out.status.code(),
@@ -2841,11 +2870,11 @@ async fn a_sent_draft_whose_copy_is_stored_names_the_copy_mp_show_reads() {
         "a stored copy is named by its selector, not its Message-ID:\n{err}"
     );
 
-    let shown = slice.routed(&["show", &copy]);
+    let shown = slice.routed(&["mail", "show", &copy]);
     assert_eq!(
         shown.status.code(),
         Some(0),
-        "`mp show {copy}` reads the sent copy:\nstdout: {}\nstderr: {}",
+        "`mp mail show {copy}` reads the sent copy:\nstdout: {}\nstderr: {}",
         stdout(&shown),
         stderr(&shown)
     );
@@ -2877,7 +2906,7 @@ async fn a_sent_draft_whose_copy_is_stored_names_the_copy_mp_show_reads() {
 }
 
 /// PERSO-340: a Sent folder that holds a second copy of the message that went
-/// out names the sent copy by its own selector, UID included, so `mp show`
+/// out names the sent copy by its own selector, UID included, so `mp mail show`
 /// reads it; the bare selector names both copies and is refused as ambiguous.
 ///
 /// Routed side only (fake servers, APPEND acknowledged).
@@ -2905,19 +2934,19 @@ async fn a_sent_copy_beside_a_second_one_is_named_by_its_own_uid() {
         copy.uid
     );
 
-    let out = slice.routed(&["path", &selector]);
+    let out = slice.routed(&["draft", "path", &selector]);
     let err = stderr(&out);
     assert!(
         err.contains(&format!(
-            "; its sent copy is {expected}, which `mp show` reads"
+            "; its sent copy is {expected}, which `mp mail show` reads"
         )),
         "the refusal names the sent copy by its own selector, {expected}:\n{err}"
     );
-    let shown = slice.routed(&["show", &expected]);
+    let shown = slice.routed(&["mail", "show", &expected]);
     assert_eq!(
         shown.status.code(),
         Some(0),
-        "`mp show {expected}` reads the sent copy:\nstdout: {}\nstderr: {}",
+        "`mp mail show {expected}` reads the sent copy:\nstdout: {}\nstderr: {}",
         stdout(&shown),
         stderr(&shown)
     );
@@ -2954,7 +2983,7 @@ async fn a_sent_draft_whose_copy_is_not_stored_names_its_message_id() {
         "a refused APPEND leaves no sent copy in the store"
     );
 
-    let out = slice.routed(&["path", &selector]);
+    let out = slice.routed(&["draft", "path", &selector]);
     let err = stderr(&out);
     assert_eq!(
         out.status.code(),
@@ -2997,16 +3026,16 @@ async fn a_sent_draft_whose_copy_is_not_stored_names_its_message_id() {
 #[test]
 fn mp_path_on_a_discarded_draft_still_answers_no_match() {
     let slice = Slice::wired(|_| {});
-    let made = slice.routed(&["new", "verworfen"]);
+    let made = slice.routed(&["draft", "new", "verworfen"]);
     assert_eq!(made.status.code(), Some(0), "{}", stderr(&made));
     let selector = stdout(&made).trim().to_string();
     let id = selector
         .rsplit('/')
         .next()
-        .expect("`mp new` prints the draft's selector")
+        .expect("`mp draft new` prints the draft's selector")
         .to_string();
 
-    let discarded = slice.routed(&["delete", &selector]);
+    let discarded = slice.routed(&["draft", "delete", &selector]);
     assert_eq!(discarded.status.code(), Some(0), "{}", stderr(&discarded));
     let retired =
         fixture::drafts_dir(slice.root(), fixture::ACCOUNT).join(mailypoppins::draft::RETIRED_DIR);
@@ -3027,7 +3056,7 @@ fn mp_path_on_a_discarded_draft_still_answers_no_match() {
         records[0]
     );
 
-    let out = slice.routed(&["path", &selector]);
+    let out = slice.routed(&["draft", "path", &selector]);
     let err = stderr(&out);
     assert_eq!(out.status.code(), Some(1), "a miss exits 1: {out:?}");
     assert!(
@@ -3043,7 +3072,7 @@ fn mp_path_on_a_discarded_draft_still_answers_no_match() {
 /// The CLI send path does not wait out the undo-send hold.
 ///
 /// Routed side only (fake servers). `SND-04`'s default is twenty seconds and
-/// `ANO-7` records that `mp send` bypasses it; Phase 6 moves the hold into the
+/// `ANO-7` records that `mp draft send` bypasses it; Phase 6 moves the hold into the
 /// daemon and must keep that true, so the bound is asserted rather than
 /// assumed.
 #[test]
@@ -3052,13 +3081,13 @@ fn a_routed_send_delivers_without_waiting_out_a_hold() {
     let selector = fixture::selector(fixture::ACCOUNT, fixture::APPROVED);
 
     let start = Instant::now();
-    let out = slice.routed(&["send", &selector, "-y"]);
+    let out = slice.routed(&["draft", "send", &selector, "-y"]);
     let elapsed = start.elapsed();
 
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(
         elapsed < Duration::from_secs(HOLD_SECS / 2),
-        "`mp send -y` took {elapsed:?}, which is long enough to have waited out a hold"
+        "`mp draft send -y` took {elapsed:?}, which is long enough to have waited out a hold"
     );
 }
 
@@ -3075,7 +3104,7 @@ fn a_routed_send_whose_recipient_is_refused_is_partly_delivered() {
     let slice = Slice::wired(refusing_the_rejected_recipient);
 
     let selector = fixture::selector(fixture::ACCOUNT, fixture::APPROVED);
-    let out = slice.routed(&["send", &selector, "-y"]);
+    let out = slice.routed(&["draft", "send", &selector, "-y"]);
 
     assert_eq!(
         out.status.code(),
@@ -3163,7 +3192,7 @@ fn a_routed_outbox_retry_counts_the_recipient_it_delivered_to() {
 
 /// A row the resume sends was built from a draft that is still `approved`,
 /// because its live send never succeeded: the resume retires that file, or
-/// `mp send-approved` would send the message a second time (#0063 review).
+/// `mp draft send-approved` would send the message a second time (#0063 review).
 ///
 /// Routed side only (fake servers). The parked row is made the approved
 /// draft's by its envelope, which is what a live send that failed
@@ -3226,7 +3255,7 @@ fn a_routed_send_of_a_draft_already_sent_is_refused() {
         .unwrap();
 
     let selector = fixture::selector(fixture::ACCOUNT, fixture::APPROVED);
-    let out = slice.routed(&["send", &selector, "-y"]);
+    let out = slice.routed(&["draft", "send", &selector, "-y"]);
     assert_ne!(out.status.code(), Some(0), "{}", stdout(&out));
     assert!(
         stderr(&out).contains("already sent as <partial@example.com>"),
@@ -3274,7 +3303,7 @@ fn a_routed_send_refused_by_every_recipient_can_be_corrected_and_sent() {
             .collect()
     };
 
-    let first = slice.routed(&["send", &selector, "-y"]);
+    let first = slice.routed(&["draft", "send", &selector, "-y"]);
     let refused: Vec<String> = slice
         .wire()
         .refused_recipients()
@@ -3304,7 +3333,7 @@ fn a_routed_send_refused_by_every_recipient_can_be_corrected_and_sent() {
     )
     .unwrap();
 
-    let second = slice.routed(&["send", &selector, "-y"]);
+    let second = slice.routed(&["draft", "send", &selector, "-y"]);
     assert_eq!(
         second.status.code(),
         Some(0),
@@ -3585,7 +3614,7 @@ async fn a_mirrored_draft_is_not_sent_when_its_server_copy_cannot_be_claimed() {
     assert!(path.exists(), "the draft stays");
 }
 
-/// `mp send-approved` prints a line per message as it goes (PERSO-223): each
+/// `mp draft send-approved` prints a line per message as it goes (PERSO-223): each
 /// draft of the batch is announced by an `operation.progress` of phase
 /// `draft` before it is sent and closed by one of phase `draft_done` once it
 /// was, whose `outcome` is that draft's `SendOutcome`, a failure included, and
@@ -3683,7 +3712,7 @@ async fn send_approved_reports_each_draft_as_it_settles() {
     );
 }
 
-/// `mp send-approved -y` through a pipe: one whole line per draft, each said
+/// `mp draft send-approved -y` through a pipe: one whole line per draft, each said
 /// once, the failure among them, then the summary with the counts alone.
 ///
 /// Routed side only (fake servers).
@@ -3702,7 +3731,7 @@ fn a_routed_send_approved_prints_each_draft_once_and_the_counts_after() {
     )
     .expect("write a second approved draft");
 
-    let out = slice.routed(&["send-approved", "-y"]);
+    let out = slice.routed(&["draft", "send-approved", "-y"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let text = stdout(&out);
     let sending: Vec<&str> = text
@@ -3874,7 +3903,7 @@ mod wire {
             .unwrap_or_default()
     }
 
-    /// `mp send -y` submits one transaction per recipient over STARTTLS,
+    /// `mp draft send -y` submits one transaction per recipient over STARTTLS,
     /// logged in with the stored SMTP password, files the very bytes it
     /// sent in the server's Sent folder `\Seen`, under the IMAP password,
     /// retires the draft and leaves the outbox row done.
@@ -3889,8 +3918,8 @@ mod wire {
         );
         wire.start(&[]);
 
-        let out = wire.mp(&["send", &selector, "-y"]);
-        assert_ok(&out, "mp send -y");
+        let out = wire.mp(&["draft", "send", &selector, "-y"]);
+        assert_ok(&out, "mp draft send -y");
         assert!(
             stdout(&out).contains("✓ Email sent successfully to all"),
             "{}",
@@ -3972,7 +4001,7 @@ mod wire {
         );
         wire.start(&[]);
 
-        let out = wire.mp(&["send", &selector, "-y"]);
+        let out = wire.mp(&["draft", "send", &selector, "-y"]);
         assert_ok(
             &out,
             "a message that reached somebody is not a failed command",
@@ -4024,7 +4053,7 @@ mod wire {
         let selector = wire.draft("a0000000000000w3", "ada@example.org", "Unconfirmed", "x\n");
         wire.start(&[]);
 
-        let out = wire.mp(&["send", &selector, "-y"]);
+        let out = wire.mp(&["draft", "send", &selector, "-y"]);
         assert_eq!(out.status.code(), Some(1));
         assert!(
             stdout(&out).contains(
@@ -4086,7 +4115,10 @@ mod wire {
         let selector = wire.draft("a0000000000000w4", "ada@example.org", "Lost answer", "x\n");
         wire.start(&[]);
 
-        assert_ok(&wire.mp(&["send", &selector, "-y"]), "mp send -y");
+        assert_ok(
+            &wire.mp(&["draft", "send", &selector, "-y"]),
+            "mp draft send -y",
+        );
         wait_for("the APPEND to fail", || {
             mailypoppins::outbox::load(&wire.store(), 1)
                 .expect("the row")

@@ -347,10 +347,11 @@ async fn a_sent_reply_publishes_its_sent_copy_and_the_answered_source() {
     );
     std::fs::write(&path, text).unwrap();
     let sender = Arc::clone(&wire);
-    let out = tokio::task::spawn_blocking(move || sender.mp(&["send", selector.as_str(), "-y"]))
-        .await
-        .unwrap();
-    assert_ok(&out, "mp send");
+    let out =
+        tokio::task::spawn_blocking(move || sender.mp(&["draft", "send", selector.as_str(), "-y"]))
+            .await
+            .unwrap();
+    assert_ok(&out, "mp draft send");
 
     let start = Instant::now();
     let mut events = Vec::new();

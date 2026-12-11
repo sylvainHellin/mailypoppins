@@ -7,7 +7,7 @@
 //!
 //! Determinism is the whole point: a fixed seed, fixed dates, fixed message
 //! ids and a fixed body vocabulary, so two runs into two directories produce
-//! byte-identical `mp dump-mailbox --json` output and a measurement taken
+//! byte-identical `mp util dump-mailbox --json` output and a measurement taken
 //! today can be compared with one taken after the daemon lands. The command
 //! line and the workloads that consume the fixture are documented in
 //! `docs/baselines/pre-daemon/workloads.md`.

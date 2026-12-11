@@ -3454,7 +3454,7 @@ fn every_send_guard_refusal_is_logged_as_a_warning() {
 // ---------------------------------------------------------------------------
 
 /// A pushed draft whose file was rewritten whole from its scaffold, as an
-/// agent does with what `mp new` printed: the push wrote `server_message_id`
+/// agent does with what `mp draft new` printed: the push wrote `server_message_id`
 /// into the file and the rewrite dropped it. Returns the draft's path and the
 /// Message-ID its copy carries.
 fn pushed_then_rewritten(fx: &Fixture, folder: &mut FakeFolder) -> (PathBuf, String) {
