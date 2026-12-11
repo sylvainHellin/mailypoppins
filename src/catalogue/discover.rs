@@ -189,6 +189,7 @@ fn record(
         keeps_role_keys(&before, &resolved, rename)
     })?;
     let mut unreferenced = crate::store::Unreferenced::default();
+    let mut listed = crate::sync::ListedChanges::default();
     let after = Catalogue::resolve(account, &listing::load_from(&tx, &account.name)?);
     for rename in &recorded.renames {
         unreferenced.absorb(follow_rename(
@@ -198,11 +199,21 @@ fn record(
             &before,
             &after,
             rename,
+            &mut listed,
         )?);
     }
-    unreferenced.absorb(follow_rekeys(&tx, blobs, &account.name, &after)?);
+    unreferenced.absorb(follow_rekeys(
+        &tx,
+        blobs,
+        &account.name,
+        &after,
+        &mut listed,
+    )?);
     tx.commit().context("committing the folder list")?;
     unreferenced.remove();
+    // The rows a re-key moved, by the mailboxes it moved them between: a
+    // `reset` of each for the daemon's `list.patch` (D3i).
+    crate::sync::listeners::record(store.path(), listed);
     // A folder out of the account's policy, or gone from the stored listing,
     // is never synced again, so its failure rows go with it here (PERSO-334
     // review). A folder the last `LIST` only left out is missing, not gone:
@@ -261,6 +272,7 @@ fn follow_rename(
     before: &Catalogue,
     after: &Catalogue,
     rename: &listing::Rename,
+    listed: &mut crate::sync::ListedChanges,
 ) -> Result<crate::store::Unreferenced> {
     let listed_as = |catalogue: &'_ Catalogue, name: &str| -> Option<super::Folder> {
         catalogue
@@ -287,7 +299,7 @@ fn follow_rename(
     if old.key == new.key || (!new.keyed_by_role() && super::shadows_reserved_key(&new.key)) {
         return Ok(Default::default());
     }
-    let (moved, unreferenced) = rekey(tx, blobs, account, &old.key, &new.key)?;
+    let (moved, unreferenced) = rekey(tx, blobs, account, &old.key, &new.key, listed)?;
     log::info!(
         "[catalogue] {account}: '{}' was renamed '{}' on the server; {moved} row(s) follow it",
         rename.from,
@@ -313,6 +325,7 @@ fn follow_rekeys(
     blobs: &crate::store::BlobStore,
     account: &str,
     catalogue: &Catalogue,
+    listed: &mut crate::sync::ListedChanges,
 ) -> Result<crate::store::Unreferenced> {
     let stored: Vec<String> = {
         let mut stmt = tx.prepare("SELECT DISTINCT mailbox FROM messages WHERE account = ?1")?;
@@ -336,7 +349,7 @@ fn follow_rekeys(
         if !folder.keyed_by_role() && super::shadows_reserved_key(&folder.key) {
             continue;
         }
-        let (moved, dropped) = rekey(tx, blobs, account, &old, &folder.key)?;
+        let (moved, dropped) = rekey(tx, blobs, account, &old, &folder.key, listed)?;
         log::info!(
             "[catalogue] {account}: '{old}' is keyed '{}' now; {moved} row(s) follow it",
             folder.key
@@ -351,14 +364,17 @@ fn follow_rekeys(
 /// token, an IMAP folder its UIDVALIDITY and UIDs), the mailbox record and the
 /// ingest failures. A message `to` already holds stays there and its old
 /// copy is deleted. Answers how many messages moved and the blob files the
-/// deleted copies held alone. Written in `tx`, which the caller commits with
-/// the listing row the rename renamed before it removes those files.
+/// deleted copies held alone, and adds `from` and `to` to the mailboxes
+/// `listed` resets when it moved or deleted a row. Written in `tx`, which the
+/// caller commits with the listing row the rename renamed before it removes
+/// those files and publishes `listed`.
 fn rekey(
     tx: &rusqlite::Transaction<'_>,
     blobs: &crate::store::BlobStore,
     account: &str,
     from: &str,
     to: &str,
+    listed: &mut crate::sync::ListedChanges,
 ) -> Result<(usize, crate::store::Unreferenced)> {
     use anyhow::Context;
     let moved = tx
@@ -392,6 +408,13 @@ fn rekey(
             .collect::<rusqlite::Result<Vec<i64>>>()?;
         ids
     };
+    if moved > 0 || !leftovers.is_empty() {
+        for mailbox in [from, to] {
+            if !listed.resets.iter().any(|held| held == mailbox) {
+                listed.resets.push(mailbox.to_string());
+            }
+        }
+    }
     let mut unreferenced = crate::store::Unreferenced::default();
     for id in leftovers {
         unreferenced.absorb(
@@ -482,6 +505,68 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<Vec<String>>>()
             .unwrap()
+    }
+
+    /// A rename that moves rows records a `reset` of the old key and the new
+    /// one for the daemon's `list.patch`, once it committed; a listing that
+    /// renames nothing records nothing (D3i).
+    #[test]
+    fn a_rename_that_moves_rows_records_a_reset_of_both_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let account_dir = dir.path().join("accounts/work");
+        std::fs::create_dir_all(&account_dir).unwrap();
+        let store = Store::open(account_dir.join("store.sqlite3")).unwrap();
+        let blobs = crate::store::BlobStore::new(account_dir.join("blobs"));
+        let account = AccountConfig {
+            name: "work".to_string(),
+            auth_method: AuthMethod::Graph,
+            ..Default::default()
+        };
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&heard);
+        let listener: std::sync::Arc<crate::sync::listeners::Listener> =
+            std::sync::Arc::new(move |_: &std::path::Path, changes| {
+                sink.lock().unwrap().push(changes);
+            });
+        crate::sync::listeners::listen(dir.path(), &listener);
+        record(
+            &store,
+            &blobs,
+            &account,
+            &[folder("Inbox", "AAA"), folder("Projects", "BBB")],
+            &[],
+        )
+        .unwrap();
+        crate::ingest::ingest_message(
+            &store,
+            &blobs,
+            &crate::ingest::IngestInput {
+                account: "work",
+                mailbox: "Projects",
+                uid: 1,
+                email: &email("one"),
+                raw: None,
+            },
+        )
+        .unwrap();
+        assert!(heard.lock().unwrap().is_empty(), "nothing renamed yet");
+
+        record(
+            &store,
+            &blobs,
+            &account,
+            &[folder("Inbox", "AAA"), folder("Projekte", "BBB")],
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(
+            *heard.lock().unwrap(),
+            vec![crate::sync::ListedChanges {
+                rows: Vec::new(),
+                resets: vec!["Projects".to_string(), "Projekte".to_string()],
+            }]
+        );
     }
 
     /// #0141 follow-up: a Graph folder renamed on the server keeps its rows
