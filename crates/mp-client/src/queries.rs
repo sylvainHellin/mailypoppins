@@ -71,8 +71,8 @@ use mp_protocol::draft::{DraftListing, DraftLocation};
 use mp_protocol::events::{KIND_INVALIDATE, KIND_REMOVE};
 use mp_protocol::listing::{
     ConversationListing, MessageListRow, MessageListWindow, MessageListWindowParams,
-    MessageListing, SearchOrder, ThreadListing, METHOD_MESSAGE_LIST_CONVERSATIONS,
-    METHOD_MESSAGE_LIST_WINDOW,
+    MessageListing, MessageWindowIds, MessageWindowIdsParams, SearchOrder, ThreadListing,
+    METHOD_MESSAGE_LIST_CONVERSATIONS, METHOD_MESSAGE_LIST_WINDOW, METHOD_MESSAGE_WINDOW_IDS,
 };
 use mp_protocol::reminder::{
     CalendarReminder, CalendarRemindersParams, CalendarRemindersResult, ReminderSnoozed,
@@ -216,6 +216,14 @@ pub fn list_messages(q: &dyn Queries, account: &str, mailbox: &str) -> Result<Ve
 /// row's `key`, and nothing else.
 pub fn list_window(q: &dyn Queries, params: &MessageListWindowParams) -> Result<MessageListWindow> {
     let answer = q.call(METHOD_MESSAGE_LIST_WINDOW, serde_json::to_value(params)?)?;
+    Ok(serde_json::from_value(answer)?)
+}
+
+/// The ids of every message of one mailbox its filter keeps, in list order,
+/// through `message.window_ids`: what select all acts on. A daemon that
+/// lacks the method does not list it in its handshake capabilities.
+pub fn window_ids(q: &dyn Queries, params: &MessageWindowIdsParams) -> Result<MessageWindowIds> {
+    let answer = q.call(METHOD_MESSAGE_WINDOW_IDS, serde_json::to_value(params)?)?;
     Ok(serde_json::from_value(answer)?)
 }
 
@@ -911,6 +919,51 @@ mod tests {
             format!("{}{}", window.selector_prefix, window.rows[0].key),
             "mp://work/inbox/Bericht@example.com"
         );
+        assert_eq!(window.filtered_total, None);
+    }
+
+    /// A filtered window asks with its filter and decodes `filtered_total`
+    /// beside the mailbox's total.
+    #[test]
+    fn window_filter_list_window_asks_and_decodes_the_filtered_fixtures() {
+        let request: Value = serde_json::from_str(include_str!(
+            "../../mp-protocol/fixtures/message.list_window.filtered.request.json"
+        ))
+        .unwrap();
+        let params: MessageListWindowParams =
+            serde_json::from_value(request["params"].clone()).unwrap();
+        let door = Canned::new(fixture_result(include_str!(
+            "../../mp-protocol/fixtures/message.list_window.filtered.response.json"
+        )));
+        let window = list_window(&door, &params).expect("a window");
+        assert_eq!(door.seen.borrow()[0].1, request["params"]);
+        assert_eq!(window.filtered_total, Some(2));
+        assert_eq!(window.total, 50_000);
+    }
+
+    /// The ids call asks with the committed request and decodes the ids in
+    /// list order.
+    #[test]
+    fn window_filter_window_ids_asks_and_decodes_the_committed_fixtures() {
+        let request: Value = serde_json::from_str(include_str!(
+            "../../mp-protocol/fixtures/message.window_ids.request.json"
+        ))
+        .unwrap();
+        let params: MessageWindowIdsParams =
+            serde_json::from_value(request["params"].clone()).unwrap();
+        let door = Canned::new(fixture_result(include_str!(
+            "../../mp-protocol/fixtures/message.window_ids.response.json"
+        )));
+        let ids = window_ids(&door, &params).expect("the ids");
+        assert_eq!(
+            door.seen.borrow()[0],
+            (
+                METHOD_MESSAGE_WINDOW_IDS.to_string(),
+                request["params"].clone()
+            )
+        );
+        assert_eq!(ids.ids, vec![3141, 3140, 2718]);
+        assert_eq!(ids.total, 50_000);
     }
 
     /// The server-calendar reads ask with the committed request shapes and
