@@ -482,7 +482,12 @@ fn fold_listed(
     mailbox: &str,
     keys: Option<&str>,
 ) -> Result<Vec<Conversation>> {
-    let snapshot = store.cached_transaction()?;
+    // The publisher reads several mailboxes in one snapshot of its own.
+    let snapshot = if store.conn().is_autocommit() {
+        Some(store.cached_transaction()?)
+    } else {
+        None
+    };
     let mut out: Vec<Conversation> = Vec::new();
     let mut shared: Vec<String> = Vec::new();
     {
