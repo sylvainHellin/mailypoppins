@@ -16,9 +16,12 @@
 //! accounts it adds, before it installs the configuration that names them,
 //! and for each account it changes, just before it stops that account's
 //! runtime ([`crate::daemon::config::reconcile`]). [`end`] is called by the
-//! start just before it commits the account's state, whatever that state is.
-//! Process-wide because the integrity check it guards is per process, and
-//! keyed by account name because one daemon serves one data directory.
+//! start just before it commits the account's state, whatever that state is,
+//! and the startup's mark is dropped under the shared hold on the swap lock
+//! its start took ([`crate::daemon::config::start_configured`]), so a swap's
+//! mark on the same account is never ended by it. Process-wide
+//! because the integrity check it guards is per process, and keyed by account
+//! name because one daemon serves one data directory.
 //!
 //! A `sender.block` cannot move an opening account's Inbox mail to Junk
 //! without its store, and the blocked-senders runner only judges mail that

@@ -920,14 +920,24 @@ async fn start_runtime(
 /// blocked on the startup's lock, and the startup would then discard its own
 /// runtime, leaving the account blocked until the next reload.
 ///
+/// `mark` is the account's opening mark the daemon's start took before it
+/// served ([`super::opening::begin`]). The start lifts it before it commits;
+/// it is dropped here, still under the hold, for an account that left the
+/// configuration or that a swap started, and a start that panicked. Dropped
+/// after the hold, it could end the mark a swap waiting on the lock had just
+/// taken for the same account, since the marks are names and not counts.
+///
 /// `true` when this call started it.
 pub async fn start_configured(
     store: &ConfigStore,
     runtimes: &Arc<RuntimeTable>,
     canonical: &Arc<CanonicalState>,
     account: &str,
+    mark: super::opening::Mark,
 ) -> bool {
     let _guard = store.share_swap().await;
+    // Bound after the guard, so dropped before it on every return.
+    let _mark = mark;
     let Some(cfg) = store.accounts().iter().find(|a| a.name == account).cloned() else {
         info!("[daemon] {account} left the configuration before its runtime started");
         return false;
@@ -1225,24 +1235,57 @@ mod tests {
         );
 
         // Removed by a swap before its start ran.
-        assert!(!start_configured(&store, &runtimes, &canonical, "zz-startup-gone").await);
+        assert!(
+            !start_configured(
+                &store,
+                &runtimes,
+                &canonical,
+                "zz-startup-gone",
+                super::super::opening::begin("zz-startup-gone")
+            )
+            .await
+        );
         assert_eq!(runtimes.state_of("zz-startup-gone"), None);
+        assert!(
+            !super::super::opening::is_starting("zz-startup-gone"),
+            "the start that never ran ends the startup's mark itself"
+        );
 
         // Started by a swap already: its entry is left as the swap made it.
         runtimes.insert_failure("zz-startup-swapped", "the swap's own start".to_string());
-        assert!(!start_configured(&store, &runtimes, &canonical, "zz-startup-swapped").await);
+        assert!(
+            !start_configured(
+                &store,
+                &runtimes,
+                &canonical,
+                "zz-startup-swapped",
+                super::super::opening::begin("zz-startup-swapped")
+            )
+            .await
+        );
         assert_eq!(
             runtimes.health_of("zz-startup-swapped"),
             RuntimeHealth::Failed("the swap's own start".to_string())
         );
+        assert!(!super::super::opening::is_starting("zz-startup-swapped"));
 
         // Still configured and unstarted: started, which for an account with
         // no local store is the `blocked` entry that says so.
-        assert!(start_configured(&store, &runtimes, &canonical, "zz-startup-kept").await);
+        assert!(
+            start_configured(
+                &store,
+                &runtimes,
+                &canonical,
+                "zz-startup-kept",
+                super::super::opening::begin("zz-startup-kept")
+            )
+            .await
+        );
         assert!(matches!(
             runtimes.health_of("zz-startup-kept"),
             RuntimeHealth::Failed(reason) if reason.contains("no local store")
         ));
+        assert!(!super::super::opening::is_starting("zz-startup-kept"));
     }
 
     /// A swap that restarts an account while its first sync runs: the first
@@ -1409,7 +1452,13 @@ mod tests {
         let in_flight = store.share_swap().await;
         let started = tokio::time::timeout(
             bound,
-            start_configured(&store, &runtimes, &canonical, "zz-startup-parallel"),
+            start_configured(
+                &store,
+                &runtimes,
+                &canonical,
+                "zz-startup-parallel",
+                super::super::opening::begin("zz-startup-parallel"),
+            ),
         )
         .await;
         assert_eq!(

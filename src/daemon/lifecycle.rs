@@ -680,13 +680,17 @@ fn spawn_account_runtimes(state: Arc<DaemonState>) {
         // call that arrived before the task ran would otherwise find the
         // account unmarked and open the store itself (PERSO-109).
         let mark = super::opening::begin(&account);
+        // Moved into the start, which drops it under its hold on the swap
+        // lock ([`start_configured`]).
         tokio::spawn(async move {
-            let started =
-                start_configured(&state.config, &state.runtimes, &state.canonical, &account).await;
-            // The start lifts the mark before it commits; this covers the
-            // account that left the configuration, or that a swap started,
-            // before this start ran, and a start that panicked.
-            drop(mark);
+            let started = start_configured(
+                &state.config,
+                &state.runtimes,
+                &state.canonical,
+                &account,
+                mark,
+            )
+            .await;
             if !started {
                 return;
             }
