@@ -37,6 +37,7 @@ A change made in one client shows up in the others at once.
 - A calendar with agenda, day and week views over the Outlook calendar of a Microsoft 365 account and the invitation mails of every account; events are created, edited, repeated, cancelled and answered from the same views, with colleagues' free/busy in the event form and Outlook's reminders as notifications.
 - A contacts index built from your mail, signatures as Markdown files, and hooks that run a command on matching incoming mail.
 - Vim keys, a which-key popup and a command palette in the terminal UI and the desktop app.
+- A terminal UI drawn as cards that fit the terminal's width, in built-in themes that fall back to 256 colours or to none under `NO_COLOR`, with a plain glyph set for a terminal without a Nerd Font.
 
 ## Getting started
 
