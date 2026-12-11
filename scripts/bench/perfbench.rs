@@ -2182,17 +2182,19 @@ mod tui {
     }
 
     /// What a flag change and a move another client made cost this TUI
-    /// (T3), in the flat and the conversation list, with today's re-reads
-    /// (`today`) and with the daemon's promise that a patch carries every
-    /// change of the list (`patched`). No daemon names the promise yet, so the
-    /// driver takes it as named; the tests pin that without it the requests
-    /// are today's. With it, the held list must stay a fresh read's.
+    /// (T3), in the flat and the conversation list: with neither promise, as
+    /// before any daemon named one (`today`); with the promises the daemon
+    /// named at the handshake (`named`); and with both taken as named
+    /// (`patched`), which no daemon names yet for the conversation list. The
+    /// tests pin that without a promise the requests are today's. With one,
+    /// the held list must stay a fresh read's.
     fn changes(
         app: &mut App,
         rig: &mut Rig,
         events: &Subscription,
         metrics: &mut Vec<Metric>,
     ) -> Result<()> {
+        let named = (app.patches.list, app.patches.conversations);
         let mut moving: Option<String> = None;
         // The read row starts read, so each measured `message.set_read`
         // changes it and moves the unread count.
@@ -2204,9 +2206,14 @@ mod tui {
             .map_err(|e| anyhow!("message.set_read refused: {e}"))?;
         for conversations in [false, true] {
             app.set_conversation_mode(conversations);
-            for promised in [false, true] {
-                app.patches.list = promised;
-                app.patches.conversations = promised;
+            for (promise, (list, threads)) in [
+                ("today", (false, false)),
+                ("named", named),
+                ("patched", (true, true)),
+            ] {
+                app.patches.list = list;
+                app.patches.conversations = threads;
+                let promised = if conversations { threads } else { list };
                 settle(app, rig, events)?;
                 let (mut flag, mut read) = (Costs::default(), Costs::default());
                 let (mut move_out, mut move_in) = (Costs::default(), Costs::default());
@@ -2252,7 +2259,6 @@ mod tui {
                 } else {
                     "flat"
                 };
-                let promise = if promised { "patched" } else { "today" };
                 for (kind, costs) in [
                     ("flag", flag),
                     ("read", read),
