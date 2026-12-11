@@ -1703,6 +1703,33 @@ mod row_tests {
         assert_eq!(dot.content, glyphs::UNREAD.rich);
     }
 
+    /// A mirrored draft shows the glyph of its server state among its state
+    /// glyphs (#0143); one that is not mirrored, and received mail, show none.
+    #[test]
+    fn a_mirrored_draft_shows_its_server_state() {
+        use mp_protocol::state::DraftSyncState;
+        let glyphs_of = |e: &EmailEntry| -> Vec<String> {
+            state_glyphs(e)
+                .iter()
+                .map(|s| s.content.to_string())
+                .collect()
+        };
+        let mut e = entry(false, false);
+        for (state, glyph) in [
+            (DraftSyncState::Synced, glyphs::SYNC_DONE.rich),
+            (DraftSyncState::Pending, glyphs::SYNC_PENDING.rich),
+            (DraftSyncState::Conflict, glyphs::SYNC_CONFLICT.rich),
+            (DraftSyncState::Failed, glyphs::SYNC_FAILED.rich),
+        ] {
+            e.draft_sync = Some(state);
+            assert_eq!(glyphs_of(&e), [glyph], "{state:?}");
+        }
+        e.draft_sync = Some(DraftSyncState::Local);
+        assert!(glyphs_of(&e).is_empty(), "a local draft shows no glyph");
+        e.draft_sync = None;
+        assert!(glyphs_of(&e).is_empty(), "received mail shows no glyph");
+    }
+
     /// A parse-skipped draft (#0080) shows the warning glyph alone and its
     /// text in `error`.
     #[test]
