@@ -1,5 +1,5 @@
 // Runs in the page before the app (Page.addScriptToEvaluateOnNewDocument),
-// after `window.__mpPerf = { scale, seed, daemonDelay, listPatch }`: traps the browser preview's
+// after `window.__mpPerf = { scale, seed, daemonDelay, listPatch, convPatch }`: traps the browser preview's
 // `window.mpFixture = backend` and replaces the `work/inbox` rows with a
 // generated mailbox of `scale` rows, deterministic for a seed, threaded
 // through `mock.threads`, with some HTML bodies in `fixtures.html`.
@@ -146,6 +146,9 @@
       // MP_PERF_LIST_PATCH: a daemon that patches every listing change
       // (src/app/listPatch.ts, LIST_PATCH_CAPABILITY).
       if (cfg.listPatch) v.mock.bootstrap.capabilities = [...(v.mock.bootstrap.capabilities ?? []), "list.patch.complete"];
+      // MP_PERF_CONV_PATCH: a daemon that patches every conversation listing
+      // change (src/app/conversationPatch.ts, CONVERSATION_PATCH_CAPABILITY).
+      if (cfg.convPatch) v.mock.bootstrap.capabilities = [...(v.mock.bootstrap.capabilities ?? []), "conversation.patch.complete"];
       if (window.__perf) window.__perf.attach(v);
       performance.mark("perf:fixture-ready");
     },

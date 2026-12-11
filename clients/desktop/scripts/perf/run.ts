@@ -17,6 +17,12 @@
 // reads the list again, as before the capability. By default the fixture
 // offers it and the gesture also sends the row's `list.patch`, as the daemon
 // does; the metrics keep their names either way.
+// MP_PERF_CONV_PATCH=0 runs a daemon without the `conversation.patch`
+// capability: the default conversation view then reads the list again on
+// every change, as before the capability. By default the fixture offers it
+// and each change also sends the touched conversation's `conversation.patch`.
+// The invalidation gestures cycle through the kinds of change (INVALIDATION_KINDS):
+// MP_PERF_INVALIDATIONS=5 measures each once per page.
 // MP_PERF_FLAT=1 shows the inbox as a flat list instead of conversations
 // (the prefs' `flatListAccounts`): a daemon patches flat rows only, so only
 // this mode measures what a patch spares; its figures compare with a flat
@@ -45,6 +51,10 @@ const DAEMON_DELAY = Number(process.env.MP_PERF_DAEMON_DELAY ?? 0);
 const STARTUP = DAEMON_DELAY > 0 ? `slow${DAEMON_DELAY}.startup` : "startup";
 /** Whether the fixture daemon patches every listing change (`list.patch`). */
 const LIST_PATCH = process.env.MP_PERF_LIST_PATCH !== "0";
+/** Whether the fixture daemon patches every conversation listing change (`conversation.patch`). */
+const CONV_PATCH = process.env.MP_PERF_CONV_PATCH !== "0";
+/** The changes the invalidation gestures make, in turn: `in` moves back what `out` moved. */
+const INVALIDATION_KINDS = ["read", "star", "out", "in", "new"] as const;
 /** Whether the inbox shows as a flat list rather than conversations. */
 const FLAT = process.env.MP_PERF_FLAT === "1";
 
@@ -159,7 +169,7 @@ type Wait = {
 type Counted = { commits: number; renders: number; calls: [string, number][]; fixtureMs: number };
 /** `__perf.invalidate`: counts up to the frame that showed the change, or why none did. */
 type Invalidated =
-  | { timedOut: false; ms: number; domMs: number; commits: number; renders: number; started: number; calls: [string, number][] }
+  | { timedOut: false; ms: number; domMs: number; commits: number; renders: number; started: number; calls: [string, number][]; eventBytes: number }
   | { timedOut: true; started: number; commits: number; detail: string };
 type PerfMetrics = Record<string, number>;
 
@@ -270,7 +280,7 @@ async function oneRun(
   });
   try {
     await page.send("Performance.enable", { timeDomain: "threadTicks" });
-    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mpPerf = ${JSON.stringify({ scale, seed: SEED, daemonDelay: DAEMON_DELAY, listPatch: LIST_PATCH, flat: FLAT })};\n${PROBE}\n${GEN}` });
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mpPerf = ${JSON.stringify({ scale, seed: SEED, daemonDelay: DAEMON_DELAY, listPatch: LIST_PATCH, convPatch: CONV_PATCH, flat: FLAT })};\n${PROBE}\n${GEN}` });
     const loaded = new Promise<void>((resolve) => {
       const off = ctx.cdp.on("Page.loadEventFired", (_p, sid) => {
         if (sid === page.sessionId) {
@@ -350,16 +360,24 @@ async function oneRun(
 
     for (let i = 0; i < plan.invalidations; i++) {
       await page.eval("__perf.count(true)");
-      const inv = await withTimeout(page.eval<Invalidated>(`__perf.invalidate(${budget})`), budget + 10_000, "the invalidation");
+      const kind = INVALIDATION_KINDS[i % INVALIDATION_KINDS.length];
+      const inv = await withTimeout(page.eval<Invalidated>(`__perf.invalidate(${budget}, ${JSON.stringify(kind)})`), budget + 10_000, "the invalidation");
       await page.eval("__perf.count(false)");
       if (inv.timedOut) {
-        throw new Error(`the DOM did not show a state.invalidate's change in ${budget} ms (${inv.started} invoke(s) started, ${inv.commits} commit(s)): ${inv.detail}`);
+        throw new Error(`the DOM did not show a ${kind} change in ${budget} ms (${inv.started} invoke(s) started, ${inv.commits} commit(s)): ${inv.detail}`);
       }
       acc.add("invalidate.consistent", "ms", inv.ms);
       acc.add("invalidate.react_commits", "count", inv.commits);
       acc.add("invalidate.react_renders", "count", inv.renders);
       acc.add("ipc.invokes_per_invalidate", "count", inv.calls.length);
-      acc.add("ipc.bytes_per_invalidate", "B", inv.calls.reduce((t, [, b]) => t + Math.max(0, b), 0));
+      const bytes = inv.calls.reduce((t, [, b]) => t + Math.max(0, b), 0);
+      acc.add("ipc.bytes_per_invalidate", "B", bytes);
+      acc.add("event.bytes_per_invalidate", "B", inv.eventBytes);
+      acc.add(`invalidate.${kind}.consistent`, "ms", inv.ms);
+      acc.add(`ipc.invokes_per_${kind}`, "count", inv.calls.length);
+      acc.add(`ipc.list_reads_per_${kind}`, "count", inv.calls.filter(([cmd]) => cmd === "list_messages").length);
+      acc.add(`ipc.bytes_per_${kind}`, "B", bytes);
+      acc.add(`event.bytes_per_${kind}`, "B", inv.eventBytes);
       tally(commands.invalidate, inv.calls);
       await page.eval("__perf.settle()");
     }
@@ -540,7 +558,7 @@ async function main(): Promise<void> {
     if (why) m.noisy = why;
   }
   details.bundle_chunks = bundle.chunks;
-  details.config = { scales: SCALES, seed: SEED, daemon_delay_ms: DAEMON_DELAY, list_patch: LIST_PATCH, flat: FLAT, viewport: [WIDTH, HEIGHT], burst_gap_ms: BURST_GAP_MS, plans };
+  details.config = { scales: SCALES, seed: SEED, daemon_delay_ms: DAEMON_DELAY, list_patch: LIST_PATCH, conv_patch: CONV_PATCH, flat: FLAT, viewport: [WIDTH, HEIGHT], burst_gap_ms: BURST_GAP_MS, plans };
   details.duration_s = Math.round((Date.now() - t0) / 1000);
   const result: Result = {
     harness: "clients/desktop/scripts/perf/run.ts",

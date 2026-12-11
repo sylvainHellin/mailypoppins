@@ -397,30 +397,92 @@
   };
 
   /**
-   * One daemon event after a flag change elsewhere, as another client
-   * reading or unreading a message: flips `seen` on the inbox row below the
-   * cursor (above it on the last row) in the fixture, emits the
-   * `state.invalidate` the daemon would, and resolves at the frame after the
-   * DOM shows the change: the row's `aria-label` differs from before and the
-   * sidebar's inbox, when shown, names the fixture's new unread count.
-   * Called again on the same page, it flips the same row back. Counts in
-   * counting mode are taken at that frame.
+   * One change made elsewhere, as another client or the server would, of
+   * `kind`: `read` flips `seen` and `star` flips `flagged` on the inbox row
+   * below the cursor (above it on the last row); `out` moves that row to the
+   * archive and `in` moves the last row `out` moved back; `new` delivers a
+   * new unread reply on top of that row's conversation, one second after it,
+   * so the conversation keeps its place. The fixture changes first, then the
+   * daemon's events go out: the `list.patch` of the inbox
+   * (MP_PERF_LIST_PATCH), the `conversation.patch` of the touched
+   * conversation (MP_PERF_CONV_PATCH), both computed before the clock starts,
+   * then the counts' `state.invalidate`. Resolves at the frame after the DOM
+   * shows the change (the row's `aria-label` differs from before, or for
+   * `out` the row left, for `in` and `new` the row named by the moved or new
+   * id is there) and the sidebar's inbox, when shown, names the fixture's new
+   * unread count. Called again on the same page, `read` and `star` flip the
+   * same row back. Counts in counting mode are taken at that frame.
    */
-  P.invalidate = (timeoutMs) =>
+  P.invalidate = (timeoutMs, kind = "read") =>
     new Promise((resolve, reject) => {
-      const order = P.rowOrder();
-      const curId = document.querySelector(`${ROW}${CURSOR}`)?.getAttribute("data-row-id") ?? null;
-      const ci = curId === null ? 0 : order.indexOf(curId);
-      const rowId = order[ci + 1 < order.length ? ci + 1 : ci - 1];
-      const rowEl = () => document.querySelector(`${ROW}[data-row-id="${rowId}"]`);
-      const before = rowEl()?.getAttribute("aria-label") ?? null;
-      if (rowId === undefined || rowId === curId || before === null) return reject(new Error(`invalidate: no row beside the cursor (${curId}) on screen`));
       const shift = P.backend.mock.rowShift ?? 0;
-      const inbox = P.backend.mock.rows.work.inbox;
-      const row = inbox.find((r) => String(r.id + shift) === rowId);
-      if (!row) return reject(new Error(`invalidate: row ${rowId} is not in the fixture's inbox`));
-      // A new flags object: the app may hold the old one from its last listing.
-      row.flags = { ...row.flags, seen: !row.flags.seen };
+      const rows = P.backend.mock.rows.work;
+      const inbox = rows.inbox;
+      let rowId;
+      let row;
+      if (kind === "in") {
+        row = P.movedOut?.pop();
+        if (!row) return reject(new Error("invalidate: no row moved out to move back in"));
+        rowId = String(row.id + shift);
+      } else {
+        const order = P.rowOrder();
+        const curId = document.querySelector(`${ROW}${CURSOR}`)?.getAttribute("data-row-id") ?? null;
+        const ci = curId === null ? 0 : order.indexOf(curId);
+        rowId = order[ci + 1 < order.length ? ci + 1 : ci - 1];
+        if (rowId === undefined || rowId === curId || !document.querySelector(`${ROW}[data-row-id="${rowId}"]`)) {
+          return reject(new Error(`invalidate: no row beside the cursor (${curId}) on screen`));
+        }
+        row = inbox.find((r) => String(r.id + shift) === rowId);
+        if (!row) return reject(new Error(`invalidate: row ${rowId} is not in the fixture's inbox`));
+      }
+      const threadOf = (r) => P.backend.mock.threads[r.message_id] ?? r.message_id;
+      const tid = threadOf(row);
+      const before = document.querySelector(`${ROW}[data-row-id="${rowId}"]`)?.getAttribute("aria-label") ?? null;
+      let watched = rowId;
+      let shownWhen;
+      let listOps;
+      if (kind === "read" || kind === "star") {
+        // A new flags object: the app may hold the old one from its last listing.
+        row.flags = kind === "read" ? { ...row.flags, seen: !row.flags.seen } : { ...row.flags, flagged: !row.flags.flagged };
+        shownWhen = (label) => label !== null && label !== before;
+        listOps = [{ op: "update", row: leanRow(row, shift) }];
+      } else if (kind === "out") {
+        inbox.splice(inbox.indexOf(row), 1);
+        (rows.archive ??= []).unshift(row);
+        (P.movedOut ??= []).push(row);
+        shownWhen = (label) => label === null;
+        listOps = [{ op: "remove", id: row.id + shift }];
+      } else if (kind === "in") {
+        rows.archive.splice(rows.archive.indexOf(row), 1);
+        inbox.splice(placeIn(inbox, row), 0, row);
+        shownWhen = (label) => label !== null;
+        listOps = [{ op: "insert", row: leanRow(row, shift) }];
+      } else if (kind === "new") {
+        const id = window.__perfNextId++;
+        const local = `perf-${id}`;
+        const at = new Date(Date.parse(`${row.date_sort}Z`) + 1000);
+        const reply = {
+          ...row,
+          id,
+          uid: id,
+          message_id: `<${local}@fixture.example>`,
+          subject: row.subject.startsWith("Re: ") ? row.subject : `Re: ${row.subject}`,
+          date_sort: at.toISOString().slice(0, 19),
+          flags: { seen: false, answered: false, forwarded: false, flagged: false },
+          has_attachments: false,
+          selector: `mp://work/inbox/${local}@fixture.example`,
+        };
+        delete reply.attachments;
+        P.backend.mock.threads[reply.message_id] = tid;
+        P.backend.mock.threads[row.message_id] = tid;
+        inbox.splice(placeIn(inbox, reply), 0, reply);
+        watched = String(id + shift);
+        shownWhen = (label) => label !== null;
+        listOps = [{ op: "insert", row: leanRow(reply, shift) }];
+      } else {
+        return reject(new Error(`invalidate: unknown kind ${kind}`));
+      }
+      const rowEl = () => document.querySelector(`${ROW}[data-row-id="${watched}"]`);
       const unread = inbox.reduce((n, r) => n + (r.flags.seen ? 0 : 1), 0);
       const box = () => document.querySelector('[data-mailbox="work/inbox"]');
       const boxLabel = box()?.getAttribute("aria-label") ?? null;
@@ -428,7 +490,19 @@
       const state = () => {
         const label = rowEl()?.getAttribute("aria-label") ?? null;
         const b = box()?.getAttribute("aria-label") ?? null;
-        return { row: label !== null && label !== before, box: wantBox === null || (b !== null && b.includes(wantBox)), label, boxLabel: b };
+        return { row: shownWhen(label), box: wantBox === null || (b !== null && b.includes(wantBox)), label, boxLabel: b };
+      };
+      // The touched conversation as the daemon's listing now has it, or gone.
+      let convOps = null;
+      if (window.__mpPerf?.convPatch) {
+        const listed = P.backend.conversationListing("work", "inbox").rows.filter((r) => r.thread_id === tid);
+        convOps = [listed.length === 0 ? { op: "remove", thread_id: tid } : { op: "set", thread_id: tid, rows: listed }];
+      }
+      // The patches' own JSON size: what the change costs over the event channel.
+      let eventBytes = 0;
+      const send = (type, payload) => {
+        eventBytes += enc.encode(JSON.stringify(payload)).length;
+        P.backend.emitEnvelope(type, payload);
       };
       const t0 = now();
       const commits0 = P.commits;
@@ -445,13 +519,15 @@
           clearTimeout(timer);
           resolve({
             timedOut: false,
+            kind,
             ms: t - t0,
             domMs: shown - t0,
             commits: P.commits - commits0,
             renders: P.renders,
             started: P.calls.started - started0,
             calls: P.calls.log ? P.calls.log.slice() : [],
-            rowId,
+            eventBytes,
+            rowId: watched,
             seen: row.flags.seen,
             unread,
           });
@@ -463,19 +539,25 @@
         const s = state();
         resolve({
           timedOut: true,
-          rowId,
+          kind,
+          rowId: watched,
           seen: row.flags.seen,
           unread,
           started: P.calls.started - started0,
           commits: P.commits - commits0,
-          detail: `row ${rowId} now ${row.flags.seen ? "read" : "unread"}: label ${s.row ? "changed" : `unchanged (${JSON.stringify(s.label)})`}; sidebar ${s.box ? "shows" : "lacks"} "${wantBox}" (${JSON.stringify(s.boxLabel)})`,
+          detail: `${kind} of row ${watched}: label ${s.row ? "as wanted" : `not as wanted (${JSON.stringify(s.label)})`}; sidebar ${s.box ? "shows" : "lacks"} "${wantBox}" (${JSON.stringify(s.boxLabel)})`,
         });
       }, timeoutMs);
-      // A daemon that patches every listing change (MP_PERF_LIST_PATCH) also
-      // sends the row as the list now has it, before the counts' invalidate.
-      if (window.__mpPerf?.listPatch) P.backend.emitEnvelope("list.patch", { account: "work", mailbox: "inbox", total: inbox.length, ops: [{ op: "update", row: leanRow(row, shift) }] });
+      if (window.__mpPerf?.listPatch) send("list.patch", { account: "work", mailbox: "inbox", total: inbox.length, ops: listOps });
+      if (convOps) send("conversation.patch", { account: "work", mailbox: "inbox", ops: convOps });
       P.backend.emitEnvelope("state.invalidate", { resource: "mailbox:work/inbox", scope: { query: "counts" } });
     });
+
+  /** Where `row` goes in the fixture's inbox, which lists newest first. */
+  function placeIn(inbox, row) {
+    const at = inbox.findIndex((r) => r.date_sort < row.date_sort || (r.date_sort === row.date_sort && r.id < row.id));
+    return at < 0 ? inbox.length : at;
+  }
 
   /** A fixture row as a `list.patch` carries it (`ListRow`): its `false` flags and pane-only fields left out. */
   function leanRow(row, shift) {
