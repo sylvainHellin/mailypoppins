@@ -555,8 +555,16 @@ async fn step(
             let params = json!({"account": account, "preset": "s", "selector": p.selector});
             match try_call(&mut client.conn, "note.set", params.clone()).await {
                 Ok(note) => {
+                    // A message that already has a note gets it back, by
+                    // the same id: file it once, by the state it now has.
                     let id = note["id"].as_str().unwrap().to_string();
-                    server.notes.push(id.clone());
+                    server.notes.retain(|n| *n != id);
+                    server.closed.retain(|n| *n != id);
+                    if note["state"] == "done" {
+                        server.closed.push(id.clone());
+                    } else {
+                        server.notes.push(id.clone());
+                    }
                     format!("note {id} on {}", p.selector)
                 }
                 Err(e) => {
