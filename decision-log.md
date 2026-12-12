@@ -991,3 +991,10 @@ Why: they change the live store every client opens or what survives a power cut,
 What waits: D6 (an index for unread and flag filters), any new index, `ANALYZE` or other planner statistics, dropping a blob sync, a stored conversation table, and any other schema change, `AUTOINCREMENT` on `messages` included.
 Source: the campaign's rules on the page `2026-12-09_perf-campaign` (9 Dec 2026) and Sylvain's answer on the question card `f7-press-gap` (10 Dec 2026); the saved units are in `.agents/handoff/2026-12-11_perf-campaign-saved-units.md`.
 Status: accepted
+
+## 2026-12-12 - Agents iterate with `cargo check` and targeted tests; the workspace suite and clippy run once before the merge
+
+Why: the worker "List patch completeness" of the performance campaign ran 58M tokens, mostly waiting on 13 full `cargo test --workspace` and 13 `cargo clippy --workspace --all-targets` runs with over 120 `sleep` calls, each a request near 120k context; it ran `cargo check` 3 times.
+Rule: the "Build and test" section of `AGENTS.md`.
+Source: Sylvain's question in the session following the 2026-12-12 reflect, 12 Dec 2026.
+Status: accepted

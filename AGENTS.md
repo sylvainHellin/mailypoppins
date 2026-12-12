@@ -27,6 +27,9 @@ Skipping `cargo install --path .` after a code change is the single most common 
 On the Mac, `scripts/install-local.sh` is the install step for agents and Sylvain alike: the desktop app relaunches its own bundled `mp` as the daemon, so after `cargo install` alone a restarted daemon still runs the old code.
 The script pulls, installs `mp`, bundles and swaps in the desktop app, restarts the daemon once and relaunches the app; it refuses a dirty tree, so commit first.
 
+While iterating, an agent runs `cargo check -p <crate>` (`mailypoppins`, `mp-core`, `mp-protocol`, `mp-client`, `mp-tui`) and only the tests it is working on, `cargo test -p <crate> --test <file> -- <name>`; both come back in seconds to a minute.
+`cargo test --workspace` and `cargo clippy --workspace --all-targets` take minutes and run once, when the change is ready to merge, in an hc terminal (`hc run --bg`) waited on with one `hc wait`: each `sleep` poll resends the agent's whole context.
+
 Test scratch goes to `/var/tmp`, set once in [.cargo/config.toml](.cargo/config.toml) so no run needs a flag: `/tmp` is a small RAM-backed tmpfs and ~2200 tests each building a tempdir sqlite store exhaust it, which surfaces as `Disk quota exceeded` / `SQLITE_IOERR` rather than as a real failure.
 Agent scratch belongs there too; `/var/tmp` is aged out after 30 days while `~/.cache` accumulates forever.
 
