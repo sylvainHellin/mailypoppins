@@ -29,6 +29,8 @@ pub mod prefs;
 #[cfg(test)]
 mod preview_tests;
 pub mod queries;
+#[cfg(test)]
+mod sending_tests;
 pub mod session;
 #[cfg(test)]
 mod sync_cancel_tests;

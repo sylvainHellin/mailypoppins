@@ -185,6 +185,11 @@ pub const ATTACHMENT: Glyph = Glyph::nerd("\u{f0c6}", "+");
 pub const DRAFTS: Glyph = Glyph::nerd_only("\u{f03eb}");
 /// A draft the index could not parse (#0080).
 pub const PARSE_SKIP: Glyph = Glyph::nerd("\u{f071}", "!");
+/// A draft approved for sending (PERSO-442).
+pub const APPROVED: Glyph = Glyph::nerd("\u{f05e0}", "\u{2714}");
+/// A draft being sent: its undo hold counting down, or its send under way
+/// (PERSO-442).
+pub const SENDING: Glyph = Glyph::nerd("\u{f1163}", "\u{BB}");
 
 // The row's agent note (PERSO-315): open, handed to the agent, closed.
 
@@ -371,6 +376,8 @@ pub const ALL: &[(&str, Glyph)] = &[
     ("ATTACHMENT", ATTACHMENT),
     ("DRAFTS", DRAFTS),
     ("PARSE_SKIP", PARSE_SKIP),
+    ("APPROVED", APPROVED),
+    ("SENDING", SENDING),
     ("NOTE_OPEN", NOTE_OPEN),
     ("NOTE_HANDED_OFF", NOTE_HANDED_OFF),
     ("NOTE_DONE", NOTE_DONE),

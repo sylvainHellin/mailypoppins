@@ -1730,6 +1730,26 @@ mod row_tests {
         assert!(glyphs_of(&e).is_empty(), "received mail shows no glyph");
     }
 
+    /// An approved draft shows the approved glyph after its server state, in
+    /// `success`; a draft not approved, and received mail, show none.
+    #[test]
+    fn an_approved_draft_shows_the_approved_glyph_last() {
+        let mut e = entry(false, false);
+        e.msg = None;
+        e.draft_id = Some("d1".into());
+        e.status = "approved".into();
+        e.draft_sync = Some(mp_protocol::state::DraftSyncState::Synced);
+        let glyphs = state_glyphs(&e);
+        let symbols: Vec<&str> = glyphs.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(symbols, [glyphs::SYNC_DONE.rich, glyphs::APPROVED.rich]);
+        assert_eq!(glyphs[1].style.fg, Some(theme::active().success));
+        e.status = "draft".into();
+        assert_eq!(state_glyphs(&e).len(), 1, "a draft not approved");
+        let mut received = entry(false, false);
+        received.status = "approved".into();
+        assert!(state_glyphs(&received).is_empty(), "received mail");
+    }
+
     /// A parse-skipped draft (#0080) shows the warning glyph alone and its
     /// text in `error`.
     #[test]

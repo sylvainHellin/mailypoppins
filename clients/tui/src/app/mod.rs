@@ -2491,6 +2491,11 @@ impl App {
         }
     }
 
+    /// Whether this row is a draft being sent (PERSO-442).
+    pub fn is_sending(&self, _email: &EmailEntry) -> bool {
+        false
+    }
+
     /// Drop every selection key the freshly loaded list no longer holds.
     ///
     /// The mutation paths scrub the ids they free themselves
