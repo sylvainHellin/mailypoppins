@@ -63,7 +63,7 @@ use super::app::{
     mailbox_key, Action, App, BgResult, MailboxKind, MessageRef, ResolveKeep, RsvpChoice,
     SearchOverlayFocus, SearchTarget, StatusLevel,
 };
-use super::events::Awaited;
+use super::events::{Awaited, SentDrafts};
 use super::helpers::SYNC_SKIPPED_MARKER;
 use super::queries::Queries;
 use mp_core::selector::Selector;
@@ -530,11 +530,11 @@ pub fn settled_in(awaited: &Awaited, payload: &Value, stopping: bool) -> BgResul
             rolled_back: result.as_ref().map_or(0, rolled_back),
             result: result.map(|settled| sync_status_line(account, &settled)),
         },
-        Awaited::Send { account_index } => BgResult::Send {
+        Awaited::Send { account_index, .. } => BgResult::Send {
             account_index: *account_index,
             result: result.and_then(|settled| sent_line(&settled)),
         },
-        Awaited::SendApproved { account_index } => BgResult::SendApproved {
+        Awaited::SendApproved { account_index, .. } => BgResult::SendApproved {
             account_index: *account_index,
             result: result.map(|settled| approved_line(&settled)),
         },
@@ -771,6 +771,9 @@ fn start_account_pass(app: &mut App, commands: &dyn Queries, index: usize) {
 /// starts. `hold: true` and not a number of seconds: the window is
 /// `email.send_hold_secs`, the daemon reads it, and a client that computed it
 /// would be the hold living in the client again under a longer name.
+///
+/// `account` sends it; the draft stays a row of the open account's list,
+/// which marks it as sending until the operation settles (PERSO-442).
 pub(super) fn start_draft_send(
     app: &mut App,
     commands: &dyn Queries,
@@ -778,12 +781,19 @@ pub(super) fn start_draft_send(
     account_index: usize,
     id: &str,
 ) {
+    let drafts = SentDrafts {
+        account: app.account_config.name.clone(),
+        ids: vec![id.to_string()],
+    };
     start_operation(
         app,
         commands,
         "send.draft",
         json!({"account": account, "id": id, "hold": true}),
-        Awaited::Send { account_index },
+        Awaited::Send {
+            account_index,
+            drafts,
+        },
     );
 }
 
@@ -823,6 +833,16 @@ fn send_approved(app: &mut App, commands: &dyn Queries) {
     };
     let account = app.account_config.name.clone();
     let account_index = app.active_account;
+    // The approved rows the list shows are the ones the daemon is about to
+    // send, and they are marked as sending until it settles (PERSO-442).
+    let drafts = SentDrafts {
+        account: account.clone(),
+        ids: app
+            .emails
+            .iter()
+            .filter_map(|email| email.approved_draft().map(str::to_string))
+            .collect(),
+    };
     app.set_status_level(
         if graph {
             "Sending approved via Graph...".to_string()
@@ -836,7 +856,10 @@ fn send_approved(app: &mut App, commands: &dyn Queries) {
         commands,
         "send.approved",
         json!({"account": account, "hold": true}),
-        Awaited::SendApproved { account_index },
+        Awaited::SendApproved {
+            account_index,
+            drafts,
+        },
     );
 }
 

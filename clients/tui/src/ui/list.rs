@@ -282,10 +282,12 @@ fn day_name(at: DateTime<Tz>, today: NaiveDate, today_name: &str, other_year: &s
 
 /// The state glyphs of a row, in the order they stand before its date:
 /// invitation, answered, forwarded, note, flag, attachment, a draft in the
-/// conversation, the draft's server state. The flag takes the `flag` slot,
-/// the others `text_muted`; a parse-skipped draft (#0080) shows the warning
+/// conversation, a draft being sent (`sending`), the draft's server state,
+/// an approved draft, the order of the desktop row's badges (PERSO-442).
+/// The flag takes the `flag` slot, sending `info`, approved `success`, the
+/// others `text_muted`; a parse-skipped draft (#0080) shows the warning
 /// glyph alone, in `error`.
-fn state_glyphs(email: &EmailEntry) -> Vec<Span<'static>> {
+fn state_glyphs(email: &EmailEntry, sending: bool) -> Vec<Span<'static>> {
     let theme = theme::active();
     if email.skip.is_some() {
         return vec![Span::styled(
@@ -308,10 +310,14 @@ fn state_glyphs(email: &EmailEntry) -> Vec<Span<'static>> {
             .header()
             .is_some_and(|h| h.has_draft)
             .then_some((glyphs::DRAFTS.get(), muted)),
+        sending.then_some((glyphs::SENDING.get(), Style::default().fg(theme.info))),
         email
             .draft_sync
             .and_then(draft_sync_glyph)
             .map(|glyph| (glyph, muted)),
+        email
+            .approved_draft()
+            .map(|_| (glyphs::APPROVED.get(), Style::default().fg(theme.success))),
     ]
     .into_iter()
     .flatten()
@@ -433,7 +439,7 @@ fn row_spec(
         count,
         subject,
         subject_style: Style::default().fg(over(subject_fg)),
-        glyphs: state_glyphs(email),
+        glyphs: state_glyphs(email, app.is_sending(email)),
         date: relative_date(email.list_date_sort(), now, zone)
             .unwrap_or_else(|| email.list_date_display().to_string()),
         unread,
@@ -1675,7 +1681,7 @@ mod row_tests {
         e.flagged = true;
         e.note = Some(mp_protocol::note::NoteState::Open);
         e.draft_sync = Some(mp_protocol::state::DraftSyncState::Pending);
-        let glyphs: Vec<String> = state_glyphs(&e)
+        let glyphs: Vec<String> = state_glyphs(&e, false)
             .iter()
             .map(|s| s.content.to_string())
             .collect();
@@ -1691,7 +1697,7 @@ mod row_tests {
                 glyphs::SYNC_PENDING.rich,
             ]
         );
-        assert!(state_glyphs(&entry(false, false)).is_empty());
+        assert!(state_glyphs(&entry(false, false), false).is_empty());
         let read = {
             let mut r = entry(false, false);
             r.read = true;
@@ -1709,7 +1715,7 @@ mod row_tests {
     fn a_mirrored_draft_shows_its_server_state() {
         use mp_protocol::state::DraftSyncState;
         let glyphs_of = |e: &EmailEntry| -> Vec<String> {
-            state_glyphs(e)
+            state_glyphs(e, false)
                 .iter()
                 .map(|s| s.content.to_string())
                 .collect()
@@ -1739,15 +1745,28 @@ mod row_tests {
         e.draft_id = Some("d1".into());
         e.status = "approved".into();
         e.draft_sync = Some(mp_protocol::state::DraftSyncState::Synced);
-        let glyphs = state_glyphs(&e);
+        let glyphs = state_glyphs(&e, false);
         let symbols: Vec<&str> = glyphs.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(symbols, [glyphs::SYNC_DONE.rich, glyphs::APPROVED.rich]);
         assert_eq!(glyphs[1].style.fg, Some(theme::active().success));
+        let symbols: Vec<String> = state_glyphs(&e, true)
+            .iter()
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(
+            symbols,
+            [
+                glyphs::SENDING.rich,
+                glyphs::SYNC_DONE.rich,
+                glyphs::APPROVED.rich
+            ],
+            "sending stands before the server state, as the desktop badge does"
+        );
         e.status = "draft".into();
-        assert_eq!(state_glyphs(&e).len(), 1, "a draft not approved");
+        assert_eq!(state_glyphs(&e, false).len(), 1, "a draft not approved");
         let mut received = entry(false, false);
         received.status = "approved".into();
-        assert!(state_glyphs(&received).is_empty(), "received mail");
+        assert!(state_glyphs(&received, false).is_empty(), "received mail");
     }
 
     /// A parse-skipped draft (#0080) shows the warning glyph alone and its
@@ -1760,7 +1779,7 @@ mod row_tests {
             path: "/d/broken.md".to_string(),
             error: "boom".into(),
         });
-        let glyphs = state_glyphs(&e);
+        let glyphs = state_glyphs(&e, false);
         assert_eq!(glyphs.len(), 1);
         assert_eq!(glyphs[0].content, glyphs::PARSE_SKIP.rich);
         let row = spec(&e, Place::Alone);
@@ -1840,7 +1859,7 @@ mod row_tests {
     #[test]
     fn an_invitation_without_an_attachment_shows_no_paperclip() {
         let e = entry(true, false);
-        let glyphs: Vec<String> = state_glyphs(&e)
+        let glyphs: Vec<String> = state_glyphs(&e, false)
             .iter()
             .map(|s| s.content.to_string())
             .collect();

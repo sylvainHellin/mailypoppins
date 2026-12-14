@@ -323,6 +323,14 @@ impl EmailEntry {
         }
     }
 
+    /// The `id:` of this row when it is a draft approved for sending
+    /// (PERSO-442).
+    pub fn approved_draft(&self) -> Option<&str> {
+        self.draft_id
+            .as_deref()
+            .filter(|_| self.status == mp_core::types::EmailStatus::Approved.to_string())
+    }
+
     /// The conversation this row heads, when it is a conversation header.
     pub fn header(&self) -> Option<&ConvHeader> {
         match &self.conv {

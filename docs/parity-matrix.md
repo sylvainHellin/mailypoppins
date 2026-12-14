@@ -679,8 +679,9 @@ On top of that, and not repeated per entry: every daemon-served capability gains
 - Classification: GUI parity
 - Source anchor: `mp draft list [--status]`, `src/main.rs`
 - Daemon surface: `draft.list`
+- TUI location: the Drafts mailbox lists every draft, an approved one with the approved glyph after its server state and one being sent with the sending glyph before it, from this window's `x` or `cX` until the send settles and while any window's undo hold names it (PERSO-442, `clients/tui/src/ui/list.rs`)
 - GUI location: clients/desktop: the Drafts mailbox lists every draft with its status pill (`draft`, `approved`), a pencil badge while the editor has it, a "sending" badge while a send runs, and a file that does not parse as an `invalid` row named by its stem (M3, #0131; shell.md, "Draft rows")
-- Validation: `tests/draft_integration.rs`, `tests/daemon_draft_slice.rs`; `clients/desktop/src/app/events.test.tsx` (`a draft.invalid from the editor turns the row invalid and keeps it selected`), `clients/desktop/src/components/compose/compose.test.tsx` (`ends when the draft is removed, and shows the editing mark on its row until then`), `clients/desktop/src-tauri/src/fixture.rs` (`the_seeded_drafts_are_files_with_frontmatter_in_a_per_run_dir`)
+- Validation: `tests/draft_integration.rs`, `tests/daemon_draft_slice.rs`; `clients/desktop/src/app/events.test.tsx` (`a draft.invalid from the editor turns the row invalid and keeps it selected`), `clients/desktop/src/components/compose/compose.test.tsx` (`ends when the draft is removed, and shows the editing mark on its row until then`), `clients/desktop/src-tauri/src/fixture.rs` (`the_seeded_drafts_are_files_with_frontmatter_in_a_per_run_dir`); `clients/tui/src/sending_tests.rs`, `clients/tui/src/ui/list.rs` (`an_approved_draft_shows_the_approved_glyph_last`)
 - Status: routed (P4-U6); GUI shipped (M3, #0131) for the listing with each draft's status; there is no status filter
 
 ### DFT-03 Validate draft frontmatter

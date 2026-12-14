@@ -2491,9 +2491,21 @@ impl App {
         }
     }
 
-    /// Whether this row is a draft being sent (PERSO-442).
-    pub fn is_sending(&self, _email: &EmailEntry) -> bool {
-        false
+    /// Whether this row is a draft being sent (PERSO-442): a send this window
+    /// started carries it and has not settled, or a hold of any window names
+    /// it while it counts down. A hold names only the first draft of a
+    /// `send.approved` batch, which is why this window's own sends are not
+    /// read off the holds.
+    pub fn is_sending(&self, email: &EmailEntry) -> bool {
+        let Some(id) = email.draft_id.as_deref() else {
+            return false;
+        };
+        let account = self.account_config.name.as_str();
+        self.events.sends_draft(account, id)
+            || self
+                .holds
+                .iter()
+                .any(|hold| hold.account == account && hold.draft_id == id)
     }
 
     /// Drop every selection key the freshly loaded list no longer holds.

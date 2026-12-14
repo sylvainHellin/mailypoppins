@@ -595,7 +595,10 @@ fn a_send_that_reached_no_server_lands_as_not_sent_yet() {
     crate::tui::bg::handle_bg_result(
         &mut app,
         settled(
-            &Awaited::Send { account_index: 0 },
+            &Awaited::Send {
+                account_index: 0,
+                drafts: Default::default(),
+            },
             &json!({"operation_id": "send-1", "state": "succeeded", "result": outcome}),
         ),
     );

@@ -158,6 +158,18 @@ impl EventState {
     }
 }
 
+/// The drafts a send this client started is sending, named as the Drafts list
+/// names its rows: the account whose list shows them and their `id:`s.
+///
+/// The list's account and not the sending one: a draft whose `from:` names
+/// another account leaves through that account but stays a row of the list
+/// it was sent from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SentDrafts {
+    pub account: String,
+    pub ids: Vec<String>,
+}
+
 /// One operation this client is waiting for, and what its result means.
 ///
 /// Kept per id rather than one slot, because a startup auto-fetch runs one per
@@ -185,11 +197,15 @@ pub enum Awaited {
     Send {
         /// The account the message went out from.
         account_index: usize,
+        /// The draft it sends, which its row marks as sending until then.
+        drafts: SentDrafts,
     },
     /// `send.approved`.
     SendApproved {
         /// The account whose drafts went.
         account_index: usize,
+        /// The approved drafts the list showed when it started.
+        drafts: SentDrafts,
     },
     /// `event.respond`, the respond overlay's answer (PERSO-200).
     Rsvp {
@@ -319,6 +335,17 @@ impl EventState {
     /// Remember an operation this client started.
     pub(super) fn started(&mut self, id: String, awaited: Awaited) {
         self.started.insert(id, awaited);
+    }
+
+    /// Whether a send this client started and has not seen settle carries
+    /// the draft `id` of the Drafts list of `account` (PERSO-442).
+    pub(crate) fn sends_draft(&self, account: &str, id: &str) -> bool {
+        self.started.values().any(|awaited| match awaited {
+            Awaited::Send { drafts, .. } | Awaited::SendApproved { drafts, .. } => {
+                drafts.account == account && drafts.ids.iter().any(|sent| sent == id)
+            }
+            _ => false,
+        })
     }
 
     /// Whether this client still awaits the operation `id`.

@@ -448,7 +448,10 @@ fn app_awaiting() -> App {
     let mut app = App::from_bootstrap(config(), &snapshot(1, 5));
     app.events.started(
         AWAITED.to_string(),
-        crate::events::Awaited::SendApproved { account_index: 0 },
+        crate::events::Awaited::SendApproved {
+            account_index: 0,
+            drafts: Default::default(),
+        },
     );
     app.bg_count += 1;
     app

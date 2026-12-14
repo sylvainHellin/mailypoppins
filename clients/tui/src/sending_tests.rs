@@ -181,7 +181,10 @@ fn another_windows_hold_marks_its_draft_while_it_counts_down() {
         KIND_SEND_HOLD_FIRED,
         serde_json::to_value(&here).unwrap(),
     ));
-    assert!(sending(&app).is_empty(), "the other window owns the send now");
+    assert!(
+        sending(&app).is_empty(),
+        "the other window owns the send now"
+    );
 }
 
 /// The row draws the sending glyph in `info` beside the approved one, and
@@ -203,12 +206,28 @@ fn the_row_of_a_draft_being_sent_draws_the_sending_glyph() {
             .position(|l| l.contains(needle))
             .unwrap_or_else(|| panic!("no row with {needle:?}:\n{rows}"))
     };
-    let sent = line_of("Re: Statu");
+    let sent = line_of("Re: S");
     let other = line_of("Angebot");
-    assert!(lines[sent].contains(glyphs::SENDING.rich), "{}", lines[sent]);
-    assert!(lines[sent].contains(glyphs::APPROVED.rich), "{}", lines[sent]);
-    assert!(!lines[other].contains(glyphs::SENDING.rich), "{}", lines[other]);
-    assert!(!lines[other].contains(glyphs::APPROVED.rich), "{}", lines[other]);
+    assert!(
+        lines[sent].contains(glyphs::SENDING.rich),
+        "{}",
+        lines[sent]
+    );
+    assert!(
+        lines[sent].contains(glyphs::APPROVED.rich),
+        "{}",
+        lines[sent]
+    );
+    assert!(
+        !lines[other].contains(glyphs::SENDING.rich),
+        "{}",
+        lines[other]
+    );
+    assert!(
+        !lines[other].contains(glyphs::APPROVED.rich),
+        "{}",
+        lines[other]
+    );
 
     let y = sent as u16;
     let x = (0..buffer.area().width)
