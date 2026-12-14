@@ -287,6 +287,9 @@ fn day_name(at: DateTime<Tz>, today: NaiveDate, today_name: &str, other_year: &s
 /// The flag takes the `flag` slot, sending `info`, approved `success`, the
 /// others `text_muted`; a parse-skipped draft (#0080) shows the warning
 /// glyph alone, in `error`.
+///
+/// An expanded conversation leaves the attachment to the member that holds
+/// the file, which draws it on its own row.
 fn state_glyphs(email: &EmailEntry, sending: bool) -> Vec<Span<'static>> {
     let theme = theme::active();
     if email.skip.is_some() {
@@ -303,8 +306,7 @@ fn state_glyphs(email: &EmailEntry, sending: bool) -> Vec<Span<'static>> {
         email.forwarded.then_some((glyphs::FORWARDED.get(), muted)),
         email.note.map(|state| (note_glyph(state).0, muted)),
         email.flagged.then_some((glyphs::FLAG.get(), flag)),
-        email
-            .has_attachments
+        (email.has_attachments && !email.header().is_some_and(|h| h.expanded && h.expandable()))
             .then_some((glyphs::ATTACHMENT.get(), muted)),
         email
             .header()
@@ -1521,7 +1523,7 @@ mod row_tests {
     #[test]
     fn an_expanded_conversation_leaves_the_clip_to_its_members() {
         let has_clip = |e: &EmailEntry| {
-            state_glyphs(e)
+            state_glyphs(e, false)
                 .iter()
                 .any(|s| s.content == glyphs::ATTACHMENT.rich)
         };

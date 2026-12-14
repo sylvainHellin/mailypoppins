@@ -1159,6 +1159,7 @@ fn the_thread_with_drafts_carries_a_draft_member() {
         "date_display",
         "flags",
         "from",
+        "has_attachments",
         "id",
         "mailbox",
         "message_id",
@@ -1178,6 +1179,11 @@ fn the_thread_with_drafts_carries_a_draft_member() {
     assert_eq!(draft["id"], json!(0));
     assert_eq!(draft["mailbox"], json!("drafts"));
     assert_eq!(draft["message_id"], json!(""));
+    assert_eq!(
+        draft["has_attachments"],
+        json!(false),
+        "a draft member is listed with no attachment"
+    );
     assert_eq!(
         draft["own"],
         json!(true),

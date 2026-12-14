@@ -49,6 +49,7 @@ export function participantNames(row: Conversation): string {
  * Expanded, it heads a block (PERSO-179): it takes the full muted tint, its
  * members a lighter one, and an ocean rail runs down the left edge of the
  * header and every member, so the rows of the conversation read as one group.
+ * Its paperclip then moves to the members that hold the files.
  */
 export const ConversationRow = memo(function ConversationRow({
   row,
@@ -85,7 +86,7 @@ export const ConversationRow = memo(function ConversationRow({
     row.note ? NOTE_LABEL[row.note].toLowerCase() : null,
     row.has_draft ? "has a draft" : null,
     latest.flags.answered ? "answered" : null,
-    row.has_attachments ? "has attachments" : null,
+    row.has_attachments && !open ? "has attachments" : null,
     latest.is_invite ? "invitation" : null,
   ].filter(Boolean);
   const onClick = (e: MouseEvent) => {
@@ -157,7 +158,7 @@ export const ConversationRow = memo(function ConversationRow({
           {row.has_draft ? <Pencil aria-hidden="true" data-slot="conversation-draft" className="size-3.5" /> : null}
           {latest.is_invite ? <CalendarDays aria-hidden="true" className="size-3.5" /> : null}
           {latest.flags.answered ? <CornerUpLeft aria-hidden="true" className="size-3.5" /> : null}
-          {row.has_attachments ? <Paperclip aria-hidden="true" className="size-3.5" /> : null}
+          {row.has_attachments && !open ? <Paperclip aria-hidden="true" className="size-3.5" /> : null}
           <NoteGlyph state={row.note} />
           <FlagToggle flagged={row.flagged} target={row} onToggle={onToggleFlag} />
         </span>

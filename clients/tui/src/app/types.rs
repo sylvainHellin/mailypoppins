@@ -463,7 +463,7 @@ pub fn entry_from_member(member: &ThreadMessage, thread_id: &str, subject: &str)
         status: status_for_mailbox(&member.mailbox),
         date_display,
         date_sort,
-        has_attachments: false,
+        has_attachments: member.has_attachments,
         // A draft is not unread mail, as in the Drafts list.
         read: draft.is_some() || member.flags.seen,
         answered: member.flags.answered,

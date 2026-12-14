@@ -14,6 +14,7 @@
           "seen": true
         },
         "from": "Ivana <ivana@example.com>",
+        "has_attachments": false,
         "id": 3141,
         "mailbox": "inbox",
         "message_id": "<Bericht@example.com>",
@@ -30,6 +31,7 @@
           "seen": true
         },
         "from": "alice@example.com",
+        "has_attachments": true,
         "id": 3142,
         "mailbox": "sent",
         "message_id": "<Re-Bericht@example.com>",
@@ -47,6 +49,7 @@
           "seen": false
         },
         "from": "alice@example.com",
+        "has_attachments": false,
         "id": 0,
         "mailbox": "drafts",
         "message_id": "",

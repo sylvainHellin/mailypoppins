@@ -543,6 +543,7 @@ A store an older build wrote fills its substring index in the background after t
     "own": false,
     "date_display": "Thu, 2 Jul 2026 13:57:30 +0200",
     "flags": {"seen": true, "answered": true, "forwarded": false, "flagged": false},
+    "has_attachments": false,
     "current": false,
     "selector": "mp://work/inbox/Bericht@example.com"
   }]
@@ -565,6 +566,7 @@ A client that wants the whole message asks `message.get` with the row's `id`, wh
 The address makes a note to self listed in the Inbox `own` as much as its Sent copy, and the mailbox makes a Sent copy `own` when it went out from an alias or a former `default_from`, which the configuration does not name; the daemon decides it because it is the side that holds the configuration.
 `subject` is the addressed message's `Subject:` verbatim, `""` when it carried none, and the client renders its own `(no subject)` placeholder.
 `note` is the state of the note on a member, a message by its `Message-ID` and a draft member by its id, absent when it has none (PERSO-315).
+`has_attachments` is the member's own attachment mark, the one a listing row carries for the same copy, so an expanded conversation draws the clip on the message that holds the file; it is `false` for a draft member and from a daemon older than the field.
 
 **A message with no relatives answers with itself alone.** A one-row conversation is the truthful answer to "what else is in this thread", and the client is what turns it into a sentence: the TUI says "No related emails for this message in the store" and opens no overlay for it.
 An empty `messages` array would be a different claim, that the store holds not even the message that was addressed, which is `-32602` instead.
@@ -578,7 +580,7 @@ Two optional parameters make the answer the expansion of a conversation row ([Th
 - `prefer_mailbox: str` changes which copy of a `Message-ID` the dedup keeps: the copy in this mailbox when there is one, and otherwise the first row as above. It resolves as `message.list`'s `mailbox` does, so an unknown mailbox and Drafts are `-32602`. An expanded inbox conversation then names the inbox copy, the row an action on the collapsed row would have touched.
 - `include_drafts: bool`, `false` by default, adds the drafts that answer or forward a member of the conversation, by `Message-ID`, as members among the messages ordered by their file's `mtime` against the messages' `date_sort`. A draft with `status: sent` is left out, since the Sent copy stands for it.
 
-A draft member is a `ThreadMessage` with `draft_id` set to its draft id, `id: 0`, `mailbox: "drafts"`, an empty `message_id`, the account's `default_from` as `from`, `own: true`, the frontmatter `date` (or `""`) as `date_display`, no flag set and `current: false`.
+A draft member is a `ThreadMessage` with `draft_id` set to its draft id, `id: 0`, `mailbox: "drafts"`, an empty `message_id`, the account's `default_from` as `from`, `own: true`, the frontmatter `date` (or `""`) as `date_display`, no flag set, `has_attachments: false` and `current: false`.
 A message member carries no `draft_id` key, which is what keeps an answer without drafts unchanged.
 The drafts are read from the `drafts` table of the account's store, the index `has_draft` reads too, rather than from a scan of the drafts directory.
 The rows of the account's `drafts` mailbox, the server copy of a draft once #0143 syncs it, are left out of every conversation, so a draft is never listed twice.
@@ -2482,3 +2484,6 @@ An answer from an older daemon decodes as `false`, the strict policy, and no fie
 
 The CLI performance pass added two parameters to `mailbox.list`, additively: `messages` (`{limit}`) asks for the listings of the account's mailboxes in the same answer, under a new member `listings`, and `mailbox`, read only beside it, narrows them to one mailbox ([`mailbox.list`](#read-only-methods) above).
 A request without `messages` is answered as before; an older daemon ignores both and answers the hierarchy, which `mp mail list` completes with a `message.list` per mailbox as it always did; no field was renamed or dropped, and no method was added.
+
+The conversation-attachment fix added `has_attachments` to a `message.thread` member (`mp_protocol::listing::ThreadMessage`), one member, additively: the member's own attachment mark, so a client draws the clip on the message that holds the file rather than on the expanded conversation's header.
+A member from an older daemon decodes as `false`, and no field was renamed or dropped; the binding `ThreadMessage.ts` moved with it.

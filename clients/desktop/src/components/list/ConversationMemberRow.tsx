@@ -1,5 +1,5 @@
 import { memo, type MouseEvent } from "react";
-import { CornerUpLeft, Pencil, Star } from "lucide-react";
+import { CornerUpLeft, Paperclip, Pencil, Star } from "lucide-react";
 import type { ThreadMessage } from "@/protocol/types";
 import { shortDate } from "@/components/list/format";
 import { readableSender, senderAddress, senderName } from "@/lib/mailbox";
@@ -33,8 +33,8 @@ export type ConversationMemberRowProps = {
 /**
  * One member under an expanded conversation row (ticket 0142), indented: the
  * mailbox it lives in where a message row has its sender, then the sender,
- * the markers and the date. Every action on it applies to it alone, in its
- * own mailbox. Pure.
+ * the markers (its own paperclip among them) and the date. Every action on it
+ * applies to it alone, in its own mailbox. Pure.
  *
  * A member the daemon calls `own` (PERSO-179), from the account's own address
  * whatever mailbox it is in or held in Sent, reads apart from the others: its
@@ -78,6 +78,7 @@ export const ConversationMemberRow = memo(function ConversationMemberRow({
     member.flags.flagged ? "flagged" : null,
     member.note ? NOTE_LABEL[member.note].toLowerCase() : null,
     member.flags.answered ? "answered" : null,
+    member.has_attachments ? "has attachments" : null,
     member.current ? "the listed message" : null,
   ].filter(Boolean);
   const onClick = (e: MouseEvent) => {
@@ -127,6 +128,7 @@ export const ConversationMemberRow = memo(function ConversationMemberRow({
           {pending ? <PendingMark /> : null}
           {draft !== null ? <Pencil aria-hidden="true" className="size-3.5" /> : null}
           {member.flags.answered ? <CornerUpLeft aria-hidden="true" className="size-3.5" /> : null}
+          {member.has_attachments ? <Paperclip aria-hidden="true" className="size-3.5" /> : null}
           <NoteGlyph state={member.note} />
           {member.flags.flagged ? <Star aria-hidden="true" className="size-3.5 fill-current text-warning" /> : null}
         </span>

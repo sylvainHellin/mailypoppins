@@ -62,6 +62,14 @@ date_display: string,
  */
 flags: MessageFlags,
 /**
+ * Whether this member carries an attachment, the `has_attachments` a
+ * listing row carries for the same copy, so a client draws the clip on
+ * the message that holds the file rather than on the whole
+ * conversation. `false` for a draft member and from a daemon older than
+ * the field.
+ */
+has_attachments: boolean,
+/**
  * Whether this is the message the conversation was opened from.
  *
  * Decided daemon-side on the `Message-ID`, not on the row id: the store

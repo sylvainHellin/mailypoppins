@@ -280,7 +280,7 @@ describe("conversation.patch in the reducer", () => {
   it("keeps the mark of a member of an expanded conversation it did not remove", () => {
     let s = shown(storeOf(conv("a", 1), conv("b", 2, { count: 2 }), conv("c", 3)), true);
     s = run(s, { type: "conversation_expand", thread_id: "b" });
-    const member = (id: number) => ({ id, mailbox: "inbox", message_id: `<m${id}@x>`, from: "Ann <ann@x>", own: false, date_display: "x", flags: { seen: true, answered: false, forwarded: false, flagged: false }, current: id === 2, selector: `mp://work/inbox/m${id}@x` });
+    const member = (id: number) => ({ id, mailbox: "inbox", message_id: `<m${id}@x>`, from: "Ann <ann@x>", own: false, date_display: "x", flags: { seen: true, answered: false, forwarded: false, flagged: false }, has_attachments: false, current: id === 2, selector: `mp://work/inbox/m${id}@x` });
     s = run(s, { type: "thread_loaded", key: "work/inbox", thread_id: "b", gen: s.expanded.b.gen, thread: { account: "work", thread_id: "b", subject: "S2", messages: [member(1002), member(2)] } });
     const kept = [targetKey({ account: "work", row_id: 1002 }), threadKey("work", "c")];
     s = run(s, { type: "mark_set", keys: [...kept, threadKey("work", "a")], on: true });

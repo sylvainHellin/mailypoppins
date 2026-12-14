@@ -1672,7 +1672,7 @@ pub fn thread(params: &Value, accounts: &[AccountConfig]) -> Result<Value, RpcEr
                     forwarded: flags.forwarded,
                     flagged: flags.flagged,
                 },
-                has_attachments: false,
+                has_attachments: member.has_attachments,
                 current: member.message_id == row.message_id,
                 draft_id: None,
                 selector: Selector::for_listed(&name, member, &twins).to_string(),
