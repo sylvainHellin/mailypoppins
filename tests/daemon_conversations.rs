@@ -318,7 +318,7 @@ fn seed(root: &Path) -> HashMap<&'static str, i64> {
             &format!("{day} Feb 2023 09:{:02}:00 +0000", t % 60),
             t % 2 == 0,
         );
-        ingest(
+        let reply_row = ingest(
             &store,
             &blobs,
             "inbox",
@@ -326,6 +326,9 @@ fn seed(root: &Path) -> HashMap<&'static str, i64> {
             &reply,
             Some(&root),
         );
+        if t == 0 {
+            ids.insert("bulk_reply", reply_row);
+        }
         let sent = message(
             &format!("<bulk-{t}-sent@example.com>"),
             me,
@@ -541,7 +544,7 @@ async fn folded(conn: &mut Connection, mailbox: &str) -> Vec<ConversationRow> {
                 // Not derivable from a thread row; checked as an order below.
                 date_sort: String::new(),
                 flagged: rows.iter().any(|row| row.flags.flagged),
-                has_attachments: false,
+                has_attachments: messages.iter().any(|member| member.has_attachments),
                 has_draft: thread.messages.iter().any(|m| m.draft_id.is_some()),
                 latest: rows[0].clone(),
                 mailboxes,
@@ -601,6 +604,10 @@ async fn streamed_conversations_equal_the_fold_of_the_listing_and_the_thread() {
             assert_eq!(got.count, want.count, "{label}: count");
             assert_eq!(got.unread, want.unread, "{label}: unread");
             assert_eq!(got.flagged, want.flagged, "{label}: flagged");
+            assert_eq!(
+                got.has_attachments, want.has_attachments,
+                "{label}: has_attachments"
+            );
             assert_eq!(got.has_draft, want.has_draft, "{label}: has_draft");
             assert_eq!(got.latest, want.latest, "{label}: latest");
             assert_eq!(got.member_ids, want.member_ids, "{label}: member_ids");
@@ -774,6 +781,30 @@ async fn a_note_to_self_in_the_inbox_is_the_users_own() {
 
     let lone = expanded(&mut conn, slice.id("lone"), "inbox").await;
     assert!(!lone.messages[0].own, "{:?}", lone.messages[0]);
+}
+
+/// Each member carries its own attachment mark, so a client draws the clip on
+/// the message that holds the file rather than on the whole conversation.
+#[tokio::test]
+async fn each_member_carries_its_own_attachment_mark() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    // The first bulk conversation: the root holds a file, its inbox reply
+    // and the sent answer none.
+    let thread = expanded(&mut conn, slice.id("bulk_reply"), "inbox").await;
+    let marks: Vec<(&str, bool)> = thread
+        .messages
+        .iter()
+        .map(|member| (member.message_id.as_str(), member.has_attachments))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("<bulk-0@example.com>", true),
+            ("<bulk-0-reply@example.com>", false),
+            ("<bulk-0-sent@example.com>", false),
+        ]
+    );
 }
 
 /// PERSO-179: a Sent copy is the user's own whatever address it went out

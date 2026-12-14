@@ -850,6 +850,13 @@ pub struct ThreadMessage {
     /// The four flag axes, which draw the same markers a list row draws.
     #[serde(default)]
     pub flags: MessageFlags,
+    /// Whether this member carries an attachment, the `has_attachments` a
+    /// listing row carries for the same copy, so a client draws the clip on
+    /// the message that holds the file rather than on the whole
+    /// conversation. `false` for a draft member and from a daemon older than
+    /// the field.
+    #[serde(default)]
+    pub has_attachments: bool,
     /// Whether this is the message the conversation was opened from.
     ///
     /// Decided daemon-side on the `Message-ID`, not on the row id: the store
@@ -2433,6 +2440,7 @@ mod tests {
                     forwarded: false,
                     flagged: true,
                 },
+                has_attachments: true,
                 current: false,
                 draft_id: None,
                 selector: "mp://work/Team%2FReports/root@example.com".to_string(),
