@@ -170,15 +170,14 @@ enum Commands {
 A note is a short instruction on a received email or a draft, or on nothing
 for a new email. The daemon keeps every note, and its batch prompt tells an
 agent to read each mail with mp, carry the note out, and close it with
-`mp notes done`; the agent never sends or approves anything. A preset is a
-letter from `mp notes presets` ([notes] presets in config.toml), and a note
-has a preset, a text, or both. Setting a note on a mail that has one replaces
-it and opens it again. A note whose mail is gone stays, marked orphaned, until
-it is cleared.
+`mp notes done`; the agent never sends or approves anything. A note is free
+text, the instruction the agent reads. Setting a note on a mail that has one
+replaces it and opens it again. A note whose mail is gone stays, marked
+orphaned, until it is cleared.
 
 Examples:
-  mp notes add mp://tum/inbox/abc@tum.de --preset r --text \"Yes, Thursday works\"
-  mp notes add inbox/abc@tum.de inbox/def@tum.de --preset s
+  mp notes add mp://tum/inbox/abc@tum.de --text \"Reply: yes, Thursday works\"
+  mp notes add inbox/abc@tum.de inbox/def@tum.de --text \"Summarize\"
   mp -A tum notes new --text \"Ask Ada whether the review moves to Friday\"
   mp notes export --handoff > /tmp/notes.md
   mp notes send
@@ -1940,38 +1939,29 @@ enum NotesAction {
         /// The emails or drafts, as `mp mail show` and `mp draft path` take them
         #[arg(required = true, value_name = "SELECTOR")]
         selectors: Vec<String>,
-        /// The letter of a preset (`mp notes presets`)
-        #[arg(long, short = 'p')]
-        preset: Option<String>,
-        /// The instruction, or what the preset works from
+        /// The instruction the agent reads
         #[arg(long, short = 't')]
-        text: Option<String>,
+        text: String,
         /// Print the daemon's answer as JSON
         #[arg(long)]
         json: bool,
     },
     /// Set a note asking for a new email from the account
     New {
-        /// The letter of a preset (`mp notes presets`)
-        #[arg(long, short = 'p')]
-        preset: Option<String>,
         /// What the email is to say
         #[arg(long, short = 't')]
-        text: Option<String>,
+        text: String,
         /// Print the daemon's answer as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Change the preset or the text of a note by its id, keeping the one left out, and open it again
+    /// Change the text of a note by its id, and open it again
     Edit {
         /// The note's id
         id: String,
-        /// The letter of a preset (`mp notes presets`)
-        #[arg(long, short = 'p')]
-        preset: Option<String>,
         /// The new text
         #[arg(long, short = 't')]
-        text: Option<String>,
+        text: String,
         /// Print the daemon's answer as JSON
         #[arg(long)]
         json: bool,
@@ -2036,12 +2026,6 @@ enum NotesAction {
         /// Remove every done note
         #[arg(long)]
         done: bool,
-    },
-    /// List the presets a note takes, in prompt order
-    Presets {
-        /// Print the daemon's answer as JSON {presets}
-        #[arg(long)]
-        json: bool,
     },
 }
 
@@ -6734,55 +6718,24 @@ async fn routed_notes(account: &str, action: NotesAction) -> Result<()> {
         }
         params
     };
-    let instruction = |preset: Option<String>, text: Option<String>| {
-        let mut params = serde_json::json!({});
-        if let Some(preset) = preset {
-            params["preset"] = serde_json::json!(preset);
-        }
-        if let Some(text) = text {
-            params["text"] = serde_json::json!(text);
-        }
-        params
-    };
-    let merge = |mut into: serde_json::Value, from: serde_json::Value| {
-        if let (Some(into), serde_json::Value::Object(from)) = (into.as_object_mut(), from) {
-            into.extend(from);
-        }
-        into
-    };
     let (method, params, json) = match &action {
         NotesAction::Add {
             selectors,
-            preset,
             text,
             json,
         } => (
             wire::METHOD_NOTE_SET_MANY,
-            merge(
-                with_account(serde_json::json!({"selectors": selectors})),
-                instruction(preset.clone(), text.clone()),
-            ),
+            with_account(serde_json::json!({"selectors": selectors, "text": text})),
             *json,
         ),
-        NotesAction::New { preset, text, json } => (
+        NotesAction::New { text, json } => (
             wire::METHOD_NOTE_SET,
-            merge(
-                with_account(serde_json::json!({})),
-                instruction(preset.clone(), text.clone()),
-            ),
+            with_account(serde_json::json!({"text": text})),
             *json,
         ),
-        NotesAction::Edit {
-            id,
-            preset,
-            text,
-            json,
-        } => (
+        NotesAction::Edit { id, text, json } => (
             wire::METHOD_NOTE_SET,
-            merge(
-                serde_json::json!({"id": id}),
-                instruction(preset.clone(), text.clone()),
-            ),
+            serde_json::json!({"id": id, "text": text}),
             *json,
         ),
         NotesAction::List { state, json } => (
@@ -6834,7 +6787,6 @@ async fn routed_notes(account: &str, action: NotesAction) -> Result<()> {
             },
             false,
         ),
-        NotesAction::Presets { json } => (wire::METHOD_NOTE_PRESETS, serde_json::json!({}), *json),
         NotesAction::Send { .. } => unreachable!("`mp notes send` runs routed_notes_send"),
     };
 
@@ -6883,17 +6835,6 @@ async fn routed_notes(account: &str, action: NotesAction) -> Result<()> {
                 0 => println!("No note to clear"),
                 1 => println!("{} Cleared 1 note", "\u{2713}".green()),
                 n => println!("{} Cleared {n} notes", "\u{2713}".green()),
-            }
-        }
-        NotesAction::Presets { .. } => {
-            let presets: wire::NotePresets =
-                serde_json::from_value(answer).map_err(|e| read(&e.to_string()))?;
-            for preset in &presets.presets {
-                let text = if preset.needs_text { " (+ text)" } else { "" };
-                println!(
-                    "{}  {}{text}: {}",
-                    preset.key, preset.label, preset.instruction
-                );
             }
         }
         NotesAction::Send { .. } => unreachable!("`mp notes send` runs routed_notes_send"),
@@ -7050,7 +6991,7 @@ fn note_line(note: &mp_protocol::note::Note) -> String {
 }
 
 /// What `mp notes list` prints: a line per note, then indented, the mail's
-/// subject, the note's preset and text, and its result.
+/// subject, the note's text, and its result.
 fn render_notes(notes: &[mp_protocol::note::Note]) -> String {
     if notes.is_empty() {
         return "No notes\n".to_string();
@@ -7067,14 +7008,9 @@ fn render_notes(notes: &[mp_protocol::note::Note]) -> String {
             };
             out.push_str(&format!("    {}, {who}\n", note.subject));
         }
-        let preset = note
-            .preset
-            .as_deref()
-            .map(|key| format!("[{key}] "))
-            .unwrap_or_default();
-        if !preset.is_empty() || !note.text.is_empty() {
+        if !note.text.is_empty() {
             let text = note.text.replace('\n', "\n    ");
-            out.push_str(&format!("    {preset}{text}\n"));
+            out.push_str(&format!("    {text}\n"));
         }
         if let Some(result) = &note.result {
             out.push_str(&format!("    = {}\n", result.replace('\n', "\n      ")));

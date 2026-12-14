@@ -47,7 +47,7 @@
       { "key": "*", "action": "Toggle flag/star" },
       { "key": "M", "action": "Move to mailbox (fuzzy picker)" },
       { "key": "y", "action": "Copy selector (mp://)" },
-      { "key": "n", "action": "Note for the agent (a preset, or Space for free text)" },
+      { "key": "n", "action": "Note for the agent (a line of free text)" },
       { "key": "B", "action": "Block the sender (address or @domain), its mail to Junk" },
       { "key": "Esc", "action": "Clear selection / return to list" },
       { "key": "gj / gk", "action": "Next / previous message" },
@@ -131,7 +131,7 @@
       { "key": "D", "action": "Clear every done note" },
       { "key": "y", "action": "Copy the batch prompt of the open notes" },
       { "key": "x", "action": "Send the open notes to the agent ([agent] open_in)" },
-      { "key": "Ctrl+S", "action": "In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)" },
+      { "key": "Ctrl+S", "action": "In the note prompt: save, then send the open notes to the agent" },
       { "key": "Esc / q", "action": "Close the list" }
     ]
   },

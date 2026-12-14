@@ -8,12 +8,11 @@
     "id": "c41f09ab",
     "message_id": "thesis-42@tum.de",
     "orphaned": false,
-    "preset": "s",
     "result": "Stefan asks to present on 3 December at 14:00; he needs the slides by 1 December.",
     "selector": "mp://tum/inbox/thesis-42@tum.de",
     "state": "done",
     "subject": "Master Thesis Presentation",
-    "text": "",
+    "text": "Summarize in three lines: who, what is asked, by when.",
     "to": "sylvain@tum.de",
     "updated": "2026-11-16T10:05:00Z"
   }

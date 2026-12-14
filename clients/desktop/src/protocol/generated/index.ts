@@ -126,8 +126,6 @@ export type { NoteGetParams } from "./NoteGetParams";
 export type { NoteListParams } from "./NoteListParams";
 export type { NoteListing } from "./NoteListing";
 export type { NoteLookup } from "./NoteLookup";
-export type { NotePreset } from "./NotePreset";
-export type { NotePresets } from "./NotePresets";
 export type { NoteSetManyParams } from "./NoteSetManyParams";
 export type { NoteSetParams } from "./NoteSetParams";
 export type { NoteState } from "./NoteState";

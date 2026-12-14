@@ -401,8 +401,6 @@ pub struct MessagePreview {
     /// the key or one that could not read its notes, which a reader then
     /// asks `note.get` for (D4).
     pub note: Option<Option<mp_protocol::note::Note>>,
-    /// The label of the note's preset, when the live configuration names it.
-    pub note_label: Option<String>,
 }
 
 impl MessagePreview {
@@ -433,7 +431,6 @@ impl MessagePreview {
             note: answer
                 .get("note")
                 .and_then(|note| serde_json::from_value(note.clone()).ok()),
-            note_label: text("note_label"),
         }
     }
 
@@ -1344,17 +1341,15 @@ mod tests {
                 "id": "anoteid1",
                 "account": "work",
                 "message_id": "k@x",
-                "preset": "r",
                 "text": "say yes",
                 "state": "open",
                 "created": "2026-12-11T10:00:00Z",
                 "updated": "2026-12-11T10:00:00Z",
             },
-            "note_label": "Reply",
         }));
         let note = noted.note.flatten().expect("the note");
         assert_eq!(note.id, "anoteid1");
-        assert_eq!(noted.note_label.as_deref(), Some("Reply"));
+        assert_eq!(note.text, "say yes");
     }
 
     #[test]

@@ -7,8 +7,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
 use super::super::app::{
-    extract_display_name, width_tier, App, DateGroup, EmailEntry, Focus, NotePrompt, NoteStage,
-    TextInput, Tier, Tz,
+    extract_display_name, width_tier, App, DateGroup, EmailEntry, Focus, NotePrompt, TextInput,
+    Tier, Tz,
 };
 use super::super::glyphs;
 use super::super::theme;
@@ -586,57 +586,36 @@ pub(super) fn note_glyph(state: mp_protocol::note::NoteState) -> (&'static str, 
 }
 
 /// The note prompt's one line (PERSO-315), over the list or over the notes
-/// list: the presets to choose from (with `choices`; over the list they are
-/// in [`render_note_presets`]'s box instead), or the instruction being typed
-/// with its cursor.
-pub(super) fn note_prompt_line(prompt: &NotePrompt, width: usize, choices: bool) -> Line<'static> {
+/// list: the instruction being typed with its cursor, then, with `hint`, in
+/// the room the line leaves, the prompt's hint (a done note's result, the
+/// keys that end the line); over the list [`render_note_keys`]'s box carries
+/// it instead.
+pub(super) fn note_prompt_line(prompt: &NotePrompt, width: usize, hint: bool) -> Line<'static> {
     let accent = Style::default().fg(theme::active().accent);
     let text = Style::default().fg(theme::active().text);
-    match &prompt.stage {
-        NoteStage::Choose => {
-            let prefix = "note: ";
-            Line::from(vec![
-                Span::styled(prefix, accent),
-                Span::styled(
-                    truncate(
-                        &if choices {
-                            prompt.choices()
-                        } else {
-                            "pick a preset, or Space for text".to_string()
-                        },
-                        width.saturating_sub(prefix.len()),
-                    ),
-                    text,
-                ),
-            ])
-        }
-        NoteStage::Text {
-            text: typed, send, ..
-        } => {
-            let prefix = prompt.text_prefix();
-            let avail = width
-                .saturating_sub(display_width(&prefix))
-                .saturating_sub(1);
-            // The keys that end the line, while the line leaves room for them.
-            let hint = if *send {
-                "  Enter save and send"
-            } else {
-                "  Enter save  Ctrl+S save and send"
-            };
-            let mut spans = vec![
-                Span::styled(prefix, accent),
-                Span::styled(super::util::scrolled_input_value(typed, avail), text),
-                Span::styled(glyphs::INPUT_CARET.get(), accent),
-            ];
-            if display_width(typed) + display_width(hint) <= avail {
-                spans.push(Span::styled(
-                    hint,
-                    Style::default().fg(theme::active().text_muted),
-                ));
-            }
-            Line::from(spans)
-        }
+    let prefix = "note: ";
+    let avail = width
+        .saturating_sub(display_width(prefix))
+        .saturating_sub(1);
+    let mut spans = vec![
+        Span::styled(prefix, accent),
+        Span::styled(super::util::scrolled_input_value(&prompt.text, avail), text),
+        Span::styled(glyphs::INPUT_CARET.get(), accent),
+    ];
+    // The hint, in the room the typed line leaves.
+    let room = avail.saturating_sub(display_width(&prompt.text) + 2);
+    let hint = if hint {
+        prompt.hint_within(room)
+    } else {
+        String::new()
+    };
+    if !hint.is_empty() {
+        spans.push(Span::styled(
+            format!("  {hint}"),
+            Style::default().fg(theme::active().text_muted),
+        ));
     }
+    Line::from(spans)
 }
 
 thread_local! {
@@ -931,65 +910,44 @@ pub(super) fn render_email_list(app: &mut App, frame: &mut Frame, area: Rect) {
         draw_row(buf, fill, list_area.x, cols, row, cursor);
     }
     if let Some(prompt) = app.note_prompt.as_ref() {
-        render_note_presets(prompt, frame, list_area);
+        render_note_keys(prompt, frame, list_area);
     }
 }
 
-/// The presets of a note prompt still choosing (PERSO-315), one per line in
-/// a box at the bottom of the list, as the which-key popup lists a leader's
-/// keys: the prompt line above the list is too narrow to name them all. A
-/// done note leads with its result and the clear key.
-pub(super) fn render_note_presets(prompt: &NotePrompt, frame: &mut Frame, area: Rect) {
-    if prompt.stage != NoteStage::Choose {
-        return;
-    }
+/// The keys of the note prompt `n` opens (PERSO-443), one per line in a box
+/// at the bottom of the list, as the which-key popup lists a leader's keys:
+/// the prompt line above the list is too narrow to hold them beside the
+/// text. A done note leads with its result; noted mail adds that an empty
+/// Enter clears the note.
+pub(super) fn render_note_keys(prompt: &NotePrompt, frame: &mut Frame, area: Rect) {
     let key = Style::default().fg(theme::active().accent);
     let text = Style::default().fg(theme::active().text);
     let muted = Style::default().fg(theme::active().text_muted);
     let width = area.width.saturating_sub(2).min(40) as usize;
     let mut lines: Vec<Line> = Vec::new();
-    if let Some(result) = prompt
+    if let Some(note) = prompt
         .existing
         .as_ref()
         .filter(|note| note.state == mp_protocol::note::NoteState::Done)
-        .and_then(|note| note.result.as_deref())
     {
+        let result = note.result.as_deref().unwrap_or("(no result)");
         lines.push(Line::from(Span::styled(
             truncate(&format!("done: {result}"), width),
             muted,
         )));
     }
+    let mut rows = vec![
+        ("Enter", "save"),
+        ("Ctrl+S", "save and send"),
+        ("Esc", "cancel"),
+    ];
     if prompt.existing.is_some() {
-        lines.push(Line::from(vec![
-            Span::styled(format!("{:<6}", glyphs::BACKSPACE.get()), key),
-            Span::styled("clear the note", text),
-        ]));
+        rows.push(("Enter", "empty: clear the note"));
     }
-    for preset in &prompt.presets {
-        let needs = if preset.needs_text {
-            format!(" {}", glyphs::ELLIPSIS.get())
-        } else {
-            String::new()
-        };
+    for (keys, what) in rows {
         lines.push(Line::from(vec![
-            Span::styled(format!("{:<6}", preset.key), key),
-            Span::styled(
-                truncate(&format!("{}{needs}", preset.label), width.saturating_sub(6)),
-                text,
-            ),
-        ]));
-    }
-    lines.push(Line::from(vec![
-        Span::styled("Space ", key),
-        Span::styled("free text", text),
-    ]));
-    if !prompt.presets.is_empty() {
-        lines.push(Line::from(vec![
-            Span::styled(format!("{}key  ", glyphs::SHIFT.get()), key),
-            Span::styled(
-                truncate("save, then send to agent", width.saturating_sub(6)),
-                muted,
-            ),
+            Span::styled(format!("{keys:<8}"), key),
+            Span::styled(truncate(what, width.saturating_sub(8)), text),
         ]));
     }
     let height = (lines.len() as u16 + 2).min(area.height);
@@ -1013,7 +971,7 @@ pub(super) fn render_note_presets(prompt: &NotePrompt, frame: &mut Frame, area: 
 /// The note prompt over a card other than the list (PERSO-429): `n` opens
 /// it from the reader too, and where the list is not drawn (one card below
 /// 100 columns, a zoom) the prompt line takes the card's first content row
-/// and its presets the box at the bottom, as over the list.
+/// and its keys the box at the bottom, as over the list.
 pub(super) fn render_note_prompt_over(app: &App, frame: &mut Frame, card: Rect) {
     let Some(prompt) = app.note_prompt.as_ref() else {
         return;
@@ -1038,7 +996,7 @@ pub(super) fn render_note_prompt_over(app: &App, frame: &mut Frame, card: Rect) 
         height: inner.height - 1,
         ..inner
     };
-    render_note_presets(prompt, frame, below);
+    render_note_keys(prompt, frame, below);
 }
 
 /// The list card of the cards design (PERSO-429, unit 4), drawn whole on the

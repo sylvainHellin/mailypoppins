@@ -4949,8 +4949,7 @@ impl Fixture {
                 Ok(answer)
             }
             "note.set" | "note.set_many" | "note.list" | "note.get" | "note.done"
-            | "note.clear" | "note.clear_done" | "note.export" | "note.handoff"
-            | "note.presets" => {
+            | "note.clear" | "note.clear_done" | "note.export" | "note.handoff" => {
                 let (answer, events) = s.note_method(method, &params)?;
                 for (kind, payload) in events {
                     self.emit_locked(&mut s, kind, payload);

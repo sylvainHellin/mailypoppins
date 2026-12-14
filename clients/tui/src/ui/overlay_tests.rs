@@ -427,8 +427,7 @@ fn a_narrow_help_row_cuts_the_description_with_an_ellipsis() {
 /// whole, with its keys on the first row at the right edge.
 #[test]
 fn the_help_panel_keeps_its_width_and_wraps_a_long_description() {
-    let desc = "In the note prompt: save, then send the open notes to the agent \
-                (a preset: its capital letter)";
+    let desc = "In the note prompt: save, then send the open notes to the agent";
     for (w, h) in [(130u16, 44u16), (160, 44)] {
         let mut app = help_overlay_app();
         app.help_filter = "note prompt: save".to_string();

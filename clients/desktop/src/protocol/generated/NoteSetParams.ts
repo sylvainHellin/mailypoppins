@@ -21,10 +21,6 @@ selector?: string,
  */
 id?: string,
 /**
- * The key of a configured preset.
+ * The instruction, which may not be empty.
  */
-preset?: string,
-/**
- * The user's text; a note has a preset, a text, or both.
- */
-text?: string, };
+text: string, };

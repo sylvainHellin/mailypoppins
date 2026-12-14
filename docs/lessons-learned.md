@@ -4628,3 +4628,9 @@ The `list.patch` block test reads the uids before the block for that reason, and
 
 - `toml_edit::DocumentMut`'s `Display` does not keep the file's bytes: it writes LF in a CRLF file, regroups interleaved dotted keys and drops an assigned key's line comment. An edit that must keep the file splices the value's span from `ImDocument` into the original text (`clients/tui/src/theme_key.rs`).
 - A registry dependency added to mp-core, mp-client or mp-protocol must also resolve in `clients/desktop/src-tauri/Cargo.lock`, which has its own pins: `toml_edit` 0.22 in mp-core clashed with the desktop's `toml_datetime =0.6.3`. `tests/desktop_lockfile.rs` catches a missing entry, and `cargo metadata --locked --filter-platform aarch64-apple-darwin` in `clients/desktop/src-tauri` checks the resolution on the server.
+
+## Removing a field from synced notes (2026-12-14, PERSO-443)
+
+- A field a synced version's fingerprint hashes must stay in storage after it leaves the protocol: the Message-ID of every copy already on the server names the old fingerprint, so a machine that recomputes it without the field rejects those copies and never deletes them. The retired note preset stays in `notes.json` as `legacy_preset`, hashed and never shown, and setting the note again drops it.
+- The daemon's `config.validate` (`validate_document`) must call every check `parse_global_config` runs, or the config editor accepts a file the reload refuses; removing one combined check (`validate_notes`, which also ran the `[agent]` checks) silently dropped the other.
+- The fixture tests compare the `note.export` and `note.handoff` texts, and `phase5_parity_gate` wants a `_daemon` twin for every new golden frame.

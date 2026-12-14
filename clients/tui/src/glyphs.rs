@@ -304,10 +304,6 @@ pub const ELLIPSIS: Glyph = Glyph::unicode("\u{2026}");
 pub const BULLET: Glyph = Glyph::unicode("\u{2022}");
 /// The account picker's mark of an account with unseen mail.
 pub const UNSEEN: Glyph = Glyph::unicode("\u{25CF}");
-/// The key that clears a note.
-pub const BACKSPACE: Glyph = Glyph::unicode("\u{232B}");
-/// The Shift of a preset's capital, which saves a note and sends it.
-pub const SHIFT: Glyph = Glyph::unicode("\u{21E7}");
 /// Beside a focused toggle of the search form.
 pub const TOGGLE_FOCUS: Glyph = Glyph::unicode("\u{25C0}");
 /// Before the command palette's query.
@@ -426,8 +422,6 @@ pub const ALL: &[(&str, Glyph)] = &[
     ("ELLIPSIS", ELLIPSIS),
     ("BULLET", BULLET),
     ("UNSEEN", UNSEEN),
-    ("BACKSPACE", BACKSPACE),
-    ("SHIFT", SHIFT),
     ("TOGGLE_FOCUS", TOGGLE_FOCUS),
     ("PROMPT", PROMPT),
     ("CHOICE_LEFT", CHOICE_LEFT),

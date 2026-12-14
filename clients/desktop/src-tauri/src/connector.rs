@@ -178,7 +178,6 @@ pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "sender.block",
     "sender.unblock",
     "sender.list",
-    "note.presets",
     "note.list",
     "note.get",
     "note.set",
@@ -1394,7 +1393,6 @@ mod tests {
     #[test]
     fn the_required_capabilities_cover_the_notes() {
         for method in [
-            "note.presets",
             "note.list",
             "note.get",
             "note.set",

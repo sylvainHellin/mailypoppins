@@ -25,7 +25,6 @@ import type {
   MessageFlags,
   MessageListRow,
   Note,
-  NotePreset,
   OutboxListing,
   Progress,
   SearchOrder,
@@ -915,11 +914,9 @@ export type BlockDialog = {
 };
 
 /**
- * The note prompt (PERSO-315), the TUI's `n`: what the note goes on, the
- * daemon's presets, and the step it is at. `keys` waits for a preset's
- * letter, Space for free text; `text` waits for the text line, after a
- * letter whose preset needs one, after Space, or on a note being edited;
- * `done` offers a done note's clear or a new instruction.
+ * The note prompt (PERSO-315), the TUI's `n`: what the note goes on and the
+ * line of free text it starts with, a note still open or handed off
+ * pre-filled, a done one empty beside its result.
  */
 export type NotePrompt = {
   /** The selectors the note goes on: one, several from the marks, or none for a new email. */
@@ -928,16 +925,10 @@ export type NotePrompt = {
   account: string;
   /** What the prompt names: the subject, how many emails, or a new email. */
   title: string;
-  presets: NotePreset[];
   /** The note on the one target, which an edit replaces; null for a new note. */
   editing: Note | null;
-  step: "keys" | "text" | "done";
-  /** The preset picked, null for free text. */
-  preset: string | null;
   /** The text the field starts with. */
   text: string;
-  /** Whether saving then sends the open notes to the agent (a preset's capital letter, PERSO-428). */
-  send: boolean;
   /** Where Escape and a save go back to: the notes list the prompt was opened from, or nothing. */
   returnTo: "notes" | null;
 };

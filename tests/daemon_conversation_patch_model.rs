@@ -552,7 +552,8 @@ async fn step(
             let Some(p) = client.pick(rng, &["inbox", "archive", "sent"]).await else {
                 return "note (empty)".into();
             };
-            let params = json!({"account": account, "preset": "s", "selector": p.selector});
+            let params =
+                json!({"account": account, "text": "Summarize it.", "selector": p.selector});
             match try_call(&mut client.conn, "note.set", params.clone()).await {
                 Ok(note) => {
                     // A message that already has a note gets it back, by

@@ -1060,7 +1060,7 @@ pub(super) fn render_notes(overlay: &NotesOverlay, frame: &mut Frame, area: Rect
                     "{}  {on}  {}  {}",
                     note.account,
                     glyphs::SEPARATOR.get(),
-                    overlay.instruction(note)
+                    crate::app::note_instruction(note)
                 );
                 Line::from(vec![
                     Span::styled(glyph, Style::default().fg(colour)),
@@ -1085,7 +1085,7 @@ pub(super) fn render_notes(overlay: &NotesOverlay, frame: &mut Frame, area: Rect
         };
         detail.push(Line::from(Span::styled(truncate(&who, width), muted)));
         detail.push(Line::from(Span::styled(
-            truncate(&overlay.instruction(note), width),
+            truncate(&crate::app::note_instruction(note), width),
             text,
         )));
         let last = match (&note.result, note.orphaned) {

@@ -1,9 +1,8 @@
 //! The notes on mail (PERSO-315): the TUI's `n` prompt and its `N` list.
 //!
 //! Every command is one `note.*` call on the daemon, which keeps the notes
-//! and renders the batch prompt a hand-off gives the agent: `note.presets`
-//! for the prompt's buttons, `note.set` and `note.set_many` for a note on one
-//! mail or several, `note.get` for the reader's band, `note.list`,
+//! and renders the batch prompt a hand-off gives the agent: `note.set` and
+//! `note.set_many` for a note on one mail or several, `note.get` for the reader's band, `note.list`,
 //! `note.clear` and `note.clear_done` for the list, and `note.export` and
 //! `note.handoff` for the prompt. A refusal is the daemon's `-32602` carrying
 //! its sentence, as a `protocol` error with no code. Every writer publishes
@@ -14,10 +13,9 @@
 use std::time::Duration;
 
 use mp_protocol::note::{
-    Note, NoteCleared, NoteExport, NoteListing, NoteLookup, NotePresets, NoteSetManyParams,
-    NoteSetParams, METHOD_NOTE_CLEAR, METHOD_NOTE_CLEAR_DONE, METHOD_NOTE_EXPORT, METHOD_NOTE_GET,
-    METHOD_NOTE_HANDOFF, METHOD_NOTE_LIST, METHOD_NOTE_PRESETS, METHOD_NOTE_SET,
-    METHOD_NOTE_SET_MANY,
+    Note, NoteCleared, NoteExport, NoteListing, NoteLookup, NoteSetManyParams, NoteSetParams,
+    METHOD_NOTE_CLEAR, METHOD_NOTE_CLEAR_DONE, METHOD_NOTE_EXPORT, METHOD_NOTE_GET,
+    METHOD_NOTE_HANDOFF, METHOD_NOTE_LIST, METHOD_NOTE_SET, METHOD_NOTE_SET_MANY,
 };
 use serde_json::{json, Value};
 use tauri::State;
@@ -44,11 +42,6 @@ fn note_call<T: serde::de::DeserializeOwned>(
         }
     })?;
     decode(method, answer)
-}
-
-/// The presets the prompt offers, in its order.
-pub fn note_presets_on(door: &Door) -> Result<NotePresets, GuiError> {
-    note_call(door, METHOD_NOTE_PRESETS, json!({}))
 }
 
 /// Every note, newest first.
@@ -112,11 +105,6 @@ pub fn note_handoff_on(door: &Door, ids: Option<Vec<String>>) -> Result<NoteExpo
 // ---------------------------------------------------------------------------
 // Tauri commands
 // ---------------------------------------------------------------------------
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn note_presets(session: State<'_, SessionHandle>) -> Result<NotePresets, GuiError> {
-    with_door(&session, move |_, door| note_presets_on(door)).await
-}
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn note_list(session: State<'_, SessionHandle>) -> Result<NoteListing, GuiError> {
@@ -218,13 +206,12 @@ mod tests {
     #[test]
     fn a_note_set_on_a_message_marks_its_row_and_publishes_the_list() {
         let (d, rx) = fixture_door();
-        assert_eq!(note_presets_on(&d).expect("presets").presets[0].key, "r");
         let selector = first_inbox_selector(&d);
         let set = note_set_on(
             &d,
             &NoteSetParams {
                 selector: Some(selector.clone()),
-                preset: Some("s".to_string()),
+                text: "Summarize it".to_string(),
                 ..Default::default()
             },
         )
@@ -260,7 +247,7 @@ mod tests {
         .expect_err("refused");
         match refused {
             GuiError::Protocol { message, code } => {
-                assert_eq!(message, "a note needs a preset or a text");
+                assert_eq!(message, "a note needs a text");
                 assert_eq!(code, None);
             }
             other => panic!("{other:?}"),
@@ -269,7 +256,7 @@ mod tests {
             &d,
             &NoteSetParams {
                 account: Some("work".to_string()),
-                text: Some("Ask for the room".to_string()),
+                text: "Ask for the room".to_string(),
                 ..Default::default()
             },
         )

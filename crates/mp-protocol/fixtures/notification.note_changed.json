@@ -25,11 +25,10 @@
           "id": "c41f09ab",
           "message_id": "thesis-42@tum.de",
           "orphaned": false,
-          "preset": "s",
           "selector": "mp://tum/inbox/thesis-42@tum.de",
           "state": "open",
           "subject": "Master Thesis Presentation",
-          "text": "",
+          "text": "Summarize in three lines: who, what is asked, by when.",
           "to": "sylvain@tum.de",
           "updated": "2026-11-16T09:30:00Z"
         },
@@ -40,11 +39,10 @@
           "from": "sylvain@tum.de",
           "id": "d0e83b21",
           "orphaned": true,
-          "preset": "p",
           "selector": "mp://tum/drafts/a3f9c2e1b4d5f607",
           "state": "handed_off",
           "subject": "Re: Review",
-          "text": "",
+          "text": "Review this draft before I approve it.",
           "to": "Ada Lovelace <ada@example.com>",
           "updated": "2026-11-16T09:40:00Z"
         }

@@ -263,7 +263,7 @@ export const BY_ACTION: Record<string, Binding> = {
   "Show flagged only (toggle)": { badge: "soon" },
   // The notes on mail (PERSO-315): `n` in MESSAGE, `N` in GLOBAL, `fN` in
   // EMAIL LIST.
-  "Note for the agent (a preset, or Space for free text)": { id: "note" },
+  "Note for the agent (a line of free text)": { id: "note" },
   "Notes for the agent (every account)": { id: "notes_list" },
   "Show noted only (toggle)": { id: "toggle_noted_only" },
   "Scroll headers": { badge: "key" },
@@ -288,7 +288,7 @@ export const SECTION_OVERRIDES: Record<string, Record<string, Binding>> = {
     "Clear every done note": { badge: "key" },
     "Copy the batch prompt of the open notes": { id: "copy_notes_prompt" },
     "Send the open notes to the agent ([agent] open_in)": { id: "hand_off_notes" },
-    "In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)": { badge: "key" },
+    "In the note prompt: save, then send the open notes to the agent": { badge: "key" },
     "Close the list": { badge: "key" },
   },
   BODY: { "Half-page down / up": { badge: "key" } },

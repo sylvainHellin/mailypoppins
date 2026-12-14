@@ -136,12 +136,12 @@ Catalogued as `NOTES`, every key below, and its footer names them.
 - `j` / `Down` and `k` / `Up` move the cursor through the notes.
 - `Enter` closes the list and puts the mail view's cursor on the note's mail; on a note asking for a new email it opens the prompt on it instead.
 - `a` opens the note prompt for a new email from the active account.
-- `e` opens the note prompt on the cursor note, its preset and text filled in.
+- `e` opens the note prompt on the cursor note, its text filled in (empty under its result for a done note).
 - `d` drops the cursor note (`note.clear`).
 - `D` clears every done note (`note.clear_done`).
 - `y` copies the batch prompt of the open notes (`note.export`).
 - `x` sends the open notes to the agent `[agent]` names (`note.export`, then `note.handoff` once they are delivered): inside Herdr over hc to the running agent, queued, sent, steered or started; elsewhere a new agent per press.
-- `Ctrl+S` in the note prompt saves the line, then sends the open notes as `x` does; on the presets, a preset's capital letter does the same, at once or on the Enter of its line.
+- `Ctrl+S` in the note prompt saves the line, then sends the open notes as `x` does.
 - `Esc` / `q` close the list; while the prompt is open they are the prompt's, and `Esc` cancels it.
 
 ## Compose wizard

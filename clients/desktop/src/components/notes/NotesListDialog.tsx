@@ -13,13 +13,9 @@ import { NOTE_LABEL, noteInstruction, noteTitle } from "@/app/notes";
 import { NoteGlyph } from "@/components/list/RowControls";
 import { accountNames } from "@/app/state";
 import { useAppState, useDispatch } from "@/app/store";
-import * as cmd from "@/lib/commands";
-import type { Note, NotePreset } from "@/protocol/types";
+import type { Note } from "@/protocol/types";
 
 export type NotesListDialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
-
-/** The presets the daemon last listed, the labels a new opening starts with. */
-let lastPresets: NotePreset[] = [];
 
 /** Where the cursor goes when `id` leaves `notes`: the next row, else the one before. */
 export function cursorAfterDrop(notes: readonly Note[], id: string): string | null {
@@ -42,32 +38,17 @@ export function NotesListDialog({ open, onOpenChange }: NotesListDialogProps) {
   const data = loadable.data;
   const notes = data ?? [];
   const [cursor, setCursor] = useState<string | null>(null);
-  const [presets, setPresets] = useState<NotePreset[]>(lastPresets);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const latest = useRef({ cursor, notes, busy, state });
   latest.current = { cursor, notes, busy, state };
 
-  // A new opening starts on the first row, with the labels of the presets:
-  // the last opening's at once (the closed list is unmounted, lazy.tsx),
-  // then the daemon's, read again.
+  // A new opening starts on the first row.
   useEffect(() => {
     setCursor(latest.current.notes[0]?.id ?? null);
     setBusy(false);
     setError(null);
-    if (!open) return;
-    let live = true;
-    cmd
-      .notePresets()
-      .then((p) => {
-        lastPresets = p.presets;
-        if (live) setPresets(p.presets);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
   }, [open]);
 
   // The cursor stays on its note while the list changes, else the first row.
@@ -89,17 +70,17 @@ export function NotesListDialog({ open, onOpenChange }: NotesListDialogProps) {
       const note = current();
       if (!note) return;
       // A note for a new email has no mail to open: Enter edits it, as the TUI's.
-      if (!note.selector) return void editNote(note, dispatch);
+      if (!note.selector) return editNote(note, dispatch);
       openNoteMail(note, dispatch);
     },
     add() {
       const s = latest.current.state;
-      void openNewMailNote(s.search?.account ?? s.selection.account ?? accountNames(s)[0] ?? null, dispatch);
+      openNewMailNote(s.search?.account ?? s.selection.account ?? accountNames(s)[0] ?? null, dispatch);
     },
     edit() {
       const note = current();
       if (!note) return setError("No note to edit");
-      void editNote(note, dispatch);
+      editNote(note, dispatch);
     },
     async drop() {
       const note = current();
@@ -217,7 +198,7 @@ export function NotesListDialog({ open, onOpenChange }: NotesListDialogProps) {
                   {note.orphaned ? <span className="shrink-0 text-xs text-warning">mail gone</span> : null}
                   <span className="shrink-0 text-xs text-muted-foreground">{note.account}</span>
                 </span>
-                <span className="truncate pl-6 text-xs text-muted-foreground">{noteInstruction(note, presets) || "(no instruction)"}</span>
+                <span className="truncate pl-6 text-xs text-muted-foreground">{noteInstruction(note) || "(no instruction)"}</span>
                 {note.state === "done" && note.result ? (
                   <span data-slot="note-result" className="truncate pl-6 text-xs">
                     {note.result}

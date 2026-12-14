@@ -205,8 +205,6 @@ const NOTE_FIXTURES: &[&str] = &[
     "note.handoff.response.json",
     "note.list.request.json",
     "note.list.response.json",
-    "note.presets.request.json",
-    "note.presets.response.json",
     "note.set.request.json",
     "note.set.response.json",
     "note.set_many.request.json",

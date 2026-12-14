@@ -213,7 +213,7 @@ mod tests {
             on: Some(NoteKey::message("tum", "abc.123@mail.tum.de")),
             mailbox: Some("inbox".to_string()),
             account: "tum".to_string(),
-            preset: Some("reply".to_string()),
+            legacy_preset: None,
             text: "Antwort: gerne, Donnerstag 14 Uhr.\nZweite Zeile, «Grüße» ✓".to_string(),
             state: NoteState::Done,
             result: Some("Draft written:\n> quoted\r\nline".to_string()),
@@ -259,14 +259,13 @@ mod tests {
         }
     }
 
-    /// A note on a draft, with no preset and no result, and a new-email
+    /// A note on a draft, with no result, and a new-email
     /// note, both survive.
     #[test]
     fn notes_on_a_draft_and_on_nothing_survive() {
         let mut on_draft = note();
         on_draft.on = Some(NoteKey::draft("tum", "d-2026-11-16"));
         on_draft.mailbox = None;
-        on_draft.preset = None;
         on_draft.result = None;
         on_draft.state = NoteState::Open;
         let mut new_email = on_draft.clone();

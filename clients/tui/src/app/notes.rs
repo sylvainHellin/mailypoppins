@@ -3,10 +3,8 @@
 //! `note.*` family.
 //!
 //! The daemon keeps every note and renders the batch prompt; this module asks
-//! it and draws what it answers. The presets the prompt offers are the ones
-//! `note.presets` answers at the moment `n` is pressed, never a copy of its
-//! own, so a `[notes]` change in `config.toml` reaches the prompt as soon as
-//! the daemon reads it. A row's glyph rides on the listing (`note` on every
+//! it and draws what it answers. A note is a line of free text, the
+//! instruction the agent reads. A row's glyph rides on the listing (`note` on every
 //! row), and `note.changed` carries the whole list, which patches the rows,
 //! refreshes an open `N` list and drops the reading pane's band memo.
 
@@ -16,9 +14,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 
 use mp_protocol::note::{
-    Note, NoteCleared, NoteListing, NoteLookup, NotePreset, NotePresets, NoteState,
-    METHOD_NOTE_CLEAR, METHOD_NOTE_CLEAR_DONE, METHOD_NOTE_GET, METHOD_NOTE_LIST,
-    METHOD_NOTE_PRESETS, METHOD_NOTE_SET, METHOD_NOTE_SET_MANY,
+    Note, NoteCleared, NoteListing, NoteLookup, NoteState, METHOD_NOTE_CLEAR,
+    METHOD_NOTE_CLEAR_DONE, METHOD_NOTE_GET, METHOD_NOTE_LIST, METHOD_NOTE_SET,
+    METHOD_NOTE_SET_MANY,
 };
 
 use super::{App, EmailEntry, Focus, MailboxKind, Overlay, StatusLevel, View};
@@ -41,22 +39,6 @@ pub enum NoteTarget {
     NewEmail(String),
 }
 
-/// Where a note prompt stands.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NoteStage {
-    /// Waiting for a preset's letter, Space for free text, or, on mail that
-    /// already has a note, Backspace to clear it.
-    Choose,
-    /// Typing the line of text: of the preset `preset` names, or free text
-    /// when it names none. `send` when the preset was picked by its capital
-    /// letter: Enter then saves and sends.
-    Text {
-        preset: Option<String>,
-        text: String,
-        send: bool,
-    },
-}
-
 /// What one key did to a note prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotePromptOutcome {
@@ -66,12 +48,8 @@ pub enum NotePromptOutcome {
     Cancel,
     /// Write the note, then, with `send`, send the open notes to the agent
     /// as `x` does (PERSO-428).
-    Save {
-        preset: Option<String>,
-        text: String,
-        send: bool,
-    },
-    /// Remove the note the mail has.
+    Save { text: String, send: bool },
+    /// Remove the note the mail has: Enter on an empty line.
     Clear,
     /// A key the prompt refuses, with the sentence that says why; the prompt
     /// stays open.
@@ -79,53 +57,37 @@ pub enum NotePromptOutcome {
 }
 
 /// The one-line note prompt over the list (`n`), or over the notes list
-/// (`a`, `e`).
+/// (`a`, `e`): a line of free text, the instruction the agent reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotePrompt {
     pub target: NoteTarget,
-    /// The daemon's presets, in prompt order, as `note.presets` answered.
-    pub presets: Vec<NotePreset>,
     /// The note the target already has, read with `note.get` (or taken from
     /// the notes list), `None` for unnoted mail and for a selection.
     pub existing: Option<Note>,
-    pub stage: NoteStage,
+    /// The line being typed.
+    pub text: String,
 }
 
 impl NotePrompt {
     /// A prompt on `target`. A note still open or handed off opens on its
-    /// text, pre-filled for editing; a done note opens on the presets, where
-    /// Backspace clears it and a letter gives it a new instruction.
-    pub fn new(target: NoteTarget, presets: Vec<NotePreset>, existing: Option<Note>) -> Self {
-        let stage = match &existing {
-            Some(note) if note.state != NoteState::Done => NoteStage::Text {
-                preset: note.preset.clone(),
-                text: note.text.clone(),
-                send: false,
-            },
-            _ => NoteStage::Choose,
+    /// text, pre-filled for editing; a done note opens on an empty line, its
+    /// result shown beside it, so what is typed is a new instruction.
+    pub fn new(target: NoteTarget, existing: Option<Note>) -> Self {
+        let text = match &existing {
+            Some(note) if note.state != NoteState::Done => note.text.clone(),
+            _ => String::new(),
         };
         NotePrompt {
             target,
-            presets,
             existing,
-            stage,
+            text,
         }
     }
 
-    /// The preset whose key is `key`.
-    pub fn preset(&self, key: &str) -> Option<&NotePreset> {
-        self.presets.iter().find(|preset| preset.key == key)
-    }
-
-    /// The word a preset key reads as, its label, or the key itself when
-    /// the configuration no longer names it.
-    pub fn label(&self, key: &str) -> String {
-        self.preset(key)
-            .map(|preset| preset.label.clone())
-            .unwrap_or_else(|| key.to_string())
-    }
-
-    /// One key.
+    /// One key: Enter saves the line, Ctrl+S saves it and sends the open
+    /// notes, Esc cancels. Enter on an empty line clears the note the mail
+    /// has and is refused when it has none; Backspace on an empty line does
+    /// nothing, so holding it on a pre-filled line never deletes the note.
     pub fn key(&mut self, key: KeyEvent) -> NotePromptOutcome {
         if key.code == KeyCode::Esc {
             return NotePromptOutcome::Cancel;
@@ -137,118 +99,79 @@ impl NotePrompt {
         if key.modifiers.contains(KeyModifiers::CONTROL) && !send_now {
             return NotePromptOutcome::Pending;
         }
-        match &mut self.stage {
-            NoteStage::Choose if send_now => NotePromptOutcome::Pending,
-            NoteStage::Choose => match key.code {
-                KeyCode::Char(' ') => {
-                    self.stage = NoteStage::Text {
-                        preset: None,
-                        text: String::new(),
-                        send: false,
-                    };
-                    NotePromptOutcome::Pending
+        match key.code {
+            _ if send_now || key.code == KeyCode::Enter => {
+                let line = self.text.trim().to_string();
+                match (line.is_empty(), self.existing.is_some(), send_now) {
+                    (false, _, send) => NotePromptOutcome::Save { text: line, send },
+                    (true, true, false) => NotePromptOutcome::Clear,
+                    (true, true, true) => NotePromptOutcome::Refused(
+                        "Type the instruction to send; an empty Enter clears the note".to_string(),
+                    ),
+                    (true, false, _) => NotePromptOutcome::Refused(
+                        "Type the instruction, or Esc to cancel".to_string(),
+                    ),
                 }
-                KeyCode::Backspace | KeyCode::Delete if self.existing.is_some() => {
-                    NotePromptOutcome::Clear
-                }
-                KeyCode::Char(c) => {
-                    let (preset, send) = match self.preset(&c.to_string()) {
-                        Some(preset) => (Some(preset.clone()), false),
-                        // A preset's capital letter saves and sends.
-                        None if c.is_uppercase() => {
-                            (self.preset(&c.to_lowercase().to_string()).cloned(), true)
-                        }
-                        None => (None, false),
-                    };
-                    let Some(preset) = preset else {
-                        return NotePromptOutcome::Refused(format!(
-                            "No preset on {c}; Space types free text"
-                        ));
-                    };
-                    if preset.needs_text {
-                        self.stage = NoteStage::Text {
-                            preset: Some(preset.key),
-                            text: String::new(),
-                            send,
-                        };
-                        NotePromptOutcome::Pending
-                    } else {
-                        NotePromptOutcome::Save {
-                            preset: Some(preset.key),
-                            text: String::new(),
-                            send,
-                        }
-                    }
-                }
-                _ => NotePromptOutcome::Pending,
-            },
-            NoteStage::Text { preset, text, send } => match key.code {
-                _ if send_now || key.code == KeyCode::Enter => {
-                    let line = text.trim().to_string();
-                    if preset.is_none() && line.is_empty() {
-                        return NotePromptOutcome::Refused(
-                            "Type the instruction, or Esc to cancel".to_string(),
-                        );
-                    }
-                    NotePromptOutcome::Save {
-                        preset: preset.clone(),
-                        text: line,
-                        send: *send || send_now,
-                    }
-                }
-                // Backspace on an empty line goes back to the presets, which
-                // is how an edited note changes its preset.
-                KeyCode::Backspace if text.is_empty() => {
-                    self.stage = NoteStage::Choose;
-                    NotePromptOutcome::Pending
-                }
-                KeyCode::Backspace => {
-                    text.pop();
-                    NotePromptOutcome::Pending
-                }
-                KeyCode::Char(c) => {
-                    text.push(c);
-                    NotePromptOutcome::Pending
-                }
-                _ => NotePromptOutcome::Pending,
-            },
+            }
+            KeyCode::Backspace => {
+                self.text.pop();
+                NotePromptOutcome::Pending
+            }
+            KeyCode::Char(c) => {
+                self.text.push(c);
+                NotePromptOutcome::Pending
+            }
+            _ => NotePromptOutcome::Pending,
         }
     }
 
-    /// What the prompt line says before the cursor: the presets to choose
-    /// from, or the instruction being typed.
-    pub fn choices(&self) -> String {
-        let mut parts: Vec<String> = Vec::new();
-        if let Some(note) = self
+    /// What the line shows after the text: a done note's result, then the
+    /// keys that end the line, and on noted mail that an empty Enter clears.
+    pub fn hint(&self) -> String {
+        self.hint_within(usize::MAX)
+    }
+
+    /// [`Self::hint`] in at most `room` cells: the keys first, then the
+    /// empty-Enter clear, then the done note's result, cut to what is left
+    /// (a list pane beside the reader, which shows the result in its band,
+    /// is too narrow for all three); empty when even the keys do not fit.
+    pub fn hint_within(&self, room: usize) -> String {
+        const KEYS: &str = "Enter save  Ctrl+S save and send";
+        const CLEARS: &str = "empty Enter clears";
+        const GAP: usize = 2;
+        let width = |s: &str| s.chars().count();
+        if width(KEYS) > room {
+            return String::new();
+        }
+        let mut left = room - width(KEYS);
+        let clears = self.existing.is_some() && width(CLEARS) + GAP <= left;
+        if clears {
+            left -= width(CLEARS) + GAP;
+        }
+        let result = self
             .existing
             .as_ref()
             .filter(|n| n.state == NoteState::Done)
-        {
-            parts.push(format!(
-                "done: {}",
-                note.result.as_deref().unwrap_or("(no result)")
-            ));
+            .map(|note| format!("done: {}", note.result.as_deref().unwrap_or("(no result)")))
+            .and_then(|result| {
+                // A result cut below a dozen cells says nothing.
+                let fits = left.saturating_sub(GAP);
+                if width(&result) <= fits {
+                    Some(result)
+                } else if fits >= 12 {
+                    let cut: String = result.chars().take(fits - 1).collect();
+                    Some(format!("{cut}\u{2026}"))
+                } else {
+                    None
+                }
+            });
+        let mut parts: Vec<String> = Vec::new();
+        parts.extend(result);
+        parts.push(KEYS.to_string());
+        if clears {
+            parts.push(CLEARS.to_string());
         }
-        if self.existing.is_some() {
-            parts.push(format!("{} clear", crate::glyphs::BACKSPACE.get()));
-        }
-        parts.extend(
-            self.presets
-                .iter()
-                .map(|preset| format!("{} {}", preset.key, preset.label)),
-        );
-        parts.push("Space free text".to_string());
         parts.join("  ")
-    }
-
-    /// The label of the line being typed: `note (Reply): ` or `note: `.
-    pub fn text_prefix(&self) -> String {
-        match &self.stage {
-            NoteStage::Text {
-                preset: Some(key), ..
-            } => format!("note ({}): ", self.label(key)),
-            _ => "note: ".to_string(),
-        }
     }
 }
 
@@ -264,9 +187,6 @@ pub struct NotesOverlay {
     pub notes: Vec<Note>,
     pub selected: usize,
     pub prompt: Option<NotePrompt>,
-    /// The daemon's presets when the list opened, for the labels its rows
-    /// name a preset by.
-    pub presets: Vec<NotePreset>,
 }
 
 impl NotesOverlay {
@@ -283,23 +203,6 @@ impl NotesOverlay {
     /// The note under the cursor, `None` on an empty list.
     pub fn selected_note(&self) -> Option<&Note> {
         self.notes.get(self.selected)
-    }
-
-    /// The words a note's instruction reads as: its preset's label, its
-    /// text, or both.
-    pub fn instruction(&self, note: &Note) -> String {
-        let label = note.preset.as_deref().map(|key| {
-            self.presets
-                .iter()
-                .find(|preset| preset.key == key)
-                .map(|preset| preset.label.clone())
-                .unwrap_or_else(|| key.to_string())
-        });
-        match (label, note.text.trim()) {
-            (Some(label), "") => label,
-            (Some(label), text) => format!("{label}: {text}"),
-            (None, text) => text.to_string(),
-        }
     }
 
     /// How many notes are open, the ones `x` sends to the agent.
@@ -345,6 +248,15 @@ fn tally(notes: &[Note]) -> HashMap<String, NoteCounts> {
     tally
 }
 
+/// The words a note's instruction reads as: its text, or a placeholder for
+/// a note set while notes had presets (PERSO-443) with no text of its own.
+pub fn note_instruction(note: &Note) -> String {
+    match note.text.trim() {
+        "" => "(no instruction)".to_string(),
+        text => text.to_string(),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The reading pane's band
 // ---------------------------------------------------------------------------
@@ -357,8 +269,6 @@ pub struct PreviewNote {
     key: Option<(String, u64)>,
     /// The note on the cursor row, `None` when it has none.
     pub note: Option<Note>,
-    /// The label of its preset, from `note.presets`.
-    pub label: Option<String>,
     /// The key a preview read on its way asked the note for, with
     /// `message.get`'s `note: true` (D4): the band waits for that answer
     /// rather than sending a `note.get` of its own.
@@ -406,14 +316,6 @@ impl App {
     // -----------------------------------------------------------------
     // Daemon reads
     // -----------------------------------------------------------------
-
-    /// The daemon's `note.presets`, in prompt order.
-    pub(crate) fn note_presets(&self) -> Result<Vec<NotePreset>, String> {
-        let answer = self.daemon_call(METHOD_NOTE_PRESETS, json!({}))?;
-        serde_json::from_value::<NotePresets>(answer)
-            .map(|answer| answer.presets)
-            .map_err(|e| format!("reading note.presets: {e}"))
-    }
 
     /// The daemon's `note.get` on one selector.
     pub(crate) fn note_on(&self, selector: &str) -> Result<Option<Note>, String> {
@@ -508,7 +410,7 @@ impl App {
     }
 
     /// Refresh the reading pane's band memo for the cursor row: one
-    /// `note.get` (and its preset's label) when the row has a note and the
+    /// `note.get` when the row has a note and the
     /// memo answers for another row or an older list, nothing otherwise.
     ///
     /// A preview read that asked for the note (see
@@ -530,20 +432,9 @@ impl App {
             }),
             None => None,
         };
-        let label = note
-            .as_ref()
-            .and_then(|note| note.preset.clone())
-            .map(|key| {
-                self.note_presets()
-                    .ok()
-                    .and_then(|presets| presets.into_iter().find(|p| p.key == key))
-                    .map(|preset| preset.label)
-                    .unwrap_or(key)
-            });
         self.preview_note = PreviewNote {
             key,
             note,
-            label,
             asked: None,
         };
     }
@@ -585,18 +476,9 @@ impl App {
         let Some(note) = preview.and_then(|preview| preview.note.clone()) else {
             return;
         };
-        let label = note
-            .as_ref()
-            .and_then(|note| note.preset.clone())
-            .map(|key| {
-                preview
-                    .and_then(|preview| preview.note_label.clone())
-                    .unwrap_or(key)
-            });
         self.preview_note = PreviewNote {
             key: Some(asked),
             note,
-            label,
             asked: None,
         };
     }
@@ -605,7 +487,7 @@ impl App {
     /// [`Self::refresh_preview_note`] would have left it: the frozen
     /// fixtures have no daemon to ask.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn prime_preview_note(&mut self, note: Note, label: Option<String>) {
+    pub fn prime_preview_note(&mut self, note: Note) {
         let key = self
             .selected_email()
             .and_then(|entry| entry.selector.clone())
@@ -613,7 +495,6 @@ impl App {
         self.preview_note = PreviewNote {
             key,
             note: Some(note),
-            label,
             asked: None,
         };
     }
@@ -651,9 +532,9 @@ impl App {
         selectors
     }
 
-    /// `n`: the note prompt on the cursor row or the selection, with the
-    /// daemon's presets. A noted row is read with `note.get` so the prompt
-    /// can edit or clear what it has.
+    /// `n`: the note prompt on the cursor row or the selection. One noted
+    /// target, the cursor row or a selection of one, is read with
+    /// `note.get` so the prompt can edit or clear what it has.
     pub(crate) fn open_note_prompt(&mut self) {
         if self.view != View::Mail {
             return;
@@ -666,15 +547,13 @@ impl App {
             );
             return;
         }
-        let presets = match self.note_presets() {
-            Ok(presets) => presets,
-            Err(e) => {
-                self.set_status_level(format!("Cannot read the presets: {e}"), StatusLevel::Error);
-                return;
-            }
+        let noted = |selector: &str| {
+            self.emails
+                .iter()
+                .any(|entry| entry.selector.as_deref() == Some(selector) && entry.note.is_some())
         };
-        let existing = match (self.selection.is_empty(), self.selected_email()) {
-            (true, Some(entry)) if entry.note.is_some() => match self.note_on(&selectors[0]) {
+        let existing = match selectors.as_slice() {
+            [one] if noted(one) => match self.note_on(one) {
                 Ok(note) => note,
                 Err(e) => {
                     self.set_status_level(format!("Cannot read the note: {e}"), StatusLevel::Error);
@@ -683,11 +562,7 @@ impl App {
             },
             _ => None,
         };
-        self.note_prompt = Some(NotePrompt::new(
-            NoteTarget::Rows(selectors),
-            presets,
-            existing,
-        ));
+        self.note_prompt = Some(NotePrompt::new(NoteTarget::Rows(selectors), existing));
     }
 
     /// A key while the list's note prompt is open.
@@ -712,8 +587,8 @@ impl App {
         match outcome {
             NotePromptOutcome::Pending | NotePromptOutcome::Cancel => {}
             NotePromptOutcome::Refused(why) => self.set_status_level(why, StatusLevel::Warning),
-            NotePromptOutcome::Save { preset, text, send } => {
-                if self.save_note(&prompt.target, preset.as_deref(), &text) && send {
+            NotePromptOutcome::Save { text, send } => {
+                if self.save_note(&prompt.target, &text) && send {
                     self.push_action(super::Action::HandOffNotes);
                 }
             }
@@ -729,16 +604,8 @@ impl App {
     /// `note.set_many` on several selectors. The rows follow with the
     /// `note.changed` the write publishes; the status line says what was
     /// written, or why not. True once the daemon took the note.
-    pub(crate) fn save_note(
-        &mut self,
-        target: &NoteTarget,
-        preset: Option<&str>,
-        text: &str,
-    ) -> bool {
+    pub(crate) fn save_note(&mut self, target: &NoteTarget, text: &str) -> bool {
         let mut params = json!({ "text": text });
-        if let Some(preset) = preset {
-            params["preset"] = json!(preset);
-        }
         let (method, what) = match target {
             NoteTarget::Rows(selectors) if selectors.len() == 1 => {
                 params["selector"] = json!(selectors[0]);
@@ -799,10 +666,7 @@ impl App {
     pub(crate) fn open_notes(&mut self) {
         match self.note_listing() {
             Ok(notes) => {
-                let mut overlay = NotesOverlay {
-                    presets: self.note_presets().unwrap_or_default(),
-                    ..NotesOverlay::default()
-                };
+                let mut overlay = NotesOverlay::default();
                 overlay.apply(notes);
                 self.overlay = Overlay::Notes(Box::new(overlay));
             }
@@ -870,9 +734,8 @@ impl App {
     }
 
     /// `e` (and Enter on a note for a new email): the prompt on the note,
-    /// pre-filled. A note on mail is addressed by its selector, so a change
-    /// of preset replaces the old one; a note for a new email has only its
-    /// id.
+    /// pre-filled. A note on mail is addressed by its selector; a note for a
+    /// new email has only its id.
     fn edit_listed_note(&mut self, note: Note) {
         let target = match &note.selector {
             Some(selector) => NoteTarget::Rows(vec![selector.clone()]),
@@ -883,15 +746,8 @@ impl App {
 
     /// Open the prompt over the notes list.
     fn open_listed_prompt(&mut self, target: NoteTarget, existing: Option<Note>) {
-        let presets = match self.note_presets() {
-            Ok(presets) => presets,
-            Err(e) => {
-                self.set_status_level(format!("Cannot read the presets: {e}"), StatusLevel::Error);
-                return;
-            }
-        };
         if let Overlay::Notes(overlay) = &mut self.overlay {
-            overlay.prompt = Some(NotePrompt::new(target, presets, existing));
+            overlay.prompt = Some(NotePrompt::new(target, existing));
         }
     }
 
@@ -983,12 +839,6 @@ impl App {
     }
 }
 
-/// The JSON a test daemon answers `note.presets` with: the built-in presets.
-#[cfg(test)]
-pub(crate) fn presets_answer() -> serde_json::Value {
-    json!({ "presets": mp_core::config::default_note_presets() })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1000,7 +850,6 @@ mod tests {
     fn prompt(existing: Option<Note>) -> NotePrompt {
         NotePrompt::new(
             NoteTarget::Rows(vec!["mp://work/INBOX/a@x".to_string()]),
-            mp_core::config::default_note_presets(),
             existing,
         )
     }
@@ -1012,7 +861,6 @@ mod tests {
             account: "work".to_string(),
             message_id: Some("a@x".to_string()),
             draft_id: None,
-            preset: Some("r".to_string()),
             text: "say yes".to_string(),
             state,
             result: (state == NoteState::Done).then(|| "Drafted".to_string()),
@@ -1025,168 +873,124 @@ mod tests {
         }
     }
 
-    /// A preset that needs no text saves on its letter.
+    /// A new note opens on an empty line; typed words save on Enter, the
+    /// line trimmed.
     #[test]
-    fn a_preset_with_no_text_saves_on_its_letter() {
+    fn a_new_note_saves_its_text_on_enter() {
         let mut p = prompt(None);
-        assert_eq!(
-            p.key(key(KeyCode::Char('s'))),
-            NotePromptOutcome::Save {
-                preset: Some("s".to_string()),
-                text: String::new(),
-                send: false
-            }
-        );
-    }
-
-    /// A preset that needs text waits for a line, then Enter.
-    #[test]
-    fn a_preset_that_needs_text_waits_for_the_line() {
-        let mut p = prompt(None);
-        assert_eq!(p.key(key(KeyCode::Char('r'))), NotePromptOutcome::Pending);
-        assert_eq!(p.text_prefix(), "note (Reply): ");
-        for c in "ok ".chars() {
-            p.key(key(KeyCode::Char(c)));
+        assert_eq!(p.text, "");
+        for c in "say yes ".chars() {
+            assert_eq!(p.key(key(KeyCode::Char(c))), NotePromptOutcome::Pending);
         }
         assert_eq!(
             p.key(key(KeyCode::Enter)),
             NotePromptOutcome::Save {
-                preset: Some("r".to_string()),
-                text: "ok".to_string(),
-                send: false
-            }
-        );
-    }
-
-    /// Space goes to free text, which may not be empty; an unknown letter
-    /// is refused; Esc cancels.
-    #[test]
-    fn space_types_free_text_which_needs_words() {
-        let mut p = prompt(None);
-        assert!(matches!(
-            p.key(key(KeyCode::Char('z'))),
-            NotePromptOutcome::Refused(_)
-        ));
-        assert_eq!(p.key(key(KeyCode::Char(' '))), NotePromptOutcome::Pending);
-        assert!(matches!(
-            p.key(key(KeyCode::Enter)),
-            NotePromptOutcome::Refused(_)
-        ));
-        p.key(key(KeyCode::Char('x')));
-        assert_eq!(
-            p.key(key(KeyCode::Enter)),
-            NotePromptOutcome::Save {
-                preset: None,
-                text: "x".to_string(),
-                send: false
-            }
-        );
-        assert_eq!(p.key(key(KeyCode::Esc)), NotePromptOutcome::Cancel);
-    }
-
-    /// An open note opens on its text for editing; Backspace past its start
-    /// goes back to the presets, where Backspace clears it.
-    #[test]
-    fn an_open_note_is_pre_filled_and_can_be_cleared() {
-        let mut p = prompt(Some(note(NoteState::Open)));
-        assert_eq!(
-            p.stage,
-            NoteStage::Text {
-                preset: Some("r".to_string()),
                 text: "say yes".to_string(),
                 send: false
             }
         );
-        for _ in 0.."say yes".len() {
-            p.key(key(KeyCode::Backspace));
-        }
-        assert_eq!(p.key(key(KeyCode::Backspace)), NotePromptOutcome::Pending);
-        assert_eq!(p.stage, NoteStage::Choose);
-        assert_eq!(p.key(key(KeyCode::Backspace)), NotePromptOutcome::Clear);
     }
 
-    /// A done note offers its result, clear, or a new instruction.
+    /// Enter on an empty line of unnoted mail is refused with a sentence;
+    /// Esc cancels.
     #[test]
-    fn a_done_note_offers_clear_or_a_new_instruction() {
+    fn an_empty_enter_on_unnoted_mail_is_refused() {
+        let mut p = prompt(None);
+        assert!(matches!(
+            p.key(key(KeyCode::Enter)),
+            NotePromptOutcome::Refused(why) if !why.is_empty()
+        ));
+        assert_eq!(p.key(key(KeyCode::Esc)), NotePromptOutcome::Cancel);
+    }
+
+    /// An open note opens on its text for editing; emptied, an Enter clears
+    /// it, and Backspace on the empty line does nothing.
+    #[test]
+    fn an_open_note_is_pre_filled_and_an_empty_enter_clears_it() {
+        let mut p = prompt(Some(note(NoteState::Open)));
+        assert_eq!(p.text, "say yes");
+        for _ in 0.."say yes".len() + 3 {
+            assert_eq!(p.key(key(KeyCode::Backspace)), NotePromptOutcome::Pending);
+        }
+        assert_eq!(p.text, "");
+        assert_eq!(p.key(key(KeyCode::Enter)), NotePromptOutcome::Clear);
+    }
+
+    /// A done note opens on an empty line with its result in the hint, so
+    /// what is typed is a new instruction.
+    #[test]
+    fn a_done_note_shows_its_result_and_takes_a_new_instruction() {
         let mut p = prompt(Some(note(NoteState::Done)));
-        assert_eq!(p.stage, NoteStage::Choose);
-        assert!(p
-            .choices()
-            .starts_with("done: Drafted  \u{232b} clear  r Reply"));
+        assert_eq!(p.text, "");
+        assert!(
+            p.hint().starts_with("done: Drafted  Enter save"),
+            "{}",
+            p.hint()
+        );
+        assert!(p.hint().contains("empty Enter clears"), "{}", p.hint());
+        p.key(key(KeyCode::Char('x')));
         assert_eq!(
-            p.key(key(KeyCode::Char('e'))),
+            p.key(key(KeyCode::Enter)),
             NotePromptOutcome::Save {
-                preset: Some("e".to_string()),
-                text: String::new(),
+                text: "x".to_string(),
                 send: false
             }
         );
-        assert_eq!(p.key(key(KeyCode::Delete)), NotePromptOutcome::Clear);
+    }
+
+    /// The hint names Enter and Ctrl+S, and the empty-Enter clear only on
+    /// noted mail.
+    #[test]
+    fn the_hint_names_the_keys() {
+        assert_eq!(prompt(None).hint(), "Enter save  Ctrl+S save and send");
+        assert_eq!(
+            prompt(Some(note(NoteState::Open))).hint(),
+            "Enter save  Ctrl+S save and send  empty Enter clears"
+        );
+    }
+
+    /// In a narrow line the keys come first, then the clear, then the
+    /// result, cut; below the keys' width nothing shows.
+    #[test]
+    fn a_narrow_hint_keeps_the_keys_first() {
+        let done = prompt(Some(note(NoteState::Done)));
+        assert_eq!(done.hint_within(40), "Enter save  Ctrl+S save and send");
+        assert_eq!(
+            done.hint_within(52),
+            "Enter save  Ctrl+S save and send  empty Enter clears"
+        );
+        assert_eq!(
+            done.hint_within(66),
+            "done: Draft\u{2026}  Enter save  Ctrl+S save and send  empty Enter clears"
+        );
+        assert_eq!(done.hint_within(20), "");
     }
 
     fn ctrl_s() -> KeyEvent {
         KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)
     }
 
-    /// Ctrl+S saves the line being typed and asks for the send, the free
-    /// text still needing words; Enter only saves.
+    /// Ctrl+S saves the line and asks for the send; an empty line is
+    /// refused, never sent as a clear; other control keys do nothing.
     #[test]
     fn ctrl_s_saves_the_line_and_sends() {
         let mut p = prompt(None);
-        p.key(key(KeyCode::Char(' ')));
+        assert!(matches!(p.key(ctrl_s()), NotePromptOutcome::Refused(_)));
+        let mut p = prompt(Some(note(NoteState::Open)));
+        p.text.clear();
         assert!(matches!(p.key(ctrl_s()), NotePromptOutcome::Refused(_)));
         p.key(key(KeyCode::Char('x')));
         assert_eq!(
+            p.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+            NotePromptOutcome::Pending
+        );
+        assert_eq!(
             p.key(ctrl_s()),
             NotePromptOutcome::Save {
-                preset: None,
                 text: "x".to_string(),
                 send: true
             }
         );
-        let mut p = prompt(None);
-        p.key(key(KeyCode::Char('r')));
-        p.key(key(KeyCode::Char('o')));
-        assert_eq!(
-            p.key(ctrl_s()),
-            NotePromptOutcome::Save {
-                preset: Some("r".to_string()),
-                text: "o".to_string(),
-                send: true
-            }
-        );
-    }
-
-    /// A preset's capital letter sends too: at once for a preset with no
-    /// text, on the Enter of its line for one that needs text; a capital no
-    /// preset has is refused.
-    #[test]
-    fn a_capital_preset_letter_saves_and_sends() {
-        let mut p = prompt(None);
-        assert_eq!(
-            p.key(key(KeyCode::Char('S'))),
-            NotePromptOutcome::Save {
-                preset: Some("s".to_string()),
-                text: String::new(),
-                send: true
-            }
-        );
-        let mut p = prompt(None);
-        assert_eq!(p.key(key(KeyCode::Char('R'))), NotePromptOutcome::Pending);
-        p.key(key(KeyCode::Char('o')));
-        assert_eq!(
-            p.key(key(KeyCode::Enter)),
-            NotePromptOutcome::Save {
-                preset: Some("r".to_string()),
-                text: "o".to_string(),
-                send: true
-            }
-        );
-        let mut p = prompt(None);
-        assert!(matches!(
-            p.key(key(KeyCode::Char('Z'))),
-            NotePromptOutcome::Refused(_)
-        ));
     }
 
     /// A row's state is its note's: a draft by id, a message by the key of

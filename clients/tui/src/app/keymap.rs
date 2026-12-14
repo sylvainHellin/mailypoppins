@@ -343,7 +343,7 @@ pub enum KeyAction {
     /// (PERSO-315).
     ToggleNotedFilter,
     /// `n`: the note prompt on the cursor row or the selection (PERSO-315):
-    /// a preset letter, Space for free text, a line of text, Enter.
+    /// a line of free text, then Enter.
     NoteMessage,
     /// `N`: the notes of every account, to edit, drop, copy or send to the
     /// coding agent (PERSO-315).
@@ -1118,15 +1118,14 @@ pub static KEYMAP: &[KeyBinding] = &[
         false,
     ),
     // A note for the coding agent on the message, the draft or the
-    // selection (PERSO-315): a one-line prompt over the list with the
-    // daemon's presets.
+    // selection (PERSO-315): a one-line prompt of free text over the list.
     bg(
         "n",
         Chord::Char('n'),
         KeyCtx::Message,
         Guard::NonEmptyList,
         KeyAction::NoteMessage,
-        "Note for the agent (a preset, or Space for free text)",
+        "Note for the agent (a line of free text)",
         false,
     ),
     // PERSO-261: `B` is bound in no context of either client.
@@ -1690,7 +1689,7 @@ pub static KEYMAP: &[KeyBinding] = &[
     manual(
         "Ctrl+S",
         KeyCtx::Notes,
-        "In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)",
+        "In the note prompt: save, then send the open notes to the agent",
         false,
     ),
     short(

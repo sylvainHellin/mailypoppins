@@ -19,7 +19,7 @@
 //! id, the two namespaces kept apart. The mailbox the note was set in is kept
 //! beside the key as a hint for the selector an answer prints, never as part
 //! of the key. At most one note is on a key: setting another replaces its
-//! preset and text and opens it again. When a draft is sent, its note moves
+//! text and opens it again. When a draft is sent, its note moves
 //! onto the Message-ID it went out with ([`follow_sent_draft`]).
 //!
 //! A note keeps a snapshot of the `From`, the `To` and the subject taken when
@@ -59,7 +59,7 @@ use anyhow::Context;
 use log::warn;
 use serde::{Deserialize, Serialize};
 
-use mp_protocol::note::{Note, NotePreset, NoteState};
+use mp_protocol::note::{Note, NoteState};
 
 use crate::selector::{MessageRowRef, Selector};
 
@@ -342,7 +342,10 @@ impl Version {
             Version::Note(note) => serde_json::json!([
                 note.id,
                 note.account,
-                note.preset,
+                // The retired preset (PERSO-443), `null` on a note set since:
+                // a version synced with one keeps the fingerprint its
+                // message names on every machine, upgraded or not.
+                note.legacy_preset,
                 note.text,
                 note.state.as_str(),
                 note.result,
@@ -441,8 +444,13 @@ pub struct Stored {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mailbox: Option<String>,
     pub account: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<String>,
+    /// The preset of a note set while notes had presets (PERSO-443), kept
+    /// only for the version's fingerprint, which the message syncing it
+    /// names: no answer, prompt or client reads it, and setting or editing
+    /// the note drops it.
+    #[serde(rename = "preset", default, skip_serializing_if = "Option::is_none")]
+    pub legacy_preset: Option<String>,
+    /// The instruction. A note set while notes had presets may hold `""`.
     #[serde(default)]
     pub text: String,
     pub state: NoteState,
@@ -494,7 +502,6 @@ impl Stored {
             account: self.account.clone(),
             message_id,
             draft_id,
-            preset: self.preset.clone(),
             text: self.text.clone(),
             state: self.state,
             result: self.result.clone(),
@@ -507,19 +514,10 @@ impl Stored {
         }
     }
 
-    /// Set the note's instruction again and open it: with `keep`, a field
-    /// `content` leaves out keeps its stored value, else it is cleared.
-    fn reset(&mut self, content: &Content, keep: bool) {
-        match (&content.preset, keep) {
-            (Some(preset), _) => self.preset = Some(preset.clone()),
-            (None, true) => {}
-            (None, false) => self.preset = None,
-        }
-        match (&content.text, keep) {
-            (Some(text), _) => self.text = text.clone(),
-            (None, true) => {}
-            (None, false) => self.text.clear(),
-        }
+    /// Set the note's instruction again and open it.
+    fn reset(&mut self, text: &str) {
+        self.legacy_preset = None;
+        self.text = text.to_string();
         self.state = NoteState::Open;
         self.result = None;
     }
@@ -655,17 +653,6 @@ fn record_marked(path: &Path, before: &NotesFile, after: &NotesFile) {
     }
 }
 
-/// The instruction a set gives a note: a field left out is none on a note
-/// set on mail or for a new email, and keeps the stored value on a note set
-/// again by its id.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Content {
-    /// The key of a configured preset, checked by the caller.
-    pub preset: Option<String>,
-    /// What the user typed.
-    pub text: Option<String>,
-}
-
 /// The selector the hint names for a message note: the full
 /// `mp://<account>/<mailbox>/<key>`, never the elided form, which a message
 /// held in several mailboxes does not resolve.
@@ -726,21 +713,23 @@ impl Key {
     }
 }
 
-/// Set `content` on each of `targets`, in one write, and answer the notes
-/// set, in the order of `targets`.
+/// Set the instruction `text` on each of `targets`, in one write, and answer
+/// the notes set, in the order of `targets`.
 ///
-/// A target that already has a note replaces its preset and text and opens it
-/// again, keeping its id and its place; a [`Target::Mail`] also takes the
-/// snapshot again, and a [`Target::Id`] keeps the preset or the text
-/// `content` leaves out. An id no note has, and a note left with neither a
-/// preset nor a text, are refused and nothing is written.
+/// A target that already has a note replaces its text and opens it again,
+/// keeping its id and its place; a [`Target::Mail`] also takes the snapshot
+/// again. An empty text and an id no note has are refused and nothing is
+/// written.
 pub fn set(
     path: &Path,
     targets: &[Target],
-    content: &Content,
+    text: &str,
     now: &str,
     publish: Publish<'_>,
 ) -> Result<Vec<Note>> {
+    if text.trim().is_empty() {
+        return Err(NotesError::Refused("a note needs a text".to_string()));
+    }
     let _turn = locked();
     let mut file = read(path)?;
     let mut set = Vec::with_capacity(targets.len());
@@ -763,7 +752,7 @@ pub fn set(
             Some(index) => {
                 let note = &mut file.notes[index];
                 let before = note.clone();
-                note.reset(content, matches!(target, Target::Id(_)));
+                note.reset(text);
                 if let Target::Mail {
                     mailbox,
                     from,
@@ -812,8 +801,8 @@ pub fn set(
                     on,
                     mailbox,
                     account,
-                    preset: content.preset.clone(),
-                    text: content.text.clone().unwrap_or_default(),
+                    legacy_preset: None,
+                    text: text.to_string(),
                     state: NoteState::Open,
                     result: None,
                     created: now.to_string(),
@@ -827,12 +816,6 @@ pub fn set(
                 file.notes.len() - 1
             }
         };
-        let note = &file.notes[index];
-        if note.preset.is_none() && note.text.trim().is_empty() {
-            return Err(NotesError::Refused(
-                "a note needs a preset or a text".to_string(),
-            ));
-        }
         set.push(index);
     }
     if changed {
@@ -1136,10 +1119,10 @@ fn mint_id(taken: impl Fn(&str) -> bool) -> String {
 /// `note.handoff` answer, rendered here alone so every client hands an agent
 /// the same text. `""` for no notes.
 ///
-/// A preset note reads `<label>: <instruction>` from `presets`, the
-/// configuration's, followed by the user's text; a preset the configuration
-/// no longer has is named by its key.
-pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
+/// Each note gives its text under its selector; the opening says how to do
+/// what a note asks often enough to be worth a sentence, answering and
+/// passing on an email and reviewing a draft.
+pub fn render(notes: &[Note]) -> String {
     if notes.is_empty() {
         return String::new();
     }
@@ -1156,6 +1139,10 @@ pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
          (`--all` to reply to all); to pass one on, with \
          `mp draft forward <selector> --body-file -`, then add the recipients in the file \
          `mp draft path` gives for the draft it prints.\n\
+         A note that asks to review a draft wants spelling and grammar (fix them in the draft), \
+         an attachment the text mentions but the draft lacks, a question from the mail it \
+         answers that it leaves unanswered, and wrong names or dates; post what you found as \
+         the result and change nothing beyond spelling and grammar.\n\
          A note without a selector asks for a new email: write it as its item says, then \
          close it with `mp notes done --id <id> --result \"...\"`.\n\
          Never send or approve anything.\n\n",
@@ -1185,12 +1172,6 @@ pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
                     note.account
                 ));
             }
-        }
-        if let Some(key) = &note.preset {
-            lines.push(match presets.iter().find(|preset| preset.key == *key) {
-                Some(preset) => format!("{}: {}", preset.label, preset.instruction),
-                None => format!("Preset {key}, which the configuration no longer has."),
-            });
         }
         lines.extend(note.text.lines().map(str::to_string));
         let number = format!("{}. ", index + 1);
@@ -1312,13 +1293,6 @@ mod tests {
         }
     }
 
-    fn content(preset: Option<&str>, text: &str) -> Content {
-        Content {
-            preset: preset.map(str::to_string),
-            text: Some(text.to_string()),
-        }
-    }
-
     fn file() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(NOTES_FILE);
@@ -1342,7 +1316,7 @@ mod tests {
         let first = set(
             &path,
             &[mail("mp://tum/inbox/a", "A")],
-            &content(Some("s"), ""),
+            "Summarize it.",
             NOW,
             &mut |_| {},
         )
@@ -1354,7 +1328,7 @@ mod tests {
         set(
             &path,
             &[mail("mp://tum/inbox/b", "B")],
-            &content(None, "x"),
+            "x",
             NOW,
             &mut |_| {},
         )
@@ -1371,7 +1345,7 @@ mod tests {
         let again = set(
             &path,
             &[mail("mp://tum/archive/a", "A, renamed")],
-            &content(Some("r"), "yes"),
+            "yes",
             LATER,
             &mut |_| {},
         )
@@ -1380,7 +1354,7 @@ mod tests {
         assert_eq!(again.id, first.id);
         assert_eq!(again.state, NoteState::Open);
         assert_eq!(again.result, None);
-        assert_eq!(again.preset.as_deref(), Some("r"));
+        assert_eq!(again.text, "yes");
         assert_eq!(again.subject, "A, renamed");
         assert_eq!(again.selector.as_deref(), Some("mp://tum/archive/a"));
         assert_eq!(again.message_id.as_deref(), Some("a"));
@@ -1416,7 +1390,7 @@ mod tests {
                 &[Target::NewEmail {
                     account: "tum".to_string(),
                 }],
-                &content(None, "write to Ada"),
+                "write to Ada",
                 NOW,
                 &mut |_| {},
             )
@@ -1435,7 +1409,7 @@ mod tests {
         let edited = set(
             &path,
             &[Target::Id(id.clone())],
-            &content(None, "to Ada and Bo"),
+            "to Ada and Bo",
             LATER,
             &mut |_| {},
         )
@@ -1447,7 +1421,7 @@ mod tests {
         let why = refused(set(
             &path,
             &[mail("mp://tum/inbox/a", "A"), Target::Id("zzzzzzzz".into())],
-            &content(None, "x"),
+            "x",
             NOW,
             &mut |_| {},
         ));
@@ -1455,73 +1429,45 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
-    /// A note set again by its id keeps the field the call leaves out: a text
-    /// alone keeps the preset, a preset alone keeps the text, and a note left
-    /// with neither is refused. A note set again on its mail replaces both.
+    /// A note set again by its id takes the new text, whatever it is on, and
+    /// an empty text is refused, on an edit as on new mail, writing nothing.
     #[test]
-    fn an_edit_by_id_keeps_what_it_leaves_out() {
+    fn an_edit_by_id_replaces_the_text_and_an_empty_one_is_refused() {
         let (_dir, path) = file();
         let note = set(
             &path,
             &[mail("mp://tum/inbox/a", "A")],
-            &content(Some("r"), "yes"),
+            "yes",
             NOW,
             &mut |_| {},
         )
         .unwrap()
         .remove(0);
-        let edit = |preset: Option<&str>, text: Option<&str>| {
+        let edit = |text: &str| {
             set(
                 &path,
                 &[Target::Id(note.id.clone())],
-                &Content {
-                    preset: preset.map(str::to_string),
-                    text: text.map(str::to_string),
-                },
+                text,
                 LATER,
                 &mut |_| {},
             )
         };
-        let edited = edit(None, Some("yes, Thursday")).unwrap().remove(0);
+        let edited = edit("yes, Thursday").unwrap().remove(0);
         assert_eq!(
-            (edited.preset.as_deref(), edited.text.as_str()),
-            (Some("r"), "yes, Thursday")
-        );
-        let edited = edit(Some("d"), None).unwrap().remove(0);
-        assert_eq!(
-            (edited.preset.as_deref(), edited.text.as_str()),
-            (Some("d"), "yes, Thursday")
-        );
-        let replaced = set(
-            &path,
-            &[mail("mp://tum/inbox/a", "A")],
-            &Content {
-                preset: None,
-                text: Some("only this".to_string()),
-            },
-            LATER,
-            &mut |_| {},
-        )
-        .unwrap()
-        .remove(0);
-        assert_eq!(
-            (replaced.preset, replaced.text.as_str()),
-            (None, "only this")
+            (edited.id.as_str(), edited.text.as_str()),
+            (note.id.as_str(), "yes, Thursday")
         );
         let before = std::fs::read(&path).unwrap();
-        assert_eq!(
-            refused(edit(None, Some(""))),
-            "a note needs a preset or a text"
-        );
+        assert_eq!(refused(edit(" \n")), "a note needs a text");
         assert_eq!(
             refused(set(
                 &path,
                 &[mail("mp://tum/inbox/b", "B")],
-                &Content::default(),
+                "",
                 LATER,
                 &mut |_| {},
             )),
-            "a note needs a preset or a text"
+            "a note needs a text"
         );
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
@@ -1536,7 +1482,7 @@ mod tests {
         let note = set(
             &path,
             &[mail("mp://tum/inbox/a", "A")],
-            &content(Some("r"), "original"),
+            "original",
             NOW,
             &mut |_| {},
         )
@@ -1545,15 +1491,9 @@ mod tests {
         let mut heard = 0;
         let before = std::fs::read(&path).unwrap();
         for target in [mail("mp://tum/inbox/a", "A"), Target::Id(note.id.clone())] {
-            let again = set(
-                &path,
-                &[target],
-                &content(Some("r"), "original"),
-                LATER,
-                &mut |_| heard += 1,
-            )
-            .unwrap()
-            .remove(0);
+            let again = set(&path, &[target], "original", LATER, &mut |_| heard += 1)
+                .unwrap()
+                .remove(0);
             assert_eq!(again, note);
         }
         assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -1572,7 +1512,7 @@ mod tests {
         set(
             &path,
             &[mail("mp://tum/inbox/a", "A"), mail("mp://tum/inbox/b", "B")],
-            &content(Some("s"), ""),
+            "Summarize it.",
             NOW,
             &mut |_| {},
         )
@@ -1624,7 +1564,7 @@ mod tests {
             on: on.map(|mid| NoteKey::message("tum", mid)),
             mailbox: on.map(|_| "inbox".to_string()),
             account: "tum".to_string(),
-            preset: None,
+            legacy_preset: None,
             text: text.to_string(),
             state: NoteState::Open,
             result: None,
@@ -1665,7 +1605,7 @@ mod tests {
         let notes = set(
             &path,
             &[mail("mp://tum/inbox/a", "A"), mail("mp://tum/inbox/b", "B")],
-            &content(None, "x"),
+            "x",
             NOW,
             &mut |_| {},
         )
@@ -1675,7 +1615,7 @@ mod tests {
             &[Target::NewEmail {
                 account: "perso".to_string(),
             }],
-            &content(None, "y"),
+            "y",
             NOW,
             &mut |_| {},
         )
@@ -1709,7 +1649,7 @@ mod tests {
                 mail("mp://tum/inbox/b", "B"),
                 mail("mp://tum/inbox/c", "C"),
             ],
-            &content(None, "ours"),
+            "ours",
             "2026-11-16T09:40:00Z",
             &mut |_| {},
         )
@@ -1752,7 +1692,7 @@ mod tests {
         let ours = set(
             &path,
             &[mail("mp://tum/inbox/a", "A"), mail("mp://tum/inbox/b", "B")],
-            &content(None, "ours"),
+            "ours",
             NOW,
             &mut |_| {},
         )
@@ -1761,7 +1701,7 @@ mod tests {
         set(
             &path,
             &[Target::Id(b.clone())],
-            &content(None, "edited after the clear"),
+            "edited after the clear",
             "2026-11-16T11:00:00Z",
             &mut |_| {},
         )
@@ -1800,7 +1740,7 @@ mod tests {
         let ours = set(
             &path,
             &[mail("mp://tum/inbox/a", "A")],
-            &content(None, "ours"),
+            "ours",
             NOW,
             &mut |_| {},
         )
@@ -1833,7 +1773,7 @@ mod tests {
         set(
             &path,
             &[mail("mp://tum/inbox/a", "A")],
-            &content(None, "newer"),
+            "newer",
             LATER,
             &mut |_| {},
         )
@@ -1890,7 +1830,7 @@ mod tests {
             set(
                 &path,
                 &[Target::Id("e0000001".to_string())],
-                &content(None, &text),
+                &text,
                 LATER,
                 &mut |_| {},
             )
@@ -1916,7 +1856,7 @@ mod tests {
         set(
             &home,
             &[Target::Id("e0000001".to_string())],
-            &content(None, "edited at home"),
+            "edited at home",
             NOW,
             &mut |_| {},
         )
@@ -1958,7 +1898,7 @@ mod tests {
             set(
                 &mac,
                 &[Target::Id("e0000001".to_string())],
-                &content(None, text),
+                text,
                 at,
                 &mut |_| {},
             )
@@ -1967,7 +1907,7 @@ mod tests {
         set(
             &home,
             &[Target::Id("e0000001".to_string())],
-            &content(None, "home, later"),
+            "home, later",
             LATER,
             &mut |_| {},
         )
@@ -1997,7 +1937,7 @@ mod tests {
             set(
                 &mac,
                 &[mail("mp://tum/inbox/a", "A")],
-                &content(None, text),
+                text,
                 at,
                 &mut |_| {},
             )
@@ -2006,7 +1946,7 @@ mod tests {
         let ours = set(
             &home,
             &[mail("mp://tum/inbox/a", "A")],
-            &content(None, "home, later"),
+            "home, later",
             LATER,
             &mut |_| {},
         )
@@ -2032,7 +1972,7 @@ mod tests {
         let a = set(
             &path,
             &[mail("mp://tum/inbox/a", "A"), mail("mp://tum/inbox/b", "B")],
-            &content(None, "x"),
+            "x",
             NOW,
             &mut |_| {},
         )
@@ -2082,7 +2022,7 @@ mod tests {
                 mail("mp://tum/inbox/b", "B"),
                 mail("mp://tum/inbox/c", "C"),
             ],
-            &content(Some("s"), ""),
+            "Summarize it.",
             NOW,
             &mut |_| {},
         )
@@ -2137,7 +2077,7 @@ mod tests {
                 to: "ada@example.com".to_string(),
                 subject: "Re: Review".to_string(),
             }],
-            &content(Some("p"), ""),
+            "Summarize it.",
             NOW,
             &mut |_| {},
         )
@@ -2191,7 +2131,7 @@ mod tests {
                     set(
                         path,
                         &[mail(&format!("mp://tum/inbox/m{n}"), "M")],
-                        &content(None, "x"),
+                        "x",
                         NOW,
                         &mut |notes| published.lock().unwrap().push(notes),
                     )
@@ -2216,7 +2156,7 @@ mod tests {
             set(
                 &path,
                 &[mail("mp://tum/inbox/a", "A")],
-                &content(None, "x"),
+                "x",
                 NOW,
                 &mut |_| {},
             ),
@@ -2238,7 +2178,7 @@ mod tests {
         set(
             &path,
             &[mail("mp://tum/inbox/a", "A")],
-            &content(None, "x"),
+            "x",
             NOW,
             &mut |_| {},
         )
@@ -2270,7 +2210,7 @@ mod tests {
         set(
             &path,
             &[mail("mp://tum/inbox/a@x", "A")],
-            &content(None, "x"),
+            "x",
             NOW,
             &mut |_| {},
         )
@@ -2284,7 +2224,7 @@ mod tests {
                 to: String::new(),
                 subject: String::new(),
             }],
-            &content(Some("p"), ""),
+            "Summarize it.",
             NOW,
             &mut |_| {},
         )
@@ -2321,7 +2261,7 @@ mod tests {
                 mail("mp://tum/sent/b", "B"),
                 mail("mp://tum/inbox/c", "C"),
             ],
-            &content(Some("s"), ""),
+            "Summarize it.",
             NOW,
             &mut |_| {},
         )
@@ -2346,10 +2286,10 @@ mod tests {
 
     /// The batch prompt every client hands an agent, over a received
     /// message, a draft whose target is gone, a new email with a two-line
-    /// text, and a preset the configuration dropped.
+    /// text, and a note set while notes had presets, whose text is empty.
     #[test]
     fn the_batch_prompt() {
-        let note = |id: &str, selector: Option<&str>, preset: Option<&str>, text: &str| {
+        let note = |id: &str, selector: Option<&str>, text: &str| {
             let key = selector.map(|s| crate::selector::parse(s).unwrap());
             let draft = key
                 .as_ref()
@@ -2361,7 +2301,6 @@ mod tests {
                 account: "tum".to_string(),
                 message_id: key.clone().filter(|_| !draft),
                 draft_id: key.filter(|_| draft),
-                preset: preset.map(str::to_string),
                 text: text.to_string(),
                 state: NoteState::Open,
                 result: None,
@@ -2377,7 +2316,6 @@ mod tests {
             note(
                 "e5a7712c",
                 None,
-                None,
                 "Ask Ada whether the review moves to Friday.\nCopy Bo.",
             ),
             Note {
@@ -2387,8 +2325,7 @@ mod tests {
                 ..note(
                     "c41f09ab",
                     Some("mp://tum/inbox/thesis-42@tum.de"),
-                    Some("s"),
-                    "",
+                    "Summarize in three lines: who, what is asked, by when.",
                 )
             },
             Note {
@@ -2399,25 +2336,18 @@ mod tests {
                 ..note(
                     "d0e83b21",
                     Some("mp://tum/drafts/a3f9c2e1b4d5f607"),
-                    Some("p"),
-                    "",
+                    "Review this draft before I approve it.",
                 )
             },
             Note {
                 from: "Jana Weber <jana.weber@tum.de>".to_string(),
                 subject: "Budget".to_string(),
-                ..note(
-                    "f2b6a0c9",
-                    Some("mp://tum/inbox/budget-7@tum.de"),
-                    Some("q"),
-                    "Say yes.",
-                )
+                ..note("f2b6a0c9", Some("mp://tum/inbox/budget-7@tum.de"), "")
             },
         ];
-        let presets = crate::config::default_note_presets();
-        insta::assert_snapshot!(render(&notes, &presets));
-        assert_eq!(render(&[], &presets), "");
-        assert!(render(&notes[..1], &presets).starts_with("I have a note on one email.\n"));
+        insta::assert_snapshot!(render(&notes));
+        assert_eq!(render(&[]), "");
+        assert!(render(&notes[..1]).starts_with("I have a note on one email.\n"));
     }
 
     /// The committed `note.export` fixture is what this renderer writes for
@@ -2443,9 +2373,6 @@ mod tests {
         let open = select(&listed.notes, None).unwrap();
         let ids: Vec<String> = open.iter().map(|note| note.id.clone()).collect();
         assert_eq!(ids, exported.ids);
-        assert_eq!(
-            render(&open, &crate::config::default_note_presets()),
-            exported.text
-        );
+        assert_eq!(render(&open), exported.text);
     }
 }

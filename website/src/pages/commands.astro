@@ -128,15 +128,14 @@ const blockCommands = [
 ];
 
 const notesCommands = [
-  { command: 'mp notes add <selector>... [--preset <key>] [--text <text>] [--json]', description: 'Set a note on one or more received emails or drafts; a mail that has one gets it replaced and opened again' },
-  { command: 'mp notes new [--preset <key>] --text <text> [--json]', description: 'Set a note asking for a new email from the account (-A, else the first)' },
-  { command: 'mp notes edit <id> [--preset <key>] [--text <text>] [--json]', description: 'Change the preset or the text of a note by its id, keeping the one left out, and open it again' },
+  { command: 'mp notes add <selector>... --text <text> [--json]', description: 'Set a note on one or more received emails or drafts; a mail that has one gets it replaced and opened again' },
+  { command: 'mp notes new --text <text> [--json]', description: 'Set a note asking for a new email from the account (-A, else the first)' },
+  { command: 'mp notes edit <id> --text <text> [--json]', description: 'Change the text of a note by its id, and open it again' },
   { command: 'mp notes list [--state open|handed_off|done] [--json]', description: 'List the notes, newest first, with the subject of the mail, the instruction and the result; a note whose mail is gone is marked orphaned' },
   { command: 'mp notes export [--handoff] [--id <id>]... [--json]', description: 'Print the batch prompt for the open notes, or for the notes named; --handoff marks the open ones handed off' },
   { command: 'mp notes send [--json]', description: "Send the open notes to the pi in the hc terminal email, as the TUI's x does, and mark them handed off once it has them; prints how it took them, and --json prints {outcome, ids, batch}" },
   { command: 'mp notes done <selector>|--id <id> --result <text> [--json]', description: 'Close a note with what was done, the line the clients show on the mail' },
   { command: 'mp notes clear <selector>|--id <id>|--done', description: 'Remove a note, or every done note' },
-  { command: 'mp notes presets [--json]', description: 'List the presets a note takes, in prompt order' },
 ];
 
 const syncOptions = [
@@ -395,9 +394,8 @@ const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
       <CommandTable commands={notesCommands} />
       <p>
         A note is a short instruction on a received email or a draft, or on nothing for a new
-        email: a preset letter (Reply, Decline, Summarize, Explain, Review, Task, Forward, or your own
-        under <code>[notes] presets</code>), a text, or both. The daemon keeps every note in one file
-        beside the stores, so a note survives a rebuilt store, and a note whose mail is gone stays,
+        email, in your own words: "Reply: yes, Thursday works", "Summarize", "Review the draft".
+        The daemon keeps every note in one file beside the stores, so a note survives a rebuilt store, and a note whose mail is gone stays,
         marked orphaned, until you clear it. <code>mp notes export</code> prints the batch prompt the
         daemon renders: it tells an agent to read each mail with <code>mp mail show</code>, carry the note
         out, and close it with <code>mp notes done</code>, and never to send or approve anything.
@@ -422,9 +420,10 @@ const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
       </p>
       <p>
         In the TUI, <kbd>n</kbd> on a message, a draft or a <kbd>v</kbd> selection opens the note
-        prompt: a preset's letter, or <kbd>Space</kbd> for free text, then <kbd>Enter</kbd>. A
-        preset's capital letter, or <kbd>Ctrl</kbd>+<kbd>S</kbd> on the text line, saves the note
-        and sends the open notes to the agent at once. A glyph after the star shows whether the note
+        prompt, one line of text: <kbd>Enter</kbd> saves the note, and <kbd>Ctrl</kbd>+<kbd>S</kbd>
+        saves it and sends the open notes to the agent at once. On a noted mail the line opens on
+        the note's text, and <kbd>Enter</kbd> on an emptied line clears the note; a done note shows
+        its result and takes a new instruction. A glyph after the star shows whether the note
         is open, handed off or done, <kbd>f</kbd><kbd>N</kbd> keeps the noted mail, and the reading
         pane shows the note and its result above the body. <kbd>N</kbd> lists every note; there
         <kbd>x</kbd> (Send to agent) sends the open ones to the agent <code>[agent]</code> names
@@ -435,8 +434,8 @@ const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
       </p>
       <p>
         In the desktop app, <kbd>n</kbd> on a message, a draft or the marked rows opens the note
-        prompt with the presets as buttons; a preset's capital letter, or <kbd>⌘S</kbd>
-        (or <kbd>Ctrl</kbd>+<kbd>S</kbd>) on the text line, saves the note and sends. A glyph
+        prompt, one text field that behaves as the TUI's line: <kbd>Enter</kbd> saves, and
+        <kbd>⌘S</kbd> (or <kbd>Ctrl</kbd>+<kbd>S</kbd>) saves the note and sends. A glyph
         beside the star shows whether a note is open, handed off or done, <kbd>f</kbd><kbd>N</kbd>
         keeps the noted mail, and the reader shows the note and its result above the body.
         <kbd>N</kbd> lists every note; there <kbd>x</kbd> sends the open ones to the

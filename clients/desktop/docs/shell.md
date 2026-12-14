@@ -979,7 +979,7 @@ The agent drafts and never sends; the daemon renders the batch prompt every clie
 
 ### Entry points
 
-- `n`, the TUI's MESSAGE key, from the list or the reader, and the palette's "Note for the agent (a preset, or Space for free text)" open the note prompt on the marked rows, else the cursor row (a conversation header's latest message, a draft, a draft member), else the message the reader shows; a server-only hit says to fetch it first.
+- `n`, the TUI's MESSAGE key, from the list or the reader, and the palette's "Note for the agent (a line of free text)" open the note prompt on the marked rows, else the cursor row (a conversation header's latest message, a draft, a draft member), else the message the reader shows; a server-only hit says to fetch it first.
 - `N` in Mail, and the palette's "Notes for the agent (every account)", open the notes list.
 - `fN`, beside the TUI's `fF`, and the list header's sticky-note button show only the rows with a note, a narrowing the text filter intersects with; the header counts "<n> of <total>".
 
@@ -987,16 +987,19 @@ These rows, and the notes list's under NOTES, are keymap.json's, bound in `src/k
 
 ### The prompt
 
-`NotePromptDialog.tsx` is the overlay `note_prompt`, and `state.notePrompt` its selectors, account, title, the daemon's presets (`note_presets`, read at each open), the note being edited and the step.
+`NotePromptDialog.tsx` is the overlay `note_prompt`, and `state.notePrompt` its selectors, account, title, the note being edited and the text the field starts with.
 
-| Step | Keys |
+The prompt is one text field, focused when it opens: a note is a line of free text, the instruction the agent reads.
+
+| Mail | The field |
 |---|---|
-| letters | a preset's letter picks it: one that needs no text saves at once, one that needs a text goes to the text line; its capital letter does the same and then sends the open notes to the agent; Space goes to free text |
-| text | the line takes the keys, Enter saves (and sends, after a capital letter); ⌘S or Ctrl+S saves, then sends the open notes to the agent; on a noted mail the prompt opens here, its preset and text filled in |
-| done | a done note shows its instruction and result; Backspace clears it (`note_clear`), a letter or Space gives it a new instruction |
+| no note | empty; Enter saves, ⌘S or Ctrl+S saves and then sends the open notes to the agent, and an empty Enter is refused with "Type the instruction, or Escape to cancel" |
+| an open or handed-off note | its text, which Enter saves again; Enter on an emptied field clears the note (`note_clear`), and the hint says so |
+| a done note | empty, under its instruction and its result ("Done: <result>"), so what is typed is a new instruction; the "Clear the note" button, or Enter on the empty field, clears it |
 
+Backspace on an empty field does nothing more, so holding it on a filled field never deletes the note; ⌘S on an empty field is refused, since there is nothing to send.
 Escape writes nothing and closes, back to the notes list when the prompt came from it.
-A save is `note_set_many` on several selectors, `note_set` on one (which replaces the preset and the text and opens the note again), by id on an edited note with no selector, and with `account` alone for a new email; the notice line says "Note saved on <title>", and a refusal stays in the prompt's alert line with the daemon's sentence.
+A save is `note_set_many` on several selectors, `note_set` on one (which replaces the text and opens the note again), by id on an edited note with no selector, and with `account` alone for a new email; the notice line says "Note saved on <title>", and a refusal stays in the prompt's alert line with the daemon's sentence.
 
 ### The glyph and the band
 

@@ -169,7 +169,7 @@
       },
       {
         "key": "n",
-        "action": "Note for the agent (a preset, or Space for free text)"
+        "action": "Note for the agent (a line of free text)"
       },
       {
         "key": "B",
@@ -445,7 +445,7 @@
       },
       {
         "key": "Ctrl+S",
-        "action": "In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)"
+        "action": "In the note prompt: save, then send the open notes to the agent"
       },
       {
         "key": "Esc / q",

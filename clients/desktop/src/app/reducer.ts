@@ -542,8 +542,6 @@ export type Action =
   | { type: "blocked_senders_set"; entries: string[] }
   // The notes on mail (app/notes.ts, PERSO-315).
   | { type: "open_note_prompt"; prompt: NotePrompt }
-  /** A preset's letter whose preset needs a text, or Space (`null`): the text step. */
-  | { type: "note_prompt_pick"; preset: string | null; send: boolean }
   | { type: "open_notes_list" }
   | { type: "notes_loaded"; gen: number; notes: Note[] }
   | { type: "notes_failed"; gen: number; error: GuiError }
@@ -2994,8 +2992,6 @@ function reduce(s: AppState, a: Action): AppState {
       return blockedSendersReplaced(s, a.entries);
     case "open_note_prompt":
       return { ...s, overlay: "note_prompt", notePrompt: a.prompt };
-    case "note_prompt_pick":
-      return s.notePrompt ? { ...s, notePrompt: { ...s.notePrompt, step: "text", preset: a.preset, send: a.send } } : s;
     case "open_notes_list":
       return openNotesList(s);
     case "notes_loaded":

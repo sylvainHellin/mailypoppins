@@ -75,37 +75,24 @@ export async function openNotePrompt(s: AppState, dispatch: Dispatch<Action>): P
   if ("refusal" in targets) return dispatch({ type: "notice", text: targets.refusal });
   try {
     const one = targets.selectors.length === 1 ? targets.selectors[0] : null;
-    const [{ presets }, existing] = await Promise.all([
-      cmd.notePresets(),
-      one ? cmd.noteGet(one).then((l) => l.note) : Promise.resolve(null),
-    ]);
-    dispatch({ type: "open_note_prompt", prompt: promptFor(targets, presets, existing) });
+    const existing = one ? (await cmd.noteGet(one)).note : null;
+    dispatch({ type: "open_note_prompt", prompt: promptFor(targets, existing) });
   } catch (e: unknown) {
     dispatch({ type: "notice", text: `The note prompt did not open: ${asGuiError(e).message}`, level: "error" });
   }
 }
 
 /** The notes list's `a`: the prompt for a note asking for a new email from `account`. */
-export async function openNewMailNote(account: string | null, dispatch: Dispatch<Action>): Promise<void> {
+export function openNewMailNote(account: string | null, dispatch: Dispatch<Action>): void {
   if (!account) return dispatch({ type: "notice", text: "Select an account first: a new email goes out from one" });
-  try {
-    const { presets } = await cmd.notePresets();
-    dispatch({ type: "open_note_prompt", prompt: promptFor({ selectors: [], account, title: `a new email from ${account}` }, presets, null, "notes") });
-  } catch (e: unknown) {
-    dispatch({ type: "notice", text: `The note prompt did not open: ${asGuiError(e).message}`, level: "error" });
-  }
+  dispatch({ type: "open_note_prompt", prompt: promptFor({ selectors: [], account, title: `a new email from ${account}` }, null, "notes") });
 }
 
 /** The notes list's `e`: the prompt on `note`, by its selector, or by its id when it has none or its mail is gone. */
-export async function editNote(note: Note, dispatch: Dispatch<Action>): Promise<void> {
-  try {
-    const { presets } = await cmd.notePresets();
-    const selectors = note.selector && !note.orphaned ? [note.selector] : [];
-    const title = note.selector ? note.subject || "(no subject)" : `a new email from ${note.account}`;
-    dispatch({ type: "open_note_prompt", prompt: promptFor({ selectors, account: note.account, title }, presets, note, "notes") });
-  } catch (e: unknown) {
-    dispatch({ type: "notice", text: `The note prompt did not open: ${asGuiError(e).message}`, level: "error" });
-  }
+export function editNote(note: Note, dispatch: Dispatch<Action>): void {
+  const selectors = note.selector && !note.orphaned ? [note.selector] : [];
+  const title = note.selector ? note.subject || "(no subject)" : `a new email from ${note.account}`;
+  dispatch({ type: "open_note_prompt", prompt: promptFor({ selectors, account: note.account, title }, note, "notes") });
 }
 
 /** What a write came to: `ok`, or the sentence the prompt or the list shows. */
@@ -113,11 +100,11 @@ export type NoteOutcome = { ok: true } | { ok: false; error: string };
 
 /**
  * Save the prompt's note: `note_set_many` on several selectors, `note_set`
- * on one (which replaces its preset and text and opens it again), by id on
- * an edited note with no selector, or with neither for a new email.
+ * on one (which replaces its text and opens it again), by id on an edited
+ * note with no selector, or with neither for a new email.
  */
-export async function saveNote(p: NotePrompt, preset: string | null, text: string, dispatch: Dispatch<Action>): Promise<NoteOutcome> {
-  const content = { ...(preset ? { preset } : {}), text };
+export async function saveNote(p: NotePrompt, text: string, dispatch: Dispatch<Action>): Promise<NoteOutcome> {
+  const content = { text };
   try {
     if (p.selectors.length > 1) {
       await cmd.noteSetMany({ account: p.account, selectors: p.selectors, ...content });
@@ -136,7 +123,7 @@ export async function saveNote(p: NotePrompt, preset: string | null, text: strin
   return { ok: true };
 }
 
-/** `d` in the list, and Clear on a done note's prompt: remove one note. */
+/** `d` in the list, and an empty save or Clear in the prompt: remove one note. */
 export async function dropNote(note: Note, dispatch: Dispatch<Action>): Promise<NoteOutcome> {
   try {
     await cmd.noteClear(note.id);

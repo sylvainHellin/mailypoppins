@@ -18,7 +18,7 @@ use mp_protocol::state::Bootstrap;
 use mp_protocol::EventEnvelope;
 
 use crate::app::{
-    Action, App, EmailEntry, MailboxInfo, MailboxKind, MessageRef, NoteStage, NoteTarget, Overlay,
+    Action, App, EmailEntry, MailboxInfo, MailboxKind, MessageRef, NoteTarget, Overlay,
 };
 
 const INSTANCE: &str = "notes-tests";
@@ -42,7 +42,6 @@ impl crate::queries::Queries for Daemon {
             .push((method.to_string(), params.clone()));
         let mut notes = self.notes.lock().unwrap();
         match method {
-            "note.presets" => Ok(crate::app::notes_presets_answer()),
             "note.get" => {
                 let selector = params["selector"].as_str().unwrap_or_default();
                 let note = notes
@@ -60,7 +59,6 @@ impl crate::queries::Queries for Daemon {
                         .iter()
                         .find(|n| n.selector.as_deref() == Some(selector.as_str()))
                         .cloned();
-                    answer["note_label"] = json!(note.as_ref().map(|_| "Reply"));
                     answer["note"] = json!(note);
                 }
                 Ok(answer)
@@ -102,7 +100,6 @@ fn note(id: &str, key: &str, state: NoteState) -> Note {
         account: "work".to_string(),
         message_id: Some(key.to_string()),
         draft_id: None,
-        preset: Some("r".to_string()),
         text: "say yes".to_string(),
         state,
         result: (state == NoteState::Done).then(|| "Drafted a reply".to_string()),
@@ -201,56 +198,99 @@ fn changed(revision: u64, notes: &[Note]) -> EventEnvelope {
     }
 }
 
-/// `n` then a preset that needs no text writes the note at once, with the
-/// presets read from the daemon.
+/// `n` opens straight on the text line: what is typed is the note, Enter
+/// sets it, and no preset is asked for or sent; Esc writes nothing.
 #[test]
-fn n_then_a_preset_with_no_text_sets_the_note_at_once() {
-    let (mut app, daemon) = app(vec![received(1, "a@x")], vec![]);
-    press(&mut app, 'n');
-    assert!(app.note_prompt.is_some());
-    press(&mut app, 's');
-    assert!(app.note_prompt.is_none());
-    assert_eq!(
-        calls(&daemon),
-        [
-            ("note.presets".to_string(), json!({})),
-            (
-                "note.set".to_string(),
-                json!({"selector": "mp://work/inbox/a@x", "preset": "s", "text": ""})
-            ),
-        ]
-    );
-    assert_eq!(app.status_message.as_deref(), Some("Note set"));
-}
-
-/// A preset that needs text takes a line, then Enter; Esc writes nothing.
-#[test]
-fn n_then_reply_takes_a_line_and_esc_writes_nothing() {
+fn n_opens_on_the_text_line_and_enter_sets_the_note() {
     let (mut app, daemon) = app(vec![received(1, "a@x")], vec![]);
     press(&mut app, 'n');
     key(&mut app, KeyCode::Esc);
     assert!(app.note_prompt.is_none());
+    assert!(calls(&daemon).is_empty(), "Esc wrote nothing");
     press(&mut app, 'n');
-    press(&mut app, 'r');
+    assert!(app.note_prompt.is_some());
     typed(&mut app, "yes, Tuesday");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.note_prompt.is_none());
+    assert_eq!(
+        calls(&daemon),
+        [(
+            "note.set".to_string(),
+            json!({"selector": "mp://work/inbox/a@x", "text": "yes, Tuesday"})
+        )]
+    );
+    assert_eq!(app.status_message.as_deref(), Some("Note set"));
+}
+
+/// Enter on an empty line is refused with a sentence on unnoted mail, and
+/// clears the note on mail that has one, the status line saying so.
+#[test]
+fn enter_on_an_empty_line_clears_a_note_and_is_refused_without_one() {
+    let mut noted = received(1, "a@x");
+    noted.note = Some(NoteState::Open);
+    let (mut app, daemon) = app(
+        vec![noted, received(2, "b@x")],
+        vec![note("n1", "a@x", NoteState::Open)],
+    );
+    press(&mut app, 'j');
+    press(&mut app, 'n');
+    key(&mut app, KeyCode::Enter);
+    assert!(app.note_prompt.is_some(), "the prompt stays open");
+    assert!(calls(&daemon).iter().all(|(m, _)| m == "note.get"));
+    assert!(
+        app.status_message
+            .as_deref()
+            .is_some_and(|s| s.contains("Type the instruction")),
+        "{:?}",
+        app.status_message
+    );
+    key(&mut app, KeyCode::Esc);
+
+    press(&mut app, 'k');
+    press(&mut app, 'n');
+    for _ in "say yes".chars() {
+        key(&mut app, KeyCode::Backspace);
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(app.note_prompt.is_none());
+    assert_eq!(
+        calls(&daemon).last().cloned(),
+        Some(("note.clear".to_string(), json!({"id": "n1"})))
+    );
+    assert_eq!(app.status_message.as_deref(), Some("Note cleared"));
+}
+
+/// Backspace on an empty line does nothing: holding it on a pre-filled line
+/// empties the line and never deletes the note or closes the prompt.
+#[test]
+fn backspace_on_an_empty_line_does_nothing() {
+    let mut noted = received(1, "a@x");
+    noted.note = Some(NoteState::Open);
+    let (mut app, daemon) = app(vec![noted], vec![note("n1", "a@x", NoteState::Open)]);
+    press(&mut app, 'n');
+    for _ in 0..20 {
+        key(&mut app, KeyCode::Backspace);
+    }
+    assert!(app.note_prompt.is_some(), "the prompt stays open");
+    assert!(
+        calls(&daemon).iter().all(|(m, _)| m == "note.get"),
+        "{:?}",
+        calls(&daemon)
+    );
+    typed(&mut app, "say no");
     key(&mut app, KeyCode::Enter);
     assert_eq!(
         calls(&daemon).last().cloned(),
         Some((
             "note.set".to_string(),
-            json!({"selector": "mp://work/inbox/a@x", "preset": "r", "text": "yes, Tuesday"})
+            json!({"selector": "mp://work/inbox/a@x", "text": "say no"})
         ))
     );
-    let sets = calls(&daemon)
-        .iter()
-        .filter(|(m, _)| m == "note.set")
-        .count();
-    assert_eq!(sets, 1, "Esc set nothing");
 }
 
 /// At 80x24 the reader alone is drawn once `Tab` gives it the keyboard,
-/// and `n` there still draws the prompt (PERSO-429): its presets while it
-/// chooses, then the typed text, whichever card has the focus.
+/// and `n` there still draws the prompt line (PERSO-429) with its keys, then
+/// the typed text, whichever card has the focus.
 #[test]
 fn the_note_prompt_is_drawn_over_the_reader_on_one_card() {
     use crate::ui::golden_frames::{render_buffer, text_rows};
@@ -261,9 +301,10 @@ fn the_note_prompt_is_drawn_over_the_reader_on_one_card() {
     press(&mut app, 'n');
     assert!(app.note_prompt.is_some());
     let text = text_rows(&render_buffer(&mut app, 80, 24));
-    assert!(text.contains("note: pick a preset"), "{text}");
-    assert!(text.contains("free text"), "{text}");
-    press(&mut app, 'r');
+    assert!(text.contains("note: "), "{text}");
+    assert!(text.contains("Enter   save"), "{text}");
+    assert!(text.contains("Ctrl+S  save and send"), "{text}");
+    assert!(!text.contains("preset"), "{text}");
     typed(&mut app, "yes, Tuesday");
     let text = text_rows(&render_buffer(&mut app, 80, 24));
     assert!(text.contains("yes, Tuesday"), "{text}");
@@ -281,7 +322,6 @@ fn n_on_a_selection_sets_the_note_on_each_row() {
     press(&mut app, 'j');
     press(&mut app, 'v');
     press(&mut app, 'n');
-    press(&mut app, ' ');
     typed(&mut app, "file it");
     key(&mut app, KeyCode::Enter);
     assert_eq!(
@@ -300,10 +340,56 @@ fn n_on_a_selection_sets_the_note_on_each_row() {
     );
 }
 
-/// `n` on a noted row reads its note and opens on its text; a done note
-/// opens on the presets, where Backspace clears it.
+/// A `v` selection of one noted row, the cursor elsewhere, opens `n` on
+/// that note's text, as the desktop does on one marked row: Enter keeps
+/// the edit on it, and an empty Enter clears it.
 #[test]
-fn n_on_a_noted_row_edits_it_and_on_a_done_one_offers_clear() {
+fn n_on_a_selection_of_one_noted_row_edits_and_clears_its_note() {
+    let mut noted = received(1, "a@x");
+    noted.note = Some(NoteState::Open);
+    let (mut app, daemon) = app(
+        vec![noted, received(2, "b@x")],
+        vec![note("n1", "a@x", NoteState::Open)],
+    );
+    press(&mut app, 'v');
+    press(&mut app, 'j');
+    press(&mut app, 'n');
+    assert_eq!(
+        calls(&daemon),
+        [(
+            "note.get".to_string(),
+            json!({"selector": "mp://work/inbox/a@x"})
+        )]
+    );
+    typed(&mut app, "!");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        calls(&daemon).last().cloned(),
+        Some((
+            "note.set".to_string(),
+            json!({"selector": "mp://work/inbox/a@x", "text": "say yes!"})
+        ))
+    );
+
+    press(&mut app, 'n');
+    for _ in "say yes".chars() {
+        key(&mut app, KeyCode::Backspace);
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(app.note_prompt.is_none());
+    assert_eq!(
+        calls(&daemon).last().cloned(),
+        Some(("note.clear".to_string(), json!({"id": "n1"})))
+    );
+    assert_eq!(app.status_message.as_deref(), Some("Note cleared"));
+}
+
+/// `n` on a noted row reads its note and opens on its text, the hint
+/// saying an empty Enter clears it; a done note opens on an empty line with
+/// its result shown, so what is typed is a new instruction.
+#[test]
+fn n_on_a_noted_row_edits_it_and_on_a_done_one_takes_a_new_instruction() {
+    use crate::ui::golden_frames::{render_buffer, text_rows};
     let mut open = received(1, "a@x");
     open.note = Some(NoteState::Open);
     let mut done = received(2, "b@x");
@@ -315,37 +401,34 @@ fn n_on_a_noted_row_edits_it_and_on_a_done_one_offers_clear() {
             note("n2", "b@x", NoteState::Done),
         ],
     );
+    // One card below 100 columns: the prompt line spans the terminal.
     press(&mut app, 'n');
-    let prompt = app.note_prompt.clone().expect("the prompt");
-    assert_eq!(
-        prompt.stage,
-        NoteStage::Text {
-            preset: Some("r".to_string()),
-            text: "say yes".to_string(),
-            send: false
-        }
-    );
+    let text = text_rows(&render_buffer(&mut app, 99, 30));
+    assert!(text.contains("say yes"), "{text}");
+    assert!(text.contains("empty: clear the note"), "{text}");
     typed(&mut app, "!");
     key(&mut app, KeyCode::Enter);
     assert_eq!(
         calls(&daemon).last().cloned(),
         Some((
             "note.set".to_string(),
-            json!({"selector": "mp://work/inbox/a@x", "preset": "r", "text": "say yes!"})
+            json!({"selector": "mp://work/inbox/a@x", "text": "say yes!"})
         ))
     );
 
     press(&mut app, 'j');
     press(&mut app, 'n');
-    let prompt = app.note_prompt.clone().expect("the prompt");
-    assert_eq!(prompt.stage, NoteStage::Choose);
-    assert!(prompt.choices().starts_with("done: Drafted a reply"));
-    key(&mut app, KeyCode::Backspace);
+    let text = text_rows(&render_buffer(&mut app, 99, 30));
+    assert!(text.contains("done: Drafted a reply"), "{text}");
+    typed(&mut app, "now say no");
+    key(&mut app, KeyCode::Enter);
     assert_eq!(
         calls(&daemon).last().cloned(),
-        Some(("note.clear".to_string(), json!({"id": "n2"})))
+        Some((
+            "note.set".to_string(),
+            json!({"selector": "mp://work/inbox/b@x", "text": "now say no"})
+        ))
     );
-    assert_eq!(app.status_message.as_deref(), Some("Note cleared"));
 }
 
 /// The methods of every call after the bootstrap, in order.
@@ -391,9 +474,8 @@ fn open_the_cursor_row(app: &mut App) {
 }
 
 /// Opening a noted row costs one daemon request (D4): its `message.get`
-/// asks the note and its preset's label with the body, and the band shows
-/// them with no `note.get` or `note.presets`; a row without a note asks
-/// nothing extra.
+/// asks the note with the body, and the band shows it with no `note.get`;
+/// a row without a note asks nothing extra.
 #[test]
 fn opening_a_noted_row_reads_its_note_in_the_body_read() {
     let mut open = readable(1, "a@x");
@@ -410,7 +492,6 @@ fn opening_a_noted_row_reads_its_note_in_the_body_read() {
         app.preview_note.note.as_ref().map(|n| n.id.as_str()),
         Some("n1")
     );
-    assert_eq!(app.preview_note.label.as_deref(), Some("Reply"));
     assert_eq!(app.preview_body.text(), "Hello");
 
     // A frame on the same row asks nothing again.
@@ -470,7 +551,7 @@ fn a_late_note_answer_does_not_land_on_the_row_the_cursor_moved_to() {
 }
 
 /// A daemon older than D4 answers `message.get` without the note: the band
-/// falls back to its own `note.get` and `note.presets`, as before.
+/// falls back to its own `note.get`, as before.
 #[test]
 fn an_older_daemon_still_shows_the_band_through_note_get() {
     let mut open = readable(1, "a@x");
@@ -481,15 +562,11 @@ fn an_older_daemon_still_shows_the_band_through_note_get() {
     };
     let (mut app, daemon) = app_on(older, vec![open], vec![note("n1", "a@x", NoteState::Open)]);
     open_the_cursor_row(&mut app);
-    assert_eq!(
-        methods(&daemon),
-        ["message.get", "note.get", "note.presets"]
-    );
+    assert_eq!(methods(&daemon), ["message.get", "note.get"]);
     assert_eq!(
         app.preview_note.note.as_ref().map(|n| n.id.as_str()),
         Some("n1")
     );
-    assert_eq!(app.preview_note.label.as_deref(), Some("Reply"));
 }
 
 /// `note.changed` gives each row its note's state, a message by its key in
@@ -543,7 +620,7 @@ fn the_notes_list_drops_copies_and_hands_off() {
     };
     assert_eq!(overlay.notes.len(), 2);
     assert_eq!(overlay.open_count(), 1);
-    assert_eq!(overlay.instruction(&overlay.notes[0]), "Reply: say yes");
+    assert_eq!(crate::app::note_instruction(&overlay.notes[0]), "say yes");
     press(&mut app, 'y');
     assert!(matches!(
         app.pending_actions.back(),
@@ -915,19 +992,24 @@ fn x_with_one_open_note_says_1_note() {
     );
 }
 
-/// Send-now: a capital preset letter over the list, and Ctrl+S on the line
-/// typed in the notes list, save the note, then queue the send `x` makes.
+/// Send-now: Ctrl+S on the line typed over the list or in the notes list
+/// saves the note, then queues the send `x` makes; a capital letter is only
+/// text.
 #[test]
 fn send_now_saves_the_note_then_sends_the_open_notes() {
     let (mut app, daemon) = app(vec![received(1, "a@x")], vec![]);
     press(&mut app, 'n');
-    press(&mut app, 'S');
+    typed(&mut app, "Summarize");
+    app.handle_key(KeyEvent::new(
+        KeyCode::Char('s'),
+        crossterm::event::KeyModifiers::CONTROL,
+    ));
     assert!(app.note_prompt.is_none());
     assert_eq!(
         calls(&daemon).last().cloned(),
         Some((
             "note.set".to_string(),
-            json!({"selector": "mp://work/inbox/a@x", "preset": "s", "text": ""})
+            json!({"selector": "mp://work/inbox/a@x", "text": "Summarize"})
         ))
     );
     assert!(matches!(
@@ -938,7 +1020,6 @@ fn send_now_saves_the_note_then_sends_the_open_notes() {
     app.pending_actions.clear();
     press(&mut app, 'N');
     press(&mut app, 'a');
-    press(&mut app, ' ');
     typed(&mut app, "ask Anna");
     app.handle_key(KeyEvent::new(
         KeyCode::Char('s'),
@@ -958,7 +1039,6 @@ fn send_now_saves_the_note_then_sends_the_open_notes() {
 
     app.pending_actions.clear();
     press(&mut app, 'a');
-    press(&mut app, ' ');
     typed(&mut app, "only save");
     key(&mut app, KeyCode::Enter);
     assert!(
@@ -986,7 +1066,6 @@ fn the_notes_list_adds_a_new_email_note_and_edits_one() {
         ),
         _ => panic!("the list closed"),
     }
-    press(&mut app, ' ');
     typed(&mut app, "ask Anna for the slides");
     key(&mut app, KeyCode::Enter);
     assert_eq!(
@@ -1003,7 +1082,7 @@ fn the_notes_list_adds_a_new_email_note_and_edits_one() {
         calls(&daemon).last().cloned(),
         Some((
             "note.set".to_string(),
-            json!({"selector": "mp://work/inbox/a@x", "preset": "r", "text": "say yes now"})
+            json!({"selector": "mp://work/inbox/a@x", "text": "say yes now"})
         ))
     );
     assert!(
@@ -1046,7 +1125,7 @@ fn the_keys_are_in_the_help() {
     );
     assert_eq!(
         find("NOTES", "Ctrl+S"),
-        Some("In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)")
+        Some("In the note prompt: save, then send the open notes to the agent")
     );
 }
 

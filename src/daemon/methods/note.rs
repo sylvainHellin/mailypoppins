@@ -1,16 +1,15 @@
 //! The `note.*` family: the notes on mail (PERSO-315).
 //!
 //! ```text
-//! note.set        {account?, selector?|id?, preset?, text?} -> Note
-//! note.set_many   {account?, selectors, preset?, text?}     -> {notes}
-//! note.list       {state?}                                  -> {notes}
-//! note.get        {account?, selector}                      -> {note}
-//! note.done       {account?, selector|id, result}           -> Note
-//! note.clear      {account?, selector|id}                   -> {removed}
-//! note.clear_done {}                                        -> {removed}
-//! note.export     {ids?}                                    -> {text, ids}
-//! note.handoff    {ids?}                                    -> {text, ids}
-//! note.presets    {}                                        -> {presets}
+//! note.set        {account?, selector?|id?, text} -> Note
+//! note.set_many   {account?, selectors, text}     -> {notes}
+//! note.list       {state?}                        -> {notes}
+//! note.get        {account?, selector}            -> {note}
+//! note.done       {account?, selector|id, result} -> Note
+//! note.clear      {account?, selector|id}         -> {removed}
+//! note.clear_done {}                              -> {removed}
+//! note.export     {ids?}                          -> {text, ids}
+//! note.handoff    {ids?}                          -> {text, ids}
 //! ```
 //!
 //! The file, its order and the batch prompt are [`crate::daemon::notes`].
@@ -44,8 +43,7 @@ use serde_json::Value;
 use mp_protocol::events::KIND_NOTE_CHANGED;
 use mp_protocol::note::{
     Note, NoteClearParams, NoteCleared, NoteDoneParams, NoteExport, NoteExportParams,
-    NoteGetParams, NoteListParams, NoteListing, NoteLookup, NotePreset, NotePresets,
-    NoteSetManyParams, NoteSetParams,
+    NoteGetParams, NoteListParams, NoteListing, NoteLookup, NoteSetManyParams, NoteSetParams,
 };
 use mp_protocol::RpcError;
 
@@ -54,7 +52,7 @@ use super::super::dispatch::{
     CancelToken, ClientCtx, Dispatcher, DomainError, Method, MethodKind, MethodSpec, Outcome,
     ResourceId,
 };
-use super::super::notes::{self, Content, Key, NoteKey, NotesError, Target};
+use super::super::notes::{self, Key, NoteKey, NotesError, Target};
 use super::super::state::events::Event;
 use super::super::state::CanonicalState;
 use super::{internal, invalid_params, only_params};
@@ -62,7 +60,7 @@ use crate::config::AccountConfig;
 use crate::selector::{Namespace, Selector, DRAFTS_MAILBOX};
 
 /// The family, in method-name order.
-pub const NOTE_METHOD_SPECS: [MethodSpec; 10] = [
+pub const NOTE_METHOD_SPECS: [MethodSpec; 9] = [
     MethodSpec::new("note.clear", MethodKind::Command, 1),
     MethodSpec::new("note.clear_done", MethodKind::Command, 1),
     MethodSpec::new("note.done", MethodKind::Command, 1),
@@ -70,7 +68,6 @@ pub const NOTE_METHOD_SPECS: [MethodSpec; 10] = [
     MethodSpec::new("note.get", MethodKind::Query, 1),
     MethodSpec::new("note.handoff", MethodKind::Command, 1),
     MethodSpec::new("note.list", MethodKind::Query, 1),
-    MethodSpec::new("note.presets", MethodKind::Query, 1),
     MethodSpec::new("note.set", MethodKind::Command, 1),
     MethodSpec::new("note.set_many", MethodKind::Command, 1),
 ];
@@ -128,8 +125,7 @@ impl Method for NoteMethod {
                 "note.clear" => self.clear(&params).await,
                 "note.clear_done" => self.clear_done(&params).await,
                 "note.export" => self.export(&params, false).await,
-                "note.handoff" => self.export(&params, true).await,
-                _ => self.presets(&params),
+                _ => self.export(&params, true).await,
             }
         })
     }
@@ -176,9 +172,9 @@ impl NoteMethod {
         let request: NoteSetParams = params_of(
             self.spec.name,
             params,
-            &["account", "selector", "id", "preset", "text"],
+            &["account", "selector", "id", "text"],
         )?;
-        let content = content(&request.preset, &request.text, &self.configured_presets())?;
+        let text = request.text.trim_end().to_string();
         let accounts = self.config.accounts();
         let mut announcer = self.announcer(&accounts);
         let path = notes::path();
@@ -207,7 +203,7 @@ impl NoteMethod {
                     }
                 }
             };
-            let set = notes::set(&path, &[target], &content, &notes::now(), &mut |notes| {
+            let set = notes::set(&path, &[target], &text, &notes::now(), &mut |notes| {
                 announcer.publish(notes)
             })
             .map_err(refusal)?;
@@ -218,15 +214,12 @@ impl NoteMethod {
     }
 
     async fn set_many(&self, params: &Value) -> Result<Outcome, DomainError> {
-        let request: NoteSetManyParams = params_of(
-            self.spec.name,
-            params,
-            &["account", "selectors", "preset", "text"],
-        )?;
+        let request: NoteSetManyParams =
+            params_of(self.spec.name, params, &["account", "selectors", "text"])?;
         if request.selectors.is_empty() {
             return Err(invalid_params("selectors names no message or draft").into());
         }
-        let content = content(&request.preset, &request.text, &self.configured_presets())?;
+        let text = request.text.trim_end().to_string();
         let accounts = self.config.accounts();
         let mut announcer = self.announcer(&accounts);
         let path = notes::path();
@@ -240,7 +233,7 @@ impl NoteMethod {
                     targets.push(target);
                 }
             }
-            let set = notes::set(&path, &targets, &content, &notes::now(), &mut |notes| {
+            let set = notes::set(&path, &targets, &text, &notes::now(), &mut |notes| {
                 announcer.publish(notes)
             })
             .map_err(refusal)?;
@@ -350,7 +343,6 @@ impl NoteMethod {
     /// open notes it gives handed off.
     async fn export(&self, params: &Value, hand_off: bool) -> Result<Outcome, DomainError> {
         let request: NoteExportParams = params_of(self.spec.name, params, &["ids"])?;
-        let presets = self.configured_presets();
         let accounts = self.config.accounts();
         let mut announcer = self.announcer(&accounts);
         let path = notes::path();
@@ -366,7 +358,7 @@ impl NoteMethod {
                 notes::select(&listed(&path, &accounts)?, ids).map_err(refusal)?
             };
             Ok(NoteExport {
-                text: notes::render(&picked, &presets),
+                text: notes::render(&picked),
                 ids: picked.into_iter().map(|note| note.id).collect(),
             })
         })
@@ -376,20 +368,6 @@ impl NoteMethod {
         } else {
             Ok(Outcome::query(to_value(self.spec.name, &answer)?))
         }
-    }
-
-    /// `note.presets`, which reads the live configuration and nothing else.
-    fn presets(&self, params: &Value) -> Result<Outcome, DomainError> {
-        let _: Value = params_of(self.spec.name, params, &[])?;
-        let answer = NotePresets {
-            presets: self.configured_presets(),
-        };
-        Ok(Outcome::query(to_value(self.spec.name, &answer)?))
-    }
-
-    /// The presets of the live configuration, in prompt order.
-    fn configured_presets(&self) -> Vec<NotePreset> {
-        self.config.snapshot().config.notes.presets.clone()
     }
 
     /// The outcome of a writer, whose `note.changed`, when it wrote, is
@@ -426,29 +404,6 @@ fn params_of<T: DeserializeOwned>(
     };
     serde_json::from_value(params)
         .map_err(|e| invalid_params(format!("the parameters of {method}: {e}")).into())
-}
-
-/// The instruction of a set: a configured preset, a text, either left out;
-/// whether the note ends with one of them is the file's check ([`notes::set`]).
-fn content(
-    preset: &Option<String>,
-    text: &Option<String>,
-    presets: &[NotePreset],
-) -> Result<Content, DomainError> {
-    if let Some(key) = preset {
-        if !presets.iter().any(|preset| preset.key == *key) {
-            let keys: Vec<&str> = presets.iter().map(|preset| preset.key.as_str()).collect();
-            return Err(invalid_params(format!(
-                "preset {key} is not configured; the presets are {}",
-                keys.join(", ")
-            ))
-            .into());
-        }
-    }
-    Ok(Content {
-        preset: preset.clone(),
-        text: text.as_deref().map(|text| text.trim_end().to_string()),
-    })
 }
 
 /// The selector query `selector` asks, in the namespace its mailbox names.
@@ -573,17 +528,6 @@ pub(super) fn note_on(
     resolve(&mut one, accounts);
     let [note] = one;
     Ok(Some(note))
-}
-
-/// The label of `note`'s preset among `presets`, the live configuration's;
-/// `None` for a note with no preset or one the configuration no longer has,
-/// which a client shows by its key.
-pub(super) fn preset_label(note: &Note, presets: &[NotePreset]) -> Option<String> {
-    let key = note.preset.as_deref()?;
-    presets
-        .iter()
-        .find(|preset| preset.key == key)
-        .map(|preset| preset.label.clone())
 }
 
 /// The notes of `listing` that `wanted` names, in `wanted`'s order, so an
@@ -779,17 +723,13 @@ mod tests {
                 METHOD_NOTE_GET,
                 METHOD_NOTE_HANDOFF,
                 METHOD_NOTE_LIST,
-                METHOD_NOTE_PRESETS,
                 METHOD_NOTE_SET,
                 METHOD_NOTE_SET_MANY,
             ]
         );
         for spec in NOTE_METHOD_SPECS {
             assert_eq!(spec.cancel_scope, CancelScope::Durable, "{}", spec.name);
-            let query = matches!(
-                spec.name,
-                "note.export" | "note.get" | "note.list" | "note.presets"
-            );
+            let query = matches!(spec.name, "note.export" | "note.get" | "note.list");
             let kind = if query {
                 MethodKind::Query
             } else {
@@ -797,19 +737,5 @@ mod tests {
             };
             assert_eq!(spec.kind, kind, "{}", spec.name);
         }
-    }
-
-    /// A set's preset is a configured one; a text loses its trailing blank
-    /// lines, and a field left out stays out, for an edit by id to keep.
-    #[test]
-    fn a_preset_is_a_configured_one_and_a_text_is_trimmed() {
-        let presets = crate::config::default_note_presets();
-        let error = content(&Some("q".into()), &None, &presets).unwrap_err();
-        assert!(format!("{error:?}")
-            .contains("preset q is not configured; the presets are r, d, s, e, p, t, f"));
-        let ok = content(&Some("s".into()), &None, &presets).unwrap();
-        assert_eq!(ok.text, None);
-        let ok = content(&None, &Some("say yes\n\n".into()), &presets).unwrap();
-        assert_eq!((ok.preset, ok.text.as_deref()), (None, Some("say yes")));
     }
 }

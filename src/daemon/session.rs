@@ -634,7 +634,6 @@ mod tests {
                 "note.get".to_string(),
                 "note.handoff".to_string(),
                 "note.list".to_string(),
-                "note.presets".to_string(),
                 "note.set".to_string(),
                 "note.set_many".to_string(),
                 "operation.cancel".to_string(),

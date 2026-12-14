@@ -1876,8 +1876,6 @@ function pressing(states: (NoteState | undefined)[]): NoteState | undefined {
 function noteAnswer(cmd: string, args: Record<string, unknown>): unknown {
   const n = mock.notes;
   switch (cmd) {
-    case "note_presets":
-      return n.presets();
     case "note_list":
       return n.list(noteWorld);
     case "note_get":

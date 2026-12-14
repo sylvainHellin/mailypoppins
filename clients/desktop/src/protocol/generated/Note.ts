@@ -44,11 +44,8 @@ message_id?: string,
  */
 draft_id?: string,
 /**
- * The key of the preset the note uses, absent for free text.
- */
-preset?: string,
-/**
- * What the user typed, `""` for a preset that needs no text.
+ * The instruction the user typed. A note set before notes were free
+ * text may hold `""`.
  */
 text: string,
 /**

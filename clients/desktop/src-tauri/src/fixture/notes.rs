@@ -11,7 +11,7 @@
 //! whether the list changed, which `fixture.rs` publishes as `note.changed`
 //! with the whole list.
 
-use mp_protocol::note::{Note, NotePreset, NoteState};
+use mp_protocol::note::{Note, NoteState};
 use serde_json::{json, Value};
 
 /// A refusal: the daemon's code and sentence.
@@ -111,11 +111,6 @@ pub struct NoteBook {
 }
 
 impl NoteBook {
-    /// The presets the fixture's configuration has: the built-in ones.
-    pub fn presets() -> Vec<NotePreset> {
-        mp_core::config::default_note_presets()
-    }
-
     /// The state of the note on a message or a draft of `account`, what a
     /// listing row carries.
     pub fn state_of(
@@ -185,13 +180,7 @@ impl NoteBook {
 
     /// Set the note on `target`, or a new-email note when it is `None`,
     /// replacing the one already on it and opening it again.
-    fn set_on(
-        &mut self,
-        target: Option<Target>,
-        account: &str,
-        preset: Option<String>,
-        text: String,
-    ) -> usize {
+    fn set_on(&mut self, target: Option<Target>, account: &str, text: String) -> usize {
         let now = self.now();
         let found = target.as_ref().and_then(|t| {
             let key = match (&t.message_id, &t.draft_id) {
@@ -218,7 +207,6 @@ impl NoteBook {
             },
             message_id: t.message_id,
             draft_id: t.draft_id,
-            preset,
             text,
             state: NoteState::Open,
             result: None,
@@ -256,7 +244,6 @@ impl NoteBook {
         world: &dyn World,
     ) -> Result<(Value, bool), Refusal> {
         match method {
-            "note.presets" => Ok((json!({ "presets": Self::presets() }), false)),
             "note.list" => {
                 let state: Option<NoteState> = match &params["state"] {
                     Value::Null => None,
@@ -284,7 +271,7 @@ impl NoteBook {
                 Ok((json!({ "note": note }), false))
             }
             "note.set" => {
-                let (preset, text) = content(params)?;
+                let text = content(params)?;
                 let at = match (params["selector"].as_str(), params["id"].as_str()) {
                     (Some(_), Some(_)) => {
                         return Err(invalid(
@@ -292,22 +279,14 @@ impl NoteBook {
                         ))
                     }
                     (Some(selector), None) => {
-                        need_content(&preset, &text)?;
                         let target = world.target(params["account"].as_str(), selector)?;
                         let account = target.account.clone();
-                        self.set_on(Some(target), &account, preset, text.unwrap_or_default())
+                        self.set_on(Some(target), &account, text)
                     }
                     (None, Some(id)) => {
-                        // By id the stored preset or text stays where the
-                        // request leaves it out.
                         let at = self.by_id(id)?;
-                        let old = &self.notes[at];
-                        let preset = preset.or_else(|| old.preset.clone());
-                        let text = text.unwrap_or_else(|| old.text.clone());
-                        need_content(&preset, &Some(text.clone()))?;
                         let now = self.now();
                         let note = &mut self.notes[at];
-                        note.preset = preset;
                         note.text = text;
                         note.state = NoteState::Open;
                         note.result = None;
@@ -315,7 +294,6 @@ impl NoteBook {
                         at
                     }
                     (None, None) => {
-                        need_content(&preset, &text)?;
                         let account = params["account"].as_str().ok_or_else(|| {
                             invalid(
                                 "a note for a new email names the account it goes out from; \
@@ -325,14 +303,13 @@ impl NoteBook {
                         if !world.knows(account) {
                             return Err((-32005, format!("account_unknown: {account}")));
                         }
-                        self.set_on(None, account, preset, text.unwrap_or_default())
+                        self.set_on(None, account, text)
                     }
                 };
                 Ok((json!(located(&self.notes[at], world)), true))
             }
             "note.set_many" => {
-                let (preset, text) = content(params)?;
-                need_content(&preset, &text)?;
+                let text = content(params)?;
                 let selectors: Vec<&str> = params["selectors"]
                     .as_array()
                     .into_iter()
@@ -350,12 +327,7 @@ impl NoteBook {
                 let mut set: Vec<usize> = Vec::new();
                 for target in targets {
                     let account = target.account.clone();
-                    let at = self.set_on(
-                        Some(target),
-                        &account,
-                        preset.clone(),
-                        text.clone().unwrap_or_default(),
-                    );
+                    let at = self.set_on(Some(target), &account, text.clone());
                     if !set.contains(&at) {
                         set.push(at);
                     }
@@ -419,7 +391,7 @@ impl NoteBook {
                             .collect()
                     }
                 };
-                let text = render(&picked, &Self::presets());
+                let text = render(&picked);
                 let ids: Vec<String> = picked.iter().map(|n| n.id.clone()).collect();
                 let mut changed = false;
                 if method == "note.handoff" {
@@ -455,34 +427,18 @@ fn located(note: &Note, world: &dyn World) -> Note {
     note
 }
 
-/// The preset and the text of a set: a configured preset, the text with its
-/// trailing white space trimmed.
-fn content(params: &Value) -> Result<(Option<String>, Option<String>), Refusal> {
-    let preset = params["preset"].as_str().map(str::to_string);
-    if let Some(key) = &preset {
-        let presets = NoteBook::presets();
-        if !presets.iter().any(|p| p.key == *key) {
-            let keys: Vec<&str> = presets.iter().map(|p| p.key.as_str()).collect();
-            return Err(invalid(format!(
-                "preset {key} is not configured; the presets are {}",
-                keys.join(", ")
-            )));
-        }
+/// The text of a set, its trailing white space trimmed; an empty one is
+/// refused.
+fn content(params: &Value) -> Result<String, Refusal> {
+    let text = params["text"].as_str().unwrap_or_default().trim_end();
+    if text.trim().is_empty() {
+        return Err(invalid("a note needs a text"));
     }
-    let text = params["text"].as_str().map(|t| t.trim_end().to_string());
-    Ok((preset, text))
-}
-
-/// A note needs a preset or a text.
-fn need_content(preset: &Option<String>, text: &Option<String>) -> Result<(), Refusal> {
-    if preset.is_none() && text.as_deref().is_none_or(|t| t.trim().is_empty()) {
-        return Err(invalid("a note needs a preset or a text"));
-    }
-    Ok(())
+    Ok(text.to_string())
 }
 
 /// The batch prompt, as the daemon's `notes::render` words it.
-pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
+pub fn render(notes: &[Note]) -> String {
     if notes.is_empty() {
         return String::new();
     }
@@ -493,6 +449,10 @@ pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
     out.push_str(
         "Read each with `mp mail show <selector>` (a draft: `mp draft path <selector>` gives its file), \
          carry out the instruction, and close it with `mp notes done <selector> --result \"...\"`.\n\
+         A note that asks to review a draft wants spelling and grammar (fix them in the draft), \
+         an attachment the text mentions but the draft lacks, a question from the mail it answers \
+         that it leaves unanswered, and wrong names or dates; post what you found as the result \
+         and change nothing beyond spelling and grammar.\n\
          A note without a selector asks for a new email: write it as its item says, then close it \
          with `mp notes done --id <id> --result \"...\"`.\n\
          Never send or approve anything.\n\n",
@@ -513,12 +473,6 @@ pub fn render(notes: &[Note], presets: &[NotePreset]) -> String {
                 "New email from account {} (note {})",
                 note.account, note.id
             )),
-        }
-        if let Some(key) = &note.preset {
-            lines.push(match presets.iter().find(|p| p.key == *key) {
-                Some(p) => format!("{}: {}", p.label, p.instruction),
-                None => format!("Preset {key}, which the configuration no longer has."),
-            });
         }
         lines.extend(note.text.lines().map(str::to_string));
         let number = format!("{}. ", index + 1);
@@ -590,7 +544,7 @@ mod tests {
         let (note, changed) = call(
             &mut book,
             "note.set",
-            json!({"selector": "mp://work/inbox/a@x", "preset": "s"}),
+            json!({"selector": "mp://work/inbox/a@x", "text": "Summarize it"}),
         )
         .expect("set");
         assert!(changed);
@@ -603,9 +557,9 @@ mod tests {
         )
         .expect("replace");
         assert_eq!(again["id"], note["id"]);
-        assert!(
-            again.get("preset").is_none(),
-            "a set by selector replaces both"
+        assert_eq!(
+            again["text"], "ask Bob",
+            "a set by selector replaces the text"
         );
         assert_eq!(
             book.state_of("work", Some("<a@x>"), None),
@@ -614,18 +568,18 @@ mod tests {
     }
 
     #[test]
-    fn a_set_by_id_keeps_what_it_leaves_out_and_reopens() {
+    fn a_set_by_id_replaces_the_text_and_reopens() {
         let mut book = NoteBook::default();
         let (note, _) = call(
             &mut book,
             "note.set",
-            json!({"selector": "mp://work/drafts/d1", "preset": "p", "text": "x"}),
+            json!({"selector": "mp://work/drafts/d1", "text": "x"}),
         )
         .unwrap();
         let id = note["id"].as_str().unwrap().to_string();
         call(&mut book, "note.done", json!({"id": id, "result": "fine"})).unwrap();
         let (edited, _) = call(&mut book, "note.set", json!({"id": id, "text": "y"})).unwrap();
-        assert_eq!(edited["preset"], "p");
+        assert_eq!(edited["id"], id.as_str());
         assert_eq!(edited["text"], "y");
         assert_eq!(edited["state"], "open");
         assert!(edited.get("result").is_none());
@@ -639,16 +593,13 @@ mod tests {
             "note.set",
             json!({"selector": "mp://work/inbox/a@x"}),
         );
-        assert_eq!(none.unwrap_err().1, "a note needs a preset or a text");
-        let unknown = call(
+        assert_eq!(none.unwrap_err().1, "a note needs a text");
+        let blank = call(
             &mut book,
             "note.set",
-            json!({"selector": "mp://work/inbox/a@x", "preset": "z"}),
+            json!({"selector": "mp://work/inbox/a@x", "text": " \n"}),
         );
-        assert!(unknown
-            .unwrap_err()
-            .1
-            .starts_with("preset z is not configured"));
+        assert_eq!(blank.unwrap_err().1, "a note needs a text");
         let account = call(&mut book, "note.set", json!({"text": "hi"}));
         assert!(account.unwrap_err().1.starts_with("a note for a new email"));
         let id = call(&mut book, "note.done", json!({"id": "nope", "result": "r"}));
@@ -667,7 +618,7 @@ mod tests {
         call(
             &mut book,
             "note.set_many",
-            json!({"selectors": ["mp://work/inbox/a@x", "mp://work/drafts/d1"], "preset": "s"}),
+            json!({"selectors": ["mp://work/inbox/a@x", "mp://work/drafts/d1"], "text": "Summarize it"}),
         )
         .unwrap();
         let (export, changed) = call(&mut book, "note.export", json!({})).unwrap();
@@ -677,6 +628,10 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("I have notes on 3 emails."));
+        assert!(export["text"]
+            .as_str()
+            .unwrap()
+            .contains("\n   Summarize it\n"));
         let ids = export["ids"].clone();
         let (handed, changed) = call(&mut book, "note.handoff", json!({"ids": ids})).unwrap();
         assert!(changed);
@@ -695,13 +650,13 @@ mod tests {
         call(
             &mut book,
             "note.set",
-            json!({"selector": "mp://work/inbox/a@x", "preset": "s"}),
+            json!({"selector": "mp://work/inbox/a@x", "text": "Summarize it"}),
         )
         .unwrap();
         call(
             &mut book,
             "note.set",
-            json!({"selector": "mp://work/drafts/d1", "preset": "p"}),
+            json!({"selector": "mp://work/drafts/d1", "text": "Review it"}),
         )
         .unwrap();
         call(

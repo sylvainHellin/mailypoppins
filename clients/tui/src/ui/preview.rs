@@ -334,8 +334,8 @@ impl PreviewLinesCache {
 }
 
 /// The note band's title and lines for the cursor row, wrapped to `width`,
-/// or `None` when the row has no note (PERSO-315). The instruction is its
-/// preset's label and the text typed; a done note adds its result.
+/// or `None` when the row has no note (PERSO-315). The instruction is the
+/// note's text; a done note adds its result.
 fn note_band_lines(app: &App, width: usize) -> Option<(String, Vec<Line<'static>>)> {
     use mp_protocol::note::NoteState;
     app.selected_email().filter(|e| e.note.is_some())?;
@@ -347,11 +347,7 @@ fn note_band_lines(app: &App, width: usize) -> Option<(String, Vec<Line<'static>
         NoteState::Done => "Note, done",
     };
     let title = format!(" {glyph} {words} ");
-    let instruction = match (app.preview_note.label.as_deref(), note.text.trim()) {
-        (Some(label), "") => label.to_string(),
-        (Some(label), text) => format!("{label}: {text}"),
-        (None, text) => text.to_string(),
-    };
+    let instruction = crate::app::note_instruction(note);
     let width = width.max(10);
     let text = Style::default().fg(theme::active().text);
     let mut lines: Vec<Line<'static>> = wrap_words(&instruction, width)

@@ -6,7 +6,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderApp, shellReady } from "@/test/render";
-import { closeNote, invoke, mock } from "@/test/tauri-mock";
+import { closeNote, mock } from "@/test/tauri-mock";
 import { GUI_ENTRIES, paletteEntries } from "@/keymap/catalog";
 import { terms } from "@/test/xterm-fake";
 
@@ -39,78 +39,52 @@ const inbox = () => screen.getByRole("listbox", { name: /Inbox/ });
 const row = (id: number) => inbox().querySelector<HTMLElement>(`[data-row-id="${id}"]`)!;
 
 describe("the note prompt", () => {
-  it("n offers the daemon's presets; a letter that needs no text saves at once, and the row shows its glyph", async () => {
+  it("n opens on the text line; Enter saves the free text and the row shows its glyph", async () => {
     const { user } = await onFirstRow();
     const dialog = await prompt(user);
-    expect(within(dialog).getAllByRole("button").map((b) => b.getAttribute("data-preset")).filter((p) => p !== null)).toEqual(["r", "d", "s", "e", "p", "t", "f", ""]);
-    await user.keyboard("s");
+    const field = within(dialog).getByRole("textbox", { name: "Note text" });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveValue("");
+    expect(dialog.querySelector("[data-preset]")).toBeNull();
+    expect(dialog).toHaveTextContent("Enter save⌘S save and sendEsc cancel");
+    expect(dialog).not.toHaveTextContent("clears the note");
+    await user.keyboard("Summarize in three lines{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
-    expect(callsOf("note_set")).toEqual([{ params: { account: "work", selector: FIRST, preset: "s", text: "" } }]);
+    expect(callsOf("note_set")).toEqual([{ params: { account: "work", selector: FIRST, text: "Summarize in three lines" } }]);
     expect(await screen.findByText("Note saved on Quarterly ledger review")).toBeInTheDocument();
     await waitFor(() => expect(within(row(1001)).getByRole("img", { name: "Note open" })).toBeInTheDocument());
     expect(row(1001)).toHaveAttribute("aria-label", expect.stringContaining("note open"));
   });
 
-  it("a letter that needs a text waits for the line, Space is free text, and Escape writes nothing", async () => {
+  it("an empty Enter on unnoted mail is refused with a sentence, a letter is text, and Escape writes nothing", async () => {
     const { user } = await onFirstRow();
     let dialog = await prompt(user);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
+    expect(callsOf("note_set")).toEqual([]);
     dialog = await prompt(user);
-    await user.keyboard("r");
-    const field = await within(dialog).findByRole("textbox", { name: "Note text" });
-    await waitFor(() => expect(field).toHaveFocus());
-    expect(dialog).toHaveTextContent("Reply: Draft a reply in my voice from this gist.");
-    await user.keyboard("yes, Tuesday works{Enter}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
-    expect(callsOf("note_set")).toEqual([{ params: { account: "work", selector: FIRST, preset: "r", text: "yes, Tuesday works" } }]);
-
-    await user.keyboard("j");
-    dialog = await prompt(user);
-    await user.keyboard(" ");
-    const free = await within(dialog).findByRole("textbox", { name: "Note text" });
-    await waitFor(() => expect(free).toHaveFocus());
+    await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Note text" })).toHaveFocus());
     await user.keyboard("{Enter}");
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("A note needs a preset or a text");
-    await user.keyboard("ask Robin for the second quote{Enter}");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Type the instruction, or Escape to cancel");
+    expect(dialog).toBeInTheDocument();
+    // A letter that was a preset's is plain text now.
+    await user.keyboard("s{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
-    expect(callsOf("note_set").slice(-1)[0]).toEqual({ params: { account: "work", selector: SECOND, text: "ask Robin for the second quote" } });
+    expect(callsOf("note_set")).toEqual([{ params: { account: "work", selector: FIRST, text: "s" } }]);
   });
 
-  it("a preset's capital letter, or Ctrl+S on the line, saves the note and then sends the open notes to the agent (PERSO-428)", async () => {
+  it("Ctrl+S on the line saves the note and then sends the open notes to the agent (PERSO-428)", async () => {
     const { user } = await onFirstRow();
-    let dialog = await prompt(user);
-    expect(dialog).toHaveTextContent("⇧key save, then send to agent");
-    await user.keyboard("S");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
-    expect(callsOf("note_set")).toEqual([{ params: { account: "work", selector: FIRST, preset: "s", text: "" } }]);
-    await waitFor(() => expect(callsOf("agent_send")).toHaveLength(1));
-    expect(await screen.findByText("Started the agent on 1 note")).toBeInTheDocument();
-
-    // A capital whose preset needs a text: Enter on its line saves and sends.
-    await user.keyboard("j");
-    dialog = await prompt(user);
-    await user.keyboard("R");
-    let field = await within(dialog).findByRole("textbox", { name: "Note text" });
-    await waitFor(() => expect(field).toHaveFocus());
-    expect(dialog).toHaveTextContent("Enter save and send");
-    await user.keyboard("yes, Tuesday works{Enter}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
-    expect(callsOf("note_set").slice(-1)[0]).toEqual({ params: { account: "work", selector: SECOND, preset: "r", text: "yes, Tuesday works" } });
-    await waitFor(() => expect(callsOf("agent_send")).toHaveLength(2));
-
-    // The lower-case letter saves only; Ctrl+S on its line saves and sends.
-    await user.keyboard("j");
-    dialog = await prompt(user);
-    await user.keyboard(" ");
-    field = await within(dialog).findByRole("textbox", { name: "Note text" });
-    await waitFor(() => expect(field).toHaveFocus());
-    expect(dialog).toHaveTextContent("Enter save⌘S save and send");
+    const dialog = await prompt(user);
+    await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Note text" })).toHaveFocus());
+    await user.keyboard("{Control>}s{/Control}");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Type the instruction, or Escape to cancel");
     await user.keyboard("ask Robin{Control>}s{/Control}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
-    expect(callsOf("note_set").slice(-1)[0]).toMatchObject({ params: { text: "ask Robin" } });
-    await waitFor(() => expect(callsOf("agent_send")).toHaveLength(3));
-    expect(callsOf("note_handoff")).toHaveLength(3);
+    expect(callsOf("note_set")).toEqual([{ params: { account: "work", selector: FIRST, text: "ask Robin" } }]);
+    await waitFor(() => expect(callsOf("agent_send")).toHaveLength(1));
+    expect(callsOf("note_handoff")).toHaveLength(1);
+    expect(await screen.findByText("Started the agent on 1 note")).toBeInTheDocument();
   });
 
   it("on marked rows the note goes on each through note_set_many", async () => {
@@ -118,39 +92,57 @@ describe("the note prompt", () => {
     await user.keyboard("vv");
     const dialog = await prompt(user);
     expect(dialog).toHaveTextContent("2 emails, the same note on each");
-    await user.keyboard("t");
+    await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Note text" })).toHaveFocus());
+    await user.keyboard("Turn it into a task{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
-    expect(callsOf("note_set_many")).toEqual([{ params: { account: "work", selectors: [FIRST, SECOND], preset: "t", text: "" } }]);
+    expect(callsOf("note_set_many")).toEqual([{ params: { account: "work", selectors: [FIRST, SECOND], text: "Turn it into a task" } }]);
   });
 
-  it("n on a noted mail edits its text; on a done one it shows the result, a letter instructs anew and Backspace clears", async () => {
+  it("n on a noted mail opens on its text, Backspace on an empty line keeps the note, and an empty Enter clears it", async () => {
     const { user } = await onFirstRow();
     let dialog = await prompt(user);
-    await user.keyboard("r");
-    await within(dialog).findByRole("textbox", { name: "Note text" });
+    await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Note text" })).toHaveFocus());
     await user.keyboard("first draft{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
+    const id = mock.notes.notes[0].id;
 
     dialog = await prompt(user);
-    const field = await within(dialog).findByRole("textbox", { name: "Note text" });
-    expect(field).toHaveValue("first draft");
-    expect(within(dialog).getByRole("button", { pressed: true })).toHaveAttribute("data-preset", "r");
-    await user.keyboard("{Escape}");
+    const field = within(dialog).getByRole("textbox", { name: "Note text" });
+    await waitFor(() => expect(field).toHaveValue("first draft"));
+    expect(dialog).toHaveTextContent("Enter on an empty line clears the note");
+    // Holding Backspace past the start of the line deletes nothing more.
+    await user.keyboard("{Backspace>15/}");
+    expect(field).toHaveValue("");
+    expect(callsOf("note_clear")).toEqual([]);
+    expect(dialog).toBeInTheDocument();
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
+    expect(callsOf("note_clear")).toEqual([{ id }]);
+    expect(mock.notes.notes).toEqual([]);
+  });
 
+  it("n on a done note shows its result above an empty line: typing gives it a new instruction, Clear removes it", async () => {
+    const { user } = await onFirstRow();
+    let dialog = await prompt(user);
+    await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Note text" })).toHaveFocus());
+    await user.keyboard("draft a reply{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
     const id = mock.notes.notes[0].id;
+
     act(() => void closeNote(id, "Drafted the reply"));
     dialog = await prompt(user);
     expect(await within(dialog).findByText("Drafted the reply")).toBeInTheDocument();
-    await user.keyboard("s");
+    expect(dialog).toHaveTextContent("Done: Drafted the reply");
+    expect(within(dialog).getByRole("textbox", { name: "Note text" })).toHaveValue("");
+    await user.keyboard("now summarize it{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
-    expect(callsOf("note_set").slice(-1)[0]).toEqual({ params: { account: "work", selector: FIRST, preset: "s", text: "" } });
-    expect(mock.notes.notes[0]).toMatchObject({ id, state: "open", preset: "s" });
+    expect(callsOf("note_set").slice(-1)[0]).toEqual({ params: { account: "work", selector: FIRST, text: "now summarize it" } });
+    expect(mock.notes.notes[0]).toMatchObject({ id, state: "open", text: "now summarize it" });
 
     act(() => void closeNote(id, "Three lines posted"));
     dialog = await prompt(user);
     await within(dialog).findByText("Three lines posted");
-    await user.keyboard("{Backspace}");
+    await user.click(within(dialog).getByRole("button", { name: "Clear the note" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull());
     expect(callsOf("note_clear")).toEqual([{ id }]);
     expect(mock.notes.notes).toEqual([]);
@@ -161,7 +153,7 @@ describe("noted mail in the list and the reader", () => {
   it("fN shows only the noted rows, and again every row", async () => {
     const { user } = await onFirstRow();
     await prompt(user);
-    await user.keyboard("s");
+    await user.keyboard("Summarize it{Enter}");
     await waitFor(() => expect(within(row(1001)).getByRole("img", { name: "Note open" })).toBeInTheDocument());
     const before = within(inbox()).getAllByRole("option").length;
     expect(before).toBeGreaterThan(1);
@@ -175,9 +167,9 @@ describe("noted mail in the list and the reader", () => {
   it("the reader shows the note's band, and its result once the agent closed it", async () => {
     const { user } = await onFirstRow();
     await prompt(user);
-    await user.keyboard("e");
+    await user.keyboard("Explain the context{Enter}");
     const band = await screen.findByRole("region", { name: "Note" });
-    await waitFor(() => expect(band).toHaveTextContent("Explain"));
+    await waitFor(() => expect(band).toHaveTextContent("Explain the context"));
     expect(band).toHaveTextContent("Note open");
     act(() => void closeNote(mock.notes.notes[0].id, "Ivana runs the ledger; last review was in June."));
     await waitFor(() => expect(screen.getByRole("region", { name: "Note" })).toHaveTextContent("Ivana runs the ledger; last review was in June."));
@@ -189,11 +181,11 @@ describe("the notes list and the hand-off", () => {
   async function withNotes(before?: () => void) {
     const ctx = await onFirstRow(before);
     await prompt(ctx.user);
-    await ctx.user.keyboard("s");
+    await ctx.user.keyboard("Summarize it{Enter}");
     await waitFor(() => expect(mock.notes.notes).toHaveLength(1));
     await ctx.user.keyboard("j");
     await prompt(ctx.user);
-    await ctx.user.keyboard("p");
+    await ctx.user.keyboard("Review the draft{Enter}");
     await waitFor(() => expect(mock.notes.notes).toHaveLength(2));
     await ctx.user.keyboard("N");
     const dialog = await screen.findByRole("dialog", { name: "Notes" });
@@ -224,8 +216,7 @@ describe("the notes list and the hand-off", () => {
     await user.keyboard("a");
     const note = await screen.findByRole("dialog", { name: "Note" });
     expect(note).toHaveTextContent("a new email from work");
-    await user.keyboard(" ");
-    await within(note).findByRole("textbox", { name: "Note text" });
+    await waitFor(() => expect(within(note).getByRole("textbox", { name: "Note text" })).toHaveFocus());
     await user.keyboard("Invite the team to the offsite{Enter}");
     // Back to the list it came from, with the new note in it.
     const back = await screen.findByRole("dialog", { name: "Notes" });
@@ -233,25 +224,10 @@ describe("the notes list and the hand-off", () => {
     expect(callsOf("note_set").slice(-1)[0]).toEqual({ params: { account: "work", text: "Invite the team to the offsite" } });
   });
 
-  it("a reopened list names the presets at once, while the daemon's presets are read again", async () => {
-    const { user, list } = await withNotes();
-    await waitFor(() => expect(list).toHaveTextContent("Summarize"));
-    await user.keyboard("q");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Notes" })).toBeNull());
-    // The second read of the presets does not answer: the labels shown are
-    // the ones the last opening read, not the bare keys.
-    const real = invoke.getMockImplementation()!;
-    invoke.mockImplementation((cmd, args) => (cmd === "note_presets" ? new Promise(() => {}) : real(cmd, args)));
-    try {
-      await user.keyboard("N");
-      const again = await screen.findByRole("dialog", { name: "Notes" });
-      const rows = within(again).getByRole("listbox", { name: "Notes" });
-      expect(rows).toHaveTextContent("Summarize");
-      expect(rows).toHaveTextContent("Review");
-      expect(rows).not.toHaveTextContent("Preset s");
-    } finally {
-      invoke.mockImplementation(real);
-    }
+  it("the list shows each note's text", async () => {
+    const { list } = await withNotes();
+    expect(list).toHaveTextContent("Summarize it");
+    expect(list).toHaveTextContent("Review the draft");
   });
 
   it("e edits the cursor note, Enter opens its mail, and y copies the batch prompt", async () => {
@@ -412,7 +388,7 @@ describe("the notes' keys", () => {
     // keymap.json's rows, each once: the desktop adds only its agent panel.
     const rows = paletteEntries();
     const row = (id: string) => rows.find((e) => e.id === id);
-    expect(row("note")).toMatchObject({ section: "MESSAGE (list, headers, body)", label: "Note for the agent (a preset, or Space for free text)", keys: ["n"] });
+    expect(row("note")).toMatchObject({ section: "MESSAGE (list, headers, body)", label: "Note for the agent (a line of free text)", keys: ["n"] });
     expect(row("notes_list")).toMatchObject({ section: "GLOBAL", label: "Notes for the agent (every account)", keys: ["N"] });
     expect(row("toggle_noted_only")).toMatchObject({ section: "EMAIL LIST", label: "Show noted only (toggle)", keys: ["fN"] });
     expect(row("copy_notes_prompt")).toMatchObject({ section: "NOTES", label: "Copy the batch prompt of the open notes", keys: ["y"] });
@@ -436,7 +412,7 @@ describe("the notes' keys", () => {
     await user.keyboard(" c");
     await user.keyboard(":");
     await screen.findByRole("dialog", { name: "Command palette" });
-    await user.keyboard("Note for the agent (a preset{Enter}");
+    await user.keyboard("Note for the agent (a line{Enter}");
     expect(await screen.findByText("Go back to Mail first (Escape): this acts on the mailbox selection")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull();
   });

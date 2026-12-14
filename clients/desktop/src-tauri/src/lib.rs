@@ -317,7 +317,6 @@ pub fn run() {
             senders::sender_block,
             senders::sender_unblock,
             senders::sender_list,
-            notes::note_presets,
             notes::note_list,
             notes::note_get,
             notes::note_set,

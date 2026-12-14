@@ -1325,8 +1325,8 @@ mod tests {
 
     /// Every input that takes the keys ahead of the panes without being an
     /// overlay, armed: the mail filter, the jump-to-date prompt of the Mail
-    /// and the Calendar view, the attach-file prompt, the note prompt on its
-    /// presets and on its text, and the contacts search.
+    /// and the Calendar view, the attach-file prompt, the note prompt, and
+    /// the contacts search.
     fn text_inputs() -> Vec<(&'static str, TextInput, App)> {
         use TextInput as T;
         let (mail, contacts, calendar) =
@@ -1349,8 +1349,7 @@ mod tests {
                 T::AttachFile,
                 gf::drafts_view_attach_prompt_app(),
             ),
-            ("note presets", T::Note, note()),
-            ("note text", T::Note, typed(note(), " ")),
+            ("note prompt", T::Note, note()),
             ("contacts search", T::ContactsSearch, typed(contacts(), "/")),
         ]
     }

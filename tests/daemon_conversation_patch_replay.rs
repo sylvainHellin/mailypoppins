@@ -488,7 +488,7 @@ async fn conversation_patch_a_note_and_a_reply_draft_publish_their_conversations
     let note = call(
         &mut conn,
         "note.set",
-        json!({"account": A, "preset": "s", "selector": "mp://alpha/inbox/t1c@x"}),
+        json!({"account": A, "text": "Summarize it.", "selector": "mp://alpha/inbox/t1c@x"}),
     )
     .await
     .unwrap();

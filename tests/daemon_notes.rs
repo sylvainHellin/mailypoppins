@@ -338,7 +338,7 @@ async fn a_note_on_a_message_marks_its_row_and_every_client_hears_it() {
         ok(
             &mut conn,
             "note.set",
-            json!({"account": ACCOUNT, "selector": "inbox/thesis@tum.de", "preset": "s"}),
+            json!({"account": ACCOUNT, "selector": "inbox/thesis@tum.de", "text": "Summarize it."}),
         )
         .await,
     );
@@ -474,7 +474,7 @@ async fn the_streamed_rows_carry_the_note() {
     ok(
         &mut conn,
         "note.set",
-        json!({"selector": THESIS, "preset": "s"}),
+        json!({"selector": THESIS, "text": "Summarize it."}),
     )
     .await;
     ok(&mut conn, "state.bootstrap", json!({})).await;
@@ -524,7 +524,7 @@ async fn a_conversation_and_its_members_carry_their_notes() {
     ok(
         &mut conn,
         "note.set",
-        json!({"selector": THESIS, "preset": "s"}),
+        json!({"selector": THESIS, "text": "Summarize it."}),
     )
     .await;
     drop(conn);
@@ -588,7 +588,7 @@ async fn a_note_is_replaced_closed_and_cleared() {
         ok(
             &mut conn,
             "note.set",
-            json!({"selector": THESIS, "preset": "s"}),
+            json!({"selector": THESIS, "text": "Summarize it."}),
         )
         .await,
     );
@@ -602,7 +602,7 @@ async fn a_note_is_replaced_closed_and_cleared() {
         ok(
             &mut conn,
             "note.set",
-            json!({"selector": THESIS, "preset": "r", "text": "Yes, Thursday works."}),
+            json!({"selector": THESIS, "text": "Yes, Thursday works."}),
         )
         .await,
     );
@@ -648,8 +648,8 @@ async fn a_note_is_replaced_closed_and_cleared() {
     .await;
 }
 
-/// The refusals name what is wrong: no preset and no text, a preset the
-/// configuration lacks, mail the store does not hold, a new email with no
+/// The refusals name what is wrong: no text, a `preset` (PERSO-443), mail
+/// the store does not hold, a new email with no
 /// account, an id no note has, a note addressed twice, an empty result.
 #[tokio::test]
 async fn the_refusals_say_why() {
@@ -659,12 +659,12 @@ async fn the_refusals_say_why() {
         (
             "note.set",
             json!({"selector": THESIS}),
-            "a note needs a preset or a text",
+            "a note needs a text",
         ),
         (
             "note.set",
-            json!({"selector": THESIS, "preset": "q"}),
-            "preset q is not configured; the presets are r, d, s, e, p, t, f",
+            json!({"selector": THESIS, "preset": "s", "text": "x"}),
+            "note.set has no preset parameter",
         ),
         (
             "note.set",
@@ -749,7 +749,7 @@ async fn several_notes_a_draft_and_a_new_email() {
         ok(
             &mut conn,
             "note.set_many",
-            json!({"selectors": [THESIS, BUDGET, THESIS], "preset": "r", "text": "Yes."}),
+            json!({"selectors": [THESIS, BUDGET, THESIS], "text": "Yes."}),
         )
         .await,
     );
@@ -760,7 +760,7 @@ async fn several_notes_a_draft_and_a_new_email() {
         ok(
             &mut conn,
             "note.set",
-            json!({"account": ACCOUNT, "selector": "drafts/a3f9c2e1b4d5f607", "preset": "p"}),
+            json!({"account": ACCOUNT, "selector": "drafts/a3f9c2e1b4d5f607", "text": "Review the draft."}),
         )
         .await,
     );
@@ -832,7 +832,7 @@ async fn the_export_changes_nothing_and_the_hand_off_marks_its_notes() {
         ok(
             &mut conn,
             "note.set",
-            json!({"selector": THESIS, "preset": "s"}),
+            json!({"selector": THESIS, "text": "Summarize it."}),
         )
         .await,
     );
@@ -850,7 +850,7 @@ async fn the_export_changes_nothing_and_the_hand_off_marks_its_notes() {
     assert_eq!(export.ids, [new.id.clone(), thesis.id.clone()]);
     assert!(export.text.starts_with("I have notes on 2 emails.\n"));
     assert!(export.text.contains(&format!(
-        "1. New email from account alpha (note {})\n   Write it with `mp -A alpha draft new <name> --to <address> --subject \"...\" --body-file -`.\n   Ask Ada about Friday.\n2. {THESIS}\n   From Stefan Fuchs <stefan.fuchs@tum.de>, subject \"Master Thesis Presentation\"\n   Summarize: ",
+        "1. New email from account alpha (note {})\n   Write it with `mp -A alpha draft new <name> --to <address> --subject \"...\" --body-file -`.\n   Ask Ada about Friday.\n2. {THESIS}\n   From Stefan Fuchs <stefan.fuchs@tum.de>, subject \"Master Thesis Presentation\"\n   Summarize it.\n",
         new.id
     )), "{}", export.text);
     let listed = listing(ok(&mut conn, "note.list", json!({})).await);
@@ -892,7 +892,7 @@ async fn a_note_follows_its_message_into_the_archive() {
         ok(
             &mut conn,
             "note.set",
-            json!({"selector": THESIS, "preset": "s"}),
+            json!({"selector": THESIS, "text": "Summarize it."}),
         )
         .await,
     );
@@ -941,7 +941,7 @@ async fn a_note_whose_message_is_gone_everywhere_is_orphaned() {
     ok(
         &mut conn,
         "note.set",
-        json!({"selector": THESIS, "preset": "s"}),
+        json!({"selector": THESIS, "text": "Summarize it."}),
     )
     .await;
     drop(conn);
@@ -972,7 +972,7 @@ async fn a_note_beside_a_twin_stored_without_brackets_names_its_copy_by_uid() {
         ok(
             &mut conn,
             "note.set",
-            json!({"selector": THESIS, "preset": "s"}),
+            json!({"selector": THESIS, "text": "Summarize it."}),
         )
         .await,
     );
@@ -1016,13 +1016,13 @@ async fn dropping_the_account_orphans_its_notes() {
     ok(
         &mut conn,
         "note.set",
-        json!({"selector": THESIS, "preset": "s"}),
+        json!({"selector": THESIS, "text": "Summarize it."}),
     )
     .await;
     ok(
         &mut conn,
         "note.set",
-        json!({"selector": DRAFT, "preset": "p"}),
+        json!({"selector": DRAFT, "text": "Review the draft."}),
     )
     .await;
     drop(conn);
@@ -1063,7 +1063,7 @@ async fn a_sent_drafts_note_follows_the_message_it_went_out_as() {
         ok(
             &mut conn,
             "note.set",
-            json!({"selector": draft, "preset": "p"}),
+            json!({"selector": draft, "text": "Review the draft."}),
         )
         .await,
     );
@@ -1131,7 +1131,7 @@ async fn the_notes_survive_a_store_rebuild() {
         ok(
             &mut conn,
             "note.set",
-            json!({"selector": THESIS, "preset": "s"}),
+            json!({"selector": THESIS, "text": "Summarize it."}),
         )
         .await,
     );
@@ -1139,7 +1139,7 @@ async fn the_notes_survive_a_store_rebuild() {
         ok(
             &mut conn,
             "note.set",
-            json!({"selector": DRAFT, "preset": "p"}),
+            json!({"selector": DRAFT, "text": "Review the draft."}),
         )
         .await,
     );
@@ -1178,46 +1178,130 @@ async fn the_notes_survive_a_store_rebuild() {
     drop(daemon);
 }
 
-/// `note.presets` answers the configuration's presets in its order, which
-/// replace the built-in ones, and `config.validate` refuses two presets
-/// sharing a key.
+/// A `notes.json` written while notes had presets still loads: each note
+/// keeps its text, a preset-only one its empty text, and the list, the
+/// rows, `message.get` and the batch prompt read them with no preset
+/// anywhere.
 #[tokio::test]
-async fn the_presets_come_from_the_configuration() {
+async fn an_old_notes_file_with_presets_still_loads() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    ok(
+        &mut conn,
+        "note.set",
+        json!({"selector": THESIS, "text": "Say yes."}),
+    )
+    .await;
+    ok(
+        &mut conn,
+        "note.set",
+        json!({"selector": BUDGET, "text": "placeholder"}),
+    )
+    .await;
+    drop(conn);
+    let slice = slice.restarted(|root| {
+        let path = root.join("notes.json");
+        let mut file: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for note in file["notes"].as_array_mut().unwrap() {
+            if note["text"] == "Say yes." {
+                note["preset"] = json!("r");
+            } else {
+                note["preset"] = json!("s");
+                note["text"] = json!("");
+            }
+        }
+        std::fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+    });
+    let mut conn = slice.connect().await;
+
+    let listed = ok(&mut conn, "note.list", json!({})).await;
+    let notes = listed["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 2, "{listed}");
+    assert!(notes.iter().all(|n| n.get("preset").is_none()), "{listed}");
+    let mut texts: Vec<&str> = notes.iter().map(|n| n["text"].as_str().unwrap()).collect();
+    texts.sort();
+    assert_eq!(texts, ["", "Say yes."]);
+
+    assert_eq!(row_note(&mut conn, BUDGET).await, json!("open"));
+    let got = ok(
+        &mut conn,
+        "message.get",
+        json!({"account": ACCOUNT, "selector": THESIS, "note": true}),
+    )
+    .await;
+    assert_eq!(got["note"]["text"], "Say yes.", "{got}");
+    assert!(got.get("note_label").is_none(), "{got}");
+
+    let export: NoteExport =
+        serde_json::from_value(ok(&mut conn, "note.export", json!({})).await).unwrap();
+    assert_eq!(export.ids.len(), 2);
+    assert!(export.text.contains("   Say yes.\n"), "{}", export.text);
+    assert!(!export.text.contains("Reply:"), "{}", export.text);
+    assert!(!export.text.contains("Preset"), "{}", export.text);
+    let opening = export.text.split("\n\n").next().unwrap();
+    for checked in [
+        "review a draft",
+        "spelling and grammar",
+        "an attachment the text mentions but the draft lacks",
+        "a question from the mail",
+        "wrong names or dates",
+        "change nothing beyond spelling and grammar",
+    ] {
+        assert!(opening.contains(checked), "{checked} in {opening}");
+    }
+
+    let again = ok(
+        &mut conn,
+        "note.set",
+        json!({"selector": BUDGET, "text": "Summarize it.\n\n"}),
+    )
+    .await;
+    assert_eq!(again["text"], "Summarize it.", "trailing blank lines go");
+    assert!(again.get("preset").is_none(), "{again}");
+}
+
+/// A configuration that still has the retired `[notes] presets` (PERSO-443)
+/// starts the daemon and validates, its presets ignored: a note takes its
+/// text alone and `note.presets` is no method.
+#[tokio::test]
+async fn a_config_with_retired_presets_still_runs() {
     let config = format!(
         "{CONFIG}\n[notes]\npresets = [\n  {{ key = \"x\", label = \"Translate\", instruction = \"Translate it into German.\" }},\n]\n"
     );
     let slice = Slice::with_config(&config);
     let mut conn = slice.connect().await;
-    let presets = ok(&mut conn, "note.presets", json!({})).await;
-    assert_eq!(
-        presets,
-        json!({"presets": [{"key": "x", "label": "Translate", "needs_text": false, "instruction": "Translate it into German."}]})
+    let set = note(
+        ok(
+            &mut conn,
+            "note.set",
+            json!({"selector": THESIS, "text": "Translate it."}),
+        )
+        .await,
     );
-    let (_, why) = refused(
-        &mut conn,
-        "note.set",
-        json!({"selector": THESIS, "preset": "s"}),
-    )
-    .await;
-    assert!(why.contains("the presets are x"), "{why}");
+    assert_eq!(set.text, "Translate it.");
+    refused(&mut conn, "note.presets", json!({})).await;
+    let verdict = ok(&mut conn, "config.validate", json!({"toml": config})).await;
+    assert_eq!(verdict["ok"], json!(true), "{verdict}");
+}
 
-    let doubled = format!(
-        "{CONFIG}\n[notes]\npresets = [\n  {{ key = \"x\", label = \"A\", instruction = \"A.\" }},\n  {{ key = \"x\", label = \"B\", instruction = \"B.\" }},\n]\n"
-    );
-    let verdict = ok(&mut conn, "config.validate", json!({"toml": doubled})).await;
+/// `config.validate` refuses an `[agent]` harness no command names, as a
+/// reload of the same file would (PERSO-443): the check survives the
+/// `[notes]` table's removal.
+#[tokio::test]
+async fn config_validate_refuses_an_agent_harness_without_a_command() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    let config = format!("{CONFIG}\n[agent]\nharness = \"aider\"\n");
+    let verdict = ok(&mut conn, "config.validate", json!({"toml": config})).await;
     assert_eq!(verdict["ok"], json!(false), "{verdict}");
-    assert!(
-        verdict["errors"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("two presets share the key \"x\""),
-        "{verdict}"
-    );
+    let message = verdict["errors"][0]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("agent.harness is \"aider\""), "{verdict}");
 }
 
 /// `mp notes` routes every verb through the daemon: add on two selectors,
-/// new, edit, list, export with and without the hand-off, done, clear and
-/// presets, each printing the daemon's answer; a refusal is the daemon's
+/// new, edit, list, export with and without the hand-off, done and clear,
+/// each printing the daemon's answer; a refusal is the daemon's
 /// sentence and exit 1.
 #[test]
 fn mp_notes_round_trip() {
@@ -1227,8 +1311,6 @@ fn mp_notes_round_trip() {
         "add",
         "inbox/thesis@tum.de",
         BUDGET,
-        "--preset",
-        "r",
         "--text",
         "Yes, Thursday works.",
     ]);
@@ -1250,7 +1332,6 @@ fn mp_notes_round_trip() {
     let new_id = out.split_whitespace().nth(1).unwrap().to_string();
     let (out, _, code) = slice.mp(&["notes", "edit", &new_id, "--text", "Ask Ada and Bo."]);
     assert_eq!(code, Some(0), "{out}");
-    // An edit of the text alone keeps the preset.
     let thesis_id = lines[0].split_whitespace().nth(1).unwrap().to_string();
     let (out, _, code) = slice.mp(&[
         "notes",
@@ -1270,7 +1351,7 @@ fn mp_notes_round_trip() {
     );
     assert!(
         out.contains(&format!(
-            "{THESIS}\n    Master Thesis Presentation, from Stefan Fuchs <stefan.fuchs@tum.de>\n    [r] Yes, Thursday at two.\n"
+            "{THESIS}\n    Master Thesis Presentation, from Stefan Fuchs <stefan.fuchs@tum.de>\n    Yes, Thursday at two.\n"
         )),
         "{out}"
     );
@@ -1310,14 +1391,9 @@ fn mp_notes_round_trip() {
     let (out, _, _) = slice.mp(&["notes", "list"]);
     assert_eq!(out, "No notes\n");
 
-    let (out, _, _) = slice.mp(&["notes", "presets"]);
-    assert!(
-        out.starts_with("r  Reply (+ text): Draft a reply in my voice from this gist.\n"),
-        "{out}"
-    );
-    let (_, err, code) = slice.mp(&["notes", "add", THESIS, "--preset", "q"]);
+    let (_, err, code) = slice.mp(&["notes", "add", THESIS, "--text", " "]);
     assert_eq!(code, Some(1));
-    assert!(err.contains("preset q is not configured"), "{err}");
+    assert!(err.contains("a note needs a text"), "{err}");
 }
 
 /// `mp notes send` against the daemon with `bin` as the whole PATH.

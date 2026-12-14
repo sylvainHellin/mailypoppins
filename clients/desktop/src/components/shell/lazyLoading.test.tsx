@@ -97,7 +97,7 @@ describe("what opens before its chunk has loaded", () => {
     await screen.findByRole("toolbar", { name: "Message actions" });
 
     await user.keyboard("n");
-    // The prompt opens once the daemon's presets arrive, then waits for its chunk.
+    // The prompt opens once the daemon answers the note, then waits for its chunk.
     await waitFor(() => expect(holding()).toBe(true), SLOW);
     await user.keyboard("{Escape}");
     gates.note.open();

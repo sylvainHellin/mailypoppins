@@ -2873,7 +2873,6 @@ mod counts {
             Case::new("note.list", "note.list", None, json!({})),
             Case::new("note.get", "note.get", None, note),
             Case::new("note.export", "note.export", None, json!({})),
-            Case::new("note.presets", "note.presets", None, json!({})),
             Case::new("draft.list", "draft.list", None, alpha.clone()),
             Case::new("draft.validate", "draft.validate", None, alpha.clone()),
             Case::new(

@@ -13,10 +13,6 @@ account?: string,
  */
 selectors: Array<string>,
 /**
- * The key of a configured preset.
+ * The instruction, which may not be empty.
  */
-preset?: string,
-/**
- * The user's text.
- */
-text?: string, };
+text: string, };

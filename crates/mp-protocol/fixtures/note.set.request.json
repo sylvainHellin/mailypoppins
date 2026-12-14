@@ -4,7 +4,7 @@
   "method": "note.set",
   "params": {
     "account": "tum",
-    "preset": "s",
-    "selector": "mp://tum/inbox/thesis-42@tum.de"
+    "selector": "mp://tum/inbox/thesis-42@tum.de",
+    "text": "Summarize in three lines: who, what is asked, by when."
   }
 }

@@ -16,7 +16,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 10 |╰────────────────────────────────────────╯ │                                                                           │
 11 |                                           │                                                                           │
 12 |╭  Inbox  2 unread ────────────────────╮ │    Note, done                                                            │
-13 |│                                        │ │   Reply: Yes for Tuesday, ask for the agenda                              │
+13 |│                                        │ │   Yes for Tuesday, ask for the agenda                                     │
 14 |│ this week ──────────────────────────── │ │   Result: Drafted a reply: mp://work/drafts/d-tuesday                     │
 15 |│  Planung Muller  Einla… 󰃭        Tue │ │                                                                           │
 16 |│▎  Anna Weber      Re: Sta…        Mon │ │                                                                           │

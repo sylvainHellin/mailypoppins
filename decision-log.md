@@ -523,10 +523,11 @@ Status: accepted
 
 ## 2026-11-16 - Notes on mail are kept by the daemon and handed to an agent as one batch prompt
 
-Why: Sylvain copies selectors into an agent session one by one; a one-key note per mail (presets Reply, Decline, Summarize, Explain, Review, Task, Forward, or free text, or no mail for a new one) and one hand-off keep him in the client (PERSO-315).
+Why: Sylvain copies selectors into an agent session one by one; a short note per mail in his own words (or on no mail, for a new one) and one hand-off keep him in the client (PERSO-315).
 The notes live in `<data_dir>/notes.json` like the blocked senders, since the store is disposable; the daemon renders the batch prompt so every client sends the same text; the agent closes a note with a result shown on the mail and in its chat, and never sends or approves.
-Rejected: notes in the message store (lost on a rebuild); a native chat panel on the Agent Client Protocol for now (a chat interface in two clients, and pi's adapter is young); an MCP server for mail (agents already use `mp`).
+Rejected: notes in the message store (lost on a rebuild); a native chat panel on the Agent Client Protocol for now (a chat interface in two clients, and pi's adapter is young); an MCP server for mail (agents already use `mp`); presets with a configured instruction per key (a two-step prompt and a config section for actions an agent reads from a short text alike; PERSO-443).
 Source: design page 2026-11-16_mail-notes-agent-handoff, comment export.
+Source: chat, 2026-12-14.
 Status: accepted
 
 ## 2026-11-16 - The agent opens in a Herdr pane beside the TUI and in a terminal panel inside the desktop app
@@ -539,9 +540,10 @@ Status: accepted, amended by the 2026-12-10 entry "The desktop app sends to the 
 
 ## 2026-11-16 - Nothing runs unprompted in the first notes build
 
-Why: the presets already make the common actions one key; review before approve (attachments, spelling, unanswered questions) comes first once the loop works, then auto Summarize notes from chosen senders.
+Why: a note in a few words already asks for the common actions, and the batch prompt tells the agent how to review a draft (spelling, a missing attachment, unanswered questions, wrong names or dates); review before approve comes first once the loop works, then automatic summaries of the mail from chosen senders.
 Rejected: shipping either automation with the first build.
 Source: design page 2026-11-16_mail-notes-agent-handoff, comment export.
+Source: chat, 2026-12-14.
 Status: accepted
 
 ## 2026-11-18 - The EWS calendar backend takes three crates: quick-xml, md4 and md-5
@@ -899,9 +901,10 @@ Status: accepted
 
 ## 2026-12-10 - The note prompt of both clients saves the note and sends at once (PERSO-428)
 
-Why: one key sets the note and sends the open notes: Ctrl+S in the TUI, ⌘S or Ctrl+S in the desktop app, and a preset's capital letter in both.
+Why: one key sets the note and sends the open notes: Ctrl+S in the TUI, ⌘S or Ctrl+S in the desktop app.
 Rejected: Ctrl+Enter, which the TUI reads as a plain Enter because it asks the terminal for no keyboard enhancement.
 Source: design page 2026-12-10_send-to-agent, comment export.
+Source: chat, 2026-12-14.
 Status: accepted
 
 ## 2026-12-10 - The routing to the running agent lives in one module of mp-core (PERSO-428)

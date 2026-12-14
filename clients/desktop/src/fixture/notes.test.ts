@@ -22,9 +22,8 @@ beforeEach(() => {
 });
 
 describe("the fixture's notes", () => {
-  it("answer the daemon's presets, and a set on a message marks its row and every listing", async () => {
-    expect((await cmd.notePresets()).presets.map((p) => p.key)).toEqual(["r", "d", "s", "e", "p", "t", "f"]);
-    const set = await cmd.noteSet({ selector: INBOX_FIRST, preset: "s" });
+  it("a set on a message marks its row and every listing", async () => {
+    const set = await cmd.noteSet({ selector: INBOX_FIRST, text: "Summarize it" });
     expect(set).toMatchObject({ account: "work", selector: INBOX_FIRST, message_id: "quarterly-ledger-review-1001@fixture.example", state: "open", subject: "Quarterly ledger review" });
     expect(noteEvents()).toEqual([[set.id]]);
     const flat = await cmd.listMessages("work", "inbox");
@@ -39,14 +38,13 @@ describe("the fixture's notes", () => {
     expect(many.notes.map((n) => n.selector)).toEqual([INBOX_FIRST, "mp://work/drafts/angebot-antwort"]);
     const drafts = await cmd.listMessages("work", "drafts");
     expect(drafts.kind === "drafts" && drafts.listing.drafts.find((d) => d.id === "angebot-antwort")?.note).toBe("open");
-    await expect(cmd.noteSet({ selector: INBOX_FIRST })).rejects.toEqual({ kind: "protocol", message: "a note needs a preset or a text", code: null });
-    await expect(cmd.noteSet({ selector: INBOX_FIRST, preset: "z" })).rejects.toMatchObject({ message: "preset z is not configured; the presets are r, d, s, e, p, t, f" });
+    await expect(cmd.noteSet({ selector: INBOX_FIRST, text: " " })).rejects.toEqual({ kind: "protocol", message: "a note needs a text", code: null });
     await expect(cmd.noteSet({ text: "hi" })).rejects.toMatchObject({ message: expect.stringMatching(/^a note for a new email names the account/) });
   });
 
   it("export changes nothing, handoff marks the exported notes, and clear_done drops the done ones", async () => {
     const fresh = await cmd.noteSet({ account: "home", text: "Ask the landlord about the heating" });
-    const onMail = await cmd.noteSet({ selector: INBOX_FIRST, preset: "s" });
+    const onMail = await cmd.noteSet({ selector: INBOX_FIRST, text: "Summarize it" });
     const exported = await cmd.noteExport();
     expect(exported.ids).toEqual([onMail.id, fresh.id]);
     expect(exported.text).toMatch(/^I have notes on 2 emails\./);

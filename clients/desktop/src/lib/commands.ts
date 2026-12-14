@@ -31,7 +31,6 @@ import type {
   NoteExport,
   NoteListing,
   NoteLookup,
-  NotePresets,
   NoteSetManyParams,
   NoteSetParams,
   OutboxListing,
@@ -312,8 +311,6 @@ export const senderList = (): Promise<BlockedSenders> => invoke<BlockedSenders>(
 // The notes on mail (docs/rust-layer.md, "Notes on mail", PERSO-315): one
 // `note.*` call each. Every write publishes `note.changed` with the whole list.
 
-/** The presets the note prompt offers, in its order. */
-export const notePresets = (): Promise<NotePresets> => invoke<NotePresets>("note_presets");
 
 /** Every note, newest first. */
 export const noteList = (): Promise<NoteListing> => invoke<NoteListing>("note_list");

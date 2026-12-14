@@ -17,18 +17,18 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 11 |                                           ├───────────────────────────────────────────────────────────────────────────┤
 12 |╭  Inbox  2 unread ────────────────────╮ │                                                                           │
 13 |│                                        │ │                                                                           │
-14 |│ note: pick a preset, or Space for text │ │   󰃭 Invitation                                                            │
+14 |│ note: ▏                                │ │   󰃭 Invitation                                                            │
 15 |│ this week ──────────────────────────── │ │   Bauprojekt Ubergabe                                                     │
-16 |│▎╭ Note ──────────────────────────────╮ │ │   When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00           │
-17 |│ │r     Reply …                       │ │ │   Where: Raum 2.14, Arcisstrasse                                          │
-18 |│ │d     Decline …                     │ │ │   Organizer: planung@example.org                                          │
-19 |│ │s     Summarize                     │ │ │   Your RSVP: No response yet                                              │
-20 |│ │e     Explain                       │ │ │   RSVP is emailed to the organizer; not synced to Exchange (no Graph in   │
-21 |│ │p     Review                        │ │ │   v1). Press V to respond.                                                │
-22 |│ │t     Task                          │ │ │                                                                           │
-23 |│ │f     Forward …                     │ │ │                                                                           │
-24 |│ │Space free text                     │ │ │ Danke, sieht gut aus.                                                     │
-25 |│ │⇧key  save, then send to agent      │ │ │                                                                           │
+16 |│▎ Planung Muller  Einla… 󰃭        Tue │ │   When: 2026-08-03T09:00:00+02:00  →  2026-08-03T10:30:00+02:00           │
+17 |│   Anna Weber      Re: Statu…       Mon │ │   Where: Raum 2.14, Arcisstrasse                                          │
+18 |│ last week ──────────────────────────── │ │   Organizer: planung@example.org                                          │
+19 |│  scanner@exampl… Scan 20…        Sun │ │   Your RSVP: No response yet                                              │
+20 |│   TUM Newsletter  Wochenrüc…    24 Jul │ │   RSVP is emailed to the organizer; not synced to Exchange (no Graph in   │
+21 |│   buchhaltung@ex… Rechnun…     21 Jul │ │   v1). Press V to respond.                                                │
+22 |│ ╭ Note ──────────────────────────────╮ │ │                                                                           │
+23 |│ │Enter   save                        │ │ │                                                                           │
+24 |│ │Ctrl+S  save and send               │ │ │ Danke, sieht gut aus.                                                     │
+25 |│ │Esc     cancel                      │ │ │                                                                           │
 26 |│ ╰────────────────────────────────────╯ │ │ Ein Punkt bleibt offen: der export-Schritt.                               │
 27 |│                                        │ │                                                                           │
 28 |╰─────────────────────────────────── 1/5 ╯ │                                                                           │
@@ -50,8 +50,8 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 12 |bold@3..10 bold@12..13
 14 |bold@47..59
 15 |bold@47..66
-16 |bg:surface@1..2 bg:surface@40..41 bold@47..53
+16 |bg:surface@1..4 bg:surface+bold@4..18 bg:surface@18..41 bold@47..53
 17 |bold@47..54
 18 |bold@47..58
-19 |bold@47..58
+19 |bold@4..19 bold@47..58
 26 |bg:surface+fg:selection@73..79

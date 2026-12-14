@@ -22,7 +22,7 @@ import {
   type NotePrompt,
 } from "@/app/state";
 import type { AgentSendOutcome, GuiError } from "@/lib/gui-types";
-import type { Note, NotePreset, NoteState } from "@/protocol/types";
+import type { Note, NoteState } from "@/protocol/types";
 
 /** The words that name a note state, the glyph's label beside the flag star. */
 export const NOTE_LABEL: Record<NoteState, string> = {
@@ -37,12 +37,12 @@ export function draftSelector(s: AppState, account: string, id: string): string 
 }
 
 /**
- * The prompt on `targets`: a note on the one target opens at its text to be
- * edited, a done one at the choice between clearing it and a new instruction.
+ * The prompt on `targets`: a note still open or handed off on the one target
+ * opens on its text to be edited, a done one on an empty line beside its
+ * result, so what is typed is a new instruction.
  */
 export function promptFor(
   targets: { selectors: string[]; account: string; title: string },
-  presets: NotePreset[],
   existing: Note | null,
   returnTo: "notes" | null = null,
 ): NotePrompt {
@@ -51,12 +51,8 @@ export function promptFor(
     selectors: targets.selectors,
     account: targets.account,
     title: targets.title,
-    presets,
     editing: existing,
-    step: existing === null ? "keys" : live ? "text" : "done",
-    preset: live ? (existing.preset ?? null) : null,
     text: live ? existing.text : "",
-    send: false,
     returnTo,
   };
 }
@@ -96,10 +92,9 @@ export function noteTitle(note: Note): string {
   return note.selector || note.message_id || note.draft_id ? note.subject || "(no subject)" : `a new email from ${note.account}`;
 }
 
-/** The instruction a note gives, as a line: the preset's label, then the text. */
-export function noteInstruction(note: Note, presets: NotePreset[] = []): string {
-  const label = note.preset ? (presets.find((p) => p.key === note.preset)?.label ?? `Preset ${note.preset}`) : null;
-  return [label, note.text.trim()].filter(Boolean).join(": ");
+/** The instruction a note gives, as a line. */
+export function noteInstruction(note: Note): string {
+  return note.text.trim();
 }
 
 // ---------------------------------------------------------------------------

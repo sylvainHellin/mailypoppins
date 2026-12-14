@@ -1152,11 +1152,7 @@ fn every_single_line_input_draws_the_one_caret() {
         ("note text", || {
             let mut app = mail_view_note_prompt_app();
             if let Some(prompt) = app.note_prompt.as_mut() {
-                prompt.stage = crate::app::NoteStage::Text {
-                    preset: None,
-                    text: "qwz1".to_string(),
-                    send: false,
-                };
+                prompt.text = "qwz1".to_string();
             }
             app
         }),
@@ -1341,7 +1337,6 @@ pub fn fixture_note(
         account: "work".to_string(),
         message_id: Some(key.to_string()),
         draft_id: None,
-        preset: Some("r".to_string()),
         text: "Yes for Tuesday, ask for the agenda".to_string(),
         state,
         result: (state == mp_protocol::note::NoteState::Done)
@@ -1374,10 +1369,7 @@ pub fn mail_view_with_notes_app() -> App {
     app.rebuild_visible();
     app.list_index = 1;
     app.prime_preview_body(BODY_ROW_2);
-    app.prime_preview_note(
-        fixture_note("n1", "m1@example.org", NoteState::Done),
-        Some("Reply".to_string()),
-    );
+    app.prime_preview_note(fixture_note("n1", "m1@example.org", NoteState::Done));
     app
 }
 
@@ -1387,14 +1379,13 @@ pub fn golden_mail_view_with_notes() {
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
-/// The note prompt `n` opens over the list (PERSO-315), on the presets the
-/// daemon ships built in.
+/// The note prompt `n` opens over the list (PERSO-315) on unnoted mail: an
+/// empty line of free text and the keys that end it (PERSO-443).
 pub fn mail_view_note_prompt_app() -> App {
     let mut app = mail_fixture();
     app.prime_preview_body(BODY_ROW_2);
     app.note_prompt = Some(crate::app::NotePrompt::new(
         crate::app::NoteTarget::Rows(vec!["mp://work/INBOX/m1@example.org".to_string()]),
-        mp_core::config::default_note_presets(),
         None,
     ));
     app
@@ -1406,6 +1397,25 @@ pub fn golden_mail_view_note_prompt() {
     assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
 }
 
+/// The note prompt on the done note of [`mail_view_with_notes_app`]
+/// (PERSO-443): an empty line for a new instruction, the agent's result
+/// beside it, and that an empty Enter clears the note.
+pub fn mail_view_note_prompt_done_app() -> App {
+    use mp_protocol::note::NoteState;
+    let mut app = mail_view_with_notes_app();
+    app.note_prompt = Some(crate::app::NotePrompt::new(
+        crate::app::NoteTarget::Rows(vec!["mp://work/INBOX/m1@example.org".to_string()]),
+        Some(fixture_note("n1", "m1@example.org", NoteState::Done)),
+    ));
+    app
+}
+
+#[test]
+pub fn golden_mail_view_note_prompt_done() {
+    let mut app = mail_view_note_prompt_done_app();
+    assert_snapshot!(frame_snapshot(&mut app, WIDTH, HEIGHT));
+}
+
 /// The notes list (`N`, PERSO-315): a note in each state and one asking for
 /// a new email, the cursor on the done one, its result under the rows.
 pub fn notes_overlay_app() -> App {
@@ -1414,7 +1424,6 @@ pub fn notes_overlay_app() -> App {
     let mut new_email = fixture_note("n4", "none", NoteState::Open);
     new_email.selector = None;
     new_email.message_id = None;
-    new_email.preset = None;
     new_email.text = "Ask Anna for the slides of Thursday".to_string();
     new_email.from = String::new();
     new_email.subject = String::new();
@@ -1427,7 +1436,6 @@ pub fn notes_overlay_app() -> App {
         ],
         selected: 2,
         prompt: None,
-        presets: mp_core::config::default_note_presets(),
     }));
     app
 }
@@ -1443,16 +1451,9 @@ pub fn golden_notes_overlay() {
 pub fn notes_overlay_text_prompt_app() -> App {
     let mut app = notes_overlay_app();
     if let Overlay::Notes(overlay) = &mut app.overlay {
-        let mut prompt = crate::app::NotePrompt::new(
-            crate::app::NoteTarget::NewEmail("work".to_string()),
-            mp_core::config::default_note_presets(),
-            None,
-        );
-        prompt.stage = crate::app::NoteStage::Text {
-            preset: None,
-            text: "Ask Anna".to_string(),
-            send: false,
-        };
+        let mut prompt =
+            crate::app::NotePrompt::new(crate::app::NoteTarget::NewEmail("work".to_string()), None);
+        prompt.text = "Ask Anna".to_string();
         overlay.prompt = Some(prompt);
     }
     app
@@ -1648,24 +1649,6 @@ pub fn help_overlay_names_the_send_to_agent_keys() {
             "the help does not say {wording:?} with {keys:?}:\n{text}"
         );
     }
-}
-
-/// The note chooser's send line names the Shift of a preset's capital with
-/// the glyph table's mark, as the line above it takes the clear key's
-/// (PERSO-429).
-#[test]
-fn the_note_chooser_takes_its_shift_mark_from_the_glyph_table() {
-    let text = text_rows(&render_buffer(
-        &mut mail_view_note_prompt_app(),
-        WIDTH,
-        HEIGHT,
-    ));
-    let row = text
-        .lines()
-        .find(|row| row.contains("save, then send to agent"))
-        .unwrap_or_else(|| panic!("no send line in the note chooser:\n{text}"));
-    let mark = format!("{}key", crate::glyphs::SHIFT.get());
-    assert!(row.contains(&mark), "{mark:?} missing: {row}");
 }
 
 /// The command palette (`:` / `Ctrl+p`, #0100) floating over the dimmed mail

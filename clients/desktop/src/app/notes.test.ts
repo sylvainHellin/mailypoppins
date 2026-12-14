@@ -4,7 +4,7 @@ import { noteTargets } from "@/app/noteActions";
 import { reducer, visibleItems, type Action } from "@/app/reducer";
 import { filteredDrafts, filteredRows, initialState, isStale, type AppState } from "@/app/state";
 import type { MessageList } from "@/lib/gui-types";
-import type { Note, NotePreset } from "@/protocol/types";
+import type { Note } from "@/protocol/types";
 import { fixtures } from "@/test/tauri-mock";
 
 const run = (s: AppState, ...actions: Action[]) => actions.reduce(reducer, s);
@@ -17,11 +17,6 @@ function changed(notes: Note[], revision: number): Action {
     event: { type: "event", event: { instance_id: fixtures.bootstrap.instance_id, revision, kind: "note.changed", payload: { notes } } },
   };
 }
-
-const PRESETS: NotePreset[] = [
-  { key: "r", label: "Reply", needs_text: true, instruction: "Draft a reply." },
-  { key: "s", label: "Summarize", needs_text: false, instruction: "Summarize." },
-];
 
 function note(over: Partial<Note> = {}): Note {
   return {
@@ -146,20 +141,16 @@ describe("the notes model", () => {
     expect(noteTargets(initialState())).toEqual({ refusal: "Select a message first" });
   });
 
-  it("a prompt on a new note waits for a letter; on an open one it edits the text; on a done one it shows the result, to clear or instruct anew", () => {
+  it("a prompt on a new note opens on an empty line, an open or handed-off one on its text, a done one on an empty line beside its result", () => {
     const targets = { selectors: ["mp://work/inbox/a@x"], account: "work", title: "Lunch" };
-    expect(promptFor(targets, PRESETS, null)).toMatchObject({ step: "keys", preset: null, text: "", editing: null, send: false, returnTo: null });
-    expect(promptFor(targets, PRESETS, note({ preset: "r", text: "yes" }))).toMatchObject({ step: "text", preset: "r", text: "yes" });
-    const done = promptFor(targets, PRESETS, note({ state: "done", result: "Drafted" }), "notes");
-    expect(done).toMatchObject({ step: "done", preset: null, text: "", returnTo: "notes" });
+    expect(promptFor(targets, null)).toEqual({ ...targets, text: "", editing: null, returnTo: null });
+    expect(promptFor(targets, note({ text: "yes" }))).toMatchObject({ text: "yes" });
+    expect(promptFor(targets, note({ state: "handed_off", text: "yes" }))).toMatchObject({ text: "yes" });
+    const done = promptFor(targets, note({ state: "done", text: "yes", result: "Drafted" }), "notes");
+    expect(done).toMatchObject({ text: "", returnTo: "notes", editing: { result: "Drafted" } });
+    expect(done).not.toHaveProperty("preset");
     let s = run(initialState(), { type: "open_note_prompt", prompt: done });
     expect(s.overlay).toBe("note_prompt");
-    // A letter whose preset needs a text, on a done note, is a new instruction.
-    s = run(s, { type: "note_prompt_pick", preset: "r", send: false });
-    expect(s.notePrompt).toMatchObject({ step: "text", preset: "r", send: false });
-    // Its capital letter also sends once saved (PERSO-428).
-    s = run(s, { type: "note_prompt_pick", preset: "r", send: true });
-    expect(s.notePrompt).toMatchObject({ step: "text", preset: "r", send: true });
     s = run(s, { type: "overlay", overlay: null });
     expect(s.notePrompt).toBeNull();
   });
@@ -183,8 +174,8 @@ describe("the notes model", () => {
   it("names a note's mail and its instruction in the list's words", () => {
     expect(noteTitle(note())).toBe("Lunch");
     expect(noteTitle(note({ selector: undefined, message_id: undefined, account: "home" }))).toBe("a new email from home");
-    expect(noteInstruction(note({ preset: "s", text: " in German " }), PRESETS)).toBe("Summarize: in German");
-    expect(noteInstruction(note({ preset: "z" }), PRESETS)).toBe("Preset z");
+    expect(noteInstruction(note({ text: " in German " }))).toBe("in German");
+    expect(noteInstruction(note({ text: "" }))).toBe("");
     expect(localDate(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
   });
 });

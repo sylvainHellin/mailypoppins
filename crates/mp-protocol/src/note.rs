@@ -9,8 +9,7 @@
 //!
 //! The writers are commands that publish `note.changed` ([`NoteListing`], the
 //! whole list), so every client redraws its glyphs and its list from one
-//! payload; `note.list`, `note.get`, `note.export` and `note.presets` are the
-//! queries. A listing row carries the state of the note on its message
+//! payload; `note.list`, `note.get` and `note.export` are the queries. A listing row carries the state of the note on its message
 //! ([`NoteState`], `MessageListRow::note`, `DraftEntry::note`), so the list
 //! glyph needs no second call.
 
@@ -42,9 +41,6 @@ pub const METHOD_NOTE_EXPORT: &str = "note.export";
 
 /// `note.handoff`: the batch prompt, marking its open notes handed off.
 pub const METHOD_NOTE_HANDOFF: &str = "note.handoff";
-
-/// `note.presets`: the configured presets, in prompt order.
-pub const METHOD_NOTE_PRESETS: &str = "note.presets";
 
 /// Where a note stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -119,11 +115,8 @@ pub struct Note {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub draft_id: Option<String>,
-    /// The key of the preset the note uses, absent for free text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub preset: Option<String>,
-    /// What the user typed, `""` for a preset that needs no text.
+    /// The instruction the user typed. A note set before notes were free
+    /// text may hold `""`.
     #[serde(default)]
     pub text: String,
     /// Where the note stands.
@@ -154,22 +147,6 @@ pub struct Note {
     pub orphaned: bool,
 }
 
-/// One preset, as `[notes] presets` configures it and `note.presets` answers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct NotePreset {
-    /// The one character a client's note prompt takes for it.
-    pub key: String,
-    /// The word a prompt and a list show.
-    pub label: String,
-    /// Whether a client's prompt waits for a line of text after the key; the
-    /// daemon takes a note with no text either way.
-    #[serde(default)]
-    pub needs_text: bool,
-    /// The instruction the batch prompt gives the agent.
-    pub instruction: String,
-}
-
 /// The `params` of `note.set`.
 ///
 /// A note is addressed by `selector` (the message or draft it is on), by `id`
@@ -190,14 +167,9 @@ pub struct NoteSetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub id: Option<String>,
-    /// The key of a configured preset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub preset: Option<String>,
-    /// The user's text; a note has a preset, a text, or both.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub text: Option<String>,
+    /// The instruction, which may not be empty.
+    #[serde(default)]
+    pub text: String,
 }
 
 /// The `params` of `note.set_many`.
@@ -210,14 +182,9 @@ pub struct NoteSetManyParams {
     pub account: Option<String>,
     /// The messages or drafts, at least one.
     pub selectors: Vec<String>,
-    /// The key of a configured preset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub preset: Option<String>,
-    /// The user's text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub text: Option<String>,
+    /// The instruction, which may not be empty.
+    #[serde(default)]
+    pub text: String,
 }
 
 /// The `params` of `note.list`.
@@ -328,14 +295,6 @@ pub struct NoteExport {
     pub ids: Vec<String>,
 }
 
-/// The `result` of `note.presets`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct NotePresets {
-    /// The presets, in the order a prompt lists them.
-    pub presets: Vec<NotePreset>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,7 +315,7 @@ mod tests {
         )
         .expect("note.set");
         assert_eq!(set.selector, params.selector);
-        assert_eq!(set.preset, params.preset);
+        assert_eq!(set.text, params.text);
         assert_eq!(set.state, NoteState::Open);
         let many: NoteSetManyParams = serde_json::from_value(
             frame(include_str!("../fixtures/note.set_many.request.json"))["params"].clone(),
@@ -421,11 +380,6 @@ mod tests {
         )
         .expect("note.export");
         assert_eq!(exported.text, handed.text);
-        let presets: NotePresets = serde_json::from_value(
-            frame(include_str!("../fixtures/note.presets.response.json"))["result"].clone(),
-        )
-        .expect("note.presets");
-        assert_eq!(presets.presets[0].key, "r");
         let changed: NoteListing = serde_json::from_value(
             frame(include_str!("../fixtures/notification.note_changed.json"))["params"]["payload"]
                 .clone(),

@@ -40,7 +40,7 @@ describe("the palette's ranking", () => {
     // rows that match by their NOTES section alone.
     expect(labels("not")).toEqual([
       "Notes for the agent (every account)",
-      "Note for the agent (a preset, or Space for free text)",
+      "Note for the agent (a line of free text)",
       "Show noted only (toggle)",
       "Copy the batch prompt of the open notes",
       "Send the open notes to the agent ([agent] open_in)",
@@ -53,7 +53,7 @@ describe("the palette's ranking", () => {
       "Edit the note",
       "Drop the note",
       "Clear every done note",
-      "In the note prompt: save, then send the open notes to the agent (a preset: its capital letter)",
+      "In the note prompt: save, then send the open notes to the agent",
       "Agent panel: show / hide",
       "Close the list",
     ]);

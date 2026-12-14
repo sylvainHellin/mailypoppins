@@ -507,15 +507,14 @@ The fixture keeps the list in memory with the daemon's sentences; no fixture acc
 The daemon keeps every note in one file for every account (PERSO-315) and renders the batch prompt a hand-off gives the agent.
 Every command in `src/notes.rs` is one call of the daemon's `note.*` family, as the TUI's `n` prompt and `N` list make it, and answers the `mp_protocol::note` type as it stands (`src/protocol/generated/`).
 
-- `note_presets` is `note.presets`: `{presets: [{key, label, needs_text, instruction}]}`, in the prompt's order.
 - `note_list` is `note.list`: `{notes}`, newest first, each with its `orphaned` flag.
 - `note_get {selector}` is `note.get`: `{note}`, `null` when the message or draft has none; any copy's selector names the note on a message.
-- `note_set {params}` is `note.set` with `NoteSetParams` as they are: by `selector`, by `id` (an edit, which keeps what it leaves out), or by neither with `account`, a note asking for a new email; it answers the note.
+- `note_set {params}` is `note.set` with `NoteSetParams` as they are: by `selector`, by `id` (an edit, which replaces the text), or by neither with `account`, a note asking for a new email; it answers the note.
 - `note_set_many {params}` is `note.set_many`: the same note on each of `selectors`; `{notes}`, the notes it set.
 - `note_clear {id}` is `note.clear` by id, and `note_clear_done` is `note.clear_done`: `{removed}`.
 - `note_export {ids?}` is `note.export` and `note_handoff {ids?}` is `note.handoff`: `{text, ids}`, the second marking the open notes among them handed off.
 
-A refusal (a note with neither a preset nor a text, a preset the configuration lacks, an id no note has) is the daemon's `-32602` carrying its sentence, a `protocol` error with no code.
+A refusal (a blank text, an id no note has) is the daemon's `-32602` carrying its sentence, a `protocol` error with no code.
 Every writer publishes `note.changed {notes}`, the whole list, which the event channel hands the webview as it is ([shell.md](shell.md), "Notes on mail").
 The app never calls `note.done`, which is the agent's.
 The fixture keeps the notes in memory (`src/fixture/notes.rs`) with the daemon's sentences, and its listings (`message.list`, `message.list_conversations`, `message.thread`, `draft.list`) carry each row's note state.

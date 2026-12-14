@@ -6,34 +6,7 @@
 // mail is now, come from the backend through `NoteWorld`.
 
 import type { GuiError } from "@/lib/gui-types";
-import type { Note, NoteExport, NotePreset, NoteState } from "@/protocol/types";
-
-/** The daemon's built-in presets (`mp_core::config::default_note_presets`), what the fixture's configuration has. */
-export const FIXTURE_PRESETS: NotePreset[] = [
-  { key: "r", label: "Reply", needs_text: true, instruction: "Draft a reply in my voice from this gist." },
-  { key: "d", label: "Decline", needs_text: true, instruction: "Draft a polite refusal; use my reason if I gave one." },
-  { key: "s", label: "Summarize", needs_text: false, instruction: "Summarize in three lines: who, what is asked, by when. Post it as the result." },
-  {
-    key: "e",
-    label: "Explain",
-    needs_text: false,
-    instruction: "Explain the context from the vault and past mail: who this is, what came before. Post it as the result.",
-  },
-  {
-    key: "p",
-    label: "Review",
-    needs_text: false,
-    instruction:
-      "Review this draft before I approve it: spelling and grammar (fix them in the draft), an attachment the text mentions but the draft lacks, a question from the mail it answers that it leaves unanswered, wrong names or dates. Post what you found as the result; change nothing beyond spelling and grammar.",
-  },
-  {
-    key: "t",
-    label: "Task",
-    needs_text: false,
-    instruction: "Turn this mail into a Plane task or a vault note, whichever fits; post the link as the result.",
-  },
-  { key: "f", label: "Forward", needs_text: true, instruction: "Draft a forward to the person named, with a short cover line." },
-];
+import type { Note, NoteExport, NoteState } from "@/protocol/types";
 
 /** What a selector names, with the snapshot a new note takes of it. */
 export type NoteTarget = {
@@ -124,7 +97,7 @@ export class NoteBook {
     this.onChanged(this.listing(world));
   }
 
-  private setOn(target: NoteTarget | null, account: string, preset: string | undefined, text: string): Note {
+  private setOn(target: NoteTarget | null, account: string, text: string): Note {
     const now = this.now();
     const key: Key | null = target ? { account: target.account, message_id: target.message_id, draft_id: target.draft_id } : null;
     const old = key ? this.notes.find((n) => isOn(n, key)) : undefined;
@@ -143,14 +116,9 @@ export class NoteBook {
     if (target) fresh.selector = target.selector;
     if (target?.message_id) fresh.message_id = target.message_id;
     if (target?.draft_id) fresh.draft_id = target.draft_id;
-    if (preset) fresh.preset = preset;
     if (old) this.notes[this.notes.indexOf(old)] = fresh;
     else this.notes.push(fresh);
     return fresh;
-  }
-
-  presets(): { presets: NotePreset[] } {
-    return { presets: structuredClone(FIXTURE_PRESETS) };
   }
 
   list(world: NoteWorld): { notes: Note[] } {
@@ -163,45 +131,38 @@ export class NoteBook {
     return { note: note ? located(note, world) : null };
   }
 
-  set(world: NoteWorld, params: { account?: string; selector?: string; id?: string; preset?: string; text?: string }): Note {
-    const { preset, text } = content(params);
+  set(world: NoteWorld, params: { account?: string; selector?: string; id?: string; text?: string }): Note {
+    const text = content(params);
     let note: Note;
     if (params.selector !== undefined && params.id !== undefined) throw noteRefusal("selector and id are two addresses; send at most one");
     if (params.selector !== undefined) {
-      needContent(preset, text);
       const target = world.target(params.account, params.selector);
-      note = this.setOn(target, target.account, preset, text ?? "");
+      note = this.setOn(target, target.account, text);
     } else if (params.id !== undefined) {
       const old = this.byId(params.id);
-      const p = preset ?? old.preset;
-      const t = text ?? old.text;
-      needContent(p, t);
-      note = { ...old, text: t, state: "open", updated: this.now() };
-      if (p) note.preset = p;
+      note = { ...old, text, state: "open", updated: this.now() };
       delete note.result;
       this.notes[this.notes.indexOf(old)] = note;
     } else {
-      needContent(preset, text);
       if (!params.account) {
         throw noteRefusal("a note for a new email names the account it goes out from; send account, or a selector or an id");
       }
       if (!world.knows(params.account)) {
         throw { kind: "not_found", message: `note.set: the daemon refused the call: account_unknown: ${params.account} (-32005)`, code: -32005 } satisfies GuiError;
       }
-      note = this.setOn(null, params.account, preset, text ?? "");
+      note = this.setOn(null, params.account, text);
     }
     this.changed(world);
     return located(note, world);
   }
 
-  setMany(world: NoteWorld, params: { account?: string; selectors: string[]; preset?: string; text?: string }): { notes: Note[] } {
-    const { preset, text } = content(params);
-    needContent(preset, text);
+  setMany(world: NoteWorld, params: { account?: string; selectors: string[]; text?: string }): { notes: Note[] } {
+    const text = content(params);
     if (params.selectors.length === 0) throw noteRefusal("selectors names no message or draft");
     const targets = params.selectors.map((s) => world.target(params.account, s));
     const set: Note[] = [];
     for (const t of targets) {
-      const note = this.setOn(t, t.account, preset, text ?? "");
+      const note = this.setOn(t, t.account, text);
       if (!set.some((n) => n.id === note.id)) set.push(note);
     }
     this.changed(world);
@@ -249,7 +210,7 @@ export class NoteBook {
       if (unknown !== undefined) throw noteRefusal(`no note has the id ${unknown}`);
       picked = listed.filter((n) => ids.includes(n.id));
     }
-    const out = { text: renderBatch(picked, FIXTURE_PRESETS), ids: picked.map((n) => n.id) };
+    const out = { text: renderBatch(picked), ids: picked.map((n) => n.id) };
     if (handoff) {
       const now = this.now();
       let moved = false;
@@ -276,24 +237,20 @@ function located(note: Note, world: NoteWorld): Note {
   return n;
 }
 
-function content(params: { preset?: string; text?: string }): { preset: string | undefined; text: string | undefined } {
-  const preset = params.preset ?? undefined;
-  if (preset !== undefined && !FIXTURE_PRESETS.some((p) => p.key === preset)) {
-    throw noteRefusal(`preset ${preset} is not configured; the presets are ${FIXTURE_PRESETS.map((p) => p.key).join(", ")}`);
-  }
-  return { preset, text: params.text === undefined || params.text === null ? undefined : params.text.trimEnd() };
-}
-
-function needContent(preset: string | undefined, text: string | undefined): void {
-  if (preset === undefined && (text === undefined || !text.trim())) throw noteRefusal("a note needs a preset or a text");
+/** The note's text, its trailing blank lines dropped; an empty one is refused. */
+function content(params: { text?: string }): string {
+  const text = (params.text ?? "").trimEnd();
+  if (!text.trim()) throw noteRefusal("a note needs a text");
+  return text;
 }
 
 /** The batch prompt, as the daemon's `notes::render` words it. */
-export function renderBatch(notes: Note[], presets: NotePreset[]): string {
+export function renderBatch(notes: Note[]): string {
   if (notes.length === 0) return "";
   let out = notes.length === 1 ? "I have a note on one email.\n" : `I have notes on ${notes.length} emails.\n`;
   out +=
     "Read each with `mp mail show <selector>` (a draft: `mp draft path <selector>` gives its file), carry out the instruction, and close it with `mp notes done <selector> --result \"...\"`.\n" +
+    "A note that asks to review a draft wants spelling and grammar (fix them in the draft), an attachment the text mentions but the draft lacks, a question from the mail it answers that it leaves unanswered, and wrong names or dates; post what you found as the result and change nothing beyond spelling and grammar.\n" +
     "A note without a selector asks for a new email: write it as its item says, then close it with `mp notes done --id <id> --result \"...\"`.\n" +
     "Never send or approve anything.\n\n";
   notes.forEach((note, index) => {
@@ -304,10 +261,6 @@ export function renderBatch(notes: Note[], presets: NotePreset[]): string {
       lines.push(`${who}, subject "${note.subject}"`);
     } else {
       lines.push(`New email from account ${note.account} (note ${note.id})`);
-    }
-    if (note.preset !== undefined) {
-      const p = presets.find((x) => x.key === note.preset);
-      lines.push(p ? `${p.label}: ${p.instruction}` : `Preset ${note.preset}, which the configuration no longer has.`);
     }
     if (note.text) lines.push(...note.text.split("\n"));
     const number = `${index + 1}. `;

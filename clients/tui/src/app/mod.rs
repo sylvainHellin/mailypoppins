@@ -26,11 +26,9 @@ pub use keymap::{
     palette_actions, palette_match_text, palette_row, prefix_continuations, resolve,
     view_switch_bindings, Chord, Guard, KeyAction, KeyBinding, KeyCtx, KEYMAP,
 };
-#[cfg(test)]
-pub(crate) use notes::presets_answer as notes_presets_answer;
 pub use notes::{
-    note_state_of, NoteCounts, NotePrompt, NotePromptOutcome, NoteStage, NoteTarget, NotesOverlay,
-    PreviewNote,
+    note_instruction, note_state_of, NoteCounts, NotePrompt, NotePromptOutcome, NoteTarget,
+    NotesOverlay, PreviewNote,
 };
 pub use reminders::SNOOZE_MINUTES;
 pub use tier::{width_tier, Tier, MEDIUM_MIN_WIDTH, WIDE_MIN_WIDTH};

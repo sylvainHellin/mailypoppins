@@ -5,7 +5,7 @@ use futures::executor::block_on;
 use super::folder::fake::FakeNotesFolder;
 use super::folder::{ImapNotesFolder, NotesFolder};
 use super::*;
-use crate::daemon::notes::{Content, Key, Target};
+use crate::daemon::notes::{Key, Target};
 use mp_protocol::note::Note;
 
 const FROM: &str = "Sylvain <sylvain@tum.de>";
@@ -29,11 +29,7 @@ fn on_message(message_id: &str) -> Target {
 }
 
 fn write(path: &Path, target: Target, text: &str, now: &str) -> Note {
-    let content = Content {
-        preset: None,
-        text: Some(text.to_string()),
-    };
-    notes::set(path, &[target], &content, now, &mut |_| {})
+    notes::set(path, &[target], text, now, &mut |_| {})
         .unwrap()
         .remove(0)
 }
@@ -170,14 +166,11 @@ fn an_edit_later_than_a_clear_beats_it_on_both_machines() {
     let note = write(&mac, on_message("a@tum.de"), "reply by Friday", NOW);
     pass(&mut folder, &mac);
     pass(&mut folder, &server);
-    let edit = Content {
-        preset: None,
-        text: Some("reply by Monday".to_string()),
-    };
+    let edit = "reply by Monday";
     notes::set(
         &server,
         &[Target::Id(note.id.clone())],
-        &edit,
+        edit,
         LATER,
         &mut |_| {},
     )
@@ -498,6 +491,158 @@ fn only_a_message_read_as_a_superseded_version_is_removed() {
     );
 }
 
+/// The fingerprint a machine from before PERSO-443 computes of the version
+/// `body` holds, the JSON of a message of the notes folder: the note's
+/// preset, or `null`, stands third.
+fn fingerprint_before_free_text(body: &serde_json::Value) -> String {
+    use sha2::{Digest, Sha256};
+    let note = &body["note"];
+    let or_empty = |key: &str| note.get(key).cloned().unwrap_or(serde_json::json!(""));
+    let value = serde_json::json!([
+        note["id"],
+        note["account"],
+        note.get("preset")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+        or_empty("text"),
+        note["state"],
+        note.get("result")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+        note["created"],
+        note["updated"],
+        or_empty("from"),
+        or_empty("to"),
+        or_empty("subject"),
+    ]);
+    Sha256::digest(value.to_string().as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The message a machine from before PERSO-443 appends for `version` with
+/// the preset `preset`: the preset in the body and in the fingerprint its
+/// `Message-ID` names.
+fn message_before_free_text(version: &Version, preset: &str) -> Vec<u8> {
+    use base64::Engine;
+    let mut body = serde_json::to_value(version).unwrap();
+    body["note"]["preset"] = serde_json::json!(preset);
+    let clock = version.clock();
+    let id = format!(
+        "<mp-note.{}.{}.{}.n.{}@tum.de>",
+        version.id(),
+        clock.ms,
+        clock.n,
+        fingerprint_before_free_text(&body)
+    );
+    let encoded = base64::engine::general_purpose::STANDARD.encode(body.to_string());
+    let mut raw = format!(
+        "From: {FROM}\r\nMessage-ID: {id}\r\nMIME-Version: 1.0\r\n\
+         Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+    );
+    for line in encoded.as_bytes().chunks(76) {
+        raw.push_str(std::str::from_utf8(line).unwrap());
+        raw.push_str("\r\n");
+    }
+    raw.into_bytes()
+}
+
+/// The JSON each message of `folder` carries, by its `Message-ID`.
+fn bodies(folder: &FakeNotesFolder) -> Vec<(String, serde_json::Value)> {
+    folder
+        .messages
+        .iter()
+        .map(|(_, raw)| {
+            let mail = mailparse::parse_mail(raw).unwrap();
+            let id = mail
+                .headers
+                .iter()
+                .find(|h| h.get_key().eq_ignore_ascii_case("Message-ID"))
+                .unwrap()
+                .get_value();
+            let body = serde_json::from_str(mail.get_body().unwrap().trim()).unwrap();
+            (id, body)
+        })
+        .collect()
+}
+
+/// A note a machine from before PERSO-443 synced with a preset, its only
+/// copy in the folder, reaches a machine that never held it, and passes
+/// after that push and remove nothing: the version the folder names is the
+/// one the machine reads back from its own file.
+#[test]
+fn a_note_synced_with_a_preset_reaches_a_fresh_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let (old, fresh) = (file(&dir, "old.json"), file(&dir, "fresh.json"));
+    let note = write(&old, on_message("a@tum.de"), "Thursday works", NOW);
+    let legacy = notes::versions(&old, "tum").unwrap().remove(0);
+    let mut folder = FakeNotesFolder::default();
+    folder.put(message_before_free_text(&legacy, "r"));
+    let ids = folder.message_ids();
+
+    let (report, heard) = pass(&mut folder, &fresh);
+    assert_eq!((report.pulled, report.pushed, report.removed), (1, 0, 0));
+    assert_eq!(heard, 1);
+    let restored = notes::load(&fresh).unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(
+        (restored[0].id.as_str(), restored[0].text.as_str()),
+        (note.id.as_str(), "Thursday works")
+    );
+
+    let (report, heard) = pass(&mut folder, &fresh);
+    assert_eq!((report, heard), (Report::default(), 0));
+    assert_eq!(folder.message_ids(), ids, "the folder keeps its one copy");
+}
+
+/// A note synced with a preset, then closed and set again on a machine
+/// after PERSO-443, replaces the old message each time: the close keeps the
+/// preset, so a machine from before still reads that version as the one its
+/// `Message-ID` names, and the note set again drops it.
+#[test]
+fn a_note_synced_with_a_preset_is_replaced_once_written_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (old, fresh) = (file(&dir, "old.json"), file(&dir, "fresh.json"));
+    let note = write(&old, on_message("a@tum.de"), "Thursday works", NOW);
+    let legacy = notes::versions(&old, "tum").unwrap().remove(0);
+    let mut folder = FakeNotesFolder::default();
+    folder.put(message_before_free_text(&legacy, "r"));
+    pass(&mut folder, &fresh);
+
+    let key = Key::Id(note.id.clone());
+    notes::done(&fresh, &key, "replied", LATER, &mut |_| {}).unwrap();
+    let (report, _) = pass(&mut folder, &fresh);
+    assert_eq!((report.pushed, report.removed), (1, 1));
+    let left = bodies(&folder);
+    assert_eq!(left.len(), 1, "the old message goes");
+    let (id, body) = &left[0];
+    assert_eq!(body["note"]["preset"], "r", "{body}");
+    assert_eq!(
+        wire::head(id).unwrap().stamp.fingerprint,
+        fingerprint_before_free_text(body),
+        "a machine from before reads the closed note"
+    );
+
+    write(&fresh, Target::Id(note.id.clone()), "Friday instead", LATER);
+    let (report, _) = pass(&mut folder, &fresh);
+    assert_eq!((report.pushed, report.removed), (1, 1));
+    let left = bodies(&folder);
+    assert_eq!(left.len(), 1, "the closed version goes");
+    let (id, body) = &left[0];
+    assert!(body["note"].get("preset").is_none(), "{body}");
+    assert_eq!(body["note"]["text"], "Friday instead");
+    assert_eq!(
+        wire::head(id).unwrap().stamp.fingerprint,
+        fingerprint_before_free_text(body),
+        "a machine from before reads the note set again"
+    );
+
+    let (report, _) = pass(&mut folder, &fresh);
+    assert_eq!(report, Report::default());
+}
+
 /// Over IMAP the folder is created at the top level on first use, never
 /// subscribed, and a note crosses from one machine's file to the other's.
 #[test]
@@ -649,11 +794,8 @@ fn over_imap_a_folder_deleted_and_created_again_loses_no_note() {
     let edited = write(&mac, on_message("b@tum.de"), "original", NOW);
     imap_pass(&server, &mac);
     imap_pass(&server, &home);
-    let edit = Content {
-        preset: None,
-        text: Some("edited at home".to_string()),
-    };
-    notes::set(&home, &[Target::Id(edited.id)], &edit, LATER, &mut |_| {}).unwrap();
+    let edit = "edited at home";
+    notes::set(&home, &[Target::Id(edited.id)], edit, LATER, &mut |_| {}).unwrap();
     server.remove_folder(FOLDER);
     for path in [&mac, &home, &mac] {
         imap_pass(&server, path);
