@@ -3582,6 +3582,20 @@ pub fn build_mailboxes(config: &mp_core::config::AccountConfig) -> Vec<MailboxIn
 mod tests {
     use super::*;
 
+    /// A member of an expanded conversation carries its own attachment mark,
+    /// which is what draws its clip and loads its attachment chips.
+    #[test]
+    fn a_member_carries_its_own_attachment_mark() {
+        let member = |has_attachments| ThreadMessage {
+            id: 4,
+            mailbox: "inbox".to_string(),
+            has_attachments,
+            ..Default::default()
+        };
+        assert!(entry_from_member(&member(true), "<t@example.com>", "S").has_attachments);
+        assert!(!entry_from_member(&member(false), "<t@example.com>", "S").has_attachments);
+    }
+
     /// A listed draft's `server` member reaches its row as its sync state
     /// (#0143), and a row without one carries none.
     #[test]

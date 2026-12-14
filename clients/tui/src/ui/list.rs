@@ -1515,6 +1515,28 @@ mod row_tests {
         assert_eq!(spec(&m, Place::LastMember).sender, "Ivana Petrova");
     }
 
+    /// The clip sits on the message that holds the file: a collapsed
+    /// conversation shows it for its members, an expanded one leaves it to
+    /// them.
+    #[test]
+    fn an_expanded_conversation_leaves_the_clip_to_its_members() {
+        let has_clip = |e: &EmailEntry| {
+            state_glyphs(e)
+                .iter()
+                .any(|s| s.content == glyphs::ATTACHMENT.rich)
+        };
+        let mut closed = header(false);
+        closed.has_attachments = true;
+        assert!(has_clip(&closed), "a collapsed conversation");
+        let mut open = header(true);
+        open.has_attachments = true;
+        assert!(!has_clip(&open), "an expanded conversation");
+        let mut holder = member(false);
+        holder.has_attachments = true;
+        assert!(has_clip(&holder), "the member that holds the file");
+        assert!(!has_clip(&member(false)), "a member without one");
+    }
+
     /// A conversation of several names its participants with the count
     /// faint after them, kept whole while the names are cut before it.
     #[test]

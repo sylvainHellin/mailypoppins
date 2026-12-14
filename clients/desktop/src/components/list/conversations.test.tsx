@@ -62,6 +62,24 @@ describe("the conversation list", () => {
     expect(callsOf("message_html_meta")).toContainEqual({ account: "work", row_id: 1007 });
   });
 
+  it("draws the clip on the member that holds the file, not on the expanded header", async () => {
+    const { user } = renderGrouped();
+    await shellReady();
+    await waitFor(() => expect(offsite()).not.toBeNull());
+    const clip = (row: HTMLElement) => row.querySelector("svg.lucide-paperclip") !== null;
+    // Collapsed, the header stands for its members: the earlier Sent reply holds a file.
+    expect(clip(offsite())).toBe(true);
+    expect(offsite()).toHaveAccessibleName(/has attachments/);
+    await user.click(offsite());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(members()).toHaveLength(4));
+    expect(clip(offsite())).toBe(false);
+    expect(offsite()).not.toHaveAccessibleName(/has attachments/);
+    expect(members().map(clip)).toEqual([false, false, true, false]);
+    expect(members()[2]).toHaveAccessibleName(/has attachments/);
+    expect(members()[3]).not.toHaveAccessibleName(/has attachments/);
+  });
+
   it("tells the user's own members apart: a tinted mailbox chip and Me, with the address it went out from", async () => {
     const { user } = renderGrouped();
     await shellReady();
