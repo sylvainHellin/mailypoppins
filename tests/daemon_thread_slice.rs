@@ -80,11 +80,12 @@ const METHOD: &str = "message.thread";
 
 /// Every field of a thread row, which is what the fixture and
 /// `docs/daemon-protocol.md` document and what a client may read.
-const ROW_FIELDS: [&str; 9] = [
+const ROW_FIELDS: [&str; 10] = [
     "current",
     "date_display",
     "flags",
     "from",
+    "has_attachments",
     "id",
     "mailbox",
     "message_id",
@@ -564,6 +565,7 @@ async fn the_row_carries_every_field_the_overlay_renders() {
         assert_eq!(wire.flags.answered, flags.answered);
         assert_eq!(wire.flags.forwarded, flags.forwarded);
         assert_eq!(wire.flags.flagged, flags.flagged);
+        assert_eq!(wire.has_attachments, row.has_attachments);
     }
 
     let subject = rows
