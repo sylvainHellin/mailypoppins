@@ -4634,3 +4634,8 @@ The `list.patch` block test reads the uids before the block for that reason, and
 - A field a synced version's fingerprint hashes must stay in storage after it leaves the protocol: the Message-ID of every copy already on the server names the old fingerprint, so a machine that recomputes it without the field rejects those copies and never deletes them. The retired note preset stays in `notes.json` as `legacy_preset`, hashed and never shown, and setting the note again drops it.
 - The daemon's `config.validate` (`validate_document`) must call every check `parse_global_config` runs, or the config editor accepts a file the reload refuses; removing one combined check (`validate_notes`, which also ran the `[agent]` checks) silently dropped the other.
 - The fixture tests compare the `note.export` and `note.handoff` texts, and `phase5_parity_gate` wants a `_daemon` twin for every new golden frame.
+
+## Typed address lines in a draft (2026-12-17, PERSO-425)
+
+- gray_matter closes the frontmatter at the first later line whose `trim_end()` is `---`, so a closing fence may carry trailing blanks; any scan that rewrites frontmatter lines must use the same rule (`frontmatter_fences` does), else it reaches into the body. `set_draft_id`, `rewrite_draft_recipients` and `rewrite_frontmatter_scalars` still use the exact `---`.
+- A rewrite that repairs invalid YAML runs only after YAML refuses the file as written, so a valid draft (a flow mapping included) keeps its meaning.
