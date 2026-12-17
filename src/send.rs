@@ -2619,6 +2619,54 @@ mod tests {
         assert!(html.contains("Original HTML"));
         assert!(html.contains("sig"));
     }
+
+    /// The name a Graph recipient carries is the display name as a reader
+    /// sees it: its quotes dropped and its escapes opened, so a name typed
+    /// with an escaped quote (PERSO-425) or a `<` inside its quotes reaches
+    /// Graph as the person's name.
+    #[test]
+    fn a_graph_recipient_name_is_unquoted_and_unescaped() {
+        assert_eq!(
+            parse_name_address(r#""Omar \"O.\" Haddadin" <go57hes@mytum.de>"#),
+            (
+                r#"Omar "O." Haddadin"#.to_string(),
+                "go57hes@mytum.de".to_string()
+            )
+        );
+        assert_eq!(
+            parse_name_address(r#""Haddadin, Omar" <go57hes@mytum.de>"#),
+            ("Haddadin, Omar".to_string(), "go57hes@mytum.de".to_string())
+        );
+        assert_eq!(
+            parse_name_address(r#""a<b" <kim@example.com>"#),
+            ("a<b".to_string(), "kim@example.com".to_string())
+        );
+        assert_eq!(
+            parse_name_address("kim@example.com"),
+            (String::new(), "kim@example.com".to_string())
+        );
+    }
+
+    /// A name that no one quoted string encloses keeps its quotes: the value
+    /// YAML decodes from `to: "Omar \"O.\" Haddadin <omar@example.com>"`
+    /// reaches Graph with the name the MIME path also sends.
+    #[test]
+    fn a_graph_recipient_name_with_interior_quotes_keeps_them() {
+        assert_eq!(
+            parse_name_address(r#"Omar "O." Haddadin <omar@example.com>"#),
+            (
+                r#"Omar "O." Haddadin"#.to_string(),
+                "omar@example.com".to_string()
+            )
+        );
+        assert_eq!(
+            parse_name_address(r#""O." Haddadin <omar@example.com>"#),
+            (
+                r#""O." Haddadin"#.to_string(),
+                "omar@example.com".to_string()
+            )
+        );
+    }
 }
 
 /// Build the `multipart/alternative` for an iMIP invite: `text/plain`,
@@ -3762,19 +3810,12 @@ pub struct SentDraft {
     pub contacts: Option<usize>,
 }
 
-/// Parse an address string like `"Name <addr>"` or `"addr"` into
-/// `(name, address)`.
+/// Parse an address string like `"Name" <addr>` or `addr` into
+/// `(name, address)`, the name unquoted and unescaped as a reader sees it
+/// ([`crate::parse::mailbox_name_and_address`]); a plain address has no name.
 pub(crate) fn parse_name_address(s: &str) -> (String, String) {
     let s = s.trim();
-    if let Some(lt) = s.find('<') {
-        if let Some(gt) = s.find('>') {
-            let name = s[..lt].trim().trim_matches('"').trim().to_string();
-            let addr = s[lt + 1..gt].trim().to_string();
-            return (name, addr);
-        }
-    }
-    // Plain address
-    (String::new(), s.to_string())
+    crate::parse::mailbox_name_and_address(s).unwrap_or_else(|| (String::new(), s.to_string()))
 }
 
 /// Parse a frontmatter address field (comma-separated) into `(name, address)`

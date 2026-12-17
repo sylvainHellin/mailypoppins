@@ -2710,6 +2710,44 @@ fn named_mailbox(name: &str, address: String) -> (String, String) {
     }
 }
 
+/// The display name and the address of one mailbox, `mailbox` written
+/// `name <address>`: the address in its last `<...>` outside comments and
+/// quoted strings, the name the text before that `<`, trimmed, kept even when
+/// it repeats the address. A name that one quoted string encloses whole is
+/// unquoted and unescaped (`"Omar \"O.\" Haddadin" <o@x>` names
+/// `Omar "O." Haddadin`); any other keeps its quotes as written
+/// (`Omar "O." Haddadin <o@x>` names `Omar "O." Haddadin` too), as the MIME
+/// path sends it. `None` when it holds no such `<...>`.
+pub fn mailbox_name_and_address(mailbox: &str) -> Option<(String, String)> {
+    let (open, address) = last_bracketed(mailbox)?;
+    let name = mailbox[..open].trim();
+    let name = if one_quoted_string(name) {
+        unquoted_display_name(name)
+    } else {
+        name.to_string()
+    };
+    Some((name, address))
+}
+
+/// Whether `text` is one quoted string, from its opening `"` to the `"`
+/// closing it, a `\` escaping the character after it.
+fn one_quoted_string(text: &str) -> bool {
+    let Some(inner) = text.strip_prefix('"') else {
+        return false;
+    };
+    let mut escaped = false;
+    for (at, c) in inner.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            return at + 1 == inner.len();
+        }
+    }
+    false
+}
+
 /// `name` with its quoted strings opened: the `"` dropped and a `\` escape
 /// inside one replaced by the character it escapes; trimmed. A `"` never
 /// closed opens nothing, the name being taken as written from it on, as

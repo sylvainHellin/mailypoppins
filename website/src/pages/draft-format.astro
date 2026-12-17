@@ -137,6 +137,13 @@ Email body here.`;
     <section>
       <h2 id="frontmatter-fields">Frontmatter Fields</h2>
       <CommandTable commands={frontmatterFields} />
+      <p>
+        An address field takes bare addresses or names with their addresses, typed as in a
+        mail header: <code>to: "Omar Haddadin" &lt;omar@example.com&gt;, kim@example.com</code>.
+        A value that opens with a quoted name is not strict YAML on its own, yet mailypoppins
+        reads it as written and leaves the line as you typed it. Keep the quotes around a
+        name that holds a comma, so the comma does not split it into two addresses.
+      </p>
     </section>
 
     <section>

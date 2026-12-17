@@ -335,15 +335,14 @@ struct FrontmatterFences {
     body: usize,
 }
 
-/// Find the opening and closing `---` fences of a draft's frontmatter, either
-/// line ending accepted.
+/// Find the opening and closing `---` fences of a draft's frontmatter by the
+/// rule the reader (`gray_matter`) finds them: a `---` line, trailing blanks
+/// and either line ending accepted, the first one the opening and the next
+/// the closing fence.
 fn frontmatter_fences(content: &str) -> Result<FrontmatterFences> {
-    let header = if content.starts_with("---\n") {
-        4
-    } else if content.starts_with("---\r\n") {
-        5
-    } else {
-        bail!("No frontmatter found (file does not start with '---')");
+    let header = match content.split_once('\n') {
+        Some((first, _)) if first.trim_end() == "---" => first.len() + 1,
+        _ => bail!("No frontmatter found (file does not start with '---')"),
     };
     let mut cursor = header;
     while cursor < content.len() {
@@ -352,7 +351,7 @@ fn frontmatter_fences(content: &str) -> Result<FrontmatterFences> {
             Some(nl) => (&rest[..nl], nl + 1),
             None => (rest, rest.len()),
         };
-        if line.trim_end_matches('\r') == "---" {
+        if line.trim_end() == "---" {
             return Ok(FrontmatterFences {
                 header,
                 close: cursor,
@@ -2334,6 +2333,152 @@ fn frontmatter_syntax_error(content: &str, matter: &str) -> Option<FrontmatterSy
     })
 }
 
+/// The frontmatter keys that hold addresses, the ones
+/// [`quote_typed_addresses`] reads the way a person types them.
+const ADDRESS_KEYS: [&str; 5] = ["to", "cc", "bcc", "from", "reply_to"];
+
+/// `content`, a draft file, with each address line of its frontmatter
+/// written the natural way, `to: "Omar Haddadin" <omar@example.com>`, turned
+/// into the YAML that reads it as typed (PERSO-425).
+///
+/// That line is not YAML: a double-quoted scalar may be followed by nothing
+/// but a comment, so the reader refuses the whole draft. Such a line is
+/// rewritten as one double-quoted scalar holding the value exactly as typed,
+/// the display name's quotes and escapes included, which is what the address
+/// splitter and the send path need to keep a comma or a quote inside the name.
+/// A comment after it (`# ...` after a blank, outside the quotes) stays a
+/// comment after the scalar.
+///
+/// The rewrite is for the parse only, the file keeps what was typed, and
+/// [`parse_email_draft_content`] asks for it only once YAML refused the file
+/// as written, so a frontmatter that is YAML reads as YAML reads it, a flow
+/// mapping's `to: "a@x",` line included. It touches a top-level line of an
+/// [`ADDRESS_KEYS`] key whose value opens with a quoted string closed on the
+/// same line and goes on past it with more than a comment, which is exactly
+/// the line YAML refuses, and only when each entry of the value that opens
+/// with a quoted string is a name typed before its address, followed by one
+/// `<address>` and nothing else ([`typed_mailbox`]): a typo such as
+/// `reply_to: "me@x" typo` stays refused at its line. An address line YAML
+/// reads stays as it is when another line is the one refused. Every other
+/// line, the body included, is left alone, and the line count stays, so a
+/// refusal still names the file's line.
+fn quote_typed_addresses(content: &str) -> std::borrow::Cow<'_, str> {
+    let Ok(fences) = frontmatter_fences(content) else {
+        return std::borrow::Cow::Borrowed(content);
+    };
+    let mut rewritten = String::with_capacity(content.len() + 16);
+    rewritten.push_str(&content[..fences.header]);
+    let mut changed = false;
+    for line in content[fences.header..fences.close].split_inclusive('\n') {
+        match quoted_address_line(line) {
+            Some(quoted) => {
+                rewritten.push_str(&quoted);
+                changed = true;
+            }
+            None => rewritten.push_str(line),
+        }
+    }
+    if !changed {
+        return std::borrow::Cow::Borrowed(content);
+    }
+    rewritten.push_str(&content[fences.close..]);
+    std::borrow::Cow::Owned(rewritten)
+}
+
+/// `line`, one frontmatter line with its line ending, as
+/// [`quote_typed_addresses`] rewrites it, or `None` when it keeps it.
+fn quoted_address_line(line: &str) -> Option<String> {
+    let text = line.trim_end_matches(['\n', '\r']);
+    let ending = &line[text.len()..];
+    let (key, rest) = text.split_once(':')?;
+    if !ADDRESS_KEYS.contains(&key) {
+        return None;
+    }
+    let typed = rest.trim_start_matches([' ', '\t']);
+    if typed.len() == rest.len() {
+        // `to:"x"` is no `to` key to YAML.
+        return None;
+    }
+    // What follows the value, a comment and the blanks before it, stays after
+    // the scalar as it was typed.
+    let value = typed[..comment_start(typed).unwrap_or(typed.len())].trim_end_matches([' ', '\t']);
+    let name = double_quoted_len(value)?;
+    if name == value.len() {
+        // A quoted string alone, or followed by a comment, is YAML already.
+        return None;
+    }
+    if !split_addresses(value)
+        .iter()
+        .all(|entry| !entry.starts_with('"') || typed_mailbox(entry))
+    {
+        return None;
+    }
+    Some(format!(
+        "{key}: {}{}{ending}",
+        yaml_dq_escape(value),
+        &typed[value.len()..]
+    ))
+}
+
+/// Whether `entry`, one address of a list, is a quoted display name followed
+/// by one `<address>` and nothing else, blanks aside: `"Kim" <kim@x>`.
+fn typed_mailbox(entry: &str) -> bool {
+    let Some(name) = double_quoted_len(entry) else {
+        return false;
+    };
+    let rest = entry[name..].trim_start_matches([' ', '\t']);
+    let Some(address) = rest
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+    else {
+        return false;
+    };
+    !address.trim().is_empty() && !address.contains(['<', '>'])
+}
+
+/// Where the YAML comment of a line's `value` starts: its first `#` after a
+/// blank outside a double-quoted string; `None` when it has none.
+fn comment_start(value: &str) -> Option<usize> {
+    let (mut quoted, mut escaped, mut blank_before) = (false, false, false);
+    for (at, c) in value.char_indices() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                quoted = false;
+            }
+        } else if c == '"' {
+            quoted = true;
+        } else if c == '#' && blank_before {
+            return Some(at);
+        }
+        blank_before = !quoted && matches!(c, ' ' | '\t');
+    }
+    None
+}
+
+/// The byte length of the YAML double-quoted scalar `value` opens with,
+/// closing quote included; `None` when it opens with none or the scalar does
+/// not close on this line. A backslash escapes the character after it.
+fn double_quoted_len(value: &str) -> Option<usize> {
+    let mut chars = value.char_indices();
+    if chars.next()?.1 != '"' {
+        return None;
+    }
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '"' => return Some(at + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
 pub fn parse_email_draft(path: &Path) -> Result<EmailDraft> {
     let content = fs::read_to_string(path)
         .with_context(|| format!("Failed to read file: {}", path.display()))?;
@@ -2344,13 +2489,24 @@ pub fn parse_email_draft(path: &Path) -> Result<EmailDraft> {
 /// hashes the file parses the very bytes it hashed (#0143).
 pub fn parse_email_draft_content(path: &Path, content: &str) -> Result<EmailDraft> {
     let matter = Matter::<YAML>::new();
-    let parsed = matter.parse(content);
+    let mut parsed = matter.parse(content);
+    // A block YAML refuses loads as `null`: an address line typed the natural
+    // way may be why, which the rewrite reads as typed.
+    let content = if matches!(parsed.data, Some(gray_matter::Pod::Null)) {
+        let typed = quote_typed_addresses(content);
+        if let std::borrow::Cow::Owned(typed) = &typed {
+            parsed = matter.parse(typed);
+        }
+        typed
+    } else {
+        std::borrow::Cow::Borrowed(content)
+    };
 
     let data = parsed
         .data
         .ok_or_else(|| anyhow!("No frontmatter found in file"))?;
     if matches!(data, gray_matter::Pod::Null) {
-        if let Some(error) = frontmatter_syntax_error(content, &parsed.matter) {
+        if let Some(error) = frontmatter_syntax_error(&content, &parsed.matter) {
             return Err(anyhow::Error::new(error).context("Failed to parse frontmatter"));
         }
     }
@@ -5210,5 +5366,232 @@ second\r\n\
             Some(vec!["/tmp/a.pdf".to_string()])
         );
         assert_eq!(draft.body_markdown, "Body.");
+    }
+
+    /// The parse of a draft file whose `field:` line is `line_value`, and
+    /// the file's bytes after the parse.
+    fn parse_with_address_line(field: &str, line_value: &str) -> (EmailDraft, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("natural.md");
+        let content =
+            format!("---\nsubject: Angebot\n{field}: {line_value}\nstatus: draft\n---\n\nBody.\n");
+        fs::write(&path, &content).unwrap();
+        let draft = parse_email_draft(&path).unwrap_or_else(|err| {
+            panic!("`{field}: {line_value}` must parse: {err:#}");
+        });
+        (draft, fs::read_to_string(&path).unwrap())
+    }
+
+    /// An address field written the way a person types it, a quoted display
+    /// name followed by the address, is not YAML on its own (a quoted scalar
+    /// followed by more text), yet every address field reads it as if the
+    /// whole value were quoted, the name's quotes kept, and the file keeps
+    /// what was typed (PERSO-425).
+    #[test]
+    fn every_address_field_reads_a_quoted_name_followed_by_its_address() {
+        let typed = r#""Omar Haddadin" <go57hes@mytum.de>"#;
+        for field in ["to", "cc", "bcc", "from", "reply_to"] {
+            let (draft, on_disk) = parse_with_address_line(field, typed);
+            let fm = &draft.frontmatter;
+            let read = match field {
+                "to" => fm.to.as_deref(),
+                "cc" => fm.cc.as_deref(),
+                "bcc" => fm.bcc.as_deref(),
+                "from" => fm.from.as_deref(),
+                _ => fm.reply_to.as_deref(),
+            };
+            assert_eq!(read, Some(typed), "{field}");
+            assert!(
+                on_disk.contains(&format!("\n{field}: {typed}\n")),
+                "{field}: the file keeps what was typed:\n{on_disk}"
+            );
+            assert_eq!(fm.subject, "Angebot", "{field}");
+            assert_eq!(draft.body_markdown, "Body.", "{field}");
+        }
+    }
+
+    /// A display name holding a comma keeps its quotes, so the list splits
+    /// into its two people rather than at the comma inside the first name,
+    /// and the draft validates.
+    #[test]
+    fn a_typed_name_holding_a_comma_stays_one_address() {
+        let typed = r#""Haddadin, Omar" <go57hes@mytum.de>, "Kim" <kim@example.com>"#;
+        let (draft, _) = parse_with_address_line("to", typed);
+        assert_eq!(draft.frontmatter.to.as_deref(), Some(typed));
+        assert_eq!(
+            split_addresses(typed),
+            vec![
+                r#""Haddadin, Omar" <go57hes@mytum.de>"#.to_string(),
+                r#""Kim" <kim@example.com>"#.to_string(),
+            ]
+        );
+        validate_draft(&draft).expect("both addresses are valid");
+    }
+
+    /// A display name holding an escaped quote is read to its real closing
+    /// quote, kept escaped in the value, and is the name the send path puts
+    /// in the header.
+    #[test]
+    fn a_typed_name_holding_an_escaped_quote_reads_to_its_closing_quote() {
+        let typed = r#""Omar \"O.\" Haddadin" <go57hes@mytum.de>"#;
+        let (draft, _) = parse_with_address_line("cc", typed);
+        assert_eq!(draft.frontmatter.cc.as_deref(), Some(typed));
+        validate_draft(&draft).expect("the address is valid");
+        let mailbox: lettre::message::Mailbox = normalize_address_for_smtp(typed).parse().unwrap();
+        assert_eq!(mailbox.name.as_deref(), Some(r#"Omar "O." Haddadin"#));
+        assert_eq!(mailbox.email.to_string(), "go57hes@mytum.de");
+    }
+
+    /// An address line that is YAML already reads as YAML reads it: a value
+    /// quoted whole, escapes and all, and one followed by a comment.
+    #[test]
+    fn an_address_line_that_is_yaml_already_reads_as_before() {
+        let (draft, _) =
+            parse_with_address_line("to", r#""Omar \"O.\" Haddadin <go57hes@mytum.de>""#);
+        assert_eq!(
+            draft.frontmatter.to.as_deref(),
+            Some(r#"Omar "O." Haddadin <go57hes@mytum.de>"#)
+        );
+        let (draft, _) = parse_with_address_line("bcc", r#""Kim <kim@example.com>"  # the boss"#);
+        assert_eq!(
+            draft.frontmatter.bcc.as_deref(),
+            Some("Kim <kim@example.com>")
+        );
+    }
+
+    /// Only the address fields are read the natural way: a subject written
+    /// as a quoted word followed by more text is still refused at its line,
+    /// and the same text in the body stays as it was.
+    #[test]
+    fn only_the_frontmatter_address_fields_are_read_the_natural_way() {
+        let message = parse_refusal(concat!(
+            "---\n",
+            "to: robin@example.com\n",
+            "subject: \"Angebot\" morgen\n",
+            "status: draft\n",
+            "---\n",
+            "\n",
+            "Body.\n",
+        ));
+        assert!(message.contains("line 3"), "{message}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("body.md");
+        fs::write(
+            &path,
+            concat!(
+                "---\n",
+                "to: \"Omar Haddadin\" <go57hes@mytum.de>\n",
+                "subject: Angebot\n",
+                "status: draft\n",
+                "---\n",
+                "\n",
+                "to: \"Kim\" <kim@example.com>\n",
+            ),
+        )
+        .unwrap();
+        let draft = parse_email_draft(&path).unwrap();
+        assert_eq!(draft.body_markdown, r#"to: "Kim" <kim@example.com>"#);
+    }
+
+    /// A frontmatter that is YAML already reads exactly as YAML reads it,
+    /// even where a line of it looks like a typed address line: in a flow
+    /// mapping written over several lines, the comma after a quoted address
+    /// separates the entries and is no part of the value.
+    #[test]
+    fn a_frontmatter_that_is_yaml_already_is_never_rewritten() {
+        let draft = parse_email_draft_content(
+            Path::new("flow.md"),
+            concat!(
+                "---\n",
+                "{\n",
+                "to: \"Kim kim@example.com\",\n",
+                "subject: Angebot,\n",
+                "status: draft\n",
+                "}\n",
+                "---\n",
+                "\n",
+                "Body.\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(draft.frontmatter.to.as_deref(), Some("Kim kim@example.com"));
+        assert_eq!(draft.frontmatter.subject, "Angebot");
+    }
+
+    /// The frontmatter ends where the reader ends it, at a `---` line with
+    /// trailing blanks too, so an address-shaped line of the body before a
+    /// later `---` rule is body text and stays as typed.
+    #[test]
+    fn the_body_after_a_closing_fence_with_trailing_blanks_is_never_rewritten() {
+        let draft = parse_email_draft_content(
+            Path::new("fence.md"),
+            concat!(
+                "---\n",
+                "to: \"Omar Haddadin\" <go57hes@mytum.de>\n",
+                "subject: Angebot\n",
+                "status: draft\n",
+                "--- \n",
+                "\n",
+                "to: \"Kim\" <kim@example.com>\n",
+                "\n",
+                "---\n",
+                "Closing words.\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            draft.frontmatter.to.as_deref(),
+            Some(r#""Omar Haddadin" <go57hes@mytum.de>"#)
+        );
+        assert_eq!(
+            draft.body_markdown,
+            "to: \"Kim\" <kim@example.com>\n\n---\nClosing words."
+        );
+    }
+
+    /// A comment after a typed address line stays a comment, as it is on any
+    /// YAML line: a `#` after a blank, outside the display names' quotes,
+    /// starts it. A `#` inside a quoted name or with no blank before it is
+    /// part of the value.
+    #[test]
+    fn a_comment_after_a_typed_address_line_stays_a_comment() {
+        let (draft, _) = parse_with_address_line("to", r#""Kim" <kim@example.com>  # the boss"#);
+        assert_eq!(
+            draft.frontmatter.to.as_deref(),
+            Some(r#""Kim" <kim@example.com>"#)
+        );
+        let (draft, _) = parse_with_address_line(
+            "cc",
+            "\"Kim\" <kim@example.com>, \"Team #1\" <team#1@example.com>\t# both",
+        );
+        assert_eq!(
+            draft.frontmatter.cc.as_deref(),
+            Some(r#""Kim" <kim@example.com>, "Team #1" <team#1@example.com>"#)
+        );
+        let (draft, _) = parse_with_address_line("bcc", r#""Kim \" #1" <k@example.com>  # c"#);
+        assert_eq!(
+            draft.frontmatter.bcc.as_deref(),
+            Some(r#""Kim \" #1" <k@example.com>"#)
+        );
+    }
+
+    /// Only a name typed before its address is read the natural way: an entry
+    /// whose quoted string is followed by anything but one `<address>` is a
+    /// typo, and the draft is refused at its line as YAML refuses it.
+    #[test]
+    fn a_quoted_string_not_followed_by_one_address_is_still_refused() {
+        for value in [
+            r#""me@example.com" typo"#,
+            r#""Kim" <kim@example.com>, "me@example.com" typo"#,
+            r#""Kim" <kim@example.com> <kim@example.org>"#,
+            r#""Kim" <kim@example.com> typo"#,
+            r#""Kim" <>"#,
+        ] {
+            let message = parse_refusal(&format!(
+                "---\nto: robin@example.com\nreply_to: {value}\nstatus: draft\n---\n\nBody.\n"
+            ));
+            assert!(message.contains("line 3"), "{value}: {message}");
+        }
     }
 }
