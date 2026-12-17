@@ -309,7 +309,7 @@ A stop runs eight steps, in `src/daemon/shutdown.rs`, and the order is the contr
 7. **report**: `daemon.stopped` on the connection that asked, as its last frame, and close every connection;
 8. **unlink** its own socket, `daemon.pid` and `daemon.json`, and exit 0.
 
-A hold is cancelled at step 2 and therefore never appears in `pending` or in `unsettled`: waiting out a window whose whole point is that the user may still close it would send mail nobody could stop any more, the client that would have pressed `u` losing its socket in the same second.
+A hold is cancelled at step 2 and therefore never appears in `pending` or in `unsettled`: waiting out a window whose whole point is that the user may still close it would send mail nobody could stop any more, the client that would have pressed `U` losing its socket in the same second.
 
 The grace is a ceiling and never a sleep.
 With nothing live at step 4 the daemon does not enter it at all, which is what keeps stopping an idle daemon as cheap as it has always been: every fixture in the test tree stops one.
@@ -689,7 +689,7 @@ It is deliberately not a cancel scope: `send.*` is durable, so a hold whose *own
 
 A shutdown reaches the same holds at its step 2 and for the same reason, so the two rules never disagree: whichever comes first, the window ends with a `send.hold_cancelled` and a draft that is still `approved`, and the daemon that is leaving finds nothing left to cancel when the last connection drops.
 
-A client that connects while a window is running finds the hold in its own `state.bootstrap`, in the snapshot's `holds` array, as the very object `send.hold_status` answers: a GUI launched mid-countdown renders the remainder and can press `u` on it without a second query.
+A client that connects while a window is running finds the hold in its own `state.bootstrap`, in the snapshot's `holds` array, as the very object `send.hold_status` answers: a GUI launched mid-countdown renders the remainder and can press `U` on it without a second query.
 
 ## Logs
 

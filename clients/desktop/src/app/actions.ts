@@ -286,7 +286,7 @@ export function runAction(id: ActionId, s: AppState, dispatch: Dispatch<Action>,
     case "mark_clear":
       return dispatch({ type: "mark_clear" });
     case "cancel_hold": {
-      // The newest hold still counting, as the TUI's `u` cancels its one hold.
+      // The newest hold still counting, as the TUI's `U` cancels its one hold.
       const live = liveHolds(s);
       if (live.length === 0) {
         dispatch({ type: "notice", text: "No send is being held" });

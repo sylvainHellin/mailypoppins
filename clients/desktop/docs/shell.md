@@ -265,7 +265,7 @@ The lifetimes are one table, `LIFETIME_MS` in `src/app/activity.ts`, whose `noti
 - A cancelled hold's own notice is not shown, since the hold says so itself.
 
 `!` hides the notices and shows them again, the TUI's toggle of its log pane, which the desktop does not have.
-It never hides a hold card, so a held send can always be cancelled, by its button or by `u`.
+It never hides a hold card, so a held send can always be cancelled, by its button or by `U`.
 The choice is `prefs.activityHidden`, stored with the other preferences, and the toggle says "Notices hidden; ! shows them, s l lists them" or "Notices shown" on the notice line, which it never hides.
 While the notices are hidden `X` dismisses nothing, and every notice still reaches the activity log.
 
@@ -1393,7 +1393,7 @@ The keymap follows the TUI's, from the generated `keymap.json`:
 - `Cmd+[` or `Alt+Left`: back through the focus history.
 - `a`, `d`, `u`, `*`, `M`: archive, delete, toggle read, toggle flag, move, from the list or the reader (the TUI's MESSAGE keys); from the sidebar they do nothing, as in the TUI.
 - `v`: mark or unmark the cursor row and step to the next; `Ctrl+a`: mark every shown row; both are List keys, as in the TUI.
-- `u` while a send is held: cancel the newest held send instead of toggling read, the TUI's rule.
+- `U` while a send is held: cancel the newest held send, the TUI's rule; `u` stays toggle read (PERSO-447).
 - `tv`: the respond choice for the cursor email, from the list or the reader (the TUI's MESSAGE key); in the Calendar view `V` does it for the cursor event (see Calendar, "Respond").
 - `X`: dismiss the newest activity notice, a desktop key.
 - `!`: hide or show the activity notices, never a hold card or the update card; `sl`: the activity log; `sc`, `sf`: config.toml and the daemon log in the editor; all four from every view (see Activity log).

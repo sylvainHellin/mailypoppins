@@ -45,7 +45,7 @@
 //! The plan's fallback was to ignore this row if the hold could not be driven
 //! headless. It can: everything above happens over the socket, with no
 //! terminal and no pty, so the row runs in `cargo test --workspace` like any
-//! other. What it cannot do headlessly is press `u` - the cancel key is
+//! other. What it cannot do headlessly is press `U` - the cancel key is
 //! `KeyAction::Manual` territory, hand-dispatched in the TUI - and that key is
 //! covered by the manual checklist of `tests/phase5_parity_gate.rs` instead.
 

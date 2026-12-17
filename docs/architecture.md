@@ -141,7 +141,7 @@ Phase 6 (#0125) is the phase that makes the daemon something which can be left r
 A held send is an operation with a deadline: `send.draft` and `send.approved` answer `{operation_id, held: true}` at once, a task publishes one `send.hold_tick` a second, and at the deadline it awaits the very future the unheld path would have spawned, so there is one send path and not two.
 The window is `email.send_hold_secs`, resolved by the daemon from the configuration it already owns, which is why `hold` is a boolean on the wire and why `mp draft send` bypasses the hold by passing nothing.
 One hold ends exactly once because the table is the authority: `fire` and `cancel` both remove the row under one mutex, so the timer task needs no cancellation token.
-The TUI only renders it; `u` is a round trip (`Action::CancelHeldSend`) and the countdown stays on screen until the daemon says it is cancelled.
+The TUI only renders it; `U` is a round trip (`Action::CancelHeldSend`) and the countdown stays on screen until the daemon says it is cancelled.
 
 **Shutdown is a sequence, and the order is the contract** (`src/daemon/shutdown.rs`).
 Mark shutting down, cancel every armed hold, announce `daemon.shutting_down`, answer the `daemon.stop`, wait out the grace, stop the watchers and the runtimes, report `daemon.stopped` on the asking connection and close every connection, unlink the three runtime files.

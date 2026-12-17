@@ -12,7 +12,7 @@
 //! The socket-level half is `tests/daemon_send_hold.rs`: two clients, one
 //! countdown, a cancel from the window that did not send, and the CLI still
 //! bypassing the hold. Everything a `&mut App` can be asked in-process is
-//! here, because that is where the status line, the `u` key and the residue
+//! here, because that is where the status line, the `U` key and the residue
 //! are.
 //!
 //! # Contract
@@ -73,7 +73,7 @@
 //! presentation is three sentences that exist in exactly one place today
 //! (`src/tui/actions.rs` and `src/tui/app/keys.rs`). They are asserted here as
 //! literals so the move cannot quietly reword them. There is no golden frame
-//! of the countdown to compare against: `rg 'press u to undo' src/tui/ui/`
+//! of the countdown to compare against: `rg 'press U to undo' src/tui/ui/`
 //! finds nothing, the hold has never been captured in
 //! `src/tui/ui/golden_frames*.rs`, and this file does not mint one - a frame
 //! whose status line is a literal three tests already assert would pin the
@@ -270,7 +270,7 @@ fn a_started_hold_renders_the_countdown_the_tui_renders_today() {
     assert_eq!(applied, Applied::Hold(OPERATION.to_string()));
     assert_eq!(
         fixture.app.status_message.as_deref(),
-        Some("Sending in 20s (press u to undo)"),
+        Some("Sending in 20s (press U to undo)"),
         "the wording is the one the TUI has shown since #0090"
     );
     assert!(
@@ -311,7 +311,7 @@ fn every_tick_carries_the_remainder_and_the_client_computes_nothing() {
         assert_eq!(applied, Applied::Hold(OPERATION.to_string()));
         assert_eq!(
             fixture.app.status_message.as_deref(),
-            Some(format!("Sending in {remaining}s (press u to undo)").as_str()),
+            Some(format!("Sending in {remaining}s (press U to undo)").as_str()),
             "the line shows the daemon's remainder"
         );
         assert_eq!(
@@ -350,7 +350,7 @@ fn a_fired_hold_says_the_send_is_on_its_way_and_clears_the_countdown() {
 /// A cancelled hold says the draft is untouched, whoever cancelled it.
 ///
 /// The event reaches every bootstrapped connection, so the window that pressed
-/// `u` and the window that merely watched show the same sentence: that is what
+/// `U` and the window that merely watched show the same sentence: that is what
 /// "one countdown" means, and it is why the line is written from the event
 /// rather than optimistically from the key.
 #[test]
@@ -384,7 +384,7 @@ fn a_cancelled_hold_says_the_draft_is_untouched_in_every_window() {
 ///
 /// Another window's send is this window's countdown too, because either window
 /// may cancel it. A client that ignored a hold it did not start would show an
-/// empty status line beside a `u` that cancels something invisible.
+/// empty status line beside a `U` that cancels something invisible.
 #[test]
 fn a_hold_another_client_armed_is_shown_here_too() {
     let mut fixture = Fixture::new();
@@ -410,26 +410,26 @@ fn a_hold_another_client_armed_is_shown_here_too() {
 }
 
 // ---------------------------------------------------------------------------
-// (d) The `u` key, and the method it reaches
+// (d) The `U` key, and the method it reaches
 // ---------------------------------------------------------------------------
 
-/// `u` while a hold is showing asks the daemon to cancel it.
+/// `U` while a hold is showing asks the daemon to cancel it.
 ///
-/// It stays hand-dispatched ahead of the KEYMAP table, exactly as #0090 wrote
-/// it, so it neither collides with the Message-context `u` (toggle read) once
-/// the window has fired nor needs a website key-table entry. What changes is
-/// the body: clearing a local slot becomes an action, because cancelling is
-/// now a round trip and `dispatch_normal_mode` has no door.
+/// It stays hand-dispatched ahead of the KEYMAP table, as #0090 wrote it, so
+/// it needs no website key-table entry. The cancel was `u` until PERSO-447,
+/// which shadowed toggle read for the whole window; `U` is bound nowhere else.
+/// Clearing a local slot is an action, because cancelling is a round trip and
+/// `dispatch_normal_mode` has no door.
 #[test]
-fn u_while_a_hold_is_showing_queues_the_cancel() {
+fn shift_u_while_a_hold_is_showing_queues_the_cancel() {
     let mut fixture = Fixture::new();
     fixture
         .app
         .apply_event(&event(KIND_SEND_HOLD_STARTED, &hold_status(HOLD_SECS)));
 
-    let message = fixture.app.handle_key(key('u'));
+    let message = fixture.app.handle_key(shift_key('U'));
 
-    assert!(message.is_none(), "`u` is not a message, it is an action");
+    assert!(message.is_none(), "`U` is not a message, it is an action");
     assert!(
         fixture
             .app
@@ -445,15 +445,37 @@ fn u_while_a_hold_is_showing_queues_the_cancel() {
     );
 }
 
-/// `u` with no hold is the key it has always been.
+/// `u` while a hold is showing is toggle read, not a cancel (PERSO-447).
 ///
-/// The guard is `app.hold.is_some()` and nothing else, so a window that never
-/// sent anything keeps its Message-context `u`.
+/// Marking a message read in the seconds after a send used to cancel the send.
 #[test]
-fn u_with_no_hold_is_not_a_cancel() {
+fn u_while_a_hold_is_showing_is_not_a_cancel() {
     let mut fixture = Fixture::new();
+    fixture
+        .app
+        .apply_event(&event(KIND_SEND_HOLD_STARTED, &hold_status(HOLD_SECS)));
 
     fixture.app.handle_key(key('u'));
+
+    assert!(
+        !fixture
+            .app
+            .pending_actions
+            .iter()
+            .any(|action| matches!(action, Action::CancelHeldSend)),
+        "`u` stays toggle read while a send counts down"
+    );
+}
+
+/// `U` with no hold cancels nothing.
+///
+/// The guard is `app.hold.is_some()` and nothing else, so a window that never
+/// sent anything has nothing for `U` to cancel.
+#[test]
+fn shift_u_with_no_hold_is_not_a_cancel() {
+    let mut fixture = Fixture::new();
+
+    fixture.app.handle_key(shift_key('U'));
 
     assert!(
         !fixture
@@ -471,7 +493,7 @@ fn cancel_held_send_routes_to_the_daemon() {
     assert_eq!(
         route(&Action::CancelHeldSend),
         ActionRoute::Daemon(&["send.cancel_hold"]),
-        "the `u` key is a method call now"
+        "the `U` key is a method call now"
     );
     assert!(
         !Action::CancelHeldSend.suspends_terminal(),
@@ -630,7 +652,7 @@ fn the_hold_machinery_is_gone_from_the_tui() {
     assert!(
         found.is_empty(),
         "the undo-send hold still has machinery in the TUI:\n{}\n\nThe hold is the daemon's: \
-         the TUI keeps `App::hold`, the status line and the `u` key, and nothing that counts, \
+         the TUI keeps `App::hold`, the status line and the `U` key, and nothing that counts, \
          parks or sends. Strike the `send_draft(` row from TUI_ACTION_ENGINE_RESIDUE in the \
          same commit.",
         found.join("\n")
@@ -780,4 +802,12 @@ fn event(kind: &str, status: &HoldStatus) -> EventEnvelope {
 /// One unmodified character key.
 fn key(c: char) -> crossterm::event::KeyEvent {
     crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(c))
+}
+
+/// One shifted character key, as a terminal reports `U`.
+fn shift_key(c: char) -> crossterm::event::KeyEvent {
+    crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char(c),
+        crossterm::event::KeyModifiers::SHIFT,
+    )
 }

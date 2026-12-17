@@ -151,7 +151,7 @@ export function HoldToast({ hold, awaiting = false, onCancel, onGone }: HoldToas
             size="xs"
             variant="outline"
             aria-label="Cancel send"
-            title="Cancel send (u)"
+            title="Cancel send (U)"
             disabled={hold.cancelling}
             onClick={() => onCancel(hold.operation_id)}
           >

@@ -477,7 +477,7 @@ impl CanonicalState {
     ///
     /// The second projection of something that is not canonical state, for the
     /// reason the first one is: a client that connects while an undo-send
-    /// window is running has to be able to render the countdown and press `u`,
+    /// window is running has to be able to render the countdown and press `U`,
     /// and the only other way to learn about it is a `send.hold_status` it has
     /// no reason to make.
     pub fn attach_holds(&self, scheduler: Arc<crate::daemon::hold::HoldScheduler>) {

@@ -249,10 +249,10 @@ import AccordionItem from '../components/AccordionItem.astro';
 
         <AccordionItem question="Can I take a send back?">
           <p>
-            A send from the TUI is parked for <code>email.send_hold_secs</code> (default 20
-            seconds) before it reaches the transport. The status line shows the countdown, the
+            A send from the TUI or the desktop app is parked for <code>email.send_hold_secs</code> (default 20
+            seconds) before it reaches the transport. The TUI's status line and a card in the desktop app's activity area show the countdown, the
             draft's row in Drafts carries the sending mark until the message has left, and
-            <code>u</code> cancels it: nothing is transmitted and the approved draft stays in
+            <code>U</code> cancels it: nothing is transmitted and the approved draft stays in
             place to edit or send again. Set <code>send_hold_secs = 0</code> under
             <code>[email]</code> to hand off immediately. The hold covers both SMTP and Graph
             accounts; <code>mp draft send</code> and the batch send-approved run are never held.

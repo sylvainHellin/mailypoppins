@@ -329,8 +329,8 @@ export function useKeymap(getState: () => AppState, dispatch: Dispatch<Action>):
           return arm(e.key);
         }
         if (e.key === "Escape") return handled(), run("view_mail");
-        // While a send is held, `u` cancels it from every view (the TUI's rule).
-        if (e.key === "u" && liveHolds(s).length > 0) return handled(), run("cancel_hold");
+        // While a send is held, `U` cancels it from every view (the TUI's rule).
+        if (e.key === "U" && liveHolds(s).length > 0) return handled(), run("cancel_hold");
         if (!VIEW_SHARED_KEYS.has(e.key)) {
           if (e.key.length === 1) handled();
           return;
@@ -359,7 +359,7 @@ export function useKeymap(getState: () => AppState, dispatch: Dispatch<Action>):
         handled();
         if (e.key === "d") return run("outbox_discard");
         if (e.key === "R") return run("outbox_retry");
-        if (e.key === "u" && liveHolds(s).length > 0) return run("cancel_hold");
+        if (e.key === "U" && liveHolds(s).length > 0) return run("cancel_hold");
         return;
       }
 
@@ -447,8 +447,8 @@ export function useKeymap(getState: () => AppState, dispatch: Dispatch<Action>):
         default:
           break;
       }
-      // While a send is held, `u` cancels it before it is toggle read (the TUI's rule).
-      if (e.key === "u" && liveHolds(s).length > 0) return handled(), run("cancel_hold");
+      // While a send is held, `U` cancels it; `u` stays toggle read (the TUI's rule, PERSO-447).
+      if (e.key === "U" && liveHolds(s).length > 0) return handled(), run("cancel_hold");
       // `l` expands and `h` collapses the conversation under the cursor, from
       // its header or any of its members (ticket 0142), read from keymap.json's
       // EMAIL LIST rows; a flat list binds neither.

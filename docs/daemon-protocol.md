@@ -220,7 +220,7 @@ A daemon with no configured account answers an empty `accounts` array and three 
 A healthy daemon answers an empty array.
 It is the checks that are not `ok` rather than all of them because a client renders this as a complaint list, and a daemon that handed over six passing checks would make every window open with six lines saying nothing happened.
 `operations` lists every long-running operation the daemon has not settled, in start order, each entry being an `operation.status` result, so a client that bootstraps while work is in flight learns about it without having been there when it started.
-`holds` is the same for the undo-send windows: every hold the daemon is counting down, in arm order, each entry the `HoldStatus` the `send.hold_*` events and `send.hold_status` carry, so a client launched mid-window renders the countdown and can press `u` on it.
+`holds` is the same for the undo-send windows: every hold the daemon is counting down, in arm order, each entry the `HoldStatus` the `send.hold_*` events and `send.hold_status` carry, so a client launched mid-window renders the countdown and can press `U` on it.
 Both are empty on a daemon with nothing running, which is what a client that bootstraps during a shutdown sees: by the time it is told anything, the holds have been cancelled.
 
 A draft row carries `{id, path, to, subject, status, valid, ready}`, the same fields the `draft.changed` event carries less its content `version`, so the reducer a client writes is "replace the row with the payload" rather than a projection it has to keep in step.

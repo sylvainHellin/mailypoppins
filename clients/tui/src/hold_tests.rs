@@ -2,7 +2,7 @@
 //!
 //! Nothing refuses a second send inside the first one's window, so the model
 //! keeps every armed hold by its operation id: an event touches only its own
-//! entry, `u` cancels the most recently armed one, and a hold that fires
+//! entry, `U` cancels the most recently armed one, and a hold that fires
 //! leaves the other one cancellable. `src/tui_tests/hold.rs` is the
 //! single-hold contract; this is the row it does not cover.
 
@@ -57,17 +57,18 @@ fn event(revision: u64, kind: &str, status: &HoldStatus) -> EventEnvelope {
     }
 }
 
-/// The operation id `u` would cancel, read off the call the dispatcher makes.
-fn cancelled_by_u(app: &mut App) -> Value {
+/// The operation id `U` would cancel, read off the call the dispatcher makes.
+fn cancelled_by_shift_u(app: &mut App) -> Value {
     app.pending_actions.clear();
-    app.handle_key(crossterm::event::KeyEvent::from(
-        crossterm::event::KeyCode::Char('u'),
+    app.handle_key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char('U'),
+        crossterm::event::KeyModifiers::SHIFT,
     ));
     assert!(
         app.pending_actions
             .iter()
             .any(|action| matches!(action, Action::CancelHeldSend)),
-        "`u` is caught as a cancel while a hold is armed"
+        "`U` is caught as a cancel while a hold is armed"
     );
     let recorder = Recorder::default();
     dispatch(app, &recorder, &Action::CancelHeldSend);
@@ -78,7 +79,7 @@ fn cancelled_by_u(app: &mut App) -> Value {
 }
 
 #[test]
-fn u_cancels_the_latest_hold_and_the_other_survives_when_the_first_fires() {
+fn shift_u_cancels_the_latest_hold_and_the_other_survives_when_the_first_fires() {
     let _data = mp_core::config::test_env::TestDataDir::new();
     let mut app = App::default_for_tests();
     app.apply_bootstrap(&Bootstrap {
@@ -105,10 +106,14 @@ fn u_cancels_the_latest_hold_and_the_other_survives_when_the_first_fires() {
     );
     assert_eq!(
         app.status_message.as_deref(),
-        Some("Sending in 20s (press u to undo)"),
-        "the line keeps B's countdown, the hold `u` cancels"
+        Some("Sending in 20s (press U to undo)"),
+        "the line keeps B's countdown, the hold `U` cancels"
     );
-    assert_eq!(cancelled_by_u(&mut app), json!("op-b"), "`u` cancels B");
+    assert_eq!(
+        cancelled_by_shift_u(&mut app),
+        json!("op-b"),
+        "`U` cancels B"
+    );
 
     app.apply_event(&event(
         5,
@@ -122,7 +127,7 @@ fn u_cancels_the_latest_hold_and_the_other_survives_when_the_first_fires() {
         "A firing leaves B armed"
     );
     assert_eq!(
-        cancelled_by_u(&mut app),
+        cancelled_by_shift_u(&mut app),
         json!("op-b"),
         "and still cancellable"
     );

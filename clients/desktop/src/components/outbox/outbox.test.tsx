@@ -93,6 +93,19 @@ describe("the outbox view", () => {
     expect(screen.queryByRole("region", { name: "Outbox of work" })).toBeNull();
   });
 
+  it("U cancels the held send from the outbox list, and u does not (PERSO-447)", async () => {
+    const { user } = renderApp(1400, seedWork);
+    await shellReady();
+    await user.keyboard("go");
+    await view("work");
+    const cancels = () => mock.calls.filter((c) => c.cmd === "send_cancel_hold").map((c) => c.args);
+    await user.keyboard("u");
+    expect(cancels()).toEqual([]);
+    expect(mock.calls.filter((c) => c.cmd === "message_set_read")).toEqual([]);
+    await user.keyboard("U");
+    await waitFor(() => expect(cancels()).toEqual([{ operation_id: "fixture-hold-seed" }]));
+  });
+
   it("shows each state with its chip, and a partial delivery never as a failure", async () => {
     const { user } = renderApp(1400, seedWork);
     await shellReady();

@@ -505,7 +505,7 @@ export const GUI_ENTRIES: PaletteEntry[] = [
   // The TUI's `y` copies a draft's mp:// selector; the desktop copies its
   // file, which a draft is (PERSO-100).
   { section: "EMAIL LIST", label: "Copy the draft's file path (Drafts only)", keys: ["y"], id: "copy_selector", badge: null },
-  { section: "SEND", label: "Cancel the held send", keys: ["u"], id: "cancel_hold", badge: null },
+  { section: "SEND", label: "Cancel the held send", keys: ["U"], id: "cancel_hold", badge: null },
   // `X` is free in every TUI context (its `cX` is a `c` continuation) and
   // names the notice's close button.
   { section: "ACTIVITY", label: "Dismiss the newest notice", keys: ["X"], id: "dismiss_notice", badge: null },

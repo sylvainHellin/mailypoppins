@@ -300,7 +300,6 @@ describe("the conversation list", () => {
     await shellReady();
     const angebot = () => header("<angebot-dachsanierung-1002@fixture.example>");
     await waitFor(() => expect(angebot()).not.toBeNull());
-    // The fixture holds a send, so `u` would cancel it: the row's toggle marks read.
     await user.click(within(angebot()).getByRole("button", { name: "Unread" }));
     await waitFor(() => expect(callsOf("message_set_read")).toEqual([{ account: "work", row_ids: [1002], read: true }]));
     await waitFor(() => expect(angebot()).not.toHaveAccessibleName(/unread/));

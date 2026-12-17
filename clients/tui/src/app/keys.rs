@@ -80,18 +80,18 @@ impl App {
     /// (only `Quit` today) or `None`.
     fn dispatch_normal_mode(&mut self, key: KeyEvent) -> Option<Message> {
         // Undo-send hold window (#0090, daemon-owned since P6-U2): while a
-        // send is counting down, `u` asks the daemon to cancel it before it
-        // reaches SMTP -- the draft is untouched and recoverable.
-        // Hand-dispatched as a transient prompt (the status line advertises
-        // it), not a KEYMAP row, so it neither collides with the
-        // Message-context `u` (toggle read) once the window has fired nor
-        // needs a website key-table entry.
+        // send is counting down, `U` asks the daemon to cancel it before it
+        // reaches SMTP; the draft is untouched and recoverable. `U` is bound
+        // nowhere else, so the Message-context `u` stays toggle read during
+        // the window (PERSO-447). Hand-dispatched as a transient prompt (the
+        // status line advertises it), not a KEYMAP row, so it needs no
+        // website key-table entry.
         //
         // The countdown is deliberately left on screen: cancelling is a round
         // trip, and a client that cleared it here would hide a hold whose
         // cancel was refused. `send.hold_cancelled` takes it down.
         if self.hold.is_some()
-            && key.code == KeyCode::Char('u')
+            && key.code == KeyCode::Char('U')
             && !key.modifiers.contains(KeyModifiers::CONTROL)
         {
             self.push_action_dedup(Action::CancelHeldSend);

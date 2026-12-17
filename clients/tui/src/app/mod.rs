@@ -243,11 +243,11 @@ pub struct App {
     ///
     /// What this client renders and nothing more: the timer, the parked send
     /// and the decision to fire are the daemon's, so a hold another window
-    /// armed shows here too and `u` cancels it from either. `None` between
+    /// armed shows here too and `U` cancels it from either. `None` between
     /// holds, and the moment one fires or is cancelled.
     ///
     /// Derived from [`App::holds`]: the most recently armed hold still
-    /// counting down, which is the one `u` cancels and the status line shows.
+    /// counting down, which is the one `U` cancels and the status line shows.
     pub hold: Option<mp_protocol::send::HoldStatus>,
     /// Every hold still counting down, in arm order.
     ///

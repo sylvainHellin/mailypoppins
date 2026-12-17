@@ -257,24 +257,9 @@ fn restarted_snapshot(revision: u64) -> Bootstrap {
     }
 }
 
-/// A resync against a daemon that restarted drops the holds the old one
-/// announced, so `u` is the Message-context toggle-read again.
-///
-/// Before the fix `app.hold` outlived the daemon whose timer it described:
-/// every `u` was caught as `CancelHeldSend` for an operation the new daemon
-/// never saw, and toggle-read was dead for the rest of the session.
-#[test]
-fn a_restart_resync_drops_the_old_daemons_hold_and_frees_u() {
-    let _data = mp_core::config::test_env::TestDataDir::new();
-    let mut app = App::from_bootstrap(config(), &snapshot(1, 5));
-    app.apply_event(&hold_started("resync", 2));
-    assert!(app.hold.is_some(), "the hold landed");
-
-    app.apply_resync_bootstrap(&restarted_snapshot(1));
-
-    assert!(app.hold.is_none(), "the old daemon's hold died with it");
-    assert!(app.holds.is_empty());
-
+/// Show one unread message in the list, the cursor on it and the list
+/// focused, so a Message-context key has a row to act on.
+fn one_message_in_the_list(app: &mut App) {
     let entry = crate::app::EmailEntry {
         draft_sync: None,
         msg: Some(crate::app::MessageRef::new(1)),
@@ -303,23 +288,86 @@ fn a_restart_resync_drops_the_old_daemons_hold_and_frees_u() {
     app.visible = vec![0];
     app.list_index = 0;
     app.focus = crate::app::Focus::List;
+}
+
+/// The actions one key queued, from an empty queue, taken off it.
+fn queued_by(app: &mut App, key: crossterm::event::KeyEvent) -> Vec<Action> {
     app.pending_actions.clear();
+    app.handle_key(key);
+    app.pending_actions.drain(..).collect()
+}
 
-    app.handle_key(crossterm::event::KeyEvent::from(
-        crossterm::event::KeyCode::Char('u'),
-    ));
+fn shift_u() -> crossterm::event::KeyEvent {
+    crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char('U'),
+        crossterm::event::KeyModifiers::SHIFT,
+    )
+}
 
+fn plain_u() -> crossterm::event::KeyEvent {
+    crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('u'))
+}
+
+/// A resync against a daemon that restarted drops the holds the old one
+/// announced, so `U` has nothing left to cancel and `u` is toggle read.
+///
+/// Before the fix `app.hold` outlived the daemon whose timer it described:
+/// every cancel key was caught as `CancelHeldSend` for an operation the new
+/// daemon never saw.
+#[test]
+fn a_restart_resync_drops_the_old_daemons_hold_and_frees_shift_u() {
+    let _data = mp_core::config::test_env::TestDataDir::new();
+    let mut app = App::from_bootstrap(config(), &snapshot(1, 5));
+    app.apply_event(&hold_started("resync", 2));
+    assert!(app.hold.is_some(), "the hold landed");
+
+    app.apply_resync_bootstrap(&restarted_snapshot(1));
+
+    assert!(app.hold.is_none(), "the old daemon's hold died with it");
+    assert!(app.holds.is_empty());
+
+    one_message_in_the_list(&mut app);
+    let after_shift_u = queued_by(&mut app, shift_u());
     assert!(
-        app.pending_actions
+        !after_shift_u
+            .iter()
+            .any(|action| matches!(action, Action::CancelHeldSend)),
+        "no hold is left for `U` to cancel, got {after_shift_u:?}"
+    );
+    let after_u = queued_by(&mut app, plain_u());
+    assert!(
+        after_u
             .iter()
             .any(|action| matches!(action, Action::ToggleRead)),
-        "`u` toggles read again, got {:?}",
-        app.pending_actions
+        "`u` toggles read, got {after_u:?}"
     );
-    assert!(!app
-        .pending_actions
-        .iter()
-        .any(|action| matches!(action, Action::CancelHeldSend)));
+}
+
+/// `u` on a message while a send counts down toggles read and leaves the send
+/// alone (PERSO-447): it used to cancel the send for the whole window.
+#[test]
+fn u_toggles_read_while_a_hold_counts_down() {
+    let _data = mp_core::config::test_env::TestDataDir::new();
+    let mut app = App::from_bootstrap(config(), &snapshot(1, 5));
+    app.apply_event(&hold_started("resync", 2));
+    assert!(app.hold.is_some(), "the hold landed");
+
+    one_message_in_the_list(&mut app);
+    let after_u = queued_by(&mut app, plain_u());
+
+    assert!(
+        after_u
+            .iter()
+            .any(|action| matches!(action, Action::ToggleRead)),
+        "`u` toggles read, got {after_u:?}"
+    );
+    assert!(
+        !after_u
+            .iter()
+            .any(|action| matches!(action, Action::CancelHeldSend)),
+        "and the held send keeps counting down"
+    );
+    assert!(app.hold.is_some(), "the hold is still armed");
 }
 
 /// A door for a restarted daemon: its bootstrap, whose snapshot carries one

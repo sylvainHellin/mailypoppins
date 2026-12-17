@@ -796,12 +796,12 @@ impl App {
                         self.holds.insert(index, status);
                     }
                 }
-                // The line shows the hold `u` would cancel; another hold's
+                // The line shows the hold `U` would cancel; another hold's
                 // tick must not put its countdown beside that key.
                 let current = self.holds.last().map(|hold| hold.operation_id.as_str());
                 if current == Some(operation.as_str()) {
                     self.set_status_level(
-                        format!("Sending in {remaining}s (press u to undo)"),
+                        format!("Sending in {remaining}s (press U to undo)"),
                         StatusLevel::Progress,
                     );
                 }

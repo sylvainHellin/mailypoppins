@@ -180,8 +180,8 @@ describe("! and the activity area", () => {
     expect(within(area).queryByRole("alert")).toBeNull();
     expect(within(area).getByRole("group", { name: `Held send: ${seededHold.subject}` })).toBeInTheDocument();
     expect(await screen.findByText("Notices hidden; ! shows them, s l lists them")).toBeInTheDocument();
-    // `u` still cancels the held send, whose card still shows.
-    await user.keyboard("u");
+    // `U` still cancels the held send, whose card still shows.
+    await user.keyboard("U");
     expect(mock.calls.filter((c) => c.cmd === "send_cancel_hold")).toHaveLength(1);
     // From another view as well.
     await user.keyboard(" c");

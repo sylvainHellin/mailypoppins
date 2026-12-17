@@ -225,7 +225,7 @@ const callsOf = (cmd: string) => mock.calls.filter((c) => c.cmd === cmd).map((c)
 const marked = () =>
   [...document.querySelectorAll('[role="option"][aria-selected="true"]')].map((e) => Number(e.getAttribute("data-row-id")));
 
-/** The seeded hold fires, so `u` is toggle read again. */
+/** The seeded hold fires, so `U` has nothing left to cancel. */
 function fireSeededHold() {
   act(() => emitEnvelope("send.hold_fired", { ...fixtures.bootstrap.snapshot.holds[0], remaining_secs: 0 }));
 }
@@ -290,16 +290,27 @@ describe("mutation keys (the TUI's)", () => {
     expect(screen.queryByText(/marked/)).toBeNull();
   });
 
-  it("u cancels a held send while one counts down, and toggles read otherwise", async () => {
+  it("U cancels a held send while one counts down, and u stays toggle read (PERSO-447)", async () => {
     const { user } = renderApp();
     await shellReady();
     await user.keyboard("j");
     await user.keyboard("u");
+    await waitFor(() => expect(callsOf("message_set_read")).toEqual([{ account: "work", row_ids: [1001], read: false }]));
+    expect(callsOf("send_cancel_hold")).toEqual([]);
+    await user.keyboard("U");
     await waitFor(() => expect(callsOf("send_cancel_hold")).toEqual([{ operation_id: "fixture-hold-seed" }]));
-    expect(callsOf("message_set_read")).toEqual([]);
+    expect(callsOf("message_set_read")).toHaveLength(1);
+  });
+
+  it("u toggles read and U cancels nothing once the hold has fired", async () => {
+    const { user } = renderApp();
+    await shellReady();
+    await user.keyboard("j");
     fireSeededHold();
+    await user.keyboard("U");
     await user.keyboard("u");
     await waitFor(() => expect(callsOf("message_set_read")).toEqual([{ account: "work", row_ids: [1001], read: false }]));
+    expect(callsOf("send_cancel_hold")).toEqual([]);
   });
 
   it("X dismisses the newest notice, one per press", async () => {
@@ -1035,13 +1046,13 @@ describe("views (the TUI's Space m, Space c, Space a)", () => {
     await waitFor(() => expect(callsOf("sync_trigger")).toEqual([{ account: "work", mode: "quick" }]));
   });
 
-  it("u cancels a held send from Contacts, and the mail keys do nothing there", async () => {
+  it("U cancels a held send from Contacts, and the mail keys do nothing there", async () => {
     const { user } = renderApp();
     await shellReady();
     await user.keyboard("j");
     await user.keyboard(" c");
     await region("Contacts");
-    await user.keyboard("u");
+    await user.keyboard("U");
     await waitFor(() => expect(callsOf("send_cancel_hold")).toEqual([{ operation_id: "fixture-hold-seed" }]));
     fireSeededHold();
     await user.keyboard("u*adyx2");
