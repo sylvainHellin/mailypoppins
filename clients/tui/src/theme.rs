@@ -27,6 +27,7 @@ pub const THEME_NAMES: &[&str] = &[
     "catppuccin-mocha",
     "catppuccin-latte",
     "tokyo-night",
+    "rex",
     "terminal",
 ];
 
@@ -505,6 +506,42 @@ impl Theme {
         }
     }
 
+    /// The palette of the Rex terminal's dark theme (Abyssal Trench) and of
+    /// the `rex` themes of pi, superfile and Neovim: the abyssal ground, pi's
+    /// panel and selection fills, and the Rex cursor green for focus, the
+    /// cursor bar and unread mail, as superfile draws its active border.
+    pub const fn rex() -> Self {
+        Self {
+            bg: Color::Rgb(6, 16, 26),                // #06101A Rex background
+            surface: Color::Rgb(32, 48, 64),          // #203040 pi selected
+            text: Color::Rgb(185, 204, 216),          // #B9CCD8 pi fg
+            text_muted: Color::Rgb(143, 163, 179),    // #8FA3B3 pi soft
+            text_faint: Color::Rgb(111, 125, 133),    // #6F7D85 pi muted
+            border: Color::Rgb(45, 56, 65),           // #2D3841 pi line
+            border_focused: Color::Rgb(79, 227, 193), // #4FE3C1 Rex cursor
+            panel_bg: Color::Rgb(12, 26, 40),         // #0C1A28 pi panel
+            overlay_rule: Color::Rgb(51, 66, 79),     // #33424F line, raised as panel is
+            soft: Color::Rgb(22, 37, 53),             // #162535 between panel and selected
+            signal: Color::Rgb(79, 227, 193),         // #4FE3C1 Rex cursor
+            flag: Color::Rgb(211, 180, 102),          // #D3B466 pi gold
+            ink: Color::Rgb(6, 16, 26),               // #06101A Rex background
+            selection: Color::Rgb(79, 227, 193),      // #4FE3C1 Rex cursor
+            unread: Color::Rgb(79, 227, 193),         // #4FE3C1, as signal
+            unread_count: Color::Rgb(79, 227, 193),   // #4FE3C1, as signal
+            accent: Color::Rgb(91, 155, 213),         // #5B9BD5 pi blue
+            accent_alt: Color::Rgb(108, 184, 196),    // #6CB8C4 pi cyan
+            heading: Color::Rgb(178, 148, 187),       // #B294BB pi purple
+            emphasis: Color::Rgb(211, 180, 102),      // #D3B466 pi gold
+            code: Color::Rgb(79, 227, 193),           // #4FE3C1 pi inline code
+            success: Color::Rgb(87, 197, 156),        // #57C59C pi teal
+            warning: Color::Rgb(211, 180, 102),       // #D3B466 pi gold
+            error: Color::Rgb(224, 108, 117),         // #E06C75 pi red
+            info: Color::Rgb(91, 155, 213),           // #5B9BD5 pi blue
+            chrome: Chrome::Cards,
+            depth: Depth::TrueColor,
+        }
+    }
+
     /// Terminal-adaptive theme: surfaces use `Color::Reset` so the terminal's
     /// own background shows through, and the rest of the palette uses the 16
     /// ANSI named colors so the whole TUI follows the user's terminal theme
@@ -575,6 +612,7 @@ impl Theme {
             "catppuccin-mocha" => Self::catppuccin_mocha(),
             "catppuccin-latte" => Self::catppuccin_latte(),
             "tokyo-night" => Self::tokyo_night(),
+            "rex" => Self::rex(),
             "terminal" => Self::terminal(),
             _ => Self::mailypoppins(),
         }
@@ -591,6 +629,7 @@ pub fn canonical_name(name: &str) -> Option<&'static str> {
         "latte" | "catppuccin-latte" => "catppuccin-latte",
         "mailypoppins-light" => "mailypoppins-light",
         "tokyo-night" | "tokyonight" => "tokyo-night",
+        "rex" => "rex",
         "terminal" | "transparent" | "ansi" => "terminal",
         _ => return None,
     };
@@ -1209,9 +1248,51 @@ mod tests {
 
     #[test]
     fn the_default_theme_keeps_every_cards_pair_at_its_minimum() {
-        let t = Theme::mailypoppins();
+        assert_cards_pairs_hold(&Theme::mailypoppins());
+    }
+
+    /// The `rex` theme carries the palette of the Rex terminal's dark theme
+    /// and of the `rex` themes of pi, superfile and Neovim, so mp reads as
+    /// one look with them.
+    #[test]
+    fn the_rex_theme_carries_the_rex_palette() {
+        let t = Theme::by_name("Rex").expect("rex is a built-in theme");
         let mut failures = Vec::new();
-        let pairs = cards_pairs(&t);
+        for (slot, value, expected) in [
+            ("bg", t.bg, Color::Rgb(0x06, 0x10, 0x1A)),
+            ("text", t.text, Color::Rgb(0xB9, 0xCC, 0xD8)),
+            ("text_muted", t.text_muted, Color::Rgb(0x8F, 0xA3, 0xB3)),
+            ("text_faint", t.text_faint, Color::Rgb(0x6F, 0x7D, 0x85)),
+            ("border", t.border, Color::Rgb(0x2D, 0x38, 0x41)),
+            (
+                "border_focused",
+                t.border_focused,
+                Color::Rgb(0x4F, 0xE3, 0xC1),
+            ),
+            ("panel_bg", t.panel_bg, Color::Rgb(0x0C, 0x1A, 0x28)),
+            ("surface", t.surface, Color::Rgb(0x20, 0x30, 0x40)),
+            ("signal", t.signal, Color::Rgb(0x4F, 0xE3, 0xC1)),
+            ("accent", t.accent, Color::Rgb(0x5B, 0x9B, 0xD5)),
+            ("success", t.success, Color::Rgb(0x57, 0xC5, 0x9C)),
+            ("warning", t.warning, Color::Rgb(0xD3, 0xB4, 0x66)),
+            ("error", t.error, Color::Rgb(0xE0, 0x6C, 0x75)),
+            ("ink", t.ink, Color::Rgb(0x06, 0x10, 0x1A)),
+        ] {
+            if value != expected {
+                failures.push(format!("{slot}: {value:?}, rex has {expected:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn the_rex_theme_keeps_every_cards_pair_at_its_minimum() {
+        assert_cards_pairs_hold(&Theme::by_name("rex").expect("rex is a built-in theme"));
+    }
+
+    fn assert_cards_pairs_hold(t: &Theme) {
+        let mut failures = Vec::new();
+        let pairs = cards_pairs(t);
         for (slot, fg, ground_name, ground, need, use_) in &pairs {
             let (a, b) = (
                 luminance(*fg).expect("an RGB slot"),

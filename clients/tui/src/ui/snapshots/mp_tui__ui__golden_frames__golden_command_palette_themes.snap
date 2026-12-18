@@ -14,7 +14,7 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 08 |│                                        │ │                                                                           │
 09 |│                                                                                                                      │
 10 |╰─────────────────────                                                                                                 │
-11 |                           : commands  › theme▏                                     18 of 99    ─────────────────────┤
+11 |                           : commands  › theme▏                                    19 of 100    ─────────────────────┤
 12 |╭  Inbox  2 unread ─                                                                                                 │
 13 |│                       ────────────────────────────────────────────────────────────────────────                       │
 14 |│ this week ──────────                                                                                                 │
@@ -24,15 +24,15 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 18 |│  scanner@exampl… Sc      Theme: catppuccin-mocha                                                                    │
 19 |│   TUM Newsletter  Wo      Theme: catppuccin-latte                                                                    │
 20 |│   buchhaltung@ex… Re      Theme: tokyo-night                                                    hange (no Graph in   │
-21 |│                           Theme: terminal                                                                            │
-22 |│                         calendar ───────────────────────────────────────────────────────────                         │
-23 |│                           Cancel the meeting (tells the attendees) or delete the event     D                         │
-24 |│                           Edit the event (the event form with its values)                  E                         │
-25 |│                           New event (the event form, on the cursor's day)                  n                         │
-26 |│                         message ────────────────────────────────────────────────────────────                         │
-27 |│                           Export message as .eml                                          te                         │
-28 |╰─────────────────────      Next / previous message                                        J/K                         │
-29 |                            Open in editor (mail read-only)                                  e                         │
+21 |│                           Theme: rex                                                                                 │
+22 |│                           Theme: terminal                                                                            │
+23 |│                         calendar ───────────────────────────────────────────────────────────                         │
+24 |│                           Cancel the meeting (tells the attendees) or delete the event     D                         │
+25 |│                           Edit the event (the event form with its values)                  E                         │
+26 |│                           New event (the event form, on the cursor's day)                  n                         │
+27 |│                         message ────────────────────────────────────────────────────────────                         │
+28 |╰─────────────────────      Export message as .eml                                          te                         │
+29 |                            Next / previous message                                        J/K                         │
 30 |╭ activity ───────────                                                                                                 │
 31 |│                                                                                                                      │
 32 |│ No activity yet                        │ │                                                                           │
@@ -56,10 +56,10 @@ expression: "frame_snapshot(&mut app, WIDTH, HEIGHT)"
 19 |bold@28..29
 20 |bold@28..29
 21 |bold@28..29
-23 |bold@35..36 bold@93..94
-24 |bold@31..32 bold@93..94
-25 |bold@36..37 bold@93..94
-27 |bold@33..34 bold@92..94
-28 |bold@31..32 bold@91..94
-29 |bold@39..40 bold@93..94
+22 |bold@28..29
+24 |bold@35..36 bold@93..94
+25 |bold@31..32 bold@93..94
+26 |bold@36..37 bold@93..94
+28 |bold@33..34 bold@92..94
+29 |bold@31..32 bold@91..94
 39 |bold@2..11 bold@89..92 bold@99..104 bold@110..113

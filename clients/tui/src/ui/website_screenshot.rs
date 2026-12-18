@@ -1232,9 +1232,12 @@ fn website_screenshot_html() {
         "none" => crate::theme::Depth::NoColor,
         other => panic!("MP_TUI_SCREENSHOT_DEPTH: no depth {other:?}"),
     };
-    let _theme = crate::theme::test_theme::PinnedTheme::set(
-        crate::theme::Theme::mailypoppins().at_depth(depth),
-    );
+    // `$MP_TUI_SCREENSHOT_THEME` names another theme than the default the
+    // way `theme` does in `config.toml`.
+    let theme = std::env::var("MP_TUI_SCREENSHOT_THEME").unwrap_or_default();
+    let theme = crate::theme::Theme::by_name(&theme)
+        .unwrap_or_else(|| panic!("MP_TUI_SCREENSHOT_THEME: no theme {theme:?}"));
+    let _theme = crate::theme::test_theme::PinnedTheme::set(theme.at_depth(depth));
     // `$MP_TUI_SCREENSHOT_GLYPHS` names the icon set the way `glyphs` does
     // in `config.toml`: `plain` for a terminal without a Nerd Font, the Nerd
     // Font icons when unset (PERSO-429).
