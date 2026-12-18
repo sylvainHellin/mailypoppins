@@ -27,7 +27,7 @@ pub const THEME_NAMES: &[&str] = &[
     "catppuccin-mocha",
     "catppuccin-latte",
     "tokyo-night",
-    "rex",
+    "abyssal-trench",
     "terminal",
 ];
 
@@ -506,11 +506,11 @@ impl Theme {
         }
     }
 
-    /// The palette of the Rex terminal's dark theme (Abyssal Trench) and of
-    /// the `rex` themes of pi, superfile and Neovim: the abyssal ground, pi's
+    /// The palette of the Rex terminal's dark theme Abyssal Trench and of
+    /// the `abyssal-trench` themes of pi, superfile and Neovim: the abyssal ground, pi's
     /// panel and selection fills, and the Rex cursor green for focus, the
     /// cursor bar and unread mail, as superfile draws its active border.
-    pub const fn rex() -> Self {
+    pub const fn abyssal_trench() -> Self {
         Self {
             bg: Color::Rgb(6, 16, 26),                // #06101A Rex background
             surface: Color::Rgb(32, 48, 64),          // #203040 pi selected
@@ -612,7 +612,7 @@ impl Theme {
             "catppuccin-mocha" => Self::catppuccin_mocha(),
             "catppuccin-latte" => Self::catppuccin_latte(),
             "tokyo-night" => Self::tokyo_night(),
-            "rex" => Self::rex(),
+            "abyssal-trench" => Self::abyssal_trench(),
             "terminal" => Self::terminal(),
             _ => Self::mailypoppins(),
         }
@@ -629,7 +629,7 @@ pub fn canonical_name(name: &str) -> Option<&'static str> {
         "latte" | "catppuccin-latte" => "catppuccin-latte",
         "mailypoppins-light" => "mailypoppins-light",
         "tokyo-night" | "tokyonight" => "tokyo-night",
-        "rex" => "rex",
+        "abyssal-trench" | "abyssal trench" | "abyssaltrench" => "abyssal-trench",
         "terminal" | "transparent" | "ansi" => "terminal",
         _ => return None,
     };
@@ -1251,12 +1251,14 @@ mod tests {
         assert_cards_pairs_hold(&Theme::mailypoppins());
     }
 
-    /// The `rex` theme carries the palette of the Rex terminal's dark theme
-    /// and of the `rex` themes of pi, superfile and Neovim, so mp reads as
-    /// one look with them.
+    /// The `abyssal-trench` theme carries the palette of the Rex terminal's
+    /// Abyssal Trench theme and of the `abyssal-trench` themes of pi,
+    /// superfile and Neovim, so mp reads as one look with them.
     #[test]
-    fn the_rex_theme_carries_the_rex_palette() {
-        let t = Theme::by_name("Rex").expect("rex is a built-in theme");
+    fn the_abyssal_trench_theme_carries_the_rex_palette() {
+        assert_eq!(canonical_name("Abyssal Trench"), Some("abyssal-trench"));
+        assert!(THEME_NAMES.contains(&"abyssal-trench"));
+        let t = Theme::by_name("abyssal-trench").expect("abyssal-trench is a built-in theme");
         let mut failures = Vec::new();
         for (slot, value, expected) in [
             ("bg", t.bg, Color::Rgb(0x06, 0x10, 0x1A)),
@@ -1279,15 +1281,19 @@ mod tests {
             ("ink", t.ink, Color::Rgb(0x06, 0x10, 0x1A)),
         ] {
             if value != expected {
-                failures.push(format!("{slot}: {value:?}, rex has {expected:?}"));
+                failures.push(format!(
+                    "{slot}: {value:?}, Abyssal Trench has {expected:?}"
+                ));
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
-    fn the_rex_theme_keeps_every_cards_pair_at_its_minimum() {
-        assert_cards_pairs_hold(&Theme::by_name("rex").expect("rex is a built-in theme"));
+    fn the_abyssal_trench_theme_keeps_every_cards_pair_at_its_minimum() {
+        assert_cards_pairs_hold(
+            &Theme::by_name("abyssal-trench").expect("abyssal-trench is a built-in theme"),
+        );
     }
 
     fn assert_cards_pairs_hold(t: &Theme) {

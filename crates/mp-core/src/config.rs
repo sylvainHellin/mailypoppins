@@ -20,8 +20,8 @@ pub use file_lock::{ConfigFileLock, CONFIG_LOCK_FILE};
 pub struct GlobalConfig {
     /// TUI color theme name. Built-ins: "mailypoppins" (the default) and
     /// "mailypoppins-light" (the Mac app's palettes), "catppuccin-mocha"
-    /// (the TUI's original look), "catppuccin-latte", "tokyo-night", "rex"
-    /// (the Rex terminal's palette), "terminal" (adapts to the terminal's
+    /// (the TUI's original look), "catppuccin-latte", "tokyo-night",
+    /// "abyssal-trench" (the Rex terminal's dark theme), "terminal" (adapts to the terminal's
     /// own ANSI palette).
     /// Unknown names warn and fall back to the default. Read at TUI startup;
     /// a theme picked from the TUI's command palette is written back here by
