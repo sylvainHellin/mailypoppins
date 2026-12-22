@@ -968,10 +968,17 @@ impl App {
     ///
     /// Only the active account, as the poll was: it scanned one directory, and
     /// the sidebar it feeds is the active account's. A draft written into an
-    /// account nobody is looking at is announced too, and the switch to that
-    /// account reloads its mailboxes itself.
+    /// account nobody is looking at drops that account's cached lists, which
+    /// the switch to it then reads again.
     fn apply_draft_change(&mut self, account: Option<&str>) -> Applied {
         if account != Some(self.account_config.name.as_str()) {
+            let named = self
+                .accounts
+                .iter()
+                .position(|acct| account == Some(acct.account_config.name.as_str()));
+            if let Some(idx) = named {
+                self.invalidate_all_caches_on(idx);
+            }
             return Applied::Ignored;
         }
         let Some(idx) = self.find_mailbox_by_kind(MailboxKind::Drafts) else {

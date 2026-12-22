@@ -3770,10 +3770,7 @@ impl App {
             self.visible = filter_visible(&self.emails, &self.search_query);
         }
         self.apply_flagged_filter();
-
-        self.list_index = 0;
-        self.headers_scroll = 0;
-        self.preview_scroll = 0;
+        self.cursor_to_top();
     }
 
     /// Reset the view after clearing/entering search: reapply the (now
@@ -3782,6 +3779,13 @@ impl App {
     /// filtered in place anymore), so no cache round-trip is needed.
     pub(crate) fn reload_from_cache(&mut self) {
         self.rebuild_visible();
+        self.cursor_to_top();
+    }
+
+    /// Put the cursor on the first row of a view the user just changed, also
+    /// when its list is still loading: a parked cursor is not restored then.
+    fn cursor_to_top(&mut self) {
+        self.awaited_cursor = None;
         self.list_index = 0;
         self.headers_scroll = 0;
         self.preview_scroll = 0;
@@ -5269,6 +5273,164 @@ mod tests {
         assert_eq!(app.selected_email().unwrap().msg, anchored);
     }
 
+    /// A Drafts list whose first draft is the one a send takes away. The one
+    /// being read is the third, so that neither its old row nor the top row
+    /// is its row afterwards.
+    fn four_drafts() -> Vec<EmailEntry> {
+        vec![
+            draft_entry("aaa", "Queued"),
+            draft_entry("bbb", "Another"),
+            draft_entry("ccc", "Being read"),
+            draft_entry("ddd", "Next"),
+        ]
+    }
+
+    /// A queued send that goes out takes its draft off the list; the cursor
+    /// stays on the draft being read, not on the one that moved up into its
+    /// row.
+    #[test]
+    fn cursor_stays_on_its_draft_when_one_above_it_is_sent() {
+        let mut app = app_with_emails(four_drafts());
+        app.list_index = 2;
+
+        deliver_mailbox_load(&mut app, four_drafts().split_off(1));
+
+        assert_eq!(app.selected_email().unwrap().subject, "Being read");
+        assert_eq!(app.list_index, 1);
+    }
+
+    /// The same for a draft file that does not parse, which has no `id:`.
+    #[test]
+    fn cursor_stays_on_a_broken_draft_when_one_above_it_is_sent() {
+        let broken = |name: &str| {
+            crate::app::entry_from_skip(mp_protocol::draft::DraftSkip {
+                path: format!("/drafts/{name}.md"),
+                error: "invalid YAML".to_string(),
+            })
+        };
+        let drafts = || vec![draft_entry("aaa", "Queued"), broken("one"), broken("two")];
+        let mut app = app_with_emails(drafts());
+        app.list_index = 1;
+
+        deliver_mailbox_load(&mut app, drafts().split_off(1));
+
+        assert_eq!(app.selected_email().unwrap().subject, "one.md");
+    }
+
+    /// An app on the Drafts of the first of two accounts, each with a Drafts
+    /// and an Inbox.
+    fn on_the_drafts_of_two_accounts(drafts: Vec<EmailEntry>) -> App {
+        use crate::ui::golden_frames::mailbox;
+        let mut app = app_with_emails(drafts);
+        app.mailboxes = vec![
+            mailbox("Drafts", "", MailboxKind::Drafts),
+            mailbox("Inbox", "", MailboxKind::Inbox),
+        ];
+        app.email_cache.push(None);
+        app.accounts = ["work", "home"]
+            .map(|name| crate::app::AccountState {
+                mailboxes: app.mailboxes.clone(),
+                email_cache: vec![None, None],
+                ..crate::app::AccountState::for_tests(name)
+            })
+            .into();
+        app
+    }
+
+    /// A draft sent while another account is on screen does not move the
+    /// cursor of the account it left.
+    #[test]
+    fn an_account_switch_and_back_keeps_the_cursor_on_its_draft() {
+        let mut app = on_the_drafts_of_two_accounts(four_drafts());
+        app.list_index = 2;
+
+        app.switch_account(1);
+        crate::bg::handle_bg_result(
+            &mut app,
+            super::super::BgResult::Send {
+                account_index: 0,
+                result: Ok((String::new(), crate::app::StatusLevel::Success)),
+            },
+        );
+        app.switch_account(0);
+        assert!(app.emails.is_empty(), "the send dropped the cached list");
+        deliver_mailbox_load(&mut app, four_drafts().split_off(1));
+
+        assert_eq!(app.selected_email().unwrap().subject, "Being read");
+    }
+
+    /// A draft another client sends from an account that is not on screen is
+    /// gone from its list when the account comes back.
+    #[test]
+    fn a_draft_removed_from_a_parked_account_leaves_its_list() {
+        let mut app = on_the_drafts_of_two_accounts(four_drafts());
+        app.account_config.name = "work".to_string();
+        app.list_index = 2;
+
+        app.switch_account(1);
+        app.events.watermark("daemon", 0);
+        app.apply_event(&mp_protocol::EventEnvelope {
+            instance_id: "daemon".to_string(),
+            revision: 1,
+            kind: mp_protocol::events::KIND_REMOVE.to_string(),
+            payload: serde_json::json!({"resource": "draft:work/aaa"}),
+        });
+        app.switch_account(0);
+        assert!(app.emails.is_empty(), "the cached list is read again");
+        deliver_mailbox_load(&mut app, four_drafts().split_off(1));
+
+        assert_eq!(app.selected_email().unwrap().subject, "Being read");
+    }
+
+    /// The parked cursor belongs to the mailbox it was parked in: another
+    /// mailbox opened before the list came back starts at its top.
+    #[test]
+    fn a_parked_cursor_does_not_follow_into_another_mailbox() {
+        let mut app = on_the_drafts_of_two_accounts(four_drafts());
+        app.email_cache.fill(None);
+        app.list_index = 2;
+
+        app.switch_account(1);
+        app.switch_account(0);
+        app.switch_mailbox(1);
+        deliver_mailbox_load(&mut app, sample());
+
+        assert_eq!(app.list_index, 0);
+    }
+
+    /// The user can leave again before the list came back; the cursor is
+    /// still the one parked first.
+    #[test]
+    fn a_second_account_switch_before_the_load_keeps_the_parked_cursor() {
+        let mut app = on_the_drafts_of_two_accounts(four_drafts());
+        app.email_cache.fill(None);
+        app.list_index = 2;
+
+        for idx in [1, 0, 1, 0] {
+            app.switch_account(idx);
+        }
+        deliver_mailbox_load(&mut app, four_drafts().split_off(1));
+
+        assert_eq!(app.selected_email().unwrap().subject, "Being read");
+    }
+
+    /// A filter typed while the list is still loading starts at its first
+    /// hit, as it does over a loaded list.
+    #[test]
+    fn a_filter_typed_before_the_load_drops_the_parked_cursor() {
+        let mut app = on_the_drafts_of_two_accounts(four_drafts());
+        app.email_cache.fill(None);
+        app.list_index = 2;
+
+        app.switch_account(1);
+        app.switch_account(0);
+        app.search_query = "e".to_string();
+        app.apply_search_filter(false);
+        deliver_mailbox_load(&mut app, four_drafts());
+
+        assert_eq!(app.list_index, 0);
+    }
+
     #[test]
     fn cursor_falls_back_to_the_clamped_index_when_its_email_is_gone() {
         let mut app = app_with_emails(sample());
@@ -5362,7 +5524,7 @@ mod tests {
         assert!(app.selection.contains(&EntryKey::Msg(survivor)));
         assert!(app
             .cursor_anchor()
-            .is_none_or(|a| a != crate::app::CursorAnchor::Row(doomed)));
+            .is_none_or(|a| a != crate::app::CursorAnchor::Row(EntryKey::Msg(doomed))));
     }
 
     /// Same guarantee for a batch: every removed reference leaves the

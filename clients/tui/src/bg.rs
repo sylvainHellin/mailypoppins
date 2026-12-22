@@ -458,10 +458,13 @@ pub fn handle_bg_result(app: &mut App, result: BgResult) {
             // reload can reorder and grow the list (new inbox mail shifts
             // every row down), so the bare
             // `list_index` would land on a different email. Anchor on the
-            // message ref, fall back to the clamped index when that email
-            // is gone from the fresh list.
-            let anchor = app.cursor_anchor();
-            let fallback = app.list_index;
+            // row, fall back to the clamped index when that email is gone
+            // from the fresh list. After an account switch there is no old
+            // list, and the account's parked cursor stands in for it.
+            let (anchor, fallback) = app
+                .awaited_cursor
+                .take()
+                .unwrap_or_else(|| (app.cursor_anchor(), app.list_index));
             let entries = std::sync::Arc::new(entries);
             if let Some(slot) = app.email_cache.get_mut(mailbox_idx) {
                 // Cache slot and `app.emails` share the allocation (P2):

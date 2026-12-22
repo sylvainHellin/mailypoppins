@@ -226,6 +226,10 @@ pub struct App {
     /// switched account/mailbox, requested a newer reload, or mutated the
     /// list optimistically) is dropped in `tui/bg.rs`.
     pub mailbox_load_generation: u64,
+    /// The cursor an account was parked with, anchor and row number, while
+    /// its open mailbox is read again after the switch back. The load that
+    /// delivers the list takes it; opening another mailbox or filtering drops it.
+    pub(crate) awaited_cursor: Option<(Option<CursorAnchor>, usize)>,
     /// A message the next mailbox load should put the cursor on, set by the
     /// conversation overlay's Enter jump (#0008). It survives the async
     /// mailbox load that a cross-mailbox jump triggers: `switch_mailbox`
@@ -546,6 +550,7 @@ impl App {
             bg_count: 0,
             bg_spin_tick: 0,
             mailbox_load_generation: 0,
+            awaited_cursor: None,
             pending_select: None,
             pending_select_selector: None,
             queued_action: None,
@@ -651,6 +656,7 @@ impl App {
             bg_count: 0,
             bg_spin_tick: 0,
             mailbox_load_generation: 0,
+            awaited_cursor: None,
             pending_select: None,
             pending_select_selector: None,
             queued_action: None,
@@ -697,15 +703,17 @@ impl App {
     // ---------------------------------------------------------------
 
     pub(crate) fn save_to_account(&mut self) {
-        // The store row under the cursor, a header's `latest` included: the
-        // account's list may be another mode's by the time it is shown again.
-        let cursor_ref = self.selected_email().and_then(|e| e.msg);
+        // A cursor still waiting for its list is parked again as it was.
+        let (cursor_ref, list_index) = self.awaited_cursor.take().unwrap_or_else(|| {
+            let anchor = self.selected_email().and_then(CursorAnchor::parked);
+            (anchor, self.list_index)
+        });
         if let Some(acct) = self.accounts.get_mut(self.active_account) {
             acct.sidebar_index = self.sidebar_index;
             acct.active_mailbox = self.active_mailbox;
             acct.mailbox_counts = self.mailbox_counts.clone();
             acct.mailbox_unread = self.mailbox_unread.clone();
-            acct.list_index = self.list_index;
+            acct.list_index = list_index;
             acct.cursor_ref = cursor_ref;
             acct.headers_scroll = self.headers_scroll;
             acct.preview_scroll = self.preview_scroll;
@@ -1267,8 +1275,7 @@ impl App {
         let anchor = self
             .accounts
             .get(idx)
-            .and_then(|acct| acct.cursor_ref)
-            .map(CursorAnchor::Row);
+            .and_then(|acct| acct.cursor_ref.clone());
         let am = self.active_mailbox;
         let target_opening = self.accounts.get(idx).is_some_and(|a| a.opening);
         if let Some(cached) = self.email_cache.get(am).and_then(|c| c.as_ref()) {
@@ -1304,9 +1311,11 @@ impl App {
         self.rebuild_visible();
         // Put the cursor back on the email it sat on when this account was
         // parked; fall back to the saved index, clamped to the filtered
-        // view. On a cache miss the list is empty here and the async
-        // `BgResult::MailboxLoaded` arm has nothing to anchor on, so the
-        // cursor lands at row 0 once the entries arrive.
+        // view. On a cache miss the list is empty here, and the cursor waits
+        // for `BgResult::MailboxLoaded` to deliver the entries.
+        if self.email_cache.get(am).is_none_or(|c| c.is_none()) {
+            self.awaited_cursor = Some((anchor.clone(), self.list_index));
+        }
         self.restore_cursor(anchor, self.list_index);
         self.focus = Focus::List;
     }
@@ -1929,10 +1938,9 @@ impl App {
     /// `list_index` is a bare position into `visible`, so any rebuild that
     /// re-sorts or grows the entry list silently moves the cursor to a
     /// different email (a draft approved at the top of Drafts, new inbox
-    /// mail shifting everything down). The `MessageRef` is the stable key
-    /// of an entry (`selection`, `set_email_read` key on it too), so we
-    /// anchor on it and restore with `restore_cursor`. An entry with no
-    /// store row cannot be anchored and falls back to the index.
+    /// mail shifting everything down, a sent draft leaving the list). We
+    /// anchor on what names the row ([`CursorAnchor`]) and restore with
+    /// `restore_cursor`; an entry nothing names falls back to the index.
     pub(crate) fn cursor_anchor(&self) -> Option<CursorAnchor> {
         self.selected_email().and_then(CursorAnchor::of)
     }
@@ -2565,7 +2573,7 @@ impl App {
         // does not drag the cursor down the list.
         let anchor = self
             .cursor_anchor()
-            .filter(|a| !matches!(a, CursorAnchor::Row(m) if msgs.contains(m)));
+            .filter(|a| !matches!(a, CursorAnchor::Row(EntryKey::Msg(m)) if msgs.contains(m)));
         let fallback = self
             .visible_emails()
             .take(self.list_index)
@@ -2895,6 +2903,7 @@ impl App {
         let changing = self.active_mailbox != idx;
         self.active_mailbox = idx;
         if changing {
+            self.awaited_cursor = None;
             self.selection.clear();
             self.search_query.clear();
         }

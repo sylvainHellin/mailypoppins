@@ -515,14 +515,17 @@ pub struct Restream {
 
 /// What the cursor is anchored on across a list rebuild.
 ///
-/// A flat row is its store row, as it always was; a conversation header is its
-/// thread, because a re-stream may give it another `latest`; an expanded
-/// member is its thread and its key, because the header and its newest member
-/// in the listed mailbox share one row id.
+/// A flat row is its key, a store row or a draft's id; a draft file that does
+/// not parse has no key and is its path; a conversation header is its thread,
+/// because a re-stream may give it another `latest`; an expanded member is its
+/// thread and its key, because the header and its newest member in the listed
+/// mailbox share one row id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CursorAnchor {
     /// A row of a flat list.
-    Row(MessageRef),
+    Row(EntryKey),
+    /// A draft file that does not parse, by its path.
+    Skipped(String),
     /// A conversation header.
     Header(String),
     /// An expanded member.
@@ -537,8 +540,18 @@ impl CursorAnchor {
             Some(ConvRole::Member { thread_id, .. }) => {
                 Some(CursorAnchor::Member(thread_id.clone(), entry.key()?))
             }
-            None => entry.msg.map(CursorAnchor::Row),
+            None => CursorAnchor::parked(entry),
         }
+    }
+
+    /// The anchor of `entry` that outlives an account switch: its own row
+    /// whatever part it plays in a conversation, a header's `latest`
+    /// included, because the list may be another mode's when it comes back.
+    pub fn parked(entry: &EmailEntry) -> Option<CursorAnchor> {
+        entry.key().map(CursorAnchor::Row).or_else(|| {
+            let skip = entry.skip.as_ref()?;
+            Some(CursorAnchor::Skipped(skip.path.clone()))
+        })
     }
 
     /// Whether `entry` is the row this anchors.
@@ -548,7 +561,8 @@ impl CursorAnchor {
     /// on the header that previews it.
     pub fn matches(&self, entry: &EmailEntry) -> bool {
         match self {
-            CursorAnchor::Row(msg) => entry.msg == Some(*msg),
+            CursorAnchor::Row(key) => entry.key().as_ref() == Some(key),
+            CursorAnchor::Skipped(path) => entry.skip.as_ref().is_some_and(|s| &s.path == path),
             CursorAnchor::Header(thread) => entry.header().is_some_and(|h| &h.thread_id == thread),
             CursorAnchor::Member(thread, key) => {
                 entry.member_mailbox().is_some()
@@ -561,9 +575,8 @@ impl CursorAnchor {
     /// The store row this anchors, when it names one.
     pub fn msg(&self) -> Option<MessageRef> {
         match self {
-            CursorAnchor::Row(msg) => Some(*msg),
-            CursorAnchor::Member(_, key) => key.msg(),
-            CursorAnchor::Header(_) => None,
+            CursorAnchor::Row(key) | CursorAnchor::Member(_, key) => key.msg(),
+            CursorAnchor::Skipped(_) | CursorAnchor::Header(_) => None,
         }
     }
 }
@@ -1104,7 +1117,7 @@ pub struct AccountState {
     /// or re-sorted while the account was in the background would put the
     /// cursor on a different email on switch-back; `App::restore_cursor`
     /// re-anchors on this reference and falls back to `list_index`.
-    pub cursor_ref: Option<MessageRef>,
+    pub cursor_ref: Option<CursorAnchor>,
     pub headers_scroll: u16,
     pub preview_scroll: u16,
     pub selection: std::collections::HashSet<EntryKey>,

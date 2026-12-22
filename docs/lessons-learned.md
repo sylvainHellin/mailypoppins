@@ -4639,3 +4639,7 @@ The `list.patch` block test reads the uids before the block for that reason, and
 
 - gray_matter closes the frontmatter at the first later line whose `trim_end()` is `---`, so a closing fence may carry trailing blanks; any scan that rewrites frontmatter lines must use the same rule (`frontmatter_fences` does), else it reaches into the body. `set_draft_id`, `rewrite_draft_recipients` and `rewrite_frontmatter_scalars` still use the exact `---`.
 - A rewrite that repairs invalid YAML runs only after YAML refuses the file as written, so a valid draft (a flow mapping included) keeps its meaning.
+
+## A draft row has no `MessageRef` (2026-12-22)
+
+- `EmailEntry::msg` is `None` for every draft, so code that names a row by it compiles, works in every other mailbox and silently does nothing in Drafts: the selection, the preview body and the cursor anchor each had this bug. Name a row by `EmailEntry::key()` (`EntryKey`), and test the Drafts list with `draft_entry` in `clients/tui/src/app/keys.rs`.
