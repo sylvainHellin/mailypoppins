@@ -482,7 +482,7 @@ A draft that differs loses its approval and its row is withdrawn: `failed` with 
 A draft that cannot be read, or a server that cannot say whether its copy changed, holds the row for a later drain.
 Only a row no recipient has or may have is withdrawn; a row with an unclear outcome, one the server took for some recipients, one written before the hash existed, and one whose draft file is gone keep the rules above.
 A draft edited while its message was on its way stays in Drafts unapproved under a new `id:` when the message is recorded as sent, with the sent version's tombstone in `.retired/`, and a row a resume finished lists it (`draft-kept:`).
-Clients read both cases from `OutboxRow::draft_note`, a sentence the daemon words.
+Clients show `OutboxRow::draft_note`, a sentence the daemon words, for both cases, and tell them apart by `OutboxRow::withdrawn`: a `failed` row whose earlier text reached some recipients carries a note too.
 
 A Graph account submits through `send::graph_submit`, from the same RFC 822 bytes the outbox row holds.
 A message whose base64 MIME fits one request (3.5 MB) goes as one MIME `/me/sendMail`, which keeps our `Message-ID`, `In-Reply-To` and `References` (PERSO-144).

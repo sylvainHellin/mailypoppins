@@ -102,11 +102,18 @@ retry_until?: number,
 retry_stopped?: boolean,
 /**
  * What an edit of its draft did to this row, as a clause every client
- * shows after the row it names. On a `failed` row the message was
- * withdrawn unsent because the draft was edited while it waited, and
- * `send.outbox_retry` refuses it: the draft is approved and sent again.
- * On any other row the message went out as it was before the edit, and
- * the edited draft stayed in Drafts. Absent for every other row, and
- * from an older daemon.
+ * shows after the row it names: the message was withdrawn unsent
+ * (`withdrawn`), or it went out as it was before the edit, to some of
+ * its recipients at least, and the edited draft stayed in Drafts. Absent
+ * for every other row, and from an older daemon.
  */
-draft_note?: string, };
+draft_note?: string,
+/**
+ * Whether the message was withdrawn unsent because its draft was edited
+ * while it waited: nobody has it, and `send.outbox_retry` refuses it,
+ * since the draft is approved and sent again. The state and `draft_note`
+ * do not say it, as a `failed` row whose earlier text reached some
+ * recipients carries a note too. Sent only when `true`, and absent from
+ * an older daemon, which reads as `false`.
+ */
+withdrawn?: boolean, };

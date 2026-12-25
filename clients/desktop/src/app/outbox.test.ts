@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { reducer, type Action } from "@/app/reducer";
 import { UNREACHED_RETRY_HOURS } from "@/app/outboxRetry";
-import { cursorRow, hiddenByOutbox, outboxRows, outboxSummary, queueDepth, queueText, retryDialog, retryResult, discardDialog, stateLabel } from "@/app/outbox";
+import { cursorRow, hiddenByOutbox, outboxRows, outboxSummary, queueDepth, queueText, retryDialog, retryResult, discardDialog, retryable, stateLabel, withdrawn } from "@/app/outbox";
 import { initialState, isStale, type AppState } from "@/app/state";
 import { fixtures, outboxListing, mock, resetMock } from "@/test/tauri-mock";
 import { GUI_ENTRIES, paletteEntries, type ActionId } from "@/keymap/catalog";
@@ -361,7 +361,7 @@ describe("a send the outbox retries on its own", () => {
 
   it("says once what an edit of its draft did to a row, and sends no withdrawn row again", () => {
     const note = "not sent, because its draft was edited while it waited in the outbox";
-    const withdrawnRow = row(5, { may_be_delivered: false, last_error: note, draft_note: note });
+    const withdrawnRow = row(5, { may_be_delivered: false, last_error: note, draft_note: note, withdrawn: true });
     const keptRow = row(6, { state: "done", last_error: "the earlier version was sent", draft_note: "the earlier version was sent" });
     let s = opened([]);
     for (const seq of [701, 702]) {
@@ -375,6 +375,15 @@ describe("a send the outbox retries on its own", () => {
     const notes = rowNotes(withdrawnRow);
     expect(notes.filter((n) => /edited/.test(n))).toEqual([expect.stringMatching(/^Not sent, because its draft was edited/)]);
     expect(notes.join()).not.toMatch(/Still to deliver/);
+  });
+
+  it("reads a row whose earlier text some recipients have as failed, never as not sent", () => {
+    const reached = row(7, { last_error: "bob@example.com: timed out", outstanding: ["bob@example.com"], draft_note: "the earlier version was sent" });
+    expect(withdrawn(reached)).toBe(false);
+    expect(stateLabel(reached)).toBe("Failed");
+    expect(retryable(reached)).toBe(true);
+    expect(retryDialog("work", reached)).toMatchObject({ kind: "outbox_retry", row_id: 7 });
+    expect(rowNotes(reached)).toEqual(expect.arrayContaining(["Still to deliver to bob@example.com", "The earlier version was sent", "Last error: bob@example.com: timed out"]));
   });
 
   it("counts the day in the daemon's hours", () => {

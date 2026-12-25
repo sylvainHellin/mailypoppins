@@ -804,6 +804,7 @@ fn listed_row(row: &crate::outbox::OutboxRow, discard_keeps_version: bool) -> Ou
         retry_until: row.retry_until(),
         retry_stopped: row.retry_stopped(),
         draft_note: row.draft_note().map(str::to_string),
+        withdrawn: row.is_withdrawn(),
     }
 }
 
@@ -1622,6 +1623,46 @@ mod tests {
         let given_up = listed_row(&row(Some(1)), false);
         assert!(!given_up.partial);
         assert_eq!(given_up.last_error.as_deref(), Some("the note"));
+    }
+
+    /// A failed row whose draft was edited says whether the message was
+    /// withdrawn unsent or some recipients have the text from before the edit:
+    /// both carry a note, and only the first is refused by a retry.
+    #[test]
+    fn a_failed_row_says_whether_it_was_withdrawn_or_its_earlier_text_went_out() {
+        let listed = |envelope: outbox::Envelope| {
+            listed_row(
+                &outbox::OutboxRow {
+                    id: 7,
+                    account: "work".into(),
+                    target_mailbox: Some("Sent".into()),
+                    message_id: "<m@x>".into(),
+                    raw_blob: crate::store::blobs::BlobHash::parse(&"a".repeat(64)).unwrap(),
+                    state: OutboxState::Failed,
+                    attempts: 1,
+                    last_error: Some("the reason".into()),
+                    appended_uid: None,
+                    created: 0,
+                    updated: 0,
+                    submission_started_at: None,
+                    envelope: Some(envelope),
+                },
+                false,
+            )
+        };
+        let withdrawn = listed(outbox::Envelope {
+            withdrawn: Some(1),
+            ..Default::default()
+        });
+        assert!(withdrawn.withdrawn);
+        assert_eq!(withdrawn.draft_note.as_deref(), Some(outbox::WITHDRAWN));
+        let reached = listed(outbox::Envelope {
+            delivered: vec!["bob@example.com".into()],
+            draft_kept: Some(1),
+            ..Default::default()
+        });
+        assert!(!reached.withdrawn);
+        assert_eq!(reached.draft_note.as_deref(), Some(outbox::DRAFT_KEPT));
     }
 
     /// PERSO-308: a listed row says whether the user discarded it already,

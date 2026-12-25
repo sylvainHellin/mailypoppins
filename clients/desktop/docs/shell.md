@@ -574,7 +574,7 @@ Each row shows a state chip, its id, when it last moved in local time, and its `
 | `pending_send` | Queued | no |
 | `pending_send` with `retry_at` | Retrying | no |
 | `failed` | Failed | yes |
-| `failed` with `draft_note` | Not sent | no |
+| `failed` with `withdrawn` | Not sent | no |
 | `sent_pending_append` | Sent, copy owed | yes |
 | `done` with `partial` | Partly delivered | no |
 | `done` with `draft_note` | Sent | no |

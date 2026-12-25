@@ -41,7 +41,7 @@ function mayDeliverTwice(row: OutboxRow): boolean {
 
 /** Whether the daemon withdrew the row unsent because its draft was edited while it waited: the draft is what is sent again. */
 export function withdrawn(row: OutboxRow): boolean {
-  return row.state === "failed" && !!row.draft_note;
+  return !!row.withdrawn;
 }
 
 /**

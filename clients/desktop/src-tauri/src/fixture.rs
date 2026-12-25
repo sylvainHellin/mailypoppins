@@ -3533,6 +3533,7 @@ impl State {
                     retry_until: None,
                     retry_stopped: false,
                     draft_note: None,
+                    withdrawn: false,
                 });
             }
         }
@@ -3772,6 +3773,7 @@ impl State {
             retry_until: None,
             retry_stopped: false,
             draft_note: None,
+            withdrawn: false,
         };
         let mut sent_copy = SentCopy::Filed;
         match simulation {
@@ -6433,6 +6435,7 @@ impl Fixture {
                 retry_until: None,
                 retry_stopped: false,
                 draft_note: None,
+                withdrawn: false,
             };
             let outbox = s.outbox.entry(account.clone()).or_default();
             outbox.ever_used = true;
@@ -6579,6 +6582,7 @@ impl Fixture {
                 retry_until: None,
                 retry_stopped: false,
                 draft_note: None,
+                withdrawn: false,
             };
             let outbox = s.outbox.entry(account.clone()).or_default();
             outbox.ever_used = true;

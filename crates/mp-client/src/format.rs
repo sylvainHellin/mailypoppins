@@ -612,8 +612,7 @@ fn outbox_row_lines_at(row: &OutboxRow, now: i64) -> Vec<String> {
     // A `done` row owes nobody anything more, whatever its envelope still lists:
     // the submission is over and the note above says who missed out. A row
     // withdrawn for its edited draft is not delivered at all.
-    let withdrawn = row.draft_note.is_some() && row.state == "failed";
-    if !row.outstanding.is_empty() && row.state != "done" && !withdrawn {
+    if !row.outstanding.is_empty() && row.state != "done" && !row.withdrawn {
         lines.push(format!(
             "        still to deliver to: {}",
             row.outstanding.join(", ")
@@ -1659,6 +1658,7 @@ mod tests {
             retry_until: None,
             retry_stopped: false,
             draft_note: None,
+            withdrawn: false,
         }
     }
 
@@ -1725,6 +1725,7 @@ mod tests {
         let withdrawn = mp_protocol::send::OutboxRow {
             last_error: Some("not sent, edited".to_string()),
             draft_note: Some("not sent, edited".to_string()),
+            withdrawn: true,
             ..failed_row(false)
         };
         let lines = outbox_row_lines_at(&withdrawn, 0);
@@ -1744,6 +1745,21 @@ mod tests {
             ..withdrawn
         };
         assert!(outbox_row_lines_at(&kept, 0)[0].contains(" sent "));
+
+        // Some recipients have the earlier text and one is still owed it: the
+        // row reads as any failed one, with the note beside it.
+        let reached = mp_protocol::send::OutboxRow {
+            state: "failed".to_string(),
+            withdrawn: false,
+            outstanding: vec!["bob@example.com".to_string()],
+            ..kept
+        };
+        let lines = outbox_row_lines_at(&reached, 0);
+        assert!(lines[0].contains(" failed "), "{lines:#?}");
+        assert!(
+            lines.contains(&"        still to deliver to: bob@example.com".to_string()),
+            "{lines:#?}"
+        );
     }
 
     /// PERSO-330: a send that reached no server says it is not sent yet and
