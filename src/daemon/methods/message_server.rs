@@ -330,7 +330,7 @@ async fn run_fetch(request: FetchRequest, handle: OperationHandle, canonical: Ar
 /// resolved it ([`crate::imap_client::fetch_resolved_copy`]) and ingested
 /// under the UID the server holds it at, for a caller that is no operation.
 /// Logs what it came to. A fetch that failed is the `Err`, which the caller
-/// leaves to the queue ([`crate::pending_ops::owe_restore`]).
+/// leaves to the queue ([`crate::pending_ops::settle_restore`]).
 ///
 /// The row is judged present by its mailbox and UID, not by its Message-ID
 /// across the account as `message.fetch` judges a search hit: the same

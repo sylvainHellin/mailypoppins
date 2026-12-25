@@ -1636,36 +1636,33 @@ async fn fetch_back<E: OpExecutor>(
     Ok(true)
 }
 
-/// Leave to the drain the fetch-back of a delete whose caller waited for the
-/// refusal and could not fetch the message itself: `op`, the delete as it was
-/// before its settle discarded it, is parked `failed` with `err`.
-pub fn owe_restore(store: &Store, op: &PendingOp, err: &str) -> Result<()> {
-    let payload = serde_json::to_string(&Payload {
-        op: op.op.clone(),
-        rollback: op.rollback.clone(),
-        message: op.message.clone(),
-        deleted: op.deleted.clone(),
-    })
-    .context("encoding the pending op payload")?;
-    store
-        .conn()
-        .execute(
-            "INSERT INTO pending_ops (
-                account, kind, target_message_id, payload, state, attempts,
-                last_error, created, updated
-             ) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?7)",
-            rusqlite::params![
-                op.account,
-                op.kind,
-                op.target_message_id,
-                payload,
-                STATE_FAILED,
-                err,
-                unix_now()
-            ],
-        )
-        .context("recording a refused delete to restore")?;
-    Ok(())
+/// How long the drain leaves a refused delete to the caller that waited for it,
+/// which fetches the message back before it answers. Past it the caller is
+/// taken for gone, with its daemon.
+const CALLER_RESTORE_SECS: i64 = 300;
+
+/// The refused delete `op_id` whose message is still to be fetched back
+/// ([`PendingOp::deleted`]), for the caller that waited for the refusal.
+///
+/// It is read after the settle, since an older move refused ahead of the
+/// delete points it at the folder the message was to be moved from.
+pub fn owed_restore(store: &Store, op_id: i64) -> Result<Option<PendingOp>> {
+    let row = row_by_id(store, op_id)?;
+    Ok(row.filter(|row| row.state == STATE_FAILED && row.deleted.is_some()))
+}
+
+/// Settle what [`owed_restore`] answered once its caller tried the fetch: the
+/// row goes when nothing is left to restore, as the caller reports the refusal,
+/// and is due with the next drain when the server did not answer.
+pub fn settle_restore(store: &Store, row: &PendingOp, answered: bool) -> Result<()> {
+    if answered {
+        return retire(store, row.id);
+    }
+    let due = row.deleted.clone().map(|deleted| Deleted {
+        next_try: 0,
+        ..deleted
+    });
+    rewrite_deleted(store.conn(), row, due)
 }
 
 /// How the `last_error` of a row opens that waits for a server the last pass
@@ -1736,7 +1733,8 @@ enum Refusal {
     Park,
     /// A caller's settle: the row is discarded and the caller reports the
     /// error, so a rollback that fails is the caller's error and leaves the
-    /// row as it was.
+    /// row as it was. A delete's row is parked instead while its message is
+    /// still to be fetched back ([`discard`]).
     Discard,
 }
 
@@ -1793,8 +1791,7 @@ fn refuse(
     };
     if !owed {
         if how == Refusal::Discard && row.state == STATE_FAILED {
-            tx.execute("DELETE FROM pending_ops WHERE id = ?1", [id])
-                .context("discarding an op an earlier refusal rolled back")?;
+            discard(&tx, &row, err)?;
             tx.commit().context("committing the discard")?;
         }
         return Ok(Vec::new());
@@ -1839,13 +1836,33 @@ fn refuse(
         }
         Refusal::Discard => {
             kept(undo(&mut tx, blobs, &row))?;
-            tx.execute("DELETE FROM pending_ops WHERE id = ?1", [id])
-                .context("discarding a refused op")?;
+            discard(&tx, &row, err)?;
         }
     }
     tx.commit().context("committing the refusal")?;
     unreferenced.remove();
     Ok(later)
+}
+
+/// Take `row`, refused with its caller waiting, off the queue.
+///
+/// A delete whose message is still to be fetched back stays, parked `failed`
+/// in the transaction of the refusal: a daemon that dies before the caller
+/// fetched it leaves the need to a later drain ([`CALLER_RESTORE_SECS`]).
+fn discard(conn: &Connection, row: &PendingOp, err: &str) -> Result<()> {
+    let Some(deleted) = &row.deleted else {
+        conn.execute("DELETE FROM pending_ops WHERE id = ?1", [row.id])
+            .context("discarding a refused op")?;
+        return Ok(());
+    };
+    if row.state != STATE_FAILED {
+        park(conn, row, err, true)?;
+    }
+    let left = Deleted {
+        next_try: unix_now() + CALLER_RESTORE_SECS,
+        ..deleted.clone()
+    };
+    rewrite_deleted(conn, row, Some(left))
 }
 
 /// The ops still owed on `row`'s message that were committed after it,
@@ -3678,6 +3695,8 @@ mod tests {
         )
         .await;
         assert!(gave_up.is_err(), "the delete waits for no move in backoff");
+        let owed = owed_restore(&fx.store, delete).unwrap().unwrap();
+        settle_restore(&fx.store, &owed, true).unwrap();
         assert!(row_by_id(&fx.store, delete).unwrap().is_none());
         assert!(read::find_by_id(&fx.store, id).unwrap().is_none());
     }
@@ -6161,5 +6180,82 @@ mod tests {
         assert!(read::list_mailbox(&fx.store, "alice", "archive")
             .unwrap()
             .is_empty());
+    }
+
+    /// A delete whose caller waited for the refusal records what is left to
+    /// restore with the refusal itself, so a daemon that dies before the caller
+    /// fetched the message back still owes it. The caller has the first try:
+    /// a drain leaves the fetch to it for a while.
+    #[tokio::test]
+    async fn a_waiting_delete_owes_its_message_from_the_refusal_on() {
+        let fx = fixture();
+        let id = fx.ingest_plain("inbox", 1, "Receipt");
+        let scope = SettleScope::open(&fx.store);
+        let op = delete_from("INBOX");
+        let runner = Runner::Caller(&scope);
+        let (_, delete) = apply_delete(&fx.store, &fx.blobs, "alice", id, op, runner)
+            .unwrap()
+            .unwrap();
+        let nudge = || {};
+        let mut backend = FakeExecutor::scripted(vec![refused()]);
+        let older = OlderOps::wait(&nudge);
+        run_and_settle(&fx.store, &fx.blobs, &scope, delete, &mut backend, older)
+            .await
+            .unwrap_err();
+        let now = unix_now();
+
+        let store = Store::open(fx.store.path()).unwrap();
+        let mut backend = FakeExecutor::always_ok();
+        backend.fetches = VecDeque::from([held_at(1)]);
+        let early = drain(&store, &fx.blobs, "alice", &mut backend, now)
+            .await
+            .unwrap();
+        assert_eq!((early.restored.len(), backend.fetched.len()), (0, 0));
+
+        let later = now + 3600;
+        let result = drain(&store, &fx.blobs, "alice", &mut backend, later)
+            .await
+            .unwrap();
+        assert_eq!(result.restored, ["inbox"]);
+        assert_eq!(
+            read::list_mailbox(&store, "alice", "inbox").unwrap().len(),
+            1
+        );
+    }
+
+    /// The same when the delete never ran because an older move of the message
+    /// was refused: its caller's settle keeps the need the refusal recorded,
+    /// which names the folder the move would have taken the message from.
+    #[tokio::test]
+    async fn a_waiting_delete_undone_with_an_older_move_keeps_its_need() {
+        let fx = fixture();
+        let id = fx.ingest_plain("inbox", 1, "Receipt");
+        let moved = move_op("<inbox-1@example.com>");
+        apply_move(&fx.store, "alice", id, "archive", moved, Runner::Drain).unwrap();
+        let scope = SettleScope::open(&fx.store);
+        let op = delete_from("Archive");
+        let runner = Runner::Caller(&scope);
+        let (_, delete) = apply_delete(&fx.store, &fx.blobs, "alice", id, op, runner)
+            .unwrap()
+            .unwrap();
+
+        let now = unix_now();
+        let mut backend = FakeExecutor::scripted(vec![refused()]);
+        backend.fetches = VecDeque::from([Err(unreached().unwrap_err())]);
+        drain(&fx.store, &fx.blobs, "alice", &mut backend, now)
+            .await
+            .unwrap();
+        let nudge = || {};
+        let older = OlderOps::wait(&nudge);
+        run_and_settle(&fx.store, &fx.blobs, &scope, delete, &mut backend, older)
+            .await
+            .unwrap_err();
+
+        backend.fetches = VecDeque::from([held_at(1)]);
+        let result = drain(&fx.store, &fx.blobs, "alice", &mut backend, now + 3600)
+            .await
+            .unwrap();
+        assert_eq!(result.restored, ["inbox"]);
+        assert_eq!(backend.fetched.last().unwrap().server_mailbox, "INBOX");
     }
 }

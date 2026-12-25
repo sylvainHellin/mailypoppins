@@ -2444,11 +2444,6 @@ async fn mutate_with<E: OpExecutor>(
         let older = pending_ops::OlderOps::wait_for(patience, &ask_for_drain)
             .paused_while(&turn_held)
             .unless_login_refused(&login_refused);
-        // The delete op, read before the settle discards it, so a refusal
-        // restores the copy it is aimed at and no other (PERSO-210).
-        let delete = (kind == Kind::Delete)
-            .then(|| pending_ops::row_by_id(&store, first.op_id).ok().flatten())
-            .flatten();
         let settled =
             pending_ops::run_and_settle(&store, &blobs, &scope, first.op_id, &mut backend, older)
                 .await;
@@ -2461,49 +2456,16 @@ async fn mutate_with<E: OpExecutor>(
         if waiting {
             ask_for_drain();
         }
-        if let (Err(refusal), true) = (&settled, kind == Kind::Delete) {
-            // A delete has no rollback: its row is gone though the server,
-            // which refused it, still holds the message. The copy the delete
-            // was aimed at is fetched back before the refusal is answered,
-            // resolved as the executor resolved it, whatever its age (a quick
-            // sync reaches only the newest UIDs of the mailbox) and whatever
-            // other copies of the message the store holds (PERSO-210). Only a settle
-            // the server refused: a refusal before the commit left the row
-            // where it was. A server that does not answer the fetch either
-            // leaves it to the queue, which a restart does not empty.
-            let copy = match delete.as_ref().map(|row| &row.op) {
-                Some(crate::ops::ServerOp::Delete { copy, .. }) => copy.as_ref(),
-                _ => None,
-            };
-            let restored = super::message_server::restore_deleted_row(
-                snapshot,
-                &name,
-                &row.mailbox,
-                row.uid,
-                &row.message_id,
-                copy,
-                canonical,
-            )
-            .await;
-            if let Err(e) = restored {
-                log::warn!(
-                    "[mutation] could not fetch {} of {name}/{} back from the server; a later \
-                     drain tries again: {}",
-                    row.message_id,
-                    row.mailbox,
-                    e.message
-                );
-                if let Some(delete) = &delete {
-                    let refusal = format!("{refusal:#}");
-                    if let Err(e) = pending_ops::owe_restore(&store, delete, &refusal) {
-                        log::warn!("[mutation] {e:#}");
-                    }
-                }
-            }
-        }
         if let Err(e) = settled {
             let mut mailboxes = vec![row.mailbox.clone()];
             mailboxes.extend(destination.clone());
+            if kind == Kind::Delete {
+                mailboxes.extend(
+                    fetch_refused_delete_back(snapshot, &name, &store, first.op_id, canonical)
+                        .await
+                        .filter(|mailbox| *mailbox != row.mailbox),
+                );
+            }
             return Err(refused(canonical, &name, &store, mailboxes, change, &e));
         }
     }
@@ -2582,6 +2544,55 @@ fn bool_param(params: &Value, name: &str) -> Result<bool, RpcError> {
             "{name} is a required boolean: the state to set, not the state to toggle"
         ))),
     }
+}
+
+/// Fetch back the message of the delete `op_id` the server refused, before the
+/// refusal is answered, and name the store mailbox it belongs in.
+///
+/// A delete has no rollback: its row is gone though the server, which refused
+/// it, still holds the message. The copy the delete was aimed at is fetched,
+/// resolved as the executor resolved it, whatever its age (a quick sync
+/// reaches only the newest UIDs of the mailbox) and whatever other copies of
+/// the message the store holds (PERSO-210). The refusal recorded the need with
+/// it, so a fetch the server does not answer, or a daemon that dies here,
+/// leaves it to a later drain ([`pending_ops::owed_restore`]).
+async fn fetch_refused_delete_back(
+    snapshot: &super::super::config::Snapshot,
+    account: &str,
+    store: &Store,
+    op_id: i64,
+    canonical: &Arc<super::super::state::CanonicalState>,
+) -> Option<String> {
+    let owed = pending_ops::owed_restore(store, op_id).unwrap_or_else(|e| {
+        log::warn!("[mutation] the refused delete {op_id} of {account} is left to a drain: {e:#}");
+        None
+    })?;
+    let crate::ops::ServerOp::Delete { message_id, .. } = &owed.op else {
+        return None;
+    };
+    let deleted = owed.deleted.as_ref()?;
+    let restored = super::message_server::restore_deleted_row(
+        snapshot,
+        account,
+        &deleted.mailbox,
+        deleted.uid,
+        message_id,
+        deleted.copy.as_ref(),
+        canonical,
+    )
+    .await;
+    if let Err(e) = &restored {
+        log::warn!(
+            "[mutation] could not fetch {message_id} of {account}/{} back from the server; a \
+             later drain tries again: {}",
+            deleted.mailbox,
+            e.message
+        );
+    }
+    if let Err(e) = pending_ops::settle_restore(store, &owed, restored.is_ok()) {
+        log::warn!("[mutation] {e:#}");
+    }
+    Some(deleted.mailbox.clone())
 }
 
 /// The answer to a settle the server refused: its error verbatim.

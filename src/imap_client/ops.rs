@@ -1197,7 +1197,7 @@ mod tests {
             let scope = pending_ops::SettleScope::open(&fx.store);
             let queued = queue(Runner::Caller(&scope));
             let nudge = || {};
-            pending_ops::run_and_settle(
+            let settled = pending_ops::run_and_settle(
                 &fx.store,
                 &fx.blobs,
                 &scope,
@@ -1205,7 +1205,12 @@ mod tests {
                 server,
                 pending_ops::OlderOps::wait(&nudge),
             )
-            .await
+            .await;
+            // The caller's own step after a refused delete: it tried the fetch.
+            if let Some(owed) = pending_ops::owed_restore(&fx.store, queued[0].op_id)? {
+                pending_ops::settle_restore(&fx.store, &owed, true)?;
+            }
+            settled
         }
 
         async fn deleted(fx: &Fixture, id: i64, server: &mut Server) -> Result<()> {
