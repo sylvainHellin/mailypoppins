@@ -1417,18 +1417,20 @@ impl InviteId {
     /// request said something else.
     ///
     /// A row that ended with proof that nobody has the message is no first try:
-    /// the invitation is sent now, with whatever the user corrected. So is one
-    /// whose outbox cannot be read, as every send is.
+    /// the invitation is sent now, with whatever the user corrected. An outbox
+    /// that cannot be read is an error too: the invitation may have been sent.
     fn first_try(&self, account: &str) -> anyhow::Result<Option<outbox::OutboxRow>> {
         let row = crate::store::Store::open(crate::config::store_path(account))
             .and_then(|store| outbox::newest_for_draft(&store, account, &self.key));
-        let row = match row {
-            Ok(Some(row)) => row,
-            Ok(None) => return Ok(None),
-            Err(e) => {
-                log::warn!("[outbox] {account}: looking for {}: {e:#}", self.key);
-                return Ok(None);
-            }
+        let row = row.map_err(|e| {
+            log::warn!("[outbox] {account}: looking for {}: {e:#}", self.key);
+            anyhow::anyhow!(
+                "the invitation was not sent now, because the outbox cannot be read to see \
+                 whether it was sent before; try again"
+            )
+        })?;
+        let Some(row) = row else {
+            return Ok(None);
         };
         let envelope = row.envelope.as_ref();
         let reached_nobody = row.state == OutboxState::Failed

@@ -1358,6 +1358,38 @@ async fn an_invitation_repeated_while_the_first_is_running_is_sent_once() {
     assert_eq!(invitations(&slice), 1);
 }
 
+/// While the outbox cannot be read, nothing says whether the invitation went
+/// out, so a repeat sends nothing and asks for another try.
+#[tokio::test]
+async fn an_invitation_repeated_while_the_outbox_cannot_be_read_is_not_sent() {
+    let slice = Slice::wired(|_| {});
+    let mut conn = slice.connect().await;
+    let first = run_operation(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    assert_eq!(invitations(&slice), 1, "{first}");
+
+    let store = slice
+        .root()
+        .join("accounts")
+        .join(fixture::ACCOUNT)
+        .join("store.sqlite3");
+    let rename = |from: &str, to: &str| {
+        rusqlite::Connection::open(&store)
+            .and_then(|db| {
+                db.execute_batch(&format!("ALTER TABLE outbox RENAME COLUMN {from} TO {to}"))
+            })
+            .expect("rename the column");
+    };
+    rename("state", "state_away");
+    let refused = call_err(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    assert!(refused.message.contains("try again"), "{refused:?}");
+    assert_eq!(invitations(&slice), 1, "the invitation was mailed twice");
+
+    rename("state_away", "state");
+    let again = run_operation(&mut conn, "send.invite", requested_invitation("mp-1")).await;
+    assert_eq!(again["result"], first["result"], "{again}");
+    assert_eq!(invitations(&slice), 1);
+}
+
 /// A repeat of an invitation one recipient was refused reports the refusal and
 /// tries the address no second time.
 #[tokio::test]
