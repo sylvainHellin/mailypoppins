@@ -2524,6 +2524,77 @@ fn a_mirror_pass_without_an_edit_leaves_a_waiting_mail_to_be_sent() {
     assert!(path.exists());
 }
 
+/// Whether the mail queued from a draft with the attachment `entry_of` makes in
+/// a folder of its own is still sent after the draft was approved on the other
+/// machine, which has none of the files and sends their parts back.
+fn approval_elsewhere_leaves_the_mail(entry_of: impl Fn(&std::path::Path) -> String) -> bool {
+    // The files of the machine at work alone are in place.
+    let away = |dir: &std::path::Path| {
+        let hidden = dir.with_extension("away");
+        std::fs::rename(dir, &hidden).unwrap();
+        let dir = dir.to_path_buf();
+        move || std::fs::rename(&hidden, &dir).unwrap()
+    };
+    let mut folder = FakeFolder::default();
+    let mac = Machine::new();
+    let home = Machine::new();
+    let files = tempfile::tempdir().unwrap();
+    let entry = entry_of(files.path());
+    let path = {
+        let _guard = mac.enter();
+        Fixture::write_in_current(
+            "angebot",
+            "d1",
+            &format!("attachments:\n  - {entry}\n"),
+            "1000 EUR",
+        )
+    };
+    mac.drain(&mut folder);
+    let row = {
+        let _guard = mac.enter();
+        queued_from(&mac.store, &path)
+    };
+    let back = away(files.path());
+    assert_eq!(home.reconcile(&mut folder).imported, 1);
+    {
+        let _guard = home.enter();
+        approve(&find_local("tum", "d1").unwrap().path);
+    }
+    home.drain(&mut folder);
+    back();
+    let back = away(home.dir.path());
+    assert_eq!(mac.reconcile(&mut folder).pulled, 1);
+    back();
+    let _guard = mac.enter();
+    gate(&mac.store, row) == crate::send::draft_change::Gate::Submit
+}
+
+/// A text attachment comes back from the drafts mirror with the line ends of
+/// its transfer, and a folder as the files in it: neither is an edit.
+#[test]
+fn an_attachment_the_mirror_brought_back_withdraws_no_waiting_mail() {
+    for (name, bytes) in [
+        ("plan.pdf", b"%PDF\x00\xff".as_slice()),
+        ("table.csv", b"a;b\n1;2\n"),
+        ("umlaut.csv", "a;b\nGröße;2\n".as_bytes()),
+        ("latin1.csv", b"Gr\xf6\xdfe;2\n"),
+        ("note.txt", b"one line"),
+    ] {
+        let sent = approval_elsewhere_leaves_the_mail(|dir| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            dir.join(name).display().to_string()
+        });
+        assert!(sent, "{name}");
+    }
+    let sent = approval_elsewhere_leaves_the_mail(|dir| {
+        std::fs::create_dir(dir.join("plans")).unwrap();
+        std::fs::write(dir.join("plans/a.csv"), b"a;b\n").unwrap();
+        std::fs::write(dir.join("plans/b.pdf"), b"%PDF\x00\xfe").unwrap();
+        dir.join("plans").display().to_string()
+    });
+    assert!(sent, "a folder");
+}
+
 /// `raw` as Proton Bridge stores an APPEND: without mp's own headers.
 fn without_mp_headers(raw: &[u8]) -> Vec<u8> {
     let text = String::from_utf8_lossy(raw);

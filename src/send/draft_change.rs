@@ -16,31 +16,25 @@ use anyhow::{Context, Result};
 use log::{info, warn};
 use sha2::{Digest, Sha256};
 
-use super::{attachment_anchor, draft_key, read_attachment, resolve_attachment_paths};
+use super::{attachment_anchor, draft_key, resolve_attachment_paths};
 use crate::outbox::{self, OutboxRow};
 use crate::store::Store;
 use crate::types::{EmailDraft, EmailStatus};
 
 /// The hash of everything a recipient would notice of `draft`, as three parts
 /// joined by `-`: its addresses, subject, threading, event and body; its HTML
-/// companion; its attachments' names and bytes.
+/// companion; its attachments, file by file ([`files_hash`]).
 ///
 /// `status:`, `id:`, `date:`, `server_message_id:` and the other keys mp keeps
 /// for itself are left out, addresses are compared one by one and line endings
 /// as `\n`, so neither an approval nor the drafts mirror writing the same draft
-/// anew reads as an edit. A part that cannot be read is empty, and
-/// [`is_same`] compares no attachments then: the message in the outbox has
-/// its own copy of them.
+/// anew reads as an edit.
 pub fn draft_hash(draft: &EmailDraft) -> String {
     let front = &draft.frontmatter;
     let mut text = Sha256::new();
     let addresses = |list: &Option<String>| {
         super::split_addresses(list.as_deref().unwrap_or_default()).join("\n")
     };
-    let names = front.attachments.iter().flatten().map(|entry| {
-        let entry = entry.trim().trim_end_matches('/');
-        entry.rsplit('/').next().unwrap_or(entry).to_string()
-    });
     let event = front
         .event
         .as_ref()
@@ -54,7 +48,6 @@ pub fn draft_hash(draft: &EmailDraft) -> String {
         front.subject.trim().to_string(),
         super::reply_parent_id(draft).unwrap_or_default(),
         event.unwrap_or_default(),
-        names.collect::<Vec<_>>().join("\n"),
         draft.body_markdown.replace("\r\n", "\n"),
     ] {
         add(&mut text, field.as_bytes());
@@ -62,24 +55,95 @@ pub fn draft_hash(draft: &EmailDraft) -> String {
     let companion = std::fs::read(draft.path.with_extension("html"))
         .map(|html| hex(Sha256::digest(html)))
         .unwrap_or_default();
-    format!(
-        "{}-{companion}-{}",
-        hex(text.finalize()),
-        files_hash(draft).unwrap_or_default()
-    )
+    format!("{}-{companion}-{}", hex(text.finalize()), files_hash(draft))
 }
 
-/// The hash of the names and bytes of `draft`'s attachments, `None` when one
-/// cannot be read.
-fn files_hash(draft: &EmailDraft) -> Option<String> {
-    let entries = draft.frontmatter.attachments.as_deref().unwrap_or(&[]);
-    let mut files = Sha256::new();
-    for path in resolve_attachment_paths(entries, attachment_anchor(draft)).ok()? {
-        let (name, bytes, _) = read_attachment(&path).ok()?;
-        add(&mut files, name.as_bytes());
-        add(&mut files, &bytes);
+/// The files `draft` attaches, in order and joined by `,`, each as
+/// `<name>.<content>.<folder>` in hashes: its file name, its content
+/// ([`transferred_content`]), empty when it cannot be read, and the name of the
+/// folder entry it came from, empty for a file named itself.
+///
+/// The files are named, not the entries: the drafts mirror brings a folder back
+/// as the files in it, and a file under another path.
+fn files_hash(draft: &EmailDraft) -> String {
+    let anchor = attachment_anchor(draft);
+    let name_hash = |path: &Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        hex(&Sha256::digest(name.as_bytes())[..8])
+    };
+    let mut files = Vec::new();
+    for entry in draft.frontmatter.attachments.iter().flatten() {
+        let Ok(paths) = resolve_attachment_paths(std::slice::from_ref(entry), anchor) else {
+            // An empty entry, with which no draft is sent.
+            files.push("..".to_string());
+            continue;
+        };
+        for path in paths {
+            let named = Path::new(entry.trim()).file_name() == path.file_name();
+            let folder = match path.parent() {
+                Some(folder) if !named => name_hash(folder),
+                _ => String::new(),
+            };
+            let content = std::fs::read(&path)
+                .map(|bytes| hex(Sha256::digest(transferred_content(&bytes))))
+                .unwrap_or_default();
+            files.push(format!("{}.{content}.{folder}", name_hash(&path)));
+        }
     }
-    Some(hex(files.finalize()))
+    files.join(",")
+}
+
+/// The content of an attachment without what a transfer does to a part sent as
+/// text: lettre sends an ASCII file as `7bit` or quoted-printable, which turns
+/// its line ends into CRLF and ends it with one, so a `.txt` or a `.csv` comes
+/// back from the drafts mirror with those line ends. Line ends are no content
+/// anyone approves; every other byte counts.
+pub(crate) fn transferred_content(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for (at, byte) in bytes.iter().enumerate() {
+        if *byte != b'\r' || bytes.get(at + 1) != Some(&b'\n') {
+            out.push(*byte);
+        }
+    }
+    while out.last() == Some(&b'\n') {
+        out.pop();
+    }
+    out
+}
+
+/// Whether the files `now` are those of the message, `sent`, both from
+/// [`files_hash`]. A file that cannot be read now says nothing about its
+/// content, the message having its own copy, and stands for the file or the
+/// folder of its name; every other file is still compared.
+fn same_files(now: &str, sent: &str) -> bool {
+    let parse = |files: &str| -> Option<Vec<[String; 3]>> {
+        let files = files.split(',').filter(|file| !file.is_empty());
+        files
+            .map(|file| {
+                let fields: Vec<String> = file.split('.').map(str::to_string).collect();
+                fields.try_into().ok()
+            })
+            .collect()
+    };
+    let (Some(now), Some(sent)) = (parse(now), parse(sent)) else {
+        return false;
+    };
+    let mut sent = sent.iter().peekable();
+    for [name, content, _] in &now {
+        let Some([sent_name, sent_content, folder]) = sent.next() else {
+            return false;
+        };
+        if name == sent_name {
+            if content != sent_content && !content.is_empty() && !sent_content.is_empty() {
+                return false;
+            }
+        } else if content.is_empty() && name == folder {
+            while sent.next_if(|[_, _, next]| next == folder).is_some() {}
+        } else {
+            return false;
+        }
+    }
+    sent.next().is_none()
 }
 
 /// Hash `field` with its length, so two neighbours never run together.
@@ -105,9 +169,7 @@ fn is_same(draft: &EmailDraft, sent: &str) -> bool {
         return false;
     };
     let marked = draft.frontmatter.status == EmailStatus::Sent && companion.is_empty();
-    text == sent_text
-        && (companion == sent_companion || marked)
-        && (files == sent_files || files.is_empty() || sent_files.is_empty())
+    text == sent_text && (companion == sent_companion || marked) && same_files(files, sent_files)
 }
 
 /// A draft as it stood when its undo-send countdown began.

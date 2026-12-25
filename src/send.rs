@@ -7778,13 +7778,22 @@ mod smtp_durability_tests {
 
     impl Waiting {
         async fn new() -> Self {
+            Self::with("plan.pdf").await
+        }
+
+        /// The draft with `entries` as its `attachments:`, beside the files
+        /// `plan.pdf`, `terms.txt`, `plans/a.pdf` and `plans/b.pdf`.
+        async fn with(entries: &str) -> Self {
             let outbox = Outbox::new();
             let drafts = outbox.dir.path().join("drafts");
-            std::fs::create_dir_all(&drafts).unwrap();
+            std::fs::create_dir_all(drafts.join("plans")).unwrap();
             let path = drafts.join("offer.md");
-            std::fs::write(&path, offer("1000 EUR")).unwrap();
+            let listed = entries.replace(' ', "\n  - ");
+            std::fs::write(&path, offer("1000 EUR").replace("plan.pdf", &listed)).unwrap();
             std::fs::write(path.with_extension("html"), "<p>quote</p>").unwrap();
-            std::fs::write(drafts.join("plan.pdf"), "plan").unwrap();
+            for file in ["plan.pdf", "terms.txt", "plans/a.pdf", "plans/b.pdf"] {
+                std::fs::write(drafts.join(file), file).unwrap();
+            }
             let built = build_from(&path);
             let row_id = outbox.enqueue(&built);
             let waiting = Self {
@@ -7931,6 +7940,60 @@ mod smtp_durability_tests {
             );
             assert!(waiting.row().is_withdrawn(), "{what}");
             assert_eq!(waiting.draft().frontmatter.status, EmailStatus::Draft);
+        }
+    }
+
+    /// An attachment that cannot be read says nothing about an edit, and hides
+    /// none of another attachment: the message in the outbox has its own copy
+    /// of the files.
+    #[tokio::test]
+    async fn an_attachment_that_is_gone_is_no_edit_and_hides_none() {
+        type Edit = fn(&Path);
+        let gone: Edit = |drafts| std::fs::remove_file(drafts.join("plan.pdf")).unwrap();
+        let folder_gone: Edit = |drafts| std::fs::remove_dir_all(drafts.join("plans")).unwrap();
+        let cases: [(&str, &str, Edit, bool); 6] = [
+            ("one gone", "plan.pdf terms.txt", gone, true),
+            ("a folder gone", "plans terms.txt", folder_gone, true),
+            (
+                "one gone, the next changed",
+                "plan.pdf terms.txt",
+                |drafts| {
+                    std::fs::remove_file(drafts.join("plan.pdf")).unwrap();
+                    std::fs::write(drafts.join("terms.txt"), "new").unwrap();
+                },
+                false,
+            ),
+            (
+                "a folder gone, the next changed",
+                "plans terms.txt",
+                |drafts| {
+                    std::fs::remove_dir_all(drafts.join("plans")).unwrap();
+                    std::fs::write(drafts.join("terms.txt"), "new").unwrap();
+                },
+                false,
+            ),
+            (
+                "one taken out of a folder",
+                "plans terms.txt",
+                |drafts| std::fs::remove_file(drafts.join("plans/a.pdf")).unwrap(),
+                false,
+            ),
+            (
+                "one gone, and another file named that is not there",
+                "plan.pdf terms.txt",
+                |drafts| {
+                    let path = drafts.join("offer.md");
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    std::fs::write(&path, text.replace("- plan.pdf", "- missing.pdf")).unwrap();
+                },
+                false,
+            ),
+        ];
+        for (what, entries, edit, sent) in cases {
+            let waiting = Waiting::with(entries).await;
+            edit(waiting.path.parent().unwrap());
+            assert_eq!(waiting.drain().await.len(), usize::from(sent), "{what}");
+            assert_eq!(waiting.row().is_withdrawn(), !sent, "{what}");
         }
     }
 

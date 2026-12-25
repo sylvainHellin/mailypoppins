@@ -59,6 +59,7 @@ use log::{info, warn};
 use super::folder::{bare_message_id, header_value, DraftsFolder, ServerHead};
 use super::push::Mirror;
 use super::{carrier, drafts_mailbox, file_hash, local_drafts, mirror_enabled, LocalDraft};
+use crate::send::draft_change::transferred_content;
 use crate::store::draft_sync::{self, DraftSyncRow};
 use crate::types::EmailStatus;
 
@@ -1537,32 +1538,10 @@ fn attachments_match(
 
 /// Whether a file here and the part a copy carries hold the same attachment.
 ///
-/// Byte for byte, except for what the transfer does to a part sent as text:
-/// lettre sends an ASCII file as `7bit` or quoted-printable, which turns its
-/// line ends into CRLF and ends it with one, so a `.txt` or a `.csv` comes
-/// back with those line ends. Line ends are no content anyone approves;
-/// every other byte counts.
+/// Byte for byte, except for the line ends the transfer changes
+/// ([`transferred_content`]).
 fn same_attachment_bytes(local: &[u8], part: &[u8]) -> bool {
-    if local == part {
-        return true;
-    }
-    let normal = |bytes: &[u8]| {
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut at = 0;
-        while at < bytes.len() {
-            if bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
-                at += 1;
-                continue;
-            }
-            out.push(bytes[at]);
-            at += 1;
-        }
-        while out.last() == Some(&b'\n') {
-            out.pop();
-        }
-        out
-    };
-    normal(local) == normal(part)
+    local == part || transferred_content(local) == transferred_content(part)
 }
 
 /// Keep the copy of a draft that was removed by hand in `drafts/.retired/`,
