@@ -2573,6 +2573,23 @@ fn a_waiting_mail_whose_draft_left_drafts_on_another_machine_is_parked() {
     assert_eq!(again.draft_note(), None);
 }
 
+/// Without the mirror no later listing confirms that the copy is gone, so the
+/// daemon's pass forgets the first one and the mail goes out.
+#[test]
+fn a_mirror_switched_off_after_one_listing_without_the_copy_holds_no_mail() {
+    use crate::send::draft_change::Gate;
+    let mut folder = FakeFolder::default();
+    let (mut mac, _, row) = waiting_with_its_copy_in_drafts(&mut folder);
+    folder.copies.clear();
+    mac.reconcile(&mut folder);
+    let _guard = mac.enter();
+    assert_eq!(gate(&mac.store, row), Gate::Hold);
+
+    mac.account.drafts.mirror = false;
+    block_on(reconcile_account(&mac.account)).unwrap();
+    assert_eq!(gate(&mac.store, row), Gate::Submit);
+}
+
 /// None of these says that another machine took the copy, so the mail still
 /// goes out.
 #[test]

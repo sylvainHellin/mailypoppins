@@ -34,12 +34,13 @@ pub mod reconcile;
 pub mod resolve;
 pub mod send_guard;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
 
 use crate::config::{AccountConfig, AuthMethod};
-use crate::store::draft_sync::DraftSyncRow;
+use crate::store::draft_sync::{self, DraftSyncRow};
 use crate::store::Store;
 use crate::types::{EmailDraft, EmailStatus};
 
@@ -311,11 +312,14 @@ pub fn find_local(account: &str, id: &str) -> Option<LocalDraft> {
 pub async fn reconcile_account(
     account: &AccountConfig,
 ) -> anyhow::Result<reconcile::ReconcileReport> {
+    let store = Store::open(crate::config::store_path(&account.name))?;
     if !mirror_enabled(account) {
+        // No later pass would confirm an absence, and one left behind holds a
+        // queued mail back (`draft_change::before_submission`).
+        draft_sync::keep_absences(&store, &account.name, &HashSet::new())?;
         return Ok(reconcile::ReconcileReport::default());
     }
     let backend = crate::ops::Backend::resolve(account)?;
-    let store = Store::open(crate::config::store_path(&account.name))?;
     let email = crate::config::load_global_config()
         .map(|config| config.email)
         .unwrap_or_default();

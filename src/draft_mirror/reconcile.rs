@@ -541,9 +541,6 @@ pub async fn reconcile<F: DraftsFolder>(
     let mut report = ReconcileReport::default();
     let account = mirror.account.name.clone();
     if !mirror_enabled(mirror.account) {
-        // No later pass would confirm an absence, and one left behind holds a
-        // queued mail back (`draft_change::before_submission`).
-        draft_sync::keep_absences(mirror.store, &account, &HashSet::new())?;
         return Ok(report);
     }
     recover_promoting(&account)?;
