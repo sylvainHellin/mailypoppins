@@ -1387,7 +1387,7 @@ impl InviteId {
                 })?,
         };
         Ok(Some(InviteId {
-            key: format!("invite:{id}"),
+            key: format!("{}{id}", outbox::INVITE_KEY),
             content: Self::content_of(params),
         }))
     }
@@ -1433,13 +1433,10 @@ impl InviteId {
         let Some(row) = row else {
             return Ok(None);
         };
-        let envelope = row.envelope.as_ref();
-        let reached_nobody = row.state == OutboxState::Failed
-            && !row.may_be_delivered()
-            && envelope.is_some_and(|envelope| envelope.delivered.is_empty());
-        if reached_nobody {
+        if row.reached_nobody() {
             return Ok(None);
         }
+        let envelope = row.envelope.as_ref();
         if envelope.and_then(|envelope| envelope.draft_hash.as_deref()) == Some(&self.content) {
             return Ok(Some(row));
         }

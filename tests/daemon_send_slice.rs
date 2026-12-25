@@ -1477,6 +1477,7 @@ async fn a_refused_unknown_parameter_reads_as_lacking_it() {
 async fn an_invitation_that_reached_nobody_goes_out_once_its_address_is_corrected() {
     let slice = Slice::wired(refusing_the_rejected_recipient);
     let mut conn = slice.connect().await;
+    let before = listed_rows(&mut conn).await;
     let mut mistyped = requested_invitation("mp-1");
     mistyped["to"] = json!(fixture::REJECTED);
     let first = run_operation(&mut conn, "send.invite", mistyped).await;
@@ -1485,6 +1486,7 @@ async fn an_invitation_that_reached_nobody_goes_out_once_its_address_is_correcte
         "{first}"
     );
     assert_eq!(invitations(&slice), 0);
+    assert_eq!(listed_rows(&mut conn).await.len(), before.len() + 1);
 
     let corrected = run_operation(&mut conn, "send.invite", requested_invitation("mp-1")).await;
     assert_eq!(
@@ -1492,6 +1494,17 @@ async fn an_invitation_that_reached_nobody_goes_out_once_its_address_is_correcte
         "{corrected}"
     );
     assert_eq!(invitations(&slice), 1);
+    // The refused one is gone from the outbox, where a retry would send the
+    // invitation a second time.
+    assert_eq!(listed_rows(&mut conn).await, before);
+}
+
+/// The ids of the rows `send.outbox_list` answers.
+async fn listed_rows(conn: &mut Connection) -> Vec<i64> {
+    let account = json!({"account": fixture::ACCOUNT});
+    let listed = call(conn, "send.outbox_list", account).await;
+    let rows = listed["rows"].as_array().expect("a list of rows");
+    rows.iter().map(|row| row["id"].as_i64().unwrap()).collect()
 }
 
 // ---------------------------------------------------------------------------

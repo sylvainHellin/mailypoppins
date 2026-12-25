@@ -345,6 +345,16 @@ impl OutboxRow {
                 .is_some_and(|envelope| envelope.retry_stopped.is_some())
     }
 
+    /// Whether the row ended with proof that no recipient has the message.
+    pub fn reached_nobody(&self) -> bool {
+        self.state == OutboxState::Failed
+            && !self.may_be_delivered()
+            && self
+                .envelope
+                .as_ref()
+                .is_some_and(|envelope| envelope.delivered.is_empty())
+    }
+
     /// Whether the row was withdrawn unsent because its draft changed while
     /// it waited ([`Envelope::withdrawn`]).
     pub fn is_withdrawn(&self) -> bool {
@@ -1054,7 +1064,7 @@ pub fn enqueue(
     .context("inserting the outbox row")?;
     let id = tx.last_insert_rowid();
     blobs.acquire(&tx, &hash, raw.len() as u64)?;
-    let unreferenced = drop_withdrawn(&tx, blobs, account, envelope)?;
+    let unreferenced = drop_replaced(&tx, blobs, account, envelope)?;
     tx.commit().context("committing the outbox row")?;
     unreferenced.remove();
     span.mark("committed");
@@ -1063,9 +1073,14 @@ pub fn enqueue(
     Ok(id)
 }
 
-/// Delete the withdrawn rows of the draft `envelope` was built from
-/// ([`withdraw`]), which its new text just replaced in the outbox.
-fn drop_withdrawn(
+/// How the draft key of an invitation opens that its client named by an id.
+pub const INVITE_KEY: &str = "invite:";
+
+/// Delete the rows the message of `envelope` just replaced in the outbox: the
+/// withdrawn ones of its draft ([`withdraw`]), and for an invitation the ones
+/// of the same request that reached nobody, since a retry of one would send
+/// the invitation a second time.
+fn drop_replaced(
     conn: &rusqlite::Connection,
     blobs: &BlobStore,
     account: &str,
@@ -1081,11 +1096,12 @@ fn drop_withdrawn(
             .as_ref()
             .and_then(|envelope| envelope.draft_key.as_deref())
             .is_some_and(|other| one_line(other) == key);
-        if !(row.is_withdrawn() && of_this_draft) {
+        let replaced = row.is_withdrawn() || (key.starts_with(INVITE_KEY) && row.reached_nobody());
+        if !(replaced && of_this_draft) {
             continue;
         }
         conn.execute("DELETE FROM outbox WHERE id = ?1", [row.id])
-            .context("deleting a withdrawn outbox row")?;
+            .context("deleting a replaced outbox row")?;
         unreferenced.absorb(blobs.release(conn, &row.raw_blob)?);
     }
     Ok(unreferenced)
