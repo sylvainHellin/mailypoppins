@@ -394,7 +394,7 @@ pub(crate) async fn open_imap_session_within(
             Some(rejected) => Err(attempt.refused(rejected).into()),
             None => {
                 attempt.unanswered();
-                Err(e)
+                Err(crate::ops::Unreached(e).into())
             }
         },
     }

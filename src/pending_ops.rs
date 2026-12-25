@@ -121,16 +121,19 @@ use crate::store::{BlobStore, Store};
 use crate::types::MessageFlags;
 use mp_protocol::account::RejectedLogin;
 
-/// How many times the drain attempts a queued op before it gives up, rolls the
-/// local state back and parks the row as `failed`.
+/// How many times the drain asks the server to run a queued op before it gives
+/// up, rolls the local state back and parks the row as `failed`.
 ///
-/// The server ops (`imap_client` move / delete / flag, and their Graph twins)
-/// return a plain error without a permanent-vs-transient verdict, so unlike the
-/// outbox's SMTP classification the queue cannot tell a 5xx refusal from a
-/// dropped connection. It therefore retries a bounded number of times under
-/// backoff and then surfaces the failure, which is the honest reading of "we
-/// asked and it did not take". A standing refusal (a delete the server rejects)
-/// surfaces after the budget rather than on the first attempt.
+/// Only a server that was asked spends an attempt: one that could not be
+/// reached ([`crate::ops::Unreached`]) or refused the login (PERSO-296) never
+/// heard of the op, which stays queued however long that lasts. What is left is
+/// a plain error without a permanent-vs-transient verdict (`imap_client` move /
+/// delete / flag, and their Graph twins), so the queue cannot tell a refusal
+/// from a connection lost while the op ran. It therefore retries a bounded
+/// number of times under backoff and then surfaces the failure, which is the
+/// honest reading of "we asked and it did not take". A standing refusal (a
+/// delete the server rejects) surfaces after the budget rather than on the
+/// first attempt.
 pub const MAX_ATTEMPTS: i64 = 5;
 
 /// `queued`, the one non-terminal state.
@@ -1222,7 +1225,9 @@ pub struct DrainResult {
 /// ([`crate::login_gate::LoginRejected`]) is no failure of the op: the row
 /// is counted as still open with no attempt spent and its retry time left
 /// alone, for as long as the login is refused, and records the refusal as
-/// its `last_error` (PERSO-296).
+/// its `last_error` (PERSO-296). A server that cannot be reached
+/// ([`crate::ops::Unreached`]) holds the row the same way, and every later row
+/// of the pass with it, so an offline pass dials once instead of once per row.
 ///
 /// The drain **does not re-apply the local write**: that happened once, in the
 /// transaction that enqueued the row. This is the guard against a duplicate
@@ -1278,6 +1283,8 @@ pub(crate) async fn drain<E: OpExecutor>(
     // every queued one this pass leaves owed as the pass reaches it. Rows run
     // oldest first, so a queued row only ever waits for a smaller id.
     let mut owed = settling_owed(store, account)?;
+    // Why the server could not be reached, once an op of this pass found out.
+    let mut unreached: Option<String> = None;
     for listed in queued {
         // Read again, since the list is a snapshot: a refusal on its message
         // since then, this pass's or a caller's settle, may have parked the
@@ -1304,6 +1311,17 @@ pub(crate) async fn drain<E: OpExecutor>(
             continue;
         }
         if row.updated + backoff_secs(row.attempts) > now {
+            still_owed(&mut owed, &row);
+            result.still_open += 1;
+            continue;
+        }
+        if let Some(reason) = &unreached {
+            if let Err(e) = record_hold(store, row.id, reason) {
+                warn!(
+                    "[pending_ops] could not record why op {} waits: {e:#}",
+                    row.id
+                );
+            }
             still_owed(&mut owed, &row);
             result.still_open += 1;
             continue;
@@ -1351,6 +1369,20 @@ pub(crate) async fn drain<E: OpExecutor>(
                 still_owed(&mut owed, &row);
                 result.still_open += 1;
             }
+            Err(e) if crate::ops::Unreached::is_in(&e) => {
+                // Nobody was asked, so nothing was refused: the row stays owed
+                // with no attempt spent, and so do the rows after it.
+                let reason = format!("{UNREACHED_MARK}{e:#}");
+                if let Err(e) = record_hold(store, row.id, &reason) {
+                    warn!(
+                        "[pending_ops] could not record why op {} waits: {e:#}",
+                        row.id
+                    );
+                }
+                unreached = Some(reason);
+                still_owed(&mut owed, &row);
+                result.still_open += 1;
+            }
             Err(e) => {
                 let err = format!("{e:#}");
                 if row.attempts + 1 >= MAX_ATTEMPTS
@@ -1392,6 +1424,10 @@ pub(crate) async fn drain<E: OpExecutor>(
     }
     Ok(result)
 }
+
+/// How the `last_error` of a row opens that waits for a server the last pass
+/// could not reach.
+const UNREACHED_MARK: &str = "no connection to the server: ";
 
 /// The ops a drain pass finds still owed, by `target_message_id`: each one's
 /// id and the mail it was made for ([`PendingOp::mail`]).
@@ -1914,6 +1950,10 @@ pub async fn run_and_settle<E: OpExecutor>(
 /// [`MAX_ATTEMPTS`] refusals; an op parked `failed` before `row` was committed
 /// is not owed and holds nothing back, because its rollback already ran.
 ///
+/// Nor is an older op the last drain could not reach the server for: it runs
+/// with the first drain that can, which is asked for here, and a caller that
+/// waited for it offline would only run out its patience.
+///
 /// The patience is spent only while the account's turn is free
 /// ([`OlderOps::paused_while`]): each poll interval counts when the turn was
 /// free at its end, so a tick holding the turn for minutes costs none of it.
@@ -1977,6 +2017,23 @@ async fn wait_for_older(store: &Store, row: &PendingOp, older: &OlderOps<'_>) ->
                 refused.id,
                 refused.kind,
                 refused.last_error.as_deref().unwrap_or("no error recorded")
+            );
+        }
+        let offline = |op: &&PendingOp| {
+            op.state == STATE_QUEUED
+                && op
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with(UNREACHED_MARK))
+        };
+        if let Some(waiting) = ahead.iter().find(offline) {
+            (older.nudge)();
+            anyhow::bail!(
+                "an earlier change to this message (op {}, {}) is still queued: {}; nothing \
+                 was changed, try again once it has run",
+                waiting.id,
+                waiting.kind,
+                waiting.last_error.as_deref().unwrap_or_default()
             );
         }
         let now = tokio::time::Instant::now();
@@ -5048,6 +5105,147 @@ mod tests {
             .is_empty());
     }
 
+    /// An older op the last drain could not reach the server for is not waited
+    /// for: offline, the caller hears at once why nothing was changed instead
+    /// of after its whole patience.
+    #[tokio::test]
+    async fn a_settled_op_gives_up_at_once_on_an_older_op_waiting_for_the_server() {
+        let fx = fixture();
+        let id = fx.ingest_plain("inbox", 1, "Receipt");
+        let star = apply_set_flagged(
+            &fx.store,
+            "alice",
+            id,
+            true,
+            star_op("INBOX"),
+            Runner::Drain,
+        )
+        .unwrap()
+        .unwrap();
+        drain(
+            &fx.store,
+            &fx.blobs,
+            "alice",
+            &mut FakeExecutor::scripted(vec![unreached()]),
+            unix_now(),
+        )
+        .await
+        .unwrap();
+        let scope = SettleScope::open(&fx.store);
+        let (_prev, archive) = apply_move(
+            &fx.store,
+            "alice",
+            id,
+            "archive",
+            move_op("<inbox-1@example.com>"),
+            Runner::Caller(&scope),
+        )
+        .unwrap()
+        .unwrap();
+
+        let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let started = std::time::Instant::now();
+        let err = run_and_settle(
+            &fx.store,
+            &fx.blobs,
+            &scope,
+            archive,
+            &mut CountingExecutor::new(&runs),
+            OlderOps::wait(&nobody),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let err = format!("{err:#}");
+        assert!(err.contains(&format!("op {star}, set_flagged")), "{err}");
+        assert!(err.contains("no connection to the server"), "{err}");
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            read::find_by_id(&fx.store, id).unwrap().unwrap().mailbox,
+            "inbox",
+            "the archive was rolled back"
+        );
+    }
+
+    /// The typed error of a backend that opened no session with the server.
+    fn unreached() -> Result<()> {
+        Err(anyhow::Error::from(crate::ops::Unreached(anyhow::anyhow!(
+            "Failed to connect to 127.0.0.1:1: refused"
+        )))
+        .context("moving the message"))
+    }
+
+    /// Offline, a pass asks for a session once and holds every later op with
+    /// the first one's reason; the first pass that reaches the server runs
+    /// them all, with no backoff left over from the hours without it.
+    #[tokio::test]
+    async fn an_offline_pass_dials_once_and_the_first_one_online_runs_every_op() {
+        let fx = fixture();
+        for uid in 1..=3 {
+            let id = fx.ingest_plain("inbox", uid, "Receipt");
+            apply_move(
+                &fx.store,
+                "alice",
+                id,
+                "archive",
+                move_op(&format!("<inbox-{uid}@example.com>")),
+                Runner::Drain,
+            )
+            .unwrap();
+        }
+        let now = unix_now();
+        for pass in 0..20 {
+            let mut offline = FakeExecutor::scripted(vec![unreached()]);
+            let resume = drain(&fx.store, &fx.blobs, "alice", &mut offline, now + pass)
+                .await
+                .unwrap();
+            assert_eq!(offline.seen.len(), 1, "one dial in pass {pass}");
+            assert_eq!(resume.still_open, 3);
+        }
+        for op in queued_ops(&fx.store, "alice").unwrap() {
+            assert_eq!(op.attempts, 0);
+            let reason = op.last_error.unwrap();
+            assert!(reason.contains("Failed to connect"), "{reason}");
+        }
+
+        let mut online = FakeExecutor::always_ok();
+        drain(&fx.store, &fx.blobs, "alice", &mut online, now + 20)
+            .await
+            .unwrap();
+        assert_eq!(online.seen.len(), 3);
+        assert!(queued_ops(&fx.store, "alice").unwrap().is_empty());
+    }
+
+    /// A connection lost once the op was under way may have reached the
+    /// server, so it spends an attempt, and the pass goes on with the next op.
+    #[tokio::test]
+    async fn a_connection_lost_while_the_op_ran_spends_an_attempt() {
+        let fx = fixture();
+        for uid in 1..=2 {
+            let id = fx.ingest_plain("inbox", uid, "Receipt");
+            apply_move(
+                &fx.store,
+                "alice",
+                id,
+                "archive",
+                move_op(&format!("<inbox-{uid}@example.com>")),
+                Runner::Drain,
+            )
+            .unwrap();
+        }
+        let lost = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        let mut backend = FakeExecutor::scripted(vec![Err(lost.into())]);
+        drain(&fx.store, &fx.blobs, "alice", &mut backend, unix_now())
+            .await
+            .unwrap();
+
+        assert_eq!(backend.seen.len(), 2);
+        let queued = queued_ops(&fx.store, "alice").unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].attempts, 1);
+    }
+
     /// An older op no drain runs within the caller's patience makes the
     /// settle give up, after asking for the drain once (PERSO-241).
     #[tokio::test]
@@ -5509,11 +5707,11 @@ mod tests {
         assert!(queued_ops(&fx.store, "alice").unwrap().is_empty());
     }
 
-    /// Repro (state-machine audit): an unreachable server spends the retry
-    /// budget like a refusal, so an archive made offline is undone locally
-    /// and parked `failed` before the connection is back. Drained through the
-    /// live IMAP backend against a port nobody listens on, at the 15-minute
-    /// default sync interval.
+    /// A server that cannot be reached spends none of the retry budget: an
+    /// archive made offline is neither undone locally nor parked `failed`
+    /// before the connection is back. Drained through the live IMAP backend
+    /// against a port nobody listens on, at the 15-minute default sync
+    /// interval.
     #[tokio::test]
     async fn an_archive_made_offline_is_still_owed_after_an_hour_without_a_server() {
         let fx = fixture();

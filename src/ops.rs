@@ -124,6 +124,44 @@ impl MailboxMissingOnServer {
     }
 }
 
+/// No session with the server could be opened, so the op was never asked of
+/// it: the name lookup, the connect, the TLS handshake or the login ended
+/// without an answer about the op.
+///
+/// The queue's drain keeps such an op queued with no attempt spent, for as long
+/// as the server stays out of reach. A connection lost once the op was under
+/// way is an ordinary error, since the server may have seen part of it. The
+/// Graph client's requests carry their connect failure as the `reqwest` error
+/// it is, which [`Unreached::is_in`] reads as well.
+///
+/// It reads as the failure it holds, words and causes alike.
+#[derive(Debug)]
+pub struct Unreached(pub anyhow::Error);
+
+impl fmt::Display for Unreached {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl StdError for Unreached {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.0.source()
+    }
+}
+
+impl Unreached {
+    /// True when `err` is, or wraps, a failure to reach either backend.
+    pub fn is_in(err: &anyhow::Error) -> bool {
+        err.chain().any(|cause| {
+            cause.is::<Unreached>()
+                || cause
+                    .downcast_ref::<reqwest::Error>()
+                    .is_some_and(reqwest::Error::is_connect)
+        })
+    }
+}
+
 /// The one server copy a per-message op acts on (PERSO-238).
 ///
 /// A folder can hold two copies of a message under one `Message-ID` (a move

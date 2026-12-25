@@ -397,10 +397,11 @@ where
             // The request may have reached Entra, and its answer may have
             // been a refusal on its way.
             dial.unanswered();
-            Err(anyhow::anyhow!(
+            Err(crate::ops::Unreached(anyhow!(
                 "login.microsoftonline.com did not answer the token refresh of {account} within \
                  {deadline:?}"
             ))
+            .into())
         });
     match fetched {
         Ok(token) => {
@@ -415,6 +416,10 @@ where
                     refusal.to_string(),
                 );
                 Err(dial.refused(&rejected).into())
+            }
+            // The refresh got no answer, so the op it was for was never asked.
+            None if e.chain().any(|c| c.is::<reqwest::Error>()) => {
+                Err(crate::ops::Unreached(e).into())
             }
             None => Err(e),
         },
@@ -4241,6 +4246,10 @@ mod tests {
         let err = refreshed.unwrap_err();
         assert!(crate::login_gate::login_rejected(&err).is_none(), "{err:#}");
         assert!(
+            crate::ops::Unreached::is_in(&err),
+            "no op was asked: {err:#}"
+        );
+        assert!(
             format!("{err:#}").contains("token refresh") && format!("{err:#}").contains(account),
             "{err:#}"
         );
@@ -7618,6 +7627,39 @@ mod tests {
         // complete; `walk_delta` answers `NoResumePoint` and the token goes.
         let orphan = delta_page(serde_json::json!({ "value": [] }));
         assert!(orphan.next_link.is_none() && orphan.delta_link.is_none());
+    }
+
+    /// What tells the queue's drain that Graph was never asked: a refused
+    /// connection and a name nobody resolves, under whatever context the call
+    /// adds. A connection lost after the request went out is not one of them.
+    #[tokio::test]
+    async fn only_a_connection_never_made_is_a_server_out_of_reach() {
+        async fn get(url: String) -> anyhow::Error {
+            let answer = http_client().unwrap().get(url).send().await;
+            answer.context("Failed to look the message up").unwrap_err()
+        }
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        for url in [
+            format!("http://{closed}/me"),
+            "http://graph.invalid/me".to_string(),
+        ] {
+            let err = get(url).await;
+            assert!(crate::ops::Unreached::is_in(&err), "{err:#}");
+        }
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hangs_up = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            use std::io::Read;
+            for stream in listener.incoming() {
+                let _ = stream.unwrap().read(&mut [0; 1024]);
+            }
+        });
+        let err = get(format!("http://{hangs_up}/me")).await;
+        assert!(!crate::ops::Unreached::is_in(&err), "{err:#}");
     }
 
     /// A local HTTP endpoint answering its `n`th request, for the path and

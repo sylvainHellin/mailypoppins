@@ -147,6 +147,7 @@ pub fn went_silent(error: &anyhow::Error) -> Option<WentSilent> {
                     .and_then(of_imap)
             })
             .cloned()
+            .or_else(|| went_silent(&cause.downcast_ref::<crate::ops::Unreached>()?.0))
     })
 }
 
