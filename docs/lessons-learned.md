@@ -4643,3 +4643,8 @@ The `list.patch` block test reads the uids before the block for that reason, and
 ## A draft row has no `MessageRef` (2026-12-22)
 
 - `EmailEntry::msg` is `None` for every draft, so code that names a row by it compiles, works in every other mailbox and silently does nothing in Drafts: the selection, the preview body and the cursor anchor each had this bug. Name a row by `EmailEntry::key()` (`EntryKey`), and test the Drafts list with `draft_entry` in `clients/tui/src/app/keys.rs`.
+
+## A client call that times out may still run in the daemon (2026-12-25)
+
+- The client that stopped waiting cannot tell a lost request from a slow one, so a second press runs the action twice. An action that must happen once (`event.create`, `send.invite`) carries a request id the client makes before its first attempt and keeps for every repeat.
+- A record that holds something back until a later pass confirms it (a draft's noted absence) must be cleared wherever that later pass can be switched off; the test goes through the function the daemon calls (`reconcile_account`), since a check further inside is never reached.

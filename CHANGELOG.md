@@ -59,6 +59,13 @@ All notable changes to this project are documented in this file.
 - While the pool stays busy, `message.fetch` and the server copy of a search hit (its `.eml` export and forward) fail with an error naming the account instead of using a folder guessed from the configured mailboxes, and a move, flag or post-send flag reads its server folder on the store it writes to, at one more prepare per mutation (63).
 
 ### Fixed
+- Editing a draft whose mail still waits in the outbox, or runs its undo countdown, stops that mail: the draft stays in Drafts without its approval, and the CLI, TUI and desktop app say so. The retry sent the old text and then filed the edited draft as sent, which lost the edit. A mail that may already have reached a recipient keeps the earlier rules, so nobody gets it twice.
+- A mail waiting in the outbox is no longer sent when its draft was sent or deleted on another machine: it is parked with a notice, and Retry or Discard decides. It needs the drafts mirror.
+- A draft that cannot be read when Send is pressed is not sent; a batch sends the others.
+- Changes made offline (move, delete, flag) stay queued until the server can be reached, instead of being given up after a number of attempts.
+- A mail whose delete the server refused comes back into the list.
+- Creating an event again after a timeout no longer makes a second one, and sending an invitation again no longer mails it twice; a repeat with other content updates the event or is refused with the reason, and one that drops the repetition or the online meeting is refused.
+- Desktop: the sidebar says why an account's last sync failed.
 - TUI: the cursor of the Drafts list stays on its draft when another draft is sent or the list is read again, also across an account switch and on a draft file that does not parse; it kept its row number, so a sent draft above it moved it onto the next one. A draft written, sent or deleted elsewhere in an account that is not on screen no longer leaves that account's Drafts list out of date when you switch back.
 - A Graph recipient whose display name is one quoted string with escaped quotes is sent unescaped (`Omar "O." Haddadin`, no backslashes); a name with interior quotes that do not enclose it keeps them (PERSO-425).
 - Two threads of the daemon saving the same draft at once no longer make one save fail: each write of a draft file uses its own temporary file.
