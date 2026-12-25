@@ -1010,6 +1010,14 @@ Rejected: sending the stored version and keeping the edited draft beside it (the
 Source: Sylvain's answer on the findings page, 2026-12-25.
 Status: accepted
 
+## 2026-12-25 - A waiting message whose draft left Drafts on another machine is parked for the user
+
+Why: two machines can hold the same approved draft, and one that sent it removes the server copy; the other's outbox retry then mailed it a second time (review of the state machine audit, 2026-12-25).
+How: two reconciles in a row that miss the copy park the row with a notice, the first one already holds it back, and only the user's Retry sends it. The absence counts as it does for a draft without a waiting message, plus one rule: a UID the folder lists without its header is there.
+Rejected: withdrawing the row (a draft deleted elsewhere may still be meant to go out, and the user can tell); searching the Sent folder for the message (the other machine sends under a `Message-ID` of its own).
+Source: the review's finding and the brief for its fix, 2026-12-25.
+Status: accepted
+
 ## 2026-12-25 - An invitation is mailed once per request id, and the outbox row carries the id
 
 Why: an answer that came late made the user send the invitation twice (state machine audit, 2026-12-25); the outbox row already survives a restart, so the id needs no store of its own.

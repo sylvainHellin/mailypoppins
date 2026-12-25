@@ -276,7 +276,13 @@ impl OutboxRow {
     /// recipient reads as possibly delivered though nothing was sent: an
     /// imprecision accepted, on the side of warning.
     pub fn may_be_delivered(&self) -> bool {
-        if self.state != OutboxState::Failed || self.submission_started_at.is_none() {
+        if self.state != OutboxState::Failed {
+            return false;
+        }
+        if self.left_drafts() {
+            return true;
+        }
+        if self.submission_started_at.is_none() {
             return false;
         }
         match &self.envelope {
@@ -365,6 +371,16 @@ impl OutboxRow {
                 .is_some_and(|envelope| envelope.withdrawn.is_some())
     }
 
+    /// Whether the row was parked because its draft left the server's Drafts
+    /// folder on another machine ([`Envelope::left_drafts`]).
+    fn left_drafts(&self) -> bool {
+        self.state == OutboxState::Failed
+            && self
+                .envelope
+                .as_ref()
+                .is_some_and(|envelope| envelope.left_drafts.is_some())
+    }
+
     /// Whether the message went out while a newer text of its draft stayed in
     /// Drafts ([`Envelope::draft_kept`]).
     pub fn kept_its_draft(&self) -> bool {
@@ -387,13 +403,15 @@ impl OutboxRow {
             && (short || !self.kept_its_draft())
     }
 
-    /// What an edit of the draft did to the row, for the clients:
-    /// [`WITHDRAWN`] or [`DRAFT_KEPT`]. `None` once the user discarded it.
+    /// What became of the draft while the row waited, for the clients:
+    /// [`WITHDRAWN`], [`LEFT_DRAFTS`] or [`DRAFT_KEPT`]. `None` once the user discarded it.
     pub fn draft_note(&self) -> Option<&'static str> {
         if self.is_discarded() {
             None
         } else if self.is_withdrawn() {
             Some(WITHDRAWN)
+        } else if self.left_drafts() {
+            Some(LEFT_DRAFTS)
         } else {
             self.kept_its_draft().then_some(DRAFT_KEPT)
         }
@@ -534,6 +552,10 @@ pub struct Envelope {
     /// When the row was withdrawn unsent because its draft changed while it
     /// waited ([`withdraw`]), as a unix time.
     pub withdrawn: Option<i64>,
+    /// When the row was parked because its draft left the server's Drafts
+    /// folder on another machine ([`park_left_drafts`]), as a unix time;
+    /// cleared by [`retry`].
+    pub left_drafts: Option<i64>,
     /// When the message went out although its draft had been edited since it
     /// was built, as a unix time: the edited file stayed in Drafts
     /// ([`note_draft_kept`]), and the row is listed until the user discards it.
@@ -629,6 +651,9 @@ impl Envelope {
         if let Some(at) = self.withdrawn {
             out.push_str(&format!("\nwithdrawn:{at}"));
         }
+        if let Some(at) = self.left_drafts {
+            out.push_str(&format!("\nleft-drafts:{at}"));
+        }
         if let Some(at) = self.draft_kept {
             out.push_str(&format!("\ndraft-kept:{at}"));
         }
@@ -672,6 +697,7 @@ impl Envelope {
                 "discard-refused" => env.first_refused = addr.parse().ok(),
                 "draft-hash" => env.draft_hash = Some(addr.to_string()),
                 "withdrawn" => env.withdrawn = addr.parse().ok(),
+                "left-drafts" => env.left_drafts = addr.parse().ok(),
                 "draft-kept" => env.draft_kept = addr.parse().ok(),
                 "unclear" => env.unclear = true,
                 _ => {}
@@ -2629,6 +2655,11 @@ pub const WITHDRAWN: &str = "not sent, because its draft was edited while it wai
      outbox; the draft is in Drafts without its approval, and approving and sending it again \
      sends the new text";
 
+/// What the user reads about a row parked by [`park_left_drafts`].
+pub const LEFT_DRAFTS: &str = "not sent from this machine, because its draft was sent or deleted \
+     on another machine while it waited in the outbox; check the Sent folder, then retry the row \
+     to send it anyway or discard it";
+
 /// What the user reads about a row whose edited draft stayed in Drafts
 /// ([`note_draft_kept`]).
 pub const DRAFT_KEPT: &str = "the version from before the last edit of its draft was sent; the \
@@ -2644,30 +2675,52 @@ pub fn withdraw(store: &Store, row: &OutboxRow, now: i64) -> Result<bool> {
         return Ok(false);
     };
     envelope.withdrawn = Some(now);
+    park_unsent(store, row, envelope, WITHDRAWN, now)
+}
+
+/// Park `row`, whose draft left the server's Drafts folder on another machine
+/// while it waited here: that machine may have sent it, so only a [`retry`]
+/// the user is warned about sends it ([`OutboxRow::may_be_delivered`]).
+/// Refused, `false`, when a submission took the row since it was read. Called
+/// with the row's send slot held.
+pub fn park_left_drafts(store: &Store, row: &OutboxRow, now: i64) -> Result<bool> {
+    let Some(mut envelope) = row.envelope.clone() else {
+        return Ok(false);
+    };
+    envelope.left_drafts = Some(now);
+    park_unsent(store, row, envelope, LEFT_DRAFTS, now)
+}
+
+/// Move `row`, which waits and which no submission touched, to `failed` with
+/// no marker, `envelope` and `reason`.
+fn park_unsent(
+    store: &Store,
+    row: &OutboxRow,
+    mut envelope: Envelope,
+    reason: &str,
+    now: i64,
+) -> Result<bool> {
     envelope.unsent = Vec::new();
     envelope.unsent_at = None;
     let graph_draft = envelope.graph_draft.take();
     let tx = store
         .conn()
         .unchecked_transaction()
-        .context("opening the outbox withdrawal transaction")?;
+        .context("opening the transaction that parks an unsent row")?;
     let changed = tx
         .execute(
             "UPDATE outbox SET state = 'failed', last_error = ?2, envelope = ?3, updated = ?4
              WHERE id = ?1 AND state = 'pending_send' AND submission_started_at IS NULL",
-            rusqlite::params![row.id, WITHDRAWN, envelope.encode(), now],
+            rusqlite::params![row.id, reason, envelope.encode(), now],
         )
-        .context("withdrawing a send whose draft changed")?
+        .context("parking an unsent row")?
         == 1;
     if changed && graph_draft.is_some() {
         owe_graph_cleanup(&tx, row, graph_draft)?;
     }
-    tx.commit().context("committing the outbox withdrawal")?;
+    tx.commit().context("committing a parked unsent row")?;
     if changed {
-        warn!(
-            "[outbox] row {} ({}) was withdrawn unsent: its draft was edited while it waited",
-            row.id, row.message_id
-        );
+        warn!("[outbox] row {} ({}): {reason}", row.id, row.message_id);
     }
     Ok(changed)
 }
@@ -2735,6 +2788,7 @@ pub fn retry(store: &Store, id: i64) -> Result<()> {
             unsent: Vec::new(),
             unsent_at: None,
             retry_stopped: None,
+            left_drafts: None,
             unclear: envelope.unclear || row.may_be_delivered(),
             ..envelope.clone()
         }

@@ -101,11 +101,13 @@ retry_until?: number,
  */
 retry_stopped?: boolean,
 /**
- * What an edit of its draft did to this row, as a clause every client
- * shows after the row it names: the message was withdrawn unsent
- * (`withdrawn`), or it went out as it was before the edit, to some of
- * its recipients at least, and the edited draft stayed in Drafts. Absent
- * for every other row, and from an older daemon.
+ * What became of this row's draft, as a clause every client shows after
+ * the row it names: it was edited and the message withdrawn unsent
+ * (`withdrawn`); it was edited and the message went out as it was before,
+ * to some of its recipients at least; or it left the server's Drafts
+ * folder on another machine, which may have sent it, so this row waits
+ * for `send.outbox_retry` or `send.outbox_discard`. Absent for every
+ * other row, and from an older daemon.
  */
 draft_note?: string,
 /**

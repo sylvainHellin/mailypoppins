@@ -2,6 +2,7 @@
 //! trait, so the push, the delete and the reconcile run offline against a fake
 //! and against IMAP in the daemon (#0143).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 
@@ -407,17 +408,22 @@ impl DraftsFolder for ImapDraftsFolder {
                         ),
                     )
                 })?;
-            let mut heads: Vec<ServerHead> = fetched
+            let mut headers: HashMap<u32, Vec<u8>> = fetched
                 .iter()
-                .filter_map(|msg| {
-                    Some(ServerHead {
-                        uid: msg.uid?,
-                        header: msg.header()?.to_vec(),
-                    })
+                .filter_map(|msg| Some((msg.uid?, msg.header()?)))
+                .map(|(uid, header)| match header {
+                    // A draft with none of the fields has a header all the same.
+                    [] => (uid, b"\r\n".to_vec()),
+                    header => (uid, header.to_vec()),
                 })
                 .collect();
-            heads.sort_by_key(|head| head.uid);
-            Ok(heads)
+            Ok(uids
+                .into_iter()
+                .map(|uid| ServerHead {
+                    uid,
+                    header: headers.remove(&uid).unwrap_or_default(),
+                })
+                .collect())
         }
         .await;
         self.settle(result)
@@ -910,6 +916,35 @@ mod tests {
         assert!(server.contents("Drafts").is_empty(), "the copy is gone");
     }
 
+    /// A copy the search names and the header fetch leaves out is listed
+    /// without a header, so the reconcile does not take it for one that left
+    /// the folder; a copy that has none of the headers is not such a gap.
+    #[tokio::test]
+    async fn a_copy_whose_header_the_server_left_out_is_listed_without_one() {
+        use crate::imap_client::silence_tests::{config, server};
+        let linked = b"Message-ID: <draft@example.com>\r\nSubject: a draft\r\n\r\nbody\r\n";
+        let bare = b"Subject: written elsewhere\r\n\r\nbody\r\n";
+        let server = server();
+        server.set_mail(
+            "Drafts",
+            5,
+            vec![
+                (1, linked.to_vec()),
+                (2, bare.to_vec()),
+                (3, linked.to_vec()),
+            ],
+        );
+        server.skip_headers_of(3);
+        let mut folder = ImapDraftsFolder::new(config(&server));
+        folder.select("Drafts").await.expect("selected");
+        let heads = folder.heads().await.expect("listed");
+        let listed: Vec<(u32, bool)> = heads
+            .iter()
+            .map(|head| (head.uid, head.header.is_empty()))
+            .collect();
+        assert_eq!(listed, vec![(1, false), (2, false), (3, true)]);
+    }
+
     /// The listing asks for the linking headers by name, so the draft source
     /// a copy carries never rides along.
     #[test]
@@ -956,6 +991,9 @@ pub mod fake {
         /// UIDs a listing does not show, as a server that answered a
         /// `SEARCH` without them for one round would.
         pub hidden: Vec<u32>,
+        /// UIDs whose header a listing does not hold, as a `FETCH` that
+        /// answered fewer messages than the `SEARCH` before it.
+        pub unread: Vec<u32>,
         /// A file and the text appended to it at the next `fetch`: a save in
         /// the editor while the mirror waits on the network.
         pub touch_on_fetch: Option<(std::path::PathBuf, String)>,
@@ -983,6 +1021,7 @@ pub mod fake {
                 fail_append: false,
                 fail_select: false,
                 hidden: Vec::new(),
+                unread: Vec::new(),
                 touch_on_fetch: None,
                 claimed_elsewhere: false,
                 fail_claim: false,
@@ -1109,6 +1148,12 @@ pub mod fake {
                 .listed()
                 .iter()
                 .map(|c| {
+                    if self.unread.contains(&c.uid) {
+                        return ServerHead {
+                            uid: c.uid,
+                            header: Vec::new(),
+                        };
+                    }
                     let end = c
                         .raw
                         .windows(4)

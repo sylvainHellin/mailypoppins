@@ -317,6 +317,8 @@ struct Shared {
     /// The messages, by UID, a FETCH leaves out, and the tagged answer it
     /// ends with when it named one of them.
     fetch_refusals: Mutex<HashMap<u32, String>>,
+    /// The messages, by UID, a FETCH of header fields leaves out unsaid.
+    skipped_headers: Mutex<std::collections::HashSet<u32>>,
     /// The tagged answer, with no data, to a FETCH of bodies naming more
     /// than one message, when set.
     chunk_refusal: Mutex<Option<String>>,
@@ -485,6 +487,7 @@ impl RejectingImapServer {
             select_refusals: Mutex::new(HashMap::new()),
             unlisted: Mutex::new(std::collections::HashSet::new()),
             fetch_refusals: Mutex::new(HashMap::new()),
+            skipped_headers: Mutex::new(std::collections::HashSet::new()),
             chunk_refusal: Mutex::new(None),
             hangups: Mutex::new(std::collections::HashSet::new()),
             searches: Mutex::new(Vec::new()),
@@ -914,6 +917,13 @@ impl RejectingImapServer {
             Some(answer) => refusals.insert(uid, answer.to_string()),
             None => refusals.remove(&uid),
         };
+    }
+
+    /// Leave the message `uid` out of every later FETCH of header fields and
+    /// end that FETCH with `OK` all the same; `SEARCH` still names it.
+    pub fn skip_headers_of(&self, uid: u32) {
+        let mut skipped = self.shared.skipped_headers.lock().expect("the skipped");
+        skipped.insert(uid);
     }
 
     /// Answer every later FETCH of bodies that names more than one message
@@ -1832,6 +1842,10 @@ fn on_selected(shared: &Shared, cmd: &Command<'_>, name: &str, read_only: bool) 
                 let header_only = line.to_ascii_uppercase().contains("HEADER.FIELDS");
                 // A folder of Message-IDs has no flags or bodies to fetch.
                 if !named(&set, index + 1, message) || (message.raw.is_none() && !header_only) {
+                    continue;
+                }
+                let skipped = shared.skipped_headers.lock().expect("the skipped");
+                if header_only && skipped.contains(&message.uid) {
                     continue;
                 }
                 // The message is there and its flags and headers read; it is

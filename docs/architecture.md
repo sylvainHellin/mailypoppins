@@ -481,6 +481,8 @@ Before a resume or `mp outbox retry` submits a row, it pulls the account's serve
 A draft that differs loses its approval and its row is withdrawn: `failed` with no submission marker and a `withdrawn:` envelope line, never sent, refused by a retry, and listed until the draft is sent again or the row is discarded.
 A draft that cannot be read, or a server that cannot say whether its copy changed, holds the row for a later drain.
 Only a row no recipient has or may have is withdrawn; a row with an unclear outcome, one the server took for some recipients, one written before the hash existed, and one whose draft file is gone keep the rules above.
+A draft whose copy left the server's Drafts folder while its message waits was sent or deleted on another machine, so the message is not sent on its own: the first reconcile that misses the copy holds the row, and a second one in a row parks it as `failed` (`left-drafts:`, `outbox::park_left_drafts`) and retires the draft, until the user retries the row, warned that it may have been delivered, or discards it.
+A copy mp replaced itself, a folder under a new UIDVALIDITY, a listing that failed and one that names a copy without its header do not count as a missing copy.
 A draft edited while its message was on its way stays in Drafts unapproved under a new `id:` when the message is recorded as sent, with the sent version's tombstone in `.retired/`, and a row a resume finished lists it (`draft-kept:`).
 Clients show `OutboxRow::draft_note`, a sentence the daemon words, for both cases, and tell them apart by `OutboxRow::withdrawn`: a `failed` row whose earlier text reached some recipients carries a note too.
 

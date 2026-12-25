@@ -60,7 +60,7 @@ use super::folder::{bare_message_id, header_value, DraftsFolder, ServerHead};
 use super::push::Mirror;
 use super::{carrier, drafts_mailbox, file_hash, local_drafts, mirror_enabled, LocalDraft};
 use crate::send::draft_change::transferred_content;
-use crate::store::draft_sync::{self, DraftSyncRow};
+use crate::store::draft_sync::{self, DraftSyncRow, COPY_ABSENT};
 use crate::types::EmailStatus;
 
 /// What one reconcile did, for the log and the tests.
@@ -167,10 +167,6 @@ pub(crate) fn is_copy_gone(path: &Path) -> bool {
     path.file_stem()
         .is_some_and(|stem| copy_gone_original(&stem.to_string_lossy()).is_some())
 }
-
-/// The absence of a draft's server copy, as [`draft_sync::note_absent`]
-/// records it.
-const COPY_ABSENT: &str = "copy";
 
 /// The absence of a row's file from `drafts/`.
 const FILE_ABSENT: &str = "file";
@@ -543,14 +539,27 @@ pub async fn reconcile<F: DraftsFolder>(
     folder: &mut F,
 ) -> Result<ReconcileReport> {
     let mut report = ReconcileReport::default();
+    let account = mirror.account.name.clone();
     if !mirror_enabled(mirror.account) {
+        // No later pass would confirm an absence, and one left behind holds a
+        // queued mail back (`draft_change::before_submission`).
+        draft_sync::keep_absences(mirror.store, &account, &HashSet::new())?;
         return Ok(report);
     }
-    let account = mirror.account.name.clone();
     recover_promoting(&account)?;
     let mailbox = drafts_mailbox(mirror.store, mirror.account);
     let info = folder.select(&mailbox).await?;
-    let copies: Vec<Copy> = folder.heads().await?.iter().map(Copy::of).collect();
+    // A copy the folder names without its header is there, and which draft it
+    // belongs to is unknown.
+    let (unread, heads): (Vec<ServerHead>, Vec<ServerHead>) = folder
+        .heads()
+        .await?
+        .into_iter()
+        .partition(|head| head.header.is_empty());
+    let copies: Vec<Copy> = heads.iter().map(Copy::of).collect();
+    // Whether an unread copy may be the one `uid` names or its replacement,
+    // which always has a higher UID: this listing does not say it is absent.
+    let maybe_unread = |uid: u32| unread.iter().any(|head| head.uid >= uid);
     let at = Place {
         uidvalidity: info.uidvalidity,
         mailbox: &mailbox,
@@ -603,6 +612,11 @@ pub async fn reconcile<F: DraftsFolder>(
             .filter(|row| row.mailbox == mailbox && row.uidvalidity == info.uidvalidity);
         let flight = flight(mirror, local);
         if flight == Flight::Submitting {
+            continue;
+        }
+
+        if row.is_some_and(|row| maybe_unread(row.uid)) {
+            absent.insert(local.id.clone());
             continue;
         }
 
@@ -659,8 +673,8 @@ pub async fn reconcile<F: DraftsFolder>(
                     )
                     .await?;
                 }
-                // The draft of a queued mail is retired by its submission.
-                None if flight == Flight::Waiting => {}
+                // Sent or deleted on another machine: this machine's own claim
+                // and pushes leave no row naming a copy that is gone.
                 None => {
                     absent.insert(local.id.clone());
                     if draft_sync::note_absent(
@@ -670,6 +684,9 @@ pub async fn reconcile<F: DraftsFolder>(
                         COPY_ABSENT,
                         info.uidvalidity,
                     )? {
+                        if flight == Flight::Waiting && !park_waiting(mirror, local)? {
+                            continue;
+                        }
                         retire_copy_gone(&local.path)?;
                         draft_sync::delete(mirror.store, &account, &local.id)?;
                         info!("[drafts] {account}/{}: its copy is gone; retired", local.id);
@@ -790,6 +807,10 @@ pub async fn reconcile<F: DraftsFolder>(
             .iter()
             .any(|t| t.id.as_deref() == Some(row.draft_id.as_str()));
         if !tombstoned && row.mailbox == mailbox && row.uidvalidity == info.uidvalidity {
+            if maybe_unread(row.uid) {
+                absent.insert(row.draft_id.clone());
+                continue;
+            }
             if let Some(copy) = copies.iter().find(|c| c.uid == row.uid) {
                 claimed.insert(copy.uid);
                 absent.insert(row.draft_id.clone());
@@ -999,19 +1020,43 @@ enum Flight {
     Submitting,
 }
 
+/// The outbox row that holds the draft, if one does.
+fn row_in_flight(mirror: &Mirror<'_>, local: &LocalDraft) -> Result<Option<i64>> {
+    let keys = [
+        format!("id:{}", local.id),
+        format!("path:{}", local.path.display()),
+    ];
+    let row =
+        crate::outbox::active_submission_for_draft(mirror.store, &mirror.account.name, &keys)?;
+    Ok(row.map(|(id, _)| id))
+}
+
+/// Park the mail of `local` that waits in the outbox, whose copy left Drafts
+/// on another machine ([`crate::outbox::park_left_drafts`]). `false` when a
+/// submission has the row meanwhile, whose verdict decides about the draft.
+fn park_waiting(mirror: &Mirror<'_>, local: &LocalDraft) -> Result<bool> {
+    let store = mirror.store;
+    let Some(id) = row_in_flight(mirror, local)? else {
+        return Ok(false);
+    };
+    let Some(_live) = crate::outbox::LiveSubmission::claim(store, id) else {
+        return Ok(false);
+    };
+    match crate::outbox::load(store, id)? {
+        Some(row) if row.withdrawable_hash().is_some() => {
+            crate::outbox::park_left_drafts(store, &row, mirror.now)
+        }
+        _ => Ok(false),
+    }
+}
+
 fn flight(mirror: &Mirror<'_>, local: &LocalDraft) -> Flight {
     let approved = local.draft.frontmatter.status == EmailStatus::Approved;
     if super::holds::is_held(&mirror.account.name, &local.id, approved) {
         return Flight::Submitting;
     }
-    let keys = [
-        format!("id:{}", local.id),
-        format!("path:{}", local.path.display()),
-    ];
     let store = mirror.store;
-    let Ok(Some((id, _))) =
-        crate::outbox::active_submission_for_draft(store, &mirror.account.name, &keys)
-    else {
+    let Ok(Some(id)) = row_in_flight(mirror, local) else {
         return Flight::None;
     };
     let waits = !crate::outbox::LiveSubmission::is_held(store, id)

@@ -2487,7 +2487,7 @@ fn an_edit_from_the_other_machine_withdraws_a_mail_that_waits_in_the_outbox() {
 }
 
 /// The mirror writing the same draft anew, approved on the other machine, is
-/// no edit, and a copy gone from the server retires no draft whose mail waits.
+/// no edit.
 #[test]
 fn a_mirror_pass_without_an_edit_leaves_a_waiting_mail_to_be_sent() {
     let mut folder = FakeFolder::default();
@@ -2516,12 +2516,116 @@ fn a_mirror_pass_without_an_edit_leaves_a_waiting_mail_to_be_sent() {
             crate::send::draft_change::Gate::Submit
         );
     }
-
-    folder.remove(folder.live()[0].uid);
-    for _ in 0..3 {
-        assert_eq!(mac.reconcile(&mut folder).retired, 0);
-    }
     assert!(path.exists());
+}
+
+/// A draft whose mail waits in the outbox of one machine while its copy is in
+/// Drafts, where the other machine can send it.
+fn waiting_with_its_copy_in_drafts(folder: &mut FakeFolder) -> (Machine, PathBuf, i64) {
+    let mac = Machine::new();
+    let path = {
+        let _guard = mac.enter();
+        Fixture::write_in_current("angebot", "d1", "", "1000 EUR")
+    };
+    approve(&path);
+    let row = {
+        let _guard = mac.enter();
+        queued_from(&mac.store, &path)
+    };
+    mac.drain(folder);
+    assert_eq!(folder.live().len(), 1);
+    (mac, path, row)
+}
+
+/// The other machine sent the draft whose mail waits here: this machine's
+/// drains hold the mail from the first listing without the copy on and park it
+/// at the second, so nobody gets it twice, and only a retry sends it.
+#[test]
+fn a_waiting_mail_whose_draft_left_drafts_on_another_machine_is_parked() {
+    use crate::send::draft_change::Gate;
+    let mut folder = FakeFolder::default();
+    let (mac, path, row) = waiting_with_its_copy_in_drafts(&mut folder);
+    folder.remove(folder.live()[0].uid);
+
+    mac.reconcile(&mut folder);
+    {
+        let _guard = mac.enter();
+        assert_eq!(gate(&mac.store, row), Gate::Hold);
+        assert!(path.exists());
+    }
+
+    assert_eq!(mac.reconcile(&mut folder).retired, 1);
+    let _guard = mac.enter();
+    let parked = crate::outbox::load(&mac.store, row).unwrap().unwrap();
+    assert_eq!(parked.state, crate::outbox::OutboxState::Failed);
+    assert_eq!(parked.draft_note(), Some(crate::outbox::LEFT_DRAFTS));
+    assert!(parked.may_be_delivered(), "a retry warns first");
+    assert!(!path.exists());
+
+    crate::outbox::retry(&mac.store, row).unwrap();
+    drop(_guard);
+    for _ in 0..2 {
+        mac.reconcile(&mut folder);
+    }
+    let _guard = mac.enter();
+    assert_eq!(gate(&mac.store, row), Gate::Submit);
+    let again = crate::outbox::load(&mac.store, row).unwrap().unwrap();
+    assert_eq!(again.draft_note(), None);
+}
+
+/// None of these says that another machine took the copy, so the mail still
+/// goes out.
+#[test]
+fn a_waiting_mail_is_not_parked_for_a_copy_that_did_not_leave_drafts() {
+    type Change = fn(&Machine, &mut FakeFolder, &std::path::Path);
+    let cases: [(&str, Change); 5] = [
+        (
+            "a push of its own replaces the copy",
+            |mac, folder, path| {
+                let text = std::fs::read_to_string(path).unwrap();
+                std::fs::write(path, text.replace("status: approved", "status:  approved"))
+                    .unwrap();
+                let before = folder.live()[0].uid;
+                mac.drain(folder);
+                assert_ne!(folder.live()[0].uid, before);
+            },
+        ),
+        ("a new UIDVALIDITY renumbers the folder", |_, folder, _| {
+            folder.uidvalidity += 1;
+            folder.copies.clear();
+        }),
+        ("a listing misses the copy once", |mac, folder, _| {
+            folder.hidden = vec![folder.live()[0].uid];
+            mac.reconcile(folder);
+            folder.hidden.clear();
+        }),
+        (
+            "listings name the copy without its header",
+            |_, folder, _| {
+                folder.unread = vec![folder.live()[0].uid];
+            },
+        ),
+        ("the listings fail", |mac, folder, _| {
+            folder.fail_select = true;
+            let _guard = mac.enter();
+            for _ in 0..2 {
+                block_on(reconcile(&mac.mirror(), folder)).unwrap_err();
+            }
+            folder.fail_select = false;
+        }),
+    ];
+    for (what, change) in cases {
+        let mut folder = FakeFolder::default();
+        let (mac, path, row) = waiting_with_its_copy_in_drafts(&mut folder);
+        change(&mac, &mut folder, &path);
+        for _ in 0..2 {
+            assert_eq!(mac.reconcile(&mut folder).retired, 0, "{what}");
+        }
+        let _guard = mac.enter();
+        let submitted = gate(&mac.store, row);
+        assert_eq!(submitted, crate::send::draft_change::Gate::Submit, "{what}");
+        assert!(path.exists(), "{what}");
+    }
 }
 
 /// Whether the mail queued from a draft with the attachment `entry_of` makes in

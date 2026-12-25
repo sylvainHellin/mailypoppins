@@ -187,6 +187,9 @@ pub fn delete(store: &Store, account: &str, draft_id: &str) -> Result<()> {
 /// one short listing or an editor's save-by-rename retires nothing.
 pub const ABSENCE_TABLE: &str = "draft_absence";
 
+/// The absence of a draft's server copy, as [`note_absent`] records it.
+pub const COPY_ABSENT: &str = "copy";
+
 /// Its `CREATE` statement, run beside [`create_sql`].
 pub fn absence_create_sql() -> String {
     format!(
@@ -238,6 +241,21 @@ pub fn note_absent(
         )
         .context("recording a draft absence")?;
     Ok(false)
+}
+
+/// Whether the last reconcile missed the server copy of `draft_id`.
+pub fn copy_is_absent(store: &Store, account: &str, draft_id: &str) -> Result<bool> {
+    store
+        .conn()
+        .query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM {ABSENCE_TABLE}
+                 WHERE account = ?1 AND draft_id = ?2 AND kind = ?3)"
+            ),
+            [account, draft_id, COPY_ABSENT],
+            |row| row.get(0),
+        )
+        .context("reading whether a draft's copy is absent")
 }
 
 /// Forget every absence of `account` but the ones this reconcile saw, which

@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::{attachment_anchor, draft_key, resolve_attachment_paths};
 use crate::outbox::{self, OutboxRow};
-use crate::store::Store;
+use crate::store::{draft_sync, Store};
 use crate::types::{EmailDraft, EmailStatus};
 
 /// The hash of everything a recipient would notice of `draft`, as three parts
@@ -232,6 +232,17 @@ pub(crate) fn before_submission(drafts: &Path, store: &Store, row: &OutboxRow, n
         Ok(found) => found,
         Err(e) => return hold(store, row, &format!("its draft cannot be read: {e:#}")),
     };
+    // Another machine may have sent it: the next listing without the copy
+    // parks the row ([`outbox::park_left_drafts`]), one with it lets it go.
+    let left = found.iter().any(|draft| {
+        let id = draft.frontmatter.id.as_deref();
+        id.is_some_and(|id| draft_sync::copy_is_absent(store, &row.account, id).unwrap_or(true))
+    });
+    if left {
+        let reason = "its draft is no longer in the server's Drafts folder, which the next sync \
+                      confirms";
+        return hold(store, row, reason);
+    }
     if found.is_empty() || found.iter().any(|draft| is_same(draft, sent)) {
         return Gate::Submit;
     }
