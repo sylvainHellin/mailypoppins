@@ -794,17 +794,7 @@ impl<F: EwsFetch> EwsCalendarBackend<F> {
         if !transaction_id.trim().is_empty() {
             if let Some(existing) = self.earlier_try(&calendar.id, transaction_id).await? {
                 let held = self.written(&calendar.id, &existing).await?;
-                let same = match &held {
-                    Written::Event(event) => input.matches(event),
-                    Written::Series(series) => {
-                        series
-                            .master
-                            .as_deref()
-                            .is_some_and(|master| input.matches(master))
-                            && input.matches_rule(series.recurrence.as_ref())
-                    }
-                };
-                if same {
+                if held.is_as_asked(input) {
                     debug!(
                         "[calendar] {}: transaction {transaction_id} made item {existing} as asked \
                          already",

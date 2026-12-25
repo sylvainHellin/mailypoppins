@@ -799,8 +799,8 @@ export type EventFields = {
 };
 
 /**
- * The event form: its fields, the calendars it offers, the transaction id the last start answered
- * (which a retry sends again, so the server makes one event), and why the
+ * The event form: its fields, the calendars it offers, the transaction id a new event gets as the
+ * form opens (which every try sends, so the server makes one event), and why the
  * last attempt failed.
  */
 export type EventDialog = { fields: EventFields; calendars: EventCalendar[]; transactionId: string | null; error: string | null; edit?: EventEdit | null };

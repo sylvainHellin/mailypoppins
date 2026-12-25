@@ -1474,6 +1474,34 @@ async fn event_create_retried_with_changes_patches_the_event_it_made() {
     assert_eq!(got["event"]["summary"], "Planning, moved");
 }
 
+/// A retry that names another calendar is refused with the calendar that
+/// holds the event, whose attendees are invited already: no server moves an
+/// event for a create, and a second event would invite them twice. Two tries
+/// that overlap, as when the first one's answer came late, are told apart
+/// the same way.
+#[tokio::test]
+async fn event_create_retried_into_another_calendar_makes_no_second_event() {
+    let slice = Slice::start();
+    let mut conn = slice.connect().await;
+    rebuild(&mut conn, SERVER).await;
+    let mut input = meeting_input();
+    input["online_meeting"] = json!(false);
+    let create = |calendar: &str| {
+        json!({"account": SERVER, "calendar": calendar, "event": input,
+               "transaction_id": "tx-moved"})
+    };
+    let first = call(&mut conn, "event.create", create("cal-main")).await;
+    let second = call(&mut conn, "event.create", create("cal-second")).await;
+    let first = wait_for(&mut conn, "event.create", &first).await;
+    let second = wait_for(&mut conn, "event.create", &second).await;
+
+    assert_eq!(succeeded(&first)["event"]["calendar"], "cal-main");
+    assert_eq!(second["state"], "failed", "{second}");
+    let why = second["error"]["message"].as_str().unwrap_or_default();
+    assert!(why.contains("is already in the calendar"), "{second}");
+    assert_eq!(writes(&slice).len(), 1);
+}
+
 /// An all-day create of two days is the model's all-day range, the end the
 /// day after the last, and lands in the calendar it names.
 #[tokio::test]

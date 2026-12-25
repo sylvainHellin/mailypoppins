@@ -813,9 +813,9 @@ The form starts on 09:00 to 10:00 of the cursor's day with the focus in Title; E
 Its alert names the first problem with the fields as typed once the field it is about was left (Start, End and All day reveal the start's, the end's and the rule's, whose first day is the start; every Repeats control the rule's) or a create was tried with Cmd+Enter, never on a fresh form; Create event stays disabled until there is none, and the daemon checks every field again (`eventIssue` in `src/app/eventForm.ts` names the problem and its field).
 
 A create is `event_create` with the form's fields as `EventCreateParams`, the times read in this window's IANA zone, which the dialog's description names; a refusal (an event typed wrong, a read-only calendar, a sign-in without the calendar scope) shows verbatim in the alert and keeps the form open.
-Once started the form closes, and `state.eventCreates` keeps each create (`{token, account, summary, dialog, operation_id}`) with the transaction id its start answered, `eventCreateEarly` an end that overtook the answer.
+Once started the form closes, and `state.eventCreates` keeps each create (`{token, account, summary, dialog, operation_id}`) with its transaction id, `eventCreateEarly` an end that overtook the answer.
 The settle says "Created <summary>", then "; invited <address>" or "; invited N people".
-A failure ("The event was not created: <why>") or a create a daemon restart dropped ("The daemon restarted before the event was confirmed; Retry sends the same transaction id, which creates it at most once") opens the form again as "New event (retry)", with what was typed and Retry.
+A failure ("The event was not created: <why>") or a create a daemon restart dropped ("The daemon restarted before the event was confirmed; Retry sends the same transaction id, which creates it at most once") opens the form again as "New event (retry)", with what was typed and Retry. The form gets its transaction id as it opens, so every try sends the same one, one after an answer that came too late included.
 With another dialog open the form is kept, and New event opens it (`keptEventDialog`).
 
 ### Edit, cancel and delete

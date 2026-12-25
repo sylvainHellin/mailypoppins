@@ -1203,9 +1203,9 @@ fn an_answer_is_one_event_respond_with_its_comment_and_choice() {
 /// `n` opens the event form on the account's default calendar, which the
 /// daemon's `calendar.list` says writes; `Enter` with no title names the
 /// problem and sends nothing; a typed form is one `event.create` in the
-/// view's zone. A refusal and a failed create bring the form back as typed,
-/// the second with the transaction id the daemon answered, which the retry
-/// sends again.
+/// view's zone. Every try carries the one transaction id the form was first
+/// sent with, so a retry after an answer that came late makes no second
+/// event; a refusal and a failed create bring the form back as typed.
 #[test]
 fn the_event_form_creates_through_event_create_and_retries_with_its_transaction_id() {
     let _now = pin_just_before_midnight();
@@ -1249,7 +1249,9 @@ fn the_event_form_creates_through_event_create_and_retries_with_its_transaction_
             if calls.len() == 1 {
                 anyhow::bail!("The calendar Calendar of evoqs is read-only");
             }
-            Ok(json!({"operation_id": format!("op-{}", calls.len()), "transaction_id": "mp-tx"}))
+            let transaction_id = calls.last().unwrap()["transaction_id"].clone();
+            Ok(json!({"operation_id": format!("op-{}", calls.len()),
+                      "transaction_id": transaction_id}))
         }
     }
     let door = Door::default();
@@ -1259,7 +1261,9 @@ fn the_event_form_creates_through_event_create_and_retries_with_its_transaction_
     };
     assert_eq!(form.title, "Planning");
     assert!(form.error.as_deref().unwrap().contains("read-only"));
-    assert_eq!(form.transaction_id, None);
+    let tx = door.0.lock().unwrap()[0]["transaction_id"].clone();
+    assert!(tx.as_str().is_some_and(|id| !id.is_empty()), "{tx}");
+    assert_eq!(form.transaction_id.as_deref(), tx.as_str());
 
     let form = form.clone();
     app.overlay = Overlay::None;
@@ -1271,7 +1275,7 @@ fn the_event_form_creates_through_event_create_and_retries_with_its_transaction_
     assert_eq!(sent["calendar"], "cal-main");
     assert_eq!(sent["event"]["summary"], "Planning");
     assert_eq!(sent["event"]["zone"], "UTC");
-    assert!(sent.get("transaction_id").is_none(), "{sent}");
+    assert_eq!(sent["transaction_id"], tx);
 
     let failed = settled(
         &Awaited::EventCreate {
@@ -1284,12 +1288,12 @@ fn the_event_form_creates_through_event_create_and_retries_with_its_transaction_
     let Overlay::EventForm(form) = &app.overlay else {
         panic!("a failed create reopens the form");
     };
-    assert_eq!(form.transaction_id.as_deref(), Some("mp-tx"));
+    assert_eq!(form.transaction_id.as_deref(), tx.as_str());
     assert!(form.error.as_deref().unwrap().contains("HTTP 503"));
     let form = form.clone();
     app.overlay = Overlay::None;
     assert!(dispatch(&mut app, &door, &Action::CreateEvent(form)));
-    assert_eq!(door.0.lock().unwrap()[2]["transaction_id"], "mp-tx");
+    assert_eq!(door.0.lock().unwrap()[2]["transaction_id"], tx);
 
     let created = settled(
         &Awaited::EventCreate {

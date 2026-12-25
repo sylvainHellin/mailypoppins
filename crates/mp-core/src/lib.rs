@@ -44,6 +44,7 @@ pub mod oauth2;
 pub mod parse;
 pub mod profile;
 pub mod reconcile;
+pub mod request_id;
 pub mod search;
 pub mod secrets;
 pub mod selector;

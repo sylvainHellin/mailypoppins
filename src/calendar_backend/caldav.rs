@@ -1183,6 +1183,14 @@ impl<F: DavFetch> CalendarBackend for CaldavCalendarBackend<F> {
                     )
                     .into());
                 }
+                let made = self.written(&found, &calendar.id, &href, None).await?;
+                if !made.is_as_asked(input) {
+                    // The retry changed the form: the event becomes what it
+                    // asks for, and the attendees are sent that version.
+                    return self
+                        .update_event(&calendar.id, &href, &input.as_patch())
+                        .await;
+                }
                 // Owed again as the server holds it, under the same key, so
                 // it goes out once whether or not the first try sent it.
                 invitation = mails

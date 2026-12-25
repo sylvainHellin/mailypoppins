@@ -710,6 +710,58 @@ async fn a_create_cannot_be_duplicated_by_its_retry() {
     assert_eq!(server.state().resources.len(), 1);
 }
 
+/// A retry whose fields changed, after a first try whose answer was lost,
+/// changes the event that try made instead of answering it as it was, and
+/// mails the attendees the new version; an unchanged one writes nothing.
+#[tokio::test]
+async fn a_create_retried_with_changes_updates_the_event_it_made() {
+    let server = Server::default();
+    server.state().no_auto_schedule = true;
+    let backend = backend(&server).with_smtp(true);
+    let calendar = calendar(&backend).await;
+    let mut input = EventInput::new(
+        "Kick-off",
+        EventTime::timed(
+            at(2026, 12, 22, 2, 0),
+            at(2026, 12, 22, 2, 30),
+            "Europe/Berlin",
+        )
+        .unwrap(),
+    );
+    input.location = Some("Room 1".into());
+    input.attendees = vec![AttendeeInput {
+        email: "ada@example.com".into(),
+        name: None,
+        role: AttendeeRole::Required,
+    }];
+    let create = |input: EventInput| {
+        let (backend, calendar) = (&backend, &calendar);
+        async move {
+            match backend.create_event(calendar, &input, "tx-1").await {
+                Ok(Written::Event(event)) => *event,
+                other => panic!("a single event: {other:?}"),
+            }
+        }
+    };
+    let first = create(input.clone()).await;
+    let made = server.state().resources.clone();
+    create(input.clone()).await;
+    assert_eq!(server.state().resources, made, "nothing changed");
+    backend.take_owed();
+
+    input.summary = "Kick-off, moved".into();
+    input.location = None;
+    let second = create(input).await;
+
+    assert_eq!(second.id, first.id);
+    assert_eq!(second.summary, "Kick-off, moved");
+    assert_eq!(second.location, None);
+    assert_eq!(server.state().resources.len(), 1);
+    let owed = backend.take_owed();
+    assert_eq!(owed.len(), 1);
+    assert!(owed[0].message.ics.contains("SUMMARY:Kick-off\\, moved"));
+}
+
 /// Two creates whose transaction ids differ never share a resource, and a
 /// create whose resource holds an event another transaction made refuses
 /// to adopt it: the retry finds its own event by its transaction id.

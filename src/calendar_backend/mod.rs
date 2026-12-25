@@ -132,6 +132,23 @@ pub enum Written {
     Series(Box<SeriesInfo>),
 }
 
+impl Written {
+    /// Whether what a first try of a create made already carries `input`, so
+    /// that its retry has nothing to change.
+    pub fn is_as_asked(&self, input: &EventInput) -> bool {
+        match self {
+            Written::Event(event) => input.matches(event) && input.matches_rule(None),
+            Written::Series(series) => {
+                series
+                    .master
+                    .as_deref()
+                    .is_some_and(|master| input.matches(master))
+                    && input.matches_rule(series.recurrence.as_ref())
+            }
+        }
+    }
+}
+
 /// An iTIP message a write owes somebody that the account's server does not
 /// send itself (a CalDAV server without `calendar-auto-schedule`,
 /// PERSO-348): the daemon mails it from the account, through its SMTP and

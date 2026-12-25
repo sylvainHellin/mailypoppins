@@ -561,7 +561,7 @@ Every answer that went through publishes `calendar.changed`.
 ### Creating an event
 
 `event.create` (PERSO-255) is an operation in the same journal, which a daemon restart forgets: nothing is replayed, since a new event sends mail to people.
-It answers its `transaction_id` with the operation id before any server call, and a client whose operation vanished retries with the same id, which Graph keeps on the event and dedups: an unchanged repeat answers the event the first create made, and a changed one patches it.
+It answers its `transaction_id` with the operation id before any server call, and mp's clients send an id of their own from the first try, so a retry after a vanished operation or a lost answer carries the same one, which Graph keeps on the event and dedups: an unchanged repeat answers the event the first create made, and a changed one patches it.
 Before it posts, the operation looks for a cached event carrying that transaction id: one that matches the create's fields settles the operation without a server call, and one the retry changed is patched to match them, the way Graph's changed repeat is.
 Otherwise it connects the backend, looks at its cancel token, posts the event, writes the server's answer into the cache under the account's calendar lock and syncs the account at once; a failure of that sync is logged and leaves the event standing, and `calendar.changed` follows.
 Nothing is written to the cache before the server answers, so a refusal the daemon could not predict (a calendar whose access changed) shows no event Graph does not hold.

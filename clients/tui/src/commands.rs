@@ -898,16 +898,21 @@ fn respond(
 
 /// `event.create` for the event form (PERSO-255).
 ///
-/// The form is kept under the operation's id while it runs, with the
-/// transaction id the daemon answered, so a failure reopens it as typed and
-/// its `Enter` retries the same create. A refusal comes back at once and
-/// reopens the form with the daemon's sentence.
+/// The form gets its transaction id before the first call and keeps it, so a
+/// retry is the same create even after a call whose answer never came. It is
+/// kept under the operation's id while that runs, and a failure reopens it as
+/// typed. A refusal comes back at once and reopens the form with the daemon's
+/// sentence.
 fn create_event(app: &mut App, commands: &dyn Queries, form: &super::app::EventForm) {
     let mut form = form.clone();
-    let params = match form.params() {
+    let mut params = match form.params() {
         Ok(params) => params,
         Err(problem) => return app.reopen_event_form(form, problem),
     };
+    let transaction_id = form
+        .transaction_id
+        .get_or_insert_with(mp_core::request_id::mint);
+    params.transaction_id = Some(transaction_id.clone());
     let params = match serde_json::to_value(&params) {
         Ok(params) => params,
         Err(e) => return app.reopen_event_form(form, format!("{e}")),
@@ -916,13 +921,9 @@ fn create_event(app: &mut App, commands: &dyn Queries, form: &super::app::EventF
         Ok(started) => started,
         Err(e) => return app.reopen_event_form(form, format!("{e:#}")),
     };
-    let (Some(id), Some(transaction_id)) = (
-        started["operation_id"].as_str(),
-        started["transaction_id"].as_str(),
-    ) else {
+    let Some(id) = started["operation_id"].as_str() else {
         return app.reopen_event_form(form, "event.create answered no operation id".into());
     };
-    form.transaction_id = Some(transaction_id.to_string());
     form.error = None;
     app.set_status_level(
         format!("Creating {}...", form.title.trim()),

@@ -137,7 +137,7 @@ describe("the event form", () => {
     const { params } = callsOf("event_create")[0] as { params: { account: string; calendar: string; transaction_id?: string; event: Record<string, unknown> } };
     expect(params.account).toBe("home");
     expect(params.calendar).toBe("AAMk-cal-home");
-    expect(params.transaction_id).toBeUndefined();
+    expect(params.transaction_id).toMatch(/^mp-[0-9a-f]{32}$/);
     expect(params.event).toMatchObject({ summary: "Kick-off", online_meeting: true, all_day: false });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: /New event/ })).toBeNull());
     act(() => void settleEventCreate());
@@ -185,8 +185,8 @@ describe("the event form", () => {
     await user.click(within(again).getByRole("button", { name: /Retry/ }));
     await waitFor(() => expect(callsOf("event_create")).toHaveLength(2));
     const [first, second] = callsOf("event_create") as { params: { transaction_id?: string } }[];
-    expect(first.params.transaction_id).toBeUndefined();
-    expect(second.params.transaction_id).toBe("mp-fixture-1");
+    expect(first.params.transaction_id).toBeTruthy();
+    expect(second.params.transaction_id).toBe(first.params.transaction_id);
   });
 
   it("names an all-day Last day typed only in part instead of the WebView's \"Invalid value\" (PERSO-387)", async () => {

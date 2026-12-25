@@ -158,7 +158,8 @@
 //! server path, a sign-in without the calendar scope is refused before an
 //! operation starts, with the re-login prompt and `-32603`.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures::future::BoxFuture;
@@ -639,6 +640,9 @@ struct CreateWork {
     calendar: Calendar,
     input: EventInput,
     transaction_id: String,
+    /// The other configured accounts, one of which may hold the event a
+    /// first try with this transaction id made.
+    others: Vec<String>,
     email: crate::config::EmailSettings,
 }
 
@@ -1519,24 +1523,22 @@ fn plan_create(
     }
     let transaction_id = match request.transaction_id.as_deref().map(str::trim) {
         Some(id) if !id.is_empty() => id.to_string(),
-        _ => mint_transaction_id(),
+        _ => mp_core::request_id::mint(),
     };
+    let others = snapshot
+        .accounts
+        .iter()
+        .map(|other| other.name.clone())
+        .filter(|other| *other != name)
+        .collect();
     Ok(Work::Create(Box::new(CreateWork {
         account,
         calendar,
         input,
         transaction_id,
+        others,
         email: snapshot.config.email.clone(),
     })))
-}
-
-/// A fresh transaction id, `mp-` and 32 hex digits of randomness.
-fn mint_transaction_id() -> String {
-    use rand::RngCore;
-    let mut bytes = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("mp-{hex}")
 }
 
 /// `calendar.rsvp`: the iMIP reply to a message addressed by selector or row.
@@ -2319,6 +2321,57 @@ async fn respond(work: RespondWork, handle: OperationHandle) {
     }
 }
 
+/// The creates running now, one lock per transaction id: a second try that
+/// comes while the first still waits for its server looks for the event only
+/// once the first has settled.
+static CREATING: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
+
+/// The lock of `transaction_id`'s create, dropping those nobody holds.
+fn create_lock(transaction_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let mut locks = CREATING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    Arc::clone(locks.entry(transaction_id.to_string()).or_default())
+}
+
+/// The event a create with `transaction_id` made in `account`, and whether
+/// it already carries `input`: a single event, or a series by its master.
+fn made_by(
+    store: &Store,
+    account: &str,
+    transaction_id: &str,
+    input: &EventInput,
+) -> anyhow::Result<Option<(CachedEvent, bool)>> {
+    if let Some(event) = cache::event_by_transaction(store, account, transaction_id)? {
+        let same = input.matches(&event) && input.matches_rule(None);
+        return Ok(Some((event, same)));
+    }
+    let series = cache::series_by_transaction(store, account, transaction_id)?;
+    Ok(series.and_then(|series| {
+        let master = *series.master?;
+        let same = input.matches(&master) && input.matches_rule(series.recurrence.as_ref());
+        Some((master, same))
+    }))
+}
+
+/// The refusal of a retry that names another calendar than the one its first
+/// try made the event in: no server moves an event for a create, and a
+/// second event would invite the attendees twice.
+fn made_elsewhere(store: &Store, account: &str, event: &CachedEvent) -> CalendarBackendError {
+    let calendar = cache::list_calendars(store, account)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|calendar| calendar.id == event.calendar)
+        .map_or_else(|| event.calendar.clone(), |calendar| calendar.name);
+    CalendarBackendError::Other(anyhow::anyhow!(
+        "{} is already in the calendar {calendar} of {account}: the first try made it there. \
+         Change or cancel it there",
+        event.summary
+    ))
+}
+
 /// A new event: the one the cache already holds under the transaction id
 /// when it matches the input, that one patched with the input's fields when
 /// the retry changed them, else the server's answer to the create; a written
@@ -2331,27 +2384,40 @@ async fn create(work: CreateWork, handle: OperationHandle) {
         calendar,
         input,
         transaction_id,
+        others,
         email,
     } = work;
     let name = account.name.clone();
     let token = handle.token.clone();
     let tx = transaction_id.clone();
     let created = off_thread("the new event", move || async move {
+        let creating = create_lock(&tx);
+        let _alone = creating.lock().await;
         let store = Store::open(crate::config::store_path(&account.name))?;
+        for other in &others {
+            let path = crate::config::store_path(other);
+            if !path.exists() {
+                continue;
+            }
+            // An account whose store does not open blocks no other's event.
+            let looked = Store::open(path).and_then(|store| {
+                Ok(made_by(&store, other, &tx, &input)?
+                    .map(|(event, _)| made_elsewhere(&store, other, &event)))
+            });
+            match looked {
+                Ok(None) => {}
+                Ok(Some(refusal)) => return Err(refusal),
+                Err(e) => warn!("[calendar] {other}: looking for transaction {tx}: {e:#}"),
+            }
+        }
         // What a first try with this transaction id made, and whether it
         // already carries the input.
-        let made: Option<(CachedEvent, bool)> = if input.recurrence.is_some() {
-            cache::series_by_transaction(&store, &account.name, &tx)?.and_then(|series| {
-                let master = *series.master?;
-                let same = input.matches(&master) && input.matches_rule(series.recurrence.as_ref());
-                Some((master, same))
-            })
-        } else {
-            cache::event_by_transaction(&store, &account.name, &tx)?.map(|event| {
-                let same = input.matches(&event);
-                (event, same)
-            })
-        };
+        let made = made_by(&store, &account.name, &tx, &input)?;
+        if let Some((event, _)) = &made {
+            if event.calendar != calendar.id {
+                return Err(made_elsewhere(&store, &account.name, event));
+            }
+        }
         let connect = || async {
             backend_for(&account).await?.ok_or_else(|| {
                 CalendarBackendError::from(anyhow::anyhow!(

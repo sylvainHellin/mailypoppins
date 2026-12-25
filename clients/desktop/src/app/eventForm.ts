@@ -3,9 +3,9 @@
 // awaits as `event_create`, and what their ends say. The form goes to the
 // daemon's `event.create` as typed, the times read in this window's zone; the
 // daemon checks every field again, and its refusal lands on the form with
-// what was typed. A create that failed or vanished in a daemon restart opens
-// the form again with the transaction id it was sent with, so Retry sends the
-// same one and the server makes the event at most once. The Repeat section
+// what was typed. The form gets its transaction id as it opens and every try
+// sends it, so a retry makes no second event, whether the create failed,
+// vanished in a daemon restart or was answered too late to hear. The Repeat section
 // makes a series (src/app/recurrence.ts). Pure functions over the model,
 // which the reducer routes to, and at the bottom the commands.
 
@@ -13,6 +13,7 @@ import type { Dispatch } from "react";
 import type { CalendarInfo, EventCreateParams, EventWriteResult, RecipientOutcome } from "@/protocol/types";
 import { asGuiError } from "@/lib/gui-types";
 import * as cmd from "@/lib/commands";
+import { mintRequestId } from "@/lib/request-id";
 import type { Action } from "@/app/reducer";
 import { pushNotice } from "@/app/pending";
 import { cursorEntry, staleCalendar, today } from "@/app/calendar";
@@ -181,12 +182,12 @@ function sameForm(dialog: EventDialog, kept: EventDialog | null): boolean {
   return kept.edit?.account === dialog.edit.account && kept.edit.event === dialog.edit.event;
 }
 
-/** The form over the view; opening the form a failure kept, or a fresh one in its place, forgets the kept one. */
+/** The form over the view, a new event's with the transaction id its every try sends; opening the form a failure kept, or a fresh one in its place, forgets the kept one. */
 export function openEventDialog(s: AppState, dialog: EventDialog): AppState {
   return {
     ...s,
     overlay: "event",
-    eventDialog: dialog,
+    eventDialog: dialog.edit || dialog.transactionId ? dialog : { ...dialog, transactionId: mintRequestId() },
     eventRemoveDialog: null,
     eventScopeDialog: null,
     keptEventDialog: sameForm(dialog, s.keptEventDialog) ? null : s.keptEventDialog,

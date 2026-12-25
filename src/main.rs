@@ -6047,20 +6047,30 @@ async fn routed_event_show(account: &str, event: &str, json: bool) -> Result<()>
 }
 
 /// `mp event create`: the settled event, printed as `mp event show` prints
-/// it, and the people the server invited. A create the daemon could not
-/// confirm names its transaction id, which a rerun passes back so the server
-/// makes the event once.
+/// it, and the people the server invited. The command makes the transaction
+/// id itself unless a flag gave one, so a create the daemon did not answer
+/// names it as one it could not confirm does, and a rerun passes it back so
+/// the server makes the event once.
 async fn routed_event_create(account: &str, flags: &CreateFlags, json: bool) -> Result<()> {
-    let params = serde_json::to_value(flags.params(account)?)?;
-    let mut connection = operation_session().await;
-    let started = daemon_try_call(&mut connection, "event.create", params)
-        .await
-        .map_err(|e| refusal(account, e))?;
-    let transaction_id = started["transaction_id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
+    let mut params = flags.params(account)?;
+    let transaction_id = params
+        .transaction_id
+        .get_or_insert_with(mp_core::request_id::mint);
     let rerun = format!("rerun with --transaction-id {transaction_id} to create it at most once");
+    let mut connection = operation_session().await;
+    let started = match connection
+        .call_awaiting_open(
+            "event.create",
+            serde_json::to_value(params)?,
+            DAEMON_TIMEOUT,
+            note_opening,
+        )
+        .await
+    {
+        Ok(started) => started,
+        Err(mp_client::ClientError::Rpc(error)) => return Err(refusal(account, error)),
+        Err(e) => mailypoppins::daemon::client::went_away(&format!("event.create: {e}"), &rerun),
+    };
     let result = match connection.settle(&started).await {
         Ok(Settled::Done(result)) => result,
         Ok(Settled::Failed(message)) => return Err(anyhow!("{message}; {rerun}")),

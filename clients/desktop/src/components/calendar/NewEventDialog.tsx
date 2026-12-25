@@ -113,7 +113,7 @@ export function NewEventDialog({ dialog, onOpenChange }: NewEventDialogProps) {
   // A problem waits until its field was left or a create was tried: a fresh
   // form is not wrong yet, and the disabled button already says it is not ready.
   const shown = issue && (attempted || (issue.field !== null && revealed.has(issue.field))) ? issue : null;
-  const retry = dialog?.transactionId != null;
+  const retry = dialog?.error != null;
   // An attendee changes their copy's reminder and show-as and nothing else.
   const locked = edit !== null && !edit.organizer;
   // An invitation mail carries no Teams link, reminder or show-as, which the
