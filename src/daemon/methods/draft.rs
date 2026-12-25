@@ -1921,7 +1921,7 @@ fn sent_copy(account: &str, message_id: &str) -> Option<Selector> {
 /// `-32010`, carrying the diagnostics the watcher would have published: the
 /// file is read again here rather than remembered, because the refusal is about
 /// the file as it is now.
-fn refuse_unparseable(account: &str, id: &str, path: &Path) -> RpcError {
+pub(super) fn refuse_unparseable(account: &str, id: &str, path: &Path) -> RpcError {
     let payload = DraftInvalid {
         account: account.to_string(),
         id: id.to_string(),

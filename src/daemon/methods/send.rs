@@ -334,9 +334,9 @@ enum Work {
     },
     Approved {
         account: AccountConfig,
-        /// The approved drafts by id as the batch's countdown began, empty for
+        /// The approved drafts by id as the batch's countdown began, `None` for
         /// a batch without one.
-        admitted: HashMap<String, Admitted>,
+        admitted: Option<HashMap<String, Admitted>>,
         email: EmailSettings,
         secrets: crate::secrets::SecretsBackendKind,
     },
@@ -450,12 +450,15 @@ fn plan(
                     .next()
                     .map(|row| (row.id, row.subject.unwrap_or_default()))
             })?;
-            let admitted = match hold {
-                Some(_) => approved_rows(&account.name)
-                    .filter_map(|row| Some((row.id, Admitted::read(&row.path)?)))
-                    .collect(),
-                None => HashMap::new(),
-            };
+            let admitted = hold.as_ref().map(|_| {
+                let drafts = crate::config::drafts_dir(&account.name);
+                let (parsed, _, _) = crate::store::drafts::index_dir_parsed(&drafts);
+                parsed
+                    .into_iter()
+                    .filter(|(row, _)| row.status == "approved")
+                    .map(|(row, draft)| (row.id, Admitted::of(&draft)))
+                    .collect()
+            });
             Ok(Request::Operation {
                 work: Box::new(Work::Approved {
                     account,
@@ -533,7 +536,16 @@ fn plan(
             let hold = hold_plan(params, &email, false, || {
                 Some((row.id.clone(), row.subject.clone().unwrap_or_default()))
             })?;
-            let admitted = hold.as_ref().and_then(|_| Admitted::read(&row.path));
+            let admitted = match hold {
+                Some(_) => Some(
+                    crate::draft::parse_email_draft(&row.path)
+                        .map(|draft| Admitted::of(&draft))
+                        .map_err(|_| {
+                            super::draft::refuse_unparseable(&account.name, &row.id, &row.path)
+                        })?,
+                ),
+                None => None,
+            };
             Ok(Request::Operation {
                 work: Box::new(Work::Draft {
                     account,
@@ -1249,9 +1261,13 @@ fn retry_until(account: &AccountConfig, report: &crate::send::SendReport) -> Opt
 /// two progress reports each so a batch of nine is visible while it runs:
 /// phase `draft` with the draft's selector before it is sent, and phase
 /// `draft_done` with its `SendOutcome` once it was.
+///
+/// A held batch is the drafts its countdown began with. One that could not be
+/// read then, or was approved since, has nothing to be compared with and is
+/// refused.
 async fn send_approved(
     account: AccountConfig,
-    mut admitted: HashMap<String, Admitted>,
+    mut admitted: Option<HashMap<String, Admitted>>,
     email: EmailSettings,
     handle: &OperationHandle,
     runtimes: &crate::daemon::server::RuntimeTable,
@@ -1282,9 +1298,15 @@ async fn send_approved(
         };
         let account = account.clone();
         let email = email.clone();
-        let admitted = admitted.remove(&row.id);
+        let admitted = admitted.as_mut().map(|batch| batch.remove(&row.id));
         let sent = off_thread("the batch send", move || async move {
-            send_one(&account, &row.path, admitted.as_ref(), &email).await
+            if let Some(None) = admitted {
+                anyhow::bail!(
+                    "not sent, because the draft could not be read or was not approved when the \
+                     countdown began; send it again"
+                );
+            }
+            send_one(&account, &row.path, admitted.flatten().as_ref(), &email).await
         })
         .await
         .and_then(|inner| inner);

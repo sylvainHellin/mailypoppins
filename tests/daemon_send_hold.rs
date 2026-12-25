@@ -597,6 +597,66 @@ fn a_draft_edited_during_its_countdown_is_not_sent() {
     }
 }
 
+/// A draft an editor was halfway through writing when send was pressed cannot be
+/// compared with anything after the countdown, so what it says by then is not
+/// sent. In a batch it says why, and the drafts that could be read go out.
+#[test]
+fn a_draft_unreadable_when_send_was_pressed_is_not_sent() {
+    for method in ["send.draft", "send.approved"] {
+        let tmp = tempfile::tempdir().expect("a temporary hold root");
+        let root = tmp.path();
+        seed(root, HOLD_SECS);
+        let drafts = fixture::drafts_dir(root, fixture::ACCOUNT);
+        let path = drafts.join(fixture::APPROVED_FILE);
+        let text = std::fs::read_to_string(&path).expect("the draft");
+        let other = text
+            .replace(fixture::APPROVED, "other-draft")
+            .replace("subject: ", "subject: Other ");
+        let (wire, daemon) = start_wired(root);
+        std::fs::write(drafts.join("other.md"), other).expect("a second approved draft");
+        std::fs::write(&path, text.replacen("---", "---\nto: [", 1)).expect("a half-typed draft");
+
+        let answer = block_on(async {
+            let mut a = tui_client(root).await;
+            let mut params = json!({ "account": fixture::ACCOUNT, "hold": true });
+            if method == "send.draft" {
+                params["id"] = json!(fixture::APPROVED);
+            }
+            let answer = a.call(method, params).await;
+            if answer.is_ok() {
+                await_kind(&mut a, "send.hold_started").await;
+            }
+            std::fs::write(&path, &text).expect("the editor saves");
+            if let Ok(answer) = &answer {
+                let id = answer["operation_id"].as_str().expect("an operation id");
+                await_kind(&mut a, "send.hold_fired").await;
+                loop {
+                    let params = json!({ "operation_id": id });
+                    let status = a.call("operation.status", params).await?;
+                    if !matches!(status["state"].as_str(), Some("queued" | "running")) {
+                        return Ok(status);
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            }
+            tokio::time::sleep(past_the_window()).await;
+            answer
+        });
+
+        assert!(path.exists(), "{method}: the draft stays");
+        let sent = wire.submitted_message_ids(&fixture::SEEDED_MIDS);
+        if method == "send.draft" {
+            answer.expect_err("a draft that cannot be read is refused");
+            assert_eq!(sent.len(), 0, "{method}: {sent:?}");
+        } else {
+            let answer = answer.expect("the batch is admitted").to_string();
+            assert!(answer.contains("could not be read"), "{answer}");
+            assert_eq!(sent.len(), 1, "the readable draft alone: {answer}");
+        }
+        daemon.stop();
+    }
+}
+
 /// A sends, A's window closes, B is still connected: the hold fires.
 ///
 /// The opposite failure to the parity gate's fifth oracle, and the one that

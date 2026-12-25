@@ -140,6 +140,7 @@ Phase 6 (#0125) is the phase that makes the daemon something which can be left r
 **The undo-send hold is a scheduler** (`src/daemon/hold.rs`).
 A held send is an operation with a deadline: `send.draft` and `send.approved` answer `{operation_id, held: true}` at once, a task publishes one `send.hold_tick` a second, and at the deadline it awaits the very future the unheld path would have spawned, so there is one send path and not two.
 A draft edited during the countdown, or one that lost its approval, is not sent: the send compares it with the draft as it stood when the countdown began, takes the approval back and fails with that reason (`draft_change::Admitted`).
+A draft that cannot be read when Send is pressed has nothing to be compared with: a single send is refused, and a held batch sends its other drafts and reports that one as not sent.
 The window is `email.send_hold_secs`, resolved by the daemon from the configuration it already owns, which is why `hold` is a boolean on the wire and why `mp draft send` bypasses the hold by passing nothing.
 One hold ends exactly once because the table is the authority: `fire` and `cancel` both remove the row under one mutex, so the timer task needs no cancellation token.
 The TUI only renders it; `U` is a round trip (`Action::CancelHeldSend`) and the countdown stays on screen until the daemon says it is cancelled.

@@ -180,13 +180,11 @@ pub(crate) struct Admitted {
 }
 
 impl Admitted {
-    /// `None` when the file does not parse, which its send then says.
-    pub(crate) fn read(path: &Path) -> Option<Admitted> {
-        let draft = crate::draft::parse_email_draft(path).ok()?;
-        Some(Admitted {
-            hash: draft_hash(&draft),
-            status: draft.frontmatter.status,
-        })
+    pub(crate) fn of(draft: &EmailDraft) -> Admitted {
+        Admitted {
+            hash: draft_hash(draft),
+            status: draft.frontmatter.status.clone(),
+        }
     }
 
     /// Refuse the send of `draft` when it was edited or lost its approval
