@@ -7592,4 +7592,66 @@ mod smtp_durability_tests {
         assert_eq!(cached.contacts["bob@example.com"].sent_cc, 1);
         assert_eq!(cached.contacts["bea@example.com"].sent_cc, 1, "the Bcc");
     }
+
+    /// Repro (state-machine audit): a send that never reached the server
+    /// leaves its row queued with the bytes of that moment and the draft in
+    /// `drafts/`, where every client still edits it. The resume then sends
+    /// the old bytes and retires the file with the newer text in it.
+    #[tokio::test]
+    async fn a_draft_edited_while_its_first_text_waits_in_the_outbox_is_not_retired() {
+        let outbox = Outbox::new();
+        let drafts = outbox.dir.path().join("drafts");
+        std::fs::create_dir_all(&drafts).unwrap();
+        let path = drafts.join("offer.md");
+        let text = |price: &str| {
+            format!(
+                "---\nid: offer\nto: bob@example.com\nsubject: Offer\nstatus: approved\n---\n\n\
+                 The price is {price}.\n"
+            )
+        };
+        std::fs::write(&path, text("1000 EUR")).unwrap();
+        let draft = crate::draft::parse_email_draft(&path).unwrap();
+        let built = build_draft_message(
+            &draft,
+            "me@example.com",
+            &EmailSettings::default(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let row_id = outbox.enqueue(&built);
+        let smtp = ScriptedSmtp::new(&[RecipientVerdict::Unreached, RecipientVerdict::Delivered]);
+        let config = smtp_config();
+        let resume = |now| {
+            resubmit_rows(
+                &outbox.store,
+                &outbox.blobs,
+                &outbox.account,
+                &drafts,
+                outbox::pending_send_rows(&outbox.store, &outbox.account).unwrap(),
+                now,
+                &config,
+                &smtp,
+            )
+        };
+
+        // Offline: nothing went out, the row waits.
+        resume(outbox::unix_now()).await;
+        assert_eq!(outbox.row(row_id).state, OutboxState::PendingSend);
+        // The user corrects the price meanwhile.
+        std::fs::write(&path, text("2000 EUR")).unwrap();
+        // Back online: the drain sends the row.
+        resume(outbox.row(row_id).updated + outbox::backoff_secs(1)).await;
+        assert_eq!(outbox.row(row_id).state, OutboxState::Done);
+        assert!(String::from_utf8_lossy(&built.raw).contains("1000 EUR"));
+
+        assert!(
+            path.is_file(),
+            "the correction the user wrote left Drafts as sent, while the recipient was sent \
+             the text from before it; .retired holds {:?}",
+            std::fs::read_dir(drafts.join(".retired"))
+                .map(|dir| dir.flatten().map(|e| e.file_name()).collect::<Vec<_>>())
+        );
+    }
 }
